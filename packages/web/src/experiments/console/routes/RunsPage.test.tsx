@@ -24,6 +24,7 @@ const action = toRun({
     nodeId: 'hold',
     message: 'Rotate the key, then resume',
     occurrence: 'legacy:hold',
+    ref: 'action-run:legacy:hold',
     form: 'message',
     options: [],
   },

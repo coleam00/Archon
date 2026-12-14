@@ -10,6 +10,7 @@ import {
   stalledLines,
 } from '@archon/workflows/attention-text';
 import { splitAttentionRead } from '@archon/workflows/schemas/attention-degraded';
+import { waitAboutText } from '@archon/workflows/schemas/item-wait';
 import {
   visibleAttentionItem,
   NOTHING_STARTED,
@@ -21,19 +22,25 @@ import type {
   AnswerAttentionItemResult,
   AttentionStart,
 } from '../operations/attention-operations';
-import { parseOperationInput, type RefusalOf } from '../operations/operation';
+import {
+  parseOperationInput,
+  type InputInvalidRefusal,
+  type RefusalOf,
+} from '../operations/operation';
 import { operatorOperations } from '../operations/operator-operations';
 import type { RunActor } from '../operations/run-authorization';
 import {
   workflowOperationErrorMessage,
   type WorkflowOperations,
 } from '../operations/workflow-operations';
+import { spellRunCommand, CLI_WORKFLOW_SURFACE } from '@archon/workflows/deps';
 
 const log = createLogger('orchestrator.attention_tool');
 
 type AnswerRefusal = RefusalOf<typeof operatorOperations.answer>;
+type LabelRefusal = RefusalOf<typeof operatorOperations.label>;
 
-/** The surface an answer from this tool is recorded under. */
+/** The surface an answer or a label write from this tool is recorded under. */
 const SURFACE = 'attention_tool';
 
 export interface AttentionToolContext {
@@ -50,7 +57,7 @@ export interface AttentionToolContext {
   codebaseId: string | null;
 }
 
-const ACTIONS = ['list', 'answer'] as const;
+const ACTIONS = ['list', 'answer', 'label'] as const;
 
 const INPUT_SCHEMA = defineNativeToolInputSchema({
   properties: {
@@ -58,7 +65,7 @@ const INPUT_SCHEMA = defineNativeToolInputSchema({
       kind: 'enum',
       values: [...ACTIONS],
       description:
-        'list: the open attention items. answer: answer one item, named by the ref list reports for it.',
+        'list: the open attention items. answer: answer one item, named by the ref list reports for it. label: set or remove labels on one attention wait, named the same way, without answering it.',
     },
     project: {
       kind: 'string',
@@ -68,7 +75,7 @@ const INPUT_SCHEMA = defineNativeToolInputSchema({
     item: {
       kind: 'string',
       description:
-        "For action=answer: the item's ref, copied exactly as list reports it. The answer is refused when the item has since changed.",
+        "For action=answer or label: the item's ref, copied exactly as list reports it. The answer or label write is refused when the item has since changed.",
     },
     choose: {
       kind: 'string',
@@ -85,17 +92,26 @@ const INPUT_SCHEMA = defineNativeToolInputSchema({
       description:
         "For action=answer: free text recorded with the answer, in the user's own words. Required for a message item and for the option `other`.",
     },
+    set: {
+      kind: 'string',
+      description:
+        'For action=label: a JSON object of labels to set, each replacing the value its key had, e.g. {"class":"ci"}.',
+    },
+    unset: {
+      kind: 'string',
+      description: 'For action=label: a JSON array of label keys to remove, e.g. ["urgency"].',
+    },
   },
   required: ['action'],
 });
 
 /**
  * The `attention` native tool: the chat agent's view of the attention queue. It lists
- * what needs someone across projects and answers one item, through the queue reader and
- * the answer operations every other surface uses.
+ * what needs someone across projects, answers one item and labels one attention wait,
+ * through the queue reader and the operator operations every other surface uses.
  *
  * An item is addressed by its `ref`, which this tool hands out and takes back without
- * reading: the answer operation (`operatorOperations.answer`) reads it. A list hands every item to
+ * reading: the answer and label operations (`operatorOperations.answer`, `.label`) read it. A list hands every item to
  * the agent as the queue describes it, so a field the queue adds reaches the agent without
  * a change here.
  *
@@ -116,7 +132,7 @@ export function buildAttentionTool(ctx: AttentionToolContext): NativeTool {
   return {
     name: 'attention',
     description:
-      'The attention queue: runs paused for a person or stalled, across projects. action=list shows each item with what it asks, its options and recommendation; action=answer answers one: the answer is recorded at once and cannot be taken back, so answer only the item the user means. One instruction from the user answers one item, unless they name several.',
+      "The attention queue: runs paused for a person or stalled, across projects. action=list shows each item with what it asks, its options, recommendation and labels; action=answer answers one: the answer is recorded at once and cannot be taken back, so answer only the item the user means. One instruction from the user answers one item, unless they name several. action=label sets or removes labels on a paused run's attention wait without answering it; its reply ends with the outcome as JSON.",
     inputSchema: INPUT_SCHEMA,
     handler: async (input): Promise<string> => {
       const action = typeof input.action === 'string' ? input.action : '';
@@ -127,8 +143,10 @@ export function buildAttentionTool(ctx: AttentionToolContext): NativeTool {
             return await listItems(ctx, typeof input.project === 'string' ? input.project : '');
           case 'answer':
             return await answerItem(ctx, input);
+          case 'label':
+            return await labelItem(ctx, input);
           default:
-            return `attention: unknown action '${action}'. Use list or answer.`;
+            return `attention: unknown action '${action}'. Use list, answer or label.`;
         }
       } catch (e: unknown) {
         log.error({ err: e, action, item: text(input.item) }, 'attention_tool.failed');
@@ -198,13 +216,13 @@ const HOW_TO_ANSWER: Record<AttentionQueueItem['kind'], string> = {
   stalled:
     'kind stalled is a running run whose open calls (calls) made no progress since quietSince. It takes no answer: tell the user what is open; they stop that one process, end the turn with archon workflow end-turn <run.id>, which discards its unfinished work, or keep waiting.',
   owner_lost:
-    'kind owner_lost is a run whose process is gone and that still holds its item and resource slot. It takes no answer: tell the user to resume or abandon it (archon workflow resume|abandon <run.id>), or, for an admitted start no process runs (start set), to run archon trigger execute <start.requestId> --host <start.hostId> once. Archon never ends it by itself.',
+    'kind owner_lost is a run whose process is gone and that still holds its item and resource slot. It takes no answer: tell the user to resume or abandon it (archon workflow resume <run.id>, or archon workflow abandon --run <run.id>), or, for an admitted start no process runs (start set), to run archon trigger execute <start.requestId> --host <start.hostId> once. Archon never ends it by itself.',
   overdue_wait:
     'kind overdue_wait is an item whose waits (waits) a completed run left are past their deadline. It takes no answer: the awaited event still meets it, a new run of waitingIn.workflow on the item replaces it, or archon workflow withdraw --ref <ref> closes it.',
   stopped:
     'kind stopped is an item whose last step (stoppedIn) left nothing to move it: an outcome no step followed, with no ask (summary says why), or a start its end or settled asks caused that was refused (limit, refused). It takes no answer: a new step on the item moves it on; a run of a workflow that observes the item (observes: true) does not. One whose failed.outcomeUnknown is set (any failed run, on an item or not, whose named nodes may or may not have done their write) is different: check what they did, then resume or abandon that run; a new run or ending the item does not clear it.',
   run_failed:
-    "kind run_failed is a failed top-level run (failedIn, failed.error) that no stop shows: it only observes its item (item set), it ran on no item, or it failed at launch, before its first node, whatever the state of its item. It takes no answer: tell the user what failed and only the ways to clear it that the entry allows. A later run of that workflow clears it (on the same item, or for a run on no item in the same project): with restart record, archon workflow run --supersedes <failedIn.runId>; with restart binding (a run on a pull request's head, which that command refuses), a new event its binding matches. Resuming it (archon workflow resume <failedIn.runId>) clears it only when resumable is true; abandoning it (archon workflow abandon <failedIn.runId>) always does.",
+    "kind run_failed is a failed top-level run (failedIn, failed.error) that no stop shows: it only observes its item (item set), it ran on no item, or it failed at launch, before its first node, whatever the state of its item. It takes no answer: tell the user what failed and only the ways to clear it that the entry allows. A later run of that workflow clears it (on the same item, or for a run on no item in the same project): with restart record, archon workflow run --supersedes <failedIn.runId>; with restart binding (a run on a pull request's head, which that command refuses), a new event its binding matches. Resuming it (archon workflow resume <failedIn.runId>) clears it only when resumable is true; abandoning it (archon workflow abandon --run <failedIn.runId>) always does.",
   refused_start:
     'kind refused_start is a start that was refused (start.reason, start.reasonText) and that no step on its item has answered since. It takes no answer: tell the user what to fix; a step on the item, or the binding starting again, closes it; archon trigger inspect <start.receiptId> shows the refusal.',
   preparation_lost:
@@ -276,7 +294,7 @@ function failedStopText(
   const next =
     unknown === undefined
       ? `start it again with archon workflow run --supersedes ${runId}, which closes this`
-      : `${unknown.length === 0 ? 'its outcome is' : `the outcome of ${unknown.join(', ')} is`} unknown, so check what it did, then resume it with archon workflow resume ${runId} or abandon it with archon workflow abandon ${runId}`;
+      : `${unknown.length === 0 ? 'its outcome is' : `the outcome of ${unknown.join(', ')} is`} unknown, so check what it did, then resume it with archon workflow resume ${runId} or abandon it with ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'abandon', runId)}`;
   return `attention: item '${ref}' stopped: run ${runId} (${workflow}) failed${failed.error === null ? '' : `: ${failed.error}`}. It takes no answer: ${next}.`;
 }
 
@@ -336,7 +354,7 @@ function takesNoAnswer(ref: string, item: TakesNoAnswerItem): string {
         ? `attention: run ${item.run.id} lost its owner and still holds what it took (its item, its resource slot). It takes no answer: ${item.observedStatus === 'pending' ? 'abandon' : 'resume or abandon'} the run.`
         : `attention: run ${item.run.id} was admitted but no process runs it, and it still holds what it took. It takes no answer: start it once with archon trigger execute ${item.start.requestId} --host ${item.start.hostId}, or abandon the run.`;
     case 'overdue_wait':
-      return `attention: item '${ref}' waits for ${item.waits.map(wait => `'${wait.event}' about ${wait.about}`).join(' or ')}, due ${item.deadline}. It takes no answer: the event meets it, a new run of ${item.waitingIn.workflow} on the item replaces it, or \`archon workflow withdraw --ref ${ref}\` closes it.`;
+      return `attention: item '${ref}' waits for ${item.waits.map(wait => `'${wait.event}' about ${waitAboutText(wait.about)}`).join(' or ')}, due ${item.deadline}. It takes no answer: the event meets it, a new run of ${item.waitingIn.workflow} on the item replaces it, or \`archon workflow withdraw --ref ${ref}\` closes it.`;
     case 'stopped':
       return stoppedText(ref, item);
     case 'run_failed':
@@ -434,4 +452,70 @@ async function answerItem(
       : `It does not continue from here: run \`${result.resumeCommand}\` from the CLI in its project.`;
   // The result repeats what was asked, so the user sees at once what the answer went to.
   return `Answered ${subject} with ${describe(answer)}. It asked:\n> ${item.message.replace(/\n/g, '\n> ')}\n${continues}`;
+}
+
+/**
+ * The label operation's raw input from the tool's arguments: every argument but `action`,
+ * with `item` as `ref`, so the operation's strict input schema judges them all as it does on
+ * every other surface. The flat tool schema carries `set` and `unset` as JSON strings; one
+ * that is given and does not decode refuses the whole write.
+ */
+function labelInput(
+  input: Record<string, unknown>
+): { ok: true; raw: Record<string, unknown> } | { ok: false; refusal: InputInvalidRefusal } {
+  const { action: _action, item, ...rest } = input;
+  const raw: Record<string, unknown> = { ...rest, ref: item };
+  for (const [key, shape] of [
+    ['set', 'a JSON object of labels, e.g. {"class":"ci"}'],
+    ['unset', 'a JSON array of label keys, e.g. ["urgency"]'],
+  ] as const) {
+    const value = input[key];
+    if (typeof value !== 'string') continue;
+    try {
+      raw[key] = JSON.parse(value);
+    } catch {
+      return { ok: false, refusal: { code: 'input_invalid', message: `${key} must be ${shape}` } };
+    }
+  }
+  return { ok: true, raw };
+}
+
+/** What the agent can do about a refused label write, beside the refusal itself. */
+function notLabeled(ref: string, refusal: LabelRefusal): string {
+  switch (refusal.code) {
+    case 'unknown_ref':
+      return `attention: nothing matches item '${ref}'. Call action=list and copy an item's ref.`;
+    case 'item_moved':
+      return `attention: item '${ref}' is over; its run now asks something else, as item '${refusal.movedTo}'. Call action=list and label what it asks now.`;
+    case 'takes_no_answer':
+      return takesNoAnswer(ref, refusal.item);
+    case 'item_closed':
+    case 'not_labelable':
+    case 'not_permitted':
+    case 'run_deleted':
+    case 'input_invalid':
+      return `attention: ${refusal.message}`;
+  }
+}
+
+/**
+ * Label the item the agent named, through the label operation. The reply's last line is the
+ * outcome as JSON, the envelope `archon workflow label --json` prints: the labels exactly as
+ * stored, or the refusal with its code, so nothing an agent acts on is read from prose.
+ */
+async function labelItem(
+  ctx: AttentionToolContext,
+  input: Record<string, unknown>
+): Promise<string> {
+  const ref = typeof input.item === 'string' ? input.item : '';
+  const decoded = labelInput(input);
+  const parsed = decoded.ok ? parseOperationInput(operatorOperations.label, decoded.raw) : decoded;
+  const outcome = parsed.ok
+    ? await operatorOperations.label.run(ctx, parsed.input, ctx.actor, SURFACE)
+    : parsed;
+  if (!outcome.ok)
+    return `${notLabeled(ref, outcome.refusal)}\n${JSON.stringify({ ok: false, refusal: outcome.refusal })}`;
+  const { result } = outcome;
+  log.info({ runId: result.runId, revision: result.revision }, 'attention_tool.labeled');
+  return `Labeled item '${result.ref}' (run ${result.runId}) at revision ${String(result.revision)}.\n${JSON.stringify({ ok: true, ...result })}`;
 }

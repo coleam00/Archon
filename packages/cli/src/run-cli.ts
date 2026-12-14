@@ -5,7 +5,6 @@
  * calls `runCli` with the env it loaded; a test calls it the same way.
  */
 import { writeJsonLine } from './utils/stdout';
-import { acceptedFlagsServing } from './accepted-flags';
 import { rejectFlags } from './dispatch-guards';
 import { resolveCliExitCode } from './utils/workflow-exit-code';
 import { trackerExit } from './utils/tracker-exit';
@@ -235,17 +234,17 @@ async function runParsedCommand(
   // parsed positionals so `archon <command> [--subcommand] --help` shows only
   // the matching slice instead of the full index.
   if (values.help) {
-    await printUsageFor(positionals);
+    await printUsageFor(positionals, values);
     await shutdownTelemetry();
     return 0;
   }
 
   // A flag the command does not read is refused before anything opens, as a parse error is,
   // so a mistaken flag cannot start work with its value dropped.
-  const refusal = rejectFlags(positionals, values, acceptedFlagsServing(operations.declarations));
+  const refusal = rejectFlags(positionals, values, operations.declarations);
   if (refusal) {
     await fail(json, refusal);
-    if (!json) await printUsageFor(positionals);
+    if (!json) await printUsageFor(positionals, values);
     await shutdownTelemetry();
     return 1;
   }
@@ -345,9 +344,9 @@ async function dispatchCommand(operations: CliOperations, base: CliRouteContext)
 
   if (command === 'forge') return await routes.runForge(ctx);
   if (command === 'script') return await routes.runScript(ctx);
-  if (command === 'workflow' && (subcommand === 'wake' || subcommand === 'signal')) {
+  if (command === 'workflow' && subcommand === 'wake') {
     const { runWorkflowContinuation } = await import('./routes/workflow-continuation');
-    return await runWorkflowContinuation(ctx, subcommand);
+    return await runWorkflowContinuation(ctx);
   }
   if (command === 'continue') return await routes.runRemovedContinue(ctx);
   if (command === 'provider') return await routes.runProvider(ctx);
@@ -520,10 +519,7 @@ async function dispatchGatedCommand(
   // over the workflow host its deps are built from.
   const operation = operationOf(operations.declarations, command, subcommand, ctx.values);
   if (operation !== undefined) {
-    // A write can open starts the CLI then prepares, which sets up worktrees: that needs
-    // GitHub App auth, so a write gets the execution host. A read stays usable without it.
-    const writes = operations.declarations[operation].http.method === 'post';
-    const route = await workflowRoutes.prepareWorkflowRoute(ctx, writes);
+    const route = await workflowRoutes.prepareWorkflowRoute(ctx);
     return await runOperation(route, operations, operation);
   }
   switch (command) {
@@ -568,22 +564,8 @@ async function dispatchGatedCommand(
           return await workflowRoutes.runWorkflowRuns(route);
         case 'resume':
           return await workflowRoutes.runWorkflowResume(route);
-        case 'pause':
-          return await workflowRoutes.runWorkflowPause(route);
-        case 'abandon':
-          return await workflowRoutes.runWorkflowAbandon(route);
         case 'end-turn':
           return await workflowRoutes.runWorkflowEndTurn(route);
-        case 'cancel':
-          return await workflowRoutes.runWorkflowCancel(route);
-        case 'approve':
-          return await workflowRoutes.runWorkflowApprove(route);
-        case 'reject':
-          return await workflowRoutes.runWorkflowReject(route);
-        case 'respond':
-          return await workflowRoutes.runWorkflowRespond(route);
-        case 'answer':
-          return await workflowRoutes.runWorkflowAnswer(route);
         case 'attention':
           return await workflowRoutes.runWorkflowAttention(route);
         case 'cleanup':

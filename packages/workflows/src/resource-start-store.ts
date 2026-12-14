@@ -1,4 +1,6 @@
 import type { ItemStart } from './schemas/item-role';
+import type { IHandOffStore } from './store/hand-off';
+export type * from './store/hand-off';
 import type { HeldItemStart, ItemNamingHeldStart } from './schemas/item-held-start';
 export type { HeldItemStart } from './schemas/item-held-start';
 import { checkoutHolder, type CheckoutHolders, type ReusableCheckout } from './checkout-keys';
@@ -21,6 +23,8 @@ import {
   type UsageLimit,
 } from './provider-usage-limits';
 import type { RunLimitState } from './schemas/run-limit';
+import type { ResourceCapacitySource, ResourceSlotInspection } from './schemas/resource-slot';
+export type { ResourceCapacitySource, ResourceSlotInspection } from './schemas/resource-slot';
 import type { StartRefusalReason, TriggerFileReport } from './schemas/run-metadata';
 import type { FileSettingRefusal } from './schemas/pack-settings';
 import type { BindingRefusal, CheckoutHeld, RefusalCause } from './schemas/binding-refusal';
@@ -106,6 +110,20 @@ export function recordedResourceCapacity(
 }
 
 /**
+ * The limit admission applies to a slot, and where it comes from: the install config's
+ * number (`installed`) wins over the capacity the slot recorded or the start declared. Every
+ * admission and every read that reports a limit decides it here.
+ */
+export function admissionCapacity(
+  installed: number | undefined,
+  recorded: number
+): { limit: number; source: ResourceCapacitySource } {
+  return installed === undefined
+    ? { limit: recorded, source: 'start' }
+    : { limit: installed, source: 'install_config' };
+}
+
+/**
  * The install's own number for a resource (`concurrency.resources.<resource>`), read at
  * every admission. It wins over the slot's recorded capacity; `undefined` leaves that.
  */
@@ -183,7 +201,7 @@ export interface RefusedStart {
   refusal: BindingRefusal;
   refusedAt: string;
   causedBy: RefusalCause | null;
-  /** `archon trigger retry` accepts it: its receipt names a run as its cause (`formOfSource`). */
+  /** `archon trigger retry` can start it again: it recorded its start (`refusedStartRetryable`). */
   retryable: boolean;
   codebase: { id: string; name: string; default_cwd: string } | null;
   item: WorkflowItem | null;
@@ -520,7 +538,7 @@ export interface DamagedStartReceipt {
 
 export type PendingStartBindingInspection = StartBindingInspection | DamagedStartReceipt;
 
-export interface IResourceStartStore {
+export interface IResourceStartStore extends IHandOffStore {
   /** Every hold and allow set. A store without holds reports none. */
   listHolds(): Promise<Holds>;
   /**
@@ -647,6 +665,13 @@ export interface IResourceStartStore {
    */
   listSkippedItemStarts(itemId: string): Promise<SkippedItemStart[]>;
   listQueuedResourceStartsForHost(hostId: string): Promise<QueuedResourceStartInspection[]>;
+  /**
+   * Every resource slot (or those `resources` names that have one), sorted by name: the limit
+   * admission applies (`admissionCapacity`), its live run holders and the queued starts a drain
+   * considers (a start a hold keeps is left out), as admission reads them. Provider slots are left out; `ai capacity` reports those. A read:
+   * it takes no writer lock and releases nothing.
+   */
+  listResourceSlots(options?: { resources?: readonly string[] }): Promise<ResourceSlotInspection[]>;
   /** The start limits on item `itemId`. A store without items reports none. */
   readItemStartLimits(itemId: string): Promise<ItemStartLimits>;
   /** The starts on item `itemId` whose status is `queued`, in queue order. */

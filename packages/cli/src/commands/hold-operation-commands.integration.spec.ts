@@ -1,4 +1,5 @@
 // @archon-test-isolated
+import '../test-support/in-process-executor';
 import { afterEach, beforeEach, expect, spyOn, test } from 'bun:test';
 import { mkdir, mkdtemp, realpath, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -12,11 +13,12 @@ import { closeDatabase, getDatabase, resetDatabase } from '@archon/core/db/conne
 import { createSqlWorkflowHost } from '@archon/core/workflows/sql-host';
 import { registerFolder } from '@archon/core/handlers/clone';
 import { captureCli } from '../test-support/command';
+import { failNextHandOff, queuedStarts } from '../test-support/in-process-executor';
 import { operatorOperationCommand } from './operator-operations';
 import { holdOperationEntries } from '@archon/core/operations/hold-operations';
 import { invokeOperation } from '@archon/core/operations/operation';
 import { triggerCommand } from './trigger';
-import { listLiveRuns, readHeldStarts } from './workflow-held-starts';
+import { listLiveRuns, readHeldStarts } from '@archon/core/workflows/live-runs';
 import { workflowStatusCommand } from './workflow-query';
 
 const saved = {
@@ -49,12 +51,9 @@ afterEach(async () => {
   await removeTempTree(root);
 });
 
-/** Run `call` and return each JSON document it wrote to stdout, and what it wrote to stderr. */
-async function captured(
-  call: () => Promise<unknown>
-): Promise<{ docs: unknown[]; stderr: string }> {
+/** Run `call` and return each JSON document it wrote to stdout; its stderr is kept quiet. */
+async function captured(call: () => Promise<unknown>): Promise<unknown[]> {
   const chunks: string[] = [];
-  const errors: string[] = [];
   const stdout = spyOn(process.stdout, 'write').mockImplementation(((
     chunk: unknown,
     callback?: () => void
@@ -63,10 +62,9 @@ async function captured(
     callback?.();
     return true;
   }) as typeof process.stdout.write);
-  const stderr = spyOn(process.stderr, 'write').mockImplementation(((chunk: unknown) => {
-    errors.push(String(chunk));
-    return true;
-  }) as typeof process.stderr.write);
+  const stderr = spyOn(process.stderr, 'write').mockImplementation(
+    (() => true) as typeof process.stderr.write
+  );
   try {
     await call();
   } finally {
@@ -74,32 +72,31 @@ async function captured(
     stderr.mockRestore();
   }
   // `writeJsonLine` writes each document whole, pretty-printed; log records share the stream.
-  const docs = chunks
+  return chunks
     .map(chunk => JSON.parse(chunk) as unknown)
     .filter(doc => !(typeof doc === 'object' && doc !== null && 'level' in doc && 'msg' in doc));
-  return { docs, stderr: errors.join('') };
 }
 
 async function jsonLines(call: () => Promise<unknown>): Promise<unknown[]> {
-  return (await captured(call)).docs;
+  return captured(call);
 }
 
 /**
- * `archon hold <action> --json` with `flags`, through the operator table: its exit status,
- * its JSON and what it wrote to stderr.
+ * `archon hold <action> --json` with `flags`, through the operator table as it ships: its exit
+ * status and its JSON. A lift's or an allow's drain hands each start it
+ * admits to the in-process executor (`queuedStarts`).
  */
 async function holdOp(
   host: WorkflowHost,
   action: 'set' | 'allow' | 'lift' | 'list',
-  flags: Record<string, string>,
-  dispatch: (requestId: string) => Promise<null>
-): Promise<{ status: number; json: unknown; stderr: string }> {
+  flags: Record<string, string>
+): Promise<{ status: number; json: unknown }> {
   const name: OperatorOperationName = `hold-${action}`;
   let status = -1;
-  const { docs, stderr } = await captured(async () => {
-    status = await operatorOperationCommand(host, name, flags, true, dispatch);
+  const docs = await captured(async () => {
+    status = await operatorOperationCommand(host, name, flags, true, process.env);
   });
-  return { status, json: docs[0], stderr };
+  return { status, json: docs[0] };
 }
 
 /**
@@ -158,7 +155,7 @@ test('a fire under the hold is listed as held and starts exactly once after the 
     return null;
   };
 
-  const set = await holdOp(host, 'set', { as: 'operator' }, dispatch);
+  const set = await holdOp(host, 'set', { as: 'operator' });
   expect(set.status).toBe(0);
   const hold = (set.json as { hold: { setBy: string; setAt: string } }).hold;
   expect(hold.setBy).toBe('operator');
@@ -202,7 +199,7 @@ test('a fire under the hold is listed as held and starts exactly once after the 
 
   // A host named only by ARCHON_TRIGGER_HOST is not one this install drains.
   process.env.ARCHON_TRIGGER_HOST = 'other-host';
-  const lifted = await holdOp(host, 'lift', {}, dispatch);
+  const lifted = await holdOp(host, 'lift', {});
   expect(lifted.status).toBe(0);
   // Both starts wait once the hold is gone; the lift drains only the host a trigger file here
   // names, so it admits the first, exactly once.
@@ -213,10 +210,13 @@ test('a fire under the hold is listed as held and starts exactly once after the 
     allows: [],
     stillHeld: [],
     waitingHosts: ['host', 'other-host'],
+    drainedHosts: ['host'],
+    failures: [],
   });
   const admitted = (await host.deps.store.getStartReceipt(receiptId))?.bindings[0]?.disposition;
   if (admitted?.status !== 'admitted') throw new Error('Expected the lift to admit the held start');
-  expect(dispatched).toEqual([admitted.requestId]);
+  expect(dispatched).toEqual([]);
+  expect(queuedStarts()).toEqual([{ requestId: admitted.requestId, hostId: 'host' }]);
   const [after] = await jsonLines(() => triggerCommand(host, 'list', [], {}, { dispatch }));
   expect(after).toEqual([
     expect.objectContaining({ id: elsewhereId, holds: [] }),
@@ -226,7 +226,8 @@ test('a fire under the hold is listed as held and starts exactly once after the 
   expect((await host.deps.store.getStartReceipt(elsewhereId))?.bindings[0]?.status).toBe('pending');
   // A later drain of the host starts nothing twice.
   await jsonLines(() => triggerCommand(host, 'drain', [], { host: 'host' }, { dispatch }));
-  expect(dispatched).toEqual([admitted.requestId]);
+  expect(dispatched).toEqual([]);
+  expect(queuedStarts()).toHaveLength(1);
 });
 
 test('the oldest held hand start is listed behind more newer pending runs than one read returns', async () => {
@@ -268,11 +269,10 @@ test('a project hold outlives the install lift, which names it as what still kee
   await mkdir(project, { recursive: true });
   const host = createSqlWorkflowHost();
   await registerFolder(host.records.codebases, project, 'archon');
-  const dispatch = async (): Promise<null> => null;
   const hold = async (
     action: 'set' | 'allow' | 'lift' | 'list',
     flags: { project?: string; item?: string; reason?: string } = {}
-  ) => (await holdOp(host, action, flags, dispatch)).json;
+  ) => (await holdOp(host, action, flags)).json;
 
   const install = (await hold('set', { reason: 'update' })) as { hold: { id: string } };
   const onProject = (await hold('set', { project: 'archon' })) as {
@@ -349,7 +349,7 @@ test('a fire on a held item is not admitted by a drain, and starts once after th
     return null;
   };
   const onItem = { project: 'portable', item: 'WO-1' };
-  expect((await holdOp(host, 'set', onItem, dispatch)).status).toBe(0);
+  expect((await holdOp(host, 'set', onItem)).status).toBe(0);
   const [fired] = await jsonLines(() =>
     triggerCommand(host, 'fire', [], { binding: config, item: 'WO-1' }, { dispatch })
   );
@@ -363,10 +363,11 @@ test('a fire on a held item is not admitted by a drain, and starts once after th
   expect(dispatched).toEqual([]);
   expect((await host.deps.store.getStartReceipt(receiptId))?.bindings[0]?.status).toBe('pending');
 
-  expect((await holdOp(host, 'lift', onItem, dispatch)).status).toBe(0);
+  expect((await holdOp(host, 'lift', onItem)).status).toBe(0);
   const admitted = (await host.deps.store.getStartReceipt(receiptId))?.bindings[0]?.disposition;
   if (admitted?.status !== 'admitted') throw new Error('Expected the lift to admit the start');
-  expect(dispatched).toEqual([admitted.requestId]);
+  expect(dispatched).toEqual([]);
+  expect(queuedStarts().map(start => start.requestId)).toEqual([admitted.requestId]);
 });
 
 test('an item hold set while a start is prepared refuses it at admission, under the lock', async () => {
@@ -383,9 +384,12 @@ test('an item hold set while a start is prepared refuses it at admission, under 
   const completing = spyOn(host.deps.store, 'completeStartBindingPreparation').mockImplementation(
     async input => {
       const deps = {
-        store: host.deps.store,
-        codebases: host.records.codebases,
-        users: host.records.users,
+        holds: {
+          store: host.deps.store,
+          codebases: host.records.codebases,
+          roleOf: async () => undefined,
+        },
+        drainQueuedStarts: async () => ({ hostIds: [], failures: [] }),
       };
       const set = await invokeOperation(
         holdOperationEntries['hold-set'],
@@ -406,26 +410,31 @@ test('an item hold set while a start is prepared refuses it at admission, under 
   expect(dispatched).toEqual([]);
   expect((await host.deps.store.getStartReceipt(receiptId))?.bindings[0]?.status).toBe('pending');
 
-  expect((await holdOp(host, 'lift', onItem, dispatch)).status).toBe(0);
+  expect((await holdOp(host, 'lift', onItem)).status).toBe(0);
   const admitted = (await host.deps.store.getStartReceipt(receiptId))?.bindings[0]?.disposition;
   if (admitted?.status !== 'admitted') throw new Error('Expected the lift to admit the start');
-  expect(dispatched).toEqual([admitted.requestId]);
+  expect(dispatched).toEqual([]);
+  expect(queuedStarts().map(start => start.requestId)).toEqual([admitted.requestId]);
 });
 
-test('a lift whose start fails still lifts, exits 0 and names the retry for its host', async () => {
+test('a lift whose start fails still lifts, exits 0, and reports a failure, not a drain', async () => {
   const { host, config } = await firedProject();
   const noDispatch = async (): Promise<null> => null;
-  expect((await holdOp(host, 'set', {}, noDispatch)).status).toBe(0);
+  expect((await holdOp(host, 'set', {})).status).toBe(0);
   await jsonLines(() =>
     triggerCommand(host, 'fire', [], { binding: config }, { dispatch: noDispatch })
   );
 
-  const lifted = await holdOp(host, 'lift', {}, async () => {
-    throw new Error('the executor did not start');
-  });
+  failNextHandOff(new Error('the executor did not start'));
+  const lifted = await holdOp(host, 'lift', {});
   expect(lifted.status).toBe(0);
-  expect(lifted.json).toMatchObject({ ok: true, lifted: 'hold', waitingHosts: ['host'] });
-  expect(lifted.stderr).toContain('archon trigger drain --host host');
+  expect(lifted.json).toMatchObject({
+    ok: true,
+    lifted: 'hold',
+    waitingHosts: ['host'],
+    drainedHosts: [],
+    failures: [{ hostId: 'host', error: expect.stringContaining('the executor did not start') }],
+  });
   expect((await host.deps.store.listHolds()).holds).toEqual([]);
 });
 

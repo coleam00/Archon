@@ -6,10 +6,9 @@
  *
  * This module is the one place that turns an operator's `project` and `item` into a hold
  * target and decides who may write a hold. What a hold keeps stays the store's
- * (`keepingHolds`). A write records and returns store facts: it starts nothing. Each surface
- * starts what a lift or allow opened the way it starts any waiting start (the CLI drains its
- * install's hosts, a server's continuation tick drains its own), so `waitingHosts` names the
- * hosts that have a start no hold keeps.
+ * (`keepingHolds`). A lift or allow then drains the queued starts this process drains
+ * (`drainQueuedStarts`, which each surface supplies, as for a capacity change), so what the
+ * write opened starts at once; a failed drain is reported and never fails the write.
  */
 import {
   heldStartSchema,
@@ -29,6 +28,7 @@ import {
   ambiguousProjectNameMessage,
   resolveProjectReference,
 } from '../services/project-reference';
+import type { UserRole } from '../schemas/user';
 import type { IWorkflowHostStore } from '../workflows/host-store';
 import { projectRefForCodebase } from './attention-queue';
 import {
@@ -38,17 +38,24 @@ import {
   type RefusedOutcome,
 } from './operation';
 import { operatorDeclarations } from './operator-declarations';
+import { queuedStartDrainFailureSchema, type QueuedStartDrainDeps } from './queued-start-drain';
 import { authorizeRunAction, requireStartActor, type RunActor } from './run-authorization';
 
-/** What the hold operations read and write. */
-export interface HoldDeps {
-  store: Pick<
-    IWorkflowStore,
-    'setHold' | 'allowHold' | 'liftHold' | 'listHolds' | 'listHeldStarts'
-  >;
-  codebases: Pick<IWorkflowHostStore['codebases'], 'listCodebases'>;
-  users: Pick<IWorkflowHostStore['users'], 'getUserById'>;
-}
+/**
+ * What the hold operations read and write: the store's holds, the registered projects a
+ * target names, a caller's role, and the drain a lift or allow runs once it is written.
+ */
+export type HoldDeps = QueuedStartDrainDeps & {
+  holds: {
+    store: Pick<
+      IWorkflowStore,
+      'setHold' | 'allowHold' | 'liftHold' | 'listHolds' | 'listHeldStarts'
+    >;
+    codebases: Pick<IWorkflowHostStore['codebases'], 'listCodebases'>;
+    /** The role of a signed-in caller, for the operator-or-admin rule. */
+    roleOf(userId: string): Promise<UserRole | undefined>;
+  };
+};
 
 const message = z.string();
 
@@ -123,7 +130,7 @@ async function projectTarget(
   project: string,
   item: string | undefined
 ): Promise<Resolved<AllowTarget>> {
-  const codebases = await deps.codebases.listCodebases();
+  const codebases = await deps.holds.codebases.listCodebases();
   const reference = resolveProjectReference(codebases, project);
   if (reference.kind === 'ambiguous')
     return refuse({
@@ -171,8 +178,7 @@ async function holder(
   via: RecordSurface
 ): Promise<string | undefined> {
   const known = requireStartActor(actor);
-  const role =
-    known.kind === 'user' ? (await deps.users.getUserById(known.userId))?.role : undefined;
+  const role = known.kind === 'user' ? await deps.holds.roleOf(known.userId) : undefined;
   if (!authorizeRunAction(known, null, role)) return undefined;
   if (known.kind === 'user') return known.userId;
   return known.kind === 'operator' ? (known.declared ?? via) : via;
@@ -221,10 +227,23 @@ export function openedBy(
   return { stillHeld, waitingHosts };
 }
 
+/**
+ * What a lift or allow left and started: `stillHeld` and `waitingHosts` as `openedBy` reads
+ * them at the write, then the hosts the drain after it drained and the drains that failed.
+ */
 const opened = {
   stillHeld: z.array(heldStartSchema),
   waitingHosts: z.array(z.string()),
+  drainedHosts: z.array(z.string()),
+  failures: z.array(queuedStartDrainFailureSchema),
 };
+
+/** Read what the write opened against `before`, then drain what it let start. */
+async function startOpened(deps: HoldDeps, before: readonly HeldStart[]) {
+  const left = openedBy(before, await deps.holds.store.listHeldStarts());
+  const drained = await deps.drainQueuedStarts();
+  return { ...left, drainedHosts: drained.hostIds, failures: drained.failures };
+}
 
 export const setHoldInputSchema = z
   .strictObject({
@@ -249,7 +268,7 @@ const set = operation(operatorDeclarations['hold-set'], {
     const setBy = await holder(deps, actor, via);
     if (setBy === undefined) return refuse(NOT_PERMITTED);
     try {
-      const { hold, alreadySet } = await deps.store.setHold({
+      const { hold, alreadySet } = await deps.holds.store.setHold({
         target: resolved.target,
         setBy,
         reason: input.reason ?? null,
@@ -296,15 +315,14 @@ const allow = operation(operatorDeclarations['hold-allow'], {
     const setBy = await holder(deps, actor, via);
     if (setBy === undefined) return refuse(NOT_PERMITTED);
     // Two reads around the write, not a lock: they say what the write opened.
-    const before = await deps.store.listHeldStarts();
+    const before = await deps.holds.store.listHeldStarts();
     try {
-      const { allows, alreadySet } = await deps.store.allowHold({
+      const { allows, alreadySet } = await deps.holds.store.allowHold({
         target: resolved.target,
         setBy,
         reason: input.reason ?? null,
       });
-      const after = await deps.store.listHeldStarts();
-      return { ok: true, result: { allows, alreadySet, ...openedBy(before, after) } };
+      return { ok: true, result: { allows, alreadySet, ...(await startOpened(deps, before)) } };
     } catch (error) {
       if (error instanceof HoldRefusedError && error.code !== 'allowed')
         return refuse({ code: error.code, message: error.message });
@@ -343,15 +361,14 @@ const lift = operation(operatorDeclarations['hold-lift'], {
     const resolved = await holdTarget(deps, input);
     if (!resolved.ok) return resolved;
     if ((await holder(deps, actor, via)) === undefined) return refuse(NOT_PERMITTED);
-    const before = await deps.store.listHeldStarts();
-    const lifted = await deps.store.liftHold(resolved.target);
+    const before = await deps.holds.store.listHeldStarts();
+    const lifted = await deps.holds.store.liftHold(resolved.target);
     if (lifted.lifted === null)
       return refuse({
         code: 'nothing_to_lift',
         message: `Nothing is held or allowed on ${describeHoldTarget(resolved.target)}.`,
       });
-    const left = openedBy(before, await deps.store.listHeldStarts());
-    return { ok: true, result: { ...lifted, ...left } };
+    return { ok: true, result: { ...lifted, ...(await startOpened(deps, before)) } };
   },
 });
 
@@ -360,7 +377,7 @@ const list = operation(operatorDeclarations['hold-list'], {
   input: z.strictObject({}),
   result: holdsSchema,
   refusals: { set: holdRefusals, codes: [] },
-  run: async deps => ({ ok: true, result: await deps.store.listHolds() }),
+  run: async deps => ({ ok: true, result: await deps.holds.store.listHolds() }),
 });
 
 /** The hold operations; each is an entry on the operator table. */

@@ -99,6 +99,27 @@ describe('workflow run API cost metadata', () => {
   );
 });
 
+describe('workflow run API event wait ref', () => {
+  test('both serializers show the ref of the event wait a paused run sits at, and null otherwise', () => {
+    const wait = {
+      owner: 'node',
+      nodeId: 'checks',
+      kind: 'event',
+      event: 'checks.complete',
+      pauseId: 'pause-1',
+      waitingSince: '2026-10-15T09:00:00.000Z',
+      resumeAt: '2026-10-15T10:00:00.000Z',
+    };
+    const paused = { ...MOCK_RUNNING_RUN, status: 'paused' as const, metadata: { wait } };
+    const serialized = (run: typeof paused | typeof MOCK_RUNNING_RUN) => [
+      toApiWorkflowRun(run),
+      toApiDashboardWorkflowRun(makeDashboardWorkflowRun(run), null, null),
+    ];
+    for (const wire of serialized(paused)) expect(wire.event_wait_ref).toBe(`${paused.id}:pause-1`);
+    for (const wire of serialized(MOCK_RUNNING_RUN)) expect(wire.event_wait_ref).toBeNull();
+  });
+});
+
 describe('workflow run API wait metadata', () => {
   // Each case drives the two history reads itself, so every case starts from the empty
   // history rather than from whatever the previous one left queued.
@@ -1294,36 +1315,37 @@ describe('GET /api/dashboard/runs', () => {
       });
     });
 
-    test('serves a run whose node records cannot be read without progress, and the rest with it', async () => {
+    // A damaged row is the engine reader's to judge (`readNodeRow`): the run is served, its node
+    // failed with an unknown outcome. Only a read that fails outright leaves a run without
+    // progress, and the rest are served with it.
+    test('serves a run whose node record cannot be read, and one whose read fails without progress', async () => {
       const damaged = { ...MOCK_RUNNING_RUN, id: 'run-uuid-8' };
+      const unread = { ...MOCK_RUNNING_RUN, id: 'run-uuid-9' };
       mockListDashboardRuns.mockImplementationOnce(async () =>
         makeDashboardRunsResult({
-          runs: [damaged, MOCK_RUNNING_RUN].map(makeDashboardWorkflowRun),
+          runs: [damaged, unread].map(makeDashboardWorkflowRun),
         })
       );
-      for (const _run of [damaged, MOCK_RUNNING_RUN])
-        mockListEventsForRuns.mockImplementationOnce(
-          async runIds =>
-            new Map(
-              runIds.map(id => [
-                id,
-                [
-                  nodeEvent(
-                    id,
-                    'node_started',
-                    'build',
-                    // Execution metadata with its required keys missing.
-                    id === damaged.id ? { node: { id: 'build', kind: 'exec', runtime: 'sh' } } : {}
-                  ),
-                ],
-              ])
-            )
-        );
+      // Execution metadata with its required keys missing: the record fails its check.
+      mockListEventsForRuns.mockImplementationOnce(
+        async runIds =>
+          new Map(
+            runIds.map(id => [
+              id,
+              [nodeEvent(id, 'node_started', 'build', { node: { id: 'build', kind: 'exec' } })],
+            ])
+          )
+      );
+      mockListEventsForRuns.mockImplementationOnce(async () => {
+        throw new Error('database is busy');
+      });
 
-      const [unreadable, readable] = await listProgress();
+      const [failed, none] = await listProgress();
 
-      expect(unreadable).toBeNull();
-      expect(readable?.steps).toEqual([{ node_id: 'build', state: 'running' }]);
+      expect(failed?.steps).toEqual([
+        expect.objectContaining({ node_id: 'build', state: 'failed' }),
+      ]);
+      expect(none).toBeNull();
     });
 
     test('serves each step the model binding its start recorded, and a command none but its mark', async () => {
@@ -1667,5 +1689,17 @@ describe('removed run routes', () => {
     const run = doc.paths['/api/workflows/runs/{runId}'];
     expect(run?.get).toBeDefined();
     expect(run?.delete).toBeUndefined();
+  });
+
+  test('a pause is answered only at /api/attention/answer, never by a run gate route', async () => {
+    const { app } = makeApp();
+    const doc = (await (await app.request('/api/openapi.json')).json()) as ReturnType<
+      typeof app.getOpenAPIDocument
+    >;
+    for (const action of ['approve', 'reject', 'respond', 'answer'])
+      expect(doc.paths[`/api/workflows/runs/{runId}/${action}`]).toBeUndefined();
+    expect(doc.paths['/api/attention/answer']?.post).toBeDefined();
+    const response = await app.request('/api/workflows/runs/run-1/approve', { method: 'POST' });
+    expect(response.status).toBe(404);
   });
 });

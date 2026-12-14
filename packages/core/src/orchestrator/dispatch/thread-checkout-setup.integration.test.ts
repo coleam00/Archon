@@ -7,9 +7,11 @@
  */
 import { expect, test } from 'bun:test';
 import { existsSync } from 'node:fs';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createCodebase } from '../../db/codebases';
+import { getOrCreateConversation } from '../../db/conversations';
+import { handleMessage } from '../orchestrator-agent';
 import { getDatabase } from '../../db/connection';
 import { createWorkflowDeps } from '../../workflows/store-adapter';
 import { createSqlWorkflowOperations } from '../../workflows/sql-host';
@@ -36,6 +38,7 @@ useThreadRunFixture();
  */
 async function coldThreadCheckout(): Promise<{
   setupStarted: string;
+  setupReleased: string;
   releaseSetup: () => Promise<void>;
 }> {
   const { root, project } = threadRunPaths();
@@ -66,7 +69,7 @@ async function coldThreadCheckout(): Promise<{
       join(project, '.archon', 'workflows', `${name}.yaml`),
       body.replace('worktree:\n  enabled: false\n', '')
     );
-  return { setupStarted, releaseSetup: () => writeFile(setupReleased, '') };
+  return { setupStarted, setupReleased, releaseSetup: () => writeFile(setupReleased, '') };
 }
 
 /** Start `gated-wt`, then `next-wt` while the first start is still setting up the worktree. */
@@ -152,4 +155,98 @@ test("a project switch typed while the thread's worktree is set up keeps the swi
     [THREAD]
   );
   expect(rows[0]).toEqual({ codebase_id: otherId, isolation_env_id: null });
+}, 60_000);
+
+/**
+ * A completed `next-wt` run started in another thread of the project, whose worktree survives:
+ * a run to adopt. Its own setup is not held. The workflows are committed first, since an
+ * adoption reads its workflow from the adopted worktree.
+ */
+async function completedRunInWorktree(
+  codebaseId: string,
+  setupReleased: string
+): Promise<{ id: string; workingPath: string }> {
+  const commit = Bun.spawnSync(
+    ['sh', '-c', 'git add -A && git -c user.name=t -c user.email=t@t commit -q -m workflows'],
+    { cwd: threadRunPaths().project }
+  );
+  expect(commit.exitCode, commit.stderr.toString()).toBe(0);
+  await writeFile(setupReleased, '');
+  const elsewhere = 'C2:1700000000.000200';
+  await getOrCreateConversation('slack', elsewhere, codebaseId);
+  const detached: Promise<void>[] = [];
+  await handleMessage(
+    {
+      capabilities: { messagePersistence: 'core' },
+      sendMessage: async () => {},
+      ensureThread: async id => id,
+      getStreamingMode: () => 'batch',
+      getPlatformType: () => 'slack',
+      start: async () => {},
+      stop: () => {},
+    },
+    elsewhere,
+    '/workflow run next-wt',
+    {
+      actor: { kind: 'operator' },
+      isolationHints: { workflowType: 'thread', workflowId: elsewhere },
+      onRunDetached: ({ settled }) => detached.push(settled),
+    }
+  );
+  await Promise.all(detached);
+  const { rows } = await getDatabase().query<{
+    id: string;
+    status: string;
+    working_path: string | null;
+  }>(
+    "SELECT id, status, working_path FROM remote_agent_workflow_runs WHERE workflow_name = 'next-wt'"
+  );
+  const run = rows[0];
+  expect(run?.status).toBe('completed');
+  if (!run?.working_path) throw new Error('the adopted run recorded no working path');
+  expect(existsSync(run.working_path)).toBe(true);
+  await rm(setupReleased);
+  return { id: run.id, workingPath: run.working_path };
+}
+
+test("an adoption queued behind the thread's worktree setup keeps a project switch's binding, and runs in the adopted worktree", async () => {
+  const { setupStarted, setupReleased, releaseSetup } = await coldThreadCheckout();
+  const other = join(threadRunPaths().root, 'other');
+  await mkdir(other, { recursive: true });
+  const { id: otherId } = await createCodebase({ name: 'other', default_cwd: other });
+  const thread = await openThread();
+  const { rows: threadRows } = await getDatabase().query<{ codebase_id: string }>(
+    'SELECT codebase_id FROM remote_agent_conversations WHERE platform_conversation_id = $1',
+    [THREAD]
+  );
+  const adopted = await completedRunInWorktree(threadRows[0]?.codebase_id ?? '', setupReleased);
+
+  await thread.type('/workflow run gated-wt');
+  const holder = (await runOf('gated-wt')).id;
+  await waitFor(() => existsSync(setupStarted), 'the worktree setup to start');
+  await thread.type('/workflow run next-wt', { adoptRunId: adopted.id });
+  expect((await postedInThread(thread, 'being prepared by run')).text).toContain(holder);
+  await thread.type('/setproject other');
+  await releaseSetup();
+
+  await paused(holder, 'review');
+  await postedInThread(thread, 'Adopting prior run');
+  await thread.settled();
+  const { rows: adopters } = await getDatabase().query<{
+    status: string;
+    working_path: string | null;
+  }>('SELECT status, working_path FROM remote_agent_workflow_runs WHERE adopted_from_run_id = $1', [
+    adopted.id,
+  ]);
+  // The adopting run keeps the checkout it adopted; the thread keeps the switch's binding.
+  expect(adopters).toEqual([{ status: 'completed', working_path: adopted.workingPath }]);
+  const { rows } = await getDatabase().query<{
+    codebase_id: string | null;
+    cwd: string | null;
+    isolation_env_id: string | null;
+  }>(
+    'SELECT codebase_id, cwd, isolation_env_id FROM remote_agent_conversations WHERE platform_conversation_id = $1',
+    [THREAD]
+  );
+  expect(rows[0]).toEqual({ codebase_id: otherId, cwd: null, isolation_env_id: null });
 }, 60_000);

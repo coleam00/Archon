@@ -201,7 +201,7 @@ Put install credentials such as `GH_TOKEN` in `~/.archon/.env`. Archon's own env
 
 ## Who can act on a run
 
-Approve, reject, respond, resume, cancel, abandon, signal and delete are authorized in core operations. `/reset` authorizes every resumable run in the conversation atomically before cancelling any of them. A refusal records no decision, changes no run, and stops no owner. HTTP returns 403; chat, forge comments, tools and Slack buttons report the refusal. Reads remain open.
+Answers, resume, cancel, abandon, signal and delete are authorized in core operations. `/reset` authorizes every resumable run in the conversation atomically before cancelling any of them. A refusal records no decision, changes no run, and stops no owner. HTTP returns 403; chat, forge comments, tools and Slack buttons report the refusal. Reads remain open.
 
 | Actor | Run with a starter | Run with no recorded starter |
 | --- | --- | --- |
@@ -215,3 +215,11 @@ The CLI is always the local operator. On a single-user install (web auth off and
 Roles are read on each action. An operator can grant admin with `archon user role <user-id> admin`. Users are identified per platform: a member who starts a run on Slack cannot approve it from the web with a separate identity. Named gate approvers are not supported.
 
 Existing users keep their admin role on upgrade. Existing multi-user installs stay unprotected until the operator demotes users with `archon user role <user-id> member`.
+
+### Worktree cleanup
+
+Cleaning up worktrees, by age (`POST /api/isolation/cleanup/stale`) or merged (`POST /api/isolation/cleanup/merged`), reaches every project in the install, so it has no starter: only the local operator or an admin may run it. Anyone else is refused with 403 `not_permitted` before anything is read or removed. The CLI and the cleanup timer that `archon isolation cleanup schedule install` installs act as the operator. Listing worktrees (`GET /api/isolation/environments`) changes nothing and is open.
+
+## Who can change a project
+
+A project has no starter, so changing its base branch or removing it follows the column for a run with no recorded starter: only the local operator or an admin may. This holds for [`archon project set`](/reference/cli/#project-set) and [`project remove`](/reference/cli/#project-remove), `POST /api/projects/base-branch` and `POST /api/projects/remove`, and chat's `/remove-project`. Anyone else is refused before the project is read, and nothing changes: HTTP answers 403 with the refusal `not_permitted`, and chat replies with the refusal. A caller whose user record cannot be looked up gets 503 over HTTP.

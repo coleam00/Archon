@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { runAttentionLines } from './attention-text';
+import { runAttentionLines, stopCause } from './attention-text';
 import { CLI_WORKFLOW_SURFACE } from './deps';
 import type { RunAttentionInput } from './schemas/run-attention';
 
@@ -91,7 +91,7 @@ describe('runAttentionLines', () => {
     expect(runAttentionLines(CHAT, run)).toEqual([
       "Waiting out a provider usage or rate limit at 'build'; tries again by itself at 2026-12-01T11:00:00.000Z",
       'Retry sooner: `archon workflow resume run-1`',
-      'Stop it: `archon workflow abandon run-1`',
+      'Stop it: `archon workflow abandon --run run-1`',
     ]);
   });
 
@@ -130,5 +130,52 @@ describe('runAttentionLines', () => {
 
   test('a terminal run needs nothing', () => {
     expect(runAttentionLines(CHAT, { id: ID, status: 'completed', metadata: {} })).toEqual([]);
+  });
+});
+
+describe('stopCause', () => {
+  const refusal = {
+    receiptId: 'r-1',
+    bindingId: 'b-1',
+    workflow: 'review',
+    refusedAt: '2026-12-01T10:00:00.000Z',
+  };
+
+  test('says each cause in words, joined, without naming the run', () => {
+    expect(
+      stopCause({
+        limit: {
+          name: 'fix-loop',
+          starts: 2,
+          granted: 1,
+          used: 3,
+          bindingId: 'b-0',
+          workflow: 'fix',
+        },
+        refused: [
+          { ...refusal, reason: 'no_default_provider' },
+          {
+            ...refusal,
+            workflow: 'ship',
+            reason: 'launch_preparation_failed',
+            binding: {
+              file: 'triggers/ship.yaml',
+              reason: 'it names no stage ship',
+              fix: 'edit it',
+            },
+          },
+        ],
+        handOffIncomplete: [{ file: 'triggers/a.yaml', reason: 'bad yaml', fix: 'edit it' }],
+      })
+    ).toBe(
+      "its start of fix was refused at start limit 'fix-loop': 3 of 3 starts used" +
+        ' and the start of review was refused: no default AI provider is set' +
+        ' and the start of ship was refused: it names no stage ship' +
+        ' and its hand-off may be incomplete: a trigger file that may bind its end does not read'
+    );
+  });
+
+  test('is undefined for a stop that records no cause', () => {
+    expect(stopCause({})).toBeUndefined();
   });
 });

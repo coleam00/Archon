@@ -50,7 +50,7 @@ export function defaultWakeIntervalSeconds(platform: NodeJS.Platform = process.p
 
 /**
  * One job per install: the id is keyed on the home's identity, so any spelling of
- * `ARCHON_HOME` names the same job. The job records the home as spelled, as every other
+ * `ARCHON_HOME` names the same job. The job records the resolved home, as every other
  * process on the install reads it.
  */
 export function workflowWakeScheduleTarget(): NativeScheduleTarget {

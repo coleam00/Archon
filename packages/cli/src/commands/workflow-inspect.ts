@@ -26,6 +26,7 @@ import {
   runAttention,
 } from '@archon/workflows/schemas/workflow-run';
 import { operatorPause } from '@archon/workflows/schemas/operator-pause';
+import { printEventWaitLine } from './event-wait-text';
 import {
   childBlockLines,
   runAttentionLines,
@@ -38,7 +39,7 @@ import type {
   WorkflowRunStatus,
   ExecutionOwnerRecord,
 } from '@archon/workflows/schemas/workflow-run';
-import { CLI_WORKFLOW_SURFACE } from '@archon/workflows/deps';
+import { CLI_WORKFLOW_SURFACE, spellRunCommand } from '@archon/workflows/deps';
 import { pauseAnswerLines } from '@archon/workflows/pause-answer';
 import { writeJsonLine, writeStderr } from '../utils/stdout';
 import { getLog } from './workflow-shared';
@@ -98,10 +99,11 @@ export async function printStatusRun(
   // Only a run reported unreachable has a move to name; `unknown` has none.
   const ownerLine =
     owner === 'unreachable'
-      ? `unreachable — resume: archon workflow resume ${run.id}   abandon: archon workflow abandon ${run.id}`
+      ? `unreachable — resume: archon workflow resume ${run.id}   abandon: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'abandon', run.id)}`
       : (owner ?? null);
   if (ownerLine !== null) console.log(`  Owner:  ${ownerLine}`);
   for (const line of runAttentionLines(CLI_WORKFLOW_SURFACE, run)) console.log(`  ${line}`);
+  printEventWaitLine(run);
   await printStallMessages(host, run);
   const outcome = displayedRunOutcome(run);
   if (outcome !== null) console.log(`  Authored outcome: ${outcome}`);
@@ -206,7 +208,7 @@ export function formatWaitOutcome(watchedRunId: string, result: RunWaitResult): 
       return (
         `Run ${watchedRunId} lost its execution owner while still ${result.observedStatus}. ` +
         'The run was not changed. After verifying its work has stopped, run: ' +
-        `archon workflow abandon ${watchedRunId}`
+        spellRunCommand(CLI_WORKFLOW_SURFACE, 'abandon', watchedRunId)
       );
     case 'attention':
       break;
@@ -631,7 +633,7 @@ function printWaitLines(run: WorkflowRun): void {
     case 'quota':
       return;
     case 'event':
-      console.log(`  Wait:   event '${waitMeta.event ?? '?'}' until ${waitMeta.resumeAt}`);
+      printEventWaitLine(run);
       return;
     case 'time':
       console.log(`  Wait:   until ${waitMeta.resumeAt}`);

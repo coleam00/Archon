@@ -33,6 +33,7 @@ import { retainsWorkspace, unknownPlatformReason } from '../../platforms/registr
 import * as codebaseDb from '../../db/codebases';
 import { countUnpushedCommits, listRemoteTips } from './run-lock';
 import { getLog } from './log';
+import { CLI_WORKFLOW_SURFACE, spellRunCommand } from '@archon/workflows/deps';
 
 export interface ReleasedWorktree {
   path: string;
@@ -337,7 +338,7 @@ export async function reclaimRunWorktree(
     const next =
       err instanceof WorktreeLeftoverError
         ? ''
-        : `. Fix the cause and retry workflow abandon ${run.id}.`;
+        : `. Fix the cause and retry ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'abandon', run.id)}.`;
     throw new Error(
       `Could not release worktree for run ${run.id}, environment ${proof?.envId ?? '(unaccounted)'}, checkout ${run.working_path ?? '(missing)'}: ${(err as Error).message}${next}`,
       { cause: err }

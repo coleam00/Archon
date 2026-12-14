@@ -10,7 +10,7 @@ import {
 import { defaultTriggerHost } from '@archon/core/workflows/trigger-host';
 import { sameForgeLogin } from '@archon/forge';
 import { findRepoRoot } from '@archon/git';
-import { getArchonHome } from '@archon/paths';
+import { getHomeBindingsPath } from '@archon/paths/archon-paths';
 import { cliRunAsUser } from '../utils/cli-run-as';
 import { createCliWorkflowHost } from '../utils/workflow-host';
 
@@ -27,7 +27,7 @@ export interface PackBindingsOptions {
   out?: string;
   /**
    * The default run config of the written bindings' starts (`launch.configSource`). A start
-   * on an item whose latest run recorded a config carries that one instead.
+   * on an item that records a config runs on that one instead.
    */
   config?: string;
   /** Where the pack's workflows are discovered when it does not live in the checkout. */
@@ -173,11 +173,7 @@ export async function targetFrom(
     choose('cwd', await currentCheckout(repo), 'the checkout of --repo you are in');
   const outDir =
     absolute(options.out) ??
-    choose(
-      'out',
-      join(getArchonHome(), 'bindings', ...repo.path.split('/')),
-      'under the Archon home'
-    );
+    choose('out', join(getHomeBindingsPath(), ...repo.path.split('/')), 'under the Archon home');
   // Choosing your user can create it, and a dry run writes nothing.
   if (options.runAs === undefined && options.dryRun)
     throw new Error(

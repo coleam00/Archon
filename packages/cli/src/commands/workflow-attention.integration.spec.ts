@@ -31,11 +31,11 @@ import {
   createScratchWorkflowStore,
 } from '../test-support/workflow-store';
 import { stateCommand } from './state';
-import { workflowAttentionCommand, workflowAttentionLabelCommand } from './workflow-attention';
+import { workflowAttentionCommand } from './workflow-attention';
 import { workflowNoticeCommand } from './workflow-notice';
 import { emitWorkflowNotice, WORKFLOW_NOTICE_LIMITS } from '@archon/workflows/workflow-notice';
 import * as workflowCommands from './workflow';
-import { runWorkflowRespond } from '../routes/workflow';
+import { operatorOperationCommand } from './operator-operations';
 
 const track = trackTempRoots();
 const scopeSpy = spyOn(chatScope, 'readChatProjectScope');
@@ -217,35 +217,12 @@ test('the queue scopes by project the way archon state names it, across a rename
       .sort()
   ).toEqual([current, unregistered].sort());
 
-  const labeled = await captured(() =>
-    workflowAttentionLabelCommand(
-      host,
-      unregistered,
-      `pause-${unregistered}`,
-      ['class=ci-other'],
-      ['ci'],
-      true,
-      scratchDir
-    )
-  );
-  expect(labeled).toEqual({
-    code: 0,
-    json: {
-      ok: true,
-      action: 'attention_label',
-      runId: unregistered,
-      occurrence: `pause-${unregistered}`,
-      revision: 2,
-      labels: { class: 'ci-other' },
-    },
-  });
-  const stale = await captured(() =>
-    workflowAttentionLabelCommand(host, unregistered, 'pause-old', ['a=b'], [], true, scratchDir)
-  );
-  expect(stale.code).toBe(1);
-  expect(stale.json).toMatchObject({
-    ok: false,
-    error: expect.stringContaining(`awaiting occurrence 'pause-${unregistered}'`),
+  // A relabel after the wait opened: the open count shows it, the count by events does not.
+  await store.labelAttentionWait(unregistered, {
+    pauseId: `pause-${unregistered}`,
+    set: { class: 'ci-other' },
+    unset: ['ci'],
+    via: 'cli',
   });
 
   const counts = await captured(() =>
@@ -320,10 +297,6 @@ test('the queue scopes by project the way archon state names it, across a rename
     workflowAttentionCommand(host, subdir, prefix, { json: true, labels: [] })
   );
   expect(byPrefix).toMatchObject({ code: 0, json: { ok: true, runId: current } });
-  const labeledByPrefix = await captured(() =>
-    workflowAttentionLabelCommand(host, prefix, `pause-${current}`, ['seen=yes'], [], true, subdir)
-  );
-  expect(labeledByPrefix).toMatchObject({ code: 0, json: { ok: true, runId: current } });
 });
 
 /** The JSON lines a long-running command writes until `stopWhen` holds, then SIGTERM. */
@@ -474,61 +447,57 @@ test('--recommended answers as the declared answerer, and the notices watch says
     );
     return id;
   };
-  // `respond <id> [decision] --recommended --text Agreed. --as triage-agent --json`.
+  // `answer --ref <id>:<occurrence> [--choose ...] --recommended --text Agreed. --as triage-agent --json`.
   const answer = (
     id: string,
     occurrence: string | null = `pause-${id}`,
-    decision: string[] = []
+    choose: string[] = []
   ): Promise<number> =>
-    runWorkflowRespond({
-      commands: workflowCommands,
+    operatorOperationCommand(
       host,
-      positionals: ['workflow', 'respond', id, ...decision],
-      values: {
+      'answer',
+      {
+        ref: occurrence === null ? id : `${id}:${occurrence}`,
         recommended: true,
-        ...(occurrence === null ? {} : { occurrence }),
+        ...(choose.length > 0 ? { choose } : {}),
         text: 'Agreed.',
         as: 'triage-agent',
-        json: true,
       },
-      command: 'workflow',
-      subcommand: 'respond',
-      cwd: dir,
-      effectiveCwd: dir,
-      json: true,
-      detachedRunConfig: undefined,
-      inheritedEnv: process.env,
-      forgeTrustedEnv: process.env,
-    });
+      true,
+      process.env
+    );
 
   const unadvised = await paused(false);
   const refused = await captured(() => answer(unadvised));
   expect(refused).toMatchObject({
-    code: 1,
+    code: 2,
     json: {
       ok: false,
-      error: `Run ${unadvised}'s attention wait has no recommendation to accept. Choose one of its options.`,
+      refusal: {
+        code: 'answer_invalid',
+        message: `Run ${unadvised}'s attention wait has no recommendation to accept. Choose one of its options.`,
+      },
     },
   });
   await store.cancelWorkflowRun(unadvised);
 
-  // Accepting a recommendation names the occurrence it was read on, and takes no decision.
+  // Accepting a recommendation names the pause it was read on by its ref, and takes no decision.
   const accepted = await paused(true);
   for (const refused of [
     () => answer(accepted, null),
     () => answer(accepted, 'an-earlier-pause'),
     () => answer(accepted, `pause-${accepted}`, ['hold']),
   ])
-    expect(await captured(refused)).toMatchObject({ code: 1, json: { ok: false } });
+    expect(await captured(refused)).toMatchObject({ code: 2, json: { ok: false } });
   expect((await captured(() => answer(accepted, 'an-earlier-pause'))).json).toMatchObject({
-    error: expect.stringContaining(`It is now awaiting occurrence 'pause-${accepted}'`),
+    refusal: { code: 'item_moved', movedTo: `${accepted}:pause-${accepted}` },
   });
   expect(
     (await store.listWorkflowEvents(accepted)).some(event => event.event_type === 'wait_answered')
   ).toBe(false);
   expect(await captured(() => answer(accepted))).toMatchObject({
     code: 0,
-    json: { ok: true, answer: { decision: 'merge', text: 'Agreed.' } },
+    json: { ok: true, answered: 'run', runId: accepted },
   });
   const answerEvent = async (id: string): Promise<unknown> =>
     (await store.listWorkflowEvents(id)).find(event => event.event_type === 'wait_answered')?.data;
@@ -607,7 +576,7 @@ test('--recommended answers as the declared answerer, and the notices watch says
   });
 });
 
-test('watch streams the queue by project, refuses list-only flags, and exits 4 on a foreign cursor', async () => {
+test('watch streams the queue by project, refuses a run id or a stray cursor, and exits 4 on a foreign cursor', async () => {
   const root = track(mkdtempSync(join(tmpdir(), 'attention-watch-cli-')));
   process.env.ARCHON_HOME = join(root, 'home');
   const host = await createHost();
@@ -685,17 +654,11 @@ test('watch streams the queue by project, refuses list-only flags, and exits 4 o
     ])
   );
 
-  for (const opts of [{ watch: false, after: 'x' }, { sort: 'age' }, { countBy: 'project' }]) {
-    const refused = await captured(() =>
-      workflowAttentionCommand(host, alphaDir, undefined, {
-        json: true,
-        labels: [],
-        watch: true,
-        ...opts,
-      })
-    );
-    expect(refused).toMatchObject({ code: 1, json: { ok: false } });
-  }
+  // `--sort` and `--count-by` are refused before dispatch (`modeOf`); see cli.test.ts.
+  const refused = await captured(() =>
+    workflowAttentionCommand(host, alphaDir, undefined, { json: true, labels: [], after: 'x' })
+  );
+  expect(refused).toMatchObject({ code: 1, json: { ok: false } });
   expect(
     await captured(() =>
       workflowAttentionCommand(host, alphaDir, alpha, { json: true, labels: [], watch: true })

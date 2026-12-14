@@ -28,9 +28,7 @@ import {
   attentionWatchLevelSchema,
   classifiedAttentionStreamLineSchema,
 } from '@archon/workflows/attention-needs';
-import { attentionLabelKeySchema, attentionLabelsSchema } from '@archon/workflows/schemas/dag-node';
 import {
-  workflowDefinitionSchema as engineWorkflowDefinitionSchema,
   workflowLoadErrorSchema as engineWorkflowLoadErrorSchema,
   workflowSourceSchema as engineWorkflowSourceSchema,
 } from '@archon/workflows/schemas/workflow';
@@ -39,7 +37,6 @@ import {
   declaredAnswererNameSchema,
   itemKeySchema,
   approvalContextSchema,
-  expectedApprovalGateSchema,
   workflowRunSchema as engineWorkflowRunSchema,
   workflowRunOutcomeSchema as engineWorkflowRunOutcomeSchema,
   workflowRunStatusSchema as engineWorkflowRunStatusSchema,
@@ -59,11 +56,6 @@ import {
   runOwnerObservationSchema,
 } from '@archon/core/schemas/workflow-run';
 
-/** Workflow definition schema — derived from engine schema via direct subpath import. */
-export const workflowDefinitionSchema = engineWorkflowDefinitionSchema.meta({
-  id: 'WorkflowDefinition',
-});
-
 /** A workflow load error entry returned in GET /api/workflows `errors` field. */
 export const workflowLoadErrorSchema = engineWorkflowLoadErrorSchema.meta({
   id: 'WorkflowLoadError',
@@ -74,30 +66,6 @@ export const workflowLoadErrorSchema = engineWorkflowLoadErrorSchema.meta({
  * Precedence for same-named entries: `bundled` < `global` < `project`.
  */
 export const workflowSourceSchema = engineWorkflowSourceSchema.meta({ id: 'WorkflowSource' });
-
-/** GET /api/workflows/:name response. */
-export const getWorkflowResponseSchema = z
-  .object({
-    workflow: workflowDefinitionSchema,
-    /**
-     * The file's YAML mapping before normalization — the shape an editor must
-     * send back to PUT. Absent when the top level is not a mapping.
-     */
-    authored: z.record(z.string(), z.unknown()).optional(),
-    filename: z.string(),
-    source: workflowSourceSchema,
-  })
-  .openapi('GetWorkflowResponse');
-
-/** PUT /api/workflows/:name request body. */
-export const saveWorkflowBodySchema = z
-  .object({ definition: z.record(z.string(), z.unknown()) })
-  .openapi('SaveWorkflowBody');
-
-/** DELETE /api/workflows/:name response. */
-export const deleteWorkflowResponseSchema = z
-  .object({ deleted: z.boolean(), name: z.string() })
-  .openapi('DeleteWorkflowResponse');
 
 // =========================================================================
 // Workflow run schemas
@@ -162,6 +130,11 @@ const suppliedInputsFieldSchema = z.record(z.string(), z.string()).openapi({
     "The inputs the run was invoked with (`--input`, the run route's `inputs`, a parent's `with:`), as text by name: not the pack settings and declared defaults `metadata.inputs` also holds. What re-running the run supplies again. Empty for a run started before runs recorded it.",
 });
 
+const eventWaitRefFieldSchema = z.string().nullable().openapi({
+  description:
+    'The ref of the event wait the run is paused at: what `POST /api/waits/signal` and `archon workflow signal --ref` take. Null when the run is not paused at an event wait. Derived from the run row.',
+});
+
 const operatorPauseFieldSchema = operatorPauseSchema.nullable().openapi({
   description:
     "An operator's pause (`archon workflow pause`): `requested` while the run still runs the nodes it had started and pauses once they finish, `paused` once it stopped at that boundary, with who asked, through which surface and when. Null when the run is in neither. Derived from the run row; a resume ends it.",
@@ -175,6 +148,7 @@ export const workflowRunSchema = engineWorkflowRunSchema
     supplied_inputs: suppliedInputsFieldSchema,
     attention: nullableRunAttentionSchema,
     operator_pause: operatorPauseFieldSchema,
+    event_wait_ref: eventWaitRefFieldSchema,
     started_at: z.string(),
     active_phase_started_at: z.string().nullable(),
     completed_at: z.string().nullable(),
@@ -338,58 +312,10 @@ export const providerEventsResponseSchema = z
   .object({ events: z.array(providerEventRecordSchema) })
   .openapi('ProviderEventsResponse');
 
-/** POST /api/workflows/runs/:runId/cancel response. */
-export const cancelWorkflowRunResponseSchema = z
-  .object({ success: z.boolean(), message: z.string() })
-  .openapi('CancelWorkflowRunResponse');
-
-/** Generic workflow run action response (resume, abandon). */
+/** Generic workflow run action response (resume, signal, end-turn). */
 export const workflowRunActionResponseSchema = z
   .object({ success: z.boolean(), message: z.string() })
   .openapi('WorkflowRunActionResponse');
-
-/** POST /api/workflows/runs/:runId/approve request body. */
-export const approveWorkflowRunBodySchema = z
-  .object({ comment: z.string().optional(), expectedGate: expectedApprovalGateSchema.optional() })
-  .openapi('ApproveWorkflowRunBody');
-
-/** POST /api/workflows/runs/:runId/reject request body. */
-export const rejectWorkflowRunBodySchema = z
-  .object({ reason: z.string().optional(), expectedGate: expectedApprovalGateSchema.optional() })
-  .openapi('RejectWorkflowRunBody');
-
-/**
- * POST /api/workflows/runs/:runId/respond request body (#2707 step 2). `decision` must be
- * one of the paused gate's declared decisions; `approve`/`reject` are sugar for the same
- * outcome the dedicated routes above produce.
- */
-export const respondWorkflowRunBodySchema = z
-  .object({
-    decision: z.string().min(1),
-    text: z.string().optional(),
-    expectedGate: expectedApprovalGateSchema.optional(),
-  })
-  .openapi('RespondWorkflowRunBody');
-
-/**
- * POST /api/workflows/runs/:runId/answer request body: an answer to a paused attention
- * wait. `occurrence` is the one run-attention reports; an answer for any other occurrence
- * is refused. `choose` holds declared option ids (none for a message form);
- * `recommended: true` chooses the option the wait recommends instead. `as` is the name
- * the answerer declares for itself: recorded with the answer as a claim, never checked.
- */
-export const answerWorkflowRunBodySchema = z
-  .object({
-    occurrence: z.string(),
-    choose: z.array(z.string().min(1)).optional(),
-    recommended: z.literal(true).optional(),
-    text: z.string().optional(),
-    as: declaredAnswererNameSchema.optional(),
-  })
-  .refine(body => body.recommended !== true || (body.choose ?? []).length === 0, {
-    message: 'Use choose or recommended, not both',
-  })
-  .openapi('AnswerWorkflowRunBody');
 
 /** DELETE /api/workflows/:name/node-sessions path params. */
 export const resetWorkflowNodeSessionsParamsSchema = z
@@ -432,6 +358,7 @@ export const dashboardWorkflowRunSchema = coreDashboardWorkflowRunSchema
     supplied_inputs: suppliedInputsFieldSchema,
     attention: nullableRunAttentionSchema,
     operator_pause: operatorPauseFieldSchema,
+    event_wait_ref: eventWaitRefFieldSchema,
     owner_observation: ownerObservationSchema,
     /**
      * Null for a run that is not running or paused, on the attention list, and for a run
@@ -592,25 +519,6 @@ export const itemEndResponseSchema = itemEndSchema.meta({ id: 'ItemEnd' });
 export const itemEndRefusedResponseSchema = z
   .object({ error: z.string(), blocker: itemEndBlockerSchema })
   .openapi('ItemEndRefused');
-
-/** POST /api/runs/{runId}/attention/labels body. */
-export const labelAttentionBodySchema = z
-  .object({
-    occurrence: z.string(),
-    set: attentionLabelsSchema.optional(),
-    unset: z.array(attentionLabelKeySchema).optional(),
-  })
-  .openapi('LabelAttentionBody');
-
-/** POST /api/runs/{runId}/attention/labels response. */
-export const labelAttentionResponseSchema = z
-  .object({
-    runId: z.string(),
-    occurrence: z.string(),
-    revision: z.number().int(),
-    labels: attentionLabelsSchema,
-  })
-  .openapi('LabelAttentionResponse');
 
 /** A single artifact file listed by GET /api/runs/:runId/artifacts. */
 export const artifactFileSchema = z

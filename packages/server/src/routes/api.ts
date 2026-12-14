@@ -8,9 +8,11 @@ import {
   createSqlWorkflowOperations,
   createWorkflowHostStore,
 } from '@archon/core/workflows/sql-host';
-import { createWorkflowStore } from '@archon/core/workflows/store-adapter';
+import { createWorkflowDeps, createWorkflowStore } from '@archon/core/workflows/store-adapter';
+import { triggerRetryDeps } from '@archon/core/operations/trigger-operations';
 import * as codebaseDb from '@archon/core/db/codebases';
-import { listSlotOccupancy } from '@archon/core/db/resource-slots';
+import { getUserById } from '@archon/core/db/users';
+import { homeBackupInstall } from '@archon/core/operations/home-backup';
 import { attentionQueueSource } from '@archon/core/operations/attention-queue';
 import { changeMergeState, forgePluginsOnce, viewWorkItem } from '@archon/adapters/forge-host';
 import { getArchonHome } from '@archon/paths/archon-paths';
@@ -24,6 +26,7 @@ import { discoverWorkflowsWithConfig } from '@archon/workflows/workflow-discover
 import { getTriggersPath, launchProjectKey } from '@archon/core/workflows/run-ended';
 import { providerRegistry } from '@archon/providers';
 import type { WebAdapter } from '../adapters/web';
+import { appVersion } from '../app-version';
 import { dagNodeSseEventSchema } from '../adapters/web/workflow-event.schemas';
 import { isApiGateEnabled } from '../auth';
 import type { AttentionRouter } from '../services/attention-router';
@@ -56,13 +59,14 @@ import { registerProviderKeyRoutes } from './api.provider-keys';
 import { registerProviderRoutes } from './api.providers';
 import { registerAttentionStreamRoute, registerRunAttentionRoutes } from './api.run-attention';
 import { registerOperatorOperationRoutes } from './api.operator-operations';
+import { deleteProject } from '@archon/core/operations/project-delete';
+import type { QueuedStartDrain } from '@archon/core/operations/queued-start-drain';
 import { registerRunCleanupRoutes, registerRunControlRoutes } from './api.run-control';
-import { registerRunGateRoutes } from './api.run-gates';
 import { registerUserAiPrefsRoutes } from './api.user-ai-prefs';
 import { registerWebPushRoutes } from './api.web-push';
 import { registerWorkflowRunLaunchRoute } from './api.workflow-run-launch';
 import { registerDashboardRunsRoute, registerWorkflowRunReadRoutes } from './api.workflow-runs';
-import { registerWorkflowDefinitionRoutes, registerWorkflowListRoute } from './api.workflows';
+import { registerWorkflowListRoute } from './api.workflows';
 import type { AppCommit } from './schemas/system.schemas';
 import type { ObservingSource } from '@archon/core/workflows/source-plugins';
 import { readWakeLastPass } from '@archon/core/workflows/wake-last-pass';
@@ -104,11 +108,15 @@ export function registerApiRoutes(
   commit?: AppCommit,
   host: {
     observing?: readonly ObservingSource[];
-    /** Whether this server wakes due continuations (false under `archon serve --no-wake`). */
-    wakes?: boolean;
+    /**
+     * Drain this server's resource-start host, for an operation that opens room for queued
+     * starts (`capacity set`). Without one (a server
+     * that hosts no starts, the API-types generator) a set drains nothing and says so.
+     */
+    drainQueuedStarts?: () => Promise<QueuedStartDrain>;
   } = {}
 ): ApiRoutes {
-  const { observing = [], wakes = true } = host;
+  const { observing = [], drainQueuedStarts = async () => ({ hostIds: [], failures: [] }) } = host;
   const operations = createSqlWorkflowOperations();
   const dispatchToOrchestrator = createOrchestratorDispatch(webAdapter, lockManager);
 
@@ -163,18 +171,34 @@ export function registerApiRoutes(
 
   registerWorkflowListRoute(app);
   registerWorkflowRunLaunchRoute(app, { dispatchToOrchestrator });
-  // One store and one queue for the attention routes, the operator operations and the forge
-  // routes' delivered-run reads.
+  // One queue for the attention routes and the forge routes' delivered-run reads.
   const workflowStore = createWorkflowStore();
-  const hostRecords = createWorkflowHostStore();
-  const queueSource = attentionQueueSource(workflowStore, hostRecords.isolation);
+  const hostStore = createWorkflowHostStore();
+  const queueSource = attentionQueueSource(workflowStore, hostStore.isolation);
   const attentionItems = { queue: queueSource, operations };
-  registerRunAttentionRoutes(app, attentionItems, operations);
+  registerRunAttentionRoutes(app, attentionItems);
   registerOperatorOperationRoutes(app, {
     ...attentionItems,
-    store: workflowStore,
-    codebases: hostRecords.codebases,
-    users: hostRecords.users,
+    projects: { codebases: codebaseDb, users: hostStore.users, deleteProject },
+    // A retry's start is prepared by its host's drain, as an answer's starts are: on this
+    // server's trigger host at its next continuation tick, or by another host's drain.
+    ...triggerRetryDeps({ deps: createWorkflowDeps(), records: createWorkflowHostStore() }),
+    runTargets: { store: workflowStore, codebases: hostStore.codebases },
+    drainQueuedStarts,
+    capacity: {
+      store: createWorkflowStore(),
+      roleOf: async (userId: string) => (await getUserById(userId))?.role,
+    },
+    itemConfig: {
+      store: workflowStore,
+      roleOf: async (userId: string) => (await getUserById(userId))?.role,
+    },
+    holds: {
+      store: workflowStore,
+      codebases: hostStore.codebases,
+      roleOf: async (userId: string) => (await getUserById(userId))?.role,
+    },
+    install: homeBackupInstall(appVersion, async userId => (await getUserById(userId))?.role),
   });
   registerItemRoutes(app);
   // A host per stream keeps registration free of I/O; the API-types generator registers too.
@@ -184,7 +208,6 @@ export function registerApiRoutes(
   registerDashboardRunsRoute(app);
   registerConversationProcessingRoute(app, { lockManager });
   registerRunControlRoutes(app, { operations, webAdapter });
-  registerRunGateRoutes(app, operations, wakes);
   registerRunCleanupRoutes(app, operations);
   registerWorkflowRunReadRoutes(app);
   registerMetricsRoute(app, createWorkflowStore());
@@ -219,7 +242,6 @@ export function registerApiRoutes(
     loadConfig,
     providers: providerRegistry,
     triggersDirectory: getTriggersPath,
-    slotOccupancy: listSlotOccupancy,
     projectKeyOf: launchProjectKey(path => registeredProjectKeyForPath(path, codebaseDb)),
     projectOf: (path: string) => registeredProjectForPath(path, codebaseDb),
     // Discovery is kept while the files it reads are unchanged (discovery-cache.ts).
@@ -235,7 +257,6 @@ export function registerApiRoutes(
         workflowSource === undefined ? {} : { workflowSource }
       ),
   });
-  registerWorkflowDefinitionRoutes(app);
   registerArtifactRoutes(app);
   registerConfigRoutes(app);
   registerProviderRoutes(app);

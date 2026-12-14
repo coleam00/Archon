@@ -20,6 +20,7 @@ import {
   type ItemStopped,
   type StoppedLimit,
   type StoppedRefusal,
+  type TriggerFileReport,
 } from '@archon/workflows/schemas/run-metadata';
 import { RUN_FAILED_METADATA_KEY, runFailureListed } from '@archon/workflows/schemas/item-role';
 import type { RefusalCause } from '@archon/workflows/schemas/binding-refusal';
@@ -33,6 +34,7 @@ import {
   normalizeWorkflowRun,
   type WorkflowRunRow,
 } from './workflow-run-normalization';
+import { liveRunCondition } from './workflow-run-reads';
 import { getLog } from './workflow-run-shared';
 import { sqlInList } from './sql-in-list';
 
@@ -167,7 +169,7 @@ export function stoppedItemRunsSql(
                           AND (i.moved_on_at > r.started_at
                             OR (i.moved_on_at = r.started_at AND i.moved_on_tie > r.${tie})))
        -- Anything still moving the item, from this run or an earlier one, holds the stop back:
-       -- an open ask, an open wait, or a step that is pending, running or paused.
+       -- an open ask, an open wait, or a live step.
        AND NOT EXISTS (SELECT 1 FROM remote_agent_item_asks
                         WHERE item_id = r.item_id AND closed_as IS NULL)
        AND NOT EXISTS (SELECT 1 FROM remote_agent_item_waits
@@ -175,7 +177,7 @@ export function stoppedItemRunsSql(
        AND NOT EXISTS (
          SELECT 1 FROM remote_agent_workflow_runs p
          WHERE p.item_id = r.item_id AND ${stepRun('p')}
-           AND p.status IN ('pending', 'running', 'paused'))))
+           AND ${liveRunCondition('p')})))
      ORDER BY r.started_at, r.${tie}`;
 }
 
@@ -417,16 +419,61 @@ export async function dropRetriedRefusal(
 }
 
 /**
+ * Rewrite which trigger files the stop of `runId` lists as owed a hand-off of its end
+ * (`handOffIncomplete`): the files in `handedOn` leave it, and `unread` join it with their
+ * current report, replacing an entry for the same file. A run that recorded no stop gets one
+ * only when a file joins, as its completion would have; the key goes once it lists none.
+ */
+export async function changeHandOffIncomplete(
+  query: Query,
+  runId: string,
+  handedOn: ReadonlySet<string>,
+  unread: readonly TriggerFileReport[] = []
+): Promise<void> {
+  const joining = new Set(unread.map(entry => entry.file));
+  await changeRunStop(query, runId, stop => {
+    const { summary, handOffIncomplete = [], ...rest } = stop ?? { summary: null };
+    const listed = [
+      ...handOffIncomplete.filter(entry => !handedOn.has(entry.file) && !joining.has(entry.file)),
+      ...unread,
+    ];
+    if (stop === undefined && listed.length === 0) return undefined;
+    return itemStoppedMetadata(summary, {
+      ...rest,
+      ...(listed.length > 0 ? { handOffIncomplete: listed } : {}),
+    });
+  });
+}
+
+/**
  * Rewrite the stop of `runId` with `change` (undefined writes nothing), when it is a
  * completed run on an item. Locked,
  * so a sibling binding's refusal in another transaction adds to this stop rather than
  * replacing it: a limit and the preparation refusals of one run's end are kept together.
  */
-async function changeRunStop(
+export async function changeRunStop(
   query: Query,
   runId: string,
   change: (stop: ItemStopped | undefined) => Record<string, unknown> | undefined
 ): Promise<void> {
+  const run = await lockRunStop(query, runId);
+  if (run === undefined) return;
+  const changed = change(run.stop);
+  if (changed === undefined) return;
+  await query(
+    `UPDATE remote_agent_workflow_runs SET metadata = ${getDialect().jsonMerge('metadata', 2)} WHERE id = $1`,
+    [runId, JSON.stringify(changed)]
+  );
+}
+
+/**
+ * The stop of `runId`, with its row locked until the transaction ends, or undefined when it
+ * is not a completed run on an item.
+ */
+export async function lockRunStop(
+  query: Query,
+  runId: string
+): Promise<{ stop: ItemStopped | undefined } | undefined> {
   const run = (
     await query<{ metadata: unknown }>(
       `SELECT metadata FROM remote_agent_workflow_runs
@@ -434,15 +481,9 @@ async function changeRunStop(
       [runId]
     )
   ).rows[0];
-  if (run === undefined) return;
-  const changed = change(
-    readItemStopped(normalizeMetadata(run.metadata, { workflowRunId: runId }))
-  );
-  if (changed === undefined) return;
-  await query(
-    `UPDATE remote_agent_workflow_runs SET metadata = ${getDialect().jsonMerge('metadata', 2)} WHERE id = $1`,
-    [runId, JSON.stringify(changed)]
-  );
+  return run === undefined
+    ? undefined
+    : { stop: readItemStopped(normalizeMetadata(run.metadata, { workflowRunId: runId })) };
 }
 
 /**

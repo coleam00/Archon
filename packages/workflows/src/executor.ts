@@ -738,7 +738,7 @@ async function failRunLeftRunning(deps: WorkflowDeps, runId: string): Promise<vo
         recovery:
           'The finalization check could not run. Restore store access and inspect the run ' +
           'with archon workflow get <run-id>. After checking ownership, use ' +
-          'archon workflow abandon <run-id> only if the run should be stopped or discarded.',
+          'archon workflow abandon --run <run-id> only if the run should be stopped or discarded.',
       },
       'executor.backstop_status_read_failed'
     );

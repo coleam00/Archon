@@ -260,6 +260,7 @@ test.each(['all', 'web'])(
         nodeId: 'hold',
         message: 'Rotate the key?',
         occurrence: 'p1',
+        ref: 'question:p1',
         form: 'select',
         options: [{ id: 'rotate', does: 'Rotates it.' }],
       },
@@ -277,6 +278,7 @@ test.each(['all', 'web'])(
         respondTo: { runId: 'gate', nodeId: 'approve' },
         message: 'Ship it?',
         occurrence: 'g1',
+        ref: 'gate:g1',
         decisions: [{ id: 'approve' }, { id: 'reject' }],
       },
     });

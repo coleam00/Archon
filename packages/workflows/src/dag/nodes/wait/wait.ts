@@ -15,12 +15,12 @@ import {
   recordDerivedNodeState,
   recordNodeState,
 } from '../../../node-event-write';
-import { spellWorkflowCommand, type WorkflowCommandSurface } from '../../../deps';
+import { type WorkflowCommandSurface, spellRunCommand } from '../../../deps';
 import { pauseAnswerLines } from '../../../pause-answer';
 import { openAttention } from '../../../schemas/run-attention';
 import {
   attentionForm,
-  attentionOccurrence,
+  waitOccurrence,
   type AttentionAnswer,
   type WorkflowAttentionWaitContext,
 } from '../../../schemas/workflow-run';
@@ -131,7 +131,7 @@ function staleAnswer(
     { workflowRunId: ctx.workflowRun.id, nodeId: node.id, changedDependencies: changed },
     'dag.wait_answer_discarded_stale_question'
   );
-  return { occurrence: attentionOccurrence(persisted), changed };
+  return { occurrence: waitOccurrence(persisted), changed };
 }
 
 /** One invocation of a wait node: what it resumes, when it runs, and its execution record. */
@@ -337,7 +337,7 @@ async function pauseWait(
           ctx.conversationId,
           workflowRun.id,
           node.id,
-          attentionOccurrence(context),
+          waitOccurrence(context),
           stepNamePrefix + node.id,
           attentionNotification(platform, workflowRun.id, context, pass.discarded)
         );
@@ -461,6 +461,6 @@ export function attentionNotification(
     `⏸️ **Workflow run \`${runId}\` needs attention**`,
     ...changed,
     wait.message,
-    [...answer, `Abandon: \`${spellWorkflowCommand(surface, `abandon ${runId}`)}\``].join('\n'),
+    [...answer, `Abandon: \`${spellRunCommand(surface, 'abandon', runId)}\``].join('\n'),
   ].join('\n\n');
 }

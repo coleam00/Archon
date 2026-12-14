@@ -11,13 +11,16 @@ import { join } from 'node:path';
 import { z } from 'zod';
 import { createLogger } from '@archon/paths/logger';
 import { FileStoreUnsupportedError } from './errors';
+import { PROVIDER_RESOURCE_PREFIX } from '../schemas/resource-name';
 import {
   preparedWorkflowLaunchSchema,
   type ResourceStartDisposition,
 } from '../schemas/resource-start';
 import { drainableStarts, drainDecision, usageLimitedStarts } from '../host-start-decision';
 import {
+  admissionCapacity,
   compareCodeUnits,
+  type ResourceSlotInspection,
   type ReusableCheckout,
   type ResourceCapacityOverride,
   type IResourceStartStore,
@@ -26,7 +29,11 @@ import {
   type UsageLimitedStart,
 } from '../resource-start-store';
 import { commit, readJson, readSnapshot, recoverBeforeRead } from './commit';
-import { createAdmissionTransaction, documentPaths } from './admission-transaction';
+import {
+  createAdmissionTransaction,
+  documentPaths,
+  type AdmissionTransaction,
+} from './admission-transaction';
 import {
   createReceiptOperations,
   type AdmissionQuery,
@@ -38,7 +45,7 @@ const log = createLogger('file-store.admission');
 export function createFileAdmissionStore(
   root: string,
   listReusableCheckouts?: () => Promise<readonly ReusableCheckout[]>,
-  resourceCapacity?: ResourceCapacityOverride
+  resourceCapacity: ResourceCapacityOverride = async () => undefined
 ): IResourceStartStore {
   const transaction = () =>
     createAdmissionTransaction(root, listReusableCheckouts, resourceCapacity);
@@ -71,6 +78,49 @@ export function createFileAdmissionStore(
       if (!(error instanceof z.ZodError || error instanceof SyntaxError)) throw error;
       return { error: new Error(`Invalid queued document '${path}'`, { cause: error }) };
     }
+  }
+  /**
+   * Every resource a request names. A slot document does not name its resource, so the names
+   * come from the requests that made the slots; an unreadable request is reported by the
+   * reads that list it.
+   */
+  async function requestedResources(): Promise<string[]> {
+    const names: string[] = [];
+    for (const path of await documentPaths(root, 'requests')) {
+      const row = await queueCandidate(path, requestSchema.pick({ resource: true }));
+      if ('data' in row) names.push(row.data.resource);
+    }
+    return names;
+  }
+  /** A slot as admission reads it: its limit, its live run holders and its queue in order. */
+  async function inspectSlot(
+    tx: AdmissionTransaction,
+    resource: string
+  ): Promise<ResourceSlotInspection> {
+    const row = await tx.live(resource);
+    const holders: ResourceSlotInspection['holders'] = [];
+    for (const holder of row.holders)
+      if (holder.kind === 'run')
+        holders.push({
+          runId: holder.id,
+          workflowName: (await readSnapshot(root, holder.id))?.workflow_name ?? null,
+        });
+    const queued: ResourceSlotInspection['queued'] = [];
+    for (const id of row.queue) {
+      const request = await tx.request(id);
+      if (!request) throw new Error(`Queued resource request '${id}' is missing`);
+      queued.push({
+        requestId: id,
+        hostId: request.hostId,
+        workflowName: request.launch.run.workflow_name,
+      });
+    }
+    return {
+      resource,
+      ...admissionCapacity(await resourceCapacity(resource), row.capacity),
+      holders,
+      queued,
+    };
   }
   async function receiptIdForRequest(id: string): Promise<string | undefined> {
     const schema = receiptSchema
@@ -226,6 +276,18 @@ export function createFileAdmissionStore(
             a.position - b.position
         );
         return queued.map(row => row.inspection);
+      }),
+    listResourceSlots: ({ resources } = {}) =>
+      query(async tx => {
+        const names = [...new Set(resources ?? (await requestedResources()))];
+        const slots: ResourceSlotInspection[] = [];
+        for (const resource of names.sort(compareCodeUnits))
+          if (
+            !resource.startsWith(PROVIDER_RESOURCE_PREFIX) &&
+            (await tx.read(pathFor('slots', resource), z.unknown())) !== null
+          )
+            slots.push(await inspectSlot(tx, resource));
+        return slots;
       }),
     withdrawQueuedResourceStart: id =>
       write(async tx => {

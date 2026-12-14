@@ -213,6 +213,8 @@ bunTest('an executable name installs the plugin it names, or is skipped', () => 
     [`archon-forge-${kelvin}`, 'linux', undefined],
     [`archon-forge-${kelvin}.exe`, 'win32', undefined],
     ['archon-forge-bad_name', 'linux', undefined],
+    ['archon-forge-gl-', 'linux', undefined],
+    ['archon-forge-a--b.exe', 'win32', undefined],
     ['archon-forge-.exe', 'linux', undefined],
     ['forge-github', 'linux', undefined],
   ];

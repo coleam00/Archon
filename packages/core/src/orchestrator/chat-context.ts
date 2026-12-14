@@ -240,7 +240,7 @@ export async function loadWorkflowResultContext(
 // branch in the router (#2565). Before #2565 any non-slash message here was
 // recorded as an approval — including an objection — so an interpretation
 // step never existed. Now the agent reads the gate alongside the message and
-// resolves it (or doesn't) through the explicit approve/reject verbs it
+// resolves it (or doesn't) through the attention tool's answer, which it
 // already has. Best-effort: getPausedWorkflowRun swallows DB errors and
 // returns null, and a missing section only means the agent isn't told.
 export async function loadPausedGateContext(

@@ -28,6 +28,20 @@ export const operatorHelp: HelpGroup = {
       description: "Show a project's merged config with secrets removed (env key names only)",
     },
     {
+      command: 'project',
+      subcommand: 'set',
+      spec: 'project set --project <id|name>',
+      description:
+        "Set a project's base branch (--base-branch), or follow the remote default (--clear-base-branch)",
+    },
+    {
+      command: 'project',
+      subcommand: 'remove',
+      spec: 'project remove --project <id|name>',
+      description:
+        'Remove a project and its worktrees; refused (exit 2) while work holds its checkouts',
+    },
+    {
       command: 'trigger',
       spec: 'trigger <fire|retry|drain|list|inspect|withdraw|recover-preparation|schedule>',
       description: 'Start configured workflows and inspect durable resource admission',
@@ -38,61 +52,40 @@ export const operatorHelp: HelpGroup = {
       spec: 'hold set',
       description:
         'Hold new runs on the install, a --project or an --item in it; running runs continue',
-      scopedFlags: [
-        {
-          spec: '--project <id|name|key>',
-          description: 'The registered project (omit for the install)',
-        },
-        {
-          spec: '--item <key>',
-          description: 'With --project: the item, and the items part_of it',
-        },
-        { spec: '--reason <text>', description: 'Why, recorded with the hold' },
-        {
-          spec: '--data-file <path|->',
-          description: 'Instead of the flags: { project?, item?, reason? } as JSON',
-        },
-      ],
     },
     {
       command: 'hold',
       subcommand: 'allow',
       spec: 'hold allow',
       description:
-        'Allow a --project, or an --item in it, through every broader hold that keeps it,\nand start what that opens',
-      scopedFlags: [
-        { spec: '--project <id|name|key>', description: 'The registered project (required)' },
-        { spec: '--item <key>', description: 'The item in --project, and the items part_of it' },
-        { spec: '--reason <text>', description: 'Why, recorded with the allow' },
-        {
-          spec: '--data-file <path|->',
-          description: 'Instead of the flags: { project, item?, reason? } as JSON',
-        },
-      ],
+        'Allow a project, or an --item in it, through every broader hold that keeps it,\nthen drain, so what that opens starts',
     },
     {
       command: 'hold',
       subcommand: 'lift',
       spec: 'hold lift',
       description:
-        'Lift the hold, or the allows, on the install, a --project or an --item in it,\nand start what it kept',
-      scopedFlags: [
-        {
-          spec: '--project <id|name|key>',
-          description: 'The registered project (omit for the install)',
-        },
-        { spec: '--item <key>', description: 'With --project: the item' },
-        {
-          spec: '--data-file <path|->',
-          description: 'Instead of the flags: { project?, item? } as JSON',
-        },
-      ],
+        'Lift the hold, or the allows, on the install, a --project or an --item in it,\nthen drain, so what it kept starts',
     },
     {
       command: 'hold',
       subcommand: 'list',
       spec: 'hold list',
       description: 'List every hold and every allow through one',
+    },
+    {
+      command: 'capacity',
+      subcommand: 'list',
+      spec: 'capacity list',
+      description:
+        "Show each resource's limit and its source, holders and queue (--resource <name> for one)",
+    },
+    {
+      command: 'capacity',
+      subcommand: 'set',
+      spec: 'capacity set --resource <name> --limit <n>',
+      description:
+        'Set how many runs a resource admits at once in the install config, then drain, so queued\nstarts that now fit start; lowering it ends no running run',
     },
     {
       command: 'pack',
@@ -272,9 +265,9 @@ export const operatorHelp: HelpGroup = {
     {
       command: 'trigger',
       subcommand: 'retry',
-      spec: 'trigger retry <receipt-id> [<binding-id>]',
+      spec: 'trigger retry --receipt <receipt-id> [--binding <binding-id>]',
       description:
-        'Start a refused run-ended, run-failed or asks-settled start again once its cause is fixed',
+        'Start a refused start again from the start it recorded, once its cause is fixed',
     },
     {
       command: 'trigger',

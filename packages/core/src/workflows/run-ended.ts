@@ -47,16 +47,14 @@ import {
   type StartRefusalReason,
   type TriggerFileReport,
 } from '@archon/workflows/schemas/run-metadata';
-import type { IWorkflowStore } from '@archon/workflows/store';
-import type { AttentionRead } from '@archon/workflows/schemas/attention-degraded';
 import {
   readsItemAnswers,
   type AsksSettledInputSource,
   type RunEndedInputSource,
 } from '@archon/workflows/schemas/binding-input-source';
-import type { StoredItemAsk } from '@archon/workflows/schemas/item-ask';
 import { undeclaredInputReads } from './declared-inputs';
-import { itemAnswers, type ItemAnswers } from './item-answers';
+import { undeclaredEndedReads, type RebuildReads } from './rebuild-reads';
+import { readItemAnswers, type ItemAnswers } from './item-answers';
 
 export {
   getTriggersPath,
@@ -64,23 +62,18 @@ export {
   type RunEndedBinding,
   type AsksSettledBinding,
   type OnBinding,
-  type OnBindings,
-  type UnreadTriggerFile,
   readOnBindings,
   readTriggerFileHosts,
-  type StartFileEntry,
-  type StartFiles,
-  startFileKey,
   readStartFiles,
   readAsksSettledBindings,
 } from './trigger-files';
 import {
   bindingReport,
+  mayBindEnd,
   readOnBindings,
   type OnBinding,
   type OnBindingFile,
   type RunEndedBinding,
-  type UnreadTriggerFile,
 } from './trigger-files';
 
 /**
@@ -192,95 +185,87 @@ export interface RunEndedStartsDependencies {
    */
   endedCheckout: (run: WorkflowRun) => Promise<EndedCheckout>;
   /**
-   * Every ask on an item, in the order they were left, for a binding that reads `{item: 'answers'}`. Read
-   * at most once per completion, and only when such a binding matches.
+   * What `{item: 'answers'}` passes for an item (`readItemAnswers`). Read at most once per
+   * completion, and only when a binding that reads it matches.
    */
-  listItemAsks: (itemId: string) => Promise<AttentionRead<StoredItemAsk>[]>;
+  readItemAnswers: (itemId: string) => Promise<ItemAnswers>;
   now?: () => Date;
 }
 
 /**
- * The starts the completion of `ended` causes. Only a run on an item causes starts (a
- * `workflow:` child is created with no item). A binding matches when it names the run's
- * workflow and outcome and launches in the item's project. Each match on the same item
- * gets its own receipt, keyed by the binding's source and the ended run, so a replayed
- * completion could never start it twice even if it reached the store. A match with
- * `linked` becomes a linked start, which the completing write turns into a receipt on
- * each item linked to this one, or with `linked.items` on each of those the run named.
- *
- * A broken binding refuses only its own start: a match that reads an input the ended
- * workflow does not declare is a refused receipt naming its file, and a binding whose
- * outcome the workflow does not declare matches no end (`trigger check` reports both). A
- * trigger file that does not read fails nothing: the ones that may bind this end
- * (`mayBindEnd`) are returned in `unread`, for the completion to record on its item.
+ * The starts the completion of `ended` causes (`runEndStarts`). A trigger file that does not
+ * read fails nothing: those that may bind this end (`mayBindEnd`) are returned in `unread`.
  */
 export function createRunEndedStarts(
   dependencies: RunEndedStartsDependencies
 ): (ended: RunEnd) => Promise<RunEndedStarts> {
   return async ended => {
     const { run } = ended;
-    const none = { receipts: [], linked: [], unread: [] };
-    if (!run.item_id) return none;
+    if (!run.item_id) return { receipts: [], linked: [], unread: [] };
     const read = await readOnBindings(dependencies.triggersDirectory());
     const unread = read.unread
       .filter(file => mayBindEnd(file, run.workflow_name))
       .map(({ file, reason, fix }) => ({ file, reason, fix }));
     // A completion with no outcome matches no run-ended binding; its unread files still count.
-    if (!('outcome' in ended)) return { ...none, unread };
-    const candidates = read.bindings.flatMap(candidate =>
-      'runEnded' in candidate && candidate.runEnded.workflowName === run.workflow_name
-        ? [candidate]
-        : []
-    );
-    if (candidates.length === 0) return { ...none, unread };
-    const item = await dependencies.getItem(run.item_id);
-    if (!item) throw new Error(`Run '${run.id}' names item '${run.item_id}', which is missing`);
-    const receipts: SourceReceiptAcceptance[] = [];
-    const linked: LinkedRunEndedStart[] = [];
-    let checkout: Promise<EndedCheckout> | undefined;
-    const endedCheckout = (): Promise<EndedCheckout> =>
-      (checkout ??= dependencies.endedCheckout(run));
-    let answers: Promise<ItemAnswers> | undefined;
-    const answersOnItem = (): Promise<ItemAnswers> =>
-      (answers ??= dependencies.listItemAsks(item.id).then(itemAnswers));
-    const now = dependencies.now?.() ?? new Date();
-    for (const candidate of candidates) {
-      if (!(await bindingMatches(candidate, ended, item, dependencies))) continue;
-      const problems = undeclaredInputReads(
-        candidate.runEnded.inputs,
-        candidate.runEnded.workflowName,
-        ended.declaredInputs
-      ).join('; ');
-      const start =
-        problems !== ''
-          ? {
-              receipt: bindingReceipt(
-                candidate,
-                { deliveryId: run.id, sourceActor: runEndedActor(ended), itemKey: item.key },
-                { missing: problems },
-                undefined,
-                now
-              ),
-            }
-          : await matchedStart(candidate, ended, item, now, { endedCheckout, answersOnItem });
-      if (start && 'receipt' in start) receipts.push(start.receipt);
-      else if (start) linked.push(start.linked);
-    }
-    return { receipts, linked, unread };
+    if (!('outcome' in ended)) return { receipts: [], linked: [], unread };
+    return { ...(await runEndStarts(read.bindings, ended, dependencies)), unread };
   };
 }
 
 /**
- * Whether a trigger file that does not read may bind what the end of a run of `workflowName`
- * hands on: a start from its end, or from the asks it leaves, which may need the checkout the
- * run ends on. It names that workflow loosely, or no `on` workflow a reader can tell. A file
- * that names another workflow is about that one's end, and its own end records it; a
- * run-failed file is about a failure, which attention lists as it is.
+ * What the end of `ended` on its item starts through the run-ended bindings of `candidates`
+ * (those the completion read, or those a hand-off retry reads, `retry-handoff.ts`): a receipt
+ * per binding that names the run's workflow and outcome in the item's project, keyed by the
+ * binding's source and the run so it is written once, or with `linked`, a linked start the
+ * completing write resolves. A binding reading an input the workflow does not declare refuses
+ * only its own start.
  */
-export function mayBindEnd(file: UnreadTriggerFile, workflowName: string): boolean {
-  const on = file.loose.on;
-  if (on?.kind === 'runFailed') return false;
-  return on?.workflowName === undefined || on.workflowName === workflowName;
+export async function runEndStarts(
+  candidates: readonly OnBinding[],
+  ended: RunEndedFacts,
+  dependencies: RunEndedStartsDependencies
+): Promise<Pick<RunEndedStarts, 'receipts' | 'linked'>> {
+  const { run } = ended;
+  const named = candidates.flatMap(candidate =>
+    'runEnded' in candidate && candidate.runEnded.workflowName === run.workflow_name
+      ? [candidate]
+      : []
+  );
+  if (!run.item_id || named.length === 0) return { receipts: [], linked: [] };
+  const item = await dependencies.getItem(run.item_id);
+  if (!item) throw new Error(`Run '${run.id}' names item '${run.item_id}', which is missing`);
+  const receipts: SourceReceiptAcceptance[] = [];
+  const linked: LinkedRunEndedStart[] = [];
+  let checkout: Promise<EndedCheckout> | undefined;
+  const endedCheckout = (): Promise<EndedCheckout> =>
+    (checkout ??= dependencies.endedCheckout(run));
+  let answers: Promise<ItemAnswers> | undefined;
+  const answersOnItem = (): Promise<ItemAnswers> =>
+    (answers ??= dependencies.readItemAnswers(item.id));
+  const now = dependencies.now?.() ?? new Date();
+  for (const candidate of named) {
+    if (!(await bindingMatches(candidate, ended, item, dependencies))) continue;
+    const problems = undeclaredInputReads(
+      candidate.runEnded.inputs,
+      candidate.runEnded.workflowName,
+      ended.declaredInputs
+    ).join('; ');
+    const start =
+      problems !== ''
+        ? {
+            receipt: bindingReceipt(
+              candidate,
+              { deliveryId: run.id, sourceActor: runEndedActor(ended), itemKey: item.key },
+              { missing: problems },
+              undefined,
+              now
+            ),
+          }
+        : await matchedStart(candidate, ended, item, now, { endedCheckout, answersOnItem });
+    if (start && 'receipt' in start) receipts.push(start.receipt);
+    else if (start) linked.push(start.linked);
+  }
+  return { receipts, linked };
 }
 
 /**
@@ -341,21 +326,6 @@ export function bindsRunEnd(
     runEnded.workflowName === end.workflowName &&
     runEnded.outcome === end.outcome
   );
-}
-
-/** What a rebuild reads a waiting start's recorded cause through. */
-export interface RebuildReads {
-  store: Pick<
-    IWorkflowStore,
-    | 'getWorkflowRun'
-    | 'getItem'
-    | 'getItemRuns'
-    | 'listItemAsks'
-    | 'listItemLinks'
-    | 'listWorkflowEvents'
-  >;
-  projectKeyOf: (cwd: string) => Promise<string | null>;
-  now: Date;
 }
 
 export type RebuiltStart =
@@ -420,22 +390,15 @@ export async function rebuildRunEndedStart(
   reads: RebuildReads
 ): Promise<RebuiltStart> {
   const runId = receipt.sourceActor?.id ?? '';
-  const run = await reads.store.getWorkflowRun(runId);
-  const item = run?.item_id ? await reads.store.getItem(run.item_id) : null;
-  const end = run &&
-    item && {
-      workflowName: run.workflow_name,
-      outcome: receipt.sourceActor?.display ?? '',
-      projectKey: item.projectKey,
-    };
-  if (
-    !run ||
-    !item ||
-    !end ||
-    !bindsRunEnd(file.runEnded, await bindingProjectKey(file, reads), end)
-  )
-    return noLongerBinds(file, runId, receipt.itemKey);
+  const bound = await boundRunEnd(file, receipt, reads);
+  if (bound === undefined) return noLongerBinds(file, runId, receipt.itemKey);
+  const { run, item } = bound;
   const sources = Object.values(file.runEnded.inputs ?? {});
+  const undeclared = await undeclaredEndedReads(file.runEnded.inputs, run, reads);
+  if (undeclared !== undefined)
+    return 'missing' in undeclared
+      ? rebuiltStart(file, receipt, undeclared, stored, reads.now)
+      : { refused: { reason: 'launch_preparation_failed', detail: undeclared.refused } };
   const result =
     file.runEnded.linked?.items !== undefined || sources.some(source => 'result' in source)
       ? readCompletedRunResult(run, await reads.store.listWorkflowEvents(run.id))
@@ -451,10 +414,29 @@ export async function rebuildRunEndedStart(
     itemKey: item.key,
     ...(entry === undefined ? {} : { entry }),
     ...(sources.some(readsItemAnswers)
-      ? { itemAnswers: itemAnswers(await reads.store.listItemAsks(item.id)) }
+      ? { itemAnswers: await readItemAnswers(reads.store, item.id) }
       : {}),
   });
   return rebuiltStart(file, receipt, mapped, stored, reads.now);
+}
+
+/** The ended run and its item a waiting start was matched on, while `file` still binds that end. */
+async function boundRunEnd(
+  file: RunEndedBinding,
+  receipt: Pick<StartReceiptInspection, 'sourceActor'>,
+  reads: RebuildReads
+): Promise<{ run: WorkflowRun; item: WorkflowItem } | undefined> {
+  const run = await reads.store.getWorkflowRun(receipt.sourceActor?.id ?? '');
+  const item = run?.item_id ? await reads.store.getItem(run.item_id) : null;
+  if (!run || !item) return undefined;
+  const end = {
+    workflowName: run.workflow_name,
+    outcome: receipt.sourceActor?.display ?? '',
+    projectKey: item.projectKey,
+  };
+  return bindsRunEnd(file.runEnded, await bindingProjectKey(file, reads), end)
+    ? { run, item }
+    : undefined;
 }
 
 /**

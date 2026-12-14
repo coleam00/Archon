@@ -359,14 +359,14 @@ mock.module('@archon/core/workflows/source-plugins', () => ({
   createItemWaitObserver: (): undefined => undefined,
 }));
 const servedTriggerHosts: string[] = [];
-/** The tick `resourceStartTick` builds, which boot must hand to the continuation scheduler. */
-const serverResourceStartTick = (): void => undefined;
 mock.module('./services/resource-start-hosting', () => ({
   createServerResourceStartHost: (hostId: string) => {
     servedTriggerHosts.push(hostId);
-    return { requestDrain: async (): Promise<void> => undefined };
+    return {
+      requestDrain: async () => ({ hostId }),
+      drain: async () => ({ hostIds: [hostId], failures: [] }),
+    };
   },
-  resourceStartTick: () => serverResourceStartTick,
 }));
 mock.module('./services/attention-router', () => ({
   AttentionRouter: class {
@@ -916,15 +916,13 @@ describe('server platform composition', () => {
     async ({ noWake, wakes }) => {
       const serveSpy = stubServe(12345);
       mockStartContinuationScheduler.mockClear();
-      mockRegisterApiRoutes.mockClear();
       try {
         const { startServer } = await import('./index');
         await startServer({ port: 12345, skipPlatformAdapters: true, noWake });
         expect(serveSpy).toHaveBeenCalledTimes(1);
         const [options] = mockStartContinuationScheduler.mock.calls[0] ?? [];
-        expect(options?.onTick).toBe(serverResourceStartTick);
+        expect(options?.onTick).toBeDefined();
         expect(options?.wake?.host).toBe(wakes ? workflowHost : undefined);
-        expect(mockRegisterApiRoutes.mock.calls[0]?.[7]?.wakes).toBe(wakes);
       } finally {
         serveSpy.mockRestore();
       }

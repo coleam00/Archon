@@ -3,6 +3,7 @@ import { describeHolds, type Hold } from '../schemas/hold';
 import { describeRunLimit, type RunLimit } from '../schemas/run-limit';
 import { existsSync, statSync } from 'node:fs';
 import type { WorkflowRun, WorkflowRunStatus } from '../schemas/workflow-run';
+import { spellRunCommand, CLI_WORKFLOW_SURFACE } from '../deps';
 
 /** Only a zero-row pause CAS produces this error; storage failures must propagate. */
 export class WorkflowRunPauseConflictError extends Error {
@@ -211,11 +212,11 @@ export function checkoutGoneAdvice(
   parentRunId: string | null
 ): string {
   if (parentRunId !== null)
-    return `It is a workflow: sub-run, and resuming its parent does not continue it. If the checkout is gone, end the parent with archon workflow abandon ${parentRunId}, then start it again from its record with: ${supersedesCommand(parentRunId)} (if the parent is a sub-run too, do this with the top run)`;
+    return `It is a workflow: sub-run, and resuming its parent does not continue it. If the checkout is gone, end the parent with ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'abandon', parentRunId)}, then start it again from its record with: ${supersedesCommand(parentRunId)} (if the parent is a sub-run too, do this with the top run)`;
   const restart = supersedesCommand(runId);
   return status === 'failed'
     ? `If the checkout is gone, start the run again from its record with: ${restart}`
-    : `If the checkout is gone, end it with archon workflow abandon ${runId}, then start it again from its record with: ${restart}`;
+    : `If the checkout is gone, end it with ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'abandon', runId)}, then start it again from its record with: ${restart}`;
 }
 
 /**
@@ -254,22 +255,60 @@ export class ResumeCheckoutReleasedError extends Error {
   }
 }
 
+/** A live unknown outcome (`liveUnknownOutcomes`): its step, and whether its record was read. */
+export interface LiveUnknownOutcome {
+  path: string;
+  /** The node's latest stored record could not be read (`readNodeRow`); a resume runs it again. */
+  recordUnreadable: boolean;
+}
+
 /**
- * An automatic claim refused a run that holds a failure whose outcome is unknown (`nodes`, from
- * `liveUnknownOutcomes`): nothing continues such a run by itself. Nothing was written; an
+ * The words that name a run's live unknown outcomes, the one owner of that wording for every
+ * message that names them: `cause` says why each outcome is unknown, `them` refers back to the
+ * nodes, and `rerun` (empty when no record was unreadable) says a resume runs those nodes again.
+ */
+export function describeUnknownOutcomes(outcomes: readonly LiveUnknownOutcome[]): {
+  cause: string;
+  them: 'it' | 'they';
+  rerun: string;
+} {
+  const named = (group: readonly LiveUnknownOutcome[]): string =>
+    `node${group.length === 1 ? '' : 's'} ${group.map(({ path }) => `'${path}'`).join(', ')}`;
+  const recorded = outcomes.filter(outcome => !outcome.recordUnreadable);
+  const unreadable = outcomes.filter(outcome => outcome.recordUnreadable);
+  const one = unreadable.length === 1;
+  const causes = [
+    ...(recorded.length > 0 ? [`the outcome of ${named(recorded)} is unknown`] : []),
+    ...(unreadable.length > 0
+      ? [
+          `the outcome of ${named(unreadable)} is unknown because ${one ? 'its' : 'their'} ` +
+            `stored record${one ? '' : 's'} could not be read`,
+        ]
+      : []),
+  ];
+  return {
+    cause: causes.join(', and '),
+    them: outcomes.length === 1 ? 'it' : 'they',
+    rerun: unreadable.length > 0 ? ` Resuming runs ${named(unreadable)} again.` : '',
+  };
+}
+
+/**
+ * An automatic claim refused a run that holds a failure whose outcome is unknown (`outcomes`,
+ * from `liveUnknownOutcomes`): nothing continues such a run by itself. Nothing was written; an
  * operator's resume by hand still claims it.
  */
 export class ResumeOutcomeUnknownError extends Error {
   constructor(
     public readonly runId: string,
     public readonly status: WorkflowRunStatus,
-    public readonly nodes: readonly string[]
+    public readonly outcomes: readonly LiveUnknownOutcome[]
   ) {
-    const named = nodes.map(node => `'${node}'`).join(', ');
+    const { cause, them, rerun } = describeUnknownOutcomes(outcomes);
     super(
-      `Run ${runId} is not continued by itself: the outcome of node${nodes.length === 1 ? '' : 's'} ${named} is unknown. ` +
-        `It stays ${status}. Check what ${nodes.length === 1 ? 'it' : 'they'} did, then resume it by hand with ` +
-        `archon workflow resume ${runId}, or abandon it with archon workflow abandon ${runId}.`
+      `Run ${runId} is not continued by itself: ${cause}. It stays ${status}.${rerun} ` +
+        `Check what ${them} did, then resume it by hand with ` +
+        `archon workflow resume ${runId}, or abandon it with ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'abandon', runId)}.`
     );
     this.name = 'ResumeOutcomeUnknownError';
   }

@@ -5,7 +5,6 @@ import {
   mockListWorkflowEvents,
   mockGetConversationById,
   mockFindLatestEnvironment,
-  mockLabelAttentionWait,
   mockGetItemRuns,
   mockListItemsInWindow,
   mockListEventsForRuns,
@@ -77,6 +76,7 @@ test('the attention endpoint and detail expose the shared projection with wire d
     runId: run.id,
     nodeId: 'hold',
     occurrence: 'legacy:hold',
+    ref: `${run.id}:legacy:hold`,
     message: 'Rotate key',
     form: 'message',
     options: [],
@@ -255,12 +255,12 @@ describe('the attention queue over HTTP', () => {
 
   test('lists and reads each fan-out question by its child identity', async () => {
     const children = [0, 1].map(index => ({
-      ...attentionRun(`child-${index}`, {}),
+      ...attentionRun(`00000000-0000-4000-8000-00000000000${index}`, {}),
       parent_run_id: 'questions-parent',
       metadata: {
         parent_node_id: 'answers',
         child_index: index,
-        wait: waitFor(`child-${index}`, {}),
+        wait: waitFor(`00000000-0000-4000-8000-00000000000${index}`, {}),
       },
     }));
     mockListAttentionQueueRows.mockImplementation(async () =>
@@ -293,63 +293,16 @@ describe('the attention queue over HTTP', () => {
     }
   });
 
-  test('refuses a stale label write with 409', async () => {
+  test('the run-scoped label route is gone: a well-formed write to it labels nothing', async () => {
     mockGetWorkflowRun.mockImplementation(async id => (id === other.id ? other : null));
     try {
-      const { app } = makeApp();
-
-      const label = (body: unknown): Promise<Response> =>
-        Promise.resolve(
-          app.request(`/api/runs/${other.id}/attention/labels`, {
-            method: 'POST',
-            headers: { 'content-type': 'application/json' },
-            body: JSON.stringify(body),
-          })
-        );
-      const stale = await label({ occurrence: 'pause-old', set: { class: 'ci-other' } });
-      expect(stale.status).toBe(409);
-      expect(mockLabelAttentionWait).not.toHaveBeenCalled();
-
-      mockLabelAttentionWait.mockImplementationOnce(async () => ({
-        labeled: true,
-        wait: { ...waitFor(other.id, { ci: 'other', class: 'ci-other' }), revision: 2 },
-      }));
-      const written = await label({ occurrence: `pause-${other.id}`, set: { class: 'ci-other' } });
-      expect(written.status).toBe(200);
-      expect(await written.json()).toEqual({
-        runId: other.id,
-        occurrence: `pause-${other.id}`,
-        revision: 2,
-        labels: { ci: 'other', class: 'ci-other' },
-      });
-      expect(mockLabelAttentionWait).toHaveBeenCalledWith(other.id, {
-        pauseId: `pause-${other.id}`,
-        set: { class: 'ci-other' },
-        unset: [],
-        via: 'api',
-      });
-    } finally {
-      mockGetWorkflowRun.mockImplementation(async () => null);
-      mockLabelAttentionWait.mockReset();
-    }
-  });
-
-  test('a member who did not start the run is refused a label write, and nothing is written', async () => {
-    const started = { ...other, user_id: 'starter-a' };
-    mockGetWorkflowRun.mockImplementation(async id => (id === started.id ? started : null));
-    setSessionUserId('member-b');
-    try {
-      const { app } = makeApp();
-      const response = await app.request(`/api/runs/${started.id}/attention/labels`, {
+      const response = await makeApp().app.request(`/api/runs/${other.id}/attention/labels`, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ occurrence: `pause-${started.id}`, set: { class: 'ci-other' } }),
+        body: JSON.stringify({ occurrence: `pause-${other.id}`, set: { class: 'ci' } }),
       });
-      expect(response.status).toBe(403);
-      expect(await response.text()).toContain('Only the user who started this run or an admin');
-      expect(mockLabelAttentionWait).not.toHaveBeenCalled();
+      expect(response.status).toBe(404);
     } finally {
-      setSessionUserId(undefined);
       mockGetWorkflowRun.mockImplementation(async () => null);
     }
   });
@@ -820,6 +773,9 @@ describe('stopped items over HTTP', () => {
         expect.stringContaining('archon workflow run --supersedes run-failed')
       );
       expect(lines['stopped:run-refused']).toContainEqual(
+        expect.stringContaining('archon trigger retry --receipt receipt-1')
+      );
+      expect(lines['stopped:run-refused']).toContainEqual(
         expect.stringContaining('archon trigger inspect receipt-1')
       );
     } finally {
@@ -1017,6 +973,8 @@ describe('asks answered and withdrawn by ref over HTTP', () => {
 describe("answers to a paused run's attention wait by ref over HTTP", () => {
   const pausedAt = (fields: Partial<WorkflowAttentionWaitContext>): WorkflowRun => ({
     ...MOCK_RUNNING_RUN,
+    // A ref names its run by UUID, as every store mints one.
+    id: '0a63be1c-4c53-44d3-9126-e6db59d126fd',
     status: 'paused',
     metadata: {
       wait: {
@@ -1113,6 +1071,39 @@ test('a linked refused start keeps the run that caused it in the body and its li
   }
 });
 
+test("a refused start's reasonText names the file setting it could not use, not only the code", async () => {
+  mockListStoredRefusedStarts.mockImplementation(async () => [
+    {
+      receiptId: 'receipt-8',
+      bindingId: 'review-on-plan',
+      hostId: 'host',
+      workflow: 'review',
+      cwd: null,
+      itemKey: 'order-2',
+      refusal: {
+        reason: 'file_setting_missing',
+        fileSetting: { setting: 'rubric', path: '/x/rubric.md', origin: 'project' },
+      },
+      refusedAt: '2026-12-01T10:00:00.000Z',
+      causedBy: null,
+      retryable: true,
+    },
+  ]);
+  mockListAttentionQueueRows.mockImplementation(async () => []);
+  try {
+    const response = await makeApp().app.request('/api/runs/attention');
+    const { items } = runsNeedingAttentionResponseSchema.parse(await response.json());
+    const [refused] = items;
+    if (refused?.kind !== 'refused_start') throw new Error('Expected the refused start');
+    expect(refused.start.reasonText).toBe(
+      "pack file setting 'rubric' names /x/rubric.md, which does not exist or is not a file (value from the project's pack settings file)"
+    );
+  } finally {
+    mockListStoredRefusedStarts.mockImplementation(async () => []);
+    mockListAttentionQueueRows.mockReset();
+  }
+});
+
 describe('malformed JSON body', () => {
   // makeApp composes the app with registerServerRoutes, as the server does. The
   // body carries a bare word, which the JSON parser quotes in its error, so a
@@ -1137,7 +1128,7 @@ describe('malformed JSON body', () => {
       })
     );
 
-  test.each(['/api/runs/run-1/attention/labels', '/api/conversations'])(
+  test.each(['/api/conversations'])(
     'POST %s answers 400 saying the JSON did not parse, and logs no body',
     async path => {
       const response = await send(path);

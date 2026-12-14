@@ -112,7 +112,7 @@ export async function buildWaitResumeAttempt(
     );
   }
   const discoveryCwd = run.codebase_id
-    ? await resolveDiscoveryCwdForCodebase(host, run.id, run.codebase_id, 'resume')
+    ? await resolveDiscoveryCwdForCodebase(host, run.id, run.codebase_id)
     : undefined;
   return {
     cwd: run.working_path,

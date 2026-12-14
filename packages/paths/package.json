@@ -37,6 +37,7 @@
     "./github-token-env": "./src/github-token-env.ts",
     "./env-path": "./src/env-path.ts",
     "./home-identity": "./src/home-identity.ts",
+    "./home-backup": "./src/home-backup.ts",
     "./install-kind": "./src/install-kind.ts",
     "./managed-script": "./src/managed-script.ts",
     "./source-commit": "./src/source-commit.ts",

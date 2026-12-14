@@ -45,6 +45,7 @@ test('the Resume action on a waiting card dispatches one resume request and no g
       nodeId: 'hold',
       message: 'Rotate then resume',
       occurrence: 'legacy:hold',
+      ref: 'needs-resume:legacy:hold',
       form: 'message',
       options: [],
     },
@@ -194,7 +195,7 @@ test.each([
       click?.();
       await new Promise(resolve => setTimeout(resolve, 0));
       expect(requests).toEqual(
-        confirmed ? [{ path: '/api/workflows/runs/abandon-run/abandon', method: 'POST' }] : []
+        confirmed ? [{ path: '/api/workflows/runs/abandon', method: 'POST' }] : []
       );
     } finally {
       globalThis.fetch = originalFetch;

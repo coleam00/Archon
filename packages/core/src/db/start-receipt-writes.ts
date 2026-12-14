@@ -203,7 +203,7 @@ async function insertReceiptBindings(
         evaluated.bindingRevision,
         evaluated.status,
         evaluated.reason,
-        evaluatedRefusal(evaluated),
+        evaluatedRefusal(evaluated, recorded.route),
         evaluated.itemKey ?? null,
         evaluated.intent === undefined ? null : storableIntent(evaluated.intent)[0],
         recordedInputNames(evaluated.intent),
@@ -227,18 +227,23 @@ function recordedInputNames(intent: ResourceStartBindingIntent | undefined): str
 
 /**
  * The stored refusal of an evaluated binding. An unmatched binding was not refused; a
- * rejection is the hand-off's, with the binding's own report when it cannot start, or the
- * source's.
+ * rejection is the hand-off's, with the binding's own report when it cannot start. Any other
+ * was made before a start was recorded, by the source while mapping the event or by the wake's
+ * resolution here (`rejected_by_source`): only the event coming back starts it, so it records
+ * the route its source named for that (`refusalRedelivers`).
  */
 function evaluatedRefusal(
-  evaluated: NonNullable<SourceReceiptAcceptance['evaluatedBindings']>[number]
+  evaluated: NonNullable<SourceReceiptAcceptance['evaluatedBindings']>[number],
+  route: SourceReceiptAcceptance['route']
 ): string | null {
   if (evaluated.status !== 'rejected') return null;
   const { refused } = evaluated;
-  return storedBindingRefusal(
-    refused?.reason ?? 'rejected_by_source',
-    refused?.binding === undefined ? {} : { binding: refused.binding }
-  );
+  if (refused !== undefined)
+    return storedBindingRefusal(
+      refused.reason,
+      refused.binding === undefined ? {} : { binding: refused.binding }
+    );
+  return storedBindingRefusal('rejected_by_source', route === undefined ? {} : { route });
 }
 
 /**

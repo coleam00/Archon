@@ -11,7 +11,7 @@ import {
   mockGetOrCreateConversation,
   mockHandleCommand,
   mockListCodebases,
-  mockUpdateConversation,
+  mockSelectConversationProject,
   operator,
 } from '../../test/orchestrator-agent-harness';
 import { handleMessage } from '../orchestrator-agent';
@@ -26,7 +26,7 @@ export function registerNoProjectTests() {
       mockGetOrCreateConversation.mockReset();
       mockListCodebases.mockReset();
       mockHandleCommand.mockReset();
-      mockUpdateConversation.mockClear();
+      mockSelectConversationProject.mockClear();
       mockLaunchRun.mockClear();
       mockExecuteWorkflow.mockClear();
 
@@ -50,10 +50,7 @@ export function registerNoProjectTests() {
         actor: operator,
       });
 
-      expect(mockUpdateConversation).not.toHaveBeenCalledWith(
-        'conv-1-db',
-        expect.objectContaining({ codebase_id: expect.anything() })
-      );
+      expect(mockSelectConversationProject).not.toHaveBeenCalled();
       expect(mockLaunchRun).not.toHaveBeenCalled();
       expect(mockExecuteWorkflow).not.toHaveBeenCalled();
       expect(platform.sendMessage).toHaveBeenCalledWith(

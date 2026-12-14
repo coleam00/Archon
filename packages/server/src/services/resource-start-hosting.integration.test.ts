@@ -38,10 +38,7 @@ import type { IWorkflowEngine, WorkflowEngineSubmitInput } from '@archon/workflo
 import { RESOURCE_START_METADATA_KEY } from '@archon/workflows/schemas/resource-start';
 import { HeadlessPlatform } from '@archon/core/workflows/headless-platform';
 import { registerWebhookSourceRoutes } from '../routes/webhooks';
-import { createServerResourceStartHost, resourceStartTick } from './resource-start-hosting';
-import { attentionQueueSource } from '@archon/core/operations/attention-queue';
-import { operatorOperations } from '@archon/core/operations/operator-operations';
-import { operationApp } from '../test-support/operation-surface';
+import { createServerResourceStartHost } from './resource-start-hosting';
 import { loadWebhookSourcePlugins } from '@archon/core/workflows/source-plugins';
 import {
   startWorkflowContinuationScheduler,
@@ -301,6 +298,29 @@ afterEach(async () => {
 });
 
 describe('server resource-start host', () => {
+  test('a drain a capacity change waits on names this host, and reports its failure as a failure, not as drained', async () => {
+    const sqlHost = createSqlWorkflowHost();
+    expect(await createServerResourceStartHost(HOST_ID, sqlHost).drain()).toEqual({
+      hostIds: [HOST_ID],
+      failures: [],
+    });
+    const broken = createServerResourceStartHost(HOST_ID, {
+      ...sqlHost,
+      deps: {
+        ...sqlHost.deps,
+        store: {
+          ...sqlHost.deps.store,
+          listQueuedResourceStartsForHost: async () => {
+            throw new Error('the queue did not read');
+          },
+        },
+      },
+    });
+    expect(await broken.drain()).toEqual({
+      hostIds: [],
+      failures: [{ hostId: HOST_ID, error: 'the queue did not read' }],
+    });
+  });
   test('a version-1 queued launch delivers output and metadata to its real conversation', async () => {
     const { deliver } = await fixture(false);
     expect((await deliver('blocker', 'queue')).status).toBe(200);
@@ -603,36 +623,6 @@ describe('server resource-start host', () => {
       timer.mockRestore();
     }
   });
-  test('a start a hold kept begins on the server tick after an HTTP lift', async () => {
-    const { deliver, engine, host } = await fixture(false);
-    const workflowHost = createSqlWorkflowHost();
-    const { store } = workflowHost.deps;
-    const { records } = workflowHost;
-    await store.setHold({ target: { scope: 'install' }, setBy: 'operator', reason: null });
-    expect((await deliver('held', 'queue')).status).toBe(200);
-    await host.requestDrain();
-    expect((await bindingOf('held')).status).toBe('pending');
-
-    const app = operationApp(operatorOperations, {
-      queue: attentionQueueSource(store, records.isolation),
-      operations: workflowHost.operations,
-      store,
-      codebases: records.codebases,
-      users: records.users,
-    });
-    const lifted = await app.request('/api/holds/lift', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: '{}',
-    });
-    expect(await lifted.json()).toMatchObject({ lifted: 'hold', waitingHosts: [HOST_ID] });
-    // The lift starts nothing itself; the server's tick does.
-    expect(engine.submitted).toHaveLength(0);
-    startWorkflowContinuationScheduler({ onTick: resourceStartTick(host) });
-    await until(() => (engine.claimed.length === 1 ? true : undefined));
-    expect((await bindingOf('held')).disposition).toMatchObject({ status: 'admitted' });
-  });
-
   test('queued read-only declaration remains authoritative after workflow edits beside a foreign holder', async () => {
     const { deliver, engine, host } = await fixture(
       false,

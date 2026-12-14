@@ -165,8 +165,8 @@ export async function lostGateError(
 }
 
 /**
- * The text an approve, reject or respond answer carries, or undefined when it carries
- * none. Whitespace-only text is absent on every verb; explicit text is kept verbatim.
+ * The text a gate decision carries, or undefined when it carries none. Whitespace-only
+ * text is absent; explicit text is kept verbatim.
  */
 export function answerText(text: string | undefined): string | undefined {
   return text !== undefined && text.trim().length > 0 ? text : undefined;

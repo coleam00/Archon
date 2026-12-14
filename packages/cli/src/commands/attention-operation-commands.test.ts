@@ -17,6 +17,11 @@ import { captureCli } from '../test-support/command';
 const track = trackTempRoots();
 const names = operationNames(attentionOperationEntries);
 
+/** What a command takes beside its ref: label needs an edit, or its input schema refuses it. */
+const EDIT: Partial<Record<(typeof names)[number], { argv: string[]; input: object }>> = {
+  label: { argv: ['--set', 'class=ci'], input: { set: { class: 'ci' } } },
+};
+
 test.each(names)('the %s command routes to its operation', async name => {
   const home = track(await mkdtemp(join(tmpdir(), 'archon-attention-commands-')));
   const refusal = { code: 'unknown_ref', message: 'Nothing here.' } as const;
@@ -25,10 +30,17 @@ test.each(names)('the %s command routes to its operation', async name => {
     refusal,
   });
   try {
-    const argv = [...operatorOperations[name].cli.command, '--ref', 'ask:a1', '--json'];
+    const edit = EDIT[name] ?? { argv: [], input: {} };
+    const argv = [
+      ...operatorOperations[name].cli.command,
+      '--ref',
+      'ask:a1',
+      ...edit.argv,
+      '--json',
+    ];
     const { status, stdout } = await captureCli([...argv, '--cwd', home], { ARCHON_HOME: home });
     expect(run).toHaveBeenCalledTimes(1);
-    expect(run.mock.calls[0]?.[1]).toEqual({ ref: 'ask:a1' });
+    expect(run.mock.calls[0]?.[1]).toEqual({ ref: 'ask:a1', ...edit.input });
     expect(run.mock.calls[0]?.[3]).toBe('cli');
     expect(JSON.parse(stdout)).toEqual({ ok: false, refusal });
     expect(status).toBe(2);
@@ -57,6 +69,28 @@ test.each([
     for (const run of runs) expect(run).not.toHaveBeenCalled();
   } finally {
     for (const run of runs) run.mockRestore();
+  }
+});
+
+// The form `workflow signal` had before it took a ref: refused before anything runs.
+test.each([
+  [['workflow', 'signal', '0a63be1c-4c53-44d3-9126-e6db59d126fd']],
+  [['workflow', 'signal', '0a63be1c-4c53-44d3-9126-e6db59d126fd', '--event', 'ready']],
+  [['workflow', 'signal', '--ref', 'r', '--event', 'ready']],
+  [['workflow', 'signal', '--ref', 'r', '--occurrence', 'p1']],
+  [['workflow', 'signal', '--ref', 'r', '--resume-at', '2026-12-11T10:00:00.000Z']],
+  [['workflow', 'signal', '--ref', 'r', '--data', '{}']],
+])('%p is refused, and no signal runs', async argv => {
+  const home = track(await mkdtemp(join(tmpdir(), 'archon-signal-commands-')));
+  const run = spyOn(operatorOperations['wait-signal'], 'run');
+  try {
+    const { status } = await captureCli([...argv, '--json', '--cwd', home], {
+      ARCHON_HOME: home,
+    });
+    expect(status).toBe(1);
+    expect(run).not.toHaveBeenCalled();
+  } finally {
+    run.mockRestore();
   }
 });
 

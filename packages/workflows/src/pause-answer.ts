@@ -7,7 +7,6 @@
  * builds an answer command or a choice list itself.
  */
 import { spellWorkflowCommand, type WorkflowCommandSurface } from './deps';
-import { runItemRef } from './run-queue-items';
 import type { RunAttentionQueueItem } from './attention-queue';
 import { legacyOccurrenceStep } from './schemas/pause-occurrence';
 import { describeAttentionRecommendation, type RunAttention } from './schemas/run-attention';
@@ -21,23 +20,25 @@ type WaitAttention = Extract<RunAttention, { kind: 'attention' }>;
  * with its form and options. A `RunAttention` of either kind is one.
  */
 export type AnswerablePause =
-  | Pick<GateAttention, 'kind' | 'runId' | 'occurrence' | 'decisions'>
+  | Pick<GateAttention, 'kind' | 'runId' | 'occurrence' | 'ref' | 'decisions'>
   | Pick<
       WaitAttention,
-      'kind' | 'runId' | 'occurrence' | 'form' | 'options' | 'other' | 'recommendation'
+      'kind' | 'runId' | 'occurrence' | 'ref' | 'form' | 'options' | 'other' | 'recommendation'
     >;
 
 /** The pause a paused run's queue item holds, for a surface that reads the queue. */
 export function queueItemPause(
   item: Extract<RunAttentionQueueItem, { kind: 'attention' | 'awaiting_response' }>
 ): AnswerablePause {
+  const { ref } = item;
   const { id: runId, occurrence } = item.run;
   return item.kind === 'awaiting_response'
-    ? { kind: item.kind, runId, occurrence, decisions: item.decisions }
+    ? { kind: item.kind, runId, occurrence, ref, decisions: item.decisions }
     : {
         kind: item.kind,
         runId,
         occurrence,
+        ref,
         form: item.form,
         options: item.options,
         ...(item.other === true ? { other: true } : {}),
@@ -74,8 +75,7 @@ const withDoes = (choice: PauseAnswerChoice, does: string | undefined): PauseAns
  * occurrence) takes no answer; it resumes.
  */
 export function pauseAnswerChoices(pause: AnswerablePause): PauseAnswerChoice[] {
-  const ref = runItemRef(pause.runId, pause.occurrence);
-  const answer = (rest: string): string => `answer --ref ${ref} ${rest}`;
+  const answer = (rest: string): string => `answer --ref ${pause.ref} ${rest}`;
   if (pause.kind === 'awaiting_response')
     return pause.decisions.map(decision => ({
       label: optionName(decision),

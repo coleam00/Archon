@@ -54,6 +54,13 @@ contributes a runner error; later requested groups still run. Bun can omit JUnit
 zero-file runs. An absent report after exit 0 emits a diagnostic and contributes no
 results, preserving Bun's exit code; absence after a nonzero exit remains a runner error.
 The wrapper cannot distinguish successful zero-file execution from report loss after exit 0.
+Every package group writes a private JUnit report, and when a group fails the runner prints
+a `✖` line per failing test from it after the group's `◀` line, or one `✖` line saying the
+report names no failing test or was never written. A root-owned request with
+`--reporter=junit` prints the same lines for its run. On Windows the end of Bun's console
+output can be missing from the CI log; the runner's own lines arrive. A request that names
+a console reporter (`--reporter=dots`) runs without the private report, because Bun keeps
+only the last `--reporter`.
 
 CI is the full validation gate. While working and before you push, run
 `bun run check:changed`. It finds the packages your change touches against the merge base
@@ -151,6 +158,11 @@ A pull request runs every job, as a push does, when it changes `.github/workflow
 script they import, or the two scripts that decide and judge the run.
 `EVERY_JOB_INPUTS` and `PUSH_ONLY_MODES` in `scripts/should-run-test-suite.ts` are the
 authoritative lists.
+
+On a pull request the jobs run in stages: `static`, then the Linux tests, then Windows, macOS,
+Docker, the built binaries and the scheduled-only files. A stage starts only when nothing before
+it failed, so `static` failing means no test ran. Jobs inside a stage all finish. A push, the
+schedule and a dispatch run every stage whatever failed.
 
 To run every job on a branch before it merges, for example when a change touches path
 handling, process spawning or anything else that differs on Windows or macOS, dispatch the

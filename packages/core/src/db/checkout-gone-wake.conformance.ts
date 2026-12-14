@@ -172,7 +172,7 @@ export function describeSqlCheckoutGoneWakeConformance(makeHarness: () => Promis
         expect.objectContaining({
           kind: 'unreadable',
           reason: 'continuation_given_up',
-          detail: expect.stringContaining(`archon workflow abandon ${paused.runId}`),
+          detail: expect.stringContaining(`archon workflow abandon --run ${paused.runId}`),
         }),
       ]);
       const [entry] = pausedReads.listed;
@@ -208,7 +208,7 @@ export function describeSqlCheckoutGoneWakeConformance(makeHarness: () => Promis
       const refusal = await harness.store.readCheckoutRefusal(child.runId);
       const [listed] = (await reads(harness, child.runId)).listed;
       for (const advice of [refusal?.message, listed && 'detail' in listed ? listed.detail : '']) {
-        expect(advice).toContain(`archon workflow abandon ${parent.runId}`);
+        expect(advice).toContain(`archon workflow abandon --run ${parent.runId}`);
         expect(advice).not.toContain(`--supersedes ${child.runId}`);
       }
     } finally {

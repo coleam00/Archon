@@ -5,14 +5,15 @@
  */
 import { afterEach, describe, expect, test } from 'bun:test';
 import { execFileSync } from 'node:child_process';
-import { mkdir, mkdtemp, realpath, rename, writeFile } from 'node:fs/promises';
+import { rmSync } from 'node:fs';
+import { mkdir, mkdtemp, realpath, rename, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { trackTempRoots } from '@archon/paths/test-utils';
 import { createFileWorkflowHost } from '../workflows/file-host';
 import { cloneRepository, ProjectRegistrationError } from './clone';
 import { inspectLocalProject, registerLocalProject } from './register-local-project';
-import { quoteCommandArg } from '../utils/command-args';
+import { parseSlashCommand } from '../utils/command-args';
 
 const trackTempRoot = trackTempRoots();
 const initialArchonHome = process.env.ARCHON_HOME;
@@ -232,9 +233,7 @@ describe('registerLocalProject from linked worktrees', () => {
     // Once it is gone the row is left as stored, and the refusal names the primary checkout.
     git(repo, 'worktree', 'remove', wt1);
     const refusal = registerLocalProject(codebases, { path: wt2 });
-    await expect(refusal).rejects.toThrow(
-      `/update-project ${quoteCommandArg('repro/origin')} ${quoteCommandArg(repo)}`
-    );
+    await expectRemovedRowRefusal(refusal, 'repro/origin', repo);
     await expect(refusal).rejects.not.toThrow(wt2);
     expect((await codebases.listCodebases()).map(row => row.default_cwd)).toEqual([wt1]);
   });
@@ -329,9 +328,108 @@ describe('registerLocalProject from linked worktrees', () => {
     });
     git(repo, 'worktree', 'remove', wt1);
 
-    await expect(registerLocalProject(codebases, { path: wt2 })).rejects.toThrow(
-      `/update-project ${quoteCommandArg('repro/origin')} ${quoteCommandArg(repo)}`
+    await expectRemovedRowRefusal(
+      registerLocalProject(codebases, { path: wt2 }),
+      'repro/origin',
+      repo
     );
     expect((await codebases.listCodebases()).map(row => row.default_cwd)).toEqual([wt1]);
   });
+
+  /** A primary on `origin` with a sibling worktree that selected `fork`, as wt1. */
+  async function forkWorktrees(root: string): Promise<{ repo: string; wt1: string; wt2: string }> {
+    const { repo, wt1, wt2 } = await worktrees(root);
+    git(repo, 'remote', 'add', 'fork', fork);
+    await mkdir(join(wt1, '.archon'));
+    await writeFile(join(wt1, '.archon', 'config.yaml'), 'worktree:\n  remote: fork\n');
+    return { repo, wt1, wt2 };
+  }
+  const fork = 'https://github.com/repro/fork.git';
+
+  for (const [removal, remove] of [
+    [
+      'git worktree remove',
+      (repo: string, wt: string) => git(repo, 'worktree', 'remove', '--force', wt),
+    ],
+    ['rm -rf without a prune', (_repo: string, wt: string) => rmSync(wt, { recursive: true })],
+  ] as const) {
+    test(`a removed worktree row on another remote than the primary names the primary (${removal})`, async () => {
+      const { root, codebases } = await setup();
+      const { repo, wt1, wt2 } = await forkWorktrees(root);
+      const legacy = await codebases.createCodebase({
+        name: 'repro/fork',
+        repository_url: fork,
+        default_cwd: wt1,
+        kind: 'repo',
+      });
+      remove(repo, wt1);
+
+      await expectRemovedRowRefusal(
+        registerLocalProject(codebases, { path: wt2 }),
+        'repro/fork',
+        repo
+      );
+      expect((await codebases.listCodebases()).map(row => row.default_cwd)).toEqual([wt1]);
+
+      // The way out the file store has, which offers neither slash command: restore the checkout.
+      git(repo, 'worktree', 'prune');
+      git(repo, 'worktree', 'add', '-q', wt1, 'wt1');
+      expect(await codebaseId(codebases, wt2)).toBe(legacy.id);
+    });
+  }
+
+  test('a clone owning only an unselected remote refuses while it cannot be found, and registers separately once found', async () => {
+    const { root, codebases } = await setup();
+    const { repo } = await forkWorktrees(root);
+    const volume = join(root, 'volume');
+    const clone = await repository(join(volume, 'fork-clone'));
+    git(clone, 'remote', 'add', 'origin', fork);
+    await codebaseId(codebases, clone);
+
+    // Its volume unmounted, the mount point left behind empty.
+    await rename(volume, join(root, 'offline'));
+    await mkdir(volume);
+    const refusal = registerLocalProject(codebases, { path: repo });
+    await expect(refusal).rejects.toThrow('mount it and retry');
+    expect((await codebases.listCodebases()).map(row => row.default_cwd)).toEqual([clone]);
+
+    await rm(volume, { recursive: true });
+    await rename(join(root, 'offline'), volume);
+    const registered = await registerLocalProject(codebases, { path: repo });
+    expect(registered.status === 'registered' && registered.result).toMatchObject({
+      alreadyExisted: false,
+      defaultCwd: repo,
+    });
+  });
 });
+
+/** The refusal for a row whose checkout cannot be found: every way out, and no live-clone story. */
+async function expectRemovedRowRefusal(
+  refusal: Promise<unknown>,
+  name: string,
+  primary: string
+): Promise<void> {
+  const error = await refusal.then(
+    () => {
+      throw new Error('registration was not refused');
+    },
+    (error: unknown) => error
+  );
+  expect(error).toBeInstanceOf(ProjectRegistrationError);
+  const message = (error as Error).message;
+  // Each suggested command, pasted as shown, parses to the arguments that repair the row.
+  const commands = message
+    .split('\n')
+    .map(line => line.trim())
+    .filter(line => line.startsWith('/'))
+    .map(parseSlashCommand);
+  expect(commands).toEqual([
+    { command: 'update-project', args: [name, primary] },
+    { command: 'remove-project', args: [name] },
+  ]);
+  expect(message).toContain('restore a checkout of that project');
+  expect(message).toContain('cannot be found');
+  expect(message).toContain('mount it and retry');
+  expect(message).not.toContain('a different clone');
+  expect(message).not.toContain('git worktree add');
+}

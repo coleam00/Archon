@@ -8,9 +8,8 @@ import { getLog } from '../../log';
 import type { LoopGroupResume } from './loop-group-state';
 import { forkableHandle, type RunLayersContext } from '../../run-context';
 import {
+  clearGroupExports,
   exportCheckpointKey,
-  exportableSources,
-  exportedSessionKey,
   groupExports,
   isExportedSessionKey,
   lineageAt,
@@ -106,11 +105,7 @@ export async function publishGroupExports(
     );
     return forkableHandle(ctx, forkKey);
   });
-  for (const sourceId of exportableSources(group)) {
-    const key = exportedSessionKey(group.id, sourceId);
-    ctx.bodySessionCursors?.delete(key);
-    ctx.nodeSessionHandles?.delete(key);
-  }
+  clearGroupExports(group, ctx.nodeSessionHandles, ctx.bodySessionCursors);
   const inBody = ctx.loopGroupPath.length > 0;
   for (const { key, sourceId, cursor } of exports) {
     if (!inBody) {

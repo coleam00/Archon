@@ -184,6 +184,33 @@ describe('a failure whose outcome is unknown', () => {
     ] as DagNode[];
   const timedWait = { id: 'delay', kind: 'wait', wait: { duration_ms: 60_000 } } as DagNode;
 
+  // No spy marks the failure: its stored record fails the record check, so the pass cannot read
+  // what the node did and the node's own failure ends the run over that unknown outcome.
+  it('ends the run when a failed node record cannot be read', async () => {
+    const { store, runId } = await run(
+      'unknown-unreadable',
+      [{ id: 'write', kind: 'exec', runtime: 'sh', script: 'exit 1' } as DagNode],
+      {
+        prepare: store => {
+          const persist = store.persistWorkflowEvent.bind(store);
+          spyOn(store, 'persistWorkflowEvent').mockImplementation(event =>
+            persist(
+              event.event_type === 'node_failed' && event.step_name === 'write'
+                ? { ...event, data: { node: { id: 'write' } } }
+                : event
+            )
+          );
+        },
+      }
+    );
+    await expectEnded(store, runId);
+    const run_ = await store.getWorkflowRun(runId);
+    if (run_ === null) throw new Error('run vanished');
+    expect(await unknownOutcomeRule.readLiveUnknownOutcomes(store, run_)).toEqual([
+      { path: 'write', recordUnreadable: true },
+    ]);
+  });
+
   it('is not retried under on_error: all, and ends the run with its stop reason', async () => {
     spy = failingWithOutcomeUnknown(['write']);
     const { store, runId } = await run('unknown-retry', [

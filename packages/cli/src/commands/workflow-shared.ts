@@ -44,7 +44,7 @@ export function getLog(): ReturnType<typeof createLogger> {
  *
  * Mutually exclusive: --branch + --no-worktree, --base + --no-worktree.
  *
- * `resume` with `continuationRun` is internal: `resume <id>`, approve, reject and answer
+ * `resume` with `continuationRun` is internal: `resume <id>` and a continuation host's wake
  * continue the run they name through this command; no flag sets it.
  */
 export interface WorkflowRunOptions {
@@ -73,7 +73,7 @@ export interface WorkflowRunOptions {
   resume?: boolean;
   /** The item this run belongs to (`--item <key>`), written once on the run row. */
   item?: string;
-  codebaseId?: string; // Skips path-based codebase lookup when resume/approve/reject already resolved it
+  codebaseId?: string; // Skips path-based codebase lookup when resume already resolved it
   /**
    * Override the directory used for workflow YAML discovery — and, for a fresh run,
    * the source the run captures.
@@ -81,7 +81,7 @@ export interface WorkflowRunOptions {
    * Pass `codebase.default_cwd` here so the source repo is searched even when
    * `working_path` is a worktree or workspace clone that lacks the file. The public
    * `--workflow-source <path>` flag sets the same field, which is why one concept
-   * covers both the internal resume/approve lookups and the user-facing split.
+   * covers both the internal resume lookup and the user-facing split.
    */
   discoveryCwd?: string;
   /**
@@ -456,8 +456,7 @@ async function resolveProjectScopedRunId(
 export async function resolveDiscoveryCwdForCodebase(
   host: WorkflowHost,
   runId: string,
-  codebaseId: string,
-  action: 'resume' | 'approve' | 'reject' | 'respond' | 'answer'
+  codebaseId: string
 ): Promise<string> {
   try {
     const codebase = await host.records.codebases.getCodebase(codebaseId);
@@ -476,7 +475,7 @@ export async function resolveDiscoveryCwdForCodebase(
     }
     getLog().error(
       { err, errorType: err.constructor.name, runId, codebaseId },
-      `cli.workflow_${action}_codebase_lookup_failed`
+      'cli.workflow_resume_codebase_lookup_failed'
     );
     throw new Error(
       `Failed to load codebase '${codebaseId}' for workflow run '${runId}': ${err.message}\n` +

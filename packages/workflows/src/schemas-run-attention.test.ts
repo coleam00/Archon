@@ -70,6 +70,7 @@ describe('runAttention', () => {
         runId: 'run-1',
         nodeId: 'recover-ci.operator-action',
         occurrence: 'legacy:recover-ci.operator-action',
+        ref: 'run-1:legacy:recover-ci.operator-action',
         message: 'Rerun the failing check, then resume.',
         form: 'message',
         options: [],
@@ -93,6 +94,7 @@ describe('runAttention', () => {
           runId: 'run-1',
           nodeId: 'ask',
           occurrence: 'pause-1',
+          ref: 'run-1:pause-1',
           message: 'Which base?',
           form: 'select',
           options: [{ id: 'use-main', label: 'Main' }],
@@ -156,6 +158,7 @@ describe('runAttention', () => {
         runId: 'run-1',
         respondTo: { runId: 'run-1', nodeId: 'review' },
         occurrence: 'legacy:review',
+        ref: 'run-1:legacy:review',
         message: 'Approve the plan.',
         decisions: [{ id: 'approve' }, { id: 'reject' }],
       });

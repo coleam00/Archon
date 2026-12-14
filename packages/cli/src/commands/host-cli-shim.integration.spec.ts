@@ -4,11 +4,6 @@ import { chmod, mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { archonCliInvocation } from '@archon/paths/cli-command';
-import {
-  GH_DOTCOM_TOKEN_KEYS,
-  GH_ENTERPRISE_TOKEN_KEYS,
-  GITHUB_APP_KEYS,
-} from '@archon/paths/github-token-env';
 import { trackTempRoots } from '@archon/paths/test-utils';
 
 const track = trackTempRoots();
@@ -56,17 +51,8 @@ nodes:
     const rawArchon = archonCliInvocation()
       .map(part => `'${part.replaceAll("'", "'\\''")}'`)
       .join(' ');
-    // Ambient forge credentials (an App and a token together are refused at boot) are the
-    // machine's, not this test's: blank them, '' so a Bun child's .env cannot restore them.
-    const noForgeCredentials = Object.fromEntries(
-      [...GITHUB_APP_KEYS, ...GH_DOTCOM_TOKEN_KEYS, ...GH_ENTERPRISE_TOKEN_KEYS].map(key => [
-        key,
-        '',
-      ])
-    );
     const env = {
       ...process.env,
-      ...noForgeCredentials,
       PATH: wrongBin + delimiter + (process.env.PATH ?? ''),
       ARCHON_HOME: home,
       HOME: userHome,

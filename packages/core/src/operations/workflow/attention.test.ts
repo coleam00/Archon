@@ -1,8 +1,8 @@
-import { describe, expect, mock, test } from 'bun:test';
+import { describe, expect, test } from 'bun:test';
 import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { captureLogLines, trackTempRoots } from '@archon/paths/test-utils';
+import { trackTempRoots } from '@archon/paths/test-utils';
 import { createFileWorkflowStore } from '@archon/workflows/file-store';
 import type { IWorkflowStore } from '@archon/workflows/store';
 import { ATTENTION_OUTPUT_FORMATS } from '@archon/workflows/schemas/dag-node';
@@ -11,7 +11,6 @@ import {
   type WorkflowAttentionWaitContext,
 } from '@archon/workflows/schemas/workflow-run';
 import { validateStructuredOutput } from '@archon/workflows/structured-output';
-import { RunActionForbiddenError } from '../run-authorization';
 import {
   ResumeRefusedError,
   StaleGateAnswerError,
@@ -26,15 +25,13 @@ const cli = { via: 'cli' } as const;
 let store: IWorkflowStore;
 let operations: WorkflowOperations;
 
-async function setup(
-  overrides: Partial<Pick<IWorkflowStore, 'getWorkflowRun' | 'labelAttentionWait'>> = {}
-): Promise<void> {
+async function setup(): Promise<void> {
   store = await createFileWorkflowStore({
     root: roots(await mkdtemp(join(tmpdir(), 'attention-answer-'))),
   });
   operations = createWorkflowOperations({
     getUserRole: async () => undefined,
-    store: { ...store, ...overrides },
+    store,
     hostStore: {
       isolation: {
         getById: async () => null,
@@ -214,43 +211,6 @@ describe('answering an attention wait', () => {
     });
   });
 
-  test('approve, reject and respond answer an attention wait as sugar; reject never cancels', async () => {
-    await setup();
-    const message = await paused('message');
-    await operations.approveWorkflow(message, 'all set', operator, cli);
-    expect(await storedWait(message)).toMatchObject({ answer: { text: 'all set' } });
-
-    const approval = await paused('approval');
-    const rejected = await operations.rejectWorkflow(approval, 'not yet', operator, cli);
-    expect(rejected.cancelled).toBe(false);
-    expect((await store.getWorkflowRun(approval))?.status).toBe('paused');
-    expect(await storedWait(approval)).toMatchObject({
-      answer: { decision: 'reject', text: 'not yet' },
-    });
-
-    const select = await paused('select');
-    await operations.respondToWorkflow(select, 'b', undefined, operator, cli);
-    expect(await storedWait(select)).toMatchObject({ answer: { decision: 'b', text: '' } });
-    await expect(
-      operations.respondToWorkflow(await paused('select'), 'c', undefined, operator, cli)
-    ).rejects.toThrow("does not declare option 'c'");
-  });
-
-  test('whitespace-only approve and reject text answers an attention wait with no text', async () => {
-    await setup();
-    const rejected = await paused('approval');
-    await operations.rejectWorkflow(rejected, '   ', operator, cli);
-    expect(await storedWait(rejected)).toMatchObject({
-      answer: { decision: 'reject', text: '' },
-    });
-
-    const approved = await paused('approval');
-    await operations.approveWorkflow(approved, '   ', operator, cli);
-    expect(await storedWait(approved)).toMatchObject({
-      answer: { decision: 'approve', text: '' },
-    });
-  });
-
   test('a wait from before answers resumes; an unanswered form wait refuses resume', async () => {
     await setup();
     const legacy = await paused(undefined, null);
@@ -261,117 +221,5 @@ describe('answering an attention wait', () => {
     const refusal = operations.resumeWorkflow(await paused('select'), operator);
     await expect(refusal).rejects.toBeInstanceOf(ResumeRefusedError);
     await expect(refusal).rejects.toThrow("waiting for an answer to its 'select' attention wait");
-  });
-});
-
-describe('labeling an attention wait', () => {
-  test('merges set and unset keys and reports the new revision', async () => {
-    await setup();
-    const id = await paused('message');
-    const first = await operations.labelAttentionWait(
-      id,
-      { occurrence: 'pause-1', set: { ci: 'other', urgency: 'high' }, unset: [] },
-      operator,
-      'cli'
-    );
-    expect(first).toEqual({
-      runId: id,
-      occurrence: 'pause-1',
-      revision: 2,
-      labels: { ci: 'other', urgency: 'high' },
-    });
-    const second = await operations.labelAttentionWait(
-      id,
-      { occurrence: 'pause-1', set: { ci: 'pr' }, unset: ['urgency'] },
-      operator,
-      'api'
-    );
-    expect(second).toMatchObject({ revision: 3, labels: { ci: 'pr' } });
-  });
-
-  test('refuses a stale occurrence by naming the current one, and writes nothing', async () => {
-    await setup();
-    const id = await paused('message');
-    const write = { occurrence: 'pause-0', set: { ci: 'other' }, unset: [] };
-    const refusal = operations.labelAttentionWait(id, write, operator, 'cli');
-    await expect(refusal).rejects.toBeInstanceOf(StaleGateAnswerError);
-    await expect(operations.labelAttentionWait(id, write, operator, 'cli')).rejects.toThrow(
-      "awaiting occurrence 'pause-1'"
-    );
-    expect(await storedWait(id)).not.toHaveProperty('labels');
-  });
-
-  test('a lost label race stays a stale answer when the run cannot be re-read', async () => {
-    const lookupError = new Error('connection reset');
-    const getWorkflowRun = mock<IWorkflowStore['getWorkflowRun']>(id => store.getWorkflowRun(id));
-    const labelAttentionWait = mock<IWorkflowStore['labelAttentionWait']>(async () => {
-      getWorkflowRun.mockRejectedValueOnce(lookupError);
-      return { labeled: false };
-    });
-    await setup({ getWorkflowRun, labelAttentionWait });
-    const id = await paused('message');
-
-    const logs = captureLogLines();
-    try {
-      await expect(
-        operations.labelAttentionWait(
-          id,
-          { occurrence: 'pause-1', set: { ci: 'other' }, unset: [] },
-          operator,
-          'cli'
-        )
-      ).rejects.toBeInstanceOf(StaleGateAnswerError);
-      // The lookup failure is kept as evidence rather than swallowed.
-      expect(logs.lines).toContainEqual(
-        expect.objectContaining({ msg: 'operations.workflow_gate_occurrence_lookup_failed' })
-      );
-    } finally {
-      logs.restore();
-    }
-  });
-
-  test('refuses a malformed write, a gate, an answered wait and an unauthorized actor', async () => {
-    await setup();
-    const id = await paused('message');
-    const label = (
-      runId: string,
-      request: { occurrence: string; set: Record<string, string>; unset: string[] },
-      actor: Parameters<WorkflowOperations['labelAttentionWait']>[2] = operator
-    ): Promise<unknown> => operations.labelAttentionWait(runId, request, actor, 'cli');
-    await expect(label(id, { occurrence: 'pause-1', set: {}, unset: [] })).rejects.toThrow(
-      'at least one key'
-    );
-    await expect(
-      label(id, { occurrence: 'pause-1', set: { ci: 'x' }, unset: ['ci'] })
-    ).rejects.toThrow("Label 'ci' is both set and unset");
-    await expect(
-      label(id, { occurrence: 'pause-1', set: {}, unset: ['bad key'] })
-    ).rejects.toThrow();
-
-    const gate = await store.createWorkflowRun({ workflow_name: 'gate', user_message: '' });
-    await store.claimPendingWorkflowRun(gate.id);
-    await store.pauseWorkflowRun(gate.id, {
-      nodeId: 'review',
-      message: 'Ship?',
-      type: 'approval',
-      pauseId: 'gate-1',
-    });
-    await expect(
-      label(gate.id, { occurrence: 'gate-1', set: { ci: 'x' }, unset: [] })
-    ).rejects.toThrow('Only attention waits carry labels');
-
-    await operations.answerWorkflow(id, { choose: [], text: 'done' }, operator, cli);
-    await expect(label(id, { occurrence: 'pause-1', set: { ci: 'x' }, unset: [] })).rejects.toThrow(
-      'It is not awaiting an answer now'
-    );
-
-    const owned = await store.createWorkflowRun({ workflow_name: 'ask', user_message: '' });
-    await expect(
-      label(
-        owned.id,
-        { occurrence: 'pause-1', set: { ci: 'x' }, unset: [] },
-        { kind: 'user', userId: 'someone-else' }
-      )
-    ).rejects.toBeInstanceOf(RunActionForbiddenError);
   });
 });

@@ -5,8 +5,8 @@
  * operator, so `not_permitted` is proven where a caller can be someone else: the server's
  * route test.
  */
+import { join } from 'node:path';
 import { afterEach, describe, expect, test } from 'bun:test';
-import { realpath } from 'node:fs/promises';
 import type { HoldScope, HoldTarget } from '@archon/workflows/schemas/hold';
 import type { HoldRefusal } from './hold-operations';
 import type { ConformanceHost, SurfaceOutcome } from './operation.conformance';
@@ -58,7 +58,11 @@ export function holdConformance(host: ConformanceHost): void {
      * A trigger start on host `hostId`, in the conformance project and on `itemKey` when it
      * names one, waiting to be prepared.
      */
-    async function waitingStart(hostId: string, itemKey?: string): Promise<string> {
+    async function waitingStart(
+      hostId: string,
+      itemKey?: string,
+      runAsUserId = 'operator'
+    ): Promise<string> {
       const receiptId = crypto.randomUUID();
       await host.store.acceptStartReceipt({
         receipt: {
@@ -77,12 +81,12 @@ export function holdConformance(host: ConformanceHost): void {
             bindingId: 'held',
             bindingRevision: null,
             hostId,
-            runAsUserId: 'operator',
+            runAsUserId,
             resource: 'hold-conformance',
             capacity: 1,
             overlap: 'queue',
             launch: {
-              cwd: await realpath(host.home),
+              cwd: host.home,
               workflowName: 'held',
               inputs: {},
               isolation: { kind: 'in-place' },
@@ -115,6 +119,8 @@ export function holdConformance(host: ConformanceHost): void {
           allows: [],
           stillHeld: [],
           waitingHosts: expect.any(Array),
+          drainedHosts: [host.hostId],
+          failures: [],
         },
       });
       expect(await call('hold-lift', {})).toEqual(refused('nothing_to_lift'));
@@ -169,6 +175,8 @@ export function holdConformance(host: ConformanceHost): void {
           allows: [],
           stillHeld: [],
           waitingHosts: expect.arrayContaining([hostId]),
+          drainedHosts: [host.hostId],
+          failures: [],
         },
       });
       expect(await host.store.holdsKeeping({ projectKey: key, itemKey: 'hold-item' })).toEqual([]);
@@ -194,6 +202,8 @@ export function holdConformance(host: ConformanceHost): void {
           alreadySet: false,
           stillHeld: [],
           waitingHosts: expect.any(Array),
+          drainedHosts: [host.hostId],
+          failures: [],
         },
       });
       expect(await host.store.holdsKeeping({ projectKey: key })).toEqual([]);
@@ -219,6 +229,8 @@ export function holdConformance(host: ConformanceHost): void {
             expect.objectContaining({ kind: 'trigger', receiptId, holds: [projectHold] }),
           ]),
           waitingHosts: expect.not.arrayContaining([hostId]),
+          drainedHosts: [host.hostId],
+          failures: [],
         },
       });
 
@@ -236,6 +248,8 @@ export function holdConformance(host: ConformanceHost): void {
           alreadySet: false,
           stillHeld: [],
           waitingHosts: expect.any(Array),
+          drainedHosts: [host.hostId],
+          failures: [],
         },
       });
       expect(await call('hold-allow', { project: 'conformance', item: 'a' })).toMatchObject({
@@ -257,6 +271,8 @@ export function holdConformance(host: ConformanceHost): void {
           allows: [allow],
           stillHeld: [],
           waitingHosts: expect.any(Array),
+          drainedHosts: [host.hostId],
+          failures: [],
         },
       });
 
@@ -269,8 +285,65 @@ export function holdConformance(host: ConformanceHost): void {
           allows: [],
           stillHeld: [],
           waitingHosts: expect.arrayContaining([hostId]),
+          drainedHosts: [host.hostId],
+          failures: [],
         },
       });
+    });
+
+    test('a lift drains the install host, so a start the hold kept starts at once', async () => {
+      const resource = `hold-drain-${crypto.randomUUID()}`;
+      /** A start on `resource` the install host drains, declaring capacity 1. */
+      const admit = async (status: 'admitted' | 'queued') => {
+        const id = crypto.randomUUID();
+        expect(
+          await host.store.admitResourceStart({
+            resource,
+            capacity: 1,
+            hostId: host.hostId,
+            overlap: 'queue',
+            launch: {
+              version: 2,
+              run: {
+                id,
+                workflow_name: 'build',
+                codebase_id: host.codebaseId,
+                user_message: '',
+                metadata: {},
+              },
+              execution: {
+                cwd: join(host.home, id),
+                conversationId: 'conformance',
+                isolation: { kind: 'in-place' },
+              },
+            },
+          })
+        ).toMatchObject({ status });
+        return id;
+      };
+      await admit('admitted');
+      const waiter = await admit('queued');
+      await call('hold-set', {});
+      // A raised limit fits the waiter, but its drain leaves it: the hold keeps it.
+      expect(await call('capacitySet', { resource, limit: 2 })).toMatchObject({ ok: true });
+      const queued = async () =>
+        (await host.store.listResourceSlots({ resources: [resource] }))[0]?.queued ?? [];
+      expect(await queued()).toEqual([]);
+      expect(await host.store.listHeldStarts()).toEqual(
+        expect.arrayContaining([expect.objectContaining({ kind: 'queued', resource })])
+      );
+
+      expect(await call('hold-lift', {})).toMatchObject({
+        ok: true,
+        result: {
+          waitingHosts: expect.arrayContaining([host.hostId]),
+          drainedHosts: [host.hostId],
+          failures: [],
+        },
+      });
+      // The lift's drain admitted it: it holds the second slot.
+      const [slot] = await host.store.listResourceSlots({ resources: [resource] });
+      expect(slot?.holders.map(holder => holder.runId)).toContain(waiter);
     });
 
     test('an allow with no broader hold, or a lift of nothing, is refused', async () => {
@@ -294,7 +367,7 @@ export function holdConformance(host: ConformanceHost): void {
     test('an input that does not fit is refused before anything is written', async () => {
       expect(await call('hold-set', { item: 'orphan' })).toEqual(refused('input_invalid'));
       expect(await call('hold-lift', { item: 'orphan' })).toEqual(refused('input_invalid'));
-      expect(await call('hold-allow', {})).toEqual(refused('input_invalid'));
+      expect(await call('hold-allow', { item: 'orphan' })).toEqual(refused('input_invalid'));
       expect(await call('hold-set', { scope: 'install' })).toEqual(refused('input_invalid'));
       expect(await call('hold-list', { scope: 'install' })).toEqual(refused('input_invalid'));
       // An item key is at most 200 characters, as everywhere an item is named.

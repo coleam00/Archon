@@ -313,6 +313,39 @@ export interface IWorkflowStore
   recordItemLanding(
     input: import('./schemas/item-landing').ItemLandingReport
   ): Promise<import('./schemas/item-landing').ItemLanding>;
+  /** The run config recorded on an item; null when none is. An unreadable row is reported, not thrown. */
+  getItemRunConfig(
+    itemId: string
+  ): Promise<
+    | import('./schemas/item-run-config').ItemRunConfig
+    | import('./schemas/item-run-config').ItemRunConfigDegraded
+    | null
+  >;
+  /**
+   * Record `config` on each item `items` names, in one transaction, writing an item on first
+   * use the way a start does. Recording again replaces an item's config. Returns each item's
+   * record as read back, in the order given.
+   */
+  recordItemRunConfigs(
+    input: {
+      items: readonly { projectKey: string; key: string }[];
+      config: import('./schemas/run-config').WorkflowRunConfigMetadata;
+    } & ItemAct
+  ): Promise<
+    {
+      item: import('./schemas/workflow-run').WorkflowItem;
+      record: import('./schemas/item-run-config').ItemRunConfig;
+    }[]
+  >;
+  /**
+   * Every item of a project, ordered by item id, after `afterItemId` when given. The id order
+   * is a resume key, not a ranking.
+   */
+  listProjectItems(query: {
+    projectKey: string;
+    afterItemId: string | null;
+    limit: number;
+  }): Promise<import('./schemas/workflow-run').WorkflowItem[]>;
   /** The change recorded on an item; null when none is. An unreadable row is reported, not thrown. */
   getItemChange(
     itemId: string

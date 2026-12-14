@@ -10,7 +10,7 @@ import {
   formatProjectSection,
   type LaunchChannel,
 } from './prompt-builder';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import type { Codebase, Conversation } from '../types';
 import type { WorkflowDefinition } from '@archon/workflows/schemas/workflow';
 
@@ -309,16 +309,16 @@ describe('workspaces root in the prompt', () => {
   test.each([
     {
       install: 'custom ARCHON_HOME',
-      env: { ARCHON_HOME: join('/srv', 'archon-data') },
-      root: join('/srv', 'archon-data', 'workspaces'),
+      env: { ARCHON_HOME: resolve('/srv', 'archon-data') },
+      root: join(resolve('/srv', 'archon-data'), 'workspaces'),
     },
     { install: 'Docker', env: { ARCHON_DOCKER: 'true' }, root: join('/.archon', 'workspaces') },
     {
       // A Windows home such as C:\Users\Jane Doe puts a space in the root, so the
       // clone destination must stay one shell word.
       install: 'ARCHON_HOME with a space',
-      env: { ARCHON_HOME: join('/srv', 'archon data') },
-      root: join('/srv', 'archon data', 'workspaces'),
+      env: { ARCHON_HOME: resolve('/srv', 'archon data') },
+      root: join(resolve('/srv', 'archon data'), 'workspaces'),
     },
   ])('$install: every prompt names the runtime root', async ({ env, root }) => {
     for (const key of envKeys) delete process.env[key];
@@ -605,24 +605,21 @@ describe('formatPausedGateSection', () => {
     expect(section.replaceAll('/archon-workflow ', '')).not.toContain('/workflow ');
   });
 
-  test('asks for inspection and offers reject when legacy approval context is unusable', () => {
-    for (const approval of [undefined, null, {}, { nodeId: 'x' }, 'garbage']) {
+  test('asks for inspection and offers abandon when the approval context is unusable', () => {
+    for (const approval of [
+      undefined,
+      null,
+      {},
+      { nodeId: 'x' },
+      'garbage',
+      { nodeId: 'review', message: 'Choose', decisionsAuthored: true },
+    ]) {
       const section = formatPausedGateSection(pausedRun(approval));
       expect(section).toContain('missing or malformed');
       expect(section).toContain('archon workflow get run-abc');
-      expect(section).toContain('archon workflow reject run-abc <reason>');
-      expect(section).not.toContain('archon workflow approve');
+      expect(section).toContain('archon workflow abandon --run run-abc');
+      expect(section).not.toContain('--choose');
     }
-  });
-
-  test('offers only inspection when authored decisions are malformed', () => {
-    const section = formatPausedGateSection(
-      pausedRun({ nodeId: 'review', message: 'Choose', decisionsAuthored: true })
-    );
-    expect(section).toContain('missing or malformed');
-    expect(section).toContain('archon workflow get run-abc');
-    expect(section).not.toContain('archon workflow approve');
-    expect(section).not.toContain('archon workflow reject');
   });
 
   test('does not advertise a gate this build cannot resolve as approvable', () => {

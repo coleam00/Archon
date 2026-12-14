@@ -1,8 +1,12 @@
 import { describe, expect, spyOn, test } from 'bun:test';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
+import { chmodSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { confirmProcessGroupsGone } from './plugin-process';
-import { type OwnedTree, spawnOwnedTree } from './owned-tree';
+import { findableCommand, type OwnedTree, spawnOwnedTree } from './owned-tree';
+import { trackTempRoots } from './test-utils';
 
 function alive(pid: number): boolean {
   try {
@@ -207,5 +211,19 @@ describe.skipIf(process.platform === 'win32')('spawnOwnedTree on POSIX', () => {
       owner.kill('SIGKILL');
       for (const pid of pids) killIfAlive(pid);
     }
+  });
+});
+
+describe('findableCommand', () => {
+  const trackTempRoot = trackTempRoots();
+
+  test('reads the search path from an env that spells its key Path, as the spawn does', () => {
+    const bin = trackTempRoot(mkdtempSync(join(tmpdir(), 'findable-bin-')));
+    const empty = trackTempRoot(mkdtempSync(join(tmpdir(), 'findable-empty-')));
+    const name = process.platform === 'win32' ? 'archon-probe.cmd' : 'archon-probe';
+    writeFileSync(join(bin, name), process.platform === 'win32' ? '@echo off\r\n' : '#!/bin/sh\n');
+    chmodSync(join(bin, name), 0o755);
+    expect(findableCommand('archon-probe', { env: { Path: bin } })).toBe(true);
+    expect(findableCommand('archon-probe', { env: { Path: empty } })).toBe(false);
   });
 });

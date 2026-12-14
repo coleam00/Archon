@@ -210,6 +210,12 @@
       "src/utils/detached-resume-receipt.test.ts"
     ],
     [
+      "src/utils/detached-run-control.test.ts"
+    ],
+    [
+      "src/utils/workflow-host.test.ts"
+    ],
+    [
       "src/utils/owned-run-termination.test.ts"
     ],
     [

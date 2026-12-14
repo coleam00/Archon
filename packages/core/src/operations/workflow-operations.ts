@@ -1,5 +1,5 @@
 /**
- * Shared workflow business logic — approve, reject, status, resume, abandon.
+ * Shared workflow business logic — status, resume, cancel, abandon, and the answer to a pause.
  *
  * Both CLI and command-handler are thin formatting adapters over these functions.
  * Operations throw on errors; callers catch and format for their platform. Each
@@ -9,7 +9,6 @@
 import type { RecordSurface } from '@archon/workflows/schemas/record-surface';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import type { IWorkflowStore } from '@archon/workflows/store';
-import type { SignalWorkflowWaitRequest } from '../schemas/workflow-run';
 import type { RunActor, RunAction } from './run-authorization';
 import { createOperationContext, type WorkflowOperationsDeps } from './workflow/context';
 import type { GateAnswerOrigin } from './workflow/answer-admission';
@@ -18,13 +17,8 @@ import {
   type AttentionAnswerOperationResult,
   type AttentionAnswerRequest,
 } from './workflow/answer';
-import {
-  labelAttentionWait,
-  type AttentionLabelRequest,
-  type AttentionLabelResult,
-} from './workflow/label';
-import { approveWorkflow, type ApprovalOperationResult } from './workflow/approve';
-import { rejectWorkflow, type RejectionOperationResult } from './workflow/reject';
+import type { ApprovalOperationResult } from './workflow/approve';
+import type { RejectionOperationResult } from './workflow/reject';
 import { respondToWorkflow } from './workflow/respond';
 import {
   abandonResumableRunsForConversation,
@@ -38,7 +32,6 @@ import {
   getWorkflowStatus,
   resetWorkflowNodeSessions,
   resumeWorkflow,
-  signalWorkflowWait,
   type WorkflowStatusData,
 } from './workflow/run-actions';
 
@@ -59,27 +52,20 @@ export {
   type AttentionAnswerRequest,
   RecommendationRefusedError,
 } from './workflow/answer';
+export type { ApprovalOperationResult } from './workflow/approve';
+export type { RejectionOperationResult } from './workflow/reject';
 export {
-  assertLabelable,
-  type AttentionLabelRequest,
-  type AttentionLabelResult,
-} from './workflow/label';
-export { assertApprovable, type ApprovalOperationResult } from './workflow/approve';
-export {
-  assertRejectable,
-  isRejectableUnreadableGate,
-  type RejectionOperationResult,
-} from './workflow/reject';
-export { assertResponseAccepted } from './workflow/respond';
-export {
+  abandonOwnerFacts,
+  abandonOwnerSchema,
   describeAbandonOwner,
+  type AbandonOwner,
   type AbandonOwnerOutcome,
   type AbandonWorkflowResult,
 } from './workflow/teardown';
 export {
-  AbandonOwnerNotStoppedError,
   AbandonRefusedError,
   describeReleasedWorktrees,
+  type AbandonRefusal,
   type AbandonConversationRunsResult,
 } from './workflow/abandon';
 export { CancelRefusedError, isCancellableRun, type CancelWorkflowResult } from './workflow/cancel';
@@ -91,11 +77,6 @@ export interface WorkflowOperations {
   assertRunActionAllowed: (run: WorkflowRun, actor: RunActor, action: RunAction) => Promise<void>;
   listWorkflowRuns: IWorkflowStore['listWorkflowRuns'];
   findWorkflowRunsByIdPrefix: IWorkflowStore['findWorkflowRunsByIdPrefix'];
-  signalWorkflowWait: (
-    runId: string,
-    request: SignalWorkflowWaitRequest,
-    actor: RunActor
-  ) => Promise<{ signaled: boolean }>;
   /** Active runs; `every` drops the dashboard bound for a read whose answer must be complete. */
   getWorkflowStatus: (options?: {
     codebaseId?: string;
@@ -116,18 +97,7 @@ export interface WorkflowOperations {
     conversationId: string,
     actor: RunActor
   ) => Promise<AbandonConversationRunsResult>;
-  approveWorkflow: (
-    runId: string,
-    comment: string | undefined,
-    actor: RunActor,
-    origin: GateAnswerOrigin
-  ) => Promise<ApprovalOperationResult>;
-  rejectWorkflow: (
-    runId: string,
-    reason: string | undefined,
-    actor: RunActor,
-    origin: GateAnswerOrigin
-  ) => Promise<RejectionOperationResult>;
+  /** Decide a gate with one of its decisions; the attention answer's gate path calls it. */
   respondToWorkflow: (
     runId: string,
     decision: string,
@@ -141,12 +111,6 @@ export interface WorkflowOperations {
     actor: RunActor,
     origin: GateAnswerOrigin
   ) => Promise<AttentionAnswerOperationResult>;
-  labelAttentionWait: (
-    runId: string,
-    request: AttentionLabelRequest,
-    actor: RunActor,
-    via: RecordSurface
-  ) => Promise<AttentionLabelResult>;
   resetWorkflowNodeSessions: (
     filter: Parameters<IWorkflowStore['deleteWorkflowNodeSessions']>[0]
   ) => Promise<{ deleted: number }>;
@@ -160,23 +124,16 @@ export function createWorkflowOperations(deps: WorkflowOperationsDeps): Workflow
       deps.store.findWorkflowRunsByIdPrefix(prefix, codebaseId),
     getWorkflowStatus: options => getWorkflowStatus(ctx, options),
     assertRunActionAllowed: ctx.assertMayAct,
-    signalWorkflowWait: (runId, request, actor) => signalWorkflowWait(ctx, runId, request, actor),
     resumeWorkflow: (runId, actor) => resumeWorkflow(ctx, runId, actor),
     abandonWorkflow: (runId, actor) => abandonWorkflow(ctx, runId, actor),
     cancelWorkflow: (runId, actor) => cancelWorkflow(ctx, runId, actor),
     pauseWorkflow: (runId, actor, via) => pauseWorkflow(ctx, runId, actor, via),
     abandonResumableRunsForConversation: (conversationId, actor) =>
       abandonResumableRunsForConversation(ctx, conversationId, actor),
-    approveWorkflow: (runId, comment, actor, origin) =>
-      approveWorkflow(ctx, runId, comment, actor, origin),
-    rejectWorkflow: (runId, reason, actor, origin) =>
-      rejectWorkflow(ctx, runId, reason, actor, origin),
     respondToWorkflow: (runId, decision, text, actor, origin) =>
       respondToWorkflow(ctx, runId, decision, text, actor, origin),
     answerWorkflow: (runId, request, actor, origin) =>
       answerWorkflow(ctx, runId, request, actor, origin),
-    labelAttentionWait: (runId, request, actor, via) =>
-      labelAttentionWait(ctx, runId, request, actor, via),
     resetWorkflowNodeSessions: filter => resetWorkflowNodeSessions(ctx, filter),
   };
 }

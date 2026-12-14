@@ -301,8 +301,10 @@ archon workflow run archon-ship --branch fix/x "..." --config .archon/config.fre
 
 Notes:
 - The layer applies to that fresh run and its descendants, and a run records it.
-  A later fresh start on the same item given no `--config` reuses the config of the
-  item's most recent run; `--config-from-run <run-id>` reuses a named run's layer.
+  On an item it becomes the item's run config: a later fresh start on the item given
+  no `--config` runs on it. `--config-from-run <run-id>` reuses a named run's layer.
+  To change the config of items in flight without starting anything:
+  `archon workflow config --project <p> [--item <key>] --config <absolute path>`.
 - Mutually exclusive with resuming an existing run.
 - One-off, ad-hoc rebinding without a file: use `--model tier=provider/model`
   instead; see `../operate/managing-runs.md`.

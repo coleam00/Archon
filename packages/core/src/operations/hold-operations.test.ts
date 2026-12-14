@@ -58,27 +58,21 @@ describe('who may write a hold', () => {
     const written: string[] = [];
     return {
       written,
-      codebases: { listCodebases: async () => [] },
-      users: {
-        getUserById: async id => ({
-          id,
-          display_name: null,
-          email: null,
-          role,
-          created_at: new Date(),
-          updated_at: new Date(),
-        }),
-      },
-      store: {
-        setHold: async ({ setBy }) => {
-          written.push(setBy);
-          return { hold: { ...hold('install'), setBy }, alreadySet: false, setId: 'set' };
+      holds: {
+        codebases: { listCodebases: async () => [] },
+        roleOf: async () => role,
+        store: {
+          setHold: async ({ setBy }) => {
+            written.push(setBy);
+            return { hold: { ...hold('install'), setBy }, alreadySet: false, setId: 'set' };
+          },
+          allowHold: async () => ({ allows: [], alreadySet: true }),
+          liftHold: async () => ({ lifted: null }),
+          listHolds: async () => ({ holds: [], allows: [] }),
+          listHeldStarts: async () => [],
         },
-        allowHold: async () => ({ allows: [], alreadySet: true }),
-        liftHold: async () => ({ lifted: null }),
-        listHolds: async () => ({ holds: [], allows: [] }),
-        listHeldStarts: async () => [],
       },
+      drainQueuedStarts: async () => ({ hostIds: [], failures: [] }),
     };
   }
 
@@ -122,5 +116,63 @@ describe('who may write a hold', () => {
     await expect(
       as({ kind: 'unresolved', error: new Error('database down') }).outcome
     ).rejects.toBeInstanceOf(UserLookupFailedError);
+  });
+});
+
+describe('a lift drains the queued starts after the write', () => {
+  const lift = holdOperationEntries['hold-lift'];
+  const install = hold('install');
+
+  function deps(lifted: boolean): HoldDeps & { calls: string[] } {
+    const calls: string[] = [];
+    return {
+      calls,
+      holds: {
+        codebases: { listCodebases: async () => [] },
+        roleOf: async () => undefined,
+        store: {
+          setHold: async () => {
+            throw new Error('not called');
+          },
+          allowHold: async () => ({ allows: [], alreadySet: true }),
+          liftHold: async () => {
+            calls.push('lift');
+            return lifted ? { lifted: 'hold', hold: install, allows: [] } : { lifted: null };
+          },
+          listHolds: async () => ({ holds: [], allows: [] }),
+          listHeldStarts: async () => [],
+        },
+      },
+      drainQueuedStarts: async () => {
+        calls.push('drain');
+        return { hostIds: ['h1'], failures: [{ hostId: 'h2', error: 'the queue did not read' }] };
+      },
+    };
+  }
+
+  test('and reports the hosts it drained and the drains that failed; the lift stands', async () => {
+    const fake = deps(true);
+    expect(await invokeOperation(lift, fake, {}, { kind: 'operator' }, 'cli')).toEqual({
+      ok: true,
+      result: {
+        lifted: 'hold',
+        hold: install,
+        allows: [],
+        stillHeld: [],
+        waitingHosts: [],
+        drainedHosts: ['h1'],
+        failures: [{ hostId: 'h2', error: 'the queue did not read' }],
+      },
+    });
+    expect(fake.calls).toEqual(['lift', 'drain']);
+  });
+
+  test('a refused lift drains nothing', async () => {
+    const fake = deps(false);
+    expect(await invokeOperation(lift, fake, {}, { kind: 'operator' }, 'cli')).toMatchObject({
+      ok: false,
+      refusal: { code: 'nothing_to_lift' },
+    });
+    expect(fake.calls).toEqual(['lift']);
   });
 });

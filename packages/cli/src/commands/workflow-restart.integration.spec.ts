@@ -22,11 +22,11 @@ import {
 import { tmpdir } from 'node:os';
 import { delimiter, join, resolve } from 'node:path';
 import { removeTempTree } from '@archon/paths/test-utils';
-import { GITHUB_APP_CREDENTIAL_KEYS, GITHUB_PAT_KEYS } from '@archon/core/utils/github-auth-mode';
 import * as commands from './workflow';
 import { captureWorkflowCommand } from '../test-support/command';
 import { runWorkflowRun } from '../routes/workflow-run';
-import { runWorkflowAbandon, runWorkflowResume, type WorkflowRoute } from '../routes/workflow';
+import { runWorkflowResume, type WorkflowRoute } from '../routes/workflow';
+import { operatorCliOperations, runOperation } from '../routes/operator-operations';
 import { projectAddCommand } from './project';
 
 const CLI_PATH = resolve(import.meta.dir, '..', 'cli.ts');
@@ -49,13 +49,12 @@ nodes:
 
 const NOTE = `it's $HOME and "quoted"`;
 
-// A run started from inside a node, a trigger host or with forge credentials resolves
-// differently; the restart must be judged as an operator's plain invocation.
+// A run started from inside a node or a trigger host resolves differently; the restart
+// must be judged as an operator's plain invocation.
 const OPERATOR_ENV = {
   WORKFLOW_ID: '',
   ARCHON_NODE_EXECUTION: '',
   ARCHON_TRIGGER_HOST: '',
-  ...Object.fromEntries([...GITHUB_APP_CREDENTIAL_KEYS, ...GITHUB_PAT_KEYS].map(key => [key, ''])),
 };
 
 interface Row {
@@ -112,7 +111,8 @@ async function archon(
       const routes = {
         run: runWorkflowRun,
         resume: runWorkflowResume,
-        abandon: runWorkflowAbandon,
+        abandon: (abandon: WorkflowRoute) =>
+          runOperation(abandon, operatorCliOperations, 'run_abandon'),
       };
       const handler = routes[positionals[0] as keyof typeof routes];
       const code = await handler(route);
@@ -356,7 +356,7 @@ test.skipIf(process.platform === 'win32')(
     expect(metadata.workflow_source?.definitions).toEqual({ from: 'source', root: source });
     expect(metadata.run_config).toMatchObject(config.carried(started.id));
 
-    const abandon = await archon(archonHome, repo, ['abandon', next?.id ?? '']);
+    const abandon = await archon(archonHome, repo, ['abandon'], { run: next?.id ?? '' });
     expect(abandon.status, abandon.output).toBe(0);
   },
   60_000
@@ -429,7 +429,7 @@ test('abandon and the resume refusal of a cancelled run print the line that star
   const started = await startProbe(setup, { item: 'issue-7' });
   expect(started.item_id).toBeString();
 
-  const abandon = await archon(archonHome, repo, ['abandon', started.id]);
+  const abandon = await archon(archonHome, repo, ['abandon'], { run: started.id });
   expect(abandon.status, abandon.output).toBe(0);
   const line = restartLine.exec(abandon.stdout)?.[1];
   expect(line).toBe(`archon workflow run --supersedes ${started.id}`);
@@ -477,7 +477,7 @@ async function abandonedPair() {
   expect(first.status, first.output).toBe(0);
   const [started] = rows();
   if (!started) throw new Error('The first run left no row');
-  const abandon = await archon(archonHome, repo, ['abandon', started.id]);
+  const abandon = await archon(archonHome, repo, ['abandon'], { run: started.id });
   expect(abandon.status, abandon.output).toBe(0);
   const nextInputs = () => {
     const next = rows().find(row => row.id !== started.id);

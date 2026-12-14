@@ -270,7 +270,14 @@ describe('install hold', () => {
     expect(await store.listHeldStarts()).toMatchObject([
       { kind: 'queued', requestId: queued.run.id, resource: 'pool', workflow: 'test' },
     ]);
+    // The capacity list shows the queue the drain considers, so a held start is not in it.
+    expect(await store.listResourceSlots({ resources: ['pool'] })).toMatchObject([
+      { resource: 'pool', holders: [], queued: [] },
+    ]);
     await store.liftHold({ scope: 'install' });
+    expect(await store.listResourceSlots({ resources: ['pool'] })).toMatchObject([
+      { resource: 'pool', queued: [{ requestId: queued.run.id, hostId: 'host' }] },
+    ]);
     expect(await store.drainResourceStarts({ resource: 'pool', hostId: 'host' })).toEqual([
       { status: 'admitted', requestId: queued.run.id, runId: queued.run.id },
     ]);

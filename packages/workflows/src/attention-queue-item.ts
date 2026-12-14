@@ -4,6 +4,7 @@
  */
 import { z } from 'zod';
 import { artifactPointerSchema } from './schemas/artifact-pointer';
+import { itemWaitAboutSchema } from './schemas/item-wait';
 import { approvalDecisionConfigSchema } from './schemas/gate-node';
 import {
   attentionFormSchema,
@@ -181,7 +182,7 @@ const overdueWaitItemSchema = z
     /** The completed run that left the waits, which holds nothing while the item waits. */
     waitingIn: z.object({ runId: z.string(), workflow: z.string() }),
     /** What the item waits for: any one of them meets the set. */
-    waits: z.array(z.object({ event: z.string(), about: z.string() })).min(1),
+    waits: z.array(z.object({ event: z.string(), about: itemWaitAboutSchema })).min(1),
     /** The earliest deadline of the set, which has passed. `pausedAt` is when it opened. */
     deadline: z.string().datetime(),
   })
@@ -205,8 +206,15 @@ const stoppedItemSchema = z
     /**
      * Set when trigger files that may bind the run's end did not read when it completed, so a
      * start it should have caused may be missing: each file, why, and the command that fixes it.
+     * Every such stop is retryable by its `ref` (`archon trigger retry --ref`), which hands the
+     * run's end on to each file once it reads and takes it off this list.
      */
     handOffIncomplete: z.array(triggerFileReportSchema).optional(),
+    /**
+     * Why the stop needs someone, in words and without its run (`stopCause`): set exactly when
+     * `limit`, `refused` or `handOffIncomplete` is. Match on those fields, never on this text.
+     */
+    cause: z.string().optional(),
     /** Set when the run failed. */
     failed: failedRunSchema.optional(),
     /** Set when the run was cancelled or abandoned, which decides nothing about the item. */
@@ -258,14 +266,16 @@ const refusedStartItemSchema = z
       itemKey: z.string(),
       ...bindingRefusalSchema.shape,
       /**
-       * `reason` in words (`refusalText`), so a reader need not know the codes; the code
-       * itself for one this binary does not know. Match on `reason`, never on this text.
+       * Why it was refused, in words (`refusalReasonText`): the binding's own reason, else the
+       * file setting's, else `reason` in words, or the code itself for one this binary does
+       * not know. Match on `reason`, never on this text.
        */
       reasonText: z.string(),
       causedBy: refusalCauseSchema.optional(),
       /**
-       * `archon trigger retry <receiptId>` accepts it: its receipt names a run's end, failure
-       * or settled asks as its cause, which the retry rebuilds it from.
+       * `archon trigger retry` can start it again: it recorded the start it would have made
+       * (`refusedStartRetryable`). False for a start refused while its inputs were mapped;
+       * for one its source refused while mapping its event, `route` names what starts it.
        */
       retryable: z.boolean(),
     }),

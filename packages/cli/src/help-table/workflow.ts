@@ -1,10 +1,5 @@
 import type { HelpGroup } from './types';
 
-const ALL_RUNS_FLAG = {
-  spec: '--all-runs',
-  description: 'With --item: act on every matching run instead of refusing when several match',
-};
-
 export const workflowHelp: HelpGroup = {
   entries: [
     {
@@ -93,11 +88,6 @@ export const workflowHelp: HelpGroup = {
       description:
         'List, count or stream the attention queue, or read the item one run stands for\n(defaults to the current project)',
       scopedFlags: [
-        {
-          spec: '--ref <ref>',
-          description:
-            'Read the open item the queue lists under that ref; refused (exit 2) once it closed or moved',
-        },
         { spec: '--project <id|name|key>', description: 'Scope to another project' },
         { spec: '--all', description: 'The whole install' },
         { spec: '--label <k=v>', description: 'Exact label match; repeat to require several' },
@@ -147,20 +137,10 @@ export const workflowHelp: HelpGroup = {
     },
     {
       command: 'workflow',
-      subcommand: 'attention label',
-      spec: 'workflow attention label <run-id> --occurrence <id>',
-      description: 'Set or remove labels on the attention wait a run is paused at',
-      scopedFlags: [
-        { spec: '--set <k=v>', description: 'Set a label; repeatable' },
-        { spec: '--unset <k>', description: 'Remove a label; repeatable' },
-      ],
-    },
-    {
-      command: 'workflow',
       subcommand: 'pause',
-      spec: 'workflow pause <run-id>',
+      spec: 'workflow pause --run <run-id> | --project <project> --item <key>',
       description:
-        "Request a pause before a running run's next node; a run with no node left completes\nOnce paused it keeps its slot and item; resume it with 'workflow resume'",
+        "Request a pause before a running run's next node; a run with no node left completes\nOnce paused it keeps its slot and item; resume it with 'workflow resume'\nWith --item: the item's running run; refuses when several are\nA refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }",
     },
     {
       command: 'workflow',
@@ -205,35 +185,22 @@ export const workflowHelp: HelpGroup = {
     {
       command: 'workflow',
       subcommand: 'signal',
-      spec: 'workflow signal <full-run-id>',
-      description: 'Signal and wake an event wait; use --occurrence for an exact match',
-      scopedFlags: [
-        { spec: '--event <name>', description: 'Required event name' },
-        { spec: '--occurrence <id>', description: 'Exact occurrence from metadata.wait.pauseId' },
-        {
-          spec: '--resume-at <ISO timestamp>',
-          description: 'Legacy deadline selector; cannot distinguish equal-deadline occurrences',
-        },
-        { spec: '--data <JSON>', description: 'Optional signal payload' },
-        { spec: '--json', description: 'Report signal and execution separately' },
-      ],
+      spec: 'workflow signal --ref <ref>',
+      description: 'Signal the event wait a ref names, as workflow get and status show it',
     },
-
     {
       command: 'workflow',
       subcommand: 'cancel',
-      spec: 'workflow cancel <run-id> | --item <key>',
+      spec: 'workflow cancel --run <run-id> | --project <project> --item <key>',
       description:
-        "Stop a running workflow (stops an owning process first), or a queued one before it starts\nWith --item: the item's pending or running run; refuses when several are",
-      scopedFlags: [ALL_RUNS_FLAG],
+        "Stop a pending or running run (stops an owning process first; a queued one before it starts)\nWith --item: the item's pending or running run; refuses when several are\nA refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }",
     },
     {
       command: 'workflow',
       subcommand: 'abandon',
-      spec: 'workflow abandon <run-id> | --item <key>',
+      spec: 'workflow abandon --run <run-id> | --project <project> --item <key>',
       description:
-        "Mark a run cancelled, stopping a live owner first\nWith --item: the item's pending, running or paused run; refuses when several are",
-      scopedFlags: [ALL_RUNS_FLAG],
+        "Mark a run cancelled, stopping a live owner first, and release its worktrees\nWith --item: the item's pending, running or paused run; refuses when several are\nA refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }",
     },
     {
       command: 'workflow',
@@ -243,46 +210,9 @@ export const workflowHelp: HelpGroup = {
     },
     {
       command: 'workflow',
-      subcommand: 'respond',
-      spec: 'workflow respond <run-id> <decision> [text]',
-      description:
-        "Resolve a paused gate with any of its declared decisions\n('approve'/'reject' are sugar for the dedicated commands)",
-      scopedFlags: [
-        {
-          spec: '--recommended',
-          description:
-            'In place of <decision> [text]: answer an attention wait with the option it\n' +
-            'recommends; needs --occurrence, takes --text, refused when it recommends none',
-        },
-      ],
-    },
-    {
-      command: 'workflow',
       subcommand: 'answer',
       spec: 'workflow answer --ref <ref>',
       description: 'Answer a paused gate or attention wait, or an ask, by its ref',
-      scopedFlags: [
-        {
-          spec: '--choose <id>',
-          description:
-            'A choice the pause accepts: a gate decision or a declared option; repeat for a multi_select (omit for a message form)',
-        },
-        {
-          spec: '--recommended',
-          description: 'In place of --choose: the option the wait or ask recommends',
-        },
-        { spec: '--text <text>', description: 'Free text recorded with the answer' },
-        {
-          spec: '<run-id> --occurrence <id>',
-          description:
-            'In place of --ref, for an attention wait only: its run and the occurrence workflow wait --json reports',
-        },
-        {
-          spec: '--data-file <path|->',
-          description:
-            'With no other answer flag: the answer as JSON { ref, choose?, recommended?, text? },\nfrom a file or stdin, so its text needs no shell quoting',
-        },
-      ],
     },
     {
       command: 'workflow',
@@ -290,9 +220,13 @@ export const workflowHelp: HelpGroup = {
       spec: 'workflow withdraw --ref <ref>',
       description:
         'Withdraw an ask, or the open waits (wait:<run-id>), a completed run left;\nit closes unanswered',
-      scopedFlags: [
-        { spec: '--data-file <path|->', description: 'Instead of --ref: { ref } as JSON' },
-      ],
+    },
+    {
+      command: 'workflow',
+      subcommand: 'label',
+      spec: 'workflow label --ref <ref>',
+      description:
+        "Set or remove labels on the attention wait a ref names; only a paused run's\nwait: attention takes labels",
     },
     {
       command: 'workflow',
@@ -427,6 +361,13 @@ export const workflowHelp: HelpGroup = {
     },
     {
       command: 'workflow',
+      subcommand: 'config',
+      spec: 'workflow config --project <project> [--item <key>] --config <absolute path>',
+      description:
+        'Set the run config an item runs on from its next start; without --item, every open item\nof the project. Runs in progress and queued starts keep theirs, and are listed. Admin only\nA refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }',
+    },
+    {
+      command: 'workflow',
       subcommand: 'change',
       spec: 'workflow change --item <key> --change <ref>',
       description:
@@ -547,32 +488,6 @@ export const workflowHelp: HelpGroup = {
     },
   ],
   scopedOnly: [
-    {
-      command: 'workflow',
-      subcommand: 'approve',
-      spec: 'workflow approve <run-id>',
-      description: 'Approve a paused gate (sugar for workflow respond <run-id> approve)',
-      scopedFlags: [
-        {
-          spec: '--comment <text>',
-          description:
-            'Comment to attach to the approval (also accepted as positional args after <run-id>)',
-        },
-      ],
-    },
-    {
-      command: 'workflow',
-      subcommand: 'reject',
-      spec: 'workflow reject <run-id>',
-      description: 'Reject a paused gate (sugar for workflow respond <run-id> reject)',
-      scopedFlags: [
-        {
-          spec: '--reason <text>',
-          description:
-            'Reason to record with the rejection (also accepted as positional args after <run-id>)',
-        },
-      ],
-    },
     {
       command: 'workflow',
       subcommand: 'cleanup',

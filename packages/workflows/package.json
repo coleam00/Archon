@@ -90,8 +90,6 @@
     "./command-validation": "./src/command-validation.ts",
     "./fixture-layout": "./src/fixture-layout.ts",
     "./defaults": "./src/defaults/bundled-defaults.ts",
-    "./workflow-origin": "./src/workflow-discovery/origin.ts",
-    "./workflow-save": "./src/workflow-discovery/save.ts",
     "./validator": "./src/validator.ts",
     "./validation-config": "./src/validation-config.ts",
     "./skip-cause": "./src/skip-cause.ts",
@@ -130,6 +128,7 @@
     "./dag-resume-snapshot": "./src/dag-resume-snapshot.ts",
     "./store-conformance": "./src/store-conformance.ts",
     "./file-store": "./src/file-store/index.ts",
+    "./file-store/test-utils": "./src/file-store/test-utils.ts",
     "./provider-event-reader": "./src/provider-event-reader.ts",
     "./state-document-store": "./src/state-document-store.ts",
     "./state-document-conformance": "./src/state-document-conformance.ts"

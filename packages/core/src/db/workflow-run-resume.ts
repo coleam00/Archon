@@ -37,6 +37,7 @@ import {
   ResumeCheckoutReleasedError,
   ResumeOutcomeUnknownError,
   movedCheckoutRefusal,
+  type LiveUnknownOutcome,
   pauseCursorMatches,
   requireOwnerlessLease,
   resumeCursorMatches,
@@ -157,8 +158,8 @@ async function liveUnknownOutcomesOf(
   query: TransactionQuery,
   id: string,
   prior: PriorRunRow
-): Promise<string[]> {
-  // The rule's fold decodes each row's data once and skips one that is not JSON.
+): Promise<LiveUnknownOutcome[]> {
+  // The rule reads each row once (`readNodeRow`): a node whose latest row is unreadable is live.
   const params: unknown[] = [];
   const { rows } = await query<{ event_type: string; step_name: string | null; data: string }>(
     runEventsSql(

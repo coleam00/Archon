@@ -31,10 +31,11 @@ export type InputInvalidRefusal = z.infer<typeof inputInvalidRefusalSchema>;
 /**
  * What a refusal means, with no transport in it: nothing has what the input names
  * (`unknown`), the caller may not act (`forbidden`), the state refuses the request
- * (`conflict`), or the request does not fit (`invalid`). A surface maps each kind to its own
- * signal; the HTTP API to a status.
+ * (`conflict`), the request does not fit (`invalid`), or part of the work was done or could
+ * not be done and the operator must act (`failed`), in which case the refusal says what was
+ * already done. A surface maps each kind to its own signal; the HTTP API to a status.
  */
-export type RefusalKind = 'unknown' | 'forbidden' | 'conflict' | 'invalid';
+export type RefusalKind = 'unknown' | 'forbidden' | 'conflict' | 'invalid' | 'failed';
 
 /**
  * The refusals a family of operations can return: their schema, under one OpenAPI component
@@ -80,38 +81,81 @@ export interface RefusedOutcome<R> {
 export type OperationOutcome<Result, R> = { ok: true; result: Result } | RefusedOutcome<R>;
 
 /**
- * How a CLI flag carries one input key: a string, a boolean switch, or a repeatable string
- * that fills an array.
+ * How a CLI flag carries one input key: a string, a boolean switch, a repeatable string
+ * that fills an array, a whole number written as text, or a repeatable `key=value` that fills
+ * a string map (the key ends at the first `=`).
  */
-export type CliFlagKind = 'string' | 'boolean' | 'strings';
+export type CliFlagKind = 'string' | 'boolean' | 'strings' | 'integer' | 'pairs';
+
+/**
+ * One input flag as an operation declares it: the kind its value parses as and the help row
+ * the CLI prints for it. A flag that takes a value names its placeholder, such as `<ref>`;
+ * a switch has none.
+ */
+export type CliInputFlag<K extends CliFlagKind = CliFlagKind> = K extends 'boolean'
+  ? { kind: K; description: string }
+  : { kind: K; value: string; description: string };
 
 /** The flag kind that carries a value of type `V`; `never` when no flag can. */
 export type CliFlagOf<V> = V extends boolean
   ? 'boolean'
   : V extends string
     ? 'string'
-    : V extends readonly string[]
-      ? 'strings'
-      : never;
+    : V extends number
+      ? 'integer'
+      : V extends readonly string[]
+        ? 'strings'
+        : V extends Readonly<Record<string, string>>
+          ? 'pairs'
+          : never;
 
 /** The inputs a CLI flag can carry, as a surface that serves every entry reads them. */
-type FlaggedInput = Record<string, string | boolean | readonly string[]>;
+type FlaggedInput = Record<
+  string,
+  string | boolean | number | readonly string[] | Readonly<Record<string, string>>
+>;
+
+/**
+ * The keys of an input, and the value one key holds, read through each variant of a union
+ * input: `keyof` of a union is only the keys every variant shares.
+ */
+type InputKey<I> = I extends unknown ? keyof I & string : never;
+type InputValue<I, K extends string> = I extends unknown
+  ? K extends keyof I
+    ? I[K]
+    : never
+  : never;
 
 /** How the CLI reaches an operation. */
 export interface CliAddress<Input = FlaggedInput> {
   /** The words after `archon` that name the command. */
   command: readonly [string, string];
   /**
-   * The flags that carry the input, each named as the input key it fills, with the kind its
-   * value's type allows. The CLI's argument parser accepts them from here; they, `--data-file`,
-   * `--as` and the global flags are all the command takes.
+   * The flags that carry the input, each keyed by the input key it fills, with the kind its
+   * value's type allows and its help. The CLI spells a key's flag in kebab case
+   * (`includeClosed` is `--include-closed`), and parses, accepts and prints help for them
+   * from here; they, the mode flag, `--data-file`, `--as` and the global flags are all the
+   * operation takes.
    */
-  input: { readonly [K in keyof Input & string]?: CliFlagOf<NonNullable<Input[K]>> };
+  input: {
+    readonly [K in InputKey<Input>]?: CliInputFlag<CliFlagOf<NonNullable<InputValue<Input, K>>>>;
+  };
   /**
    * When the command has another mode, the input flag that selects this operation; it is
    * selected by that flag or by `--data-file`. Absent: the command always runs it.
    */
-  selectedBy?: keyof Input & string;
+  selectedBy?: InputKey<Input>;
+  /**
+   * Set when the operation records no declared name, so its command refuses `--as` rather
+   * than accept a name it would drop. Absent: `--as` is taken, as every operation took it.
+   */
+  refusesAs?: true;
+  /**
+   * When the command has another mode, a boolean flag that selects this operation and
+   * carries no input (`isolation cleanup --merged`). Only that flag selects it, ahead of any
+   * operation `selectedBy` or `--data-file` would select. It is never an input key.
+   */
+  modeFlag?: { flag: string; description: string };
   usage: string;
   /**
    * What `--chat-project-id` does not apply to, and why, when an operation has more to say
@@ -207,10 +251,17 @@ export function operationOver<Deps>() {
     Code extends R['code'],
   >(
     // A generic `D` gets no excess-property check, so a flag that is not an input key is
-    // refused explicitly.
+    // refused explicitly. `Input` is bare here: wrapped in `NoInfer`, a union input's keys
+    // do not distribute, and every flag would be refused.
     declaration: D & {
       cli: CliAddress<NoInfer<Input>> & {
-        input: { readonly [K in Exclude<keyof D['cli']['input'], keyof NoInfer<Input>>]: never };
+        input: {
+          readonly [K in Exclude<keyof D['cli']['input'], InputKey<Input>>]: never;
+        };
+        // A mode flag carries no input, so it may not be named as an input key.
+        modeFlag?: {
+          flag: Exclude<NonNullable<D['cli']['modeFlag']>['flag'], InputKey<Input>>;
+        };
       };
     },
     implementation: Omit<

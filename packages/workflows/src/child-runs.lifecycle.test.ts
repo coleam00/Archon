@@ -442,9 +442,12 @@ ${fanOut ? "    fan_out:\n      items: '[1,2]'\n      as: item\n      max_parall
     if (!replacement) await recoverInterruptedChildren(store, deps, fanOut, fanOut ? 2 : 1);
   });
 
-  it.each([false, true])(
-    'automatically resumes a parent after its gated child fails (outcome unknown: %p)',
-    async unknown => {
+  // `unreadable`: the child fails ordinarily, then its failure's stored record can no longer be
+  // read, so only the parent's automatic re-drive finds the unknown outcome.
+  it.each(['ordinary', 'recorded', 'unreadable'] as const)(
+    'automatically resumes a parent after its gated child fails (outcome: %s)',
+    async mode => {
+      const unknown = mode !== 'ordinary';
       await writeWorkflow(
         'fails-after-gate',
         `name: fails-after-gate
@@ -474,7 +477,7 @@ nodes:
       const record = nodeEventWrite.recordNodeState;
       const marking = spyOn(nodeEventWrite, 'recordNodeState').mockImplementation(
         (sinks, written, continuation) =>
-          unknown &&
+          mode === 'recorded' &&
           !('cache' in written) &&
           written.lifecycle.status === 'failed' &&
           written.node.id === 'fail'
@@ -491,6 +494,20 @@ nodes:
       try {
         const store = new InMemoryStore();
         const deps = makeDeps(store);
+        if (mode === 'unreadable') {
+          const fail = store.failWorkflowRun;
+          store.failWorkflowRun = async (id, error) => {
+            const failed = await fail(id, error);
+            for (const event of store.events)
+              if (
+                event.workflow_run_id === id &&
+                event.step_name === 'fail' &&
+                event.event_type === 'node_failed'
+              )
+                event.data = { node: { id: 'fail' } };
+            return failed;
+          };
+        }
         await executeWorkflow(
           deps,
           makePlatform(),
@@ -538,6 +555,11 @@ nodes:
           )
         ).toBe(false);
         if (!unknown) return;
+        // The refused re-drive records why, so attention lists the failed child.
+        if (mode === 'unreadable')
+          expect((await store.getWorkflowRun(child.id))?.metadata).toMatchObject({
+            stop_reason: { reason: 'outcome_unknown' },
+          });
         // An operator's resume of the parent by hand re-drives the child.
         const byHand = await hydrateResumableRun(deps, (await store.getWorkflowRun(parent.id))!);
         await executeWorkflow(

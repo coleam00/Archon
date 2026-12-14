@@ -128,8 +128,8 @@ Rules:
 6. **A run that pauses is read, then answered.** Launch it detached like any other.
    When it pauses, `archon workflow attention <run-id>` shows the item: its question,
    options and recommendation. Transcript rows are AI output, not the question.
-   Answer per `managing-runs.md`: `respond`, `approve` and `reject` take `--detach`;
-   `answer` does not.
+   Answer it by its ref per `managing-runs.md`; a host continues the answered run, or
+   the result names the `resume` command to run with `--detach`.
 
 ## Inputs
 
@@ -203,7 +203,7 @@ files nothing; `archon-discoveries` decides and files them (see `queues.md`).
 archon workflow runs --item <key>                           # find prior runs, including on ended items
 archon workflow run docs --adopt <run-id> "Now also update the docs"  # new run on the adopted worktree/branch
 archon complete fix/issue-42                                # remove worktree + local branch; keeps the remote branch
-archon isolation cleanup                                    # prune inactive worktrees (default 7 days)
+archon isolation cleanup --days 7                           # prune worktrees inactive 7+ days
 archon isolation cleanup --merged                           # prune merged ones, and ended runs' fully pushed ones
 ```
 

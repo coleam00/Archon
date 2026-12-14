@@ -41,6 +41,7 @@ const wait = {
   nodeId: 'choose',
   message: 'Ask @reviewer which base to use.',
   occurrence: 'pause-1',
+  ref: 'run-1:pause-1',
   form: 'select',
   options: [
     { id: 'dev', does: 'Ping @reviewer.' },

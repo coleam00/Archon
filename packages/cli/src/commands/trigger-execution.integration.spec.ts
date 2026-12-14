@@ -1,0 +1,565 @@
+// @archon-test-isolated
+// @archon-test-windows
+import { setPlatformPolicies } from '@archon/core/platforms/registry';
+import { expect, spyOn, test } from 'bun:test';
+import { mkdtemp, writeFile, readFile, realpath, stat } from 'node:fs/promises';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+import { randomUUID } from 'node:crypto';
+import { trackTempRoots } from '@archon/paths/test-utils';
+import { registerBuiltinProviders } from '@archon/providers/in-process';
+import * as connection from '@archon/core/db/connection';
+import { SqliteAdapter } from '@archon/core/db/adapters/sqlite';
+import { PostgresAdapter } from '@archon/core/db/adapters/postgres';
+import {
+  drainResourceStartHost,
+  startAdmittedResourceStart,
+} from '@archon/core/workflows/resource-start-host';
+import type { WorkflowHost } from '@archon/core/workflows/host-store';
+import { HeadlessPlatform } from '@archon/core/workflows/headless-platform';
+import type { ResourceStartBindingIntent } from '@archon/workflows/schemas/resource-start';
+import {
+  acceptance,
+  NO_BUNDLED_DEFAULTS,
+  NO_RUN,
+  noDispatch,
+  type PrintedReceipt,
+  printedJson,
+  triggerStoreFixtures,
+  undeclaredWorkflow,
+  writeTriggerProject,
+} from '../test-support/trigger-store-fixture';
+import { registerFolder } from '@archon/core/handlers/clone';
+import { triggerCommand } from './trigger';
+
+// Triggered starts that run through the in-process engine: execution through supplied ports,
+// a start cancelled before it is prepared, input pass-through, pauses, run config layers and a
+// start that ends at its own cancel node.
+const tempRoots = trackTempRoots();
+const { hostForTest, fireFixture } = triggerStoreFixtures(tempRoots);
+
+test('receipt preparation and real engine execution use supplied ports without SQL or chat', async () => {
+  const root = tempRoots(await mkdtemp(join(tmpdir(), 'archon-trigger-store-')));
+  // Registration stores canonical paths; the temp dir is a symlink on macOS and an
+  // 8.3 short name on Windows.
+  const project = join(await realpath(root), 'project');
+  const previousHome = process.env.ARCHON_HOME;
+  process.env.ARCHON_HOME = join(root, 'home');
+  registerBuiltinProviders();
+  setPlatformPolicies([]);
+  await writeTriggerProject(
+    project,
+    'name: portable\ndescription: Portable trigger\nworktree:\n  enabled: false\nnodes:\n  - id: result\n    bash: echo executed >> count; echo done\n'
+  );
+  const host = await hostForTest();
+  // Register through the production owner so default_cwd is the canonical path the
+  // binding's cwd resolves to (macOS /var -> /private/var, Windows RUNNER~1 short names).
+  await registerFolder(host.records.codebases, project, 'portable');
+  const user = await host.records.users.findOrCreateUserByPlatformIdentity('cli', 'operator');
+  if (!user) throw new Error('Expected test identity');
+  let accesses = 0;
+  const failSql = (): never => {
+    accesses++;
+    throw new Error('Trigger reached SQL');
+  };
+  const traps = [
+    spyOn(connection, 'getDatabase').mockImplementation(failSql),
+    spyOn(connection.pool, 'query').mockImplementation(failSql),
+    spyOn(SqliteAdapter.prototype, 'query').mockImplementation(failSql),
+    spyOn(PostgresAdapter.prototype, 'query').mockImplementation(failSql),
+  ];
+  const stdout = spyOn(process.stdout, 'write').mockImplementation(
+    (
+      chunk: string | Uint8Array,
+      encodingOrCallback?: BufferEncoding | ((error?: Error | null) => void),
+      callback?: (error?: Error | null) => void
+    ): boolean => {
+      void chunk;
+      if (typeof encodingOrCallback === 'function') encodingOrCallback();
+      else callback?.();
+      return true;
+    }
+  );
+  try {
+    expect(() => connection.getDatabase()).toThrow('Trigger reached SQL');
+    accesses = 0;
+    const receipt = acceptance(
+      {
+        bindingId: 'binding',
+        bindingRevision: '1',
+        hostId: 'host',
+        runAsUserId: user.id,
+        resource: 'portable',
+        capacity: 1,
+        overlap: 'queue',
+        launch: {
+          cwd: project,
+          workflowName: 'portable',
+          inputs: {},
+          isolation: { kind: 'in-place' },
+        },
+      },
+      'delivery'
+    );
+    await host.deps.store.acceptStartReceipt(receipt);
+    const admitted: string[] = [];
+    await drainResourceStartHost({
+      ...host,
+      hostId: 'host',
+      startAdmitted: async id => {
+        admitted.push(id);
+        return null;
+      },
+    });
+    const [id] = admitted;
+    expect(id).toBeDefined();
+    const prepared = await host.deps.store.getResourceStartRequest(id);
+    expect(prepared?.launch.run.origin).toEqual({ userId: user.id });
+    expect(prepared?.launch.version).toBe(2);
+    await triggerCommand(host, 'inspect', [id], {});
+    await triggerCommand(host, 'list', [], {});
+    const execute = (): ReturnType<typeof startAdmittedResourceStart> =>
+      startAdmittedResourceStart({
+        host,
+        hostId: 'host',
+        requestId: id,
+        createPlatform: ({ runId, origin, conversationId }) => {
+          expect(runId).toBe(id);
+          expect(origin).toEqual({ userId: user.id });
+          expect(conversationId).toBe(`trigger-${id}`);
+          return new HeadlessPlatform();
+        },
+      });
+    const results = await Promise.allSettled([execute(), execute()]);
+    expect(
+      results.filter(result => result.status === 'fulfilled' && result.value.success)
+    ).toHaveLength(1);
+    expect(await readFile(join(project, 'count'), 'utf8')).toBe('executed\n');
+    expect(await host.deps.store.getWorkflowRun(id)).toMatchObject({
+      status: 'completed',
+      conversation_id: null,
+      origin: { userId: user.id },
+    });
+    expect(
+      (await host.deps.store.listWorkflowEvents(id)).filter(
+        event => event.event_type === 'workflow_completed'
+      )
+    ).toHaveLength(1);
+    expect(await execute().catch((error: unknown) => error)).toMatchObject({
+      message: expect.stringContaining('not pending'),
+    });
+    if (receipt.outcome !== 'matched') throw new Error('Expected a matched receipt');
+    const delayedReceipt = acceptance(receipt.bindings[0], 'delayed');
+    await host.deps.store.acceptStartReceipt(delayedReceipt);
+    const pending: string[] = [];
+    await drainResourceStartHost({
+      ...host,
+      hostId: 'host',
+      startAdmitted: async requestId => {
+        pending.push(requestId);
+        return null;
+      },
+    });
+    const delayedId = pending[0];
+    const delayedHost = {
+      ...host,
+      engine: {
+        resume: host.engine.resume.bind(host.engine),
+        subscribe: host.engine.subscribe.bind(host.engine),
+        watchAttention: host.engine.watchAttention.bind(host.engine),
+        submit: async (
+          input: Parameters<typeof host.engine.submit>[0]
+        ): ReturnType<typeof host.engine.submit> => {
+          expect((await host.deps.store.claimPendingWorkflowRun(delayedId))?.status).toBe(
+            'running'
+          );
+          return host.engine.submit(input);
+        },
+      },
+    };
+    const delayed = await startAdmittedResourceStart({
+      host: delayedHost,
+      hostId: 'host',
+      requestId: delayedId,
+      createPlatform: () => new HeadlessPlatform(),
+    });
+    expect(delayed.success).toBe(false);
+    expect(await readFile(join(project, 'count'), 'utf8')).toBe('executed\n');
+    expect(
+      (await host.deps.store.listWorkflowEvents(delayedId)).filter(
+        event => event.event_type === 'node_started'
+      )
+    ).toEqual([]);
+    if (!prepared) throw new Error('Missing prepared launch');
+    const queuedLaunch = { ...prepared.launch, run: { ...prepared.launch.run, id: randomUUID() } };
+    expect(
+      (
+        await host.deps.store.admitResourceStart({
+          resource: 'portable',
+          capacity: 1,
+          hostId: 'host',
+          overlap: 'queue',
+          launch: queuedLaunch,
+        })
+      ).status
+    ).toBe('queued');
+    await host.deps.store.completeWorkflowRun(delayedId, { duration_ms: 1 });
+    await triggerCommand(host, 'drain', [], { host: 'host' });
+    expect((await host.deps.store.getWorkflowRun(queuedLaunch.run.id))?.status).toBe('completed');
+    expect(await readFile(join(project, 'count'), 'utf8')).toBe('executed\nexecuted\n');
+    const configPath = join(root, 'timer.json');
+    await writeFile(
+      configPath,
+      JSON.stringify({
+        version: 1,
+        sourceInstanceId: 'timer',
+        binding: receipt.bindings[0],
+        schedule: { intervalSeconds: 60, runAtLoad: false },
+      })
+    );
+    await triggerCommand(host, 'fire', [], { binding: configPath }, { env: NO_RUN });
+    expect(await readFile(join(project, 'count'), 'utf8')).toBe('executed\nexecuted\nexecuted\n');
+    expect(accesses).toBe(0);
+  } finally {
+    for (const trap of traps) trap.mockRestore();
+    stdout.mockRestore();
+    if (previousHome === undefined) delete process.env.ARCHON_HOME;
+    else process.env.ARCHON_HOME = previousHome;
+  }
+});
+
+// Cancel commits after a starter read the run pending but before it took the owner lock.
+// The starter reads again under the lock and stops before preparation reaches the engine.
+test('a start cancelled before its starter holds the owner lock never prepares', async () => {
+  const root = tempRoots(await mkdtemp(join(tmpdir(), 'archon-trigger-cancel-')));
+  const project = join(await realpath(root), 'project');
+  const previousHome = process.env.ARCHON_HOME;
+  process.env.ARCHON_HOME = join(root, 'home');
+  registerBuiltinProviders();
+  setPlatformPolicies([]);
+  await writeTriggerProject(
+    project,
+    'name: portable\ndescription: Portable trigger\nworktree:\n  enabled: false\nnodes:\n  - id: result\n    bash: echo done\n'
+  );
+  const host = await hostForTest();
+  await registerFolder(host.records.codebases, project, 'portable');
+  const user = await host.records.users.findOrCreateUserByPlatformIdentity('cli', 'operator');
+  if (!user) throw new Error('Expected test identity');
+  try {
+    await host.deps.store.acceptStartReceipt(
+      acceptance(
+        {
+          bindingId: 'binding',
+          bindingRevision: '1',
+          hostId: 'host',
+          runAsUserId: user.id,
+          resource: 'portable',
+          capacity: 1,
+          overlap: 'queue',
+          launch: {
+            cwd: project,
+            workflowName: 'portable',
+            inputs: {},
+            isolation: { kind: 'in-place' },
+          },
+        },
+        'delivery'
+      )
+    );
+    const admitted: string[] = [];
+    await drainResourceStartHost({
+      ...host,
+      hostId: 'host',
+      startAdmitted: async id => {
+        admitted.push(id);
+        return null;
+      },
+    });
+    const [id] = admitted;
+    if (!id) throw new Error('Expected an admitted start');
+
+    const readRun = host.deps.store.getWorkflowRun.bind(host.deps.store);
+    let cancelledBetween = false;
+    host.deps.store.getWorkflowRun = async runId => {
+      const row = await readRun(runId);
+      if (runId === id && !cancelledBetween) {
+        cancelledBetween = true;
+        expect(await host.operations.cancelWorkflow(id, { kind: 'operator' })).toMatchObject({
+          kind: 'pending',
+        });
+      }
+      return row;
+    };
+    const submitted: string[] = [];
+    const engine = {
+      resume: host.engine.resume.bind(host.engine),
+      subscribe: host.engine.subscribe.bind(host.engine),
+      watchAttention: host.engine.watchAttention.bind(host.engine),
+      submit: async (input: Parameters<typeof host.engine.submit>[0]) => {
+        submitted.push(id);
+        return host.engine.submit(input);
+      },
+    };
+
+    const started = await startAdmittedResourceStart({
+      host: { ...host, engine },
+      hostId: 'host',
+      requestId: id,
+      createPlatform: () => new HeadlessPlatform(),
+    }).catch((error: unknown) => error);
+
+    expect(started).toMatchObject({ message: expect.stringContaining('cancelled, not pending') });
+    expect(submitted).toEqual([]);
+    expect((await readRun(id))?.status).toBe('cancelled');
+  } finally {
+    if (previousHome === undefined) delete process.env.ARCHON_HOME;
+    else process.env.ARCHON_HOME = previousHome;
+  }
+});
+
+/** Accept one binding for `workflowYaml` and drain it; returns the prepared request or the error. */
+async function prepareTriggerInputs(
+  workflowYaml: string,
+  inputs: ResourceStartBindingIntent['launch']['inputs']
+): Promise<{
+  prepared?: Awaited<ReturnType<WorkflowHost['deps']['store']['getResourceStartRequest']>>;
+  error?: unknown;
+}> {
+  const root = tempRoots(await mkdtemp(join(tmpdir(), 'archon-trigger-store-')));
+  const project = join(await realpath(root), 'project');
+  await writeTriggerProject(project, workflowYaml);
+  const previousHome = process.env.ARCHON_HOME;
+  process.env.ARCHON_HOME = join(root, 'home');
+  registerBuiltinProviders();
+  setPlatformPolicies([]);
+  const host = await hostForTest();
+  await registerFolder(host.records.codebases, project, 'portable');
+  const user = await host.records.users.findOrCreateUserByPlatformIdentity('cli', 'operator');
+  if (!user) throw new Error('Expected test identity');
+  const receipt = acceptance(
+    {
+      bindingId: 'mapped',
+      bindingRevision: null,
+      hostId: 'host',
+      runAsUserId: user.id,
+      resource: 'portable',
+      capacity: 1,
+      overlap: 'queue',
+      launch: { cwd: project, workflowName: 'portable', inputs, isolation: { kind: 'in-place' } },
+    },
+    'mapped'
+  );
+  await host.deps.store.acceptStartReceipt(receipt);
+  const admitted: string[] = [];
+  try {
+    await drainResourceStartHost({
+      ...host,
+      hostId: 'host',
+      startAdmitted: async id => {
+        admitted.push(id);
+        return null;
+      },
+    });
+  } catch (error) {
+    return { error };
+  } finally {
+    if (previousHome === undefined) delete process.env.ARCHON_HOME;
+    else process.env.ARCHON_HOME = previousHome;
+  }
+  const [id] = admitted;
+  return { prepared: id ? await host.deps.store.getResourceStartRequest(id) : undefined };
+}
+
+test('preparation passes literal inputs through to a workflow that declares none', async () => {
+  const { error, prepared } = await prepareTriggerInputs(undeclaredWorkflow, { mode: 'nightly' });
+  expect(error).toBeUndefined();
+  expect(prepared?.launch.run.metadata).toMatchObject({ inputs: { mode: 'nightly' } });
+});
+
+test('a triggered run pauses at a gate and an attention wait and continues after each answer', async () => {
+  const root = tempRoots(await mkdtemp(join(tmpdir(), 'archon-trigger-pause-')));
+  const project = join(await realpath(root), 'project');
+  await writeTriggerProject(
+    project,
+    [
+      'name: portable',
+      'description: Pauses twice after a trigger start',
+      'worktree:',
+      '  enabled: false',
+      'nodes:',
+      '  - id: review',
+      '    approval:',
+      '      message: Approve the draft?',
+      '  - id: ask',
+      '    depends_on: [review]',
+      '    wait:',
+      '      attention: Anything else?',
+      '  - id: after',
+      '    depends_on: [ask]',
+      '    bash: echo after >> after-count',
+      '',
+    ].join('\n')
+  );
+  const previousHome = process.env.ARCHON_HOME;
+  process.env.ARCHON_HOME = join(root, 'home');
+  registerBuiltinProviders();
+  setPlatformPolicies([]);
+  try {
+    const host = await hostForTest();
+    await registerFolder(host.records.codebases, project, 'portable');
+    const user = await host.records.users.findOrCreateUserByPlatformIdentity('cli', 'operator');
+    if (!user) throw new Error('Expected test identity');
+    await host.deps.store.acceptStartReceipt(
+      acceptance(
+        {
+          bindingId: 'pausing',
+          bindingRevision: null,
+          hostId: 'host',
+          runAsUserId: user.id,
+          resource: 'portable',
+          capacity: 1,
+          overlap: 'queue',
+          launch: {
+            cwd: project,
+            workflowName: 'portable',
+            inputs: {},
+            isolation: { kind: 'in-place' },
+          },
+        },
+        'pausing'
+      )
+    );
+    const admitted: string[] = [];
+    await drainResourceStartHost({
+      ...host,
+      hostId: 'host',
+      startAdmitted: async id => {
+        admitted.push(id);
+        return null;
+      },
+    });
+    const [runId] = admitted;
+    if (!runId) throw new Error('The trigger admitted no run');
+    await startAdmittedResourceStart({
+      host,
+      hostId: 'host',
+      requestId: runId,
+      createPlatform: () => new HeadlessPlatform(),
+    });
+    expect(await host.deps.store.getWorkflowRun(runId)).toMatchObject({
+      status: 'paused',
+      metadata: { approval: { nodeId: 'review' } },
+    });
+
+    const operator = { kind: 'operator' } as const;
+    const answerAndContinue = async (answer: () => Promise<unknown>): Promise<void> => {
+      await answer();
+      const run = await host.deps.store.getWorkflowRun(runId);
+      if (!run) throw new Error('The run disappeared');
+      const admission = await host.engine.resume({
+        run,
+        platform: new HeadlessPlatform(),
+        conversationId: `trigger-${runId}`,
+        cwd: project,
+        userMessage: '',
+      });
+      await admission.settled;
+    };
+
+    await answerAndContinue(() =>
+      host.operations.respondToWorkflow(runId, 'approve', 'approved', operator, { via: 'cli' })
+    );
+    expect(await host.deps.store.getWorkflowRun(runId)).toMatchObject({
+      status: 'paused',
+      metadata: { wait: { kind: 'attention', nodeId: 'ask' } },
+    });
+
+    await answerAndContinue(() =>
+      host.operations.answerWorkflow(runId, { choose: [], text: 'nothing else' }, operator, {
+        via: 'cli',
+      })
+    );
+    expect((await host.deps.store.getWorkflowRun(runId))?.status).toBe('completed');
+    expect(await readFile(join(project, 'after-count'), 'utf8')).toBe('after\n');
+  } finally {
+    if (previousHome === undefined) delete process.env.ARCHON_HOME;
+    else process.env.ARCHON_HOME = previousHome;
+  }
+});
+
+test("a fire's config and models are stored with the receipt, and the start it executes runs on them", async () => {
+  // The file store keeps the whole host: a run config layer is sealed and unsealed there.
+  const { host, project, configPath, restore } = await fireFixture(true);
+  // The node the start runs proves which config layer reached it.
+  await writeFile(
+    join(project, '.archon/workflows/portable.yaml'),
+    'name: portable\ndescription: Portable trigger\nworktree:\n  enabled: false\nnodes:\n  - id: result\n    bash: printf %s "$CONFIG_PROOF" > proof\n'
+  );
+  await writeFile(join(project, '.archon/config.yaml'), `assistant: codex\n${NO_BUNDLED_DEFAULTS}`);
+  const layer = join(project, '..', 'one-off.yaml');
+  await writeFile(layer, 'env:\n  CONFIG_PROOF: one-off\n');
+  try {
+    // Recorded, not executed: the request is read back before anything runs.
+    await triggerCommand(
+      host,
+      'fire',
+      [],
+      { binding: configPath, config: layer, model: ['@reviewer=codex/gpt-5.5'] },
+      { dispatch: noDispatch }
+    );
+    const [receipt] = await host.deps.store.listStartReceipts(10);
+    const stored = await host.deps.store.getStartReceipt(receipt.id);
+    expect(stored?.bindings[0]?.intent?.startOverrides).toEqual({
+      config: { path: layer },
+      models: { aliases: { '@reviewer': 'codex/gpt-5.5' } },
+    });
+    const disposition = stored?.bindings[0]?.disposition;
+    if (disposition?.status !== 'admitted') throw new Error('Expected the start to be admitted');
+    expect(await stat(join(project, 'proof')).catch(() => null)).toBeNull();
+
+    await triggerCommand(host, 'execute', [disposition.requestId], { host: 'host' });
+    const deadline = Date.now() + 30_000;
+    while (
+      (await host.deps.store.getWorkflowRun(disposition.runId))?.status !== 'completed' &&
+      Date.now() < deadline
+    )
+      await new Promise(resolve => setTimeout(resolve, 20));
+    expect((await host.deps.store.getWorkflowRun(disposition.runId))?.status).toBe('completed');
+    expect(await readFile(join(project, 'proof'), 'utf8')).toBe('one-off');
+
+    // `trigger inspect` shows them, as the CLI reference promises: the operator reads a
+    // start's config and models here rather than in the binding file the fire left alone.
+    const inspected: PrintedReceipt = await printedJson(() =>
+      triggerCommand(host, 'inspect', [receipt.id], {})
+    );
+    expect(inspected.bindings[0]?.intent?.startOverrides).toEqual({
+      config: { path: layer },
+      models: { aliases: { '@reviewer': 'codex/gpt-5.5' } },
+    });
+  } finally {
+    restore();
+  }
+}, 60_000);
+
+test('trigger execute accepts a start that ends at its own cancel node', async () => {
+  const { host, project, configPath, restore } = await fireFixture();
+  await writeFile(
+    join(project, '.archon/workflows/portable.yaml'),
+    'name: portable\ndescription: Portable trigger\nworktree:\n  enabled: false\nnodes:\n  - id: stop\n    cancel: nothing to start\n'
+  );
+  try {
+    await triggerCommand(host, 'fire', [], { binding: configPath }, { dispatch: noDispatch });
+    const [receipt] = await host.deps.store.listStartReceipts(10);
+    const disposition = (await host.deps.store.getStartReceipt(receipt.id))?.bindings[0]
+      ?.disposition;
+    if (disposition?.status !== 'admitted') throw new Error('Expected the start to be admitted');
+
+    await triggerCommand(host, 'execute', [disposition.requestId], { host: 'host' });
+    expect(await host.deps.store.getWorkflowRun(disposition.runId)).toMatchObject({
+      status: 'cancelled',
+      metadata: { cancelled_by_node: { node_id: 'stop', reason: 'nothing to start' } },
+    });
+  } finally {
+    restore();
+  }
+}, 60_000);

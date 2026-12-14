@@ -23,21 +23,26 @@ import { operatorOperations, type OperatorDeps } from '@archon/core/operations/o
 import { UserLookupFailedError } from '@archon/core/operations/run-authorization';
 import { resolveRunActor } from './api-request-auth';
 import { apiError, getLog, jsonError } from './api-route-kit';
+import { errorSchema as errorResponseSchema } from './schemas/common.schemas';
+
+type RefusalStatus = 400 | 403 | 404 | 409 | 500;
 
 /**
  * The status of each refusal kind: 404 when nothing has what the input names, 403 when the
  * caller may not act, 409 when the state refuses the request, 400 when the request itself
- * does not fit. A caller who cannot be looked up is not a refusal: 503.
+ * does not fit, 500 when part of the work was done or could not be done. A caller who cannot
+ * be looked up is not a refusal: 503.
  */
 const REFUSAL_KIND_STATUS = {
   unknown: 404,
   forbidden: 403,
   conflict: 409,
   invalid: 400,
-} as const satisfies Record<RefusalKind, 400 | 403 | 404 | 409>;
+  failed: 500,
+} as const satisfies Record<RefusalKind, RefusalStatus>;
 
 /** The status a refusal of `operation` with `code` answers with. */
-function refusalStatus(operation: AnyOperation, code: string): 400 | 403 | 404 | 409 {
+function refusalStatus(operation: AnyOperation, code: string): RefusalStatus {
   return REFUSAL_KIND_STATUS[operation.refusals.set.kinds[code]];
 }
 
@@ -79,6 +84,13 @@ function registerOperation<Op extends AnyOperation>(
       },
     ])
   );
+  // A `failed` refusal and a thrown failure share 500; a client tells them apart by `refusal`.
+  const serverError = kinds.has('failed')
+    ? {
+        content: { 'application/json': { schema: z.union([errorSchema, errorResponseSchema]) } },
+        description: `${refusals.set.describe('failed')}; or a server error`,
+      }
+    : jsonError('Server error');
   const definition = createRoute({
     method: http.method,
     path: http.path,
@@ -87,7 +99,7 @@ function registerOperation<Op extends AnyOperation>(
     request:
       input instanceof z.ZodObject && http.method === 'get'
         ? { query: input }
-        : // Required: the handler answers 415 to an absent body, so an install-wide write sends `{}`.
+        : // Required: an absent body is `input_invalid`, so an install-wide write sends `{}`.
           { body: { content: { 'application/json': { schema: input } }, required: true } },
     responses: {
       200: {
@@ -98,7 +110,7 @@ function registerOperation<Op extends AnyOperation>(
       },
       ...refused,
       ...(http.method === 'post' ? { 415: jsonError('The body is not a JSON document') } : {}),
-      500: jsonError('Server error'),
+      500: serverError,
       // Only an operation that checks the caller's permission needs to look them up.
       ...(kinds.has('forbidden') ? { 503: jsonError('The caller could not be looked up') } : {}),
     },
@@ -107,14 +119,16 @@ function registerOperation<Op extends AnyOperation>(
     c.json({ error: refusal.message, refusal }, refusalStatus(operation, refusal.code));
   // The OpenAPI document reads the route; the handler, not a validator, reads the request.
   // A validator would read a body it does not take for JSON as `{}`, which a hold write
-  // takes for the install; here a body is read once, and its parse decides.
+  // takes for the install; here a body is read once, and its parse decides. An absent body
+  // is no input, which the input schema refuses.
   app.openAPIRegistry.registerPath(definition);
   app.on(http.method.toUpperCase(), http.path, async (c: Context) => {
     let raw: unknown;
     if (http.method === 'get') raw = c.req.query();
     else {
+      const body = await c.req.text();
       try {
-        raw = JSON.parse(await c.req.text()) as unknown;
+        raw = body === '' ? undefined : (JSON.parse(body) as unknown);
       } catch {
         return apiError(c, 415, 'The body must be a JSON document');
       }

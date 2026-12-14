@@ -25,13 +25,11 @@ import {
   mockCreateWorkflowEvent,
   mockDeactivateSession,
   mockDeleteCodebase,
-  mockDetachConversationProject,
   mockListResumableRunsByParentConversation,
   mockFindWorkflowRunsByIdPrefix,
   mockGetActiveSession,
   mockGetCodebase,
   mockGetCodebaseEnvVars,
-  mockGetConversationByPlatformId,
   mockGetOrCreateConversation,
   mockGetPausedWorkflowRun,
   mockGetRecentWorkflowResultMessages,
@@ -50,6 +48,9 @@ import {
   mockTransitionSession,
   mockUpdateCodebase,
   mockUpdateConversation,
+  conversationsModuleMock,
+  mockBindConversationCheckout,
+  mockSelectConversationProject,
   mockUpdateSession,
   mockUpdateWorkflowRun,
   mockCancelWorkflowRun,
@@ -166,14 +167,7 @@ mock.module('@archon/paths', () => ({
   captureCodebaseRegistered: mock(() => undefined),
 }));
 
-mock.module('../db/conversations', () => ({
-  getOrCreateConversation: mockGetOrCreateConversation,
-  getConversationByPlatformId: mockGetConversationByPlatformId,
-  getConversationById: async (id: string) => makeConversation({ id }),
-  detachConversationProject: mockDetachConversationProject,
-  updateConversation: mockUpdateConversation,
-  touchConversation: mock(() => Promise.resolve()),
-}));
+mock.module('../db/conversations', () => conversationsModuleMock);
 mock.module('../db/codebases', () => ({
   getCodebase: mockGetCodebase,
   listCodebases: mockListCodebases,
@@ -787,6 +781,8 @@ export function resetDispatchMocks(): void {
   });
   mockResolveWorkflowAdoption.mockClear();
   mockUpdateConversation.mockClear();
+  mockBindConversationCheckout.mockClear();
+  mockSelectConversationProject.mockClear();
   mockResolveWorkflowSourceRoot.mockClear();
   mockResolveWorkflowSourceRoot.mockResolvedValue(undefined);
   mockDiscoverWorkflowsWithConfig.mockReset();

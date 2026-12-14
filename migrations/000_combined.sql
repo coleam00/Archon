@@ -903,6 +903,36 @@ CREATE TABLE IF NOT EXISTS remote_agent_item_landings (
   recorded_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW()
 );
 
+-- The run config an item carries (`archon workflow config`, or a start that names one): a
+-- fresh start on the item that names no config runs on it, and a run keeps the config it
+-- started with. run_config is sealed as a run's metadata.run_config is. One row per item;
+-- recording again replaces the row. from_run_id has no foreign key, so run cleanup keeps
+-- the fact.
+-- Before this table an item's config was the one its latest run started with. The upgrade
+-- copies that config in once: the statement before the table notes whether it is new, in
+-- this schema transaction, and the INSERT after it copies only then, so a later apply never
+-- changes an item's config by itself.
+SELECT set_config('archon.item_run_configs_new',
+  CASE WHEN to_regclass('remote_agent_item_run_configs') IS NULL THEN 'on' ELSE 'off' END, true);
+CREATE TABLE IF NOT EXISTS remote_agent_item_run_configs (
+  item_id UUID PRIMARY KEY REFERENCES remote_agent_items(id),
+  run_config JSONB NOT NULL,
+  by_declared TEXT,
+  by_user_id TEXT,
+  via TEXT NOT NULL,
+  from_run_id TEXT,
+  from_node_path TEXT,
+  created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW()
+);
+INSERT INTO remote_agent_item_run_configs (item_id, run_config, via, created_at)
+SELECT latest.item_id, latest.metadata->'run_config', 'upgrade', latest.started_at
+  FROM (SELECT DISTINCT ON (r.item_id) r.item_id, r.metadata, r.started_at
+          FROM remote_agent_workflow_runs r
+         WHERE r.item_id IS NOT NULL
+         ORDER BY r.item_id, r.started_at DESC, r.id DESC) latest
+ WHERE current_setting('archon.item_run_configs_new', true) = 'on'
+   AND latest.metadata->'run_config' IS NOT NULL;
+
 -- An item's change (`archon workflow change`, or an applied `archon forge pr.create` on a run
 -- with the item): the forge's identity of the change proposed for it, such as a pull request
 -- URL. A run's end reads the forge through it and records a merge it reports. One row per
@@ -1078,6 +1108,14 @@ CREATE TABLE IF NOT EXISTS remote_agent_item_waits (
 -- none, as a check wait does, and on rows written before the columns existed.
 ALTER TABLE remote_agent_item_waits ADD COLUMN IF NOT EXISTS subject_kind TEXT;
 ALTER TABLE remote_agent_item_waits ADD COLUMN IF NOT EXISTS subject_number INTEGER;
+-- The form of `about`: 'commit', the exact value an event carries (a commit id, which the
+-- name keeps though a wake may compare another field), or 'branch', when `about` is a
+-- branch name met the first time its head settles green. Rows written before the column
+-- read as 'commit', as they always meant. A branch wait, which names no subject, is stored
+-- with subject_kind 'branch': an older binary ignores about_kind and compares `about` as
+-- text, but every match it makes requires subject_kind NULL, 'pr' or 'issue', so it never
+-- meets a branch wait, and it reads the unknown kind as no subject.
+ALTER TABLE remote_agent_item_waits ADD COLUMN IF NOT EXISTS about_kind TEXT NOT NULL DEFAULT 'commit';
 
 -- The surface a state write outside a run came through (cli, api, ...). Nullable:
 -- rows written before it existed came through the CLI.

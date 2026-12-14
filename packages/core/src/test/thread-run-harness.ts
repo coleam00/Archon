@@ -134,8 +134,11 @@ function threadPlatform(sent: Sent[]): IPlatformAdapter {
 
 export interface Thread {
   sent: Sent[];
-  /** Type `text` in the thread, as `userId` when given; resolves once it was handled. */
-  type: (text: string, userId?: string) => Promise<void>;
+  /**
+   * Type `text` in the thread, as `userId` when given, adopting `adoptRunId` when given, as
+   * the run route declares it; resolves once it was handled.
+   */
+  type: (text: string, options?: { userId?: string; adoptRunId?: string }) => Promise<void>;
   /** Every run the thread's messages started or continued, settled. */
   settled: () => Promise<void>;
   userId: string;
@@ -149,12 +152,13 @@ export async function openThread(): Promise<Thread> {
   const platform = threadPlatform(sent);
   const locks = new ConversationLockManager();
   const detached: Promise<void>[] = [];
-  const type = (text: string, as = userId): Promise<void> =>
+  const type: Thread['type'] = (text, options = {}) =>
     new Promise<void>((resolve, reject) => {
       locks
         .acquireLock(THREAD, async () => {
           await handleMessage(platform, THREAD, text, {
-            actor: { kind: 'user', userId: as },
+            actor: { kind: 'user', userId: options.userId ?? userId },
+            ...(options.adoptRunId ? { workflowAdoptRunId: options.adoptRunId } : {}),
             // As the chat host passes them: a thread's runs share the thread's checkout.
             isolationHints: { workflowType: 'thread', workflowId: THREAD },
             onRunDetached: ({ settled }) => detached.push(settled),

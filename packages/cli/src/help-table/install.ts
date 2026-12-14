@@ -49,7 +49,8 @@ export const installHelp: HelpGroup = {
         },
         {
           spec: '--backup-dir <dir>',
-          description: 'Where the SQLite backup goes (default: $ARCHON_HOME/backups)',
+          description:
+            'Where the backup of the database and operator files goes (default: <home>-backups, beside the home)',
         },
         {
           spec: '--database-backed-up',

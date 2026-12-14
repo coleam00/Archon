@@ -17,6 +17,8 @@ import { scanReceipts } from '@archon/plugin-manifest/store';
 import { loadOpenedStoreKind } from '@archon/core/config/store-selection';
 import { DatabaseAbsentError } from '@archon/core/db/adapters/read-only';
 import { closeDatabase, getDatabase, getSqliteDbPath } from '@archon/core/db/connection';
+import { invokeOperation } from '@archon/core/operations/operation';
+import { operatorOperations } from '@archon/core/operations/operator-operations';
 import { createWorkflowStore } from '@archon/core/workflows/store-adapter';
 import { getTriggersPath, readOnBindings } from '@archon/core/workflows/trigger-files';
 import { INSTALL_HOLD_ID, type Hold } from '@archon/workflows/schemas/hold';
@@ -24,13 +26,14 @@ import { requireCliUserId } from '../utils/cli-user';
 import { installationOf } from '../utils/cli-program-arguments';
 import { engineFingerprint } from '../utils/engine-fingerprint';
 import { githubRelease, latestReleaseTag } from '../utils/github-release';
-import { drainFailureAdvice, drainInstallHosts } from '../utils/install-hosts';
+import { drainFailureAdvice, drainInstallHosts, queuedStartDrainOf } from '../utils/install-hosts';
 import { spawnAdmitted } from '../utils/spawn-admitted';
 import { createCliWorkflowHost } from '../utils/workflow-host';
+import { cliInstallDeps } from './operator-operations';
 import type { CommandResult, InstallWrites, Store, UpdateDeps, WorkflowSource } from './update';
 import type { InstallHold, Restart } from './update-report';
 import { readWakeJob } from './wake-schedule';
-import { listLiveRuns } from './workflow-held-starts';
+import { listLiveRuns } from '@archon/core/workflows/live-runs';
 
 const INSTALL = { scope: 'install' } as const;
 
@@ -57,26 +60,15 @@ async function exec(
   return { code, stdout, stderr };
 }
 
-export async function backupSqlite(path: string, dest: string): Promise<string> {
-  const { Database } = await import('bun:sqlite');
-  // VACUUM INTO writes a consistent copy from one read transaction, so writers may go on.
-  const source = new Database(path, { readonly: true });
-  try {
-    source.run('VACUUM INTO ?', [dest]);
-  } finally {
-    source.close();
-  }
-  const copy = new Database(dest, { readonly: true });
-  try {
-    return copy
-      .query('PRAGMA quick_check')
-      .values()
-      .map(row => String(row[0]))
-      .join('; ');
-  } finally {
-    copy.close();
-  }
-}
+/** The update's backup: the backup operation, as the operator, into `dir`. */
+export const backupHome: UpdateDeps['backupHome'] = async dir =>
+  invokeOperation(
+    operatorOperations.backup,
+    await cliInstallDeps(),
+    { to: dir },
+    { kind: 'operator' },
+    'cli'
+  );
 
 /**
  * Open the store read-only. A SQLite file not created yet is reported, not created; one at
@@ -155,11 +147,13 @@ export async function connectUpdateDeps(
       liftIfSet: async setId =>
         (await host.deps.store.liftHold(INSTALL, { setId })).lifted === 'hold',
       startHeld: async () => {
-        const { failures } = await drainInstallHosts(host, {
+        const drained = await drainInstallHosts(host, {
           // The updated CLI, not this process's own file, which the move may have removed.
           dispatch: (requestId, hostId) => spawnAdmitted(host, requestId, hostId, archon),
         });
-        return failures.map(drainFailureAdvice);
+        return queuedStartDrainOf(drained).failures.map(failure =>
+          drainFailureAdvice(failure, 'The hold is lifted')
+        );
       },
     };
   };
@@ -181,7 +175,7 @@ export async function connectUpdateDeps(
     services: async () => readServices(),
     discoverSources,
     openForWrites,
-    backupSqlite,
+    backupHome,
     latestRelease: () => latestReleaseTag(FIRST_PARTY_PLUGIN_REPO),
     release: tag => githubRelease(FIRST_PARTY_PLUGIN_REPO, tag),
     installedPlugins: () => scanReceipts(getPluginsPath()),

@@ -7,8 +7,6 @@ import { runAi, runPack, runTrigger } from '../routes/commands';
 import type { CliRouteContext } from '../routes/context';
 import {
   prepareWorkflowRoute,
-  runWorkflowAnswer,
-  runWorkflowApprove,
   runWorkflowAttention,
   runWorkflowGet,
   runWorkflowLanding,
@@ -57,16 +55,22 @@ export const route = {
   runs: workflowRoute(runWorkflowRuns),
   get: workflowRoute(runWorkflowGet),
   wait: workflowRoute(runWorkflowWait),
-  approve: workflowRoute(runWorkflowApprove),
   result: workflowRoute(runWorkflowResult),
   resume: workflowRoute(runWorkflowResume),
   attention: workflowRoute(runWorkflowAttention),
-  answer: workflowRoute(runWorkflowAnswer),
-  // Dispatch selects the withdraw operation from the table before the subcommand runs.
+  // Dispatch selects the answer and withdraw operations from the table before the
+  // subcommand runs.
+  answer: workflowRoute(runUnknownWorkflowSubcommand),
   withdraw: workflowRoute(runUnknownWorkflowSubcommand),
+  // `trigger retry` is an operation only; dispatch always selects it.
+  retry: workflowRoute(runUnknownWorkflowSubcommand),
+  // `capacity list` and `capacity set` are operations only.
+  capacity: workflowRoute(runUnknownWorkflowSubcommand),
+  // `workflow config` is an operation only.
+  config: workflowRoute(runUnknownWorkflowSubcommand),
   link: workflowRoute(runWorkflowLink),
   landing: workflowRoute(runWorkflowLanding),
-  wake: (ctx: CliRouteContext) => runWorkflowContinuation(ctx, 'wake'),
+  wake: (ctx: CliRouteContext) => runWorkflowContinuation(ctx),
 } satisfies Record<string, CliRoute>;
 
 // The CLI publishes the command a workflow's scripts call it back with when it starts. Here it

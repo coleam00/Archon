@@ -8,12 +8,15 @@ import {
   resolveRunStorageRoot,
 } from '@archon/paths/archon-paths';
 import { compareAge } from './attention-query';
+import { spellWorkflowCommand, type WorkflowCommandSurface } from './deps';
 import type { FanOutPosition, RunAttentionQueueItem } from './attention-queue';
 import { projectRefForRun } from './project-ref';
+import { waitOccurrence } from './schemas/pause-occurrence';
 import {
   attentionLabels,
   attentionRevision,
   pausedAttentionWait,
+  pausedEventWait,
   pausedUsageLimitWait,
   SUBRUN_METADATA_KEYS,
   type QueuedRunAttention,
@@ -21,21 +24,24 @@ import {
   type WorkflowRun,
 } from './schemas/workflow-run';
 import { stalledStreams, type StalledAttention } from './stalled-streams';
-
-const RUN_REF_SEPARATOR = ':';
+import { runItemRef } from './schemas/run-item-ref';
 
 /**
- * The ref of an item a run holds: its run and, for an item that takes an answer, the
- * occurrence of its pause, so a ref to an earlier pause of the same run no longer matches.
- * A stalled run can hold several items, so each names its stream instead. `runIdOfRef`
- * reads the run back; nothing else builds or parses one.
+ * The ref of the event wait a paused run sits at, as a pause's ref: its run and the wait's
+ * occurrence. Undefined when the run sits at no event wait. It is built here and never
+ * stored: every surface that shows the wait shows this, and `signal` resolves a ref by
+ * comparing it to this.
  */
-export function runItemRef(runId: string, part?: string): string {
-  return part === undefined ? runId : `${runId}${RUN_REF_SEPARATOR}${part}`;
+export function eventWaitRef(
+  run: Pick<WorkflowRun, 'id' | 'status' | 'metadata'>
+): string | undefined {
+  const wait = pausedEventWait(run);
+  return wait === undefined ? undefined : runItemRef(run.id, waitOccurrence(wait));
 }
 
-export function runIdOfRef(ref: string): string {
-  return ref.split(RUN_REF_SEPARATOR, 1)[0] ?? '';
+/** The command that signals the event wait `ref` names, as `surface` spells it. */
+export function signalWaitCommand(surface: WorkflowCommandSurface, ref: string): string {
+  return spellWorkflowCommand(surface, `signal --ref ${ref}`);
 }
 
 /** The run facts an item needs beyond the row, read by the host. */
@@ -147,7 +153,7 @@ function pausedRunItem(
     case 'attention':
       return {
         kind: 'attention',
-        ref: runItemRef(run.id, attention.occurrence),
+        ref: attention.ref,
         ...base,
         run: { ...held, node: attention.nodeId, occurrence: attention.occurrence },
         message: attention.message,
@@ -161,7 +167,7 @@ function pausedRunItem(
     case 'awaiting_response':
       return {
         kind: 'awaiting_response',
-        ref: runItemRef(run.id, attention.occurrence),
+        ref: attention.ref,
         ...base,
         run: { ...held, node: attention.respondTo.nodeId, occurrence: attention.occurrence },
         message: attention.message,

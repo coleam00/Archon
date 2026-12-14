@@ -13,7 +13,6 @@ import type {
   SourceReceiptInput,
   TriggerConfig,
 } from '@archon/workflows/schemas/resource-start';
-import type { AttentionRead } from '@archon/workflows/schemas/attention-degraded';
 import type { StoredItemAsk } from '@archon/workflows/schemas/item-ask';
 import {
   createRunEndedStarts,
@@ -24,6 +23,7 @@ import {
   rebuiltStart,
   type OnBinding,
 } from './run-ended';
+import { itemAnswers, type ItemAnswers } from './item-answers';
 import { runEndedStops } from './run-ended-stops';
 import { readUnknownTriggerKeys } from './trigger-files';
 
@@ -169,14 +169,14 @@ describe('rebuilt waiting starts', () => {
 // A binding without `checkout` never reads the ended run's checkout.
 const noCheckout = (): Promise<EndedCheckout> =>
   Promise.reject(new Error('no binding here reads the checkout'));
-// A binding without `{item: 'answers'}` never reads the item's asks.
+// A binding without `{item: 'answers'}` never reads the item's answers.
 const noItemAnswers = (): Promise<never> =>
   Promise.reject(new Error("no binding here reads the item's answers"));
 
 async function triggersWith(
   files: Record<string, unknown>,
   endedCheckout: (run: WorkflowRun) => Promise<EndedCheckout> = noCheckout,
-  listItemAsks: (itemId: string) => Promise<AttentionRead<StoredItemAsk>[]> = noItemAnswers
+  readItemAnswers: (itemId: string) => Promise<ItemAnswers> = noItemAnswers
 ) {
   const directory = track(await mkdtemp(join(tmpdir(), 'archon-run-ended-')));
   for (const [name, value] of Object.entries(files))
@@ -189,7 +189,7 @@ async function triggersWith(
     getItem: async id => (id === ITEM.id ? ITEM : null),
     projectKeyOf: async cwd => (cwd === PROJECT_CWD ? ITEM.projectKey : 'acme/other'),
     endedCheckout,
-    listItemAsks,
+    readItemAnswers,
     now: () => new Date('2026-11-16T10:00:00.000Z'),
   });
 }
@@ -248,7 +248,7 @@ describe('run-ended starts', () => {
       getItem: async () => ITEM,
       projectKeyOf: async () => ITEM.projectKey,
       endedCheckout: noCheckout,
-      listItemAsks: noItemAnswers,
+      readItemAnswers: noItemAnswers,
     };
     const noItem = endedRun({ item_id: null });
     expect(await createRunEndedStarts(dependencies)(facts({ run: noItem }))).toEqual({
@@ -274,7 +274,7 @@ describe('run-ended starts', () => {
       getItem: async () => ITEM,
       projectKeyOf: async () => ITEM.projectKey,
       endedCheckout: noCheckout,
-      listItemAsks: noItemAnswers,
+      readItemAnswers: noItemAnswers,
     });
     expect(await starts(facts())).toEqual({ receipts: [], linked: [], unread: [] });
   });
@@ -575,7 +575,7 @@ describe('run-ended starts', () => {
       getItem: async () => ITEM,
       projectKeyOf: () => Promise.reject(new Error('Failed to find repo root for /srv/widgets')),
       endedCheckout: noCheckout,
-      listItemAsks: noItemAnswers,
+      readItemAnswers: noItemAnswers,
     };
     const refused = createRunEndedStarts(dependencies)(facts());
     await expect(refused).rejects.toThrow('build.json');
@@ -710,7 +710,7 @@ describe('run-ended starts', () => {
       noCheckout,
       async itemId => {
         reads.push(itemId);
-        return rows;
+        return itemAnswers({ asks: rows, rulings: [] });
       }
     );
     const { receipts } = await starts(facts());
@@ -770,7 +770,11 @@ describe('run-ended starts', () => {
         'check.json': trigger({ sourceInstanceId: 'check' }),
       },
       noCheckout,
-      async () => [{ type: 'degraded', reason: 'run_unreadable', runId: 'old-run' }]
+      async () =>
+        itemAnswers({
+          asks: [{ type: 'degraded', reason: 'run_unreadable', runId: 'old-run' }],
+          rulings: [],
+        })
     );
     const receipts = (await starts(facts())).receipts;
     const build = receipts.find(receipt => receipt.receipt.sourceInstanceId === 'build-after-plan');

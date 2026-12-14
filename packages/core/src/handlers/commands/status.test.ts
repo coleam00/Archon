@@ -381,7 +381,7 @@ describe('CommandHandler', () => {
         expect(result.message).toContain('Active Workflow: `investigate-issue`');
         expect(result.message).toContain('Duration: 3m 5s');
         expect(result.message).toContain('Last activity: 10s ago');
-        expect(result.message).toContain('Cancel: `archon workflow cancel wf-active-123`');
+        expect(result.message).toContain('Cancel: `archon workflow cancel --run wf-active-123`');
       });
 
       test('should not show workflow section when no workflow running', async () => {

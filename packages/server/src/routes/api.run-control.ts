@@ -1,21 +1,13 @@
 import type { Context } from 'hono';
 import { type OpenAPIHono, createRoute, z } from '@hono/zod-openapi';
 import * as conversationDb from '@archon/core/db/conversations';
-import * as workflowDb from '@archon/core/db/workflows';
 import { requestEndTurn, type EndTurnRefusalReason } from '@archon/core/operations/end-turn';
 import { RunActionForbiddenError } from '@archon/core/operations/run-authorization';
 import {
-  AbandonOwnerNotStoppedError,
-  AbandonRefusedError,
-  CancelRefusedError,
-  type CancelWorkflowResult,
   resumeRefusalOf,
   type ResumeRefusal,
-  describeAbandonOwner,
-  describeReleasedWorktrees,
   type WorkflowOperations,
 } from '@archon/core/operations/workflow-operations';
-import { signalWorkflowWaitRequestSchema } from '@archon/core/schemas/workflow-run';
 import { createSqlWorkflowHost } from '@archon/core/workflows/sql-host';
 import { createWorkflowStore } from '@archon/core/workflows/store-adapter';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
@@ -36,7 +28,6 @@ import {
   openApiRouteRegistrar,
 } from './api-route-kit';
 import {
-  cancelWorkflowRunResponseSchema,
   resetWorkflowNodeSessionsParamsSchema,
   resetWorkflowNodeSessionsQuerySchema,
   resetWorkflowNodeSessionsResponseSchema,
@@ -68,27 +59,6 @@ function endTurnRefusal(c: Context, reason: EndTurnRefusalReason): Response {
   }
 }
 
-const cancelWorkflowRunRoute = createRoute({
-  method: 'post',
-  path: '/api/workflows/runs/{runId}/cancel',
-  tags: ['Workflows'],
-  summary: 'Cancel a workflow run',
-  request: { params: z.object({ runId: z.string() }) },
-  responses: {
-    200: {
-      content: { 'application/json': { schema: cancelWorkflowRunResponseSchema } },
-      description: 'Cancelled',
-    },
-    400: jsonError('Bad request'),
-    403: jsonError('Run action forbidden'),
-    404: jsonError('Not found'),
-    409: jsonError(
-      'No live owner answered, or the owner could not be stopped; the run was not changed'
-    ),
-    500: jsonError('Server error'),
-  },
-});
-
 const resumeError = (description: string) => ({
   content: { 'application/json': { schema: resumeWorkflowRunErrorSchema } },
   description,
@@ -115,35 +85,6 @@ const resumeWorkflowRunRoute = createRoute({
   },
 });
 
-const signalWorkflowWaitRoute = createRoute({
-  method: 'post',
-  path: '/api/workflows/runs/{runId}/signal',
-  tags: ['Workflows'],
-  summary:
-    'Signal an external event awaited by a paused workflow run; use occurrence for an exact match',
-  request: {
-    params: z.object({ runId: z.string() }),
-    body: {
-      required: true,
-      content: {
-        'application/json': {
-          schema: signalWorkflowWaitRequestSchema,
-        },
-      },
-    },
-  },
-  responses: {
-    200: {
-      content: { 'application/json': { schema: workflowRunActionResponseSchema } },
-      description: 'Signal accepted; the scheduler will resume the workflow shortly',
-    },
-    400: jsonError('Run is not waiting on this event'),
-    403: jsonError('Run action forbidden'),
-    404: jsonError('Not found'),
-    500: jsonError('Server error'),
-  },
-});
-
 const requestEndTurnRoute = createRoute({
   method: 'post',
   path: '/api/workflows/runs/{runId}/end-turn',
@@ -165,25 +106,6 @@ const requestEndTurnRoute = createRoute({
     403: jsonError('Run action forbidden'),
     404: jsonError('Not found'),
     409: jsonError('The run stopped, its stalls changed, or its attention became unreadable'),
-    500: jsonError('Server error'),
-  },
-});
-
-const abandonWorkflowRunRoute = createRoute({
-  method: 'post',
-  path: '/api/workflows/runs/{runId}/abandon',
-  tags: ['Workflows'],
-  summary: 'Abandon a workflow run (mark as cancelled)',
-  request: { params: z.object({ runId: z.string() }) },
-  responses: {
-    200: {
-      content: { 'application/json': { schema: workflowRunActionResponseSchema } },
-      description: 'Abandoned',
-    },
-    400: jsonError('Bad request'),
-    403: jsonError('Run action forbidden'),
-    404: jsonError('Not found'),
-    409: jsonError('Abandonment or worktree release refused; inspect the reported reason'),
     500: jsonError('Server error'),
   },
 });
@@ -218,25 +140,12 @@ export function registerRunControlRoutes(
     operations,
     webAdapter,
   }: {
-    operations: Pick<
-      WorkflowOperations,
-      | 'assertRunActionAllowed'
-      | 'cancelWorkflow'
-      | 'resumeWorkflow'
-      | 'signalWorkflowWait'
-      | 'abandonWorkflow'
-    >;
+    operations: Pick<WorkflowOperations, 'assertRunActionAllowed' | 'resumeWorkflow'>;
     webAdapter: WebAdapter;
   }
 ): void {
   const registerOpenApiRoute = openApiRouteRegistrar(app);
-  const {
-    assertRunActionAllowed,
-    cancelWorkflow,
-    resumeWorkflow,
-    signalWorkflowWait,
-    abandonWorkflow,
-  } = operations;
+  const { assertRunActionAllowed, resumeWorkflow } = operations;
   // Ending a turn follows the cancel rule, but the refusal names what the caller asked for.
   const assertEndTurnAllowed = async (
     run: Parameters<WorkflowOperations['assertRunActionAllowed']>[0],
@@ -250,29 +159,6 @@ export function registerRunControlRoutes(
       throw error;
     }
   };
-
-  // POST /api/workflows/runs/:runId/cancel - Cancel a workflow run through the shared
-  // owner-checked cancel: a pending run no process is starting is cancelled before it
-  // starts, cooperative for a run this server executes, an owner stop for one another
-  // process owns, and a 409 refusal when no owner answers or a process is starting it.
-  registerOpenApiRoute(cancelWorkflowRunRoute, async c => {
-    const runId = c.req.param('runId') ?? '';
-    try {
-      const run = await workflowDb.getWorkflowRun(runId);
-      if (!run) {
-        return apiError(c, 404, 'Workflow run not found');
-      }
-      const result = await cancelWorkflow(runId, await resolveRunActor(c));
-      return c.json({ success: true, message: cancelResultMessage(run.workflow_name, result) });
-    } catch (error) {
-      if (error instanceof RunActionForbiddenError) return apiError(c, 403, error.message);
-      if (error instanceof CancelRefusedError) {
-        return apiError(c, error.reason === 'not_running' ? 400 : 409, error.message);
-      }
-      getLog().error({ err: error, runId }, 'cancel_workflow_run_api_failed');
-      return apiError(c, 500, 'Failed to cancel workflow run');
-    }
-  });
 
   // POST /api/workflows/runs/:runId/resume - Resume a workflow run
   registerOpenApiRoute(resumeWorkflowRunRoute, async c => {
@@ -326,29 +212,6 @@ export function registerRunControlRoutes(
     }
   });
 
-  registerOpenApiRoute(signalWorkflowWaitRoute, async c => {
-    const runId = c.req.param('runId') ?? '';
-    const request = getValidatedBody(c, signalWorkflowWaitRequestSchema);
-    const { event } = request;
-    try {
-      const store = createWorkflowStore();
-      const run = await store.getWorkflowRun(runId);
-      if (!run) return apiError(c, 404, 'Workflow run not found');
-      const { signaled } = await signalWorkflowWait(runId, request, await resolveRunActor(c));
-      if (!signaled) {
-        return apiError(c, 400, `Run is not waiting on event '${event}'`);
-      }
-      return c.json({
-        success: true,
-        message: `Signaled '${event}'. The workflow will resume shortly.`,
-      });
-    } catch (error) {
-      if (error instanceof RunActionForbiddenError) return apiError(c, 403, error.message);
-      getLog().error({ err: error, runId, event }, 'signal_workflow_wait_api_failed');
-      return apiError(c, 500, 'Failed to signal workflow wait');
-    }
-  });
-
   registerOpenApiRoute(requestEndTurnRoute, async c => {
     const runId = c.req.param('runId') ?? '';
     try {
@@ -367,39 +230,6 @@ export function registerRunControlRoutes(
       if (error instanceof RunActionForbiddenError) return apiError(c, 403, error.message);
       getLog().error({ err: error, runId }, 'api.workflow_run_end_turn_failed');
       return apiError(c, 500, 'Failed to record end-turn request');
-    }
-  });
-
-  // POST /api/workflows/runs/:runId/abandon - Abandon a workflow run
-  registerOpenApiRoute(abandonWorkflowRunRoute, async c => {
-    const runId = c.req.param('runId') ?? '';
-    try {
-      const run = await workflowDb.getWorkflowRun(runId);
-      if (!run) {
-        return apiError(c, 404, 'Workflow run not found');
-      }
-      const { cascadeFailures, cleanupWarnings, releasedWorktrees, blockedParentRunId, owner } =
-        await abandonWorkflow(runId, await resolveRunActor(c));
-      let message = [
-        ...describeAbandonOwner(owner),
-        `Abandoned workflow: ${run.workflow_name}`,
-        ...describeReleasedWorktrees(releasedWorktrees),
-      ].join(' ');
-      for (const warning of cleanupWarnings ?? []) message += ` — warning: ${warning}`;
-      if (cascadeFailures > 0) {
-        message += ` — warning: ${String(cascadeFailures)} sub-run(s) could not be cancelled and may still be running`;
-      }
-      if (blockedParentRunId) {
-        message += ` — parent run ${blockedParentRunId} was blocked on this sub-run and stays paused; resume it so it reads this sub-run's outcome, or abandon it too`;
-      }
-      return c.json({ success: true, message });
-    } catch (error) {
-      if (error instanceof RunActionForbiddenError) return apiError(c, 403, error.message);
-      if (error instanceof AbandonOwnerNotStoppedError || error instanceof AbandonRefusedError) {
-        return apiError(c, 409, error.message);
-      }
-      getLog().error({ err: error, runId }, 'api.workflow_run_abandon_failed');
-      return apiError(c, 500, 'Failed to abandon workflow run');
     }
   });
 }
@@ -461,10 +291,6 @@ export function registerRunCleanupRoutes(
   });
 }
 
-function cancelCleanupWarnings(warnings: readonly string[] = []): string {
-  return warnings.map(warning => ` — warning: ${warning}`).join('');
-}
-
 /** Where the run was started: a web chat, a conversation this route cannot reach, or none. */
 async function startingChat(
   run: Pick<WorkflowRun, 'parent_conversation_id'>
@@ -495,27 +321,4 @@ function refusalHolder(refusal: ResumeRefusal): string | undefined {
   if ('holderRunId' in refusal) return refusal.holderRunId;
   if (refusal.kind === 'resource_busy' && refusal.blocker.kind === 'run') return refusal.blocker.id;
   return undefined;
-}
-
-/** The API's one-line report of a cancel that did not refuse. */
-function cancelResultMessage(workflowName: string, result: CancelWorkflowResult): string {
-  switch (result.kind) {
-    case 'pending':
-      return `Cancelled pending workflow: ${workflowName} (its workflow had not started)${cancelCleanupWarnings(result.cleanupWarnings)}`;
-    case 'cooperative':
-      return result.cancelled
-        ? `Cancelled workflow: ${workflowName}${cancelCleanupWarnings(result.cleanupWarnings)}`
-        : `Workflow ${workflowName} already finished — nothing to cancel.`;
-    case 'stopped': {
-      let message = `Stopped the run's live owner process (pid ${String(result.pid)}), then cancelled workflow: ${workflowName}`;
-      message += cancelCleanupWarnings(result.cleanupWarnings);
-      if (result.cascadeFailures > 0) {
-        message += ` — warning: ${String(result.cascadeFailures)} sub-run(s) could not be cancelled and may still be running`;
-      }
-      if (result.blockedParentRunId) {
-        message += ` — parent run ${result.blockedParentRunId} was blocked on this sub-run and stays paused; resume it so it reads this sub-run's outcome, or abandon it too`;
-      }
-      return message;
-    }
-  }
 }

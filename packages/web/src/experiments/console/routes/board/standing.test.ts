@@ -119,30 +119,13 @@ function reasonFor(question: object): string {
   );
 }
 
-test('a stop names the limit or the refusal that caused it', () => {
+test("a stop appends the engine's cause, and its summary", () => {
   const stop = { kind: 'stopped', stoppedIn: { runId: 'r1', workflow: 'build', outcome: 'ready' } };
-  const limited = reasonFor({
-    ...stop,
-    summary: 'Two findings are open.',
-    limit: { name: 'fix', starts: 2, granted: 1, used: 3, bindingId: 'b', workflow: 'plan' },
-  });
-  for (const fact of ['plan', "'fix'", '3 of 3', 'Two findings are open.'])
-    expect(limited).toContain(fact);
-  const refused = reasonFor({
-    ...stop,
-    summary: null,
-    refused: [
-      { workflow: 'land', reason: 'run_as_user_failed' },
-      {
-        workflow: 'attend',
-        reason: 'file_setting_missing',
-        fileSetting: { setting: 'policy', path: 'docs/policy.md', origin: 'project' },
-      },
-    ],
-  });
-  for (const fact of ['land', 'run as user failed', 'attend', 'policy', 'docs/policy.md'])
-    expect(refused).toContain(fact);
-  for (const reason of [limited, refused]) expect(reason).not.toContain('nothing followed');
+  const cause = 'the start of attend was refused: no default AI provider is set';
+  expect(reasonFor({ ...stop, summary: 'Two findings are open.', cause })).toBe(
+    `build ended (ready), but ${cause}: Two findings are open.`
+  );
+  expect(reasonFor({ ...stop, summary: null })).toBe('build ended (ready) and nothing followed');
 });
 
 test('a cancelled run says it was cancelled, not that it ended', () => {
@@ -166,7 +149,7 @@ test('a queued item reads as preparing only while nothing else of it waits to st
   const read = (facts: object) =>
     ({
       standing: { runId: 'r1', state: 'queued', pack: null },
-      runs: [{ id: 'r1', status: 'completed' }],
+      runs: [{ id: 'r1', status: 'completed', observes: false }],
       queued: [],
       held: [],
       preparing: [{ receiptId: 'receipt' }],
@@ -183,7 +166,25 @@ test('a queued item reads as preparing only while nothing else of it waits to st
   expect(stateChip(beside)).toBe('preparing');
   expect(startHolder(beside)).not.toBeNull();
   expect(startHolder(beside)).toEqual(itemStartWait(beside));
-  expect(stateChip(read({ runs: [{ id: 'r1', status: 'pending' }] }))).toBe('queued');
+  expect(stateChip(read({ runs: [{ id: 'r1', status: 'pending', observes: false }] }))).toBe(
+    'queued'
+  );
+  // A pending run that observes the item moves it nowhere either: the step still reads as
+  // being prepared, not as the observer's own wait.
+  const watched = read({
+    runs: [
+      { id: 'r1', status: 'completed', observes: false },
+      {
+        id: 'o1',
+        status: 'pending',
+        observes: true,
+        heldBehind: null,
+        awaitingExecution: { hostId: 'mini' },
+      },
+    ],
+  });
+  expect(stateChip(watched)).toBe('preparing');
+  expect(startHolder(watched)?.text).toBe('Being prepared');
   // Its preparer is gone: the engine stands it stopped, and the card says why.
   expect(stateChip(read({ standing: { runId: 'r1', state: 'stopped', pack: null } }))).toBe(
     'stopped'

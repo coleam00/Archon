@@ -336,6 +336,9 @@ mock.module('@archon/git', () => ({
 }));
 
 mock.module('@archon/core/db/conversations', () => ({
+  bindConversationCheckout: mock(async () => true),
+  getConversationCheckoutFor: mock(async () => null),
+  selectConversationProject: mock(() => Promise.resolve()),
   findConversationByPlatformId: mockFindConversationByPlatformId,
   getConversationByPlatformId: (_platform: string, id: string) =>
     mockFindConversationByPlatformId(id),
@@ -411,9 +414,6 @@ export const mockSignalWorkflowWait = mock(
 export const mockAnswerAttentionWait = mock<
   typeof import('@archon/core/db/workflows')['answerAttentionWait']
 >(async () => ({ answered: true }));
-export const mockLabelAttentionWait = mock<
-  typeof import('@archon/core/db/workflows')['labelAttentionWait']
->(async () => ({ labeled: false }));
 
 mock.module('@archon/core/db/workflows', () => ({
   pauseWorkflowRunForOperator: mock(async () => ({ paused: false })),
@@ -435,7 +435,7 @@ mock.module('@archon/core/db/workflows', () => ({
   resolveAndCancelApprovalGate: mockResolveAndCancelApprovalGate,
   signalWorkflowWait: mockSignalWorkflowWait,
   answerAttentionWait: mockAnswerAttentionWait,
-  labelAttentionWait: mockLabelAttentionWait,
+  labelAttentionWait: mock(async () => ({ labeled: false })),
 }));
 
 export const mockCreateWorkflowEvent = mock(async (_event: unknown) => {});
@@ -666,10 +666,7 @@ import { WebPushDestination } from '../services/web-push';
 
 export * from './api-workflow-runs-fixtures';
 
-export function makeApp(
-  lockManager?: ConversationLockManager,
-  wakes = true
-): {
+export function makeApp(lockManager?: ConversationLockManager): {
   app: OpenAPIHono;
   mockWebAdapter: WebAdapter;
 } {
@@ -701,10 +698,9 @@ export function makeApp(
     adapters: NO_PLATFORM_ADAPTERS,
     githubAppAuthProvider: null,
     webhookSources: undefined,
-    requestResourceStartDrain: () => {},
+    drainQueuedStarts: async () => ({ hostIds: [], failures: [] }),
     webDistPath: join(TEST_WORKTREE, 'no-web-ui'),
     commit: undefined,
-    wakes,
   });
   return { app, mockWebAdapter };
 }

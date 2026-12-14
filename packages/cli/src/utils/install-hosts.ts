@@ -11,6 +11,7 @@ import type { WorkflowHost } from '@archon/core/workflows/host-store';
 import { drainResourceStartHost } from '@archon/core/workflows/resource-start-host';
 import { getTriggersPath, readTriggerFileHosts } from '@archon/core/workflows/run-ended';
 import type { StartedExecutor } from '@archon/core/workflows/start-executor';
+import type { QueuedStartDrain } from '@archon/core/operations/queued-start-drain';
 import { engineChangedSinceLoad } from './engine-fingerprint';
 import { redactCredentialText } from '@archon/paths/credential-redaction';
 
@@ -94,12 +95,30 @@ export function drainFailureReasons(errors: readonly unknown[]): string {
 }
 
 /**
- * What the operator runs when a drain failed: retry the host, or fix the trigger file that
- * did not read. The drain's work (a lift, an update) stands either way.
+ * An install drain as an operation reports it (`QueuedStartDrain`): the hosts that drained,
+ * leaving out each whose drain failed, and each failure with its reason redacted.
  */
-export function drainFailureAdvice(failure: InstallHostsDrain['failures'][number]): string {
-  const reason = drainFailureReasons([failure.error]);
+export function queuedStartDrainOf(drain: InstallHostsDrain): QueuedStartDrain {
+  const failed = new Set(drain.failures.map(failure => failure.hostId));
+  return {
+    hostIds: drain.hostIds.filter(hostId => !failed.has(hostId)),
+    failures: drain.failures.map(failure => ({
+      ...(failure.hostId === undefined ? {} : { hostId: failure.hostId }),
+      error: drainFailureReasons([failure.error]),
+    })),
+  };
+}
+
+/**
+ * What the operator runs when a drain after a change that opened room failed. `done` says
+ * what the change did; it stands either way. A hold lift or allow, `capacity set` and
+ * `archon update` name it.
+ */
+export function drainFailureAdvice(
+  failure: QueuedStartDrain['failures'][number],
+  done: string
+): string {
   return failure.hostId === undefined
-    ? `A trigger file did not read: ${reason}. Fix it, then run archon trigger drain --host <host> for the host it names.`
-    : `Draining host ${failure.hostId} failed: ${reason}. Retry with: archon trigger drain --host ${failure.hostId}`;
+    ? `${done}, but a trigger file did not read: ${failure.error}. Fix it, then run archon trigger drain --host <host> for the host it names.`
+    : `${done}, but draining host ${failure.hostId} failed: ${failure.error}. Retry with: archon trigger drain --host ${failure.hostId}`;
 }
