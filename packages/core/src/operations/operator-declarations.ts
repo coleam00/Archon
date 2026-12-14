@@ -103,8 +103,8 @@ export const operatorDeclarations = {
       failure: 'Failed to withdraw the attention item',
     },
   },
-  retryRefusedStart: {
-    name: 'retryRefusedStart',
+  triggerRetry: {
+    name: 'triggerRetry',
     cli: {
       command: ['trigger', 'retry'],
       input: {
@@ -118,17 +118,24 @@ export const operatorDeclarations = {
           value: '<binding-id>',
           description: 'The refused binding to start again; required when several were refused',
         },
+        ref: {
+          kind: 'string',
+          value: '<stopped-ref>',
+          description:
+            'In place of --receipt: the stopped item whose hand-off is incomplete, as attention names it',
+        },
       },
       usage:
-        'Usage: archon trigger retry --receipt <receipt-id> [--binding <binding-id>] [--json]\n' +
+        'Usage: archon trigger retry --receipt <receipt-id> [--binding <binding-id>] | --ref <stopped-ref> [--json]\n' +
         '       archon trigger retry --data-file <path|-> [--json]',
     },
     http: {
       method: 'post',
       path: '/api/triggers/retry',
-      summary: 'Start a refused binding start again from the start it recorded',
-      names: { input: 'RetryRefusedStartBody', result: 'RetryRefusedStartResponse' },
-      failure: 'Failed to retry the refused start',
+      summary:
+        "Start a refused binding start again from the start it recorded, or hand a stopped run's end on to the trigger files that did not read when it completed",
+      names: { input: 'TriggerRetryBody', result: 'TriggerRetryResponse' },
+      failure: 'Failed to retry',
     },
   },
   run_cancel: {

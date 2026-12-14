@@ -89,14 +89,13 @@ import { startRunLiveOwner, type RunLiveOwner } from '../services/run-live-owner
 import { handOffAdmitted, type StartedExecutor } from './start-executor';
 import { leaveForInstalledEngine } from './installed-engine-preparation';
 import { releaseQueuedLaunchSource } from './queued-launch-source';
-import { bindingSource, type BindingSource } from './trigger-files';
+import { bindingSource, type BindingSource, type StartFiles } from './trigger-files';
 import {
   getTriggersPath,
   launchProjectKey,
   readStartFiles,
   type RebuildReads,
   type RebuiltStart,
-  type StartFiles,
 } from './run-ended';
 import { rebuildStart, startFile, type WaitingStart } from './waiting-start';
 import { createCodebaseChildResolver } from './child-isolation-resolver';

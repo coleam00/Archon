@@ -2,7 +2,7 @@
  * How a DAG pass ends once its layers have run: the node-outcome tally, the failure and
  * usage-limit dispositions, the write-back gate, and the completion write.
  */
-import type { RunEndedFacts, RunEndedStarts, WorkflowDeps } from '../deps';
+import type { RunEndedStarts, WorkflowDeps } from '../deps';
 import type {
   NodeOutput,
   ResolvedWorkflow,
@@ -24,7 +24,7 @@ import { getWorkflowEventEmitter } from '../event-emitter';
 import { requireTerminalStatusWrite } from '../terminal-status-write';
 import { failRun } from './fail-run';
 import { rootOutputFields, type DeclaredOutputPaths, type JsonValue } from '../output-ref';
-import { declaredOutcome, readCompletedOutcome } from '../completed-outcome';
+import { declaredOutcome, readCompletedOutcome, runEndedFacts } from '../completed-outcome';
 import { readCompletedItemFacts, type CompletedItemFacts } from '../completed-asks';
 import {
   asksCheckoutMetadata,
@@ -36,7 +36,6 @@ import { keepHandedOff } from './handed-off-worktree';
 import { retryLine } from '../attention-text';
 import { readRunStatusAtBoundary } from './run-control';
 import { packWakeTakesCheckout } from '../pack-graph';
-import { resolveRunInputs } from './references';
 import { logWorkflowComplete, logWorkflowError, type WorkflowUsage } from '../logger';
 import { isProviderLimit, rootFailures, type ProviderLimitFailure } from '../executor-shared';
 import { safeSendMessage } from '../platform-messages';
@@ -309,29 +308,6 @@ async function readHandOffs(
     );
     return undefined;
   }
-}
-
-/** The ended run as a run-ended binding reads it: its result, inputs and declarations. */
-function runEndedFacts(
-  workflow: ResolvedWorkflow,
-  workflowRun: WorkflowRun,
-  outcome: RunCompletedOutcome,
-  result: JsonValue | undefined
-): RunEndedFacts {
-  const declared = declaredOutcome(workflow);
-  // Unreachable: a run completes with an outcome only when its workflow declares one.
-  if (declared === undefined) throw new Error(`Workflow '${workflow.name}' declares no outcome`);
-  return {
-    run: workflowRun,
-    declaredInputs: [
-      ...Object.keys(workflow.inputs ?? {}),
-      ...Object.keys(workflow.pack?.settings ?? {}),
-    ],
-    outcomeForm: declared.form,
-    outcome,
-    result,
-    inputs: resolveRunInputs(workflowRun) ?? {},
-  };
 }
 
 /**

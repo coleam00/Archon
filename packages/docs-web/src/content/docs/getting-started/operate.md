@@ -241,6 +241,7 @@ It also returns `lines`: for each listed `stalled` item and each item no run hol
 | Answer | `archon workflow answer --ref <ref> [--choose <id>… \| --recommended] [--text <text>]` | `POST /api/attention/answer` |
 | Withdraw an ask | `archon workflow withdraw --ref <ref>` | `POST /api/attention/withdraw` |
 | Retry a refused start | `archon trigger retry --receipt <receipt-id> [--binding <binding-id>]` | `POST /api/triggers/retry` |
+| Finish a hand-off an unread trigger file left incomplete | `archon trigger retry --ref stopped:<run-id>` | `POST /api/triggers/retry` |
 | Give up on the run | `archon workflow abandon <run-id>` | `POST /api/workflows/runs/<run-id>/abandon` |
 
 An unreadable stored origin cannot become an item. Batch list and count results instead include

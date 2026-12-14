@@ -422,11 +422,29 @@ export async function dropRetriedRefusal(
  * so a sibling binding's refusal in another transaction adds to this stop rather than
  * replacing it: a limit and the preparation refusals of one run's end are kept together.
  */
-async function changeRunStop(
+export async function changeRunStop(
   query: Query,
   runId: string,
   change: (stop: ItemStopped | undefined) => Record<string, unknown> | undefined
 ): Promise<void> {
+  const run = await lockRunStop(query, runId);
+  if (run === undefined) return;
+  const changed = change(run.stop);
+  if (changed === undefined) return;
+  await query(
+    `UPDATE remote_agent_workflow_runs SET metadata = ${getDialect().jsonMerge('metadata', 2)} WHERE id = $1`,
+    [runId, JSON.stringify(changed)]
+  );
+}
+
+/**
+ * The stop of `runId`, with its row locked until the transaction ends, or undefined when it
+ * is not a completed run on an item.
+ */
+export async function lockRunStop(
+  query: Query,
+  runId: string
+): Promise<{ stop: ItemStopped | undefined } | undefined> {
   const run = (
     await query<{ metadata: unknown }>(
       `SELECT metadata FROM remote_agent_workflow_runs
@@ -434,15 +452,9 @@ async function changeRunStop(
       [runId]
     )
   ).rows[0];
-  if (run === undefined) return;
-  const changed = change(
-    readItemStopped(normalizeMetadata(run.metadata, { workflowRunId: runId }))
-  );
-  if (changed === undefined) return;
-  await query(
-    `UPDATE remote_agent_workflow_runs SET metadata = ${getDialect().jsonMerge('metadata', 2)} WHERE id = $1`,
-    [runId, JSON.stringify(changed)]
-  );
+  return run === undefined
+    ? undefined
+    : { stop: readItemStopped(normalizeMetadata(run.metadata, { workflowRunId: runId })) };
 }
 
 /**

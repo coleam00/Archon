@@ -294,7 +294,8 @@ export interface RunFailedFacts {
  * The starts a completion causes: receipts for the ended run's own item, and linked
  * starts the completing write resolves against the items linked to it. `unread` are the
  * trigger files that do not read and may have been bindings of this end: the completion
- * records them on the run's stop (`handOffIncomplete`), since a start may be missing.
+ * records them on the run's stop (`handOffIncomplete`), since a start may be missing, until a
+ * retry (`archon trigger retry --ref`) hands the end on to them.
  */
 export interface RunEndedStarts {
   receipts: readonly SourceReceiptAcceptance[];

@@ -103,41 +103,61 @@ export function createAsksSettledStarts(
       const item = await dependencies.getItem(ask.itemId);
       if (!item) throw new Error(`Ask '${askId}' names item '${ask.itemId}', which is missing`);
       itemKey = item.key;
-      candidates = [];
-      // A binding that launches in another project is not about this item.
-      for (const candidate of named)
-        if ((await bindingProjectKey(candidate, dependencies)) === item.projectKey)
-          candidates.push(candidate);
+      candidates = await inItemProject(named, item.projectKey, dependencies);
     } catch (error) {
       return () => {
         throw error;
       };
     }
     if (candidates.length === 0) return undefined;
-    const now = dependencies.now?.() ?? new Date();
-    return (rows, run, item) => {
-      const runId = rows[0]?.runId;
-      if (runId === undefined) return [];
-      const settledAs = settlement(rows);
-      const from = settledSources(runId, rows, run, item);
-      return candidates
-        .filter(({ asksSettled }) => bindsSettlement(asksSettled, rows))
-        .map(candidate =>
-          bindingReceipt(
-            candidate,
-            {
-              deliveryId: runId,
-              sourceActor: { source: ASKS_SETTLED_SOURCE_ACTOR, id: runId, display: settledAs },
-              itemKey,
-            },
-            mappedInputs(candidate.asksSettled.inputs, from),
-            candidate.asksSettled.checkout === undefined
-              ? undefined
-              : recordedCheckout(runId, run, candidate.asksSettled.workflowName),
-            now
-          )
-        );
-    };
+    return settledReceipts(candidates, itemKey, dependencies.now?.() ?? new Date());
+  };
+}
+
+/** The bindings of `candidates` that launch in `projectKey`; one in another project is not about its item. */
+export async function inItemProject(
+  candidates: readonly AsksSettledBinding[],
+  projectKey: string,
+  dependencies: Pick<RunEndedStartsDependencies, 'projectKeyOf'>
+): Promise<AsksSettledBinding[]> {
+  const found: AsksSettledBinding[] = [];
+  for (const candidate of candidates)
+    if ((await bindingProjectKey(candidate, dependencies)) === projectKey) found.push(candidate);
+  return found;
+}
+
+/**
+ * The receipts `candidates` write for a settled set on the item `itemKey` names: the
+ * evaluation behind a settlement, and behind a retry of an incomplete hand-off
+ * (`retry-handoff.ts`) over the files that did not read when the run completed.
+ */
+export function settledReceipts(
+  candidates: readonly AsksSettledBinding[],
+  itemKey: string,
+  now: Date
+): AsksSettledReceipts {
+  return (rows, run, item) => {
+    const runId = rows[0]?.runId;
+    if (runId === undefined) return [];
+    const settledAs = settlement(rows);
+    const from = settledSources(runId, rows, run, item);
+    return candidates
+      .filter(({ asksSettled }) => bindsSettlement(asksSettled, rows))
+      .map(candidate =>
+        bindingReceipt(
+          candidate,
+          {
+            deliveryId: runId,
+            sourceActor: { source: ASKS_SETTLED_SOURCE_ACTOR, id: runId, display: settledAs },
+            itemKey,
+          },
+          mappedInputs(candidate.asksSettled.inputs, from),
+          candidate.asksSettled.checkout === undefined
+            ? undefined
+            : recordedCheckout(runId, run, candidate.asksSettled.workflowName),
+          now
+        )
+      );
   };
 }
 
@@ -201,19 +221,9 @@ export async function rebuildAsksSettledStart(
     project === null || receipt.itemKey === null
       ? null
       : await reads.store.getItemRuns(project, receipt.itemKey);
-  const item: ItemAnswerRows = found
-    ? {
-        asks: await reads.store.listItemAsks(found.item.id),
-        rulings: await reads.store.listItemRulings(found.item.id),
-      }
-    : { asks: [], rulings: [] };
-  const rows: StoredItemAsk[] = [];
-  for (const row of item.asks) {
-    if (row.runId !== runId) continue;
-    // Thrown: this binary cannot read the set, so the start waits for one that can.
-    if (isAttentionDegraded(row)) throw new Error(`An ask run '${runId}' left cannot be read`);
-    rows.push(row);
-  }
+  const { rows, item } = found
+    ? await readSettledSet(reads.store, found.item.id, runId)
+    : { rows: [], item: { asks: [], rulings: [] } };
   if (!bindsSettlement(file.asksSettled, rows))
     return {
       refused: {
@@ -224,6 +234,29 @@ export async function rebuildAsksSettledStart(
   const run = await reads.store.getWorkflowRun(runId);
   const mapped = mappedInputs(file.asksSettled.inputs, settledSources(runId, rows, run, item));
   return rebuiltStart(file, receipt, mapped, stored, reads.now);
+}
+
+/**
+ * The asks run `runId` left on item `itemId`, and the item's asks and rulings the answers
+ * are read from. Throws when an ask of the set does not read: this binary cannot read the
+ * set, so whatever reads it waits for one that can.
+ */
+export async function readSettledSet(
+  store: RebuildReads['store'],
+  itemId: string,
+  runId: string
+): Promise<{ rows: StoredItemAsk[]; item: ItemAnswerRows }> {
+  const item: ItemAnswerRows = {
+    asks: await store.listItemAsks(itemId),
+    rulings: await store.listItemRulings(itemId),
+  };
+  const rows: StoredItemAsk[] = [];
+  for (const row of item.asks) {
+    if (row.runId !== runId) continue;
+    if (isAttentionDegraded(row)) throw new Error(`An ask run '${runId}' left cannot be read`);
+    rows.push(row);
+  }
+  return { rows, item };
 }
 
 /**

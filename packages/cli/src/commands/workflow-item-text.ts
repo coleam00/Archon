@@ -164,7 +164,9 @@ function runStandingLines(run: ItemRun | WindowItemRun): string[] {
       )
     );
   if (run.handOffIncomplete)
-    lines.push(...handOffIncompleteLines(run.handOffIncomplete).map(line => `            ${line}`));
+    lines.push(
+      ...handOffIncompleteLines(run.id, run.handOffIncomplete).map(line => `            ${line}`)
+    );
   return lines;
 }
 

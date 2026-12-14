@@ -325,8 +325,8 @@ export interface ItemStopped {
   /** Every start refused before launch, one per binding, in the order they were refused. */
   refused?: StoppedRefusal[];
   /**
-   * The trigger files that did not read when the run completed and may have been bindings
-   * of its end, so a start it should have caused may be missing.
+   * Trigger files that did not read when the run completed and may bind its end, so a start
+   * may be missing, until a hand-off retry (`completeHandOff`) hands the end on to each.
    */
   handOffIncomplete?: TriggerFileReport[];
 }

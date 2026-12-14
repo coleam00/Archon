@@ -1,17 +1,20 @@
 /**
- * The trigger operations: start a refused binding start again (`archon trigger retry`). Each
- * is the implementation of its declaration in `./operator-declarations`; the operator table
- * (`./operator-operations`) holds them, and every surface reaches them through it.
+ * The trigger operations: `archon trigger retry`, which starts a refused binding start again
+ * (by its receipt) or finishes a hand-off trigger files that did not read left incomplete (by
+ * the stopped item's ref). Each is the implementation of its declaration in
+ * `./operator-declarations`; the operator table (`./operator-operations`) holds them, and every
+ * surface reaches them through it.
  *
- * Core records the retry (`retryRefusedStart`); starting what it wrote is the surface's, as
- * for the starts an answer's settlement writes: the CLI prepares it before the operation reads
- * it back, and a server's drain prepares it on its host.
+ * Core records the retry (`retryRefusedStart`, `retryHandOff`); starting what it wrote is the
+ * surface's, as for the starts an answer's settlement writes: the CLI prepares it before the
+ * operation reads it back, and a server's drain prepares it on its host.
  */
 import {
   bindingRefusalText,
   refusalFixLines,
   retryCommand,
 } from '@archon/workflows/attention-text';
+import { stoppedRunIdOfRef } from '@archon/workflows/attention-item-refs';
 import {
   bindingRefusalSchema,
   type BindingRefusal,
@@ -23,35 +26,51 @@ import type { UserRole } from '../schemas/user';
 import type { WorkflowHost } from '../workflows/host-store';
 import { isPreparationStageFailure } from '../workflows/preparation-refusal';
 import { retryRefusedStart, type RetryRefusedStartResult } from '../workflows/retry-start';
+import {
+  retryHandOff,
+  type HandOffFile,
+  type RetryHandOffResult,
+} from '../workflows/retry-handoff';
 import { attentionStartSchema, startBindingsOf, type AttentionStart } from './attention-operations';
 import { inputInvalidRefusalSchema, operationOver, refusalSet } from './operation';
 import { operatorDeclarations } from './operator-declarations';
 import { authorizeRunAction, UserLookupFailedError } from './run-authorization';
 
-/** What retrying a refused start reads and writes. */
-export interface RefusedStartDeps {
-  refusedStarts: {
+/** What `trigger retry` reads and writes. */
+export interface TriggerRetryDeps {
+  triggerRetry: {
     /** `retryRefusedStart`, followed by the surface's start of what it wrote. */
     retry(receiptId: string, bindingId: string | undefined): Promise<RetryRefusedStartResult>;
+    /** `retryHandOff`, followed by the surface's start of what it wrote. */
+    retryHandOff(runId: string): Promise<RetryHandOffResult>;
     getStartReceipt: IWorkflowStore['getStartReceipt'];
     getUserRole(userId: string): Promise<UserRole | undefined>;
   };
 }
 
 /**
- * The deps over `host`. `started` is how the surface starts a retry's new receipt once it is
- * written, before the operation reads it back; a replay wrote nothing, so it starts nothing.
- * Without it the start waits, pending, for its host's next drain, as a server's are.
+ * The deps over `host`. `started` is how the surface starts what a retry wrote, before the
+ * operation reads it back; a replay wrote nothing, so it starts nothing. Without it the starts
+ * wait, pending, for their host's next drain, as a server's do.
  */
-export function refusedStartDeps(
+export function triggerRetryDeps(
   host: Pick<WorkflowHost, 'deps' | 'records'>,
-  started?: (written: SourceReceiptAcceptance) => Promise<void>
-): RefusedStartDeps {
+  started?: (written: readonly SourceReceiptAcceptance[]) => Promise<void>
+): TriggerRetryDeps {
   return {
-    refusedStarts: {
+    triggerRetry: {
       retry: async (receiptId, bindingId) => {
         const result = await retryRefusedStart(host, receiptId, bindingId);
-        if (result.kind === 'retried' && !result.replay) await started?.(result.acceptance);
+        if (result.kind === 'retried' && !result.replay) await started?.([result.acceptance]);
+        return result;
+      },
+      retryHandOff: async runId => {
+        const result = await retryHandOff(host, runId);
+        const written =
+          result.kind === 'retried'
+            ? result.files.flatMap(file => (file.status === 'handed_on' ? file.written : []))
+            : [];
+        if (written.length > 0) await started?.(written);
         return result;
       },
       getStartReceipt: id => host.deps.store.getStartReceipt(id),
@@ -60,7 +79,18 @@ export function refusedStartDeps(
   };
 }
 
-export const refusedStartRefusalSchema = z.discriminatedUnion('code', [
+/** A listed file a hand-off retry could not hand on: it still does not read, or its asks are open. */
+const notHandedOnFileSchema = z.discriminatedUnion('status', [
+  z.object({
+    file: z.string(),
+    status: z.literal('still_unread'),
+    reason: z.string(),
+    fix: z.string(),
+  }),
+  z.object({ file: z.string(), status: z.literal('waits_for_asks') }),
+]);
+
+export const triggerRetryRefusalSchema = z.discriminatedUnion('code', [
   /** No receipt has this id. */
   z.object({ code: z.literal('unknown_receipt'), message: z.string() }),
   /** The receipt has no refused start, or the binding named was not refused. */
@@ -93,40 +123,69 @@ export const refusedStartRefusalSchema = z.discriminatedUnion('code', [
     bindingRevision: z.string().nullable(),
     snapshot: z.boolean(),
   }),
+  /** The ref names no stopped item: it is not a `stopped:<run-id>` ref, or no run has the id. */
+  z.object({ code: z.literal('unknown_ref'), message: z.string() }),
+  /** The stopped run's stop lists no trigger file that did not read: its hand-off is complete. */
+  z.object({ code: z.literal('not_incomplete'), message: z.string() }),
+  /**
+   * No listed file could be handed on, and nothing was written: each still does not read
+   * (with why and its fix), or binds the run's asks, which are still open.
+   */
+  z.object({
+    code: z.literal('not_handed_on'),
+    message: z.string(),
+    files: z.array(notHandedOnFileSchema),
+  }),
+  /** The run's recorded workflow cannot be read, so its end cannot be handed on again. */
+  z.object({ code: z.literal('end_unreadable'), message: z.string() }),
   /** Only the operator side or an admin may retry a start: a refused start has no starter. */
   z.object({ code: z.literal('not_permitted'), message: z.string() }),
   inputInvalidRefusalSchema,
 ]);
-export type RefusedStartRefusal = z.infer<typeof refusedStartRefusalSchema>;
+export type TriggerRetryRefusal = z.infer<typeof triggerRetryRefusalSchema>;
 
-export const refusedStartRefusals = refusalSet({
-  name: 'RefusedStartRefusal',
-  schema: refusedStartRefusalSchema,
+export const triggerRetryRefusals = refusalSet({
+  name: 'TriggerRetryRefusal',
+  schema: triggerRetryRefusalSchema,
   kinds: {
     unknown_receipt: 'unknown',
     not_refused: 'conflict',
     binding_required: 'invalid',
     not_retryable: 'conflict',
     refused_again: 'conflict',
+    unknown_ref: 'unknown',
+    not_incomplete: 'conflict',
+    not_handed_on: 'conflict',
+    end_unreadable: 'conflict',
     not_permitted: 'forbidden',
     input_invalid: 'invalid',
   },
   described: {
-    unknown: 'No receipt has this id',
+    unknown: 'No receipt has this id, or the ref names no stopped item',
     forbidden: 'Only the operator side or an admin may retry a refused start',
     conflict:
-      'The binding was not refused, cannot be retried, or its retry was refused again with the current reason',
-    invalid: 'The request does not name one refused start',
+      'The binding was not refused, cannot be retried, or its retry was refused again with the current reason; or the hand-off is complete or none of its files can be handed on yet',
+    invalid: 'The request does not name one refused start or one stopped item',
   },
 });
 
-const { refuse } = refusedStartRefusals;
+const { refuse } = triggerRetryRefusals;
 
-export const retryRefusedStartInputSchema = z.strictObject({
-  receipt: z.string().min(1),
-  /** The refused binding to retry; needed only when the receipt refused several. */
-  binding: z.string().min(1).optional(),
-});
+export const triggerRetryInputSchema = z.union(
+  [
+    z.strictObject({
+      receipt: z.string().min(1),
+      /** The refused binding to retry; needed only when the receipt refused several. */
+      binding: z.string().min(1).optional(),
+    }),
+    /** A stopped item whose hand-off is incomplete, by the ref attention lists it under. */
+    z.strictObject({ ref: z.string().min(1) }),
+  ],
+  {
+    error:
+      'Name one refused start with receipt (and binding when it refused several), or one stopped item whose hand-off is incomplete with ref.',
+  }
+);
 
 /**
  * A retry that was not refused again: its receipt, linked to the refused one (`retries`), and
@@ -135,7 +194,7 @@ export const retryRefusedStartInputSchema = z.strictObject({
  * or a label): a fix to the binding since then is not in it, so fire the binding to run its
  * current definition. A start a run caused is checked against its unchanged trigger file.
  */
-export const retryRefusedStartResultSchema = z.object({
+const receiptRetryResultSchema = z.object({
   receiptId: z.string(),
   retries: z.string(),
   bindingId: z.string(),
@@ -144,6 +203,34 @@ export const retryRefusedStartResultSchema = z.object({
   snapshot: z.boolean(),
   start: attentionStartSchema,
 });
+
+/**
+ * What a hand-off retry did with each file the stop listed: `handed_on` with the starts it
+ * made, each as its receipt reads once the surface started it, a refused binding with its
+ * reason; `replay` when another retry handed it on first; or why it was not handed on.
+ */
+const handOffRetryResultSchema = z.object({
+  ref: z.string(),
+  runId: z.string(),
+  files: z.array(
+    z.discriminatedUnion('status', [
+      z.object({
+        file: z.string(),
+        status: z.literal('handed_on'),
+        starts: z.array(attentionStartSchema),
+      }),
+      z.object({ file: z.string(), status: z.literal('replay') }),
+      ...notHandedOnFileSchema.options,
+    ])
+  ),
+});
+
+export const triggerRetryResultSchema = z.union([
+  receiptRetryResultSchema,
+  handOffRetryResultSchema,
+]);
+export type TriggerRetryResult = z.infer<typeof triggerRetryResultSchema>;
+type HandOffRetryResult = z.infer<typeof handOffRetryResultSchema>;
 
 /** Why a retry's start was refused again: its recorded refusal, in words and as data. */
 interface RefusedAgain {
@@ -156,11 +243,11 @@ interface RefusedAgain {
  * again when it was: at the hand-off (unmatched) or in preparation or admission (rejected).
  */
 async function readBack(
-  deps: RefusedStartDeps,
+  deps: TriggerRetryDeps,
   receiptId: string,
   written: SourceReceiptAcceptance
 ): Promise<{ start: AttentionStart; refusedAgain?: RefusedAgain }> {
-  const inspected = await deps.refusedStarts.getStartReceipt(receiptId);
+  const inspected = await deps.triggerRetry.getStartReceipt(receiptId);
   if (inspected === null)
     return {
       start: { receiptId, outcome: written.outcome, bindings: [], unread: 'the receipt is gone' },
@@ -197,27 +284,34 @@ export function snapshotNote(bindingRevision: string | null): string {
   return `It runs the start as recorded${bindingRevision === null ? '' : ` at binding revision ${bindingRevision}`}; to run the binding's current definition, fire the binding again or let its source deliver the event again.`;
 }
 
-const operation = operationOver<RefusedStartDeps>();
+const operation = operationOver<TriggerRetryDeps>();
 
-/** Start a refused binding start again, from the start it recorded. */
-const retryRefusedStartOperation = operation(operatorDeclarations.retryRefusedStart, {
-  input: retryRefusedStartInputSchema,
-  result: retryRefusedStartResultSchema,
+/**
+ * Start a refused binding start again, from the start it recorded; or hand a stopped run's end
+ * on to the trigger files that did not read when it completed.
+ */
+const triggerRetryOperation = operation(operatorDeclarations.triggerRetry, {
+  input: triggerRetryInputSchema,
+  result: triggerRetryResultSchema,
   refusals: {
-    set: refusedStartRefusals,
+    set: triggerRetryRefusals,
     codes: [
       'unknown_receipt',
       'not_refused',
       'binding_required',
       'not_retryable',
       'refused_again',
+      'unknown_ref',
+      'not_incomplete',
+      'not_handed_on',
+      'end_unreadable',
       'not_permitted',
     ],
   },
   run: async (deps, input, actor) => {
     if (actor.kind === 'unresolved') throw new UserLookupFailedError(actor.error);
     const role =
-      actor.kind === 'user' ? await deps.refusedStarts.getUserRole(actor.userId) : undefined;
+      actor.kind === 'user' ? await deps.triggerRetry.getUserRole(actor.userId) : undefined;
     // A refused start has no starter, so the run rule leaves the operator side and an admin.
     if (!authorizeRunAction(actor, null, role))
       return refuse({
@@ -225,7 +319,8 @@ const retryRefusedStartOperation = operation(operatorDeclarations.retryRefusedSt
         message:
           'Only an admin can retry a refused start. An operator can grant admin with `archon user role <user-id> admin`.',
       });
-    const result = await deps.refusedStarts.retry(input.receipt, input.binding);
+    if ('ref' in input) return retryHandOffOf(deps, input.ref);
+    const result = await deps.triggerRetry.retry(input.receipt, input.binding);
     switch (result.kind) {
       case 'unknown_receipt':
       case 'not_refused':
@@ -238,7 +333,7 @@ const retryRefusedStartOperation = operation(operatorDeclarations.retryRefusedSt
         if (refusedAgain !== undefined)
           return refuse({
             code: 'refused_again',
-            message: `The retry was refused again: ${refusedAgain.reason}. Fix it, then ${retryCommand(result.receiptId)}${result.snapshot ? `. ${snapshotNote(result.bindingRevision)}` : ''}`,
+            message: `The retry was refused again: ${refusedAgain.reason}. Fix it, then ${retryCommand({ receipt: result.receiptId })}${result.snapshot ? `. ${snapshotNote(result.bindingRevision)}` : ''}`,
             receiptId: result.receiptId,
             replay: result.replay,
             ...refusedAgain,
@@ -262,5 +357,47 @@ const retryRefusedStartOperation = operation(operatorDeclarations.retryRefusedSt
   },
 });
 
+/** The hand-off retry of the stopped item `ref` names, each start read back once started. */
+async function retryHandOffOf(deps: TriggerRetryDeps, ref: string) {
+  const runId = stoppedRunIdOfRef(ref);
+  const result =
+    runId === undefined
+      ? ({
+          kind: 'unknown_ref',
+          message: `'${ref}' is not the ref of a stopped item: a hand-off is retried by the stopped:<run-id> ref attention lists the item under.`,
+        } as const)
+      : await deps.triggerRetry.retryHandOff(runId);
+  switch (result.kind) {
+    case 'unknown_ref':
+    case 'not_incomplete':
+    case 'end_unreadable':
+      return refuse({ code: result.kind, message: result.message });
+    case 'not_handed_on':
+      return refuse({
+        code: result.kind,
+        message: result.message,
+        files: result.files.flatMap(file =>
+          file.status === 'still_unread' || file.status === 'waits_for_asks' ? [file] : []
+        ),
+      });
+    case 'retried': {
+      const files: HandOffRetryResult['files'] = [];
+      for (const file of result.files) files.push(await handOffFileOf(deps, file));
+      return { ok: true as const, result: { ref, runId: result.runId, files } };
+    }
+  }
+}
+
+async function handOffFileOf(
+  deps: TriggerRetryDeps,
+  file: HandOffFile
+): Promise<HandOffRetryResult['files'][number]> {
+  if (file.status !== 'handed_on') return file;
+  const starts = [];
+  for (const written of file.written)
+    starts.push((await readBack(deps, written.receipt.id, written)).start);
+  return { file: file.file, status: 'handed_on', starts };
+}
+
 /** The trigger operations; each is an entry on the operator table. */
-export const triggerOperationEntries = { retryRefusedStart: retryRefusedStartOperation } as const;
+export const triggerOperationEntries = { triggerRetry: triggerRetryOperation } as const;

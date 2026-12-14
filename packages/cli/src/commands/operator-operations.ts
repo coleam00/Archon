@@ -28,7 +28,7 @@ import {
   type OperatorOperationName,
   type OperatorOperations,
 } from '@archon/core/operations/operator-operations';
-import { refusedStartDeps } from '@archon/core/operations/trigger-operations';
+import { triggerRetryDeps } from '@archon/core/operations/trigger-operations';
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
 import type { IWorkflowStore } from '@archon/workflows/store';
 import { cliActor } from '../utils/calling-node';
@@ -240,15 +240,18 @@ export async function operatorOperationCommand(
     },
     ...(await cliInstallDeps()),
     store: host.deps.store,
-    // A retry's start is prepared here, before the operation reads it back, as a settlement's
-    // starts are after the close. Its receipt is durable either way: a preparation that
-    // refused or failed is recorded on its binding, which the operation reports, so the
-    // failure is logged with the receipt rather than thrown over that report.
-    ...refusedStartDeps(host, async written => {
-      const failures = await startWrittenStarts(host, [written]);
+    // A retry's starts are prepared here, before the operation reads them back, as a
+    // settlement's starts are after the close. Their receipts are durable either way: a
+    // preparation that refused or failed is recorded on its binding, which the operation
+    // reports, so the failure is logged with the receipts rather than thrown over that report.
+    ...triggerRetryDeps(host, async written => {
+      const failures = await startWrittenStarts(host, written);
       if (failures.length > 0)
         createLogger('cli.trigger-retry').warn(
-          { receiptId: written.receipt.id, reasons: drainFailureReasons(failures) },
+          {
+            receiptIds: written.map(({ receipt }) => receipt.id),
+            reasons: drainFailureReasons(failures),
+          },
           'trigger_retry.start_failed'
         );
     }),

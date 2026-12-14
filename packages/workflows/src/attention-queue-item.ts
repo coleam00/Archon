@@ -206,6 +206,8 @@ const stoppedItemSchema = z
     /**
      * Set when trigger files that may bind the run's end did not read when it completed, so a
      * start it should have caused may be missing: each file, why, and the command that fixes it.
+     * Every such stop is retryable by its `ref` (`archon trigger retry --ref`), which hands the
+     * run's end on to each file once it reads and takes it off this list.
      */
     handOffIncomplete: z.array(triggerFileReportSchema).optional(),
     /** Set when the run failed. */
