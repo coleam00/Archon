@@ -178,9 +178,16 @@ export async function runState({
   );
 }
 
-export async function runHome({ subcommand, positionals, json }: CliRouteContext): Promise<number> {
+export async function runHome(ctx: CliRouteContext): Promise<number> {
+  const { subcommand, positionals, json } = ctx;
+  // Opens no store: the backup copies the SQLite file, and the store kind comes from the
+  // config and DATABASE_URL, so PostgreSQL and the file store get the backup's own refusal.
+  if (subcommand === 'backup-schedule')
+    return await (
+      await loadRoute(() => import('../commands/home-backup-schedule'), { providers: false })
+    ).homeBackupScheduleCommand(positionals.slice(2), ctx.values);
   if (subcommand !== 'status' || positionals[2] !== undefined)
-    return await fail(json, 'Usage: archon home <status|backup|backups> [--json]');
+    return await fail(json, 'Usage: archon home <status|backup|backups|backup-schedule> [--json]');
   const { homeStatusCommand } = await loadRoute(() => import('../commands/home-status'), {
     providers: false,
   });

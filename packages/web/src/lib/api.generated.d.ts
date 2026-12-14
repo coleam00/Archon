@@ -9439,8 +9439,10 @@ export interface components {
         name: string;
         path: string;
         takenAt: string;
+        schedule?: string;
         install: {
           home: string;
+          storeId?: string;
         };
         engineVersion: string;
         database: {
