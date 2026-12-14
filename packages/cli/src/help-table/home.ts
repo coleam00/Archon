@@ -24,6 +24,13 @@ export const homeHelp: HelpGroup = {
     },
     {
       command: 'home',
+      subcommand: 'restore',
+      spec: 'home restore --backup <path>',
+      description:
+        'Put a backup back, with the server and every waker stopped; what it replaces is kept under restores/',
+    },
+    {
+      command: 'home',
       subcommand: 'backup-schedule',
       spec: 'home backup-schedule install|remove|status',
       description:

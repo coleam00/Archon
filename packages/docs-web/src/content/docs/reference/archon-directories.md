@@ -72,6 +72,7 @@ layout below. Existing projects keep their names and storage.
 ├── schedules/                      # The OS-scheduled jobs' logs (<label>.log) and records, such as home-backup-<hash>.last-result.json
 ├── server.json                     # The server listening for this home (discovery record)
 ├── server-records/                 # One discovery record per listening server
+├── restores/<time>/replaced/       # What an archon home restore replaced, kept for you to inspect or delete
 ├── archon.db                       # SQLite database (when DATABASE_URL is unset)
 └── config.yaml                     # Global user configuration
 ```
@@ -168,6 +169,9 @@ home (`~/.archon-backups` for `~/.archon`), and
 [`archon home backup-schedule`](/reference/cli/#home-backup-schedule) takes one on an interval
 and keeps the newest. [Back up the install](/getting-started/updating/#back-up-the-install)
 says which entries of the home a backup holds.
+[`archon home restore`](/reference/cli/#home-restore) puts a backup back, and moves what it
+replaces into `restores/<time>/replaced/` rather than deleting it; delete that directory once
+you no longer need it. A backup leaves `restores/` out.
 
 Each run also records the project root it resolved in `workflow_runs.output_root`, so an
 old run's artifacts stay addressable even if the codebase is later renamed.
