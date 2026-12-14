@@ -20,14 +20,14 @@ import type { RunOperationDeps } from '@archon/core/operations/run-operations';
 import { homeBackupInstall, type HomeBackupDeps } from '@archon/core/operations/home-backup';
 import {
   depsOf,
-  parseOperationInput,
-  runOperation,
+  invokeOperation,
   type AnyOperation,
   type CliFlagKind,
   type CliInputFlag,
   type DepsOf,
   type InputOf,
   type OperationTable,
+  type PermissionDeps,
   type Refusal,
   type RefusalOf,
   type ResultOf,
@@ -222,13 +222,8 @@ async function execute<Op extends AnyOperation>(
     else console.error(error.message);
     return 1;
   }
-  // The input is checked before the caller is resolved: a malformed input is `input_invalid`
-  // even where the caller cannot be.
-  const parsed = parseOperationInput<Op['input']>(operation, raw);
-  if (!parsed.ok) return printRefusal(parsed.refusal, json, text?.refusal);
   const actor = cliActor(string(flags.as), env);
-  const input = (await host?.input?.(parsed.input)) ?? parsed.input;
-  const outcome = await runOperation(operation, deps, input, actor, 'cli');
+  const outcome = await invokeOperation(operation, deps, raw, actor, 'cli', host?.input);
   if (!outcome.ok) return printRefusal(outcome.refusal, json, text?.refusal);
   await printResult(outcome.result, await host?.after?.(outcome.result), json, text, store);
   return text?.exitCode?.(outcome.result) ?? 0;
@@ -333,12 +328,13 @@ async function drainInstallStarts(forgeTrustedEnv: NodeJS.ProcessEnv): Promise<Q
 }
 
 /**
- * The install the backup operations read, as the CLI sees it: `archon update` takes its
- * pre-upgrade backup through the same deps.
+ * The install the backup operations read, as the CLI sees it, and the role the table reads
+ * for an admin-only operation: `archon update` takes its pre-upgrade backup through the same
+ * deps. The CLI acts as the operator (`cliActor`), whom the table lets through without asking
+ * `roleOf`.
  */
-export async function cliInstallDeps(): Promise<HomeBackupDeps> {
-  // The CLI acts as the operator (`cliActor`), whose permission reads no role.
-  return { install: homeBackupInstall(await getArchonVersion(), async () => undefined) };
+export async function cliInstallDeps(): Promise<HomeBackupDeps & PermissionDeps> {
+  return { install: homeBackupInstall(await getArchonVersion()), roleOf: async () => undefined };
 }
 
 /**
@@ -359,7 +355,6 @@ export async function operatorOperationCommand(
     operations: host.operations,
     projects: {
       codebases: host.records.codebases,
-      users: host.records.users,
       deleteProject: (await loadStoreSelection()) === 'files' ? refuseOnFileStore : deleteProject,
     },
     runTargets: { store: host.deps.store, codebases: host.records.codebases },
@@ -367,19 +362,9 @@ export async function operatorOperationCommand(
     continueRun: async (...args: Parameters<RunOperationDeps['continueRun']>) =>
       (await import('./workflow-detach')).cliContinueRun(cwd)(...args),
     drainQueuedStarts: () => drainInstallStarts(forgeTrustedEnv),
-    capacity: {
-      store: host.deps.store,
-      roleOf: async (userId: string) => (await host.records.users.getUserById(userId))?.role,
-    },
-    holds: {
-      store: host.deps.store,
-      codebases: host.records.codebases,
-      roleOf: async (userId: string) => (await host.records.users.getUserById(userId))?.role,
-    },
-    itemConfig: {
-      store: host.deps.store,
-      roleOf: async (userId: string) => (await host.records.users.getUserById(userId))?.role,
-    },
+    capacity: { store: host.deps.store },
+    holds: { store: host.deps.store, codebases: host.records.codebases },
+    itemConfig: { store: host.deps.store },
     ...(await cliInstallDeps()),
     store: host.deps.store,
     // A retry's starts are prepared here, before the operation reads them back, as a

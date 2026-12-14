@@ -100,17 +100,21 @@ test.each([
   }
 });
 
-test('an input the schema refuses is input_invalid before the caller is resolved', async () => {
+test('a node call with no node identity fails before its input is read, as an error, not a refusal', async () => {
   const home = track(await mkdtemp(join(tmpdir(), 'archon-attention-commands-')));
   const file = join(home, 'answer.json');
   await writeFile(file, '{}');
-  // A node's call with no node identity cannot be resolved; the input is refused first.
+  // Who asks is resolved before the input is read, as on every surface: the input here would
+  // be input_invalid, but the caller cannot be resolved, so nothing is parsed or run.
   const { status, stdout } = await captureCli(
     ['workflow', 'answer', '--data-file', file, '--json', '--cwd', home],
     { ARCHON_HOME: home, WORKFLOW_ID: 'run-without-identity' }
   );
-  expect(JSON.parse(stdout)).toMatchObject({ ok: false, refusal: { code: 'input_invalid' } });
-  expect(status).toBe(2);
+  const printed = JSON.parse(stdout) as { ok: boolean; refusal?: unknown; error?: unknown };
+  expect(printed).toMatchObject({ ok: false, error: expect.any(String) });
+  expect(printed.refusal).toBeUndefined();
+  expect(status).not.toBe(0);
+  expect(status).not.toBe(2);
 });
 
 test('--chat-project-id on a ref is refused with the text it has always had', async () => {

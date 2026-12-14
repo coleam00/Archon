@@ -15,7 +15,6 @@ import { FileStoreUnsupportedError } from '@archon/workflows/file-store';
 import { z } from 'zod';
 import { loadStoreSelection } from '../config/store-selection';
 import * as isolationDb from '../db/isolation-environments';
-import { getUserById } from '../db/users';
 import { getRegisteredPlatformPolicies, unknownPlatformReason } from '../platforms/registry';
 import {
   listContainerEnvironments,
@@ -36,7 +35,7 @@ import {
 } from '../services/cleanup/reports';
 import { checkRemoval, sweepRemoteTips, type RemoteTipsReader } from '../services/cleanup/run-lock';
 import { inputInvalidRefusalSchema, operationOver, refusalSet } from './operation';
-import { authorizeRunAction, type RunActor } from './run-authorization';
+import { notPermittedRefusalSchema } from './run-authorization';
 import { operatorDeclarations } from './operator-declarations';
 
 // ---------------------------------------------------------------------------
@@ -141,13 +140,13 @@ async function refuseFileStore(): Promise<void> {
 // ---------------------------------------------------------------------------
 
 /**
- * The isolation operations refuse an input that does not fit, and a cleanup by a caller who
- * may not remove worktrees. A project or an environment that could not be cleaned is
- * reported in the result, not refused: the sweep did the work it was asked to do.
+ * The isolation operations refuse an input that does not fit, and the table refuses a cleanup
+ * by a caller who may not remove worktrees. A project or an environment that could not be
+ * cleaned is reported in the result, not refused: the sweep did the work it was asked to do.
  */
 export const isolationRefusalSchema = z.discriminatedUnion('code', [
   /** Only the operator or an admin may clean up: a cleanup removes every project's worktrees. */
-  z.object({ code: z.literal('not_permitted'), message: z.string() }),
+  notPermittedRefusalSchema,
   inputInvalidRefusalSchema,
 ]);
 export type IsolationRefusal = z.infer<typeof isolationRefusalSchema>;
@@ -165,24 +164,6 @@ export const isolationRefusals = refusalSet({
 // These read no injected deps; `object`, not `unknown`, so the table's deps stay the others'.
 const operation = operationOver<object>();
 const NO_REFUSALS = { set: isolationRefusals, codes: [] } as const;
-const CLEANUP_REFUSALS = { set: isolationRefusals, codes: ['not_permitted'] } as const;
-
-/**
- * Whether `actor` may clean up worktrees. A cleanup reaches every project in the install, so
- * the run rule with no starter applies: the operator or an admin. The CLI and the OS timer
- * act as the operator.
- */
-async function mayCleanUp(actor: RunActor): Promise<boolean> {
-  const role = actor.kind === 'user' ? (await getUserById(actor.userId))?.role : undefined;
-  return authorizeRunAction(actor, null, role);
-}
-
-const notPermitted = () =>
-  isolationRefusals.refuse({
-    code: 'not_permitted',
-    message:
-      'Only the operator or an admin can clean up worktrees. An operator can grant admin with `archon user role <user-id> admin`.',
-  });
 
 // ---------------------------------------------------------------------------
 // environments
@@ -483,9 +464,8 @@ function staleTotals(reports: readonly StaleCleanupProject[]): CleanupStaleResul
 const cleanupStale = operation(operatorDeclarations.cleanupStale, {
   input: z.strictObject({ days: z.number().int().min(0) }),
   result: cleanupStaleResultSchema,
-  refusals: CLEANUP_REFUSALS,
-  run: async (_deps, { days }, actor) => {
-    if (!(await mayCleanUp(actor))) return notPermitted();
+  refusals: NO_REFUSALS,
+  run: async (_deps, { days }) => {
     await refuseFileStore();
     return { ok: true, result: await sweepStaleCleanup(days) };
   },
@@ -590,9 +570,8 @@ const cleanupMerged = operation(operatorDeclarations.cleanupMerged, {
     releaseGone: z.boolean().optional(),
   }),
   result: cleanupMergedResultSchema,
-  refusals: CLEANUP_REFUSALS,
-  run: async (_deps, { includeClosed = false, releaseGone = false }, actor) => {
-    if (!(await mayCleanUp(actor))) return notPermitted();
+  refusals: NO_REFUSALS,
+  run: async (_deps, { includeClosed = false, releaseGone = false }) => {
     await refuseFileStore();
     return { ok: true, result: await sweepMergedCleanup({ includeClosed, releaseGone }) };
   },

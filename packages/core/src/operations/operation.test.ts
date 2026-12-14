@@ -6,12 +6,23 @@
 import { expect, test } from 'bun:test';
 import { z } from 'zod';
 import { echoRefusals } from './operation.test-fixture';
-import { operationOver } from './operation';
+import {
+  inputInvalidRefusalSchema,
+  invokeOperation,
+  operationOver,
+  refusalSet,
+  type OperationPermission,
+} from './operation';
+import { UserLookupFailedError, type RunActor } from './run-authorization';
 
 const operation = operationOver<object>();
-const declaration = (name: string) =>
+const declaration = <const P extends OperationPermission = 'anyone'>(
+  name: string,
+  permission = 'anyone' as P
+) =>
   ({
     name,
+    permission,
     cli: {
       command: ['test', 'echo'],
       input: { value: { kind: 'string', value: '<value>', description: 'The value to echo' } },
@@ -97,4 +108,85 @@ test('a union input takes a flag from any of its variants, and no flag from none
     { input: unionInput, result, refusals, run }
   );
   expect([both.name, stray.name]).toEqual(['both', 'stray']);
+});
+
+test('a declaration states who may use it, and the codes run returns fit that', () => {
+  const result = z.object({});
+  const run = async () => ({ ok: true as const, result: {} });
+  const { permission: _, ...undeclared } = declaration('undeclared');
+  // @ts-expect-error a declaration that does not say who may use it does not compile.
+  const silent = operation(undeclared, {
+    input,
+    result,
+    refusals: { set: echoRefusals, codes: [] },
+    run,
+  });
+  const adminListing = operation(
+    declaration('admin_listing', 'admin'),
+    // @ts-expect-error the table refuses for an admin entry; its run returns no not_permitted.
+    { input, result, refusals: { set: echoRefusals, codes: ['not_permitted'] }, run }
+  );
+  const anyoneListing = operation(
+    declaration('anyone_listing'),
+    // @ts-expect-error an anyone entry refuses no one.
+    { input, result, refusals: { set: echoRefusals, codes: ['not_permitted'] }, run }
+  );
+  const starterSilent = operation(
+    declaration('starter_silent', 'runStarter'),
+    // @ts-expect-error the engine refuses whoever did not start the run, so run returns it.
+    { input, result, refusals: { set: echoRefusals, codes: [] }, run }
+  );
+  const withoutNotPermitted = refusalSet({
+    name: 'Bare',
+    schema: z.discriminatedUnion('code', [inputInvalidRefusalSchema]),
+    kinds: { input_invalid: 'invalid' },
+    described: { invalid: 'The input does not fit' },
+  });
+  const adminBare = operation(
+    declaration('admin_bare', 'admin'),
+    // @ts-expect-error an admin entry's set must carry the not_permitted the table returns.
+    { input, result, refusals: { set: withoutNotPermitted, codes: [] }, run }
+  );
+  expect(
+    [silent, adminListing, anyoneListing, starterSilent, adminBare].map(entry => entry.name)
+  ).toEqual(['undeclared', 'admin_listing', 'anyone_listing', 'starter_silent', 'admin_bare']);
+});
+
+test('an admin entry checks its caller before it reads the input, and run never sees a refused one', async () => {
+  const ran: string[] = [];
+  const roles: string[] = [];
+  const adminOnly = operation(declaration('admin_only', 'admin'), {
+    input,
+    result: z.object({ value: z.string() }),
+    refusals: { set: echoRefusals, codes: [] },
+    run: async (_deps, { value }) => {
+      ran.push(value);
+      return { ok: true, result: { value } };
+    },
+  });
+  const deps = {
+    roleOf: async (userId: string) => {
+      roles.push(userId);
+      return userId === 'admin' ? ('admin' as const) : ('member' as const);
+    },
+  };
+  const as = (actor: RunActor, raw: unknown = { value: 'v' }) =>
+    invokeOperation(adminOnly, deps, raw, actor, 'test');
+
+  // A refused caller is refused for an input the schema would refuse too: nothing was parsed.
+  for (const actor of [{ kind: 'user', userId: 'member' }, { kind: 'unidentified' }] as const)
+    expect(await as(actor, { stray: 1 })).toMatchObject({
+      ok: false,
+      refusal: { code: 'not_permitted' },
+    });
+  await expect(
+    as({ kind: 'unresolved', error: new Error('database down') }, { stray: 1 })
+  ).rejects.toBeInstanceOf(UserLookupFailedError);
+  expect(ran).toEqual([]);
+
+  expect(await as({ kind: 'user', userId: 'admin' })).toEqual({ ok: true, result: { value: 'v' } });
+  expect(await as({ kind: 'operator' })).toEqual({ ok: true, result: { value: 'v' } });
+  // The operator is let through with no role read.
+  expect(roles).toEqual(['member', 'admin']);
+  expect(ran).toEqual(['v', 'v']);
 });
