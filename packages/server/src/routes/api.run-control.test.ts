@@ -578,8 +578,8 @@ describe('starter or admin authorization on every HTTP run action', () => {
 
   // `approve`, `reject` and `respond` authorize a gate answer, which `/api/attention/answer`
   // carries, and `signal` an event wait's signal, which `/api/waits/signal` carries.
-  // `cancel`, `abandon`, `pause` and `resume` are operator-table routes; the conformance suite
-  // proves their refusal of a caller.
+  // `cancel`, `abandon`, `pause`, `resume` and `restart` are operator-table routes; the
+  // conformance suite proves their refusal of a caller.
   // `end-turn` authorizes as a cancel-level run action but is not in RUN_ACTIONS.
   const noRunRoute: readonly string[] = [
     'pause',
@@ -590,6 +590,7 @@ describe('starter or admin authorization on every HTTP run action', () => {
     'cancel',
     'abandon',
     'resume',
+    'restart',
   ];
   const httpRunActions = [
     ...RUN_ACTIONS.filter(action => !noRunRoute.includes(action)),
