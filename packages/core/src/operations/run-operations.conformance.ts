@@ -177,7 +177,7 @@ export function runOperationsConformance(host: ConformanceHost): void {
       expect(await statusOf(running)).toBe('running');
     });
 
-    test('a project name two codebases share is refused with their ids', async () => {
+    test('a project name two codebases share is refused with each project', async () => {
       // Registration refuses a second codebase of the same name; an install from before it can
       // still hold two, so the rows go in directly.
       const { getDatabase } = await import('../db/connection');
@@ -188,7 +188,9 @@ export function runOperationsConformance(host: ConformanceHost): void {
           [id, `${host.home}/${id}`]
         );
       expect(await call('run_cancel', { project: 'twin', item: 'x' })).toEqual(
-        refused('project_ambiguous', { candidates: expect.arrayContaining(twins) })
+        refused('project_ambiguous', {
+          candidates: expect.arrayContaining(twins.map(id => ({ id, name: 'twin' }))),
+        })
       );
     });
 
@@ -256,6 +258,7 @@ export function runOperationsConformance(host: ConformanceHost): void {
     });
 
     test('an input that is neither one run nor one item is refused input_invalid', async () => {
+      expect(await call('run_cancel', {})).toEqual(refused('input_invalid'));
       expect(await call('run_cancel', { run: 'x', item: 'y' })).toEqual(refused('input_invalid'));
       expect(await call('run_cancel', { project: 'conformance', item: 'y', all: false })).toEqual(
         refused('input_invalid')

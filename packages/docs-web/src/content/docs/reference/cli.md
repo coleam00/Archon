@@ -2310,7 +2310,7 @@ A refusal exits `2` and writes nothing. Under `--json` it prints
 | `code` | Meaning |
 | --- | --- |
 | `unknown_project`, `unknown_item` | Nothing has the project or item named. |
-| `project_ambiguous` | Several codebases share the name; `candidates` holds their ids. |
+| `project_ambiguous` | Several projects share the name; `candidates` lists each `{ id, name }`, to name one by ID. |
 | `config_invalid` | The file does not read, or is not a run config; the message names the path and the key. |
 | `not_permitted` | Only the operator or an admin may change the config items run on. |
 | `input_invalid` | The input is not a project, an optional item and an absolute path. |
@@ -2643,7 +2643,7 @@ message:
 | `code` | Meaning |
 | --- | --- |
 | `unknown_run`, `unknown_project`, `unknown_item` | Nothing has the run, project or item named. |
-| `project_ambiguous` | Several codebases share the name; `candidates` holds their ids. |
+| `project_ambiguous` | Several projects share the name; `candidates` lists each `{ id, name }`, to name one by ID. |
 | `item_unreadable` | A run of the item does not read; `runIds` names it. Pause each run by `--run`. |
 | `no_run`, `several_runs` | The item has no running run, or several without `--all`; `runs` lists them. |
 | `not_permitted` | Only the user who started the run, or an admin, may pause it. |
@@ -2709,7 +2709,7 @@ work in the way ends.
 | `code` | `final` | Meaning |
 | --- | --- | --- |
 | `unknown_run`, `unknown_project`, `unknown_item` | | Nothing has the run, project or item named. |
-| `project_ambiguous` | | Several codebases share the name; `candidates` holds their ids. |
+| `project_ambiguous` | | Several projects share the name; `candidates` lists each `{ id, name }`, to name one by ID. |
 | `item_unreadable` | | A run of the item does not read; `runIds` names it. Resume each run by `--run`. |
 | `no_run`, `several_runs` | | The item has no failed or paused run, or several without `--all`; `runs` lists them. |
 | `not_permitted` | | Only the user who started the run, or an admin, may resume it. |
@@ -2841,7 +2841,7 @@ message:
 | `code` | Meaning |
 | --- | --- |
 | `unknown_run`, `unknown_project`, `unknown_item` | Nothing has the run, project or item named. |
-| `project_ambiguous` | Several codebases share the name; `candidates` holds their ids. |
+| `project_ambiguous` | Several projects share the name; `candidates` lists each `{ id, name }`, to name one by ID. |
 | `item_unreadable` | A run of the item does not read; `runIds` names it. Cancel each run by `--run`. |
 | `no_run`, `several_runs` | The item has no pending or running run, or several without `--all`; `runs` lists them. |
 | `not_permitted` | Only the user who started the run, or an admin, may cancel it. |
@@ -2993,7 +2993,7 @@ message. The codes are cancel's for the same states:
 | `code` | Meaning |
 | --- | --- |
 | `unknown_run`, `unknown_project`, `unknown_item` | Nothing has the run, project or item named. |
-| `project_ambiguous` | Several codebases share the name; `candidates` holds their ids. |
+| `project_ambiguous` | Several projects share the name; `candidates` lists each `{ id, name }`, to name one by ID. |
 | `item_unreadable` | A run of the item does not read; `runIds` names it. Abandon each run by `--run`. |
 | `no_run`, `several_runs` | The item has no pending, running or paused run, or several without `--all`; `runs` lists them. |
 | `not_permitted` | Only the user who started the run, or an admin, may abandon it. |
@@ -3960,7 +3960,7 @@ Both commands match the project by ID, then by exact name. `--data-file <path|->
 | --- | --- |
 | `not_permitted` | The caller may not change projects: only the operator or an admin may ([Who can use each operator operation](/reference/security/#who-can-use-each-operator-operation)). The CLI always acts as the operator, so it sees this code only from the API |
 | `unknown_project` | No registered project has this ID or name |
-| `ambiguous_project` | Several projects share the name; `candidates` lists each `{ id, name }`, to name one by ID |
+| `project_ambiguous` | Several projects share the name; `candidates` lists each `{ id, name }`, to name one by ID |
 | `base_branch_invalid` | A folder project has no base branch, or the name is not a valid branch name |
 | `base_branch_not_found` | The project's reachable remote does not advertise the branch |
 | `checkouts_held` | Nothing removed: a run of the project is not terminal, wherever it works; a waiting start, or open asks or waits, hold one of its worktrees; or a run works in its managed clone. `--force` removes it anyway |
@@ -4332,7 +4332,7 @@ Each is an operator operation: the CLI, `POST /api/holds/set`, `/allow`, `/lift`
 | `--as <name>` | The name a `set` or `allow` records as who set it |
 | `--json` | `{ ok: true, ... }` with the result beside `ok`: `set` gives `{ hold, alreadySet }`; `allow` gives `{ allows, alreadySet, stillHeld, waitingHosts, drainedHosts, failures }`; `lift` gives `{ lifted: "hold", hold, allows, ... }` or `{ lifted: "allow", allows, ... }`, each with `stillHeld`, `waitingHosts`, `drainedHosts` and `failures`; `list` gives `{ holds, allows }` |
 
-A refusal exits 2 and, with `--json`, prints `{ ok: false, refusal: { code, message } }`: `unknown_project` (no registered project matches `--project`), `project_ambiguous` (a name two projects share; name one by id), `allowed`, `held` and `not_held` (below), `nothing_to_lift` (the scope has no hold and no allow), and `input_invalid` (an `--item` without `--project`, an item key over 200 characters, an `allow` without `--project`, or a `--data-file` key it does not take); the text names the usage after an `input_invalid`. `not_permitted` is refused only over HTTP, to a caller who is neither the operator nor an admin. `--chat-project-id` does not apply: a hold's scope is its `--project` and `--item`.
+A refusal exits 2 and, with `--json`, prints `{ ok: false, refusal: { code, message, ... } }`: `unknown_project` (no registered project matches `--project`), `project_ambiguous` (a name two projects share; `candidates` lists each `{ id, name }`, to name one by ID), `allowed`, `held` and `not_held` (below), `nothing_to_lift` (the scope has no hold and no allow), and `input_invalid` (an `--item` without `--project`, an item key over 200 characters, an `allow` without `--project`, or a `--data-file` key it does not take); the text names the usage after an `input_invalid`. `not_permitted` is refused only over HTTP, to a caller who is neither the operator nor an admin. `--chat-project-id` does not apply: a hold's scope is its `--project` and `--item`.
 
 Each hold is `{ id, target, setBy, setAt, reason }`: `target` is `{ scope: "install" }`, `{ scope: "project", projectKey }` or `{ scope: "item", item }`. `setBy` is the name `--as` declares, else `cli`; over HTTP it is the caller's user id, or `api` for the operator. The install hold's `id` is `install`. Setting a hold again keeps the first one and says who set it.
 

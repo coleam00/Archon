@@ -10,7 +10,7 @@ import { join } from 'node:path';
 import type { Codebase } from '../schemas/codebase';
 import { PROJECT_REMOVAL_REFUSAL_CASES } from '../test/project-removal-refusals';
 import type { ConformanceHost, SurfaceOutcome } from './operation.conformance';
-import type { ProjectRefusal } from './project-operations';
+import { projectRefusals, type ProjectRefusal } from './project-operations';
 
 /** The project operations' fixtures, over the install `host` opens. */
 export function projectConformance(host: ConformanceHost): void {
@@ -94,15 +94,18 @@ export function projectConformance(host: ConformanceHost): void {
           { id: second.id, name: first.name },
         ]);
         expect(await call('removeProject', { project: first.name })).toEqual(
-          refused('ambiguous_project', { candidates })
+          refused('project_ambiguous', { candidates })
         );
       } finally {
         projectsDeps.codebases = codebases;
       }
     });
 
-    for (const [kind, error] of Object.entries(PROJECT_REMOVAL_REFUSAL_CASES))
-      test(`removal refused as ${kind} reaches the operator by its code, and the project is kept`, async () => {
+    // A `conflict` refusal is found before anything is removed, so the registration stays; a
+    // `failed` one comes after removal started, so only its code is compared.
+    for (const [kind, error] of Object.entries(PROJECT_REMOVAL_REFUSAL_CASES)) {
+      const keepsProject = projectRefusals.kinds[kind as ProjectRefusal['code']] === 'conflict';
+      test(`removal refused as ${kind} reaches the operator by its code${keepsProject ? ', and the project is kept' : ''}`, async () => {
         const project = await registered('repo');
         const projectsDeps = host.deps.projects;
         const remove = projectsDeps.deleteProject;
@@ -116,9 +119,11 @@ export function projectConformance(host: ConformanceHost): void {
         } finally {
           projectsDeps.deleteProject = remove;
         }
+        if (!keepsProject) return;
         const { getCodebase } = await import('../db/codebases');
         expect(await getCodebase(project.id)).not.toBeNull();
       });
+    }
 
     test('a project is removed and named, and is then unknown', async () => {
       const project = await registered('repo');

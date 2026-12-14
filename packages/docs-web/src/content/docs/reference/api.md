@@ -249,7 +249,7 @@ curl -X POST http://localhost:3090/api/projects/remove \
   -d '{"project": "acme/widget"}'
 ```
 
-Both answer a refusal as `{ error, refusal: { code, message, ... } }`, with the codes [`archon project set` and `project remove`](/reference/cli/#project-remove) list. Only the operator or an admin may call either; anyone else gets `403` with `not_permitted` before the project is read (see [Who can use each operator operation](/reference/security/#who-can-use-each-operator-operation)), and `503` when the caller cannot be looked up. The status follows the code: `404` for `unknown_project`; `400` for `ambiguous_project` (with `candidates`), `base_branch_invalid`, `base_branch_not_found` and `input_invalid`; `409` when the project is kept and a retry finishes the removal once the conflict is resolved (`checkouts_held`, `clone_holds_other_checkouts`, `clone_path_unreadable`, `active_containers`, `active_worktrees`, `registration_changed`; the last three can come after the worktrees were removed, when the project changed during the removal); and `500` with a refusal when part of the removal was done or could not be done and the operator must act (`worktree_cleanup_failed`, `workspace_retained`): the message says what was already removed, or which managed clone path to remove by hand. A `500` without `refusal` is a failure of Archon's own.
+Both answer a refusal as `{ error, refusal: { code, message, ... } }`, with the codes [`archon project set` and `project remove`](/reference/cli/#project-remove) list. Only the operator or an admin may call either; anyone else gets `403` with `not_permitted` before the project is read (see [Who can use each operator operation](/reference/security/#who-can-use-each-operator-operation)), and `503` when the caller cannot be looked up. The status follows the code: `404` for `unknown_project`; `400` for `project_ambiguous` (with `candidates`, each `{ id, name }`), `base_branch_invalid`, `base_branch_not_found` and `input_invalid`; `409` when the project is kept and a retry finishes the removal once the conflict is resolved (`checkouts_held`, `clone_holds_other_checkouts`, `clone_path_unreadable`, `active_containers`, `active_worktrees`, `registration_changed`; the last three can come after the worktrees were removed, when the project changed during the removal); and `500` with a refusal when part of the removal was done or could not be done and the operator must act (`worktree_cleanup_failed`, `workspace_retained`): the message says what was already removed, or which managed clone path to remove by hand. A `500` without `refusal` is a failure of Archon's own.
 
 Removal does not remove containers or volumes. Run `archon isolation cleanup --days 0` to remove eligible containers, then retry. Cleanup preserves containers owned by resumable runs; release those runs before cleanup.
 
@@ -608,11 +608,11 @@ or an allow then drains the server's own trigger host, as `POST /api/capacity/se
 start it opened there starts at once: `stillHeld` is each waiting start it took a hold from that
 another hold still keeps, `waitingHosts` each host with a start no hold keeps, `drainedHosts` the
 host whose drain ran, and `failures` a drain that failed, which leaves the write standing. Another
-host's start waits for that host's drain. A refusal answers `{ error, refusal: { code, message } }`: 404 for
+host's start waits for that host's drain. A refusal answers `{ error, refusal: { code, message, ... } }`: 404 for
 `unknown_project`; 403 for `not_permitted`; 409 for `allowed` (the scope is allowed through a
 broader hold: lift the allow first), `held` (an allow on a scope held itself), `not_held` (an allow
 on a scope no broader hold keeps) and `nothing_to_lift`; 400 for `project_ambiguous` (a name two
-projects share) and `input_invalid` (an item key over 200 characters included). A caller whose
+projects share; `candidates` lists each `{ id, name }`) and `input_invalid` (an item key over 200 characters included). A caller whose
 user record cannot be looked up gets 503.
 
 Every POST route of these operator operations, the attention ones included, reads its body as a
@@ -985,9 +985,9 @@ Subscription writes require a resolved Web identity, including on solo installs.
 These are the operations `archon home backup`, `archon home backups` and `archon home restore`
 call, and only the operator or an admin may call them, since a backup holds the install's secrets. A refusal answers
 `{ error, refusal: { code, message, ... } }`, with the same `refusal` the CLI prints: 403 for
-`not_permitted`; 409 for `store_not_copyable` (PostgreSQL or the file store; `store` says which),
-`store_absent` and `copy_failed` (`verdict` holds what `quick_check` found, when it ran); 404 for
-`destination_missing`; 400 for `destination_inside_home` and `input_invalid` (a relative path among them).
+`not_permitted`; 409 for `store_not_copyable` (PostgreSQL or the file store; `store` says which)
+and `store_absent`; 500 with a refusal for `copy_failed` (`verdict` holds what `quick_check` found,
+when it ran; a `500` without `refusal` is a failure of Archon's own); 404 for `destination_missing`; 400 for `destination_inside_home` and `input_invalid` (a relative path among them).
 Restore adds 404 for `backup_missing`, 400 for `backup_unreadable`, and 409 for `backup_incomplete`,
 `server_running`, `waker_may_run`, `install_held`, `runs_live`, `store_in_use` and `store_unreadable`;
 [`home restore`](/reference/cli/#home-restore) says what each means.

@@ -4,6 +4,11 @@
  * and resume now; restart as it joins) takes this input and resolves it here, so the
  * target, its refusals, and which of an item's runs a verb applies to have one owner.
  *
+ * This module also owns the refusals for a project or item an operator names, for every
+ * operation that names one (projects, holds, item config and the attention feed too): their
+ * schemas, their kinds, and the ambiguous-project refusal value. Each operation resolves the
+ * spec by its own rule and refuses with these, so one decision has one code and one shape.
+ *
  * The engine never chooses between runs: an item with no matching run, or several without
  * `all`, is refused with its runs listed.
  */
@@ -15,6 +20,7 @@ import { z } from 'zod';
 import type { IWorkflowHostStore } from '../workflows/host-store';
 import { ambiguousProjectNameMessage } from '../services/project-reference';
 import { projectRefOf, unknownProjectMessage } from './attention-queue';
+import type { RefusalKind } from './operation';
 
 /** A run named by its exact id. */
 export const runTargetByRunSchema = z.strictObject({ run: z.string().min(1) });
@@ -44,26 +50,54 @@ export const targetRunSchema = z.object({
 });
 export type TargetRun = z.infer<typeof targetRunSchema>;
 
+/** A project an ambiguous-project refusal lists, to name one by id. */
+export const targetProjectSchema = z.object({ id: z.string(), name: z.string() });
+
 /**
- * Why a target names no run to act on. Each run entry composes these into its own refusal
- * set, with their kinds from {@link runTargetRefusalKinds}.
+ * Why a named project or item names nothing to act on. Each operation that names one composes
+ * these into its own refusal set, with their kinds from {@link projectTargetRefusalKinds} and
+ * {@link itemTargetRefusalKinds}.
  */
 /** No project matches the spec. */
 export const unknownProjectRefusalSchema = z.object({
   code: z.literal('unknown_project'),
   message: z.string(),
 });
-/** Several codebases share the name; `candidates` are their ids. */
+/** Several projects share the name; `candidates` are each of them, to name one by id. */
 export const projectAmbiguousRefusalSchema = z.object({
   code: z.literal('project_ambiguous'),
   message: z.string(),
-  candidates: z.array(z.string()),
+  candidates: z.array(targetProjectSchema),
 });
 /** The project has no item under the key. */
 export const unknownItemRefusalSchema = z.object({
   code: z.literal('unknown_item'),
   message: z.string(),
 });
+
+export const projectTargetRefusalKinds = {
+  unknown_project: 'unknown',
+  project_ambiguous: 'invalid',
+} as const satisfies Record<
+  z.infer<typeof unknownProjectRefusalSchema | typeof projectAmbiguousRefusalSchema>['code'],
+  RefusalKind
+>;
+
+export const itemTargetRefusalKinds = {
+  unknown_item: 'unknown',
+} as const satisfies Record<z.infer<typeof unknownItemRefusalSchema>['code'], RefusalKind>;
+
+/** The refusal for a project name `candidates` all share. */
+export function projectAmbiguousRefusal(
+  spec: string,
+  candidates: readonly { id: string; name: string }[]
+): z.infer<typeof projectAmbiguousRefusalSchema> {
+  return {
+    code: 'project_ambiguous',
+    message: ambiguousProjectNameMessage(spec, candidates),
+    candidates: candidates.map(({ id, name }) => ({ id, name })),
+  };
+}
 
 export const runTargetRefusalSchemas = [
   /** No run has this id. */
@@ -90,13 +124,12 @@ export type RunTargetRefusal = z.infer<(typeof runTargetRefusalSchemas)[number]>
 
 export const runTargetRefusalKinds = {
   unknown_run: 'unknown',
-  unknown_project: 'unknown',
-  unknown_item: 'unknown',
-  project_ambiguous: 'invalid',
+  ...projectTargetRefusalKinds,
+  ...itemTargetRefusalKinds,
   item_unreadable: 'conflict',
   no_run: 'conflict',
   several_runs: 'conflict',
-} as const satisfies Record<RunTargetRefusal['code'], string>;
+} as const satisfies Record<RunTargetRefusal['code'], RefusalKind>;
 
 export interface RunTargetDeps {
   runTargets: {
@@ -131,14 +164,7 @@ export async function resolveTargetProject(
       refusal: { code: 'unknown_project', message: unknownProjectMessage(spec) },
     };
   if (project.kind === 'ambiguous')
-    return {
-      ok: false,
-      refusal: {
-        code: 'project_ambiguous',
-        message: ambiguousProjectNameMessage(spec, project.candidates),
-        candidates: project.candidates.map(codebase => codebase.id),
-      },
-    };
+    return { ok: false, refusal: projectAmbiguousRefusal(spec, project.candidates) };
   return { ok: true, project: project.project };
 }
 
