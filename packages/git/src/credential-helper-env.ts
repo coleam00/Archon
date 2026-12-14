@@ -3,7 +3,7 @@
  * credential helpers git asks for the GitHub host. Nothing here writes a config file.
  */
 import { execFile } from 'node:child_process';
-import { resolve } from 'node:path';
+import { join, resolve } from 'node:path';
 import { promisify } from 'node:util';
 import { getArchonHome } from '@archon/paths';
 import { GIT_CREDENTIAL_PORT_ENV, carriesRunGitHubIdentity } from '@archon/paths/github-token-env';
@@ -84,7 +84,7 @@ export function archonCredentialHelperEnv(
 
 /** Where Archon installs its git credential helper script (see `installCredentialHelperScript`). */
 export function archonCredentialHelperPath(): string {
-  return resolve(getArchonHome(), 'bin', 'git-credential-archon');
+  return join(getArchonHome(), 'bin', 'git-credential-archon');
 }
 
 /**
