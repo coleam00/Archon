@@ -355,7 +355,6 @@ describe('a receipt that refused several bindings', () => {
       bindingRevision: null,
       status: 'rejected' as const,
       reason: 'the source rejected it',
-      route: { kind: 'redeliver' as const, deliveryId: 'delivery-1' },
     });
     await fixture.outside(async () => {
       const { createWorkflowStore } = await import('@archon/core/workflows/store-adapter');
@@ -372,6 +371,7 @@ describe('a receipt that refused several bindings', () => {
         outcome: 'unmatched',
         bindings: [],
         evaluatedBindings: [rejected('b-1'), rejected('b-2')],
+        route: { kind: 'redeliver', deliveryId: 'delivery-1' },
       });
     });
     const [receipt] = receipts(fixture);
@@ -385,11 +385,13 @@ describe('a receipt that refused several bindings', () => {
     const unknown = await retry(fixture, id, 'b-3');
     expect(unknown.exitCode).toBe(2);
     expect(unknown.stderr).toContain('has no such binding');
-    // Refused while its event was mapped: no start was recorded to start again, and the
-    // refusal names the route its source offers instead.
+    // Rejected before a start was recorded: nothing to start again, and the refusal names
+    // what it said and the route its source offers instead.
     const named = await retry(fixture, id, 'b-2');
     expect(named.exitCode).toBe(2);
-    expect(named.stderr).toContain(`Binding b-2 of receipt ${id} recorded no start`);
+    expect(named.stderr).toContain(
+      `Binding b-2 of receipt ${id} recorded no start to retry (the source rejected it)`
+    );
     expect(named.stderr).toContain('then redeliver delivery delivery-1');
     expect(named.stderr).not.toContain('fire the binding');
     expect(receipts(fixture).map(row => row.id)).toEqual([id, id]);

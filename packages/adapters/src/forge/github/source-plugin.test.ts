@@ -262,10 +262,10 @@ describe('GitHub source plugin', () => {
         bindingRevision: expect.any(String),
         status: 'rejected',
         reason: "Item: field 'check.result' is missing",
-        // Redelivering the delivery maps the event for the binding again.
-        route: { kind: 'redeliver', deliveryId: 'delivery-items' },
       },
     ]);
+    // Redelivering the delivery maps the event for the binding again.
+    expect(acceptance?.route).toEqual({ kind: 'redeliver', deliveryId: 'delivery-items' });
   });
 
   test('refuses an item field the selected event kind does not carry', () => {
@@ -1692,10 +1692,10 @@ describe('GitHub source plugin observing label bindings', () => {
             status: 'rejected',
             itemKey: 'issue-8',
             reason: expect.stringContaining('label.id'),
-            // Each add is its own event: only removing and adding the label starts it again.
-            route: { kind: 'readd_label', label: 'factory' },
           },
         ],
+        // Each add is its own event: only removing and adding the label starts it again.
+        route: { kind: 'readd_label', label: 'factory' },
       },
     ]);
   });

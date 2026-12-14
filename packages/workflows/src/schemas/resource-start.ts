@@ -516,6 +516,12 @@ const sourceReceiptAcceptanceBaseSchema = z
   .object({
     receipt: sourceReceiptInputSchema,
     reason: z.string().optional(),
+    /**
+     * How the source brings this event back (`SourceRefusalRoute`), recorded on each binding
+     * rejected before its start was recorded: by the source while mapping the event, or by the
+     * engine while resolving its wake.
+     */
+    route: sourceRefusalRouteSchema.optional(),
     evaluatedBindings: z
       .array(
         z
@@ -532,8 +538,6 @@ const sourceReceiptAcceptanceBaseSchema = z
              * map: kept so its refusal names its workflow and is placed in its project.
              */
             intent: resourceStartBindingIntentSchema.optional(),
-            /** How a rejected event reaches the binding again (`SourceRefusalRoute`). */
-            route: sourceRefusalRouteSchema.optional(),
           })
           .strict()
       )

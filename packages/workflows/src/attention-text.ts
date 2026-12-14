@@ -143,7 +143,7 @@ const REFUSAL_REASONS: Record<BindingRefusalReason, string> = {
   run_configuration_failed: "the item's or the binding's run configuration could not be read",
   launch_preparation_failed: 'preparing its launch failed',
   start_limit: 'it reached its start limit',
-  rejected_by_source: 'its source rejected the event',
+  rejected_by_source: 'the event was rejected before a start was recorded',
 };
 
 /**
@@ -186,11 +186,13 @@ export function retryLine(receiptId: string, bindingId: string | undefined): str
 /**
  * What starts a refused start again when `archon trigger retry` cannot (`refusalRoute`): one
  * text for attention and the retry's refusal. A source's route names only what works: the
- * event delivered again, never a fire, which reads no source's binding.
+ * event delivered again, never a fire, which reads no source's binding. The refusal it follows
+ * names what to fix: a binding's mapping, or the project or open waits its wake resolves in.
  */
 export function refusalRouteLine(route: RefusalRoute): string {
+  // A process reads the sources file once, when it starts.
   const mapped =
-    "its source refused the event while mapping it, and Archon keeps none of the event's content; fix the binding's mapping in the sources file, then";
+    "it was refused before a start was recorded, and Archon keeps none of the event's content; fix what the refusal names (a change to the sources file applies once the process that loads it restarts: `archon serve`, or `archon workflow wake --watch` for an observed label), then";
   switch (route.kind) {
     case 'redeliver':
       return `${mapped} redeliver delivery ${route.deliveryId} from the GitHub webhook's Recent Deliveries, which maps it for this binding again`;

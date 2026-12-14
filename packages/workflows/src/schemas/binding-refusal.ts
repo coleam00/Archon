@@ -46,8 +46,8 @@ export function checkoutRelease(held: CheckoutHeld): string | undefined {
 }
 
 /**
- * How the event a source refused while mapping it can reach its binding again, which the source
- * plugin names on the rejection: a GitHub webhook delivery is redelivered (`redeliver`, by its
+ * How an event refused before a start was recorded can reach its binding again, which the
+ * source plugin names on its acceptance of the event: a GitHub webhook delivery is redelivered (`redeliver`, by its
  * delivery id), a Standard Webhooks message is resent by its sender (`resend`, by its message
  * id), and an observed label add is made again (`readd_label`), since each add is its own
  * event. The engine keeps no event content, so nothing else starts it again
@@ -65,9 +65,10 @@ export type SourceRefusalRoute = z.infer<typeof sourceRefusalRouteSchema>;
  * refuses it, so a read can name the reason without parsing `preparation_error`'s text:
  * a `StartRefusalReason`, `start_limit` with the limit's standing, `file_setting_missing`
  * with the setting it is about, `checkout_refused` with who held the checkout when another
- * start was promised it, a binding that cannot start with its file, why and the fix (`binding`), or `rejected_by_source` when the source plugin rejected the
- * event (its reason stays in `preparation_error`, and `route` names how the event reaches the
- * binding again). An item's stop records the limit
+ * start was promised it, a binding that cannot start with its file, why and the fix (`binding`), or `rejected_by_source` when the event was rejected before a start
+ * was recorded, by the source plugin while mapping it or while its wake was resolved (its
+ * reason stays in `preparation_error`, and `route` names how the event reaches the binding
+ * again). An item's stop records the limit
  * and the setting on its refused entry too. `reason` reads as any text, so a code a newer binary writes still
  * reads here.
  */
@@ -146,8 +147,9 @@ export function refusalRoute(
 }
 
 /**
- * Whether a refusal is one a redelivery of its event evaluates again: its source rejected the
- * event while mapping it, which nothing but that event can start again, since no content of it
+ * Whether a refusal is one a redelivery of its event evaluates again: the event was rejected
+ * before a start was recorded, by its source while mapping it or while its wake was resolved
+ * (`rejected_by_source`), which nothing but that event can start again, since no content of it
  * is stored. Every other refusal of a delivery was made after the start was recorded, so a
  * redelivery stays a replay and `archon trigger retry` starts it.
  */

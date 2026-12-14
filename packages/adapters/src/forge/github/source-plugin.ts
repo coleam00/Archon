@@ -129,18 +129,14 @@ function evaluateBinding(
 /** A delivery's starts, and the bindings it starts none for, each with why. */
 function evaluateBindings(
   configuredBindings: z.infer<typeof githubSourceBindingSchema>[],
-  event: ForgeEvent,
-  deliveryId: string | null
+  event: ForgeEvent
 ) {
   const bindings: ResourceStartBindingIntent[] = [];
   const evaluatedBindings: EvaluatedBinding[] = [];
   for (const binding of configuredBindings) {
     const evaluated = evaluateBinding(binding, event);
     if ('start' in evaluated) bindings.push(evaluated.start);
-    else if (evaluated.skipped.status === 'unmatched' || deliveryId === null)
-      evaluatedBindings.push(evaluated.skipped);
-    // GitHub redelivers a delivery under its id, which maps the event for the binding again.
-    else evaluatedBindings.push({ ...evaluated.skipped, route: { kind: 'redeliver', deliveryId } });
+    else evaluatedBindings.push(evaluated.skipped);
   }
   return { bindings, evaluatedBindings };
 }
@@ -772,6 +768,8 @@ async function labelAcceptance(
         bindings: [],
       },
     };
+  // Each add is its own event, so only removing and adding the label again brings it back.
+  const route = { kind: 'readd_label', label } as const;
   // A refused add is recorded once, as a webhook delivery's refusal is: its receipt names
   // the refused binding and why, so it is not read and reported again on every pass.
   if ('skipped' in evaluated)
@@ -782,12 +780,13 @@ async function labelAcceptance(
         outcome: 'unmatched',
         reason: 'the binding rejects the event',
         bindings: [],
-        evaluatedBindings: [{ ...evaluated.skipped, route: { kind: 'readd_label', label } }],
+        evaluatedBindings: [evaluated.skipped],
+        route,
       },
     };
   return {
     kind: 'accepted',
-    acceptance: { receipt, outcome: 'matched', bindings: [evaluated.start] },
+    acceptance: { receipt, outcome: 'matched', bindings: [evaluated.start], route },
   };
 }
 
@@ -887,8 +886,7 @@ const createGitHubWebhookSource: WebhookSourcePluginFactory = ({
       }
       const { bindings, evaluatedBindings } = evaluateBindings(
         config.bindings,
-        normalized.envelope.event,
-        delivery.deliveryId
+        normalized.envelope.event
       );
       const [first, ...rest] = bindings;
       return {
@@ -896,6 +894,10 @@ const createGitHubWebhookSource: WebhookSourcePluginFactory = ({
         acceptance: {
           receipt,
           evaluatedBindings,
+          // GitHub redelivers a delivery under its id, which maps the event again.
+          ...(delivery.deliveryId === null
+            ? {}
+            : { route: { kind: 'redeliver', deliveryId: delivery.deliveryId } }),
           ...(first
             ? { outcome: 'matched', bindings: [first, ...rest] }
             : { outcome: 'unmatched', bindings: [] }),

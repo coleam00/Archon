@@ -144,8 +144,6 @@ const createStandardWebhooksSource: WebhookSourcePluginFactory = ({
             bindingRevision,
             status: 'rejected',
             reason: `Input '${missing.input}': pointer ${missing.pointer} did not resolve`,
-            // The sender resends the message under its id, which evaluates the binding again.
-            route: { kind: 'resend', messageId: request.headers['webhook-id'] },
           });
           continue;
         }
@@ -163,6 +161,8 @@ const createStandardWebhooksSource: WebhookSourcePluginFactory = ({
         acceptance: {
           receipt,
           evaluatedBindings,
+          // The sender resends the message under its id, which maps it again.
+          route: { kind: 'resend', messageId: request.headers['webhook-id'] },
           ...(first
             ? { outcome: 'matched', bindings: [first, ...rest] }
             : { outcome: 'unmatched', bindings: [] }),
