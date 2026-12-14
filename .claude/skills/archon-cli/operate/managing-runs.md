@@ -72,10 +72,10 @@ For reusable alternate setups, prefer a config layer instead of long flag lists
 | Answer a gate, an attention wait or an ask by its ref | `archon workflow answer --ref <ref> [--choose <id>... \| --recommended] [--text <t>] [--as <name>] --json` |
 | Withdraw an ask a completed run left (it has no `run`) | `archon workflow withdraw --ref <ref>` |
 | End a stalled turn on a running run, keep the run | `archon workflow end-turn <run-id>` |
-| Pause a running run before its next node (it keeps its slot and item) | `archon workflow pause --run <full-run-id>` (or `--project <p> --item <key>`) |
-| Stop a running run (its live owner first), or a queued one before it starts | `archon workflow cancel --run <full-run-id>` (or `--project <p> --item <key>`) |
-| Mark paused/failed/orphaned run cancelled | `archon workflow abandon --run <full-run-id>` (or `--project <p> --item <key> [--all]`) |
-| Resume a failed, paused or killed `running` run from completed nodes | `archon workflow resume --run <full-run-id>` (or `--project <p> --item <key>`) |
+| Pause a running run before its next node (it keeps its slot and item) | `archon workflow pause --run <run-id>` (or `--project <p> --item <key>`) |
+| Stop a running run (its live owner first), or a queued one before it starts | `archon workflow cancel --run <run-id>` (or `--project <p> --item <key>`) |
+| Mark paused/failed/orphaned run cancelled | `archon workflow abandon --run <run-id>` (or `--project <p> --item <key> [--all]`) |
+| Resume a failed, paused or killed `running` run from completed nodes | `archon workflow resume --run <run-id>` (or `--project <p> --item <key>`) |
 | End an item: nothing more happens on it | `archon workflow end --item <key> -- "<reason>"` |
 | Put an item's queued starts ahead of ordinary ones | `archon workflow priority --item <key>` (`--clear` removes it) |
 | Record a merge of an item's change that Archon did not see | `archon workflow merged --item <key> --change <ref> --at <ISO>` |
