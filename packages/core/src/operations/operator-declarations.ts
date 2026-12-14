@@ -574,8 +574,6 @@ export const operatorDeclarations = {
             'In place of --run: the item whose stopped run to start again, as attention lists it',
         },
       },
-      usage:
-        'Usage: archon workflow restart --run <run-id> | --project <project> --item <key> | --data-file <path|-> [--as <name>] [--json]',
       noProjectScope: RUN_TARGET_SCOPE,
     },
     http: {

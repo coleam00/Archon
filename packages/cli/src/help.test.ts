@@ -721,7 +721,7 @@ Commands:
                              With --item: the item's failed or paused run; refuses when several are
                              Returns once the run continues; follow it with 'workflow logs <run-id> --follow'
                              A refusal exits 2; with --json it prints { ok: false, refusal: { code, message, final } }
-  workflow restart --run <run-id> | --project <project> --item <key>
+  workflow restart [--run <run-id>] [--project <project>] [--item <key>] [--data-file <path|->] [--as <name>] [--json]
                              Start a stopped run again from its record, without its completed nodes: its workflow,
                              message, inputs, definitions, item, base branch and checkout hand-off, recorded as
                              replacing it; the new run starts in the background
