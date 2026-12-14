@@ -65,7 +65,8 @@ test('an integer flag carries a whole number; other text is a usage error naming
   const { status, stdout } = await echo('--value', 'x', '--times', '3', '--json');
   expect(JSON.parse(stdout)).toEqual({ ok: true, value: 'xxx' });
   expect(status).toBe(0);
-  for (const times of ['three', '', '1.5', '1s']) {
+  // Only an optional sign and decimal digits: not a JavaScript numeral, not padded text.
+  for (const times of ['three', '', '1.5', '1s', '0x10', '1e1', ' 5', '5.0']) {
     const refused = await echo('--value', 'x', '--times', times, '--json');
     expect(JSON.parse(refused.stdout)).toEqual({
       ok: false,
@@ -73,6 +74,12 @@ test('an integer flag carries a whole number; other text is a usage error naming
     });
     expect(refused.status).toBe(1);
   }
+  const signed = await echo('--value', 'x', '--times', '+2', '--json');
+  expect(JSON.parse(signed.stdout)).toEqual({ ok: true, value: 'xx' });
+  // A negative number gets past the flag; its range is the input schema's to refuse.
+  const negative = await echo('--value', 'x', '--times=-1', '--json');
+  expect(JSON.parse(negative.stdout)).toMatchObject({ refusal: { code: 'input_invalid' } });
+  expect(negative.status).toBe(2);
 });
 
 test('an operation whose every input is optional runs with no input', async () => {
@@ -168,12 +175,9 @@ test("an operation's usage is derived from its declaration as one flat flag list
     'test echo --value <value> [--times <n>] [--tag <k=v>]... [--data-file <path|->] [--as <name>] [--json]'
   );
   // A flag the call must give, or that selects the operation, is bare; the rest are bracketed.
+  // An operation that does not record a declared name (no `takesAs`) does not offer --as.
   expect(operationSpec(tallyOperations.testTally.cli)).toBe(
-    'test tally --at-most <n> [--data-file <path|->] [--as <name>] [--json]'
-  );
-  // An operation that records no declared name does not offer --as.
-  expect(operationUsage({ ...tallyOperations.testTallyEvery.cli, refusesAs: true })).toBe(
-    'Usage: archon test tally --every [--include-hidden] [--data-file <path|->] [--json]'
+    'test tally --at-most <n> [--data-file <path|->] [--json]'
   );
 });
 
@@ -204,6 +208,14 @@ test('a mode flag wins over --data-file, which alone selects the other operation
     status: 0,
     printed: { ok: true, atMost: 2 },
   });
+});
+
+test('--as is taken where the operation records the name, and refused where it would be dropped', async () => {
+  const taken = await echo('--value', 'x', '--as', 'bob', '--json');
+  expect(taken.status).toBe(0);
+  const refused = await tally('--at-most', '3', '--as', 'bob');
+  expect(refused.status).toBe(1);
+  expect(String(refused.printed.error)).toContain('--as does not apply');
 });
 
 test("a flag only the command's other operation reads is refused with the usage", async () => {

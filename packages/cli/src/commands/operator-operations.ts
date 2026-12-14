@@ -136,14 +136,15 @@ function pairsOf(flag: string, values: unknown): Record<string, string> {
 }
 
 /**
- * A flag's value as its input key takes it: an integer flag's text as a whole number. Text
- * that is not one is a usage error naming the flag and its unit; whether the number is in
- * range is the operation's input schema's to say.
+ * A flag's value as its input key takes it: an integer flag's text, an optional sign and
+ * decimal digits, as a whole number. Any other text (`0x10`, `1e1`, ` 5`) is a usage error
+ * naming the flag and its unit; whether the number is in range is the operation's input
+ * schema's to say.
  */
 function flagValue(key: string, input: CliInputFlag, value: unknown): unknown {
   if (input.kind !== 'integer' || typeof value !== 'string') return value;
   const number = Number(value);
-  if (value.trim() === '' || !Number.isSafeInteger(number))
+  if (!/^[+-]?\d+$/.test(value) || !Number.isSafeInteger(number))
     throw new UsageError(`${inputFlagSpec(key, input)} takes a whole number, not '${value}'.`);
   return number;
 }
