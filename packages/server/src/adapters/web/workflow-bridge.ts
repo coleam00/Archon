@@ -285,8 +285,7 @@ interface WorkflowStatusSsePayload {
  */
 export const DASHBOARD_SOURCE_EVENT_TYPES: readonly WorkflowEventType[] =
   WORKFLOW_EVENT_TYPES.filter(
-    type =>
-      type in ROW_WORKFLOW_STATUS || rowNodeStatus(type) !== undefined
+    type => type in ROW_WORKFLOW_STATUS || rowNodeStatus(type) !== undefined
   );
 
 /**

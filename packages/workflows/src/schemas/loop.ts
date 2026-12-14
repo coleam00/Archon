@@ -41,26 +41,26 @@ const isNonBlank = (value: string): boolean => value.trim().length > 0;
  * `until_bash` completes on iteration 1.
  */
 export const loopControlSchema = z.object({
-    /** Maximum iterations allowed; reaching it unmet fails the node unless `on_exhausted`. */
-    max_iterations: z.number().int().positive("'loop.max_iterations' must be a positive integer"),
-    /**
-     * What reaching `max_iterations` without meeting a completion channel does: `fail`
-     * (the default) fails the node; `complete` completes it with the last iteration's
-     * output, unchanged in shape. Only exhaustion completes: a failing iteration still fails.
-     */
-    on_exhausted: z.enum(['fail', 'complete']).optional(),
-    /** Whether to start fresh session each iteration (default: false). */
-    fresh_context: z.boolean().default(false),
-    /**
-     * Optional bash script run after each iteration; exit 0 = complete.
-     * Validated non-blank, but not trimmed: the script is executed verbatim, and
-     * leading whitespace can be meaningful inside one (a heredoc body, an indented
-     * continuation).
-     */
-    until_bash: z
-      .string()
-      .refine(isNonBlank, "'loop.until_bash' must be a non-blank shell script")
-      .optional(),
+  /** Maximum iterations allowed; reaching it unmet fails the node unless `on_exhausted`. */
+  max_iterations: z.number().int().positive("'loop.max_iterations' must be a positive integer"),
+  /**
+   * What reaching `max_iterations` without meeting a completion channel does: `fail`
+   * (the default) fails the node; `complete` completes it with the last iteration's
+   * output, unchanged in shape. Only exhaustion completes: a failing iteration still fails.
+   */
+  on_exhausted: z.enum(['fail', 'complete']).optional(),
+  /** Whether to start fresh session each iteration (default: false). */
+  fresh_context: z.boolean().default(false),
+  /**
+   * Optional bash script run after each iteration; exit 0 = complete.
+   * Validated non-blank, but not trimmed: the script is executed verbatim, and
+   * leading whitespace can be meaningful inside one (a heredoc body, an indented
+   * continuation).
+   */
+  until_bash: z
+    .string()
+    .refine(isNonBlank, "'loop.until_bash' must be a non-blank shell script")
+    .optional(),
 });
 
 export type LoopControl = z.infer<typeof loopControlSchema>;

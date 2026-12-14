@@ -102,12 +102,7 @@ async function pause(pauseId = 'first', metadata?: Record<string, unknown>): Pro
   });
   await getDatabase().query(
     "UPDATE remote_agent_workflow_runs SET status = 'paused', metadata = $1 WHERE id = $2",
-    [
-      JSON.stringify(
-        metadata ?? reviewWait(pauseId, 'private question')
-      ),
-      run.id,
-    ]
+    [JSON.stringify(metadata ?? reviewWait(pauseId, 'private question')), run.id]
   );
   return run.id;
 }

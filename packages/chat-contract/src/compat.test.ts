@@ -93,8 +93,10 @@ const notices: ChatAttentionNoticeRequest[] = [
 
 // A baseline variant the host no longer sends (the removed `gate` notice and
 // `approval_pending` event) breaks no baseline plugin: it is simply never sent.
-const current = (types: readonly string[], kept: readonly { shape: { type: { value: string } } }[]) =>
-  types.filter(type => kept.some(variant => variant.shape.type.value === type));
+const current = (
+  types: readonly string[],
+  kept: readonly { shape: { type: { value: string } } }[]
+) => types.filter(type => kept.some(variant => variant.shape.type.value === type));
 test('the samples are baseline-shaped and cover every baseline variant the host still sends', () => {
   for (const send of sends) baselineDef('ChatSend').parse(send);
   for (const footer of footers) baselineDef('ChatResultFooter').parse(footer);
@@ -113,7 +115,6 @@ test('the samples are baseline-shaped and cover every baseline variant the host 
     )
   );
 });
-
 
 test("a continuation refusal is additive: a baseline plugin parses the host's result, and a current plugin parses a baseline host's", () => {
   const refused = {

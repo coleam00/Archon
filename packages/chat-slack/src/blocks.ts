@@ -274,9 +274,7 @@ function statusFallbackText(
     terminalStatus
       ? `${TERMINAL_HEADER[terminalStatus]} (${snapshot.workflowName})`
       : `Workflow ${snapshot.workflowName} running`
-  }${
-    snapshot.outcome ? ` · authored outcome: ${outcomeText(snapshot.outcome)}` : ''
-  }`;
+  }${snapshot.outcome ? ` · authored outcome: ${outcomeText(snapshot.outcome)}` : ''}`;
 }
 
 type OpenNotice = Exclude<ChatAttentionNotice, { type: 'terminal' | 'stalled' }>;

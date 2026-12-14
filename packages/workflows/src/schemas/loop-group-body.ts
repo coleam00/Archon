@@ -35,9 +35,7 @@ export function loopGroupOutputNodes<T extends DagNode | IncludeDirective>(
   body: readonly T[]
 ): T[] {
   return loopGroupBodySinks(body).flatMap(sink =>
-    !isIncludeDirective(sink) &&
-    isWaitNode(sink) &&
-    sink.wait.attention !== undefined
+    !isIncludeDirective(sink) && isWaitNode(sink) && sink.wait.attention !== undefined
       ? body.filter(n => sink.depends_on?.includes(n.id))
       : [sink]
   );

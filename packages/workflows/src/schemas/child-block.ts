@@ -29,7 +29,11 @@ export function readChildBlock(run: {
   if (pauseContextsAreHistory({ status: run.status, metadata: run.metadata })) return undefined;
   const wait = readWorkflowWaitContext(run.metadata.wait);
   return wait?.kind === 'children'
-    ? { nodeId: wait.nodeId, childRunIds: wait.childRunIds, unspawnedItems: wait.unspawnedItems ?? 0 }
+    ? {
+        nodeId: wait.nodeId,
+        childRunIds: wait.childRunIds,
+        unspawnedItems: wait.unspawnedItems ?? 0,
+      }
     : undefined;
 }
 

@@ -3,10 +3,7 @@ import { expect, test } from 'bun:test';
 import type { WorkflowRun } from './schemas/workflow-run';
 import type { WorkflowEventRow } from './schemas/workflow-event';
 import type { IWorkflowStore, WorkflowEventCursor } from './store';
-import {
-  assertWorkflowClaimRace,
-  assertWorkflowEventFeedRace,
-} from './store-conformance';
+import { assertWorkflowClaimRace, assertWorkflowEventFeedRace } from './store-conformance';
 
 type RaceStore = Pick<
   IWorkflowStore,

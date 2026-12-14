@@ -115,4 +115,3 @@ function tokensAgree(a: RunUsageFigures, b: RunUsageFigures): boolean {
   if (aUnknown || b.tokensUnknown === true) return aUnknown === (b.tokensUnknown === true);
   return RECONCILED_TOKEN_AXES.every(axis => a.tokens?.[axis] === b.tokens?.[axis]);
 }
-

@@ -98,8 +98,7 @@ function expectBlockedOn(fixture: Fixture, parentWorkflow: string): string[] {
 
 async function refOf(fixture: Fixture, childRunId: string): Promise<string> {
   const item = (await listed(fixture)).find(
-    entry =>
-      entry.kind === 'attention' && entry.run?.id === childRunId
+    entry => entry.kind === 'attention' && entry.run?.id === childRunId
   );
   if (item === undefined) throw new Error(`No attention item for sub-run ${childRunId}`);
   return item.ref;

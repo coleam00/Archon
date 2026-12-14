@@ -337,7 +337,6 @@ export class SlackWorkflowBridge {
       logFailure('slack.bridge_action_notify_failed', notifyError);
     }
   }
-
 }
 
 /**

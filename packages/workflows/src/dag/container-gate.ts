@@ -17,7 +17,10 @@ import {
   type ContainerRunContext,
   type OverlayChangeSummary,
 } from '../container-context';
-import { readWorkflowWaitContext, type WorkflowAttentionWaitContext } from '../schemas/workflow-run';
+import {
+  readWorkflowWaitContext,
+  type WorkflowAttentionWaitContext,
+} from '../schemas/workflow-run';
 import { attentionNotification } from './nodes/wait/wait';
 import { getWorkflowEventEmitter } from '../event-emitter';
 import { safeSendMessage } from '../platform-messages';
