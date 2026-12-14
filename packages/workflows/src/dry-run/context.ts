@@ -23,6 +23,7 @@ import type { ResolvedAiProfile } from '../model-validation';
 import { assertWorkflowSourceIntegrity, type WorkflowSourceRoots } from '../workflow-source';
 import {
   isExecNode,
+  isLoopGroupNode,
   type DagNode,
   type SessionCursor,
   type NodeOutput,
