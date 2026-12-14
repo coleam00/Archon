@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
-import { existsSync, readFileSync, readdirSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { readFileSync, readdirSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
 
 /**
  * Every declaration of the Bun runtime version in the repository must agree.
@@ -67,27 +67,27 @@ describe('Bun version consistency', () => {
     // The lockfile's resolved state, not the declared ranges: a range that allows
     // the wrong version installs it and fails here (#6830 was exactly that drift —
     // CI ran Bun 1.4.5 while the locked types said 1.3.10, with no failing check).
-    const readVersion = (manifest: string): string => {
+    // Resolve each manifest the way Bun and TypeScript do, never by a guessed
+    // node_modules path: under Bun's isolated linker the bun-types @types/bun loads
+    // sits beside it in node_modules/.bun, not under the wrapper or the root.
+    const resolveManifest = (pkgName: string, from: string): string => {
       try {
-        return (
-          (JSON.parse(readFileSync(resolve(root, manifest), 'utf8')) as { version?: string })
-            .version ?? ''
-        );
+        return Bun.resolveSync(`${pkgName}/package.json`, from);
       } catch (error) {
         throw new Error(
-          `${manifest} is missing or unreadable; run bun install first (${(error as Error).message})`
+          `${pkgName} does not resolve from ${from}; run bun install first (${(error as Error).message})`
         );
       }
     };
+    const readVersion = (manifest: string): string =>
+      (JSON.parse(readFileSync(manifest, 'utf8')) as { version?: string }).version ?? '';
 
-    const bunTypes = readVersion('node_modules/bun-types/package.json');
-    const typesBun = readVersion('node_modules/@types/bun/package.json');
-    // The bun-types @types/bun resolves to: its own nested copy when the hoisted one
-    // does not satisfy @types/bun's requirement, the hoisted one otherwise.
-    const nestedManifest = 'node_modules/@types/bun/node_modules/bun-types/package.json';
-    const bunTypesForTypesBun = existsSync(resolve(root, nestedManifest))
-      ? readVersion(nestedManifest)
-      : bunTypes;
+    const typesBunManifest = resolveManifest('@types/bun', root);
+    const bunTypes = readVersion(resolveManifest('bun-types', root));
+    const typesBun = readVersion(typesBunManifest);
+    const bunTypesForTypesBun = readVersion(
+      resolveManifest('bun-types', dirname(typesBunManifest))
+    );
 
     const mismatches = [
       ['bun-types', bunTypes],
