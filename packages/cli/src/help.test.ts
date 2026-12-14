@@ -715,7 +715,7 @@ Commands:
                              Start a stopped run again from its record, without its completed nodes: its workflow,
                              message, inputs, definitions, item, base branch and checkout hand-off, recorded as
                              replacing it; the new run starts in the background
-                             With --item: the item's failed or cancelled run that no later run replaces
+                             With --item: the run attention lists as the item's stop
                              A refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }
   workflow wake [--watch] [--json] Wake due continuations across this install
   workflow signal --ref <ref> Signal the event wait a ref names, as workflow get and status show it

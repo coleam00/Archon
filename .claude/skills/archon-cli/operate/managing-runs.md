@@ -233,8 +233,8 @@ definitions source, item, base branch, run config, AI configuration and checkout
 hand-off. Use it where resume cannot continue: a run that failed before its checkout
 was prepared, a cancelled or abandoned run, a run whose worktree is gone. It is the
 `restartCommand` a resume or abandon refusal carries. `--project <p> --item <key>`
-restarts the item's stopped run: a failed or cancelled run no later run of the item
-continues or replaces. The stopped run keeps its status; the new run is recorded as
+restarts the item's stopped run: the one `workflow attention` lists for the item as
+`stopped` or `run_failed`; any later step on the item closes it. The stopped run keeps its status; the new run is recorded as
 replacing it, so the item moves on to it.
 
 The new run always starts in a background process, in a fresh worktree of the

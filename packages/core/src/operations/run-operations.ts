@@ -259,6 +259,7 @@ const run_cancel = operation(operatorDeclarations.run_cancel, {
     const target = await resolveRunTarget(deps, input, {
       applies: isCancellableRun,
       statePhrase: 'pending or running',
+      takesAll: true,
     });
     if (!target.ok) return refuse(target.refusal);
     const acted = await actOnEach(target.runs, run => cancelOne(deps, run, actor));
@@ -414,6 +415,7 @@ const run_abandon = operation(operatorDeclarations.run_abandon, {
     const target = await resolveRunTarget(deps, input, {
       applies: run => isLiveRunStatus(run.status),
       statePhrase: 'pending, running or paused',
+      takesAll: true,
     });
     if (!target.ok) return runAbandonRefusals.refuse(target.refusal);
     const acted = await actOnEach(target.runs, run => abandonOne(deps, run, actor));
@@ -551,6 +553,7 @@ const run_pause = operation(operatorDeclarations.run_pause, {
     const target = await resolveRunTarget(deps, input, {
       applies: run => run.status === 'running',
       statePhrase: 'running',
+      takesAll: true,
     });
     if (!target.ok) return runPauseRefusals.refuse(target.refusal);
     const acted = await actOnEach(target.runs, run => pauseOne(deps, run, actor, via));
@@ -702,6 +705,7 @@ const run_resume = operation(operatorDeclarations.run_resume, {
     const target = await resolveRunTarget(deps, input, {
       applies: run => isResumableRunStatus(run.status),
       statePhrase: 'failed or paused',
+      takesAll: true,
     });
     if (!target.ok) return runResumeRefusals.refuse(target.refusal);
     const acted = await actOnEach(target.runs, run => resumeOne(deps, run, actor));

@@ -578,7 +578,7 @@ export const operatorDeclarations = {
           kind: 'string',
           value: '<key>',
           description:
-            'In place of --run: the item whose stopped run to start again, a failed or cancelled run no later run replaces',
+            'In place of --run: the item whose stopped run to start again, as attention lists it',
         },
       },
       usage:

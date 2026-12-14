@@ -213,12 +213,52 @@ export function runRestartConformance(host: ConformanceHost): void {
       await admitted(first);
     });
 
-    test('an item with two stopped runs is refused several_runs, them listed', async () => {
+    test('an item with two stops listed is refused several_runs, without offering all', async () => {
+      const item = newItem();
+      // The item's last step failed, and a run that only observes the item failed after it:
+      // attention lists both, the step as the item's stop and the observer as a failed run.
+      await failedRun({ item });
+      await failedRun({ item, metadata: { observes_item: true } });
+      const outcome = await call('run_restart', { project: 'restart-conformance', item });
+      expect(outcome).toEqual(refused('several_runs', { runs: expect.any(Array) }));
+      // Restart takes no `all`, so its refusal does not offer it.
+      expect(outcome.ok ? '' : outcome.refusal.message).not.toContain('all of them');
+    });
+
+    test('a later step on the item closes its stop, so restart by item finds none', async () => {
+      const item = newItem();
+      const failed = await failedRun({ item });
+      // A fresh start on the item, recorded as replacing nothing.
+      const { codebaseId, workflow } = await newWorkflow();
+      await host.store.createWorkflowRun({
+        workflow_name: workflow,
+        user_message: '',
+        codebase_id: codebaseId,
+        item_key: item,
+      });
+      expect(await call('run_restart', { project: 'restart-conformance', item })).toEqual(
+        refused('no_run', { runs: expect.any(Array) })
+      );
+      expect(await statusOf(failed.runId)).toBe('failed');
+    });
+
+    test("a restart that continued another run's checkout closes the stop too", async () => {
       const item = newItem();
       await failedRun({ item });
-      await failedRun({ item });
+      // What a continue-lane restart writes: a run on the item recorded as adopting the
+      // hand-off run, not the failed one.
+      const { codebaseId, workflow } = await newWorkflow();
+      const donor = await failedRun();
+      await host.store.createWorkflowRun({
+        workflow_name: workflow,
+        user_message: '',
+        codebase_id: codebaseId,
+        item_key: item,
+        adopted_from_run_id: donor.runId,
+        metadata: { continuation: { mode: 'adopt' } },
+      });
       expect(await call('run_restart', { project: 'restart-conformance', item })).toEqual(
-        refused('several_runs', { runs: expect.any(Array) })
+        refused('no_run', { runs: expect.any(Array) })
       );
     });
 

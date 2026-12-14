@@ -2773,8 +2773,9 @@ names no run. `--data-file` takes the same input as JSON: `{ "run" }` or
 so restart works from any directory, inside a project or not.
 
 By `--run`, restart takes any ended top-level run: `failed`, `cancelled` or `completed`. With
-`--project <project> --item <key>`, it acts on the [item's](#items) stopped run: a `failed` or
-`cancelled` top-level run that no run of the item continues or replaces. `--project` is a
+`--project <project> --item <key>`, it acts on the [item's](#items) stopped run: the run
+[`workflow attention`](#workflow-attention) lists for the item as `stopped` or `run_failed`. Any
+later step on the item closes that stop, a restart included. `--project` is a
 codebase id, a codebase name, or a project key. Archon never chooses between runs: when the item
 has no stopped run, or several, restart refuses and lists its runs; name one with `--run`.
 

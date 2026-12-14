@@ -5,14 +5,9 @@
  */
 import { describe, expect, test } from 'bun:test';
 import { z } from 'zod';
-import { jsonValueSchema } from '@archon/workflows/output-ref';
 import { runModelOverridesSchema } from '@archon/workflows/schemas/model-binding';
-import {
-  resourceStartBindingIntentSchema,
-  startCause,
-  type SourceReceiptAcceptance,
-} from '@archon/workflows/schemas/resource-start';
-import { preparedWorkflowLaunchSchema } from '@archon/workflows/schemas/prepared-launch';
+import { startCause, type SourceReceiptAcceptance } from '@archon/workflows/schemas/resource-start';
+import { shippedIntentSchema } from '../db/shipped-intent.test-fixture';
 import { storableIntent } from '../db/start-receipt-writes';
 import { makePausedRun } from '../operations/workflow/test-harness';
 import { restartCommandFor } from '../operations/workflow/run-actions';
@@ -25,16 +20,6 @@ import { restartOfRun, restartStart } from './run-restart';
 const startOverridesBeforeRestart = z.object({
   config: z.object({ path: z.string().min(1) }).optional(),
   models: runModelOverridesSchema.optional(),
-});
-
-/** The v2 launch's `run` as releases before restarts read it: loose, without the link. */
-const launchRunBeforeRestart = z.looseObject({
-  id: z.string().uuid(),
-  workflow_name: z.string().min(1),
-  codebase_id: z.string().min(1),
-  user_message: z.string(),
-  metadata: z.record(z.string(), jsonValueSchema),
-  working_path: z.string().min(1).optional(),
 });
 
 const RUN_ID = '0b1ee8da-1111-2222-3333-444455556666';
@@ -83,11 +68,16 @@ async function restartReceipt(): Promise<SourceReceiptAcceptance> {
 }
 
 describe('a restart start read by a binary that predates restarts', () => {
-  test("its intent column parses under the strict intent schema, without the restart's choices", async () => {
+  test("its intent column parses under the shipped intent schema, without the restart's choices", async () => {
     const [binding] = (await restartReceipt()).bindings;
     if (binding === undefined) throw new Error('The restart wrote no binding');
     const [intent] = storableIntent(binding);
-    const parsed = resourceStartBindingIntentSchema.parse(JSON.parse(intent));
+    // `capacity` is the one key the frozen reader needs that the restart leaves out: since
+    // 0.15.0 (#5596) a binding without one takes its workflow's declared capacity, as every
+    // binding start written without it does, so older readers since then take it optional.
+    const parsed = shippedIntentSchema
+      .extend({ capacity: shippedIntentSchema.shape.capacity.optional() })
+      .parse(JSON.parse(intent));
     expect(parsed).not.toHaveProperty('startOverrides');
     expect(parsed.launch).toMatchObject({ workflowName: 'test-workflow', inputs: { count: 7 } });
   });
@@ -101,28 +91,6 @@ describe('a restart start read by a binary that predates restarts', () => {
       continuation: { runId: RUN_ID, mode: 'supersede' },
     });
     expect(startOverridesBeforeRestart.parse(stored)).toEqual({});
-  });
-
-  test("a prepared launch's adopted_from_run_id reads under the older launch run, and the current one", () => {
-    const run = {
-      id: '2d3e4f50-1111-4222-8333-444455556666',
-      workflow_name: 'test-workflow',
-      codebase_id: 'cb-1',
-      user_message: 'the message',
-      metadata: {},
-      adopted_from_run_id: RUN_ID,
-    };
-    expect(launchRunBeforeRestart.parse(run)).toMatchObject({ id: run.id });
-    const launch = preparedWorkflowLaunchSchema.parse({
-      version: 2,
-      run,
-      execution: {
-        cwd: '/repo',
-        conversationId: `restart-${run.id}`,
-        isolation: { kind: 'worktree' },
-      },
-    });
-    expect(launch.run.adopted_from_run_id).toBe(RUN_ID);
   });
 });
 

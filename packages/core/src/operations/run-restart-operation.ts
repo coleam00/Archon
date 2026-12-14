@@ -43,7 +43,10 @@ export interface RunRestartDeps extends RunTargetDeps {
   operations: Pick<WorkflowOperations, 'assertRunActionAllowed'>;
   runRestart: {
     store: RestartStartDeps['store'] &
-      Pick<IWorkflowStore, 'acceptStartReceipt' | 'getStartReceipt'>;
+      Pick<
+        IWorkflowStore,
+        'acceptStartReceipt' | 'getStartReceipt' | 'listStoppedItemRuns' | 'listRunFailures'
+      >;
     codebases: RestartStartDeps['codebases'];
     /** The host the restart's start is recorded for: the one this surface drains. */
     hostId: string;
@@ -153,15 +156,21 @@ export const runRestartRefusals = refusalSet({
 const { refuse } = runRestartRefusals;
 
 /**
- * Whether `run` is an item's stopped run: failed or cancelled, top level, and not yet
- * continued or replaced by another run of the item.
+ * Whether attention lists `run` as its item's stop, by the queue's own reads: the run a
+ * `stopped` entry names (`listStoppedItemRuns`), or a `run_failed` entry's
+ * (`listRunFailures`). Any later step on the item closes the stop, a restart included, so a
+ * run another run moved the item on from is not restarted by item.
  */
-function isStoppedRun(run: WorkflowRun, runs: readonly WorkflowRun[]): boolean {
-  return (
-    (run.status === 'failed' || run.status === 'cancelled') &&
-    run.parent_run_id === null &&
-    !runs.some(other => other.adopted_from_run_id === run.id)
-  );
+async function isListedStop(
+  store: RunRestartDeps['runRestart']['store'],
+  run: WorkflowRun
+): Promise<boolean> {
+  if (run.item_id === null) return false;
+  const listed = [
+    ...(await store.listStoppedItemRuns({ runs: [], items: [run.item_id] })),
+    ...(await store.listRunFailures([run.id])),
+  ];
+  return listed.some(entry => !('type' in entry) && entry.id === run.id);
 }
 
 /** The engine's refusal of `actor` restarting `run`, or undefined when they may. */
@@ -213,8 +222,9 @@ const run_restart = operation(operatorDeclarations.run_restart, {
     if (actor.kind === 'unresolved') throw new UserLookupFailedError(actor.error);
     const { runRestart } = deps;
     const target = await resolveRunTarget(deps, input, {
-      applies: isStoppedRun,
-      statePhrase: 'stopped (failed or cancelled, and not started again)',
+      applies: run => isListedStop(runRestart.store, run),
+      statePhrase: 'stopped, as attention lists them',
+      takesAll: false,
     });
     if (!target.ok) return refuse(target.refusal);
     const [run] = target.runs;

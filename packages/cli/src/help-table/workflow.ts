@@ -146,7 +146,7 @@ export const workflowHelp: HelpGroup = {
       subcommand: 'restart',
       spec: 'workflow restart --run <run-id> | --project <project> --item <key>',
       description:
-        "Start a stopped run again from its record, without its completed nodes: its workflow,\nmessage, inputs, definitions, item, base branch and checkout hand-off, recorded as\nreplacing it; the new run starts in the background\nWith --item: the item's failed or cancelled run that no later run replaces\nA refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }",
+        "Start a stopped run again from its record, without its completed nodes: its workflow,\nmessage, inputs, definitions, item, base branch and checkout hand-off, recorded as\nreplacing it; the new run starts in the background\nWith --item: the run attention lists as the item's stop\nA refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }",
     },
     {
       command: 'workflow',
