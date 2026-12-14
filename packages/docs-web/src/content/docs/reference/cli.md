@@ -502,7 +502,7 @@ archon serve --download-only
 archon serve --no-wake
 ```
 
-By default the server is a continuation host: every 5 seconds it continues due runs, including runs started or answered in a terminal, in its own process and with its own environment, and records each pass as the watch waker (`ARCHON_HOME/schedules/waker-watch.last-pass.json`). With `--no-wake` it does neither and logs `workflow_continuation_wake_disabled` at start. A run then continues where it was answered (an answer in a terminal continues the run in place), or through [`workflow wake`](#workflow-wake), `workflow wake --watch` or the installed wake job. An answer given through this server's API or Web UI is recorded, and its response names those wakers instead of saying the run continues on its own. A run you start or resume through the server still runs in the server. Trigger starts and webhook-source observation still run.
+By default the server is a continuation host: every 5 seconds it continues due runs, including runs started or answered in a terminal, in its own process and with its own environment, and records each pass as the watch waker (`ARCHON_HOME/schedules/waker-watch.last-pass.json`). With `--no-wake` it does neither and logs `workflow_continuation_wake_disabled` at start. A run then continues where it was answered (an answer in a terminal continues the run in place), or through [`workflow wake`](#workflow-wake), `workflow wake --watch` or the installed wake job. An answer given through this server's API or Web UI is recorded, and its response names those wakers instead of saying the run continues on its own. A signal sent to this server's [`POST /api/wait/signal`](/reference/api/#attention-queue) is recorded the same way, and its response reports `continuation.kind: "not_scheduled"`. A run you start or resume through the server still runs in the server. Trigger starts and webhook-source observation still run.
 
 The server starts [trigger bindings](/guides/workflow-triggers/) for one host: `ARCHON_TRIGGER_HOST` when set, otherwise this machine's host name, the same host [`pack bindings`](#pack-bindings) writes by default. So an answer given in the Web UI starts the next stage of a default setup with nothing to configure. At start it logs `resource_start_host_enabled` with the host and where it came from. Set `ARCHON_TRIGGER_HOST` to pin the host when the host name is not stable, or when several machines share one database.
 
@@ -2828,7 +2828,7 @@ message.
 | `code` | Meaning |
 | --- | --- |
 | `unknown_run`, `unknown_project`, `unknown_item` | Nothing has the run, project or item named. |
-| `project_ambiguous` | Several codebases share the name; `candidates` holds their ids. |
+| `project_ambiguous` | Several projects share the name; `candidates` lists each `{ id, name }`, to name one by ID. |
 | `item_unreadable` | A run of the item does not read; `runIds` names it. Restart a run by `--run`. |
 | `no_run`, `several_runs` | The item has no stopped run, or several; `runs` lists the item's runs, or the stopped ones. |
 | `not_permitted` | Only the user who started the run, or an admin, may restart it. |
@@ -4052,7 +4052,7 @@ archon project remove --project acme/widget
 archon project remove --project <project-id> --force --json   # { "ok": true, "removed": { "id", "name" } }
 ```
 
-Both commands match the project by ID, then by exact name. `--data-file <path|->` reads the operation's JSON input instead of the flags, from a file or, for `-`, from stdin: `{ "project": "<id|name>", "baseBranch": "<name>" }` or `{ "project": "<id|name>", "clearBaseBranch": true }` for `project set`, and `{ "project": "<id|name>", "force": true }` for `project remove`. Each input key's flag is its kebab-case spelling.
+Both commands match the project by ID, then by exact name. `--data-file <path|->` reads the operation's JSON input instead of the flags, from a file or, for `-`, from stdin: `{ "project": "<id|name>", "baseBranch": "<name>" }` or `{ "project": "<id|name>", "clearBaseBranch": true }` for `project set`, and `{ "project": "<id|name>", "force": true }` for `project remove`; see [Operator operation input](#operator-operation-input) for how its keys relate to the flags.
 
 `--json` prints `{ ok: true, ...result }`. A refusal exits `2` and prints `{ ok: false, refusal: { code, message, ... } }`; scripts branch on `code`, never on `message`:
 
@@ -4594,6 +4594,10 @@ These flags apply to every command, except `--chat-project-id`, which the `workf
 | `--version`, `-V` | Show version information (`-v` also works when it is the only argument) |
 
 `--chat-project-id <registered-project-id>` scopes every run lookup to that project, for example `archon workflow get <run-id> --chat-project-id <id> --json`. A chat assistant without native run tools receives it in its CLI instructions. Every full ID or prefix must match exactly one run in the project before the command reads or changes it, and launches and continuations must belong to it; use `/setproject` to change projects. Run lists, status, open work and attention list, count and watch use the project, subject to each command's directory check, and reject `--all` or an attention `--project` naming another project. `workflow rule` records on the selected project's items, and `--withdraw` refuses a ruling on another project's item. An empty or unregistered scope fails instead of falling back to install-wide queries. The scope comes only from the argument, so the working directory and Archon env files cannot change, clear or supply it; `ARCHON_WORKFLOW_CODEBASE_ID` no longer selects a project. Without the argument, full run IDs keep their install-wide operator behavior and short prefixes resolve from the current project. It scopes run lookup, not process permissions.
+
+### Operator operation input
+
+An operator operation's command (those whose help lists `--data-file`) takes its input either as flags or as JSON with `--data-file <path|->`, from a file or, for `-`, from stdin, never both. The JSON needs no shell quoting. Its keys are the operation's camelCase input names, and each input flag is its key's kebab-case spelling: `baseBranch` is `--base-branch`. A key in its flag spelling is not accepted: it is refused `input_invalid`, exit 2, with a message naming the input key it means.
 
 ### Logs
 

@@ -185,6 +185,27 @@ async function readInput(
   }
 }
 
+/**
+ * An `input_invalid` refusal with the input keys named whose flag spelling `raw` holds as a
+ * top-level key (`"inside-home"` for `insideHome`). Flags fill their keys by name, so only
+ * `--data-file` JSON can hold one; it stays refused, never read as an alias.
+ */
+function namingMeantKeys<R extends Refusal>(
+  refusal: R,
+  input: Readonly<Record<string, CliInputFlag | undefined>>,
+  raw: unknown
+): R {
+  if (refusal.code !== 'input_invalid' || typeof raw !== 'object' || raw === null) return refusal;
+  const given = Object.keys(raw);
+  const meant = Object.keys(input).flatMap(key => {
+    const flag = kebab(key);
+    return flag !== key && given.includes(flag) ? [`"${key}", not "${flag}"`] : [];
+  });
+  if (meant.length === 0) return refusal;
+  const hint = `the JSON keys are the input names, not their flag spellings: ${meant.join(', ')}`;
+  return { ...refusal, message: `${refusal.message}; ${hint}` };
+}
+
 /** Print a refusal and return its exit code. */
 async function printRefusal<R extends Refusal>(
   refusal: R,
@@ -230,7 +251,10 @@ async function execute<Op extends AnyOperation>(
   }
   const actor = cliActor(string(flags.as), env);
   const outcome = await invokeOperation(operation, deps, raw, actor, 'cli', host?.input);
-  if (!outcome.ok) return printRefusal(outcome.refusal, json, text?.refusal);
+  if (!outcome.ok) {
+    const refusal = namingMeantKeys(outcome.refusal, operation.cli.input, raw);
+    return printRefusal(refusal, json, text?.refusal);
+  }
   await printResult(outcome.result, json, text, store);
   return text?.exitCode?.(outcome.result) ?? 0;
 }
