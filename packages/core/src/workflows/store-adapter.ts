@@ -184,13 +184,21 @@ async function listHeldItemStarts(itemId: string): Promise<HeldItemStart[]> {
  * its unprepared bindings, those naming its key whose checkout is in its project, matched as
  * `listHeldItemStarts` matches them. The one reader of an item's starts for the end rule,
  * `workflow end` and the stop rule.
+ *
+ * Unprepared bindings are read before queued requests: a start moves forward from
+ * unprepared to queued to run, each move in one transaction, so a start that moves forward
+ * between the two reads is still seen in its later state. Read the other way, a binding
+ * queued between them is in neither. One move goes back: a queued start whose trigger file
+ * changed returns to pending (`returnQueuedStartToPreparation`). Landing between the two
+ * reads, it is in neither for that read, and seen as unprepared on the next.
  */
 async function listItemStarts(itemId: string): Promise<ItemStart[]> {
   const item = await itemsDb.getItem(itemId);
   if (!item) return [];
+  const unprepared = await installHold.listUnpreparedStarts(item.key);
   const db = getDatabase();
   const starts: ItemStart[] = await queuedItemStarts(db.query.bind(db), itemId);
-  for (const { cwd, ...start } of await installHold.listUnpreparedStarts(item.key)) {
+  for (const { cwd, ...start } of unprepared) {
     if (cwd === null || (await launchProjectKeyOf(cwd)) !== item.projectKey) continue;
     starts.push({ phase: 'unprepared', ...start, role: 'unprepared' });
   }
@@ -206,27 +214,42 @@ async function listItemStarts(itemId: string): Promise<ItemStart[]> {
  * is not an observer (`ItemStart`). Once the start's run exists, the store's step rule
  * decides. A run whose outcome is unknown is never held back: only resuming or abandoning it
  * closes it.
+ *
+ * The reads follow the way a start moves: the candidates, then each item's starts
+ * (`listItemStarts`, unprepared before queued), then the candidates that passed, read again.
+ * A start that exists at the first read and only moves forward is then seen in whatever
+ * state it has reached, so a hand-off from one stage to the next does not show as a stop.
+ * A queued start sent back to preparation between the starts reads can show the stop for
+ * one read (`listItemStarts`). The read again only drops runs.
  */
 async function listStoppedItemRuns(
   scope?: StoppedItemRunsScope
 ): ReturnType<IWorkflowStore['listStoppedItemRuns']> {
   const candidates = await itemStopsDb.listStoppedItemRuns(scope);
   const startsOn = new Map<string, Promise<ItemStart[]>>();
-  const stopped: Awaited<ReturnType<IWorkflowStore['listStoppedItemRuns']>> = [];
+  // The runs the starts check decides on, each mapped to whether a start held it back.
+  const heldBack = new Map<string, boolean>();
   for (const run of candidates) {
-    if ('type' in run || run.item_id === null || isOutcomeUnknownRun(run)) {
-      stopped.push(run);
-      continue;
-    }
+    if ('type' in run || run.item_id === null || isOutcomeUnknownRun(run)) continue;
     let read = startsOn.get(run.item_id);
     if (read === undefined) {
       read = listItemStarts(run.item_id);
       startsOn.set(run.item_id, read);
     }
-    const heldBack = (await read).some(startMovesItem);
-    if (!heldBack) stopped.push(run);
+    heldBack.set(run.id, (await read).some(startMovesItem));
   }
-  return stopped;
+  const unheld = [...heldBack].flatMap(([id, held]) => (held ? [] : [id]));
+  // A start whose run was written after the first read ends the stop by the step rule.
+  const stillStopped = new Set(
+    unheld.length === 0
+      ? []
+      : (await itemStopsDb.listStoppedItemRuns({ runs: unheld, items: [] })).map(run =>
+          'type' in run ? run.runId : run.id
+        )
+  );
+  return candidates.filter(
+    run => 'type' in run || !heldBack.has(run.id) || stillStopped.has(run.id)
+  );
 }
 
 /**
