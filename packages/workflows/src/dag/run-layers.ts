@@ -12,6 +12,7 @@ import { NodeEventWriteError, recordNodeState } from '../node-event-write';
 import type { DagNode, SessionCursor, SkipCause } from '../schemas';
 import {
   canSuspend,
+  isLoopGroupNode,
   nodeUsesPersistedScope,
   readSubrunMetadata,
   isNodeContextResume,
@@ -38,7 +39,7 @@ import {
 } from './run-context';
 import { readRunStatusAtBoundary, runAcceptsWork } from './run-control';
 import { resolveRunInputs } from './references';
-import { deleteSessionsOf, ownsBodySessionCursor } from './resume-lineage';
+import { clearGroupExports, deleteSessionsOf, ownsBodySessionCursor } from './resume-lineage';
 import { formatPersistedNodeOutput, persistedExecutionOutput } from './node-output';
 import { isCheckoutGuarded } from './checkout-guard';
 import { checkComposedBlockBoundaries, checkTriggerRule } from './trigger-rule';
@@ -185,6 +186,14 @@ async function runLayerPhase(
           settled = await recordPreExecutionFailure(nodeCtx, node, error);
         } finally {
           peers?.[index].finished();
+        }
+        // A nested loop_group that skips or fails in this round must not leave an earlier
+        // round's exported session visible to later resumers in the same outer iteration.
+        if (
+          isLoopGroupNode(node) &&
+          (settled.output.state === 'skipped' || settled.output.state === 'failed')
+        ) {
+          clearGroupExports(node, nodeCtx.nodeSessionHandles, nodeCtx.bodySessionCursors);
         }
         // Outside the handler: never over the node's record. Only true assigns: no peer clears it.
         if (await reachedUnknownOutcome(ctx, node, settled)) stopped = true;
