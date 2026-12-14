@@ -7,11 +7,12 @@
  * already owns: the server record (`readLiveServerRecord`), the wakers' records
  * (`wakerAbsence`), the install hold, and the live runs and waiting hand starts
  * (`listLiveRuns`, `readHeldStarts`), each a refusal that names what to stop. Records are
- * advisory, so it also checks that no connection has the store open (`isSqliteStoreOpen`),
- * before this process opens it and again just before the swap. It never marks a run.
+ * advisory, so once they all say idle it also checks that no connection has the store open
+ * (`isSqliteStoreOpen`), and again just before the swap. It never marks a run.
  *
  * Over HTTP it runs inside the server, whose record and own connection hold the store, so it
- * always refuses there, naming the server, and never touches the server's connection.
+ * always refuses there, naming the server or what its store records, and reads through the
+ * server's connection without closing it.
  *
  * It never destroys current state: everything it replaces is moved into
  * `<home>/restores/<stamp>/replaced/`. The backup is staged inside the same directory first, so
@@ -25,7 +26,7 @@ import { HOME_ENTRIES, homeBackupSources } from '@archon/paths/home-backup';
 import { readLiveServerRecord } from '@archon/paths/server-discovery';
 import { INSTALL_HOLD_ID } from '@archon/workflows/schemas/hold';
 import { z } from 'zod';
-import { DatabaseAbsentError } from '../db/adapters/read-only';
+import { DatabaseAbsentError, DatabaseAlreadyOpenError } from '../db/adapters/read-only';
 import { closeDatabase, getDatabase, getSqliteDbPath } from '../db/connection';
 import { listLiveRuns, readHeldStarts, type HeldStartsReader } from '../workflows/live-runs';
 import { createWorkflowStore } from '../workflows/store-adapter';
@@ -213,9 +214,10 @@ function storeUnreadable(error: unknown) {
 }
 
 /**
- * The refusal while a connection has the store open, in this process or another, whether or not
- * a record names its process: a server whose discovery record did not write, a command, a run.
- * It is checked before this process opens the store, and again just before the swap.
+ * The refusal while a connection has the store open, in this process or another, that no record
+ * names: a server whose discovery record did not write, a command. It is checked once every
+ * record says idle, so a refusal names what the records know first, and again just before the
+ * swap. The probe changes nothing while it finds the store open; see `isSqliteStoreOpen`.
  */
 async function storeInUseRefusal() {
   const path = getSqliteDbPath();
@@ -233,16 +235,23 @@ async function storeInUseRefusal() {
 }
 
 /**
- * Open the current store read-only and refuse while anything uses it, closing it again.
- * `absent` when the home has no store, so there is nothing to hold.
+ * Read the current store's install hold and its live and waiting runs, and refuse while either
+ * says the install is in use. When this process already has the store open (a server serving
+ * the call), the reads go through that connection, which stays open. Otherwise the store is
+ * opened read-only, which writes nothing, and closed again. `absent` when the home has no store,
+ * so there is nothing to hold.
  */
 async function currentStoreRefusal() {
+  let opened = true;
   try {
     await getDatabase({ readOnly: true }).query('SELECT 1');
   } catch (error) {
-    await closeDatabase();
-    if (error instanceof DatabaseAbsentError) return { absent: true as const };
-    return storeUnreadable(error);
+    if (error instanceof DatabaseAlreadyOpenError) opened = false;
+    else {
+      await closeDatabase();
+      if (error instanceof DatabaseAbsentError) return { absent: true as const };
+      return storeUnreadable(error);
+    }
   }
   try {
     const reader = storeReader();
@@ -250,7 +259,7 @@ async function currentStoreRefusal() {
     if (hold !== undefined) return installHeld(hold);
     return (await runsRefusal(reader)) ?? { absent: false as const };
   } finally {
-    await closeDatabase();
+    if (opened) await closeDatabase();
   }
 }
 
@@ -387,11 +396,12 @@ async function preflight(deps: HomeBackupDeps, backup: string, actor: RunActor) 
   if (!restorable.ok) return restorable;
   const processRefused = await processRefusal(deps.install.now());
   if (processRefused) return processRefused;
-  // Before this process opens the store: inside a server, its own connection holds it.
-  const inUse = await storeInUseRefusal();
-  if (inUse) return inUse;
   const current = await currentStoreRefusal();
   if ('ok' in current) return current;
+  // Last: what the records name is the better refusal, and inside a server its own connection
+  // holds the store, so this refuses there.
+  const inUse = await storeInUseRefusal();
+  if (inUse) return inUse;
   return { ok: true as const, manifest: restorable.manifest, hasStore: !current.absent };
 }
 
@@ -416,10 +426,12 @@ async function stage(backup: string, work: string, staged: string, inHome: Manif
  * Claim the store for the swap. With a store, set the install hold, the engine's word that this
  * process owns the install, and check again that nothing started while the backup was staged.
  * Then, with this process's connection closed, check that no connection has the store open. On a
- * refusal the hold is lifted and `work` removed. Otherwise the hold stays in the store the swap
- * replaces, which nothing opens again. The connection is closed either way.
+ * refusal `work` is removed and the hold lifted, only when this restore set it: a hold someone
+ * else set stays theirs. Otherwise the hold stays in the store the swap replaces, which nothing
+ * opens again. The connection is closed either way.
  */
 async function claimStore(deps: HomeBackupDeps, actor: RunActor, work: string, hasStore: boolean) {
+  /** The set id of the hold this restore set, null when it set none. */
   let setId: string | null = null;
   let refused;
   if (hasStore) {
@@ -429,7 +441,8 @@ async function claimStore(deps: HomeBackupDeps, actor: RunActor, work: string, h
       setBy: holder(actor),
       reason: 'archon home restore',
     });
-    setId = set.setId;
+    // An already set hold comes back with its own setter's set id, which is not ours to lift.
+    setId = set.alreadySet ? null : set.setId;
     refused = set.alreadySet
       ? installHeld(set.hold)
       : ((await processRefusal(deps.install.now())) ?? (await runsRefusal(reader)));

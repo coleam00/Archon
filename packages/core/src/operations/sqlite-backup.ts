@@ -37,7 +37,12 @@ export async function backupSqlite(path: string, dest: string): Promise<string> 
  * connection opens the store in WAL mode, and a WAL connection keeps a shared lock on the file
  * for as long as it is open, so an exclusive lock taken without waiting succeeds only when none
  * is. With no `-wal` file no WAL connection is open, and the check opens nothing, since opening
- * would create one. The check writes nothing: its transaction is rolled back at once.
+ * would create one.
+ *
+ * While another connection has the store open, the check changes nothing: its transaction is
+ * rolled back and, not being the last connection, it does not checkpoint on close. When it finds
+ * none, its close is the last and checkpoints the WAL into the file, as any last connection does,
+ * so a caller asks last, once every check that refuses without writing has passed.
  */
 export async function isSqliteStoreOpen(path: string): Promise<boolean> {
   if (!existsSync(`${path}-wal`)) return false;

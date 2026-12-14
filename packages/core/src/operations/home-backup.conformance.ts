@@ -4,7 +4,6 @@
  * the same result, or the same refusal, for the same input.
  */
 import { describe, expect, test } from 'bun:test';
-import { Database } from 'bun:sqlite';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -95,7 +94,7 @@ export function homeBackupConformance(host: ConformanceHost): void {
       });
     });
 
-    test('refuses while a server or an open connection holds the store, naming the server', async () => {
+    test('refuses while a server holds the store, naming the server, then the runs its store records', async () => {
       const backedUp = await call('backup', {
         to: track(await mkdtemp(join(tmpdir(), 'archon-restore-conformance-'))),
       });
@@ -121,13 +120,23 @@ export function homeBackupConformance(host: ConformanceHost): void {
       } finally {
         removeServerRecord(process.pid, host.home);
       }
-      // With no record, a connection that has the store open still holds it.
-      const other = new Database(join(host.home, 'archon.db'));
+      // With no record, restore reads the runs through the connection the surface holds open,
+      // names the live one, and leaves that connection open.
+      const run = await host.store.createWorkflowRun({
+        workflow_name: 'restore-conformance',
+        user_message: '',
+      });
       try {
-        other.query('SELECT 1').get();
-        expect(await refusal(path)).toBe('store_in_use');
+        const outcome = await call('restore', { backup: path });
+        expect(outcome.ok).toBe(false);
+        expect(!outcome.ok && outcome.refusal).toMatchObject({
+          code: 'runs_live',
+          runs: expect.arrayContaining([{ runId: run.id, state: 'live' }]),
+        });
+        expect((await host.store.getWorkflowRun(run.id))?.status).toBe('pending');
       } finally {
-        other.close();
+        await host.store.claimPendingWorkflowRun(run.id);
+        await host.store.completeWorkflowRun(run.id, { duration_ms: 1 });
       }
     });
   });

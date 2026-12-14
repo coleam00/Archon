@@ -269,12 +269,17 @@ to its original path only when nothing is there. `--json` prints
 restore reports and never changes.
 
 Over HTTP (`POST /api/home/restore`) restore runs inside the server, which holds the store open, so
-it always refuses there, as `server_running` or, when the server's record is missing,
-`store_in_use`.
+it always refuses there: `server_running` or, when the server's record is missing, what the store
+records (`install_held`, `runs_live`) or else `store_in_use`. It reads the store through the
+server's own connection and leaves it open.
 
 A refusal exits 2 and, with `--json`, prints `{ ok: false, refusal: { code, message, ... } }`.
 Every refusal but `copy_failed` is decided before anything in the home is written, and
-`copy_failed` removes what it staged:
+`copy_failed` removes what it staged. The refusals that name something come first: a run the store
+records as live is named even while its process has the store open. The check that no process has
+the store open comes last. When it finds none it closes the store's last connection, which merges
+the write-ahead log into `archon.db` as any last connection does: the data is the same, but after
+a later `copy_failed` the file is rewritten:
 
 | Code | When |
 |---|---|

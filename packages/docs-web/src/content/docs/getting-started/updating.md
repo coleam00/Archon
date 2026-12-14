@@ -223,9 +223,10 @@ refuses, and changes nothing in the home, while:
 - any run is live or waiting on a hold in its own process. Wait for it to end;
   if its process is gone, settle it with `archon workflow abandon <id>`.
   Restore never marks a run;
-- any process has the database open, even one no record names, such as a
+- any process has the database open that no record above names, such as a
   server whose discovery record did not write or a command still running.
-  Stop it and run restore again;
+  Stop it and run restore again. A run the database records as live is named
+  as such even while its process has the database open;
 - the backup is missing, its manifest does not read, a file its manifest
   lists is missing or not the size the manifest records, or its database copy
   does not check with `quick_check`;

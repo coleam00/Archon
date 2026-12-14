@@ -4,7 +4,7 @@
  * replaces, and refuses, with nothing in the home changed, while anything may use the store.
  * It opens and closes the process's one database connection, so it runs isolated.
  */
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import { Database } from 'bun:sqlite';
 import { existsSync } from 'node:fs';
 import {
@@ -46,6 +46,7 @@ const SAVED_ENV = [
   'GITHUB_APP_PRIVATE_KEY_PATH',
 ] as const;
 const saved = Object.fromEntries(SAVED_ENV.map(key => [key, process.env[key]]));
+let root: string;
 let home: string;
 let backups: string;
 let codebaseId: string;
@@ -110,6 +111,37 @@ async function backedUp(): Promise<BackupHomeResult> {
 }
 
 /**
+ * Run `act` and return it with every line it logged, at every level, and everything it wrote to
+ * stdout, stderr or the console: what must never carry a secret.
+ */
+async function capturingOutput<T>(act: () => Promise<T>): Promise<{ value: T; output: string[] }> {
+  const output: string[] = [];
+  const level = getLogLevel();
+  setLogLevel('trace');
+  setLogSink(line => output.push(line));
+  const keep = (chunk: unknown) => {
+    output.push(String(chunk));
+    return true;
+  };
+  const spies = [
+    spyOn(process.stdout, 'write').mockImplementation(keep),
+    spyOn(process.stderr, 'write').mockImplementation(keep),
+    ...(['log', 'info', 'warn', 'error', 'debug'] as const).map(method =>
+      spyOn(console, method).mockImplementation((...args: unknown[]) => {
+        output.push(args.map(String).join(' '));
+      })
+    ),
+  ];
+  try {
+    return { value: await act(), output };
+  } finally {
+    for (const spy of spies) spy.mockRestore();
+    setLogSink(undefined);
+    setLogLevel(level);
+  }
+}
+
+/**
  * Every entry under `root`, with its size, mtime and mode: what a refusal must not change. The
  * mtime of `archon.db-shm` is left out: it is SQLite's shared-memory index, which every reader
  * of a WAL store touches, a read-only one too.
@@ -131,7 +163,7 @@ async function snapshot(root: string): Promise<string[]> {
 
 beforeEach(async () => {
   tick = 0;
-  const root = await realpath(track(await mkdtemp(join(tmpdir(), 'archon-home-restore-'))));
+  root = await realpath(track(await mkdtemp(join(tmpdir(), 'archon-home-restore-'))));
   home = join(root, 'home');
   backups = join(root, 'backups');
   await mkdir(home);
@@ -166,18 +198,7 @@ describe('restore', () => {
     const { path } = await backedUp();
     await rm(home, { recursive: true });
 
-    // Every log line at every level, to prove none carries a secret.
-    const lines: string[] = [];
-    const level = getLogLevel();
-    setLogLevel('trace');
-    setLogSink(line => lines.push(line));
-    let result: RestoreHomeResult;
-    try {
-      result = await restored(path);
-    } finally {
-      setLogSink(undefined);
-      setLogLevel(level);
-    }
+    const { value: result, output } = await capturingOutput(() => restored(path));
     expect(await readFile(join(home, 'config.yaml'), 'utf8')).toBe('defaultAssistant: claude\n');
     expect(await readFile(join(home, 'bindings', 'acme', 'widgets.json'), 'utf8')).toBe('{}\n');
     expect(await readFile(join(home, 'credential-key'), 'utf8')).toBe(KEY_SECRET);
@@ -192,8 +213,8 @@ describe('restore', () => {
     expect(result.replaced).toBeNull();
     expect(existsSync(join(home, 'restores'))).toBe(false);
     expect(result.restoredStore).toEqual({ hold: null, runs: { live: [], paused: 0 } });
-    expect(lines.length).toBeGreaterThan(0);
-    for (const reported of [JSON.stringify(result), ...lines]) {
+    expect(output.length).toBeGreaterThan(0);
+    for (const reported of [JSON.stringify(result), ...output]) {
       expect(reported).not.toContain(ENV_SECRET);
       expect(reported).not.toContain(KEY_SECRET);
     }
@@ -214,6 +235,32 @@ describe('restore', () => {
       expect(await mode('bindings')).toBe(0o700);
       expect(await mode(join('bindings', 'acme', 'widgets.json'))).toBe(0o640);
       expect(await mode('config.yaml')).toBe(0o604);
+    }
+  );
+
+  test.skipIf(!posix)(
+    'puts an App key file from outside the home back owner-only, whatever mode the backup holds it at',
+    async () => {
+      const keyPath = join(root, 'keys', 'app.pem');
+      await mkdir(join(root, 'keys'));
+      await writeFile(keyPath, KEY_SECRET, { mode: 0o600 });
+      process.env.GITHUB_APP_PRIVATE_KEY_PATH = keyPath;
+      const { path } = await backedUp();
+      const manifest = JSON.parse(await readFile(join(path, 'manifest.json'), 'utf8'));
+      const held = manifest.files.find(
+        (file: { name: string }) => file.name === 'GITHUB_APP_PRIVATE_KEY_PATH'
+      );
+      await chmod(join(path, 'files', held.stored), 0o644);
+      await rm(keyPath);
+
+      const { value: result, output } = await capturingOutput(() => restored(path));
+      expect(result.external).toEqual([
+        { name: 'GITHUB_APP_PRIVATE_KEY_PATH', path: keyPath, restored: true },
+      ]);
+      expect(await readFile(keyPath, 'utf8')).toBe(KEY_SECRET);
+      expect((await lstat(keyPath)).mode & 0o777).toBe(0o600);
+      for (const reported of [JSON.stringify(result), ...output])
+        expect(reported).not.toContain(KEY_SECRET);
     }
   );
 
@@ -281,6 +328,41 @@ describe('restore refuses, with nothing in the home changed', () => {
     });
   });
 
+  test('while a run is live and its process has the store open, naming the run, not the connection', async () => {
+    const { path } = await backedUp();
+    const live = await addRun(true);
+    const runner = new Database(getSqliteDbPath());
+    try {
+      runner.query('SELECT 1').get();
+      expect(await refusedUnchanged(path)).toMatchObject({
+        code: 'runs_live',
+        runs: [{ runId: live, state: 'live' }],
+      });
+    } finally {
+      runner.close();
+    }
+  });
+
+  test('while a writer that died left the run it started live in the WAL, leaving the database file as it was', async () => {
+    const { path } = await backedUp();
+    const run = await addRun();
+    // A writer commits the run as running into the WAL and dies before any checkpoint: its
+    // files are kept as they were then, since closing it would checkpoint them.
+    const store = getSqliteDbPath();
+    const writer = new Database(store);
+    writer.run('PRAGMA wal_autocheckpoint = 0');
+    writer.run("UPDATE remote_agent_workflow_runs SET status = 'running' WHERE id = ?", [run]);
+    const files = ['', '-wal', '-shm'].map(suffix => `${store}${suffix}`);
+    const died = await Promise.all(files.map(file => readFile(file)));
+    writer.close();
+    await Promise.all(files.map((file, index) => writeFile(file, died[index] as Buffer)));
+
+    expect(await refusedUnchanged(path)).toMatchObject({
+      code: 'runs_live',
+      runs: [{ runId: run, state: 'live' }],
+    });
+  });
+
   test('while a hand start waits on a project hold in its own process, naming it', async () => {
     const { path } = await backedUp();
     const waiting = await addRun(true, 'widgets');
@@ -339,6 +421,38 @@ describe('restore refuses, with nothing in the home changed', () => {
     expect(await refusedUnchanged(path)).toMatchObject({ code: 'install_held', setBy: 'someone' });
   });
 
+  test('while someone else sets the install hold during staging, and leaves their hold set', async () => {
+    const { path } = await backedUp();
+    // Restore opens the store for writes only once the backup is staged: the hold is set then,
+    // by another connection, after the first checks read none.
+    const level = getLogLevel();
+    setLogLevel('info');
+    let set = false;
+    setLogSink(() => {
+      if (set || !existsSync(join(home, 'restores'))) return;
+      set = true;
+      const other = new Database(getSqliteDbPath());
+      other.run(
+        "INSERT INTO remote_agent_install_hold (id, set_by, reason, set_id) VALUES ('install', 'someone', NULL, 'theirs') ON CONFLICT (id) DO NOTHING"
+      );
+      other.close();
+    });
+    let outcome: Awaited<ReturnType<typeof runRestore>>;
+    try {
+      outcome = await runRestore(path);
+    } finally {
+      setLogSink(undefined);
+      setLogLevel(level);
+    }
+    expect(outcome).toMatchObject({
+      ok: false,
+      refusal: { code: 'install_held', setBy: 'someone' },
+    });
+    expect(existsSync(join(home, 'restores'))).toBe(false);
+    const { holds } = await createWorkflowStore().listHolds();
+    expect(holds.map(hold => hold.setBy)).toEqual(['someone']);
+  });
+
   test('when the current store does not open', async () => {
     const { path } = await backedUp();
     await writeFile(join(home, 'archon.db'), 'not a database');
@@ -393,21 +507,25 @@ describe('restore refuses, with nothing in the home changed', () => {
   });
 });
 
-test('refuses a run that became live while the backup was staged, checked again under the install hold', async () => {
+test('refuses a run that went live once the install hold was set, checked again under the hold', async () => {
   const run = await addRun();
   const { path } = await backedUp();
-  // `now` is read once by the first checks and next for the work directory's stamp, after they
-  // passed and before the hold is set: the run goes live there, from another connection.
-  let reads = 0;
+  // The run goes live, from another connection, the first time restore reads the clock while
+  // its install hold is in the store: only a check made after the hold can see it.
+  let wentLive = false;
   const install = deps().install;
-  const liveAfterChecks: HomeBackupDeps = {
+  const liveUnderTheHold: HomeBackupDeps = {
     install: {
       ...install,
       now: () => {
-        reads += 1;
-        if (reads === 2) {
+        if (!wentLive) {
           const other = new Database(getSqliteDbPath());
-          other.run("UPDATE remote_agent_workflow_runs SET status = 'running' WHERE id = ?", [run]);
+          if (other.query('SELECT 1 FROM remote_agent_install_hold').get() !== null) {
+            other.run("UPDATE remote_agent_workflow_runs SET status = 'running' WHERE id = ?", [
+              run,
+            ]);
+            wentLive = true;
+          }
           other.close();
         }
         return install.now();
@@ -416,12 +534,12 @@ test('refuses a run that became live while the backup was staged, checked again 
   };
   const outcome = await invokeOperation(
     restore,
-    liveAfterChecks,
+    liveUnderTheHold,
     { backup: path },
     { kind: 'operator' },
     'test'
   );
-  expect(reads).toBeGreaterThanOrEqual(2);
+  expect(wentLive).toBe(true);
   expect(outcome).toMatchObject({
     ok: false,
     refusal: { code: 'runs_live', runs: [{ runId: run, state: 'live' }] },
