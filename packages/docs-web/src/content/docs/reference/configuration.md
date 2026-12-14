@@ -363,7 +363,7 @@ config only, and fresh at every pass, so a change applies to the next one.
   beside what each project holds, without removing anything.
 - **Afterwards.** A run whose files were retired cannot be resumed, adopted or recovered by
   its parent, and its source cannot be read: the refusal says retention retired them, and
-  a resume refusal gives the `archon workflow run --supersedes <run-id>` line that starts
+  a resume refusal gives the `archon workflow restart --run <run-id>` line that starts
   it again from its record.
   Reading its log or artifacts finds nothing.
 - **What it reports.** Each pass logs every run whose files it removed
@@ -585,7 +585,7 @@ Some repo settings are read at launch from fixed places rather than the launch c
 To change the configuration a run uses:
 
 - **Edit `.archon/config.yaml` before launching.** Committing is not needed; the launch reads your working tree on top of the base branch.
-- **A running run keeps its launch config.** To use new config, start a new run, or use `archon workflow run --supersedes <run-id>` to replace a finished one with fresh config.
+- **A running run keeps its launch config.** To use new config, start a new run, or use `archon workflow run <name> --supersedes <run-id>` to replace a finished one with fresh config. [`archon workflow restart`](/reference/cli/#workflow-restart) keeps the old choices: it starts the run again on the run config and AI configuration the run recorded.
 - **Use `--config <file>`** for a one-off layer on a fresh run. It covers the settings listed in [Run-scoped configuration](#run-scoped-configuration).
 
 ### Worktree provisioning

@@ -25,7 +25,7 @@ Route by intent:
 | The user wants to... | Read |
 |---|---|
 | Run a workflow on real work | `operate/running.md` |
-| Inspect, answer, cancel or resume runs | `operate/managing-runs.md` |
+| Inspect, answer, cancel, resume or restart runs | `operate/managing-runs.md` |
 | Set up or run the software factory (the recommended factory pack, `dynamous-community/archon-software-factory`) | its README's setup guide (https://github.com/dynamous-community/archon-software-factory), then the pack's own skill (`setup/setup-and-config.md`, "Install the skills") |
 | Set up the SDLC pack on a project | the pack README's setup guide (see `operate/queues.md`, "Setting up the pack"), then `operate/queues.md` |
 | Drive the SDLC pack's queues | `operate/queues.md` |

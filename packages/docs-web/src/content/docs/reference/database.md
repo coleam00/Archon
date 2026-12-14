@@ -644,7 +644,7 @@ row stays retired and the paths left are reported: retention keeps the row whate
 happens to the files, unlike `cleanup <days>`, whose row stays deleted. On PostgreSQL,
 which other Archon homes may share, retention marks no run and removes no files: it
 reports every run past the window as kept. Any other run keeps its files. A run that a run which has not ended
-continues from (`--adopt` or `--supersedes`) is not deleted: an adopter reads the source's
+continues from (`--adopt`, `--supersedes` or `workflow restart`) is not deleted: an adopter reads the source's
 artifacts as `$ADOPTED_RUN_DIR`. Removing a run's source link never removes the store
 entry it points to. Once no run's link names an entry, the same removal deletes the entry
 and counts it in `files.removedSourceEntries`, unless the entry is itself a link (a

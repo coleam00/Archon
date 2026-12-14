@@ -8,15 +8,15 @@ import {
   runFilesRetiredMessage,
 } from '@archon/workflows/schemas/workflow-run';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
-import { restartFrom } from '@archon/workflows/schemas/resource-start';
 import type { DashboardWorkflowRun } from '@archon/workflows/schemas/workflow-run-listing';
-import { supersedesCommand, type IWorkflowStore } from '@archon/workflows/store';
+import type { IWorkflowStore } from '@archon/workflows/store';
+import { CLI_WORKFLOW_SURFACE, spellRunCommand } from '@archon/workflows/deps';
+import { restartRefusalOf } from '../../workflows/run-restart';
 import { runExecutor } from '@archon/workflows/run-attention-resolution';
 import { unprovenOwnerAdvice } from '../../services/run-owner-endpoint';
 import type { RunActor } from '../run-authorization';
 import { hostname } from 'node:os';
 import { getLog, type OperationContext } from './context';
-import { isSubrun } from './teardown';
 import { ResumeRefusedError } from './resume-refusal';
 
 export interface WorkflowStatusData {
@@ -135,17 +135,16 @@ function notResumableError(message: string, restartCommand?: string): ResumeRefu
 }
 
 /**
- * The command that starts a run again from its record (`supersedesCommand`), fresh, without its
- * completed nodes.
- *
- * A `workflow:` sub-run gets none, also after its parent was deleted: restarting it alone
- * would run the child outside its parent, and the parent is the run to resume or abandon. A
- * run on a pull request's head gets none either: the restart route refuses it (`restartFrom`).
+ * The command that starts a run again from its record (`archon workflow restart`), fresh,
+ * without its completed nodes, or none when its record refuses a restart (`restartRefusalOf`):
+ * a `workflow:` sub-run, a run on a pull request's head, or an unreadable source record.
  */
 export function restartCommandFor(
   run: Pick<WorkflowRun, 'id' | 'parent_run_id' | 'metadata'>
 ): string | undefined {
-  return isSubrun(run) || restartFrom(run) === 'binding' ? undefined : supersedesCommand(run.id);
+  return restartRefusalOf(run) === undefined
+    ? spellRunCommand(CLI_WORKFLOW_SURFACE, 'restart', run.id)
+    : undefined;
 }
 
 /**

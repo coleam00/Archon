@@ -53,7 +53,16 @@ const preparedExecutionSchema = z.looseObject({
 
 const preparedWorkflowLaunchV2Schema = z.looseObject({
   version: z.literal(2),
-  run: z.looseObject({ ...preparedRunShape, origin: workflowRunOriginSchema.loose().optional() }),
+  run: z.looseObject({
+    ...preparedRunShape,
+    origin: workflowRunOriginSchema.loose().optional(),
+    /**
+     * The run a restart continues (`startOverrides.restart`), written onto the new run's row
+     * at admission. The run keeps unknown keys, so an older binary admits the start without
+     * the link.
+     */
+    adopted_from_run_id: z.string().min(1).optional(),
+  }),
   execution: preparedExecutionSchema,
 });
 

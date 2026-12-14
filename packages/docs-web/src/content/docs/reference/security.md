@@ -240,6 +240,7 @@ A caller who may not is refused with `not_permitted` and nothing is written (for
 | `run_abandon` | `archon workflow abandon` | `POST /api/workflows/runs/abandon` | The run's starter or an admin |
 | `run_pause` | `archon workflow pause` | `POST /api/workflows/runs/pause` | The run's starter or an admin |
 | `run_resume` | `archon workflow resume` | `POST /api/workflows/runs/resume` | The run's starter or an admin |
+| `run_restart` | `archon workflow restart` | `POST /api/workflows/runs/restart` | The run's starter or an admin |
 | `itemConfigSet` | `archon workflow config` | `POST /api/items/config` | Admin only |
 | `capacityList` | `archon capacity list` | `GET /api/capacity` | Anyone who reaches the install |
 | `capacitySet` | `archon capacity set` | `POST /api/capacity/set` | Admin only |

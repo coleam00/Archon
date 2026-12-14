@@ -123,6 +123,7 @@ test('Set writes the limit through the capacity operation, says what it did, and
         holders: [holder, { runId: 'run-2', workflowName: 'check' }],
         queued: [],
       },
+      undrainedHosts: [],
     } satisfies SetCapacityResponse);
   const { container, unmount } = await page();
   const reads = capacityReads;
@@ -208,11 +209,12 @@ test('a saved limit whose drain failed, or whose starts wait on another host, sa
         { requestId: 's', hostId: 'server-host', workflowName: 'check' },
       ],
     },
+    undrainedHosts: ['other-host'],
   });
   expect(lines[0]).toBe('Saved: checks runs 4 at once.');
   expect(lines[1]).toContain('Draining host server-host failed: the queue did not read');
   expect(lines[1]).toContain('archon trigger drain --host server-host');
-  // The failed host's starts wait on its retry, not on "that host's own drain".
+  // The line names the operation's `undrainedHosts`; the failed host's retry line covers it.
   expect(lines[2]).toBe("Starts queued for host(s) other-host wait for that host's own drain.");
   expect(lines).toHaveLength(3);
 });

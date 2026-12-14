@@ -14,7 +14,11 @@ import {
 } from '@archon/core/operations/attention-queue';
 import { deleteProject } from '@archon/core/operations/project-delete';
 import { FileStoreUnsupportedError } from '@archon/workflows/file-store';
-import type { QueuedStartDrain } from '@archon/core/operations/queued-start-drain';
+import {
+  drainFailureReasons,
+  queuedStartDrainOf,
+  type QueuedStartDrain,
+} from '@archon/core/operations/queued-start-drain';
 import type { RunOperationDeps } from '@archon/core/operations/run-operations';
 import { homeBackupInstall, type HomeBackupDeps } from '@archon/core/operations/home-backup';
 import {
@@ -38,11 +42,13 @@ import {
   type OperatorOperations,
 } from '@archon/core/operations/operator-operations';
 import { triggerRetryDeps } from '@archon/core/operations/trigger-operations';
+import { runRestartDeps } from '@archon/core/operations/run-restart-operation';
+import { defaultTriggerHost } from '@archon/core/workflows/trigger-host';
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
 import type { IWorkflowStore } from '@archon/workflows/store';
+import type { SourceReceiptAcceptance } from '@archon/workflows/schemas/resource-start';
 import { cliActor } from '../utils/calling-node';
 import { readDataFile } from '../utils/data-file';
-import { drainFailureReasons } from '../utils/install-hosts';
 import { startWrittenStarts } from '../utils/workflow-host';
 import { writeJsonLine } from '../utils/stdout';
 import { inputFlag } from '../args';
@@ -302,12 +308,11 @@ async function refuseOnFileStore(): Promise<never> {
  * start reads the trusted forge env, so the drain builds its own executing host.
  */
 async function drainInstallStarts(forgeTrustedEnv: NodeJS.ProcessEnv): Promise<QueuedStartDrain> {
-  const [{ createCliWorkflowHost }, { spawnAdmitted }, { drainInstallHosts, queuedStartDrainOf }] =
-    await Promise.all([
-      import('../utils/workflow-host'),
-      import('../utils/spawn-admitted'),
-      import('../utils/install-hosts'),
-    ]);
+  const [{ createCliWorkflowHost }, { spawnAdmitted }, { drainInstallHosts }] = await Promise.all([
+    import('../utils/workflow-host'),
+    import('../utils/spawn-admitted'),
+    import('../utils/install-hosts'),
+  ]);
   const host = await createCliWorkflowHost({ forgeTrustedEnv });
   return queuedStartDrainOf(
     await drainInstallHosts(host, {
@@ -324,6 +329,29 @@ async function drainInstallStarts(forgeTrustedEnv: NodeJS.ProcessEnv): Promise<Q
  */
 export async function cliInstallDeps(): Promise<HomeBackupDeps & PermissionDeps> {
   return { install: homeBackupInstall(await getArchonVersion()), roleOf: async () => undefined };
+}
+
+/**
+ * Start what an operation wrote here, before the operation reads it back, as a settlement's
+ * starts are after the close. Their receipts are durable either way: a preparation that refused
+ * or failed is recorded on its binding, which the operation reports, so the failure is logged
+ * with the receipts rather than thrown over that report.
+ */
+function startedHere(
+  host: WorkflowHost,
+  operation: 'trigger_retry' | 'run_restart'
+): (written: readonly SourceReceiptAcceptance[]) => Promise<void> {
+  return async written => {
+    const failures = await startWrittenStarts(host, written);
+    if (failures.length > 0)
+      createLogger(`cli.${operation}`).warn(
+        {
+          receiptIds: written.map(({ receipt }) => receipt.id),
+          reasons: drainFailureReasons(failures),
+        },
+        `${operation}.start_failed`
+      );
+  };
 }
 
 /**
@@ -360,20 +388,13 @@ export async function operatorOperationCommand(
     itemConfig: { store: host.deps.store },
     ...(await cliInstallDeps()),
     store: host.deps.store,
-    // A retry's starts are prepared here, before the operation reads them back, as a
-    // settlement's starts are after the close. Their receipts are durable either way: a
-    // preparation that refused or failed is recorded on its binding, which the operation
-    // reports, so the failure is logged with the receipts rather than thrown over that report.
-    ...triggerRetryDeps(host, async written => {
-      const failures = await startWrittenStarts(host, written);
-      if (failures.length > 0)
-        createLogger('cli.trigger-retry').warn(
-          {
-            receiptIds: written.map(({ receipt }) => receipt.id),
-            reasons: drainFailureReasons(failures),
-          },
-          'trigger_retry.start_failed'
-        );
+    // A retry's starts are prepared here, before the operation reads them back.
+    ...triggerRetryDeps(host, startedHere(host, 'trigger_retry')),
+    // A restart is recorded for the host this install's starts default to, and prepared here,
+    // its run detached, before the operation reads it back, as a retry's starts are.
+    ...runRestartDeps(host, {
+      hostId: defaultTriggerHost().hostId,
+      started: startedHere(host, 'run_restart'),
     }),
   };
   return runOperationCommand(

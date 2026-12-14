@@ -20,7 +20,7 @@ import {
 import { RESOURCE_START_METADATA_KEY } from '@archon/workflows/schemas/resource-start';
 import { getDatabase, getDialect } from './connection';
 import { heldIntent } from './install-hold';
-import { launchRunsStep, stepRun } from './item-step';
+import { launchRunsStep, stepRun, storedStartCause } from './item-step';
 import { causingRunOf, steppedPast } from './item-stops';
 import type { TransactionQuery } from './resource-slots';
 import { parseStoredJson } from './stored-intent';
@@ -39,6 +39,8 @@ export interface StoredRefusedStart {
   refusedAt: string;
   /** The run on another item whose end or settled asks caused the start, or null. */
   causedBy: RefusalCause | null;
+  /** The run the start restarts, when `archon workflow restart` recorded it, or null. */
+  restartOf: string | null;
   /** `archon trigger retry` can start it again: it recorded its start (`refusedStartRetryable`). */
   retryable: boolean;
 }
@@ -53,7 +55,8 @@ export interface StoredRefusedStart {
  * Oldest refusal first, as `listStoredRefusedStarts` reads it.
  */
 export const refusedStartBindingsSql = `SELECT b.receipt_id, b.binding_id, b.host_id, b.intent, b.refusal,
-            b.updated_at, COALESCE(b.item_key, r.item_key) AS item_key
+            b.updated_at, COALESCE(b.item_key, r.item_key) AS item_key,
+            r.source_instance_id, r.source_actor
        FROM remote_agent_start_receipt_bindings b
        JOIN remote_agent_start_receipts r ON r.id = b.receipt_id
       WHERE b.preparation_status = 'rejected' AND b.refusal IS NOT NULL
@@ -74,6 +77,8 @@ export async function listStoredRefusedStarts(): Promise<StoredRefusedStart[]> {
     item_key: string;
     refusal: unknown;
     updated_at: string | Date;
+    source_instance_id: string | null;
+    source_actor: unknown;
   }>(refusedStartBindingsSql);
   const db = getDatabase();
   const query: TransactionQuery = (sql, params) => db.query(sql, params);
@@ -105,6 +110,11 @@ export async function listStoredRefusedStarts(): Promise<StoredRefusedStart[]> {
     )
       continue;
     const intent = heldIntent(row.intent);
+    const cause = storedStartCause({
+      id: String(row.receipt_id),
+      sourceInstanceId: row.source_instance_id,
+      sourceActor: row.source_actor,
+    });
     starts.push({
       receiptId: String(row.receipt_id),
       bindingId: row.binding_id,
@@ -116,6 +126,7 @@ export async function listStoredRefusedStarts(): Promise<StoredRefusedStart[]> {
       refusedAt: toIsoTimestamp(row.updated_at),
       causedBy:
         causedBy === undefined ? null : { runId: causedBy.runId, workflow: causedBy.workflow },
+      restartOf: cause?.kind === 'restart' ? cause.runId : null,
       retryable: refusedStartRetryable(row.intent, refusal.data),
     });
   }

@@ -122,7 +122,8 @@ describe('a lift drains the queued starts after the write', () => {
             return lifted ? { lifted: 'hold', hold: install, allows: [] } : { lifted: null };
           },
           listHolds: async () => ({ holds: [], allows: [] }),
-          listHeldStarts: async () => [],
+          // Unheld starts on three hosts; the drain covers h1 and h2 but not h3.
+          listHeldStarts: async () => ['h1', 'h2', 'h3'].map(hostId => start(hostId, hostId, [])),
         },
       },
       drainQueuedStarts: async () => {
@@ -132,7 +133,7 @@ describe('a lift drains the queued starts after the write', () => {
     };
   }
 
-  test('and reports the hosts it drained and the drains that failed; the lift stands', async () => {
+  test('and reports the hosts it drained, the drains that failed and the hosts it did not cover; the lift stands', async () => {
     const fake = deps(true);
     expect(await invokeOperation(lift, fake, {}, { kind: 'operator' }, 'cli')).toEqual({
       ok: true,
@@ -141,9 +142,10 @@ describe('a lift drains the queued starts after the write', () => {
         hold: install,
         allows: [],
         stillHeld: [],
-        waitingHosts: [],
+        waitingHosts: ['h1', 'h2', 'h3'],
         drainedHosts: ['h1'],
         failures: [{ hostId: 'h2', error: 'the queue did not read' }],
+        undrainedHosts: ['h3'],
       },
     });
     expect(fake.calls).toEqual(['lift', 'drain']);

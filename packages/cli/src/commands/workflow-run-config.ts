@@ -22,20 +22,11 @@ import type { ContinuationDeclaration } from './workflow-run-preflight';
 import { resolveRunIdArg, type WorkflowRunOptions } from './workflow-shared';
 
 /**
- * Whether a launch is a restart replaying its run's whole recorded config: the layer
- * (`configFromRun`, set by `applyRestartLane`) and the AI configuration it ran on. It keeps
- * that run's config without making it the item's.
- */
-export function replaysRestartedRun(options: WorkflowRunOptions): boolean {
-  return options.restartOf !== undefined && options.configFromRun === options.restartOf;
-}
-
-/**
  * The run config a launch starts with, and the step that records it on the item when the
  * launch changes the item's config (`itemStartConfig`): the sealed layer a detached parent
  * handed its child (the parent recorded it), a config the launch names (`--config`, or
  * `--config-from-run`), else, for a fresh start on an item, the config the item carries. A
- * restart replaying its run's config records nothing. A continuation restores its own
+ * continuation restores its own
  * recorded layer, so it takes none of these. The caller runs `record` once the launch has
  * registered its project and passed its refusals, so a dry run writes nothing.
  */
@@ -67,7 +58,6 @@ export async function resolveLaunchRunConfig(
     };
   }
   const named = namedRunConfig(host, options, configPath);
-  if (named && replaysRestartedRun(options)) return { runConfig: await named(), record: undefined };
   if (isContinuation) return { runConfig: undefined, record: undefined };
   return await itemStartConfig(
     host.deps.store,

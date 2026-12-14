@@ -13,7 +13,6 @@ import { getTriggersPath, readTriggerFileHosts } from '@archon/core/workflows/ru
 import type { StartedExecutor } from '@archon/core/workflows/start-executor';
 import type { QueuedStartDrain } from '@archon/core/operations/queued-start-drain';
 import { engineChangedSinceLoad } from './engine-fingerprint';
-import { redactCredentialText } from '@archon/paths/credential-redaction';
 
 /**
  * The hosts a drain from this process covers, and the trigger files that did not read.
@@ -75,38 +74,6 @@ export async function drainInstallHosts(
     }
   }
   return { hostIds, failures };
-}
-
-/**
- * The messages behind drain failures, for the operator's terminal. The store keeps only
- * the failed stage because configuration and provider errors can carry credentials, so
- * the text is redacted by `redactCredentialText` before it is shown.
- * Flattens the nested `AggregateError`s the drain builds, which carry no reason of their own.
- */
-export function drainFailureReasons(errors: readonly unknown[]): string {
-  const messages = (error: unknown): string[] =>
-    error instanceof AggregateError
-      ? error.errors.flatMap(messages)
-      : [error instanceof Error ? error.message : String(error)];
-  return errors
-    .flatMap(messages)
-    .map(message => redactCredentialText(message))
-    .join('; ');
-}
-
-/**
- * An install drain as an operation reports it (`QueuedStartDrain`): the hosts that drained,
- * leaving out each whose drain failed, and each failure with its reason redacted.
- */
-export function queuedStartDrainOf(drain: InstallHostsDrain): QueuedStartDrain {
-  const failed = new Set(drain.failures.map(failure => failure.hostId));
-  return {
-    hostIds: drain.hostIds.filter(hostId => !failed.has(hostId)),
-    failures: drain.failures.map(failure => ({
-      ...(failure.hostId === undefined ? {} : { hostId: failure.hostId }),
-      error: drainFailureReasons([failure.error]),
-    })),
-  };
 }
 
 /**

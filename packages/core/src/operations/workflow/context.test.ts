@@ -65,6 +65,8 @@ describe('run action authorization precedes effects and state validation', () =>
           abandon: () => operations.abandonWorkflow(run.id, actor),
           // Signal is an operator operation; it asks this rule before it writes.
           signal: () => operations.assertRunActionAllowed(run, actor, 'signal'),
+          // So is restart, before it writes the restart's start.
+          restart: () => operations.assertRunActionAllowed(run, actor, 'restart'),
         } satisfies Record<RunAction, () => Promise<unknown>>;
         await expect(calls[action]()).rejects.toBeInstanceOf(RunActionForbiddenError);
         expect(write).not.toHaveBeenCalled();
@@ -194,9 +196,11 @@ describe('starter, admin and operator can act through core', () => {
           abandon: () => operations.abandonWorkflow(run.id, actor),
           resume: () => operations.resumeWorkflow(run.id, actor),
           signal: () => operations.assertRunActionAllowed(run, actor, 'signal'),
+          restart: () => operations.assertRunActionAllowed(run, actor, 'restart'),
         } satisfies Record<RunAction, () => Promise<unknown>>;
         await calls[action]();
-        if (action === 'resume' || action === 'signal') expect(write).not.toHaveBeenCalled();
+        if (action === 'resume' || action === 'signal' || action === 'restart')
+          expect(write).not.toHaveBeenCalled();
         else expect(write).toHaveBeenCalledTimes(1);
       });
     }

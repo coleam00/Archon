@@ -15,6 +15,8 @@ export function startCauseText(cause: StartCause): string {
       return `after the asks of run ${cause.runId.slice(0, 8)} settled`;
     case 'run_fired':
       return `fired by run ${cause.runId.slice(0, 8)}${cause.node === null ? '' : ` (${cause.node})`}`;
+    case 'restart':
+      return `restart of run ${cause.runId.slice(0, 8)}`;
     case 'receipt':
       return `trigger ${cause.sourceInstanceId}`;
   }
@@ -28,6 +30,8 @@ export function startCauseText(cause: StartCause): string {
  */
 export function startOriginText(origin: RunStartOrigin): string {
   const { bindingId, cause } = origin;
+  // A restart's binding id is a fixed name, not a binding the operator wrote.
+  if (cause?.kind === 'restart') return startCauseText(cause);
   const named = cause?.kind === 'receipt' && cause.sourceInstanceId === bindingId;
   return cause === null || named
     ? `binding ${bindingId}`

@@ -35,26 +35,21 @@ function allowLine(allow: HoldAllow): string {
 function openedLines(
   result: {
     stillHeld: readonly HeldStart[];
-    waitingHosts: readonly string[];
     drainedHosts: readonly string[];
     failures: readonly QueuedStartDrain['failures'][number][];
+    undrainedHosts: readonly string[];
   },
   done: string
 ): string[] {
-  const covered = new Set([
-    ...result.drainedHosts,
-    ...result.failures.flatMap(failure => (failure.hostId === undefined ? [] : [failure.hostId])),
-  ]);
-  const elsewhere = result.waitingHosts.filter(hostId => !covered.has(hostId));
   return [
     ...(result.drainedHosts.length === 0
       ? []
       : [`Drained host(s) ${result.drainedHosts.join(', ')}.`]),
     ...result.failures.map(failure => drainFailureAdvice(failure, done)),
-    ...(elsewhere.length === 0
+    ...(result.undrainedHosts.length === 0
       ? []
       : [
-          `Work waits on host(s) ${elsewhere.join(', ')}, which no trigger file here names; each host's own drain starts it (archon trigger drain --host <host> where it runs).`,
+          `Work waits on host(s) ${result.undrainedHosts.join(', ')}, which no trigger file here names; each host's own drain starts it (archon trigger drain --host <host> where it runs).`,
         ]),
     ...result.stillHeld.map(
       start =>

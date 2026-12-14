@@ -222,7 +222,7 @@ describe('an entry no run holds that is not an ask', () => {
   const refusedLines = ['see the refusal: archon trigger inspect receipt-2'];
   const stoppedLines = [
     'stage-build failed: provider stream ended before settled',
-    'start it again from its record, which closes this: archon workflow run --supersedes run-9',
+    'start it again from its record, which closes this: archon workflow restart --run run-9',
   ];
 
   test('keeps its ref and item, and the text the server wrote for it', async () => {
@@ -241,6 +241,8 @@ describe('an entry no run holds that is not an ask', () => {
         pausedAt: '2026-12-01T10:00:00.000Z',
         lines: stoppedLines,
         stoppedIn: { runId: 'run-9', workflow: 'stage-build' },
+        // It failed with a known outcome, so its text offers the restart.
+        restartable: true,
       },
       {
         ref: 'refused:receipt-2:b-2',

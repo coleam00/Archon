@@ -3239,6 +3239,109 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/api/workflows/runs/restart': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Start a stopped run again from its record, by run id or by item: its workflow, message, inputs, definitions, item, base branch and checkout hand-off */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          'application/json': components['schemas']['RestartRunBody'];
+        };
+      };
+      responses: {
+        /** @description Done, or nothing changed because it already was */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['RestartRunResponse'];
+          };
+        };
+        /** @description The target is not one run or one item of one project */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['RunRestartRefusalError'];
+          };
+        };
+        /** @description The caller may not restart the run */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['RunRestartRefusalError'];
+          };
+        };
+        /** @description No run, project or item matches the target */
+        404: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['RunRestartRefusalError'];
+          };
+        };
+        /** @description The run has not ended, its record cannot describe a restart, its start was refused, or the item names no one stopped run */
+        409: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['RunRestartRefusalError'];
+          };
+        };
+        /** @description The body is not a JSON document */
+        415: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description Server error */
+        500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description The caller could not be looked up */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/api/items/config': {
     parameters: {
       query?: never;
@@ -7296,6 +7399,11 @@ export interface components {
         }
       | {
           /** @enum {string} */
+          kind: 'restart';
+          runId: string;
+        }
+      | {
+          /** @enum {string} */
           kind: 'receipt';
           receiptId: string;
           sourceInstanceId: string;
@@ -9017,11 +9125,13 @@ export interface components {
               kind: 'readd_label';
               label: string;
             };
+        problem?: string;
         reasonText: string;
         causedBy?: {
           runId: string;
           workflow: string;
         };
+        restartOf?: string;
         retryable: boolean;
       };
     };
@@ -9841,6 +9951,7 @@ export interface components {
                   kind: 'readd_label';
                   label: string;
                 };
+            problem?: string;
           };
           bindingRevision: string | null;
           snapshot: boolean;
@@ -10803,6 +10914,194 @@ export interface components {
           /** @enum {boolean} */
           all?: true;
         };
+    RestartRunResponse: {
+      runs: {
+        runId: string;
+        workflowName: string;
+        receiptId: string;
+        newRunId: string | null;
+        start: {
+          receiptId: string;
+          /** @enum {string} */
+          outcome: 'matched' | 'unmatched' | 'unsupported' | 'malformed';
+          reason?: string;
+          bindings: {
+            bindingId: string;
+            hostId: string | null;
+            workflow: string | null;
+            /** @enum {string} */
+            status: 'pending' | 'preparing' | 'failed' | 'rejected' | 'unmatched' | 'complete';
+            error: string | null;
+            retryable: boolean;
+          }[];
+          unread?: string;
+        };
+      }[];
+    };
+    RunRestartRefusalError: {
+      error: string;
+      refusal: components['schemas']['RunRestartRefusal'];
+    };
+    RunRestartRefusal:
+      | {
+          /** @enum {string} */
+          code: 'unknown_run';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'unknown_project';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'project_ambiguous';
+          message: string;
+          candidates: {
+            id: string;
+            name: string;
+          }[];
+        }
+      | {
+          /** @enum {string} */
+          code: 'unknown_item';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'item_unreadable';
+          message: string;
+          runIds: string[];
+        }
+      | {
+          /** @enum {string} */
+          code: 'no_run';
+          message: string;
+          runs: {
+            id: string;
+            workflow: string;
+            status: string;
+            startedAt: string;
+          }[];
+        }
+      | {
+          /** @enum {string} */
+          code: 'several_runs';
+          message: string;
+          runs: {
+            id: string;
+            workflow: string;
+            status: string;
+            startedAt: string;
+          }[];
+        }
+      | {
+          /** @enum {string} */
+          code: 'not_permitted';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'not_terminal';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'sub_run';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'pr_head';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'source_unreadable';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'source_missing';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'project_missing';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'no_start_user';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'refused';
+          message: string;
+          receiptId: string;
+          reason: string;
+          refusal?: {
+            reason: string;
+            limit?: {
+              name: string;
+              starts: number;
+              granted: number;
+              used: number;
+              bindingId: string;
+              workflow: string;
+              receiptId?: string;
+            };
+            fileSetting?: {
+              setting: string;
+              path: string;
+              /** @enum {string} */
+              origin: 'supplied' | 'project' | 'workflow_default' | 'pack_default';
+            };
+            checkoutHeld?: {
+              runId: string;
+              /** @enum {string} */
+              waitingFor?: 'preparation' | 'capacity' | 'asks' | 'waits';
+              itemKey?: string;
+              requestId?: string;
+            };
+            binding?: {
+              file: string;
+              reason: string;
+              fix: string;
+            };
+            route?:
+              | {
+                  /** @enum {string} */
+                  kind: 'redeliver';
+                  deliveryId: string;
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'resend';
+                  messageId: string;
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'readd_label';
+                  label: string;
+                };
+            problem?: string;
+          };
+        }
+      | {
+          /** @enum {string} */
+          code: 'input_invalid';
+          message: string;
+        };
+    RestartRunBody:
+      | {
+          run: string;
+        }
+      | {
+          project: string;
+          item: string;
+        };
     SetItemConfigResponse: {
       items: {
         item: {
@@ -10959,6 +11258,7 @@ export interface components {
           workflowName: string | null;
         }[];
       } | null;
+      undrainedHosts: string[];
     };
     SetCapacityBody: {
       resource: string;
@@ -11612,6 +11912,7 @@ export interface components {
         hostId?: string;
         error: string;
       }[];
+      undrainedHosts: string[];
     };
     AllowHoldBody: {
       project: string;
@@ -11780,6 +12081,7 @@ export interface components {
             hostId?: string;
             error: string;
           }[];
+          undrainedHosts: string[];
         }
       | {
           /** @enum {string} */
@@ -11915,6 +12217,7 @@ export interface components {
             hostId?: string;
             error: string;
           }[];
+          undrainedHosts: string[];
         };
     LiftHoldBody: {
       project?: string;
@@ -12053,6 +12356,11 @@ export interface components {
               kind: 'run_fired';
               runId: string;
               node: string | null;
+            }
+          | {
+              /** @enum {string} */
+              kind: 'restart';
+              runId: string;
             }
           | {
               /** @enum {string} */
@@ -12924,6 +13232,11 @@ export interface components {
               kind: 'run_fired';
               runId: string;
               node: string | null;
+            }
+          | {
+              /** @enum {string} */
+              kind: 'restart';
+              runId: string;
             }
           | {
               /** @enum {string} */

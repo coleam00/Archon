@@ -86,7 +86,7 @@ export function readPrHead(run: {
 }
 
 /**
- * Where a top-level run is started again: from its record (`workflow run --supersedes`), or,
+ * Where a top-level run is started again: from its record (`workflow restart`), or,
  * for a run started on a pull request's head, from its binding, which reads the head again. A
  * restart from the record has no lane that fetches a head, so it would run on the base branch;
  * the restart route refuses it, an unreadable head record included.

@@ -10,6 +10,8 @@ import {
 } from '@archon/core/workflows/sql-host';
 import { createWorkflowDeps, createWorkflowStore } from '@archon/core/workflows/store-adapter';
 import { triggerRetryDeps } from '@archon/core/operations/trigger-operations';
+import { runRestartDeps } from '@archon/core/operations/run-restart-operation';
+import { defaultTriggerHost } from '@archon/core/workflows/trigger-host';
 import * as codebaseDb from '@archon/core/db/codebases';
 import { getUserById } from '@archon/core/db/users';
 import { homeBackupInstall } from '@archon/core/operations/home-backup';
@@ -196,6 +198,18 @@ export function registerApiRoutes(
     // A retry's start is prepared by its host's drain, as an answer's starts are: on this
     // server's trigger host at its next continuation tick, or by another host's drain.
     ...triggerRetryDeps({ deps: createWorkflowDeps(), records: createWorkflowHostStore() }),
+    // A restart is recorded for this server's trigger host (`createResourceStarts`, the
+    // install's default host), whose drain prepares and admits it before the operation reads
+    // it back, so the answer names the new run.
+    ...runRestartDeps(
+      { deps: createWorkflowDeps(), records: createWorkflowHostStore() },
+      {
+        hostId: defaultTriggerHost().hostId,
+        started: async () => {
+          await drainQueuedStarts();
+        },
+      }
+    ),
     runTargets: { store: workflowStore, codebases: hostStore.codebases },
     continueRun: serverContinueRun(webAdapter),
     // Reported, not run here: the scheduler admits a signalled wait as due on its next tick,

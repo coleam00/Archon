@@ -280,7 +280,7 @@ describe.skipIf(!baseUrl)('workflow runs — real Postgres behavior', () => {
         },
       },
       { run: 'abc12345' },
-      { applies: () => true, statePhrase: 'any' }
+      { applies: () => true, statePhrase: 'any', takesAll: true }
     );
     expect(target).toMatchObject({ ok: false, refusal: { code: 'unknown_run' } });
   });

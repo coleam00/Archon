@@ -230,21 +230,25 @@ export function checkoutHeldText(held: CheckoutHeld): string {
 }
 
 /**
- * Why a start was refused: what its binding or the setting it is about names, else its code.
- * The binding's own reason beats the code, which says only the stage that failed. A refused
- * start's `reasonText` on the queue item is this text.
+ * Why a start was refused: what its binding or the setting it is about names, else its code,
+ * with what failed when the refusal recorded it (`problem`). The binding's own reason beats
+ * the code, which says only the stage that failed. A refused start's `reasonText` on the
+ * queue item is this text.
  */
 export function refusalReasonText({
   reason,
   fileSetting,
   binding,
+  problem,
 }: {
   reason: string;
   fileSetting?: FileSettingRefusal;
   binding?: TriggerFileReport;
+  problem?: string;
 }): string {
   if (binding !== undefined) return binding.reason;
-  return fileSetting === undefined ? refusalText(reason) : fileSettingReason(fileSetting);
+  if (fileSetting !== undefined) return fileSettingReason(fileSetting);
+  return problem === undefined ? refusalText(reason) : `${refusalText(reason)}: ${problem}`;
 }
 
 /** What clears a refusal, for the reasons whose fix the text can name. */
@@ -455,7 +459,7 @@ function failedLines(
     ];
   return [
     failed,
-    `start it again from its record, which closes this: ${command(`run --supersedes ${runId}`)}`,
+    `start it again from its record, which closes this: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'restart', runId)}`,
     `or with other inputs: ${command(`run ${shellWord(workflow)} --supersedes ${runId} --input <name>=<value>`)}`,
     show,
     readItem,
@@ -481,7 +485,7 @@ export function runFailedLines({
       ? 'it ran on no item, so nothing else shows this failure'
       : 'no stop on the item shows this failure, and no other step on it clears it',
     restart === 'record'
-      ? `to clear this, start it again from its record: ${command(`run --supersedes ${runId}`)}`
+      ? `to clear this, start it again from its record: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'restart', runId)}`
       : "to clear this, start it again with a new event its binding matches: it ran on a pull request's head, which a restart from its record cannot read",
     resumable
       ? `or resume it: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'resume', runId)}, or ${abandon}`
@@ -633,6 +637,8 @@ export function attentionItemWithoutRunLines(item: ItemWithoutRun): string[] {
 function refusedStartItemLines(
   item: Extract<AttentionQueueItem, { kind: 'refused_start' }>
 ): string[] {
+  if (item.start.restartOf !== undefined)
+    return refusedRestartLines(item.start, item.start.restartOf);
   const { receiptId, bindingId, workflow, itemKey, limit } = item.start;
   const what = `the start of ${workflow ?? 'its workflow'} on item ${itemKey} (binding ${bindingId}) was refused`;
   const lines =
@@ -665,11 +671,28 @@ function refusedStartItemLines(
 }
 
 /**
+ * A refused `archon workflow restart`: no trigger file or binding made it, so restarting the
+ * run again is what starts it, and any step on the item, that restart's included, clears it.
+ */
+function refusedRestartLines(
+  start: Extract<AttentionQueueItem, { kind: 'refused_start' }>['start'],
+  runId: string
+): string[] {
+  return [
+    `the restart of run ${runId} (${start.workflow ?? 'its workflow'}) on item ${start.itemKey} was refused: ${bindingRefusalText(start)}`,
+    ...refusalFixLines(start),
+    `once that is fixed, restart it again: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'restart', runId)}`,
+    `this clears when a step starts on item ${start.itemKey}`,
+    `see the refusal: archon trigger inspect ${start.receiptId}`,
+  ];
+}
+
+/**
  * Why a binding's start was refused, from its recorded refusal: the holder it names, else
  * `refusalReasonText`. Attention and a retry refused again both say it.
  */
 export function bindingRefusalText(
-  refusal: Pick<BindingRefusal, 'reason' | 'fileSetting' | 'binding' | 'checkoutHeld'>
+  refusal: Pick<BindingRefusal, 'reason' | 'fileSetting' | 'binding' | 'checkoutHeld' | 'problem'>
 ): string {
   return refusal.checkoutHeld === undefined
     ? refusalReasonText(refusal)

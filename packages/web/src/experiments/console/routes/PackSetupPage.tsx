@@ -223,7 +223,7 @@ const LIMIT_SOURCE: Record<ResourceSlot['source'], string> = {
 
 /**
  * What a set did, in words: the number it saved, each drain that failed and how to retry it,
- * and the starts still queued for a host this set did not drain, which wait for that host.
+ * and the set's `undrainedHosts`, whose queued starts wait for that host's own drain.
  */
 export function capacitySetLines(result: SetCapacityResponse): string[] {
   const lines = [
@@ -235,18 +235,10 @@ export function capacitySetLines(result: SetCapacityResponse): string[] {
         ? `A trigger file did not read, so its host was not drained: ${failure.error}`
         : `Draining host ${failure.hostId} failed: ${failure.error}. Its next pass tries again; archon trigger drain --host ${failure.hostId} retries now.`
     );
-  // A failed host is not in `drainedHosts`; its retry line above covers its queued starts.
-  const covered = new Set([
-    ...result.drainedHosts,
-    ...result.failures.flatMap(failure => (failure.hostId === undefined ? [] : [failure.hostId])),
-  ]);
-  const elsewhere = [
-    ...new Set(
-      (result.slot?.queued ?? []).map(start => start.hostId).filter(host => !covered.has(host))
-    ),
-  ];
-  if (elsewhere.length > 0)
-    lines.push(`Starts queued for host(s) ${elsewhere.join(', ')} wait for that host's own drain.`);
+  if (result.undrainedHosts.length > 0)
+    lines.push(
+      `Starts queued for host(s) ${result.undrainedHosts.join(', ')} wait for that host's own drain.`
+    );
   return lines;
 }
 

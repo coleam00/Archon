@@ -689,6 +689,7 @@ export async function refusedStartItems(
         ...refusal,
         reasonText: refusalReasonText(refusal),
         ...(start.causedBy === null ? {} : { causedBy: start.causedBy }),
+        ...(start.restartOf === null ? {} : { restartOf: start.restartOf }),
         retryable: start.retryable,
       },
     });

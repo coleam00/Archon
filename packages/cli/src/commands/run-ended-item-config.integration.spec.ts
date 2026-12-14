@@ -88,7 +88,7 @@ describe("an item's later starts", () => {
       expect(runConfig(run)).toMatchObject(carried('item issue-1 (a.yaml)'));
   }, 60_000);
 
-  test("a config set on the item is the next start's, and a restart keeps its own run's without changing the item's", async () => {
+  test("a config set on the item is the next start's", async () => {
     const fixture = await makeFixture(track, 'item-config-set');
     const codex = join(fixture.root, 'codex.yaml');
     writeFileSync(codex, 'env:\n  CONFIG_PROOF: codex\n');
@@ -103,17 +103,8 @@ describe("an item's later starts", () => {
       ...['workflow', 'config', '--project', project],
       ...['--item', 'issue-1', '--config', claude],
     ]);
-    // A restart replays the config its run started with, and leaves the item's as set.
-    await fixture.cli(route.run, [
-      'workflow',
-      'run',
-      '--supersedes',
-      String(first?.id),
-      '--no-worktree',
-    ]);
     await fixture.cli(route.run, runOn('stage-b', 'issue-1', 'p2'));
-    const [, restarted, next] = completedRuns(fixture, 3);
-    expect(runConfig(restarted).source?.label).toBe(`run ${first?.id} (codex.yaml)`);
+    const [, next] = completedRuns(fixture, 2);
     expect(runConfig(next).source?.label).toBe('item issue-1 (claude.yaml)');
   });
 

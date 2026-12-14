@@ -1,12 +1,16 @@
 /**
  * What a rejected binding preparation stores: the stage it failed at, and the typed reason when
- * the error has one. An exception's text is never stored; it can hold secret values.
+ * the error has one. A refusal at a bare stage also stores the error's text as `problem`, as an
+ * operator may see it: remote addresses and every secret Archon knows are masked
+ * (`redactCredentialText`), so the operator can tell what to fix without the server's log.
+ * `preparation_error` keeps only the stage, which `trigger fire` and older binaries read.
  */
 import { checkoutHeldBy, PromisedCheckoutError } from '@archon/isolation/types';
 import { NoDefaultProviderError } from '@archon/provider-contract';
 import { FileSettingError } from '@archon/workflows/pack-settings';
 import { PrHeadUnavailableError } from '@archon/workflows/pr-head-start';
 import { ForgeRequirementError } from '@archon/workflows/run-forge-access';
+import { redactCredentialText } from '@archon/paths/credential-redaction';
 import type { ResourceStartBindingIntent } from '@archon/workflows/schemas/resource-start';
 
 const PREPARATION_STAGES = ['run_as_user', 'run_configuration', 'launch_preparation'] as const;
@@ -39,7 +43,7 @@ export function forgeRefusalOf(error: unknown, intent: ResourceStartBindingInten
 
 /**
  * Why a rejected preparation refused its start, with the setting when a file names none, or who
- * held the checkout when it was promised to another start.
+ * held the checkout when it was promised to another start; else the stage, with what failed.
  */
 export function preparationRefusal(error: unknown, stage: PreparationStage) {
   if (error instanceof PromisedCheckoutError)
@@ -48,5 +52,6 @@ export function preparationRefusal(error: unknown, stage: PreparationStage) {
   if (error instanceof FileSettingError)
     return { refusal: 'file_setting_missing', fileSetting: error.fileSetting } as const;
   if (error instanceof NoDefaultProviderError) return { refusal: 'no_default_provider' } as const;
-  return { refusal: preparationStageFailure(stage) };
+  const text = error instanceof Error ? error.message : String(error);
+  return { refusal: preparationStageFailure(stage), problem: redactCredentialText(text) };
 }

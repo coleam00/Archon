@@ -497,7 +497,7 @@ describe('attention tool', () => {
     ).toMatchObject({ failedIn: failed.failedIn, failed: failed.failed });
     const answered = await tool.handler({ action: 'answer', item: failed.ref, choose: '["x"]' });
     expect(answered).toContain('takes no answer');
-    expect(answered).toContain(`archon workflow run --supersedes ${mine.id}`);
+    expect(answered).toContain(`archon workflow restart --run ${mine.id}`);
   });
 
   test("a stopped item's end command names the item's checkout and quotes its key", async () => {

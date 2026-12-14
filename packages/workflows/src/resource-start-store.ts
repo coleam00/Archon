@@ -201,6 +201,8 @@ export interface RefusedStart {
   refusal: BindingRefusal;
   refusedAt: string;
   causedBy: RefusalCause | null;
+  /** The run the start restarts, when it is `archon workflow restart`'s (`startCause`), or null. */
+  restartOf: string | null;
   /** `archon trigger retry` can start it again: it recorded its start (`refusedStartRetryable`). */
   retryable: boolean;
   codebase: { id: string; name: string; default_cwd: string } | null;
@@ -717,7 +719,7 @@ export interface IResourceStartStore extends IHandOffStore {
     ownerId: string;
     retryable: boolean;
     error: string;
-    /** The one preparation failure whose detail is stored: a refusal for the pack's forge needs. */
+    /** A refusal for the pack's forge needs, with the failures it names. */
     forgeRefusal?: ForgeRefusal;
     /**
      * Why a rejected start was refused. When the start was caused by a run's end or settled
@@ -731,6 +733,8 @@ export interface IResourceStartStore extends IHandOffStore {
     checkoutHeld?: CheckoutHeld;
     /** The binding's file, why it cannot start and the fix, recorded on the binding and the stop. */
     binding?: TriggerFileReport;
+    /** What failed, for a refusal at a bare preparation stage: the error's text, credentials masked. */
+    problem?: string;
   }): Promise<boolean>;
   resetStartBindingPreparation(input: {
     receiptId: string;

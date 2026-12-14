@@ -256,7 +256,7 @@ function evaluatedRefusal(
  * such a receipt starts the stage from the base branch instead. The binding's item
  * key goes to its own `item_key` column, and a start limit and the limit it grants to
  * `start_limit` and `grants_limit`; an older binary admits such a start without counting
- * it. A fire's `startOverrides` go to `start_overrides`, so an older binary runs the start
+ * it. A fire's or a restart's `startOverrides` go to `start_overrides`, so an older binary runs the start
  * on the config it would have chosen; `readStoredIntent` reverses them.
  */
 export function storableIntent(

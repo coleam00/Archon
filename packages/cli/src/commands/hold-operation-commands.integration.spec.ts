@@ -212,6 +212,7 @@ test('a fire under the hold is listed as held and starts exactly once after the 
     waitingHosts: ['host', 'other-host'],
     drainedHosts: ['host'],
     failures: [],
+    undrainedHosts: ['other-host'],
   });
   const admitted = (await host.deps.store.getStartReceipt(receiptId))?.bindings[0]?.disposition;
   if (admitted?.status !== 'admitted') throw new Error('Expected the lift to admit the held start');
@@ -431,6 +432,8 @@ test('a lift whose start fails still lifts, exits 0, and reports a failure, not 
     waitingHosts: ['host'],
     drainedHosts: [],
     failures: [{ hostId: 'host', error: expect.stringContaining('the executor did not start') }],
+    // The failed host is covered by its retry advice, not undrained.
+    undrainedHosts: [],
   });
   expect((await host.deps.store.listHolds()).holds).toEqual([]);
 });
