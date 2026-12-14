@@ -81,6 +81,8 @@ export const attentionRefusalSchema = z.discriminatedUnion('code', [
   }),
   /** Only an ask, or the open waits a completed run left, can be withdrawn. */
   z.object({ code: z.literal('not_withdrawable'), message: z.string() }),
+  /** Only an event wait takes a signal. */
+  z.object({ code: z.literal('not_event_wait'), message: z.string() }),
   /**
    * Only an open `wait: attention` pause a run holds takes labels: not a gate, an ask a
    * completed run left, or a pause from before pause identities.
@@ -111,6 +113,7 @@ export const attentionRefusals = refusalSet({
     item_moved: 'conflict',
     takes_no_answer: 'conflict',
     not_withdrawable: 'conflict',
+    not_event_wait: 'invalid',
     not_labelable: 'conflict',
     already_answered: 'conflict',
     answer_invalid: 'invalid',
@@ -146,7 +149,7 @@ async function closed(
   };
 }
 
-function unknownRef(ref: string) {
+export function unknownRef(ref: string) {
   return refuse({ code: 'unknown_ref', message: `Nothing has ref '${ref}'.` });
 }
 
@@ -157,14 +160,17 @@ function runDeleted(ref: string) {
   });
 }
 
-function notPermitted(ref: string, reason: string) {
+export function notPermitted(ref: string, reason: string) {
   return refuse({
     code: 'not_permitted',
     message: `You may not act on item '${ref}': ${reason}`,
   });
 }
 
-function itemClosed(ref: string, closedAs: z.infer<typeof attentionClosedAsSchema> | undefined) {
+export function itemClosed(
+  ref: string,
+  closedAs: z.infer<typeof attentionClosedAsSchema> | undefined
+) {
   return refuse({
     code: 'item_closed',
     message:
@@ -183,7 +189,7 @@ function takesNoAnswerRefusal(ref: string, item: TakesNoAnswerItem) {
   });
 }
 
-function itemMoved(ref: string, movedTo: string) {
+export function itemMoved(ref: string, movedTo: string) {
   return refuse({
     code: 'item_moved',
     message: `Item '${ref}' is over; its run now asks something else, as '${movedTo}'.`,

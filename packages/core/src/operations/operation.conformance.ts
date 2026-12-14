@@ -17,6 +17,7 @@ import type { IWorkflowStore } from '@archon/workflows/store';
 import type { IWorkflowHostStore } from '../workflows/host-store';
 import type { RunActor } from './run-authorization';
 import { attentionConformance } from './attention-operations.conformance';
+import { eventWaitConformance } from './event-wait-operations.conformance';
 import { triggerConformance } from './trigger-operations.conformance';
 import { capacityConformance } from './capacity-operations.conformance';
 import { isolationConformance } from './isolation-operations.conformance';
@@ -79,6 +80,7 @@ const CONFORMANCE_HOST_ID = 'conformance-host';
 /** Every operation family's fixtures. */
 const FIXTURES: readonly ((host: ConformanceHost) => void)[] = [
   attentionConformance,
+  eventWaitConformance,
   projectConformance,
   triggerConformance,
   runOperationsConformance,

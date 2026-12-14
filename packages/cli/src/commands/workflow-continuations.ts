@@ -3,7 +3,6 @@ import type { WorkflowResumeOptions } from '@archon/workflows/engine-port';
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
 import { toPersistedMessageMetadata } from '@archon/core/types';
 import { stat } from 'node:fs/promises';
-import { signalWorkflowWaitRequestSchema } from '@archon/core/schemas/workflow-run';
 import { resumeWorkflowContinuation } from '@archon/core/workflows/continuation-host';
 import {
   wakeDueWorkflowContinuations,
@@ -18,12 +17,13 @@ import { createLogger } from '@archon/paths';
 import { drainResourceStartHost } from '@archon/core/workflows/resource-start-host';
 import type { ItemWaitObserver, ObservedSourceReport } from '@archon/core/workflows/source-plugins';
 import type { StartedExecutor } from '@archon/core/workflows/start-executor';
-import { isWorkflowWaitContext } from '@archon/workflows/schemas/workflow-run';
 import { waitAboutText } from '@archon/workflows/schemas/item-wait';
 import type { WorkflowRun, WorkflowRunStatus } from '@archon/workflows/schemas/workflow-run';
 import type { WorkflowExecutionResult } from '@archon/workflows/schemas/workflow';
 import type { CancelledByNode } from '@archon/workflows/schemas/run-terminal-reason';
 import { deadlineWaitCursor, type WorkflowResumeCursor } from '@archon/workflows/store';
+import { eventWaitRef } from '@archon/workflows/attention-queue';
+import { pausedEventWait } from '@archon/workflows/schemas/run-wait';
 import { engineFingerprint } from '../utils/engine-fingerprint';
 import { writeStdout } from '../utils/stdout';
 import { drainFailureReasons, drainInstallHosts } from '../utils/install-hosts';
@@ -205,7 +205,6 @@ async function report(
   action: string,
   outcomes: SettledOutcome[],
   json: boolean,
-  signaled?: boolean,
   drainErrors: readonly string[] = []
 ): Promise<boolean> {
   const ok = passSucceeded(outcomes, drainErrors);
@@ -215,12 +214,6 @@ async function report(
       ok,
       action,
       accepted,
-      ...(signaled === undefined ? {} : { signaled }),
-      ...(signaled && !ok
-        ? {
-            hint: 'Signal retained. Retry archon workflow wake after resolving the refusal or failure.',
-          }
-        : {}),
       outcomes,
       ...drainFields(drainErrors),
     });
@@ -230,12 +223,38 @@ async function report(
     );
     for (const outcome of outcomes) console.log(describeOutcome(outcome));
     printDrainErrors(action, drainErrors);
-    if (signaled && !ok)
-      console.error(
-        'Signal retained. Retry archon workflow wake after resolving the refusal or failure.'
-      );
   }
   return ok;
+}
+
+/**
+ * Continue, from this process, the run whose event wait `workflow signal` just recorded at
+ * `ref`, as a wake pass continues a due wait. This is the host's work after the operation's
+ * write: the signal stands whatever this reports, and a refusal or failure here leaves the
+ * run to its owner, a server or `workflow wake`. A run no longer at that wait was continued
+ * by someone else, so it is not accepted here.
+ */
+export async function continueSignaledWait(
+  host: WorkflowHost,
+  ref: string,
+  runId: string
+): Promise<{ continuation: SettledOutcome; text: string }> {
+  let outcome: ContinuationWakeOutcome;
+  try {
+    const run = await host.deps.store.getWorkflowRun(runId);
+    const wait = run === null ? undefined : pausedEventWait(run);
+    outcome =
+      run === null || wait === undefined || eventWaitRef(run) !== ref
+        ? { runId, kind: 'not-accepted' }
+        : { runId, ...wakeAdmission(await admit(host, run, deadlineWaitCursor(wait))) };
+  } catch (error) {
+    outcome = { runId, kind: 'failed', error };
+  }
+  const continuation = await settle(outcome);
+  const retry = successful(continuation)
+    ? ''
+    : '\nThe signal stands; archon workflow wake retries the continuation.';
+  return { continuation, text: `Continuation: ${describeOutcome(continuation)}${retry}` };
 }
 
 /**
@@ -250,7 +269,6 @@ export interface WakeObservation {
 
 export async function workflowContinuationCommand(
   host: WorkflowHost,
-  action: 'wake' | 'signal',
   args: string[],
   values: Values,
   observation?: () => Promise<WakeObservation | undefined>,
@@ -259,7 +277,6 @@ export async function workflowContinuationCommand(
 ): Promise<number> {
   const json = values.json === true;
   try {
-    if (action === 'signal') return await signalEvent(host, args, values, json);
     // `--sources` names the sources file for this process only. The installed wake job
     // passes it, so a sources file need not live in ARCHON_HOME/.env, which every process on
     // the install reads and which wins over a process's own environment.
@@ -268,75 +285,11 @@ export async function workflowContinuationCommand(
     return await wake(host, args, values, json, await observation?.());
   } catch (error) {
     onFailure?.(errorMessage(error));
-    if (action === 'wake' && values.watch === true)
-      await recordWakeStartFailure(errorMessage(error));
-    if (json)
-      await writeJsonLine({ ok: false, action, signaled: false, error: errorMessage(error) });
+    if (values.watch === true) await recordWakeStartFailure(errorMessage(error));
+    if (json) await writeJsonLine({ ok: false, action: 'wake', error: errorMessage(error) });
     else console.error(errorMessage(error));
     return 1;
   }
-}
-
-async function signalEvent(
-  host: WorkflowHost,
-  args: string[],
-  values: Values,
-  json: boolean
-): Promise<number> {
-  const runId = args[0];
-  if (
-    !runId ||
-    args.length !== 1 ||
-    values.event === undefined ||
-    (values.occurrence === undefined && values['resume-at'] === undefined)
-  ) {
-    throw new Error(
-      'Usage: archon workflow signal <full-run-id> --event <name> (--occurrence <id> | --resume-at <ISO timestamp>) [--data <JSON>] [--json]'
-    );
-  }
-  let data: unknown;
-  if (typeof values.data === 'string') {
-    try {
-      data = JSON.parse(values.data);
-    } catch {
-      throw new Error('--data must be valid JSON');
-    }
-  }
-  const request = signalWorkflowWaitRequestSchema.parse({
-    occurrence: values.occurrence,
-    event: values.event,
-    resumeAt: values['resume-at'],
-    payload: data,
-  });
-  const { event, occurrence, resumeAt } = request;
-  const run = await host.deps.store.getWorkflowRun(runId);
-  const wait = run && isWorkflowWaitContext(run.metadata.wait) ? run.metadata.wait : undefined;
-  if (
-    !run ||
-    wait?.kind !== 'event' ||
-    wait.event !== event ||
-    (occurrence !== undefined && wait.pauseId !== occurrence) ||
-    (resumeAt !== undefined && wait.resumeAt !== resumeAt)
-  ) {
-    throw new Error(
-      'Run is not waiting on that event occurrence; use its full run id and current pauseId (or resumeAt for legacy waits)'
-    );
-  }
-  const { signaled } = await host.operations.signalWorkflowWait(runId, request, {
-    kind: 'operator',
-  });
-  if (!signaled)
-    throw new Error('Event occurrence is stale, expired, already signaled, or no longer paused');
-  let outcome: ContinuationWakeOutcome;
-  try {
-    outcome = {
-      runId,
-      ...wakeAdmission(await admit(host, run, deadlineWaitCursor(wait))),
-    };
-  } catch (error) {
-    outcome = { runId, kind: 'failed', error };
-  }
-  return (await report('signal', [await settle(outcome)], json, true)) ? 0 : 1;
 }
 
 /**
@@ -704,7 +657,7 @@ async function wakePass(
     drainErrors = await drainPass(host);
     errors.push(...drainErrors);
     const settled = await Promise.all(outcomes.map(settle));
-    const ok = await report('wake', settled, json, undefined, drainErrors);
+    const ok = await report('wake', settled, json, drainErrors);
     if (!ok && errors.length === 0)
       errors.push('a continuation failed; archon workflow runs shows which');
     return ok;

@@ -8,7 +8,6 @@ import {
   type ResumeRefusal,
   type WorkflowOperations,
 } from '@archon/core/operations/workflow-operations';
-import { signalWorkflowWaitRequestSchema } from '@archon/core/schemas/workflow-run';
 import { createSqlWorkflowHost } from '@archon/core/workflows/sql-host';
 import { createWorkflowStore } from '@archon/core/workflows/store-adapter';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
@@ -86,35 +85,6 @@ const resumeWorkflowRunRoute = createRoute({
   },
 });
 
-const signalWorkflowWaitRoute = createRoute({
-  method: 'post',
-  path: '/api/workflows/runs/{runId}/signal',
-  tags: ['Workflows'],
-  summary:
-    'Signal an external event awaited by a paused workflow run; use occurrence for an exact match',
-  request: {
-    params: z.object({ runId: z.string() }),
-    body: {
-      required: true,
-      content: {
-        'application/json': {
-          schema: signalWorkflowWaitRequestSchema,
-        },
-      },
-    },
-  },
-  responses: {
-    200: {
-      content: { 'application/json': { schema: workflowRunActionResponseSchema } },
-      description: 'Signal accepted; the scheduler will resume the workflow shortly',
-    },
-    400: jsonError('Run is not waiting on this event'),
-    403: jsonError('Run action forbidden'),
-    404: jsonError('Not found'),
-    500: jsonError('Server error'),
-  },
-});
-
 const requestEndTurnRoute = createRoute({
   method: 'post',
   path: '/api/workflows/runs/{runId}/end-turn',
@@ -170,15 +140,12 @@ export function registerRunControlRoutes(
     operations,
     webAdapter,
   }: {
-    operations: Pick<
-      WorkflowOperations,
-      'assertRunActionAllowed' | 'resumeWorkflow' | 'signalWorkflowWait'
-    >;
+    operations: Pick<WorkflowOperations, 'assertRunActionAllowed' | 'resumeWorkflow'>;
     webAdapter: WebAdapter;
   }
 ): void {
   const registerOpenApiRoute = openApiRouteRegistrar(app);
-  const { assertRunActionAllowed, resumeWorkflow, signalWorkflowWait } = operations;
+  const { assertRunActionAllowed, resumeWorkflow } = operations;
   // Ending a turn follows the cancel rule, but the refusal names what the caller asked for.
   const assertEndTurnAllowed = async (
     run: Parameters<WorkflowOperations['assertRunActionAllowed']>[0],
@@ -242,29 +209,6 @@ export function registerRunControlRoutes(
       if (refusal) return resumeRefused(c, refusal);
       getLog().error({ err: error, runId }, 'api.workflow_run_resume_failed');
       return apiError(c, 500, 'Failed to resume workflow run');
-    }
-  });
-
-  registerOpenApiRoute(signalWorkflowWaitRoute, async c => {
-    const runId = c.req.param('runId') ?? '';
-    const request = getValidatedBody(c, signalWorkflowWaitRequestSchema);
-    const { event } = request;
-    try {
-      const store = createWorkflowStore();
-      const run = await store.getWorkflowRun(runId);
-      if (!run) return apiError(c, 404, 'Workflow run not found');
-      const { signaled } = await signalWorkflowWait(runId, request, await resolveRunActor(c));
-      if (!signaled) {
-        return apiError(c, 400, `Run is not waiting on event '${event}'`);
-      }
-      return c.json({
-        success: true,
-        message: `Signaled '${event}'. The workflow will resume shortly.`,
-      });
-    } catch (error) {
-      if (error instanceof RunActionForbiddenError) return apiError(c, 403, error.message);
-      getLog().error({ err: error, runId, event }, 'signal_workflow_wait_api_failed');
-      return apiError(c, 500, 'Failed to signal workflow wait');
     }
   });
 

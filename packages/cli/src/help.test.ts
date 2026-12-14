@@ -704,7 +704,7 @@ Commands:
                              A refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }
   workflow resume <run-id>   Resume a failed, paused or killed run from completed nodes
   workflow wake [--watch] [--json] Wake due continuations across this install
-  workflow signal <full-run-id> Signal and wake an event wait; use --occurrence for an exact match
+  workflow signal --ref <ref> Signal the event wait a ref names, as workflow get and status show it
   workflow cancel --run <run-id> | --project <project> --item <key>
                              Stop a pending or running run (stops an owning process first; a queued one before it starts)
                              With --item: the item's pending or running run; refuses when several are
@@ -816,7 +816,7 @@ Commands:
 
 Options:
   --chat-project-id <id>     Confine chat workflow commands to a registered project ID; refused by the operator
-                             operations (attention --ref, answer --ref, withdraw, label, cancel, pause), whose scope is their input
+                             operations (attention --ref, answer --ref, withdraw, label, signal, cancel, pause), whose scope is their input
   --cwd <path>               Override working directory (default: current directory)
   --project <id|name>        Bind to a registered repository (see project list). Definitions come from the base branch
                              with --cwd's uncommitted changes on top; isolated execution uses the registered checkout.
