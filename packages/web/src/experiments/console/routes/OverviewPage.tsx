@@ -32,6 +32,7 @@ import { EmptyNote } from '../factory/ui/EmptyNote';
 import { useBoardItems } from '../factory/useBoardItems';
 import { useProjectAttention, waitingCount } from '../lib/pending-input';
 import type { Project } from '../primitives/project';
+import { projectPath } from '../primitives/run';
 import * as skill from '../skills';
 import { getPackGraph, type ItemRead, type PackGraph } from '../skills/items';
 import { useEntity } from '../store/cache';
@@ -55,7 +56,7 @@ export function NeedsYouLine({
   return (
     <p data-needs-you>
       <Link
-        to={`/console/p/${projectId}/needs-you`}
+        to={projectPath(projectId, 'needs-you')}
         className="text-console-13 text-accent-bright underline"
       >
         {String(count)} {count === 1 ? 'needs you' : 'need you'}

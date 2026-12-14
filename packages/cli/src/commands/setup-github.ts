@@ -45,9 +45,17 @@ export function generateWebhookSecret(): string {
 }
 
 /**
- * Collect GitHub credentials
+ * Collect GitHub credentials. App mode is offered only at home scope: the App is the
+ * install's identity, and the env loader refuses a repository's `.archon/.env` that sets
+ * any App key.
  */
-export async function collectGitHubConfig(): Promise<GitHubConfig> {
+export async function collectGitHubConfig(scope: 'home' | 'project'): Promise<GitHubConfig> {
+  if (scope === 'project') {
+    log.info(
+      'GitHub App settings belong to the install. Run `archon setup` without `--scope project` for App mode.'
+    );
+    return collectGitHubPatConfig();
+  }
   const mode = await select({
     message: 'GitHub authentication mode?',
     initialValue: 'pat',

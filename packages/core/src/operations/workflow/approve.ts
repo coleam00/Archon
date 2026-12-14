@@ -1,6 +1,6 @@
 import { captureApprovalResolved } from '@archon/paths';
 import {
-  authoredGateDecisions,
+  acceptedGateDecisions,
   isApprovalContext,
   isGateResolved,
   runAttention,
@@ -23,7 +23,7 @@ import {
   usageLimitNotAGateMessage,
   type GateAnswerOrigin,
 } from './answer-admission';
-import { answerRun, attentionSugarRequest } from './answer';
+import { AttentionAnswerInvalidError } from './answer';
 import {
   answeredGate,
   answerOccurrence,
@@ -81,18 +81,13 @@ export function assertApprovableContext(run: WorkflowRun): ApprovalContext {
       // is present; the check keeps that provable to the compiler.
       if (!approval) throw new Error('Workflow run is paused but missing approval context.');
       return approval;
-    case 'blocked_on_child':
-      // A parent blocked on a `workflow:` sub-run has no approvable gate of its
-      // own — the pause resolves automatically when the child run completes.
-      // Falling through to the generic branch would stamp a node_completed for the
-      // parent's workflow node with empty output (the child's real output is then
-      // discarded on resume) and orphan the still-paused child. Redirect the
-      // operator to the child run, where the actual gate lives.
-      throw new ChildRunRedirectError(run.id, [attention.childRunId], attention.nodeId, 'approve');
     case 'blocked_on_children':
-      // A fan-out parent waits on each unfinished child, and each child is answered by
-      // its own run id — never through the parent.
-      throw new ChildRunRedirectError(run.id, attention.childRunIds, attention.nodeId, 'approve');
+      // A parent blocked on sub-runs has no approvable gate of its own — the pause
+      // resolves automatically when its children finish. Falling through to the generic
+      // branch would stamp a node_completed for the parent's node with empty output (the
+      // children's real output is then discarded on resume) and orphan the still-paused
+      // children. Redirect the operator to each child's own item.
+      throw new ChildRunRedirectError(run.id, attention.childRunIds, attention.nodeId);
     case 'attention':
       throw new Error(
         `Run ${run.id} is paused at an attention wait, not a gate. Answer it in its form.`
@@ -124,18 +119,17 @@ export function assertApprovableContext(run: WorkflowRun): ApprovalContext {
   }
 }
 
+/** Refuse a decision the paused gate does not accept (`acceptedGateDecisions`). */
 export function assertDeclaredDecision(
   run: WorkflowRun,
   approval: ApprovalContext,
   decision: string
 ): void {
-  const declared = authoredGateDecisions(approval);
-  if (declared === undefined) return;
-  const declaredIds = declared.map(d => d.id);
-  if (!declaredIds.includes(decision)) {
-    throw new Error(
+  const accepted = acceptedGateDecisions(approval).map(d => d.id);
+  if (!accepted.includes(decision)) {
+    throw new AttentionAnswerInvalidError(
       `Run ${run.id}'s gate does not declare decision '${decision}'. Declared decisions: ` +
-        `${declaredIds.join(', ')}.`
+        `${accepted.join(', ')}.`
     );
   }
 }
@@ -158,8 +152,6 @@ export async function approveWorkflow(
 ): Promise<ApprovalOperationResult> {
   const comment = answerText(rawComment);
   const run = await ctx.getRunOrThrow(runId, 'operations.workflow_approve_lookup_failed');
-  const sugar = attentionSugarRequest(run, 'approve', comment);
-  if (sugar !== undefined) return answerRun(ctx, run, sugar, actor, origin, 'approve');
   await ctx.assertMayAct(run, actor, 'approve');
   assertAnswerAdmissible(run, origin);
   const approval = assertApprovable(run);
@@ -183,7 +175,8 @@ export async function approveWorkflow(
   let events: GateResolutionEvent[];
   switch (approval.type) {
     case 'writeback': {
-      // Engine-level container write-back gate: record the approval so the
+      // Legacy container write-back gate, for runs paused at it before write-back became
+      // an attention wait (removed by #7494). Record the approval so the
       // resumed executor applies the overlay diff to the live root. The gate discriminates
       // on the gate's OWN `metadata.approval.resolved` (set here) — NOT the run-wide
       // `approval_response`, which is kept only for backward-compat/telemetry (H1). NO
@@ -226,8 +219,8 @@ export async function approveWorkflow(
       };
       // Interactive loop gate — user input already stored in metadata for the next
       // iteration. Note: node_completed is NOT written here. The executor writes it
-      // when the AI emits the completion signal (meaning the user actually approved)
-      // — or, for a signal-bearing gate approved without feedback, at resume time
+      // when an iteration meets a completion channel — or, for a gate that paused on
+      // a completed iteration and is approved without feedback, at resume time
       // from the persisted signaledOutput (#2074). Writing it here would cause the
       // resume to skip the loop node entirely.
       events = [

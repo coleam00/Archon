@@ -23,7 +23,6 @@ import {
   updateWorkflowRun,
   updateWorkflowActivity,
   deleteOldWorkflowRuns,
-  deleteWorkflowRun,
 } from './workflow-run-writes';
 
 describe('workflow run writes', () => {
@@ -225,53 +224,6 @@ describe('workflow run writes', () => {
 
       await expect(deleteOldWorkflowRuns(30)).rejects.toThrow(
         'Failed to clean up old workflow runs: disk full'
-      );
-    });
-  });
-
-  describe('deleteWorkflowRun', () => {
-    test('deletes events then run within a transaction for terminal run', async () => {
-      mockQuery
-        .mockResolvedValueOnce(createQueryResult([{ status: 'completed' }])) // SELECT guard
-        .mockResolvedValueOnce(createQueryResult([{ open: 0 }])) // open asks guard
-        .mockResolvedValueOnce(createQueryResult([{ open: 0 }])) // open waits guard
-        .mockResolvedValueOnce(createQueryResult([])) // live descendants guard
-        .mockResolvedValueOnce(createQueryResult([])) // live adopters guard
-        .mockResolvedValueOnce(createQueryResult([])) // the item it moved on: none
-        .mockResolvedValueOnce(createQueryResult([], 0)) // the observer failures it closed: none
-        .mockResolvedValueOnce(createQueryResult([], 1)) // events DELETE
-        .mockResolvedValueOnce(createQueryResult([], 1)); // run DELETE
-
-      await deleteWorkflowRun('run-123');
-
-      expect(mockQuery).toHaveBeenCalledTimes(9);
-      const [selectSql] = mockQuery.mock.calls[0] as [string, unknown[]];
-      expect(selectSql).toContain('SELECT status');
-      const [eventsSql] = mockQuery.mock.calls[7] as [string, unknown[]];
-      expect(eventsSql).toContain('DELETE FROM remote_agent_workflow_events');
-      const [runsSql] = mockQuery.mock.calls[8] as [string, unknown[]];
-      expect(runsSql).toContain('DELETE FROM remote_agent_workflow_runs');
-    });
-
-    test('throws "not found" when run does not exist', async () => {
-      mockQuery.mockResolvedValueOnce(createQueryResult([])); // SELECT guard — empty
-
-      await expect(deleteWorkflowRun('missing')).rejects.toThrow('Workflow run not found: missing');
-    });
-
-    test('throws when run is not in terminal status', async () => {
-      mockQuery.mockResolvedValueOnce(createQueryResult([{ status: 'running' }])); // SELECT guard
-
-      await expect(deleteWorkflowRun('run-active')).rejects.toThrow(
-        "Cannot delete workflow run in 'running' status"
-      );
-    });
-
-    test('throws on database error', async () => {
-      mockQuery.mockRejectedValueOnce(new Error('constraint violation'));
-
-      await expect(deleteWorkflowRun('run-123')).rejects.toThrow(
-        'Failed to delete workflow run: constraint violation'
       );
     });
   });

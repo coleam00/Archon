@@ -22,11 +22,12 @@ import {
 } from './node-record-serialization';
 import { outputPathsFromRootFields } from './output-ref';
 
+/** A stored row whose data is already decoded to a record (`decodeEventData`). */
 export interface NodeRecordEventEnvelope {
   workflow_run_id: string;
   step_name?: string | null;
   event_type: string;
-  data?: unknown;
+  data?: Record<string, unknown>;
 }
 
 export interface ReadNodeRecordEvent {
@@ -181,41 +182,87 @@ export function readNodeRecordData(value: unknown): Record<string, unknown> {
   return decoded.data;
 }
 
+/** Why a node-state row's data holds no record its readers can use. */
+export type NodeRowFailure = 'not_json' | 'not_record' | 'invalid';
+
 /**
- * The record in a node row's data. A row whose data is not JSON holds no record, so every
- * node-row fold skips it, as resume reruns its node; the usage fold names it unreadable. Data
- * that decodes to something other than a record fails the read.
+ * A node-state row read by {@link readNodeRow}. A readable row carries its record, or none when
+ * it is not a node record at all (no step name, or another event type). An unreadable row says
+ * only which node it was for.
  */
-function readRecordData(data: unknown): Record<string, unknown> | undefined {
-  const decoded = decodeEventData(data);
-  if (decoded.readable) return decoded.data;
-  if (decoded.failure === 'not_json') return undefined;
-  throw decoded.error;
+export type NodeRowRead =
+  | { readable: true; record: ReadNodeRecordEvent | undefined }
+  | { readable: false; path: string; failure: NodeRowFailure };
+
+/**
+ * Warn that a stored row's data could not be read. It carries the error's name and the data's
+ * length, never the data or the error's message: a parse or validation message can quote the
+ * row's text, which may be a user's. The length is of the stored text: as read, or as the JSON
+ * a store that hands back decoded data (the file store) holds it as.
+ */
+export function warnUnreadableEventData(entry: {
+  errorName: string;
+  runId: string;
+  stepName: string | null | undefined;
+  data: unknown;
+}): void {
+  getLog().warn(
+    {
+      errorName: entry.errorName,
+      runId: entry.runId,
+      stepName: entry.stepName,
+      dataLength:
+        typeof entry.data === 'string' ? entry.data.length : JSON.stringify(entry.data)?.length,
+    },
+    'workflow.event_data_unreadable'
+  );
 }
 
 /**
- * A stored row's data (`decodeEventData`), or undefined after a warning when it is not JSON.
- * Every fold of a run's node rows treats such a row the same way: unreadable, so it folds by
- * its type only and the rows after it still count. The warning carries the error's name and
- * the data's length, never the data. Data that decodes to something other than a record fails.
+ * Read one node-state row: the one place that decides whether its data holds a record, for
+ * every fold that decides a node's state or outcome: the terminal record and run views, the
+ * unknown-outcome rule, the resume snapshot and usage. One row means the same thing to each.
+ * (A reader that only looks one record up, such as a skip's cause or a loop's previous
+ * iteration, reads it with `readNodeRecordEvent` and keeps its own handling of a row that does
+ * not read.)
+ *
+ * Data that is not JSON, that decodes to something other than a record, or whose record fails
+ * its check is unreadable, and all three get one policy. Each says only the row's type, so none
+ * can show what the node did: the engine does not know whether the node's side effect happened.
+ * A node whose latest row is unreadable is therefore a failure of kind `outcome_unknown` in the
+ * terminal fold, whatever the row's type: nothing continues the run by itself
+ * (`unknownOutcomes`), and an operator's resume by hand runs the node again. An unreadable row
+ * a later readable one supersedes only marks cost partial. Telling the three apart would need a
+ * reason a corrupt record differs from a corrupt document; there is none.
+ *
+ * Warns once each time it reads an unreadable row ({@link warnUnreadableEventData}); a reader
+ * that folds a row twice passes the read on rather than reading it again.
  */
-export function readNodeRowData(
+export function readNodeRow(
   runId: string,
-  row: { step_name?: string | null; data?: unknown }
-): Record<string, unknown> | undefined {
+  row: { step_name?: string | null; event_type: string; data?: unknown }
+): NodeRowRead {
+  const path = row.step_name;
+  const eventType = NODE_STATE_EVENT_TYPES.find(type => type === row.event_type);
+  if (!path || !eventType) return { readable: true, record: undefined };
   const decoded = decodeEventData(row.data);
-  if (decoded.readable) return decoded.data;
-  if (decoded.failure === 'not_record') throw decoded.error;
-  getLog().warn(
-    {
-      errorName: decoded.error.name,
-      dataLength: typeof row.data === 'string' ? row.data.length : undefined,
-      runId,
-      stepName: row.step_name,
-    },
-    'db.workflow_dag_node_output_parse_failed'
-  );
-  return undefined;
+  let failure: NodeRowFailure;
+  let errorName: string;
+  if (decoded.readable) {
+    try {
+      const envelope = { workflow_run_id: runId, step_name: path, event_type: eventType };
+      return { readable: true, record: readNodeRecordEvent({ ...envelope, data: decoded.data }) };
+    } catch (error) {
+      // Only the name is kept: a validation message can quote the values it rejected.
+      failure = 'invalid';
+      errorName = error instanceof Error ? error.name : typeof error;
+    }
+  } else {
+    failure = decoded.failure;
+    errorName = decoded.error.name;
+  }
+  warnUnreadableEventData({ errorName, runId, stepName: path, data: row.data });
+  return { readable: false, path, failure };
 }
 
 function projectSerializedData(raw: Record<string, unknown>): SerializedNodeData {
@@ -280,14 +327,17 @@ function lifecycleFor(
   return eventType satisfies never;
 }
 
+/**
+ * The node record in a row whose data is decoded; undefined for a row that is not a node record.
+ * Throws when the record fails its check. A fold of a run's node rows reads through
+ * {@link readNodeRow}, which owns what such a row means.
+ */
 export function readNodeRecordEvent(
   envelope: NodeRecordEventEnvelope
 ): ReadNodeRecordEvent | undefined {
   if (!envelope.step_name || !eventTypes.has(envelope.event_type)) return undefined;
   const eventType = envelope.event_type as SerializedNodeEvent['event_type'];
-  const recordData = readRecordData(envelope.data);
-  if (recordData === undefined) return undefined;
-  const raw = readableRequestEvidence(recordData, recordUsageKeys, {
+  const raw = readableRequestEvidence(envelope.data ?? {}, recordUsageKeys, {
     runId: envelope.workflow_run_id,
     path: envelope.step_name,
   });
@@ -346,9 +396,7 @@ export function readDeferredNodeUsageEvent(envelope: NodeRecordEventEnvelope):
   | undefined {
   if (!envelope.step_name || envelope.event_type !== DEFERRED_NODE_USAGE_EVENT_TYPE)
     return undefined;
-  const recordData = readRecordData(envelope.data);
-  if (recordData === undefined) return undefined;
-  const raw = readableRequestEvidence(recordData, recordUsageKeys, {
+  const raw = readableRequestEvidence(envelope.data ?? {}, recordUsageKeys, {
     runId: envelope.workflow_run_id,
     path: envelope.step_name,
   });

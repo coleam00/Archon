@@ -3,11 +3,10 @@
  */
 import { z } from 'zod';
 import { tokenUsageSchema } from '@archon/provider-contract';
-import { approvalDecisionConfigSchema } from './gate-node';
+import { approvalDecisionConfigSchema, getApprovalDecisions } from './gate-node';
 import { nodeExecutionMetadataSchema } from './node-execution';
 import { suspendReasonSchema } from './node-state';
 import { recordSurfaceSchema } from './record-surface';
-import { isTerminalRunStatus, type WorkflowRunStatus } from './run-status';
 import { bodySessionCursorAncestrySchema, bodySessionCursorsSchema } from './run-wait';
 
 /**
@@ -34,22 +33,22 @@ const approvalContextBaseSchema = z.object({
    * pointer each variant carries:
    *  - `approval`         — a DAG approval node awaiting a human decision.
    *  - `interactive_loop` — an interactive loop gate.
-   *  - `writeback`        — the ENGINE-level container write-back gate (Phase C):
-   *    no DAG node behind it (`nodeId` is the synthetic `__writeback__`), the
-   *    overlay diff of a finished container run awaiting approve→apply / reject→
-   *    discard. Reuses the approve/reject CAS machinery; the executor's resume
-   *    path branches on the persisted `pending_writeback` marker, not this node.
+   *  - `writeback`        — the legacy container write-back gate (`nodeId` is the
+   *    synthetic `__writeback__`). No binary writes it any more: write-back is now an
+   *    attention wait (dag/container-gate.ts). It is still read so runs paused at it
+   *    before that change resolve through approve and reject; issue 7494 removes it.
    *  - `child_workflow`   — a `workflow:` sub-run node (#2121 Phase 2) whose CHILD
    *    run paused at its own gate. The parent pauses "blocked on child"; `nodeId`
-   *    is the parent's workflow node, `childRunId` the paused child. The reviewer
-   *    approves the CHILD by run id; when the child terminates, the parent_run_id
-   *    auto-resume hook re-enters the parent (executor.ts), which re-runs the
-   *    workflow node, finds the child terminal, and threads its output. NO
-   *    node_completed is written for the parent's node on this pause.
+   *    is the parent's workflow node, `childRunId` the paused child. When the child
+   *    terminates, the parent_run_id auto-resume hook re-enters the parent, which
+   *    re-runs the workflow node, finds the child terminal, and threads its output.
+   *    NO node_completed is written for the parent's node on this pause.
    *  - `fan_out`          — a `fan_out:` workflow node (#4044) whose children have not
    *    all finished because some paused. `nodeId` is the fan-out node, `childRunIds`
-   *    the children it waits on. Each child is answered by its own run id; the parent
-   *    re-enters once `isFanOutBlockReleased` holds and joins as usual.
+   *    the children it waits on. The parent re-enters once `isChildBlockReleased` holds
+   *    and joins as usual.
+   *  `child_workflow` and `fan_out` are written only by older builds: the engine now
+   *  pauses on a `children` wait. `readChildBlock` still reads them so such a run resumes.
    */
   type: suspendReasonSchema.optional(),
   /**
@@ -124,14 +123,14 @@ const approvalContextBaseSchema = z.object({
   resolved: z.enum(['approved', 'rejected']).nullable().optional(),
   /**
    * Audit facts of the answer that set `resolved`: the surface it arrived through
-   * (`cli`, `api`, `manage_run`, or a chat platform id) and when it was committed. Never
+   * (`cli`, `api`, `attention_tool`, or a chat platform id) and when it was committed. Never
    * who answered. Replaced with the rest of the context by the next pause.
    */
   answeredVia: recordSurfaceSchema.optional(),
   answeredAt: z.string().optional(),
   /**
-   * Interactive-loop only. True when the iteration this gate paused on emitted the
-   * completion signal (detectCompletionSignal / until_bash exit 0). Read at resume by
+   * Interactive-loop only. True when the iteration this gate paused on met a
+   * completion channel (until_bash exit 0, or until_field true). Read at resume by
    * executeLoopNode/executeLoopGroupNode: a signal-bearing gate approved WITHOUT feedback
    * finalizes the node from `signaledOutput` instead of re-running. Cleared by the next
    * fresh pause the same way `resolved` is — the whole approval object is replaced.
@@ -242,6 +241,18 @@ export function authoredGateDecisions(
   return approval.decisionsAuthored === true ? approval.decisions : undefined;
 }
 
+/** One decision a gate offers: its id, and the label its author gave it. */
+export type ApprovalDecision = NonNullable<ApprovalContext['decisions']>[number];
+
+/**
+ * The decisions a paused gate accepts: those its author declared, else the default pair
+ * `getApprovalDecisions` gives a gate that declares none. Admission refuses any other
+ * (`assertDeclaredDecision`), so a surface that offers these offers nothing the gate refuses.
+ */
+export function acceptedGateDecisions(approval: ApprovalContext): readonly ApprovalDecision[] {
+  return authoredGateDecisions(approval) ?? getApprovalDecisions({});
+}
+
 /**
  * True when the run's current approval gate has already been resolved
  * (approved, or rejected with a staged on_reject rework) and the run is
@@ -267,46 +278,4 @@ export function isApprovalContext(val: unknown): val is ApprovalContext {
     typeof (val as Record<string, unknown>).message === 'string' &&
     approvalDecisionsSchema.safeParse(val).success
   );
-}
-
-/**
- * True when `run` is currently paused blocked on the child sub-run `childRunId`
- * (#2121 Phase 2) — i.e. a `paused` run whose `metadata.approval` is a
- * `child_workflow` gate pointing at that child, or a `fan_out` gate listing it in
- * `childRunIds`. This is the single source of the
- * "parent blocked on this child" invariant, shared by the abandon-strand detector
- * (`findParentBlockedOn`, @archon/core) and the auto-resume hook
- * (`maybeResumeParentRun`, @archon/workflows) so the two cannot drift if the gate
- * shape changes. Reads defensively from possibly-malformed metadata.
- */
-export function isRunBlockedOnChild(
-  run: { status: WorkflowRunStatus; metadata?: Record<string, unknown> },
-  childRunId: string
-): boolean {
-  if (run.status !== 'paused') return false;
-  const approval = run.metadata?.approval;
-  if (!isApprovalContext(approval)) return false;
-  if (approval.type === 'child_workflow') return approval.childRunId === childRunId;
-  if (approval.type === 'fan_out') return approval.childRunIds?.includes(childRunId) === true;
-  return false;
-}
-
-/**
- * True when a parent paused on a `fan_out` gate should continue: every child it waits
- * on is terminal (or has no row), or a slot is free for an unspawned item. A paused
- * child holds its `max_parallel` slot, so with `unspawnedItems > 0` one finished child
- * is enough to let the next item start. `childStatus` returns undefined for a missing row.
- * False for every other gate type.
- */
-export function isFanOutBlockReleased(
-  approval: ApprovalContext,
-  childStatus: (childRunId: string) => WorkflowRunStatus | undefined
-): boolean {
-  if (approval.type !== 'fan_out') return false;
-  const ids = approval.childRunIds ?? [];
-  const finished = ids.filter(id => {
-    const status = childStatus(id);
-    return status === undefined || isTerminalRunStatus(status);
-  }).length;
-  return finished === ids.length || ((approval.unspawnedItems ?? 0) > 0 && finished > 0);
 }

@@ -1,5 +1,10 @@
 import { describe, test, expect } from 'bun:test';
-import { summarizeOverlayChanges, applyOverlayChanges } from './overlay';
+import { existsSync, mkdtempSync, readdirSync, statSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { getArchonTempPath } from '@archon/paths';
+import { trackTempRoots } from '@archon/paths/test-utils';
+import { summarizeOverlayChanges, applyOverlayChanges, applyOwner } from './overlay';
 import { extractDockerError, type DockerRunner, type DockerExecResult } from './docker-exec';
 import { IsolationFailure, isKnownIsolationError } from '../errors';
 
@@ -34,10 +39,6 @@ describe('summarizeOverlayChanges', () => {
     expect(joined).toContain('/tmp/ops:/lower:ro');
     expect(joined).toContain('archon-runner:test');
     expect(joined).toContain('--entrypoint bash');
-    // Defense-in-depth: the helper drops all caps, has no network, no new privileges.
-    expect(joined).toContain('--cap-drop ALL');
-    expect(joined).toContain('--network none');
-    expect(joined).toContain('--security-opt no-new-privileges');
   });
 
   test('caps each list at 200 entries and flags truncated with the true totalCount', async () => {
@@ -76,7 +77,7 @@ describe('applyOverlayChanges', () => {
       stdout: records(['A', 'a.txt'], ['M', 'b.txt'], ['D', 'c.txt']),
       stderr: '',
     });
-    const summary = await applyOverlayChanges(docker, TARGET);
+    const summary = await applyOverlayChanges(docker, TARGET, undefined);
     expect(summary.filesApplied).toBe(2);
     expect(summary.filesDeleted).toBe(1);
     const joined = docker.calls[0]?.join(' ') ?? '';
@@ -96,7 +97,9 @@ describe('applyOverlayChanges', () => {
       const docker = fakeDocker(() => {
         throw failure;
       });
-      const error = await applyOverlayChanges(docker, TARGET).catch((error: unknown) => error);
+      const error = await applyOverlayChanges(docker, TARGET, undefined).catch(
+        (error: unknown) => error
+      );
       expect(error).toBeInstanceOf(Error);
       if (!(error instanceof Error)) throw new Error('expected partial apply failure');
       expect(error.message).toContain(`${count} path(s) confirmed completed`);
@@ -113,18 +116,137 @@ describe('applyOverlayChanges', () => {
       stdout: records(['A', 'a.txt']),
       stderr: 'skipped opaque dir foo/',
     });
-    const summary = await applyOverlayChanges(docker, TARGET);
+    const summary = await applyOverlayChanges(docker, TARGET, undefined);
     expect(summary.warnings).toEqual(['skipped opaque dir foo/']);
   });
 });
 
-test.each([summarizeOverlayChanges, applyOverlayChanges])(
-  '%s propagates unexpected runner failures unchanged',
-  async operation => {
+/**
+ * The hardening options a helper's argv sets before `image`, in either the
+ * `--flag value` or the `--flag=value` form, so no spelling slips past.
+ */
+function hardening(argv: string[], image = TARGET.image): Record<string, string[]> {
+  const options = argv.slice(0, argv.indexOf(image));
+  const out: Record<string, string[]> = {};
+  options.forEach((arg, i) => {
+    const [flag = '', inline] = arg.split(/=(.*)/s);
+    // A boolean flag: any form of it is reported, so the comparison below fails.
+    if (flag === '--privileged') (out[flag] ??= []).push(inline ?? 'true');
+    if (!['--cap-add', '--cap-drop', '--network', '--security-opt'].includes(flag)) return;
+    (out[flag] ??= []).push(inline ?? options[i + 1] ?? '');
+  });
+  return out;
+}
+
+// Each helper drops every capability, then adds back only what its mode needs to
+// get past the host user's file modes on a rootful daemon (#7602).
+test.each([
+  [
+    'summary',
+    (docker: DockerRunner) => summarizeOverlayChanges(docker, TARGET),
+    ['DAC_READ_SEARCH'],
+  ],
+  [
+    'apply',
+    (docker: DockerRunner) => applyOverlayChanges(docker, TARGET, undefined),
+    ['CHOWN', 'DAC_OVERRIDE'],
+  ],
+] as const)('the %s helper keeps only its own capabilities', async (_mode, operation, caps) => {
+  const docker = fakeDocker({ stdout: '', stderr: '' });
+  await operation(docker);
+  const flags = hardening(docker.calls[0] ?? []);
+  flags['--cap-add']?.sort();
+  expect(flags).toEqual({
+    '--cap-drop': ['ALL'],
+    '--cap-add': [...caps],
+    '--network': ['none'],
+    '--security-opt': ['no-new-privileges'],
+  });
+});
+
+test.each([
+  ['summary', (docker: DockerRunner) => summarizeOverlayChanges(docker, TARGET)],
+  ['apply', (docker: DockerRunner) => applyOverlayChanges(docker, TARGET, undefined)],
+] as const)(
+  'the %s helper propagates unexpected runner failures unchanged',
+  async (_mode, operation) => {
     const failure = new ReferenceError('broken runner');
     const docker = fakeDocker(() => {
       throw failure;
     });
-    await expect(operation(docker, TARGET)).rejects.toBe(failure);
+    await expect(operation(docker)).rejects.toBe(failure);
   }
 );
+
+describe('applyOwner', () => {
+  const trackTempRoot = trackTempRoots();
+
+  /** The uid a file this process creates gets, whoever runs the suite. */
+  function ownUid(): number {
+    const dir = trackTempRoot(mkdtempSync(join(tmpdir(), 'apply-owner-uid-')));
+    writeFileSync(join(dir, 'f'), '');
+    return statSync(join(dir, 'f')).uid;
+  }
+
+  /** Stands in for the daemon: the probe container's `touch` lands as this process. */
+  function daemon(writes = true): DockerRunner & { calls: string[][] } {
+    const calls: string[][] = [];
+    const runner = (async (args: string[]) => {
+      calls.push(args);
+      const mount = args[args.indexOf('-v') + 1] ?? '';
+      if (writes) writeFileSync(join(mount.slice(0, mount.lastIndexOf(':')), 'written'), '');
+      return { stdout: '', stderr: '' };
+    }) as DockerRunner & { calls: string[][] };
+    runner.calls = calls;
+    return runner;
+  }
+
+  const probes = (): string[] =>
+    existsSync(getArchonTempPath())
+      ? readdirSync(getArchonTempPath()).filter(n => n.startsWith('apply-owner-'))
+      : [];
+
+  test('hands nothing back when the daemon already writes as the host user', async () => {
+    const docker = daemon();
+    const uid = ownUid();
+    expect(await applyOwner(docker, 'img', { uid, gid: 7 })).toBeUndefined();
+    // The probe runs with exactly the apply helper's privileges.
+    const flags = hardening(docker.calls[0] ?? [], 'img');
+    flags['--cap-add']?.sort();
+    expect(flags).toEqual({
+      '--cap-drop': ['ALL'],
+      '--cap-add': ['CHOWN', 'DAC_OVERRIDE'],
+      '--network': ['none'],
+      '--security-opt': ['no-new-privileges'],
+    });
+    expect(probes()).toEqual([]);
+  });
+
+  // A rootful daemon: the helper's file is root's, not the host user's (#7602).
+  test('hands everything to the host user when the daemon writes as someone else', async () => {
+    const host = { uid: ownUid() + 1, gid: 7 };
+    expect(await applyOwner(daemon(), 'img', host)).toBe(host);
+    expect(probes()).toEqual([]);
+  });
+
+  test('asks nothing where the host has no uids', async () => {
+    const docker = daemon();
+    expect(await applyOwner(docker, 'img', undefined)).toBeUndefined();
+    expect(docker.calls).toEqual([]);
+  });
+
+  test.each([
+    [
+      'the probe container fails',
+      async () => {
+        throw new IsolationFailure('unclassified', 'docker run failed', new Error('boom'));
+      },
+    ],
+    ['the probe writes nothing', daemon(false)],
+  ] as const)('refuses when %s', async (_case, docker) => {
+    await expect(applyOwner(docker, 'img', { uid: ownUid(), gid: 7 })).rejects.toThrow(
+      'Write-back apply refused before writing'
+    );
+    expect(probes()).toEqual([]);
+  });
+});

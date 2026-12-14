@@ -14,16 +14,30 @@ import {
 } from '@archon/core/workflows/resource-start-host';
 import type { StartedExecutor } from '@archon/core/workflows/start-executor';
 import { createLogger } from '@archon/paths';
+import { redactCredentialText } from '@archon/paths/credential-redaction';
+import type { QueuedStartDrain } from '@archon/core/operations/queued-start-drain';
 import { HeadlessPlatform } from '@archon/core/workflows/headless-platform';
 
 const log = createLogger('resource-start-hosting');
 
+/** How the pass that covered a drain request ended: `error` when it failed (it is logged too). */
+export interface ResourceStartDrainOutcome {
+  hostId: string;
+  error?: unknown;
+}
+
 export interface ServerResourceStartHost {
   /**
    * Run a host pass, or schedule one more if a pass is in flight. Resolves when the
-   * pass that covers this request ends; admitted runs keep executing afterwards.
+   * pass that covers this request ends, with how it ended; admitted runs keep executing
+   * afterwards.
    */
-  requestDrain(): Promise<void>;
+  requestDrain(): Promise<ResourceStartDrainOutcome>;
+  /**
+   * `requestDrain`, as a capacity change reports it: this host, and its failure redacted for
+   * whoever reads it. The failures behind it are in the log.
+   */
+  drain(): Promise<QueuedStartDrain>;
 }
 
 export function createServerResourceStartHost(
@@ -77,28 +91,41 @@ export function createServerResourceStartHost(
     return { pid: process.pid };
   };
 
-  let running: Promise<void> | undefined;
+  let running: Promise<ResourceStartDrainOutcome> | undefined;
   let again = false;
-  const pass = async (): Promise<void> => {
+  // A request made during a pass is covered by the pass after it, so the last pass's
+  // outcome is every waiting request's.
+  const pass = async (): Promise<ResourceStartDrainOutcome> => {
+    let outcome: ResourceStartDrainOutcome;
     do {
       again = false;
+      outcome = { hostId };
       try {
         await drainResourceStartHost({ ...host, hostId, startAdmitted });
       } catch (error) {
         log.error({ err: error as Error, hostId }, 'resource_start.drain_failed');
+        outcome = { hostId, error };
       }
     } while (again);
     running = undefined;
+    return outcome;
   };
 
-  return {
-    requestDrain(): Promise<void> {
-      if (running) {
-        again = true;
-        return running;
-      }
-      running = pass();
+  const requestDrain = (): Promise<ResourceStartDrainOutcome> => {
+    if (running) {
+      again = true;
       return running;
+    }
+    running = pass();
+    return running;
+  };
+  return {
+    requestDrain,
+    async drain(): Promise<QueuedStartDrain> {
+      const { error } = await requestDrain();
+      if (error === undefined) return { hostIds: [hostId], failures: [] };
+      const reason = error instanceof Error ? error.message : String(error);
+      return { hostIds: [hostId], failures: [{ hostId, error: redactCredentialText(reason) }] };
     },
   };
 }

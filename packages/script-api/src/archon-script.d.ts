@@ -2688,6 +2688,7 @@ declare module 'archon:script' {
         readonly owner: 'reachable' | 'unreachable' | 'unknown' | null;
       } | null;
       readonly waitsForRunLimit: boolean;
+      readonly movesItem: boolean;
     }>;
     readonly skipped: ReadonlyArray<{
       readonly requestId: string;
@@ -2758,7 +2759,9 @@ declare module 'archon:script' {
     }>;
     readonly waits: ReadonlyArray<{
       readonly event: string;
-      readonly about: string;
+      readonly about: string | {
+        readonly branch: string;
+      };
       readonly subject: {
         readonly kind: 'pr' | 'issue';
         readonly number: number;
@@ -2868,6 +2871,10 @@ declare module 'archon:script' {
         readonly occurrence: string;
       };
       readonly message: string;
+      readonly decisions: ReadonlyArray<{
+        readonly id: string;
+        readonly label?: string;
+      }>;
     } | {
       readonly kind: 'usage_limit';
       readonly ref: string;
@@ -3048,7 +3055,9 @@ declare module 'archon:script' {
       };
       readonly waits: ReadonlyArray<{
         readonly event: string;
-        readonly about: string;
+        readonly about: string | {
+          readonly branch: string;
+        };
       }>;
       readonly deadline: string;
     } | {
@@ -3082,6 +3091,7 @@ declare module 'archon:script' {
         readonly used: number;
         readonly bindingId: string;
         readonly workflow: string;
+        readonly receiptId?: string;
       };
       readonly refused?: ReadonlyArray<{
         readonly receiptId: string;
@@ -3105,6 +3115,7 @@ declare module 'archon:script' {
         readonly reason: string;
         readonly fix: string;
       }>;
+      readonly cause?: string;
       readonly failed?: {
         readonly error: string | null;
         readonly outcomeUnknown?: ReadonlyArray<string>;
@@ -3172,6 +3183,7 @@ declare module 'archon:script' {
           readonly used: number;
           readonly bindingId: string;
           readonly workflow: string;
+          readonly receiptId?: string;
         };
         readonly fileSetting?: {
           readonly setting: string;
@@ -3189,11 +3201,22 @@ declare module 'archon:script' {
           readonly reason: string;
           readonly fix: string;
         };
+        readonly route?: {
+          readonly kind: 'redeliver';
+          readonly deliveryId: string;
+        } | {
+          readonly kind: 'resend';
+          readonly messageId: string;
+        } | {
+          readonly kind: 'readd_label';
+          readonly label: string;
+        };
         readonly reasonText: string;
         readonly causedBy?: {
           readonly runId: string;
           readonly workflow: string;
         };
+        readonly retryable: boolean;
       };
     } | {
       readonly kind: 'preparation_lost';
@@ -3763,6 +3786,7 @@ declare module 'archon:script' {
           readonly owner: 'reachable' | 'unreachable' | 'unknown' | null;
         } | null;
         readonly waitsForRunLimit: boolean;
+        readonly movesItem: boolean;
       }>;
       readonly skipped: ReadonlyArray<{
         readonly requestId: string;
@@ -3833,7 +3857,9 @@ declare module 'archon:script' {
       }>;
       readonly waits: ReadonlyArray<{
         readonly event: string;
-        readonly about: string;
+        readonly about: string | {
+          readonly branch: string;
+        };
         readonly subject: {
           readonly kind: 'pr' | 'issue';
           readonly number: number;
@@ -3943,6 +3969,10 @@ declare module 'archon:script' {
           readonly occurrence: string;
         };
         readonly message: string;
+        readonly decisions: ReadonlyArray<{
+          readonly id: string;
+          readonly label?: string;
+        }>;
       } | {
         readonly kind: 'usage_limit';
         readonly ref: string;
@@ -4123,7 +4153,9 @@ declare module 'archon:script' {
         };
         readonly waits: ReadonlyArray<{
           readonly event: string;
-          readonly about: string;
+          readonly about: string | {
+            readonly branch: string;
+          };
         }>;
         readonly deadline: string;
       } | {
@@ -4157,6 +4189,7 @@ declare module 'archon:script' {
           readonly used: number;
           readonly bindingId: string;
           readonly workflow: string;
+          readonly receiptId?: string;
         };
         readonly refused?: ReadonlyArray<{
           readonly receiptId: string;
@@ -4180,6 +4213,7 @@ declare module 'archon:script' {
           readonly reason: string;
           readonly fix: string;
         }>;
+        readonly cause?: string;
         readonly failed?: {
           readonly error: string | null;
           readonly outcomeUnknown?: ReadonlyArray<string>;
@@ -4247,6 +4281,7 @@ declare module 'archon:script' {
             readonly used: number;
             readonly bindingId: string;
             readonly workflow: string;
+            readonly receiptId?: string;
           };
           readonly fileSetting?: {
             readonly setting: string;
@@ -4264,11 +4299,22 @@ declare module 'archon:script' {
             readonly reason: string;
             readonly fix: string;
           };
+          readonly route?: {
+            readonly kind: 'redeliver';
+            readonly deliveryId: string;
+          } | {
+            readonly kind: 'resend';
+            readonly messageId: string;
+          } | {
+            readonly kind: 'readd_label';
+            readonly label: string;
+          };
           readonly reasonText: string;
           readonly causedBy?: {
             readonly runId: string;
             readonly workflow: string;
           };
+          readonly retryable: boolean;
         };
       } | {
         readonly kind: 'preparation_lost';

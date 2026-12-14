@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { userCredentialSchema } from './agent-provider';
 
 export const providerDiagnosticsSchema = z.object({
   checks: z.array(
@@ -13,21 +14,48 @@ export const providerDiagnosticsSchema = z.object({
 });
 export type ProviderDiagnostics = z.infer<typeof providerDiagnosticsSchema>;
 
-export const providerModelListSchema = z.object({
-  models: z.array(
-    z.object({
-      id: z.string(),
-      label: z.string().optional(),
-      details: z
-        .object({
-          provider: z.string(),
-          modelId: z.string(),
-          reasoning: z.boolean(),
-          cost: z.object({ input: z.number(), output: z.number() }),
-          contextWindow: z.number(),
-        })
-        .optional(),
-    })
-  ),
+/**
+ * The Settings scope a model listing answers for: `install` is the install-wide connection
+ * (the provider's native login and the server env), `user` is the requesting user's own
+ * connected credentials.
+ */
+export const modelCatalogScopeSchema = z.enum(['install', 'user']);
+export type ModelCatalogScope = z.infer<typeof modelCatalogScopeSchema>;
+
+/**
+ * What a provider receives to list models, beside the env and signal that never cross the
+ * plugin wire as data. For the `user` scope the host has already resolved the user's
+ * credentials: `userCredentialEnvKeys` names the delivered keys in the env, and
+ * `userCredentials` carries the credentials a provider authenticates from in memory.
+ */
+export const listModelsRequestSchema = z.object({
+  scope: modelCatalogScopeSchema,
+  assistantConfig: z.record(z.string(), z.json()).optional(),
+  userCredentialEnvKeys: z.array(z.string()).readonly().optional(),
+  userCredentials: z.array(userCredentialSchema).readonly().optional(),
 });
-export type ProviderModelList = z.infer<typeof providerModelListSchema>;
+export type ListModelsRequest = z.infer<typeof listModelsRequestSchema>;
+
+/**
+ * One model a connection offers. `reasoningLevels` are the provider's own reasoning or
+ * effort values the model accepts, present only when the provider reports them.
+ */
+export const providerModelSchema = z.object({
+  id: z.string().min(1),
+  label: z.string(),
+  reasoningLevels: z.array(z.string().min(1)).optional(),
+});
+export type ProviderModel = z.infer<typeof providerModelSchema>;
+
+/**
+ * A provider's answer to a model listing. `not_connected`: the scope has no connection.
+ * `unsupported`: the provider cannot discover models. `failed`: the lookup did not
+ * finish, with a reason that carries no secret. A failure is never an empty `models`.
+ */
+export const providerModelCatalogSchema = z.discriminatedUnion('state', [
+  z.object({ state: z.literal('models'), models: z.array(providerModelSchema) }),
+  z.object({ state: z.literal('not_connected') }),
+  z.object({ state: z.literal('unsupported') }),
+  z.object({ state: z.literal('failed'), reason: z.string().min(1) }),
+]);
+export type ProviderModelCatalog = z.infer<typeof providerModelCatalogSchema>;

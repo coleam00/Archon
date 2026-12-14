@@ -8,9 +8,7 @@ import { redactSubprocessError, runSubprocess, type RawSubprocessRejection } fro
 import type { NodeOutput } from './schemas';
 import { nodeFailureKindSchema } from './schemas/node-execution';
 import {
-  detectCompletionSignal,
   describeUnmetCompletion,
-  stripCompletionTags,
   isInlineScript,
   formatSubprocessFailure,
   formatHostSpawnFailure,
@@ -60,91 +58,6 @@ describe('isInlineScript', () => {
   // Edge cases
   it('empty string is not inline', () => {
     expect(isInlineScript('')).toBe(false);
-  });
-});
-
-describe('detectCompletionSignal', () => {
-  it('treats signal metacharacters literally in XML detection and stripping', () => {
-    const signal = 'DONE.+[x](y)';
-    const output = `<done>${signal}</done>`;
-    const lookalike = '<done>DONEZxxy</done>';
-    expect(detectCompletionSignal(output, signal)).toBe(true);
-    expect(detectCompletionSignal(lookalike, signal)).toBe(false);
-    expect(stripCompletionTags(`Result ${output}`, signal)).toBe('Result');
-    expect(stripCompletionTags(lookalike, signal)).toBe(lookalike);
-  });
-  it('detects <promise>SIGNAL</promise> format', () => {
-    expect(detectCompletionSignal('<promise>COMPLETE</promise>', 'COMPLETE')).toBe(true);
-  });
-
-  it('detects signal in other XML tag names', () => {
-    expect(detectCompletionSignal('<done>COMPLETE</done>', 'COMPLETE')).toBe(true);
-    expect(detectCompletionSignal('<status>DONE</status>', 'DONE')).toBe(true);
-  });
-
-  it('detects a plain signal as the final standalone line', () => {
-    expect(detectCompletionSignal('Work done.\n  COMPLETE  \n', 'COMPLETE')).toBe(true);
-  });
-
-  it('detects a plain signal followed by trailing blank lines and whitespace', () => {
-    expect(detectCompletionSignal('Work done.\nCOMPLETE\n\n\n', 'COMPLETE')).toBe(true);
-    expect(detectCompletionSignal('Work done.\nCOMPLETE\n   \n\t\n', 'COMPLETE')).toBe(true);
-  });
-
-  it('detects a plain signal with CRLF line endings', () => {
-    expect(detectCompletionSignal('Work done.\r\nCOMPLETE\r\n', 'COMPLETE')).toBe(true);
-  });
-
-  it('does not detect the live incident shape: a negated mention ending the output', () => {
-    expect(
-      detectCompletionSignal(
-        'the story still has open tasks — T8 is now ready, and T9 remains — so not replying ALL_TASKS_COMPLETE.',
-        'ALL_TASKS_COMPLETE'
-      )
-    ).toBe(false);
-  });
-
-  it('does not detect a plain signal mentioned inline at the end of output', () => {
-    expect(detectCompletionSignal('Work done. COMPLETE', 'COMPLETE')).toBe(false);
-  });
-
-  it('does not detect a negated plain signal at the end of output', () => {
-    expect(detectCompletionSignal('The status is not COMPLETE', 'COMPLETE')).toBe(false);
-  });
-
-  it('does not detect signal when wrong value is in tags', () => {
-    expect(detectCompletionSignal('<COMPLETE>WRONG</COMPLETE>', 'ALL_CLEAN')).toBe(false);
-  });
-
-  it('does NOT detect signal when XML tag names do not match (strict)', () => {
-    // Open/close tag names must agree — guards against AI prose that
-    // interleaves tags (e.g. "<COMPLETE>ALL_CLEAN</other-tag>") being
-    // treated as a completion.
-    expect(detectCompletionSignal('<COMPLETE>ALL_CLEAN</done>', 'ALL_CLEAN')).toBe(false);
-  });
-
-  it('detects signal when tag names match case-insensitively', () => {
-    expect(detectCompletionSignal('<Complete>ALL_CLEAN</complete>', 'ALL_CLEAN')).toBe(true);
-  });
-});
-
-describe('stripCompletionTags', () => {
-  it('strips <promise> tags', () => {
-    expect(stripCompletionTags('Done. <promise>COMPLETE</promise>')).toBe('Done.');
-  });
-
-  it('strips XML-wrapped signal when until is provided', () => {
-    expect(stripCompletionTags('Done. <COMPLETE>ALL_CLEAN</COMPLETE>', 'ALL_CLEAN')).toBe('Done.');
-  });
-
-  it('does not strip XML tags when until is not provided', () => {
-    const input = 'Done. <COMPLETE>ALL_CLEAN</COMPLETE>';
-    expect(stripCompletionTags(input)).toBe(input.trim());
-  });
-
-  it('strips both <promise> and XML-tagged signal when until is provided', () => {
-    const input = 'Done. <promise>ALL_CLEAN</promise> <COMPLETE>ALL_CLEAN</COMPLETE>';
-    expect(stripCompletionTags(input, 'ALL_CLEAN')).toBe('Done.');
   });
 });
 
@@ -627,15 +540,8 @@ describe('typed provider failures decide retry — #3520', () => {
 });
 
 describe('describeUnmetCompletion', () => {
-  // The max-iterations failure message for both loop variants. `loop.until` is
-  // optional (#2563), so this exists to stop the two executors describing the same
-  // loop differently — and to stop either printing `undefined` at the author.
-  it('names the signal when only until is declared', () => {
-    expect(describeUnmetCompletion({ until: 'COMPLETE' })).toBe(
-      "without completion signal 'COMPLETE'"
-    );
-  });
-
+  // The max-iterations failure message for both loop variants, so the two executors
+  // describe the same loop identically.
   it('names the check when only until_bash is declared', () => {
     expect(describeUnmetCompletion({ until_bash: 'bun run test' })).toBe(
       "without a passing 'until_bash' check"
@@ -643,8 +549,8 @@ describe('describeUnmetCompletion', () => {
   });
 
   it('names both when both are declared', () => {
-    expect(describeUnmetCompletion({ until: 'DONE', until_bash: 'test -f x' })).toBe(
-      "without completion signal 'DONE' or a passing 'until_bash' check"
+    expect(describeUnmetCompletion({ until_bash: 'test -f x', until_field: 'done' })).toBe(
+      "without a passing 'until_bash' check or 'done' ever being true"
     );
   });
 });

@@ -24,23 +24,22 @@ async function readRunBranch(run: DashboardWorkflowRun): Promise<string | null> 
 }
 
 /**
- * A run's steps, or null when its node records cannot be read. Each run reads its own
- * records strictly, so a row whose data is not JSON fails that run's read instead of
- * reaching the fold as an empty record, and the engine's reader rejects a record of the
- * wrong shape. Either way one damaged run must not blank the list: it is served without
- * progress, and its card renders without a strip.
+ * A run's steps, or null when its node rows cannot be read at all (the read itself failed). The
+ * rows come as stored (`listUsageHistories`), so the engine's reader (`readNodeRow`) decides
+ * what a damaged row means, as for every other run view: data that is not JSON and a record
+ * that fails its check both show the node as failed with its outcome unknown. One run whose
+ * read fails must not blank the list: it is served without progress, and its card renders
+ * without a strip.
  */
 async function readRunSteps(
   run: DashboardWorkflowRun
 ): Promise<ReturnType<typeof buildRunSteps> | null> {
   try {
-    const events = await workflowEventDb.listEventsForRuns([run.id], NODE_STATE_EVENT_TYPES, {
-      strict: true,
-    });
-    return buildRunSteps(run, events.get(run.id) ?? []);
+    const rows = await workflowEventDb.listUsageHistories([run.id], NODE_STATE_EVENT_TYPES);
+    return buildRunSteps(run, rows.get(run.id) ?? []);
   } catch (error) {
-    // The reason by its class only: a reader's message can quote the record it rejected,
-    // and event data can hold what a person or an agent wrote. The run id locates it.
+    // The reason by its class only: a reader's message can quote what it rejected, and event
+    // data can hold what a person or an agent wrote. The run id locates it.
     getLog().error(
       { runId: run.id, reason: error instanceof Error ? error.name : typeof error },
       'dashboard_run_progress_failed'

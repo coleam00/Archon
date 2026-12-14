@@ -753,7 +753,8 @@ export class SqliteAdapter implements IDatabase {
         met_by_binding_id TEXT,
         replaced_by_run_id TEXT,
         subject_kind TEXT,
-        subject_number INTEGER
+        subject_number INTEGER,
+        about_kind TEXT NOT NULL DEFAULT 'commit'
       );
       CREATE INDEX IF NOT EXISTS idx_item_waits_open ON remote_agent_item_waits(workflow_name, event, about) WHERE closed_as IS NULL;
       CREATE INDEX IF NOT EXISTS idx_item_waits_run_id ON remote_agent_item_waits(run_id);
@@ -788,6 +789,7 @@ export class SqliteAdapter implements IDatabase {
         reason TEXT,
         created_at TEXT NOT NULL DEFAULT (datetime('now')),
         item_key TEXT,
+        retries_receipt_id TEXT,
         UNIQUE(source_instance_id, delivery_id)
       );
 
@@ -823,7 +825,8 @@ export class SqliteAdapter implements IDatabase {
         id TEXT PRIMARY KEY,
         set_by TEXT NOT NULL,
         set_at TEXT NOT NULL DEFAULT (datetime('now')),
-        reason TEXT
+        reason TEXT,
+        set_id TEXT
       );
 
       -- A hold on one project or item, and an allow excepting one hold; see migrations/000_combined.sql.
@@ -848,6 +851,7 @@ export class SqliteAdapter implements IDatabase {
         item_id TEXT REFERENCES remote_agent_items(id),
         excepts_hold_id TEXT REFERENCES remote_agent_holds(id) ON DELETE CASCADE,
         excepts_install_at TEXT,
+        excepts_install_set_id TEXT,
         set_by TEXT NOT NULL,
         set_at TEXT NOT NULL DEFAULT (datetime('now')),
         reason TEXT,

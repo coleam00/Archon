@@ -279,7 +279,8 @@ test("the rail's badge counts every kind, and follows the attention stream and r
     status: 'paused',
     started_at: '2026-12-01T00:00:00.000Z',
   };
-  let items: object[] = [ask, lost, entry('stopped:1')];
+  const stopped = { ...entry('stopped:1'), stoppedIn: { runId: 'r-1', workflow: 'build' } };
+  let items: object[] = [ask, lost, stopped];
   let reads = 0;
   const originalFetch = globalThis.fetch;
   globalThis.fetch = Object.assign(
@@ -316,14 +317,14 @@ test("the rail's badge counts every kind, and follows the attention stream and r
     expect(count()).toBe('4');
     const [dashboard, attention] = TestEventSource.instances.slice(-2);
 
-    items = [lost, entry('stopped:1')];
+    items = [lost, stopped];
     attention?.send({ type: 'ready', cursor: 'c1' });
     attention?.send({ type: 'resolved', ref: 'ask:a' });
     await wait(120);
     expect(count()).toBe('3');
 
     // Abandoning a run whose owner is gone changes its status and closes no attention line.
-    items = [entry('stopped:1')];
+    items = [stopped];
     const before = reads;
     dashboard?.send({ type: 'dag_node', runId: 'lost-1' });
     await wait(0);

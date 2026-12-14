@@ -164,7 +164,7 @@ export async function createScratchWorkflowHost(
     records,
     engine: new InProcessWorkflowEngine(deps),
     operations: createWorkflowOperations({
-      store: { ...hostStore, deleteWorkflowRun: effect },
+      store: hostStore,
       hostStore: records,
       getUserRole: async id => (await records.users.getUserById(id))?.role,
       requestDetachedRunStop: effect,

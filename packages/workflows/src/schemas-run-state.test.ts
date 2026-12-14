@@ -94,10 +94,12 @@ describe('persisted workflow continuation schemas', () => {
     { kind: 'event', resumeAt: timeWait.resumeAt, event: 'ready' },
     { kind: 'attention', message: 'Fix CI' },
     { kind: 'quota', resumeAt: timeWait.resumeAt, pauseId: 'quota-1' },
+    { kind: 'children', pauseId: 'children-1', childRunIds: ['kid'] },
   ];
+  const nodeOnly = new Set(['quota', 'children']);
   const waitCases = owners.flatMap(owner =>
     conditions
-      .filter(condition => owner.owner !== 'loop_group' || condition.kind !== 'quota')
+      .filter(condition => owner.owner !== 'loop_group' || !nodeOnly.has(condition.kind))
       .map(condition => ({ ...owner, ...condition, waitingSince: timeWait.waitingSince }))
   );
   test.each(waitCases)('recognizes future wait keys (%j)', value => {
@@ -116,9 +118,7 @@ describe('persisted workflow continuation schemas', () => {
       } else if (known.kind === 'quota') {
         expect(pausedUsageLimitWait(run)).toEqual(known);
       }
-      expect(pendingWorkflowWaitDeadline(run)).toEqual(
-        known.kind === 'attention' ? undefined : known
-      );
+      expect(pendingWorkflowWaitDeadline(run)).toEqual('resumeAt' in known ? known : undefined);
     }
   });
 

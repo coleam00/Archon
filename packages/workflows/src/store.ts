@@ -34,7 +34,7 @@ import type {
   ItemAskCloseResult,
   StoredItemAsk,
 } from './schemas/item-ask';
-import type { AttentionAnswer } from './schemas/run-wait';
+import type { AttentionAnswer, WorkflowNodeWaitContext } from './schemas/run-wait';
 import type { ItemWait, ItemWaitsWithdrawResult, StoredItemWait } from './schemas/item-wait';
 import type { AttentionAnswerWrite, AttentionLabelWrite } from './store/attention-writes';
 import type { CheckoutClaimedRun, CheckoutUse, ICheckoutPathStore } from './store/checkout-claim';
@@ -702,9 +702,7 @@ export interface IWorkflowStore
   ): Promise<WorkflowRunFailure>;
   /**
    * Pause a running run for human review, stamping the approval context. Optional
-   * `extraMetadata` is folded into the SAME atomic metadata write (e.g. the
-   * container write-back gate's `pending_writeback` marker) so there is never a
-   * paused-without-marker window. `event` is committed with the pause, so a decision
+   * `extraMetadata` is folded into the SAME atomic metadata write. `event` is committed with the pause, so a decision
    * cannot be followed by a stale node_suspended row and the pause reaches the event
    * feed; every executor gate pause supplies one.
    */
@@ -758,7 +756,7 @@ export interface IWorkflowStore
    */
   clearWorkflowWaitContext(
     id: string,
-    waitContext: WorkflowWaitContext,
+    waitContext: WorkflowNodeWaitContext,
     completion: WorkflowWaitCompletion
   ): Promise<{ cleared: false } | { cleared: true; nodeEvent: NodeStateEventInput }>;
 

@@ -9,8 +9,8 @@ import type {
   AgentCredentialStatus,
   AgentCredentials,
   CredentialStatus,
-  PiModelInfo,
   ProviderKeyConnection,
+  ProviderModel,
 } from '../skills';
 
 export type AgentReadinessState = 'ready' | 'not-checked' | 'dynamic';
@@ -154,11 +154,20 @@ export function filterCredentials(
   );
 }
 
-/** Model count per Pi backend id, from the (best-effort) Pi model catalog. */
-export function modelCountByBackend(models: PiModelInfo[] | undefined): Map<string, number> {
+/** The `backend` of a `backend/model` ref, or null when there's no prefix. */
+export function modelRefBackend(value: string): string | null {
+  const i = value.indexOf('/');
+  return i > 0 ? value.slice(0, i) : null;
+}
+
+/** Model count per Pi backend id (the prefix of a `backend/model` id) in a Pi listing. */
+export function modelCountByBackend(
+  models: readonly ProviderModel[] | undefined
+): Map<string, number> {
   const counts = new Map<string, number>();
   for (const m of models ?? []) {
-    counts.set(m.provider, (counts.get(m.provider) ?? 0) + 1);
+    const backend = modelRefBackend(m.id);
+    if (backend !== null) counts.set(backend, (counts.get(backend) ?? 0) + 1);
   }
   return counts;
 }

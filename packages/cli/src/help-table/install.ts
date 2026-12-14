@@ -33,6 +33,40 @@ export const installHelp: HelpGroup = {
       description: 'Verify installed provider diagnostics, DB, and adapters',
     },
     {
+      command: 'update',
+      spec: 'update',
+      description:
+        'Update a source, quick-installer or Homebrew install: hold new starts, wait for live runs,\nback up, move to the new code, check, and lift only the hold it set; Docker is told what to run',
+      scopedFlags: [
+        {
+          spec: '--dry-run',
+          description: 'Print the plan; change nothing installed (Homebrew still runs brew update)',
+        },
+        {
+          spec: '--ref <ref>',
+          description:
+            "Source: a commit the checkout knows (default: its branch's upstream). Quick installer: a release tag such as v0.20.0 (default: the latest release)",
+        },
+        {
+          spec: '--backup-dir <dir>',
+          description:
+            'Where the backup of the database and operator files goes (default: <home>-backups, beside the home)',
+        },
+        {
+          spec: '--database-backed-up',
+          description: 'PostgreSQL: you took a backup, which the update cannot take',
+        },
+        {
+          spec: '--wait-minutes <n>',
+          description: 'How long to wait for live runs to end (default: 60)',
+        },
+        {
+          spec: '--workflow-source <path>',
+          description: 'Also validate the workflows of this pack source',
+        },
+      ],
+    },
+    {
       command: 'auth',
       subcommand: 'github',
       spec: 'auth github',

@@ -170,7 +170,6 @@ export type { WorkflowNode, FanOutConfig } from './workflow-node';
 
 // Workflow definition
 export {
-  modelReasoningEffortSchema,
   webSearchModeSchema,
   workflowRequirementSchema,
   workflowRunBudgetSchema,
@@ -182,7 +181,6 @@ export {
   WORKFLOW_ONLY_KEYS,
 } from './workflow';
 export type {
-  ModelReasoningEffort,
   WebSearchMode,
   WorkflowRequirement,
   WorkflowRunBudget,
@@ -222,7 +220,8 @@ export {
   isScheduledWorkflowResume,
   readSourceRelease,
   isRunBlockedOnChild,
-  isFanOutBlockReleased,
+  readChildBlock,
+  isChildBlockReleased,
   suspendReasonSchema,
   isRecognizedSuspendReason,
   SUBRUN_METADATA_KEYS,
@@ -259,7 +258,10 @@ export type {
   ApprovalContext,
   WorkflowAttentionWaitContext,
   WorkflowUsageLimitWaitContext,
+  WorkflowChildrenWaitContext,
+  WorkflowNodeWaitContext,
   WorkflowWaitContext,
+  ChildBlock,
   ScheduledWorkflowResume,
   SuspendReason,
   RunTerminalStatus,
@@ -305,7 +307,6 @@ export type {
   WorkflowSource,
   WorkflowWithSource,
   DeclaredWorkflowConfig,
-  WorkflowOrigin,
 } from './workflow';
 
 export * from './workflow-run-listing';

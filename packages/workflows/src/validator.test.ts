@@ -3,7 +3,7 @@ import { NoDefaultProviderError, type ProviderRegistry } from '@archon/provider-
 import { providerRegistry } from '@archon/providers';
 import { loadMcpConfig } from '@archon/providers/mcp/config';
 import { describe, test, expect, beforeEach, afterEach, afterAll, mock, spyOn } from 'bun:test';
-import { mkdtemp, mkdir, writeFile, rm, symlink as fsSymlink } from 'fs/promises';
+import { chmod, mkdtemp, mkdir, writeFile, rm, symlink as fsSymlink } from 'fs/promises';
 import { join } from 'path';
 import { tmpdir } from 'os';
 import { clearRegistry } from '@archon/providers';
@@ -26,11 +26,12 @@ import {
   validateWorkflowResources,
   validateCommand,
   discoverAvailableCommands,
+  scriptRuntimesOf,
 } from './validator';
 import type { WorkflowDefinition, DagNode } from './schemas';
 import { dagNodeSchema, namedResumeProblem } from './schemas';
 import { discoverWorkflows } from './workflow-discovery';
-import { parseWorkflow } from './loader';
+import { collapseWorkflowScope } from './include/workflow-scope';
 import { assertRunCapabilities, walkProviderInvokingNodes } from './dag/capability-preflight';
 import { makeTestWorkflow, runStart as providerRunStart } from './test-utils';
 import { removeTempTree } from '@archon/paths/test-utils';
@@ -87,17 +88,20 @@ afterEach(async () => {
   else process.env.ARCHON_DOCKER = originalArchonDocker;
 });
 
+/** A workflow as discovery hands it to validation: its own scope collapsed onto its nodes. */
 function makeWorkflow(
   name: string,
   nodes: WorkflowDefinition['nodes'],
-  provider?: string
+  provider?: string,
+  scope?: Partial<WorkflowDefinition>
 ): WorkflowDefinition {
-  return {
+  return collapseWorkflowScope({
     name,
     description: 'test workflow',
     nodes,
     ...(provider && { provider }),
-  } as WorkflowDefinition;
+    ...scope,
+  });
 }
 
 async function createCommandFile(name: string, content = '# Do something'): Promise<void> {
@@ -135,7 +139,7 @@ describe('validateWorkflowResources — command nodes', () => {
     const workflow = makeTestWorkflow({
       name: 'test',
       nodes: [
-        { id: 'repeat', loop: { command: 'turn', until: 'DONE', max_iterations: 1 } },
+        { id: 'repeat', loop: { command: 'turn', until_bash: 'true', max_iterations: 1 } },
         { id: 'ship', command: publish },
       ],
     });
@@ -406,7 +410,7 @@ describe('validateWorkflowResources — loop.command', () => {
       kind: 'loop',
       loop: {
         command: loopCommand,
-        until: 'DONE',
+        until_bash: 'true',
         max_iterations: 5,
         fresh_context: false,
       },
@@ -645,7 +649,7 @@ nodes:
         id: 'group',
         mcp: mcpPath,
         loop_group: {
-          until: 'DONE',
+          until_bash: 'true',
           max_iterations: 1,
           nodes: [{ id: 'body', prompt: 'p', mcp: mcpPath }],
         },
@@ -863,6 +867,49 @@ describe('validateWorkflowResources — script nodes', () => {
         issues.filter(issue => issue.level === 'error' && issue.field === 'script')
       ).toHaveLength(expectedErrors);
     }
+  });
+  test("the runtime warning follows the PATH the project's env gives a run", async () => {
+    const binDir = join(tmpDir, 'bin');
+    // Windows finds a command by its extension, POSIX by its mode bit.
+    const bunStub = join(binDir, process.platform === 'win32' ? 'bun.exe' : 'bun');
+    await mkdir(binDir);
+    await writeFile(bunStub, '#!/bin/sh\nexit 0\n');
+    await chmod(bunStub, 0o755);
+    const workflow = makeTestWorkflow({
+      name: 'test',
+      nodes: [{ id: 'run', script: 'console.log(1)', runtime: 'bun' }],
+    });
+    const runtimeIssues = async (PATH: string) =>
+      (await validateWorkflowResources(workflow, tmpDir, providerRegistry, { env: { PATH } }))
+        .filter(issue => issue.field === 'runtime')
+        .map(issue => issue.message);
+    expect(await runtimeIssues('')).toEqual(["Runtime 'bun' is not available on PATH"]);
+    expect(await runtimeIssues(binDir)).toEqual([]);
+  });
+});
+
+describe('scriptRuntimesOf', () => {
+  test('collects each runtime once, through loop_group bodies, and skips bash', () => {
+    const workflow = makeTestWorkflow({
+      name: 'test',
+      nodes: [
+        { id: 'a', script: 'console.log(1)', runtime: 'bun' },
+        { id: 'b', script: 'console.log(2)', runtime: 'bun' },
+        { id: 'sh', bash: 'echo hi' },
+        {
+          id: 'group',
+          loop_group: {
+            until_bash: 'true',
+            max_iterations: 1,
+            nodes: [{ id: 'py', script: 'print(1)', runtime: 'uv' }],
+          },
+        },
+      ],
+    });
+    expect([...scriptRuntimesOf(workflow)]).toEqual(['bun', 'uv']);
+    expect(
+      scriptRuntimesOf(makeTestWorkflow({ name: 'bash', nodes: [{ id: 'sh', bash: 'echo' }] })).size
+    ).toBe(0);
   });
 });
 
@@ -1112,7 +1159,6 @@ describe('validateWorkflowResources — bash output-ref lint', () => {
         prompt: 'produce output',
         kind: 'loop',
         loop: {
-          until: 'DONE',
           until_bash: "status='$emit.output.status'",
         },
       } as unknown as DagNode,
@@ -1246,7 +1292,7 @@ describe('validateWorkflowResources — skills search roots', () => {
           id: 'group',
           skills: ['my-skill'],
           loop_group: {
-            until: 'DONE',
+            until_bash: 'true',
             max_iterations: 1,
             nodes: [{ id: 'body', prompt: 'p', skills: ['my-skill'] }],
           },
@@ -1436,6 +1482,25 @@ describe('validateWorkflowResources — skills search roots', () => {
     const error = issues.find(issue => issue.field === 'plugins');
     expect(error?.level).toBe('error');
     expect(error?.message).toContain("(provider 'pi') names plugins");
+  });
+
+  test('maxBudgetUsd on a provider without cost control is an error', async () => {
+    const workflow = makeWorkflow(
+      'test',
+      [dagNodeSchema.parse({ id: 'step1', prompt: 'do work', maxBudgetUsd: 1 })],
+      'codex'
+    );
+
+    const issues = await validateWorkflowResources(workflow, tmpDir, providerRegistry);
+    expect(issues).toEqual([
+      expect.objectContaining({
+        level: 'error',
+        nodeId: 'step1',
+        field: 'maxBudgetUsd',
+        message: expect.stringContaining("(provider 'codex') names costControl"),
+        hint: expect.stringContaining('budget.max_spend_usd'),
+      }),
+    ]);
   });
 
   test('uses a node model alias provider for Claude skill validation', async () => {
@@ -2102,7 +2167,7 @@ describe('validateWorkflowResources — fields the provider ignores', () => {
   }[] = [
     // One case per place a field can come from: the node, the workflow, a tier, config,
     // and a gate's rework node.
-    { field: 'maxBudgetUsd', provider: 'codex', node: { maxBudgetUsd: 1 } },
+    { field: 'settingSources', provider: 'codex', node: { settingSources: ['project'] } },
     {
       field: 'effort',
       provider: 'lean',
@@ -2159,7 +2224,7 @@ describe('validateWorkflowResources — fields the provider ignores', () => {
         ...node,
       });
       const issues = await validateWorkflowResources(
-        { ...makeWorkflow('test', [parsed], provider), ...workflow },
+        makeWorkflow('test', [parsed], provider, workflow),
         tmpDir,
         registry,
         config
@@ -2229,6 +2294,19 @@ describe('validateWorkflowResources — what the run decides about the resolved 
 
   const summary = (issues: Awaited<ReturnType<typeof validate>>) =>
     issues.map(({ level, nodeId, field }) => ({ level, nodeId, field }));
+
+  test('a spend ceiling refuses a node whose provider cannot report cost, as run start does', async () => {
+    const nodes = [
+      { id: 'priced', prompt: 'p' },
+      { id: 'unpriced', prompt: 'p', provider: 'codex', when: "'a' == 'b'" },
+    ];
+    const issues = await validate(nodes, { budget: { max_spend_usd: 5 } });
+    expect(summary(issues)).toEqual([{ level: 'error', nodeId: 'unpriced', field: 'budget' }]);
+    expect(issues[0]?.message).toContain(
+      "node 'unpriced' runs on provider 'codex', which does not report cost"
+    );
+    expect(await validate(nodes, { budget: { max_work_units: 3 } })).toEqual([]);
+  });
 
   /** Write the workflow files and return one as discovery loads it. */
   async function discover(files: Record<string, string[]>, name: string) {
@@ -2335,8 +2413,7 @@ describe('validateWorkflowResources — what the run decides about the resolved 
 
   // The workflow's `model:` moves it to Claude. `b` repeats `provider: codex`, so it inherits
   // the model too and runs on Claude, where its skill loads and it can fork `a`'s Claude
-  // session. Judged on the raw draft, `b` would sit on Codex: a skills error, and a resume
-  // across providers. A source that pins its own literal Codex model stays on Codex, and
+  // session. A source that pins its own literal Codex model stays on Codex, and
   // the run refuses the resume.
   const parity = [
     { name: 'accepted', source: [], providers: { a: 'claude', b: 'claude' }, refused: false },
@@ -2348,7 +2425,7 @@ describe('validateWorkflowResources — what the run decides about the resolved 
     },
   ];
   for (const { name, source, providers, refused } of parity) {
-    test(`a draft is judged on the graph its run executes, as its discovered workflow is (${name})`, async () => {
+    test(`validate judges the graph its run executes (${name})`, async () => {
       const skill = join(tmpDir, '.claude', 'skills', 'review-kit');
       await mkdir(skill, { recursive: true });
       await writeFile(join(skill, 'SKILL.md'), '---\nname: review-kit\ndescription: d\n---\n');
@@ -2368,18 +2445,12 @@ describe('validateWorkflowResources — what the run decides about the resolved 
         '    depends_on: [a]',
         '    context: { resume: a }',
       ];
-      const parsed = parseWorkflow(lines.join('\n'), 'equal.yaml', registry);
-      if (!parsed.workflow) throw new Error(parsed.error?.error);
       const discovered = await discover({ 'equal.yaml': lines }, 'equal');
 
-      const fromDraft = await validateWorkflowResources(parsed.workflow, tmpDir, registry, {
-        aliases,
-      });
-      const { issues: fromDiscovered, runStart } = await validateAndStart(discovered, 'claude');
+      const { issues, runStart } = await validateAndStart(discovered, 'claude');
 
       expect(resolvedProviders(discovered, 'claude')).toEqual(providers);
-      expect(fromDraft).toEqual(fromDiscovered);
-      expect(summary(fromDraft)).toEqual([
+      expect(summary(issues)).toEqual([
         { level: 'warning', nodeId: undefined, field: 'provider' },
         ...(refused ? [{ level: 'error' as const, nodeId: 'b', field: 'context' }] : []),
       ]);
@@ -2542,7 +2613,7 @@ describe('validateWorkflowResources — what the run decides about the resolved 
     const issues = await validate(
       [
         { id: 'top', prompt: 'Write.', model: '@stateless' },
-        { id: 'group', loop_group: { until: 'DONE', max_iterations: 2, nodes: [body] } },
+        { id: 'group', loop_group: { until_bash: 'true', max_iterations: 2, nodes: [body] } },
       ],
       { persist_sessions: true }
     );
@@ -2605,7 +2676,7 @@ describe('validateWorkflowResources — what the run decides about the resolved 
         `  - id: ${id}`,
         `    provider: ${provider}`,
         '    loop_group:',
-        '      until: DONE',
+        '      until_bash: "true"',
         '      max_iterations: 1',
         '      nodes:',
         '        - id: inc',
@@ -2768,7 +2839,7 @@ describe('validateWorkflowResources — what the run decides about the resolved 
           '    depends_on: [a]',
           '    model: large',
           '    loop_group:',
-          '      until: DONE',
+          '      until_bash: "true"',
           '      max_iterations: 1',
           '      nodes:',
           '        - id: b',
@@ -2789,7 +2860,7 @@ describe('validateWorkflowResources — what the run decides about the resolved 
       const group = (id: string, model: string) => [
         `  - id: ${id}`,
         '    loop_group:',
-        '      until: DONE',
+        '      until_bash: "true"',
         '      max_iterations: 1',
         '      nodes:',
         '        - id: s',

@@ -5,7 +5,7 @@ import type { ResolutionOrigin } from '../node-model-resolution';
 import type { IgnoredFieldContext } from '../dag/provider-resolution';
 import type { ValidationConfig, ValidationIssue } from './types';
 
-/** A workflow as the resource pass reads it: its nodes may still hold include directives. */
+/** A workflow as the resource pass reads it: as discovery returns it, scope collapsed. */
 export type ValidatedWorkflow = Omit<WorkflowDefinition, 'nodes'> & {
   readonly nodes: readonly (DagNode | IncludeDirective)[];
 };
@@ -26,6 +26,8 @@ export interface ResourceValidation {
   availableCommands: readonly string[];
   /** The workflow-level fields a node inherits that its provider may ignore. */
   workflowOptions: IgnoredFieldContext['workflowOptions'];
+  /** The run budget; a `max_spend_usd` needs every provider-invoking node to report cost. */
+  budget: ValidatedWorkflow['budget'];
   issues: ValidationIssue[];
 }
 

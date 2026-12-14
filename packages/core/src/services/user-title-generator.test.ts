@@ -27,10 +27,17 @@ const read = mock(
 mock.module('../db/user-provider-key-store', () => ({
   listUserProviderKeys: list,
   getDecryptedProviderCredential: read,
-  providerRotationSaver: () => async () => {},
+  storedCredentialReader: () => async () => {
+    throw new Error('no test reads the stored credential again');
+  },
 }));
 const update = mock(async (_id: string, _title: string) => {});
-mock.module('../db/conversations', () => ({ updateConversationTitle: update }));
+mock.module('../db/conversations', () => ({
+  updateConversationTitle: update,
+  bindConversationCheckout: mock(async () => true),
+  getConversationCheckoutFor: mock(async () => null),
+  selectConversationProject: mock(() => Promise.resolve()),
+}));
 const send = mock(async function* (
   _prompt: string,
   _cwd: string,
@@ -168,7 +175,7 @@ test('canonical vendor rows take precedence over aliases without duplicate refre
     { provider: 'claude', kind: 'api_key', label: null },
     { provider: 'anthropic', kind: 'api_key', label: null },
   ]);
-  const records = await resolveUserProviderCredentials('user-a', 'anthropic');
+  const records = await resolveUserProviderCredentials('user-a', vendor => vendor === 'anthropic');
   expect(records.map(r => r.provider)).toEqual(['anthropic']);
   expect(read).toHaveBeenCalledTimes(1);
   expect(read).toHaveBeenCalledWith('user-a', 'anthropic');

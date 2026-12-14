@@ -1,5 +1,5 @@
 import {
-  workflowRunConfigLayerSchema,
+  workflowRunConfigLayerRecordSchema,
   workflowRunConfigMetadataSchema,
   type WorkflowRunConfigInput,
   type WorkflowRunConfigLayer,
@@ -25,7 +25,7 @@ export function unsealWorkflowRunConfigStructure(
     throw new Error('Workflow run config payload is not valid JSON.');
   }
 
-  const parsed = workflowRunConfigLayerSchema.safeParse(value);
+  const parsed = workflowRunConfigLayerRecordSchema.safeParse(value);
   if (!parsed.success) {
     throw new Error('Workflow run config payload is invalid.');
   }

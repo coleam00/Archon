@@ -37,7 +37,7 @@ interface Origin {
 /**
  * Renders attention notices on configured routes and sends their answers to the host.
  * The host owns authorization and refuses answers to an occurrence that is no longer open,
- * so every control carries the run action it stands for and the notice's pause identity.
+ * so every control carries the run action it stands for and the notice's `ref`.
  */
 export class SlackAttentionNotices {
   // Notice text for the answered or closed edit; after a restart that edit shows less.
@@ -151,7 +151,7 @@ export class SlackAttentionNotices {
     }
     if (action.action_id === NOTICE_SUBMIT && runAction.action === 'answer') {
       const picked = body.state?.values[NOTICE_PICK]?.[NOTICE_PICK]?.selected_options ?? [];
-      runAction.response.choose = picked.map(option => option.value);
+      runAction.choose = picked.map(option => option.value);
     }
     await this.dispatch(runAction, origin);
   }
@@ -164,11 +164,11 @@ export class SlackAttentionNotices {
     const { value, notice } = parseComposeMetadata(metadata);
     const runAction = parseNoticeAction(value, user);
     const text = values[NOTICE_COMPOSE]?.[NOTICE_COMPOSE]?.value ?? '';
-    if (runAction?.action !== 'answer' && runAction?.action !== 'respond') {
+    if (runAction?.action !== 'answer') {
       await this.ephemeral({ user, notice }, UNUSABLE_CONTROL);
       return;
     }
-    runAction.response.text = text;
+    runAction.text = text;
     await this.dispatch(runAction, { user, notice });
   }
 
@@ -193,7 +193,7 @@ export class SlackAttentionNotices {
           const note = resolutionNote(response.result);
           await this.settle(
             origin.notice,
-            action.runId,
+            action.action === 'answer' ? undefined : action.runId,
             `${settledVerb(action, response.result)} by <@${origin.user}>${note ? ` (${note})` : ''}`
           );
           return;
@@ -208,7 +208,11 @@ export class SlackAttentionNotices {
     }
   }
 
-  private async settle(ref: SlackMessageRef, runId: string, outcome: string): Promise<void> {
+  private async settle(
+    ref: SlackMessageRef,
+    runId: string | undefined,
+    outcome: string
+  ): Promise<void> {
     const key = `${ref.channel}:${ref.ts}`;
     const notice = this.open.get(key);
     this.open.delete(key);
@@ -277,21 +281,12 @@ function parseComposeMetadata(metadata: string): { value?: string; notice?: Slac
 function settledVerb(action: ChatRunAction, result: RunActionResult): string {
   switch (action.action) {
     case 'answer':
-      return action.response.choose.length > 0
-        ? `:white_check_mark: Chose ${action.response.choose.join(', ')}`
+      // A gate rejection that ended the run settles as rejected; its note says cancelled.
+      if (result.kind === 'answered' && result.cancelled === true) return ':x: Rejected';
+      // An answer in words (a message wait, a loop reply) is answered, not a choice.
+      return action.text === undefined && action.choose !== undefined && action.choose.length > 0
+        ? `:white_check_mark: Chose ${action.choose.join(', ')}`
         : ':white_check_mark: Answered';
-    case 'respond':
-      return action.response.decision === 'reject'
-        ? ':x: Rejected'
-        : action.response.text
-          ? ':white_check_mark: Replied'
-          : action.response.decision === 'approve'
-            ? ':white_check_mark: Approved'
-            : `:white_check_mark: Chose ${action.response.decision}`;
-    case 'approve':
-      return ':white_check_mark: Approved';
-    case 'reject':
-      return ':x: Rejected';
     case 'resume':
       // A resume that did not continue says so; its note gives the reason.
       return 'resumed' in result && !result.resumed

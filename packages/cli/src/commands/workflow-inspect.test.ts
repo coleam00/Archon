@@ -288,10 +288,47 @@ describe('workflowStatusCommand', () => {
       );
   });
 
-  // The same attention lines chat and manage_run print, spelled for the CLI.
+  it.each([false, true])('shows the ref of an event wait (json=%s)', async json => {
+    const id = '0a63be1c-4c53-44d3-9126-e6db59d126fd';
+    mockListDashboardRuns.mockResolvedValueOnce(
+      statusRuns([
+        {
+          id,
+          workflow_name: 'validate',
+          working_path: '/repo',
+          status: 'paused',
+          started_at: new Date(),
+          active_nodes: [],
+          queued_nodes: [],
+          metadata: {
+            wait: {
+              owner: 'node',
+              nodeId: 'checks',
+              kind: 'event',
+              event: 'checks.complete',
+              pauseId: 'checks-1',
+              waitingSince: '2026-10-15T09:00:00.000Z',
+              resumeAt: '2026-10-15T14:00:00.000Z',
+            },
+          },
+        },
+      ])
+    );
+    await workflowStatusCommand(createTestWorkflowHost(), '/repo', { json, all: true });
+    if (json)
+      expect(JSON.parse(firstJsonPayload(stdoutSpy))).toMatchObject({
+        runs: [{ event_wait_ref: `${id}:checks-1` }],
+      });
+    else
+      expect(consoleSpy.mock.calls.flat().join('\n')).toContain(
+        `archon workflow signal --ref ${id}:checks-1`
+      );
+  });
+
   it.each(RUN_ATTENTION_CASES)('shows the shared attention lines for %s', async (_, fields) => {
     const run = {
       id: 'run-att',
+      parent_run_id: null,
       workflow_name: 'implement',
       working_path: '/repo',
       started_at: new Date(),
@@ -308,7 +345,7 @@ describe('workflowStatusCommand', () => {
     for (const line of lines) expect(printed).toContain(`  ${line.replace(/ \(running .*$/u, '')}`);
   });
 
-  it('advises approve and reject at a plain gate', async () => {
+  it('advises approve and reject by ref at a plain gate', async () => {
     mockListDashboardRuns.mockResolvedValueOnce(
       statusRuns([
         {
@@ -325,8 +362,12 @@ describe('workflowStatusCommand', () => {
     );
     await workflowStatusCommand(createTestWorkflowHost(), '/repo', { all: true });
     const printed = consoleSpy.mock.calls.flat().join('\n');
-    expect(printed).toContain('`archon workflow approve run-plain [text]`');
-    expect(printed).toContain('`archon workflow reject run-plain <reason>`');
+    expect(printed).toContain(
+      '`archon workflow answer --ref run-plain:legacy:review --choose approve [--text <text>]`'
+    );
+    expect(printed).toContain(
+      '`archon workflow answer --ref run-plain:legacy:review --choose reject [--text <text>]`'
+    );
   });
 
   it("advises a gate's authored decisions, never approve", async () => {
@@ -345,8 +386,10 @@ describe('workflowStatusCommand', () => {
     );
     await workflowStatusCommand(createTestWorkflowHost(), '/repo', { all: true });
     const printed = consoleSpy.mock.calls.flat().join('\n');
-    expect(printed).toContain('`archon workflow respond run-gate ship [text]`');
-    expect(printed).toContain('`archon workflow respond run-gate rework [text]`');
+    expect(printed).toContain('`archon workflow answer --ref run-gate:legacy:review --choose ship');
+    expect(printed).toContain(
+      '`archon workflow answer --ref run-gate:legacy:review --choose rework'
+    );
     expect(printed).not.toContain('approve');
   });
 
@@ -616,7 +659,7 @@ describe('workflowStatusCommand', () => {
     expect(printed).toContain('run-orphan');
     expect(printed).toContain('Owner:  unreachable');
     expect(printed).toContain('resume: archon workflow resume run-orphan');
-    expect(printed).toContain('abandon: archon workflow abandon run-orphan');
+    expect(printed).toContain('abandon: archon workflow abandon --run run-orphan');
     expect(printed).not.toContain('run-live');
     // The read moved nothing: the row is exactly as the store gave it.
     expect((await host.deps.store.getWorkflowRun('run-orphan'))?.status).toBe('running');
@@ -935,7 +978,7 @@ describe('workflowGetCommand', () => {
       node: {
         id: 'refine',
         kind: 'loop',
-        loop: { prompt: 'work', until: 'APPROVED', max_iterations: 2, fresh_context: false },
+        loop: { prompt: 'work', until_bash: 'true', max_iterations: 2, fresh_context: false },
       },
       invocation: newNodeInvocation(),
       provider: 'claude',
@@ -1493,7 +1536,7 @@ describe('workflowGetCommand', () => {
       .map((call: unknown[]) => String(call[0]))
       .join('\n');
     expect(printed).toContain(
-      'Abandon: archon workflow abandon c9d8e7f6-1111-2222-3333-444455556666'
+      'Abandon: archon workflow abandon --run c9d8e7f6-1111-2222-3333-444455556666'
     );
     expect(printed).not.toContain('/workflow ');
   });
@@ -2058,7 +2101,7 @@ describe('workflowGetCommand', () => {
     expect(code).toBe(0);
   });
 
-  it('prints declared decisions and exact respond commands for a paused gate', async () => {
+  it('prints declared decisions and their answer commands for a paused gate', async () => {
     await queueRun({
       id: 'run-choices',
       workflow_name: 'review',
@@ -2081,13 +2124,12 @@ describe('workflowGetCommand', () => {
     });
     await workflowGetCommand(createTestWorkflowHost(), 'run-choices');
     expect(consoleSpy).toHaveBeenCalledWith(
-      '  Try again (revise): `archon workflow respond run-choices revise [text]`'
+      '  Try again (revise): `archon workflow answer --ref run-choices:legacy:review --choose revise [--text <text>]`'
     );
     expect(consoleSpy).toHaveBeenCalledWith(
-      '  cancel: `archon workflow respond run-choices cancel [text]`'
+      '  cancel: `archon workflow answer --ref run-choices:legacy:review --choose cancel [--text <text>]`'
     );
     const printed = consoleSpy.mock.calls.flat().join('\n');
-    expect(printed).not.toContain('archon workflow approve run-choices');
     expect(printed).not.toContain('reject');
   });
 
@@ -2102,10 +2144,10 @@ describe('workflowGetCommand', () => {
     });
     await workflowGetCommand(createTestWorkflowHost(), 'run-legacy');
     expect(consoleSpy).toHaveBeenCalledWith(
-      '  Approve: `archon workflow approve run-legacy [text]`'
+      '  approve: `archon workflow answer --ref run-legacy:legacy:review --choose approve [--text <text>]`'
     );
     expect(consoleSpy).toHaveBeenCalledWith(
-      '  Reject: `archon workflow reject run-legacy <reason>`'
+      '  reject: `archon workflow answer --ref run-legacy:legacy:review --choose reject [--text <text>]`'
     );
   });
 
@@ -2135,11 +2177,41 @@ describe('workflowGetCommand', () => {
     );
   });
 
+  const EVENT_RUN_ID = '0a63be1c-4c53-44d3-9126-e6db59d126fd';
+
+  it('gives the ref of an event wait in --json', async (): Promise<void> => {
+    const workflowDb = await import('@archon/core/db/workflows');
+    (workflowDb.getWorkflowRun as ReturnType<typeof mock>).mockResolvedValueOnce({
+      id: EVENT_RUN_ID,
+      checkout_baseline: null,
+      files_retired_at: null,
+      workflow_name: 'validate',
+      status: 'paused',
+      working_path: '/tmp/wt',
+      started_at: new Date(),
+      metadata: {
+        wait: {
+          owner: 'node',
+          nodeId: 'checks',
+          kind: 'event',
+          event: 'checks.complete',
+          pauseId: 'checks-1',
+          waitingSince: '2026-08-24T10:00:00.000Z',
+          resumeAt: '2026-08-25T10:00:00.000Z',
+        },
+      },
+    });
+    await workflowGetCommand(createTestWorkflowHost(), EVENT_RUN_ID, true);
+    expect(JSON.parse(firstJsonPayload(stdoutSpy))).toMatchObject({
+      event_wait_ref: `${EVENT_RUN_ID}:checks-1`,
+    });
+  });
+
   it('prints durable wait, usage-limit wait and scheduled quota continuation state', async (): Promise<void> => {
     const workflowDb = await import('@archon/core/db/workflows');
     (workflowDb.getWorkflowRun as ReturnType<typeof mock>)
       .mockResolvedValueOnce({
-        id: 'run-wait-human',
+        id: EVENT_RUN_ID,
         checkout_baseline: null,
         files_retired_at: null,
         workflow_name: 'validate',
@@ -2152,6 +2224,7 @@ describe('workflowGetCommand', () => {
             nodeId: 'checks',
             kind: 'event',
             event: 'checks.complete',
+            pauseId: 'checks-1',
             waitingSince: '2026-08-24T10:00:00.000Z',
             resumeAt: '2026-08-25T10:00:00.000Z',
           },
@@ -2196,12 +2269,13 @@ describe('workflowGetCommand', () => {
         },
       });
 
-    await workflowGetCommand(createTestWorkflowHost(), 'run-wait-human');
+    await workflowGetCommand(createTestWorkflowHost(), EVENT_RUN_ID);
     await workflowGetCommand(createTestWorkflowHost(), 'run-limit-human');
     await workflowGetCommand(createTestWorkflowHost(), 'run-quota-human');
 
-    expect(consoleSpy).toHaveBeenCalledWith(
-      "  Wait:   event 'checks.complete' until 2026-08-25T10:00:00.000Z"
+    // The ref is the one an operator signals with; the sentence around it may change.
+    expect(consoleSpy.mock.calls.flat().join('\n')).toContain(
+      `archon workflow signal --ref ${EVENT_RUN_ID}:checks-1`
     );
     expect(consoleSpy).toHaveBeenCalledWith(
       "  Waiting out a provider usage or rate limit at 'implement'; tries again by itself at 2026-08-25T12:00:00.000Z"

@@ -1,4 +1,5 @@
 import { formatDuration } from '@archon/paths/duration';
+import { eventWaitLine } from './event-wait-text';
 import { toolCallDisplayName } from '@archon/provider-contract';
 import {
   describeProviderSlotWait,
@@ -241,9 +242,8 @@ export async function presentRunResult(
 }
 
 function printPausedRun(run: WorkflowRun | null, runId: string): void {
-  // Answers printed here are for the pause this launch showed; a later one is refused.
-  const lines =
-    run === null ? [] : runAttentionLines(CLI_WORKFLOW_SURFACE, run, { pinGateAnswers: true });
+  // Answers printed here name the pause this launch showed by its ref; a later one is refused.
+  const lines = run === null ? [] : runAttentionLines(CLI_WORKFLOW_SURFACE, run);
   if (run === null || lines.length === 0) {
     // An unavailable row or unclassified pause must not invent an approval request.
     const detail = run === null ? ' — persisted pause details unavailable' : '';
@@ -323,7 +323,8 @@ async function printRunUsage(host: WorkflowHost, run: WorkflowRun | null): Promi
  * points to for a detached run.
  */
 export function printRefusedStart(run: WorkflowRun | null): void {
-  const stopped = run === null ? undefined : readItemStopped(run.metadata);
+  if (run === null) return;
+  const stopped = readItemStopped(run.metadata);
   if (stopped?.refused === undefined && stopped?.handOffIncomplete === undefined) return;
   console.log(
     stopped.refused === undefined
@@ -332,7 +333,7 @@ export function printRefusedStart(run: WorkflowRun | null): void {
   );
   for (const line of [
     ...refusedStartLines(stopped.refused ?? []),
-    ...handOffIncompleteLines(stopped.handOffIncomplete ?? []),
+    ...handOffIncompleteLines(run.id, stopped.handOffIncomplete ?? []),
   ])
     console.log(`    ${line}`);
 }
@@ -351,6 +352,8 @@ async function presentDurableWait(
     `\nWorkflow paused — waiting for '${wait.stepName}' until ${wait.cursor.resumeAt}; ` +
       'this process resumes the run at its deadline.'
   );
+  const signal = eventWaitLine(pausedRun);
+  if (signal !== undefined) console.log(signal);
   return { run: pausedRun, wait: { ...wait, cursor: waitCursor }, destination };
 }
 

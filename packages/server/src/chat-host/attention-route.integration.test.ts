@@ -164,9 +164,14 @@ test(
             workflowName: 'nightly',
             nodeId: 'review',
             pauseId: 'first',
+            ref: `${gated}:first`,
             gateType: 'approval',
             message: 'Ship it?',
             decisions: [{ id: 'ship', label: 'Ship' }, { id: 'rework' }],
+            answerLines: [
+              `Ship (ship): \`archon workflow answer --ref ${gated}:first --choose ship [--text <text>]\``,
+              `rework: \`archon workflow answer --ref ${gated}:first --choose rework [--text <text>]\``,
+            ],
           },
           {
             type: 'attention',
@@ -174,9 +179,14 @@ test(
             workflowName: 'nightly',
             nodeId: 'hold',
             pauseId: 'w1',
+            ref: `${waiting}:w1`,
             message: 'Pick a base',
             form: 'select',
             options: [{ id: 'use-main' }, { id: 'use-dev', label: 'Dev' }],
+            answerLines: [
+              `use-main: \`archon workflow answer --ref ${waiting}:w1 --choose use-main [--text <text>]\``,
+              `Dev (use-dev): \`archon workflow answer --ref ${waiting}:w1 --choose use-dev [--text <text>]\``,
+            ],
           },
         ])
       );

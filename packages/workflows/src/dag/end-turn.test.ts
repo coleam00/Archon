@@ -42,7 +42,7 @@ const structuredLoop = (structured: boolean) =>
           fresh_context: false,
         },
       }
-    : { loop: { prompt: 'Check CI', max_iterations: 1, until: 'DONE', fresh_context: false } };
+    : { loop: { prompt: 'Check CI', max_iterations: 1, until_bash: 'true', fresh_context: false } };
 
 function assertRecoveryOutcome(
   store: ReturnType<typeof createMockStore>,

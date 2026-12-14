@@ -49,11 +49,9 @@
       "@archon/paths"
     ],
     "packages/cli/src/commands/isolation.test.ts": [
-      "../routes/route-loader",
       "@archon/core",
       "@archon/core/db/codebases",
       "@archon/core/db/isolation-environments",
-      "@archon/core/services/cleanup-service",
       "@archon/git",
       "@archon/isolation",
       "@archon/paths"
@@ -212,7 +210,6 @@
       "@archon/paths"
     ],
     "packages/core/src/orchestrator/chat-context-paused.integration.test.ts": ["../db/connection"],
-    "packages/core/src/orchestrator/manage-run-tool.test.ts": ["@archon/paths"],
     "packages/core/src/orchestrator/orchestrator.test.ts": [
       "../config/config-loader",
       "../db/codebases",
@@ -363,8 +360,7 @@
       "@archon/core/workflows/sql-host",
       "@archon/core/workflows/store-adapter",
       "@archon/paths",
-      "@archon/paths/cli-command",
-      "dotenv"
+      "@archon/paths/cli-command"
     ],
     "packages/server/src/resolve-user-id.test.ts": ["@archon/core/db/users", "@archon/paths"],
     "packages/server/src/routes/api.auth.test.ts": [
@@ -557,12 +553,6 @@
     "packages/workflows/src/script-discovery.test.ts": ["@archon/paths"],
     "packages/workflows/src/script-node-deps.test.ts": ["@archon/git", "@archon/paths"],
     "packages/workflows/src/tool-call-attention.test.ts": ["@archon/paths"],
-    "packages/workflows/src/validator/runtime-check.test.ts": [
-      "../command-validation",
-      "../defaults/bundled-defaults",
-      "@archon/git",
-      "@archon/paths"
-    ],
     "packages/workflows/src/workflow-variables.test.ts": ["@archon/paths"]
   },
   "exports": {
@@ -1285,13 +1275,6 @@
       "spawn",
       "spawnSync"
     ],
-    "dotenv": ["configDotenv", "decrypt", "parse", "populate"],
-    "packages/cli/src/routes/route-loader.ts": [
-      "closeDb",
-      "markDatabaseRouteLoaded",
-      "registerProviders",
-      "usesDatabaseStore"
-    ],
     "packages/cli/src/utils/stdout.ts": ["writeJsonLine", "writeStderr"],
     "packages/core/src/config/config-loader.ts": [
       "clearConfigCache",
@@ -1454,7 +1437,6 @@
       "createWorkflowRun",
       "deferWorkflowContinuation",
       "deleteOldWorkflowRuns",
-      "deleteWorkflowRun",
       "failWorkflowRun",
       "findAdoptingRuns",
       "findChildRuns",
@@ -1466,7 +1448,6 @@
       "getRunByIsolationEnvId",
       "getRunningWorkflows",
       "getWorkflowRun",
-      "getWorkflowRunByWorkerPlatformId",
       "getWorkflowRunStatus",
       "insertWorkflowRun",
       "isRunTranscriptConversation",
@@ -1561,7 +1542,6 @@
       "isEffortRung",
       "isPerUserGitHubEnabled",
       "isolationEnvDb",
-      "isolationOperations",
       "listConnectableVendors",
       "listUserProviderKeys",
       "loadConfig",
@@ -1613,9 +1593,6 @@
     "packages/core/src/services/cleanup-service.ts": [
       "SESSION_RETENTION_DAYS",
       "STALE_THRESHOLD_DAYS",
-      "cleanupContainerEnvironments",
-      "cleanupStaleWorktrees",
-      "getWorktreeStatusBreakdown",
       "onConversationClosed",
       "runScheduledCleanup",
       "startCleanupScheduler",
@@ -1660,7 +1637,6 @@
       "getUniqueCommitCount",
       "getWorktreeBase",
       "githubTokenCredentials",
-      "hasIndexHidingChanges",
       "hasUncommittedChanges",
       "hasUncommittedChangesStrict",
       "inspectRemoteBranch",
@@ -1679,6 +1655,7 @@
       "mkdirAsync",
       "parseGitHubHost",
       "readGitHubHost",
+      "readIndexHiding",
       "readUncommittedWork",
       "readWorktreeLock",
       "readWorktreeRegistration",
@@ -1698,7 +1675,8 @@
       "validateBranchName",
       "validateCloneUrl",
       "verifyWorktreeOwnership",
-      "worktreeExists"
+      "worktreeExists",
+      "worktreeRemovalBlocker"
     ],
     "packages/isolation/src/index.ts": [
       "ContainerBackend",
@@ -1880,7 +1858,6 @@
       "TIER_ORDER",
       "abandonRun",
       "aliasNameError",
-      "answerRun",
       "buildAliasesUpdate",
       "buildAssistantUpdate",
       "buildTiersUpdate",
@@ -1888,7 +1865,6 @@
       "createConversation",
       "deleteEnvVar",
       "deleteProviderKey",
-      "deleteWorkflow",
       "disconnectGithub",
       "fetchArtifact",
       "getConfig",
@@ -1900,11 +1876,9 @@
       "getUserAiPrefs",
       "getWorkflowGraph",
       "interpretPollStatus",
-      "isInstalledPackWorkflow",
       "listConversations",
       "listEnvVarKeys",
       "listMessages",
-      "listPiModels",
       "listProjects",
       "listProviderKeys",
       "listProviders",
@@ -1912,14 +1886,11 @@
       "listRuns",
       "listRunsNeedingAttention",
       "listWorkflows",
-      "loadWorkflow",
       "pollGithubDeviceFlow",
       "pollProviderOAuth",
       "removeProject",
       "renameProject",
-      "respondRun",
       "resumeRun",
-      "saveWorkflow",
       "seedAliasRows",
       "sendMessage",
       "setEnvVar",
@@ -1932,11 +1903,10 @@
       "updateTiers",
       "updateUserAliases",
       "updateUserDefault",
-      "updateUserTiers",
-      "validateWorkflow"
+      "updateUserTiers"
     ],
     "packages/web/src/lib/auth-client.ts": ["authClient", "signOut"],
-    "packages/workflows/src/command-validation.ts": ["MAX_DISCOVERY_DEPTH", "isValidWorkflowName"],
+    "packages/workflows/src/command-validation.ts": ["MAX_DISCOVERY_DEPTH"],
     "packages/workflows/src/defaults/bundled-defaults.ts": [
       "BUNDLED_SCRIPT_PACKS",
       "BUNDLED_WORKFLOWS",

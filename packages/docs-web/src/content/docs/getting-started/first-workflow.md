@@ -305,14 +305,16 @@ BRIEF
 The run works in its own git worktree on the branch `feat/version-flag`, so its edits stay out of your checkout. After `plan` finishes, the command prints `Workflow paused.` with the gate's question and the commands that answer it, and returns. Read the plan and answer:
 
 ```bash
-archon workflow attention                       # paused runs that need you, with their IDs
+archon workflow attention                       # paused runs that need you, with their refs
 archon workflow artifacts <run-id> plan.md      # print the plan
-archon workflow approve <run-id> "Keep the flag handling in cli.ts"
+archon workflow answer --ref <ref> --choose approve --text "Keep the flag handling in cli.ts"
 ```
 
-Approving continues the run in your terminal if the command wins the continuation claim. A running `archon serve` or `archon workflow wake` on the same database may claim it first and continue it there instead; only one host executes each continuation. To stop it instead, run `archon workflow reject <run-id> "Too broad"`. The answer's text reaches the next node as `$approve-plan.output.text`.
+The ref is `<run-id>:<occurrence>`, and `archon workflow attention` prints the full command for each choice. To stop the run instead, answer `--choose reject --text "Too broad"`. The answer's text reaches the next node as `$approve-plan.output.text`.
 
-Use `archon workflow get <run-id> --verbose` to check the run and each node's status. If another host is continuing it, approval can return while the work is still running. Wait for the run to finish before expecting the implementation's commits on `feat/version-flag`.
+The answer is recorded and the command returns; it does not run the next node in your terminal. A running `archon serve` or `archon workflow wake` on the same database continues the run. Without one, continue it yourself with `archon workflow resume <run-id>`.
+
+Use `archon workflow get <run-id> --verbose` to check the run and each node's status. A continuation host may still be running the work when you look. Wait for the run to finish before expecting the implementation's commits on `feat/version-flag`.
 
 ## Where to go next
 

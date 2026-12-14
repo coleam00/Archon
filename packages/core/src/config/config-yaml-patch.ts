@@ -21,7 +21,10 @@ export function yamlTextReadsAs(text: string, expected: object): boolean {
 export function patchYamlText(text: string, current: object, next: object): string {
   // uniqueKeys: false accepts a map with more than one `<<` merge key, which Bun reads.
   // Typed as a plain Document: the parsed type does not let a new map replace the root.
-  const document: Document = parseDocument(text, { uniqueKeys: false });
+  // `yaml` keeps a `\r` on each line of a comment block it carries over, so CRLF is turned
+  // into LF before parsing and restored once on output.
+  const crlf = text.includes('\r\n');
+  const document: Document = parseDocument(text.replace(/\r\n/g, '\n'), { uniqueKeys: false });
   if (document.errors.length > 0) throw document.errors[0];
   // The loader reads a `~` or `null` file as no settings; give it a map to write into,
   // keeping the comments that sat on the null.
@@ -35,7 +38,7 @@ export function patchYamlText(text: string, current: object, next: object): stri
   patchMap(document, [], current as YamlMap, next as YamlMap);
   // lineWidth 0 keeps a long string on one line instead of folding it.
   const patched = document.toString({ lineWidth: 0 });
-  return text.includes('\r\n') ? patched.replace(/\n/g, '\r\n') : patched;
+  return crlf ? patched.replace(/\n/g, '\r\n') : patched;
 }
 
 function patchMap(document: Document, path: string[], current: YamlMap, next: YamlMap): void {

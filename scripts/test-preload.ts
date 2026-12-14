@@ -11,6 +11,11 @@ import {
   NETWORK_GUARD_ENV,
   takeNetworkViolations,
 } from '@archon/paths/network-guard';
+import {
+  GH_DOTCOM_TOKEN_KEYS,
+  GH_ENTERPRISE_TOKEN_KEYS,
+  GITHUB_APP_CREDENTIAL_KEYS,
+} from '@archon/paths/github-token-env';
 import { removeTempTree } from '@archon/paths/test-utils';
 import { installTestHomeGuard } from '@archon/paths/test-home-guard';
 
@@ -27,12 +32,18 @@ process.env.ARCHON_TELEMETRY_DISABLED ??= '1';
  * An inherited DATABASE_URL would send that reopen to the operator's PostgreSQL instead;
  * a test that needs PostgreSQL sets its own scratch URL.
  */
-// The operator's real home and ~/.archon, captured before anything below changes them, for
+// The operator's real home and Archon home, captured before anything below changes them, for
 // the removal guard. `homedir()` is Bun's startup home here: the guard is not installed yet.
+// getArchonHome, not ARCHON_HOME alone: in an agent node's shell ARCHON_HOME is blank and the
+// install's home is carried in ARCHON_INSTALL_HOME, so that is the home to protect.
 const realHome = homedir();
-const realArchonHome = process.env.ARCHON_HOME || join(realHome, '.archon');
+const realArchonHome = getArchonHome();
 const testArchonHome = mkdtempSync(join(tmpdir(), 'archon-test-home-'));
 process.env.ARCHON_HOME = testArchonHome;
+// A suite run from an agent node's shell inherits the install's home in ARCHON_INSTALL_HOME.
+// Tests that unset ARCHON_HOME expect the default, and no test process acts on the install.
+// '' for the reason given below.
+process.env.ARCHON_INSTALL_HOME = '';
 // `~` is a scratch home too, for this process and every child that inherits its env: code
 // that finds the home through HOME or os.homedir() instead of getArchonHome() lands there.
 // Its own directory, so files a tool writes under `~` never show up in ARCHON_HOME.
@@ -75,6 +86,17 @@ process.env.ARCHON_NODE_EXECUTION = '';
 // covers observation sets its own fixture file. '' rather than delete: a Bun child's .env
 // loading would restore a deleted key.
 process.env.ARCHON_WEBHOOK_SOURCES = '';
+// An operator's GitHub App or PAT would make every host start refuse (an App next to a PAT
+// is a selectGitHubAuthMode conflict) or act on GitHub with real credentials. The private
+// key keys count: a leftover key path without its App id fails the App config load. A test
+// of GitHub auth sets its own values; '' for the same reason as above.
+for (const key of [
+  ...GITHUB_APP_CREDENTIAL_KEYS,
+  ...GH_DOTCOM_TOKEN_KEYS,
+  ...GH_ENTERPRISE_TOKEN_KEYS,
+]) {
+  process.env[key] = '';
+}
 // isDocker() owns the signal list; fail the process rather than run against a home
 // it would override.
 if (getArchonHome() !== testArchonHome) {

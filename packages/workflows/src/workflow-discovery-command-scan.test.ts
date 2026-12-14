@@ -131,13 +131,13 @@ describe('discoverWorkflows — nested included command compilation', () => {
           {
             id: 'group',
             loop_group: {
-              until: 'DONE',
+              until_bash: 'false',
               max_iterations: 1,
               nodes: [
                 {
                   id: 'inner',
                   loop_group: {
-                    until: 'DONE',
+                    until_bash: 'false',
                     max_iterations: 1,
                     nodes: [
                       {
@@ -198,12 +198,12 @@ describe('discoverWorkflows — nested included command compilation', () => {
           {
             id: 'group',
             loop_group: {
-              until: 'DONE',
+              until_bash: 'false',
               max_iterations: 1,
               nodes: [
                 {
                   id: 'repeat',
-                  loop: { command: 'nested-command', until: 'DONE', max_iterations: 1 },
+                  loop: { command: 'nested-command', until_bash: 'false', max_iterations: 1 },
                 },
               ],
             },
@@ -432,7 +432,9 @@ describe('INTEG-8 packaged command resolution', () => {
       );
       await write(
         join(pack, 'loop', 'loop.yaml'),
-        def('loop', [{ id: 'loop', loop: { command: 'check', until: 'DONE', max_iterations: 2 } }])
+        def('loop', [
+          { id: 'loop', loop: { command: 'check', until_bash: 'false', max_iterations: 2 } },
+        ])
       );
       await write(
         join(pack, 'loop-caller', 'loop-caller.yaml'),

@@ -55,19 +55,20 @@ async function native(root: string, args: string[]): Promise<number> {
   ]);
   return code;
 }
-async function runResult(root: string, args: string[] = []) {
+/** `stderr: 'ignore'` discards Bun's console output, which the groups inherit. */
+async function runResult(root: string, args: string[] = [], stderr: 'pipe' | 'ignore' = 'pipe') {
   const child = Bun.spawn([process.execPath, 'run', runner, ...args], {
     cwd: root,
     stdout: 'pipe',
-    stderr: 'pipe',
+    stderr,
     env: { ...process.env, ARCHON_TELEMETRY_DISABLED: '1', ARCHON_TEST_PART: '' },
   });
-  const [status, stdout, stderr] = await Promise.all([
+  const [status, stdout, stderrText] = await Promise.all([
     child.exited,
     new Response(child.stdout).text(),
-    new Response(child.stderr).text(),
+    child.stderr === undefined ? '' : new Response(child.stderr).text(),
   ]);
-  return { status, stdout, stderr };
+  return { status, stdout, stderr: stderrText };
 }
 async function run(root: string, args: string[] = []): Promise<number> {
   return (await runResult(root, args)).status;
@@ -100,6 +101,43 @@ for (const concurrency of [1, 2]) {
     }
   });
 }
+
+// On Windows the end of Bun's console output, its `(fail)` lines included, can be missing from
+// the CI log (#7539). With the console discarded, the runner's own stdout still names what
+// failed, from Bun's JUnit report.
+test('a failed group names its failing tests on the runner stdout, without Bun console output', async () => {
+  const root = fixture({ name: '@archon/fixture' });
+  testFile(
+    root,
+    'fails',
+    `import { describe } from 'bun:test';\ndescribe('outer', () => { describe('inner', () => { test('compares <a> & b', () => expect(1).toBe(2)); }); });`,
+    true
+  );
+  testFile(root, 'exits', `test('exits', () => process.exit(1));`, true);
+  testFile(
+    root,
+    'teardown',
+    `import { afterAll } from 'bun:test';\ntest('ok', () => {});\nafterAll(() => { throw new Error('teardown-broke'); });`,
+    true
+  );
+  testFile(root, 'passes', `test('passes', () => {});`, true);
+  const { status, stdout } = await runResult(
+    root,
+    ['fails.test', 'exits.test', 'teardown.test', 'passes.test'],
+    'ignore'
+  );
+  expect(status).not.toBe(0);
+  const failures = stdout.split('\n').filter(line => line.startsWith('✖'));
+  const failureFor = (file: string) => failures.filter(line => line.includes(file));
+  expect(failureFor('fails.test.ts')).toHaveLength(1);
+  expect(failureFor('fails.test.ts')[0]).toContain('outer > inner > compares <a> & b');
+  // process.exit leaves no report, so the line names the group and no test.
+  expect(failureFor('exits.test.ts')).toHaveLength(1);
+  expect(failureFor('exits.test.ts')[0]).not.toContain(' > exits');
+  expect(failureFor('teardown.test.ts')).toHaveLength(1);
+  expect(failureFor('teardown.test.ts')[0]).toContain('teardown-broke');
+  expect(failureFor('passes.test.ts')).toEqual([]);
+});
 
 test(
   'marked module mocks get fresh processes while independent ordinary additions share one',

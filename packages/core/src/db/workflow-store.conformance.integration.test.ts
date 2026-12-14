@@ -20,7 +20,6 @@ import { describeItemLinkConformance } from './item-links.conformance-harness';
 import { describeLinkedStartConformance } from './linked-starts.conformance-harness';
 import { describeSqlItemAskStartConformance } from './item-ask-starts.conformance';
 import { describeSqlItemAskConformance } from './item-asks.conformance';
-import { describeSqlRunDeleteConformance } from './workflow-run-delete.conformance';
 import { describeSqlRunEventRetentionConformance } from './run-event-retention.conformance';
 import { describeSqlUsageHistoryConformance } from './usage-history.conformance';
 import { describeSqlItemStopConformance } from './item-stops.conformance';
@@ -77,7 +76,6 @@ describeSqlItemStopScopeConformance(makeHarness);
 describeSqlRunFailureConformance(makeHarness);
 describeSqlItemEndConformance(makeHarness);
 describeSqlItemAskStartConformance(makeHarness);
-describeSqlRunDeleteConformance(makeHarness);
 describeSqlRunEventRetentionConformance(makeHarness);
 describeSqlUsageHistoryConformance(makeHarness);
 describeSqlStartLimitConformance(makeHarness);
@@ -171,26 +169,6 @@ test('a cancel node whose terminal event is refused rolls back the status, the c
   }
 });
 
-test('explicit deletion retains SQL feed payloads from an earlier cursor', async () => {
-  const harness = await makeHarness();
-  try {
-    const { store } = harness;
-    const run = await store.createWorkflowRun({ workflow_name: 'delete-feed', user_message: '' });
-    const head = await store.getWorkflowEventHead();
-    await store.cancelWorkflowRun(run.id);
-    const committed = await store.listWorkflowEvents(run.id);
-    const { deleteWorkflowRun } = await import('./workflows');
-    await deleteWorkflowRun(run.id);
-    expect(await store.getWorkflowRun(run.id)).toBeNull();
-    expect(await store.listWorkflowEvents(run.id)).toEqual([]);
-    expect(
-      (await store.readWorkflowEventsAfter(head, { limit: 1 })).events.map(row => row.event)
-    ).toEqual(committed);
-  } finally {
-    await harness.close();
-  }
-});
-
 test.each(['nested-workflow', null])(
   'parent deletion preserves child provenance after metadata erasure attempts (node: %s)',
   async marker => {
@@ -212,8 +190,10 @@ test.each(['nested-workflow', null])(
       // A parent is deleted only once its sub-runs have ended.
       await store.completeWorkflowRun(child.id, { duration_ms: 1 });
       await store.cancelWorkflowRun(parent.id);
-      const { deleteWorkflowRun } = await import('./workflows');
-      await deleteWorkflowRun(parent.id);
+      const old = new Date(Date.now() - 10 * 86_400_000);
+      await harness.backdate(parent.id, { started_at: old, active_phase_started_at: old });
+      // The child started just now, so the sweep keeps it.
+      expect((await store.deleteOldWorkflowRuns(7)).runs.map(run => run.id)).toEqual([parent.id]);
       const surviving = await store.getWorkflowRun(child.id);
       expect(surviving?.parent_run_id).toBeNull();
       expect(surviving?.metadata).toHaveProperty('parent_node_id', marker);

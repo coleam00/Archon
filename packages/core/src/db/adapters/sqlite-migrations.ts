@@ -199,6 +199,12 @@ const sqliteMigrations: readonly Migration[] = [
   {
     kind: 'tolerated',
     scope: 'schema',
+    failureEvent: 'db.sqlite_migration_item_wait_about_kind_column_failed',
+    apply: addItemWaitAboutKindColumn,
+  },
+  {
+    kind: 'tolerated',
+    scope: 'schema',
     failureEvent: 'db.sqlite_migration_files_retired_at_column_failed',
     apply: addFilesRetiredAtColumn,
   },
@@ -207,6 +213,18 @@ const sqliteMigrations: readonly Migration[] = [
     scope: 'schema',
     failureEvent: 'db.sqlite_migration_install_hold_reason_column_failed',
     apply: addInstallHoldReasonColumn,
+  },
+  {
+    kind: 'tolerated',
+    scope: 'schema',
+    failureEvent: 'db.sqlite_migration_retries_receipt_column_failed',
+    apply: addRetriesReceiptColumn,
+  },
+  {
+    kind: 'tolerated',
+    scope: 'schema',
+    failureEvent: 'db.sqlite_migration_install_hold_set_id_columns_failed',
+    apply: addInstallHoldSetIdColumns,
   },
   { kind: 'required', scope: 'schema', apply: alignEventArchiveColumns },
 ];
@@ -683,6 +701,21 @@ function addInstallHoldReasonColumn(db: Database): void {
   }
 }
 
+// The refused receipt a retry receipt retries; see migrations/000_combined.sql.
+function addRetriesReceiptColumn(db: Database): void {
+  if (!columnNames(db, 'remote_agent_start_receipts').has('retries_receipt_id')) {
+    db.run('ALTER TABLE remote_agent_start_receipts ADD COLUMN retries_receipt_id TEXT');
+  }
+}
+
+// Which set of the install hold a row or an allow means; see migrations/000_combined.sql.
+function addInstallHoldSetIdColumns(db: Database): void {
+  if (!columnNames(db, 'remote_agent_install_hold').has('set_id'))
+    db.run('ALTER TABLE remote_agent_install_hold ADD COLUMN set_id TEXT');
+  if (!columnNames(db, 'remote_agent_hold_allows').has('excepts_install_set_id'))
+    db.run('ALTER TABLE remote_agent_hold_allows ADD COLUMN excepts_install_set_id TEXT');
+}
+
 // writer_via: the surface a state write outside a run came through; older rows came
 // through the CLI. lease_*: a run's lease as of the revision; older rows have none.
 function addStateRevisionColumns(db: Database): void {
@@ -707,6 +740,15 @@ function addItemWaitSubjectColumns(db: Database): void {
     db.run('ALTER TABLE remote_agent_item_waits ADD COLUMN subject_kind TEXT');
   if (!columns.has('subject_number'))
     db.run('ALTER TABLE remote_agent_item_waits ADD COLUMN subject_number INTEGER');
+}
+
+// The form of a wait's `about` (a commit or a branch), and why an older binary never meets
+// a branch wait; see migrations/000_combined.sql.
+function addItemWaitAboutKindColumn(db: Database): void {
+  if (!columnNames(db, 'remote_agent_item_waits').has('about_kind'))
+    db.run(
+      "ALTER TABLE remote_agent_item_waits ADD COLUMN about_kind TEXT NOT NULL DEFAULT 'commit'"
+    );
 }
 
 // The archive trigger copies an event row by position, and CREATE TABLE AS ran

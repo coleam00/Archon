@@ -23,7 +23,7 @@
  * prefix keys overlap across simultaneously-mounted keymaps. The current
  * reservations: ConsoleApp owns the single keys `p`, `?`, `,` everywhere;
  * the `g` chord prefix is owned by route-level keymaps that never co-mount
- * (RunsPage `g g`, the builder's `g *` chords). Adding a binding whose
+ * (RunsPage `g g`). Adding a binding whose
  * prefix overlaps another keymap that mounts at the same time requires
  * unifying the chord buffers first (e.g. lifted into a context) — a
  * same-prefix chord in two live buffers double-arms and drops keys.

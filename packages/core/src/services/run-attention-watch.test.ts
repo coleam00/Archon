@@ -530,7 +530,9 @@ describe('waitForRunAttention', () => {
         runId: 'r1',
         respondTo: { runId: 'r1', nodeId: 'review' },
         occurrence: 'legacy:review',
+        ref: 'r1:legacy:review',
         message: 'Approve the plan.',
+        decisions: [{ id: 'approve' }, { id: 'reject' }],
       },
     });
   });
@@ -578,6 +580,7 @@ describe('waitForRunAttention', () => {
         runId: 'r1',
         nodeId: 'rerun-ci',
         occurrence: 'legacy:rerun-ci',
+        ref: 'r1:legacy:rerun-ci',
         message: 'Rerun the failed check.',
         form: 'message',
         options: [],
@@ -618,7 +621,9 @@ describe('waitForRunAttention', () => {
           runId: 'child',
           respondTo: { runId: 'child', nodeId: 'child-gate' },
           occurrence: 'legacy:child-gate',
+          ref: 'child:legacy:child-gate',
           message: 'Approve the plan.',
+          decisions: [{ id: 'approve' }, { id: 'reject' }],
         },
       });
     });

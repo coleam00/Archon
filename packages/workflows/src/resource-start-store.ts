@@ -1,4 +1,6 @@
 import type { ItemStart } from './schemas/item-role';
+import type { IHandOffStore } from './store/hand-off';
+export type * from './store/hand-off';
 import type { HeldItemStart, ItemNamingHeldStart } from './schemas/item-held-start';
 export type { HeldItemStart } from './schemas/item-held-start';
 import { checkoutHolder, type CheckoutHolders, type ReusableCheckout } from './checkout-keys';
@@ -21,6 +23,8 @@ import {
   type UsageLimit,
 } from './provider-usage-limits';
 import type { RunLimitState } from './schemas/run-limit';
+import type { ResourceCapacitySource, ResourceSlotInspection } from './schemas/resource-slot';
+export type { ResourceCapacitySource, ResourceSlotInspection } from './schemas/resource-slot';
 import type { StartRefusalReason, TriggerFileReport } from './schemas/run-metadata';
 import type { FileSettingRefusal } from './schemas/pack-settings';
 import type { BindingRefusal, CheckoutHeld, RefusalCause } from './schemas/binding-refusal';
@@ -98,6 +102,20 @@ export function recordedResourceCapacity(
 }
 
 /**
+ * The limit admission applies to a slot, and where it comes from: the install config's
+ * number (`installed`) wins over the capacity the slot recorded or the start declared. Every
+ * admission and every read that reports a limit decides it here.
+ */
+export function admissionCapacity(
+  installed: number | undefined,
+  recorded: number
+): { limit: number; source: ResourceCapacitySource } {
+  return installed === undefined
+    ? { limit: recorded, source: 'start' }
+    : { limit: installed, source: 'install_config' };
+}
+
+/**
  * The install's own number for a resource (`concurrency.resources.<resource>`), read at
  * every admission. It wins over the slot's recorded capacity; `undefined` leaves that.
  */
@@ -126,6 +144,8 @@ export interface StartReceiptInspection {
   occurredAt: string | null;
   sourceActor: SourceReceiptInput['sourceActor'];
   itemKey: string | null;
+  /** The refused receipt this one retries (`archon trigger retry`), or null. */
+  retries: string | null;
   outcome: SourceReceiptAcceptance['outcome'];
   reason: string | null;
   bindings: StartBindingInspection[];
@@ -199,6 +219,8 @@ export interface RefusedStart {
   refusal: BindingRefusal;
   refusedAt: string;
   causedBy: RefusalCause | null;
+  /** `archon trigger retry` can start it again: it recorded its start (`refusedStartRetryable`). */
+  retryable: boolean;
   codebase: { id: string; name: string; default_cwd: string } | null;
   item: WorkflowItem | null;
 }
@@ -534,18 +556,19 @@ export interface DamagedStartReceipt {
 
 export type PendingStartBindingInspection = StartBindingInspection | DamagedStartReceipt;
 
-export interface IResourceStartStore {
+export interface IResourceStartStore extends IHandOffStore {
   /** Every hold and allow set. A store without holds reports none. */
   listHolds(): Promise<Holds>;
   /**
    * Hold the scope; a hold already set is kept as it was. Refused (`HoldRefusedError`) on a
-   * scope an allow opens: lift the allow first.
+   * scope an allow opens: lift the allow first. `setId` names this set of the hold, for
+   * `liftHold`'s `expected`; null for an install hold an older binary set.
    */
   setHold(input: {
     target: HoldTarget;
     setBy: string;
     reason: string | null;
-  }): Promise<{ hold: Hold; alreadySet: boolean }>;
+  }): Promise<{ hold: Hold; alreadySet: boolean; setId: string | null }>;
   /**
    * Except the scope from every broader hold that keeps it now, one allow per hold. Refused
    * (`HoldRefusedError`) when the scope is held itself, or no broader hold keeps it.
@@ -555,8 +578,13 @@ export interface IResourceStartStore {
     setBy: string;
     reason: string | null;
   }): Promise<{ allows: HoldAllow[]; alreadySet: boolean }>;
-  /** Remove what the scope has set: its hold, with the allows that except it, or its allows. */
-  liftHold(target: HoldTarget): Promise<HoldLift>;
+  /**
+   * Remove what the scope has set: its hold, with the allows that except it, or its allows.
+   * With `expected`, only the scope's hold, and only while it is the set `setHold` named
+   * `expected.setId`; otherwise nothing is lifted (`lifted: null`). A caller that set a hold
+   * lifts it this way, so a hold set again by someone else in between is kept.
+   */
+  liftHold(target: HoldTarget, expected?: { setId: string }): Promise<HoldLift>;
   /** The holds that keep a new start in its project on its item now (`keepingHolds`). */
   holdsKeeping(start: HoldStart): Promise<Hold[]>;
   /** Every start waiting to start: unprepared bindings, then queued requests, with what holds each. */
@@ -655,6 +683,13 @@ export interface IResourceStartStore {
    */
   listSkippedItemStarts(itemId: string): Promise<SkippedItemStart[]>;
   listQueuedResourceStartsForHost(hostId: string): Promise<QueuedResourceStartInspection[]>;
+  /**
+   * Every resource slot (or those `resources` names that have one), sorted by name: the limit
+   * admission applies (`admissionCapacity`), its live run holders and the queued starts a drain
+   * considers (a start a hold keeps is left out), as admission reads them. Provider slots are left out; `ai capacity` reports those. A read:
+   * it takes no writer lock and releases nothing.
+   */
+  listResourceSlots(options?: { resources?: readonly string[] }): Promise<ResourceSlotInspection[]>;
   /** The start limits on item `itemId`. A store without items reports none. */
   readItemStartLimits(itemId: string): Promise<ItemStartLimits>;
   /** The starts on item `itemId` whose status is `queued`, in queue order. */

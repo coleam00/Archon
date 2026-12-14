@@ -64,8 +64,6 @@ The project rail is the main navigation surface:
   `/console/p/:projectId/metrics` scopes them to that project.
 - **Settings** at `/console/settings` manages assistant defaults, model tiers,
   aliases, provider credentials, system status, GitHub identity, and alerts.
-- **Workflow builder** at `/console/builder` opens the experimental visual
-  authoring surface. Select a project before opening or creating a workflow.
 
 Register a project with the add button in the rail. Remote Git URLs are cloned;
 local paths are registered in place. Removing a project removes its registration,
@@ -91,9 +89,9 @@ is saved in the current browser and is off by default. Runs that were already
 waiting or finished when the console loaded do not alert. Settings shows when
 the browser blocks the sound or notifications.
 
-Old settings, workflow-list, workflow-builder, and run bookmarks redirect to the
-closest console route. Old chat and other retired pages land on the console
-overview because the conversation browser is no longer shipped.
+Old settings and run bookmarks redirect to the closest console route. Old
+workflow-list, workflow-builder, chat and other retired pages land on the
+console overview.
 
 ## Project chat
 
@@ -105,18 +103,6 @@ without a user identity.
 Attachments are limited to five files of at most 10 MB each. The first message in
 a new conversation cannot include attachments; create the conversation with a
 text message, then attach files on the next turn.
-
-## Experimental workflow builder
-
-The builder is retained as a bounded experiment inside the console. Use its
-canvas, inspector, validation, and YAML preview to draft new workflows with
-prompt, command, bash, script, loop, approval, wait, and cancel nodes. Editing an
-existing workflow and relying on a load/edit/save round trip is not supported
-until [#3378](https://github.com/coleam00/Archon/pull/3378) and
-[#3379](https://github.com/coleam00/Archon/pull/3379) land. Edit existing
-workflows as YAML. The builder also does not represent include directives, loop
-groups, or workflow sub-run nodes. Workflow YAML remains the authoritative
-artifact.
 
 ## Further reading
 

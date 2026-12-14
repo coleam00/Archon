@@ -239,18 +239,23 @@ test.skipIf(!posixPermissions || !caseInsensitive)(
 );
 
 /** A source pack folder `kit` in a fresh git repository, with `files` written and added. */
-async function gitPack(files: Record<string, string>) {
+/** A pack folder in git whose one workflow, in `workflow`, runs `command: check`. */
+async function gitPack(files: Record<string, string>, workflow = 'flow') {
   const dir = tempRoot(await mkdtemp(join(tmpdir(), 'archon-git-pack-')));
   const manifest = {
     schemaVersion: 1,
     kind: 'workflow-pack',
     name: 'kit',
     description: 'd',
-    entrypoints: { flow: 'flow/flow.yaml' },
+    entrypoints: { flow: `${workflow}/flow.yaml` },
   };
   for (const [path, text] of Object.entries({
     'archon-plugin.json': JSON.stringify(manifest),
-    'flow/flow.yaml': flow('flow', { command: 'check' }),
+    [`${workflow}/flow.yaml`]: flow('flow', { command: 'check' }),
+    // A grouped workflow's group is declared, as the pack layout requires.
+    ...(workflow.includes('/')
+      ? { '.pack/pack.yaml': `groups: [${workflow.split('/')[0]}]\n` }
+      : {}),
     ...files,
   })) {
     await mkdir(dirname(join(dir, path)), { recursive: true });
@@ -260,7 +265,7 @@ async function gitPack(files: Record<string, string>) {
     expect(Bun.spawnSync(['git', ...args], { cwd: dir }).exitCode).toBe(0);
   git('init', '-q');
   const check = parsePackagedResourceReference(
-    formatPackagedResourceReference({ source: 'project', pack: 'kit', workflow: 'flow' }, 'check')
+    formatPackagedResourceReference({ source: 'project', pack: 'kit', workflow }, 'check')
   )!;
   const captured = async () => {
     const capture = await captureWorkflowSource({
@@ -279,6 +284,20 @@ describe('a source pack in git freezes the lookup files live lookup picks', () =
       'flow/commands/check.md': 'ignored own prompt',
       '.shared/commands/check.md': 'shared prompt',
     });
+    const own = { kind: 'found', content: 'ignored own prompt' };
+    expect(await pack.live()).toMatchObject(own);
+    expect(await pack.captured()).toMatchObject(own);
+  });
+
+  test("a grouped workflow's own prompt git ignores (#7302)", async () => {
+    const pack = await gitPack(
+      {
+        '.gitignore': 'flows/flow/commands/\n',
+        'flows/flow/commands/check.md': 'ignored own prompt',
+        '.shared/commands/check.md': 'shared prompt',
+      },
+      'flows/flow'
+    );
     const own = { kind: 'found', content: 'ignored own prompt' };
     expect(await pack.live()).toMatchObject(own);
     expect(await pack.captured()).toMatchObject(own);

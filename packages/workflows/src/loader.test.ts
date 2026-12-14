@@ -168,6 +168,44 @@ ${hasNodes ? 'nodes:\n  - id: work\n    prompt: work\n' : ''}`,
     expect(result.error?.error).toContain('effort:');
   });
 
+  it('should reject retired modelReasoningEffort and name effort', () => {
+    const result = parseWorkflow(
+      'name: retired-effort\ndescription: retired option\nmodelReasoningEffort: high\nnodes:\n  - id: only\n    prompt: p\n',
+      'retired.yaml'
+    );
+    expect(result.workflow).toBeNull();
+    expect(result.error?.errorType).toBe('validation_error');
+    expect(result.error?.error).toContain(
+      "'modelReasoningEffort:' has been removed; use 'effort:' instead"
+    );
+  });
+
+  it.each([
+    [
+      'a loop',
+      'loop:\n      prompt: p\n      until: DONE\n      max_iterations: 2\n',
+      ["'loop.until_bash'", "'loop.until_field'"],
+    ],
+    [
+      'a loop_group',
+      'loop_group:\n      until: DONE\n      max_iterations: 2\n      nodes:\n        - id: body\n          bash: echo\n',
+      ["'loop_group.until_bash'"],
+    ],
+    [
+      'a loop inside a loop_group body',
+      'loop_group:\n      until_bash: "true"\n      max_iterations: 2\n      nodes:\n        - id: body\n          loop:\n            prompt: p\n            until: DONE\n            until_bash: "true"\n            max_iterations: 2\n',
+      ["'loop.until_bash'"],
+    ],
+  ])('should reject the removed prose until on %s and name the replacement', (_, body, named) => {
+    const result = parseWorkflow(
+      `name: retired-until\ndescription: retired option\nnodes:\n  - id: only\n    ${body}`,
+      'retired.yaml'
+    );
+    expect(result.workflow).toBeNull();
+    expect(result.error?.error).toContain('the prose completion signal has been removed');
+    for (const text of named) expect(result.error?.error).toContain(text);
+  });
+
   it('should reject retired evidence_policy and name the replacement', () => {
     const result = parseWorkflow(
       'name: retired-evidence\ndescription: retired option\nevidence_policy:\n  required: true\nnodes:\n  - id: only\n    prompt: p\n',
@@ -404,15 +442,13 @@ description: Test loop node
 nodes:
   - id: my-loop
     loop:
-      prompt: "Do one task. Output <promise>COMPLETE</promise> when done."
-      until: COMPLETE
+      prompt: "Do one task."
       max_iterations: 10
       fresh_context: true
       until_bash: "test -f done.txt"
     idle_timeout: 300000
 `);
     expect(node0.loop.prompt).toContain('Do one task');
-    expect(node0.loop.until).toBe('COMPLETE');
     expect(node0.loop.max_iterations).toBe(10);
     expect(node0.loop.fresh_context).toBe(true);
     expect(node0.loop.until_bash).toBe('test -f done.txt');
@@ -432,7 +468,7 @@ nodes:
     // with a confusing "not found".
     const node = loopNode(
       withNodes(
-        '  - id: my-loop\n    loop:\n      command: "  my-loop-cmd  "\n      until: DONE\n      max_iterations: 3\n'
+        '  - id: my-loop\n    loop:\n      command: "  my-loop-cmd  "\n      until_bash: "true"\n      max_iterations: 3\n'
       )
     );
     expect(node.loop.command).toBe('my-loop-cmd');
@@ -450,7 +486,7 @@ nodes:
   - id: my-loop
     loop:
       command: my-loop-cmd
-      until: DONE
+      until_bash: "true"
       max_iterations: 3
   - id: consumer
     depends_on: [my-loop]
@@ -465,7 +501,7 @@ nodes:
       `  - id: validate
     loop:
       prompt: Validate.
-      until: VALIDATED
+      until_bash: "true"
       max_iterations: 5
       interactive: true
       gate_message: Review.
@@ -476,7 +512,7 @@ nodes:
       'a well-formed loop_group',
       `  - id: grp
     loop_group:
-      until: DONE
+      until_bash: "true"
       max_iterations: 3
       nodes:
         - id: work
@@ -502,7 +538,7 @@ nodes:
   - id: grp
     depends_on: [setup]
     loop_group:
-      until: DONE
+      until_bash: "true"
       max_iterations: 3
       nodes:
         - id: work
@@ -620,47 +656,47 @@ nodes:
     ],
     [
       'a loop node with invalid max_iterations',
-      '  - id: bad-loop\n    loop:\n      prompt: "Do stuff"\n      until: DONE\n      max_iterations: 0\n',
+      '  - id: bad-loop\n    loop:\n      prompt: "Do stuff"\n      until_bash: "true"\n      max_iterations: 0\n',
       ['max_iterations'],
     ],
     [
       'a node with both loop and command',
-      '  - id: bad\n    command: my-cmd\n    loop:\n      prompt: "Do stuff"\n      until: DONE\n      max_iterations: 5\n',
+      '  - id: bad\n    command: my-cmd\n    loop:\n      prompt: "Do stuff"\n      until_bash: "true"\n      max_iterations: 5\n',
       ['mutually exclusive'],
     ],
     [
       'a node with both loop and bash',
-      '  - id: bad\n    bash: "echo hi"\n    loop:\n      prompt: "Do stuff"\n      until: DONE\n      max_iterations: 5\n',
+      '  - id: bad\n    bash: "echo hi"\n    loop:\n      prompt: "Do stuff"\n      until_bash: "true"\n      max_iterations: 5\n',
       ['mutually exclusive'],
     ],
     [
       'an interactive loop without gate_message',
-      '  - id: my-loop\n    loop:\n      prompt: Do something.\n      until: DONE\n      max_iterations: 5\n      interactive: true\n',
+      '  - id: my-loop\n    loop:\n      prompt: Do something.\n      until_bash: "true"\n      max_iterations: 5\n      interactive: true\n',
       ['gate_message'],
     ],
     // The error names the "exactly one" rule and both candidate fields, so authors
     // immediately understand the conflict.
     [
       'a loop node with both loop.prompt and loop.command',
-      '  - id: my-loop\n    loop:\n      prompt: "Do stuff."\n      command: my-loop-cmd\n      until: DONE\n      max_iterations: 5\n',
+      '  - id: my-loop\n    loop:\n      prompt: "Do stuff."\n      command: my-loop-cmd\n      until_bash: "true"\n      max_iterations: 5\n',
       ['exactly one', 'loop.prompt', 'loop.command'],
     ],
     // The error offers both alternatives, so authors discover loop.command exists.
     [
       'a loop node with neither loop.prompt nor loop.command (message mentions both options)',
-      '  - id: my-loop\n    loop:\n      until: DONE\n      max_iterations: 5\n',
+      '  - id: my-loop\n    loop:\n      until_bash: "true"\n      max_iterations: 5\n',
       ['loop.prompt', 'loop.command'],
     ],
     [
       "a loop node whose loop.command is an unsafe name ('../escape')",
-      '  - id: my-loop\n    loop:\n      command: "../escape"\n      until: DONE\n      max_iterations: 5\n',
+      '  - id: my-loop\n    loop:\n      command: "../escape"\n      until_bash: "true"\n      max_iterations: 5\n',
       ['invalid command name', '../escape'],
     ],
     [
       'loop_group with a cyclic body',
       `  - id: grp
     loop_group:
-      until: DONE
+      until_bash: "true"
       max_iterations: 5
       nodes:
         - id: a
@@ -676,7 +712,7 @@ nodes:
       'loop_group body depends_on referencing an unknown node',
       `  - id: grp
     loop_group:
-      until: DONE
+      until_bash: "true"
       max_iterations: 5
       nodes:
         - id: a
@@ -694,7 +730,7 @@ nodes:
   - id: grp
     depends_on: [setup]
     loop_group:
-      until: DONE
+      until_bash: "true"
       max_iterations: 3
       nodes:
         - id: work
@@ -709,7 +745,7 @@ nodes:
   - id: grp
     depends_on: [setup]
     loop_group:
-      until: DONE
+      until_bash: "true"
       max_iterations: 3
       nodes:
         - id: setup
@@ -907,7 +943,7 @@ nodes:
     ],
     [
       'a workflow node inside a loop_group body',
-      '  - id: grp\n    loop_group:\n      until: DONE\n      max_iterations: 3\n      nodes:\n        - id: bad\n          workflow: child-wf\n',
+      '  - id: grp\n    loop_group:\n      until_bash: "true"\n      max_iterations: 3\n      nodes:\n        - id: bad\n          workflow: child-wf\n',
       ['loop_group', "'workflow' (sub-run) is not supported"],
     ],
     [
@@ -963,7 +999,7 @@ nodes:
     ],
     [
       'a fan_out workflow node inside a loop_group body',
-      '  - id: grp\n    loop_group:\n      until: DONE\n      max_iterations: 3\n      nodes:\n        - id: bad\n          workflow: child-wf\n          fan_out:\n            items: "$grp.output"\n',
+      '  - id: grp\n    loop_group:\n      until_bash: "true"\n      max_iterations: 3\n      nodes:\n        - id: bad\n          workflow: child-wf\n          fan_out:\n            items: "$grp.output"\n',
       ['loop_group', "'workflow' (sub-run) is not supported"],
     ],
   ])('rejects %s', (_, nodes, messages) => {
@@ -1210,7 +1246,7 @@ nodes:
   it('rejects a loop that reaches a budgeted workflow through include: (#2814)', async () => {
     const result = await discoverFiles(root(), {
       'looping-block.yaml':
-        'name: looping-block\ndescription: block\nnodes:\n  - id: spin\n    loop:\n      until: done\n      max_iterations: 2\n      prompt: p\n',
+        'name: looping-block\ndescription: block\nnodes:\n  - id: spin\n    loop:\n      until_bash: "true"\n      max_iterations: 2\n      prompt: p\n',
       'budgeted-parent.yaml':
         'name: budgeted\ndescription: d\nbudget:\n  max_spend_usd: 2.5\nnodes:\n  - id: blk\n    include: looping-block\n',
     });

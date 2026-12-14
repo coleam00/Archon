@@ -113,7 +113,7 @@ export const loopGroupNodeConfigSchema: z.ZodType<LoopGroupNodeConfig> = loopCon
       return z.array(dagNodeSchema).min(1, "'loop_group.nodes' must have at least one node");
     },
   })
-  // A group has TWO completion channels; `loop:` has three (`until_field` is
+  // A group has one completion channel; `loop:` has two (`until_field` is
   // loop-only — see its field docs). The rule therefore lives on each variant
   // rather than on the shared control schema. Adding `.superRefine` keeps `.shape`
   // readable in zod v4, which `loopGroupShape` below depends on.
@@ -580,7 +580,40 @@ function validateRawDagNode(value: unknown, ctx: z.RefinementCtx): unknown {
   // Without an id or a single mode the variant schema's own error comes first.
   if (id && modes.length === 1) rejectForeignModeKeys(node, modes[0], id, ctx);
   rejectTopLevelLoopSettings(node, id, ctx);
+  rejectProseUntil(node, id, ctx);
   return value;
+}
+
+/**
+ * The prose `until:` completion signal was removed. It is refused here, on the raw node,
+ * because the loop schemas' `.shape` feeds the known-keys tables and the OpenAPI
+ * rendering, so the field cannot carry a refusing schema of its own; without this
+ * check it would only warn as an unknown key and the loop would lose its exit.
+ */
+const PROSE_UNTIL_REPLACEMENT: Readonly<Record<'loop' | 'loop_group', string>> = {
+  loop:
+    "declare 'loop.until_bash' (a deterministic check, exit 0 = complete) or " +
+    "'loop.until_field' (a declared boolean in output_format) instead.",
+  loop_group:
+    "declare 'loop_group.until_bash' instead; it can read a body node's structured output, " +
+    'e.g. \'clean=$check.output.clean; [ "$clean" = true ]\'.',
+};
+
+function rejectProseUntil(
+  node: Readonly<Record<string, unknown>>,
+  id: string,
+  ctx: z.RefinementCtx
+): void {
+  for (const mode of ['loop', 'loop_group'] as const) {
+    const config = node[mode];
+    if (typeof config !== 'object' || config === null || !Object.hasOwn(config, 'until')) continue;
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: [mode, 'until'],
+      message: `the prose completion signal has been removed; ${PROSE_UNTIL_REPLACEMENT[mode]}`,
+      params: { nodeId: id },
+    });
+  }
 }
 
 function rejectForeignModeKeys(

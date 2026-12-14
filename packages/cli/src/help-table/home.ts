@@ -8,5 +8,49 @@ export const homeHelp: HelpGroup = {
       spec: 'home status',
       description: 'Show what the home holds per project and what the next retention pass frees',
     },
+    {
+      command: 'home',
+      subcommand: 'backup',
+      spec: 'home backup --to <dir>',
+      description:
+        'Back up the database and the operator files to a new directory under <dir>, while the install runs',
+    },
+    {
+      command: 'home',
+      subcommand: 'backups',
+      spec: 'home backups --from <dir>',
+      description:
+        'List the backups in <dir>: when, by which install and version, and what each holds',
+    },
+    {
+      command: 'home',
+      subcommand: 'restore',
+      spec: 'home restore --backup <path>',
+      description:
+        'Put a backup back, with the server and every waker stopped; what it replaces is kept under restores/',
+    },
+    {
+      command: 'home',
+      subcommand: 'backup-schedule',
+      spec: 'home backup-schedule install|remove|status',
+      description:
+        'Manage the OS timer that backs up the install to a directory and keeps its newest backups there',
+      scopedFlags: [
+        { spec: 'install --to <dir>', description: 'Where it backs up to (absolute)' },
+        {
+          spec: 'install --keep <n>',
+          description:
+            'How many of its own backups it keeps there (at least 1); it never removes another backup',
+        },
+        {
+          spec: 'install --interval <seconds>',
+          description: 'Timer interval (positive integer, default: 86400)',
+        },
+        {
+          spec: 'install --inside-home',
+          description: 'Allow <dir> inside the home, which deleting the home would delete too',
+        },
+      ],
+    },
   ],
 };

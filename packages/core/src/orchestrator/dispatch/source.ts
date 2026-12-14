@@ -13,7 +13,6 @@ import {
   assertAdoptionWorktreePolicy,
   resolveRegisteredWorktree,
 } from '../../operations/workflow-adoption';
-import type { WorkflowRequest } from '../../types';
 import { resolveWorkflowSourceRoot } from '../../utils/workflow-source-root';
 import { withBranchLaunchSource } from '../../workflows/branch-launch-source';
 import { resolveRunWorkflow } from '../../workflows/resolve-run-workflow';
@@ -60,14 +59,13 @@ export type ExecutableSource =
  */
 export async function prepareExecutableSource(
   scope: DispatchScope,
-  request: WorkflowRequest,
   requested: ResolvedWorkflow,
   adoption: DispatchAdoption | undefined,
   { resumableRun, willContinueExistingRun }: Continuation
 ): Promise<ExecutableSource | undefined> {
   const { platform, runCwd } = scope;
   let workflow = requested;
-  if (request.kind === 'start' && willContinueExistingRun && resumableRun) {
+  if (willContinueExistingRun && resumableRun) {
     const resolved = await resolveRunWorkflow(createWorkflowDeps(), resumableRun, runCwd, platform);
     if (!resolved.ok) {
       await refuseStart(

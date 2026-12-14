@@ -228,8 +228,7 @@ export async function pauseWorkflowRun(
        WHERE id = $1 AND status = 'running'`,
         [
           id,
-          // Caller-supplied run-level metadata (e.g. `pending_writeback`) rides the SAME
-          // atomic write so there is no window where the run is paused without it (M3).
+          // Caller-supplied run-level metadata rides the SAME atomic write.
           JSON.stringify({
             ...mutableRunMetadata(extraMetadata),
             [PAUSE_CAUSE_METADATA_KEY]: pauseCauseOfApproval(approvalContext),

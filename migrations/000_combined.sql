@@ -630,6 +630,9 @@ CREATE TABLE IF NOT EXISTS remote_agent_install_hold (
   set_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW()
 );
 ALTER TABLE remote_agent_install_hold ADD COLUMN IF NOT EXISTS reason TEXT;
+-- One value per set of the install hold, so a lift or an allow can name the set it means; the
+-- row's id is always 'install', and set_at can repeat. NULL on a row an older binary wrote.
+ALTER TABLE remote_agent_install_hold ADD COLUMN IF NOT EXISTS set_id TEXT;
 
 CREATE TABLE IF NOT EXISTS remote_agent_resource_slot_holders (
   resource_key TEXT NOT NULL REFERENCES remote_agent_resource_slots(resource_key),
@@ -793,6 +796,9 @@ ALTER TABLE remote_agent_items ADD COLUMN IF NOT EXISTS title TEXT;
 -- the project, writes the item and points the start request at it; the run takes the
 -- request's item at admission.
 ALTER TABLE remote_agent_start_receipts ADD COLUMN IF NOT EXISTS item_key TEXT;
+-- The refused receipt this one retries (`archon trigger retry`): its refusal is replaced on
+-- the causing run's stop and leaves the refused-start listing. NULL for every other receipt.
+ALTER TABLE remote_agent_start_receipts ADD COLUMN IF NOT EXISTS retries_receipt_id UUID;
 ALTER TABLE remote_agent_resource_start_requests
   ADD COLUMN IF NOT EXISTS item_id UUID REFERENCES remote_agent_items(id);
 ALTER TABLE remote_agent_workflow_runs
@@ -950,6 +956,10 @@ CREATE TABLE IF NOT EXISTS remote_agent_hold_allows (
   CHECK ((scope = 'item') = (item_id IS NOT NULL)),
   CHECK ((excepts_hold_id IS NULL) <> (excepts_install_at IS NULL))
 );
+-- The set_id of the install hold an allow excepts. An allow that has one matches by it; one an
+-- older binary wrote, or one against an install hold an older binary set, matches by
+-- excepts_install_at.
+ALTER TABLE remote_agent_hold_allows ADD COLUMN IF NOT EXISTS excepts_install_set_id TEXT;
 
 -- One row per item tracker destination ('tracker:<project>'). The row exists once the
 -- destination's activation baseline is committed, so a later activation does not baseline
@@ -1068,6 +1078,14 @@ CREATE TABLE IF NOT EXISTS remote_agent_item_waits (
 -- none, as a check wait does, and on rows written before the columns existed.
 ALTER TABLE remote_agent_item_waits ADD COLUMN IF NOT EXISTS subject_kind TEXT;
 ALTER TABLE remote_agent_item_waits ADD COLUMN IF NOT EXISTS subject_number INTEGER;
+-- The form of `about`: 'commit', the exact value an event carries (a commit id, which the
+-- name keeps though a wake may compare another field), or 'branch', when `about` is a
+-- branch name met the first time its head settles green. Rows written before the column
+-- read as 'commit', as they always meant. A branch wait, which names no subject, is stored
+-- with subject_kind 'branch': an older binary ignores about_kind and compares `about` as
+-- text, but every match it makes requires subject_kind NULL, 'pr' or 'issue', so it never
+-- meets a branch wait, and it reads the unknown kind as no subject.
+ALTER TABLE remote_agent_item_waits ADD COLUMN IF NOT EXISTS about_kind TEXT NOT NULL DEFAULT 'commit';
 
 -- The surface a state write outside a run came through (cli, api, ...). Nullable:
 -- rows written before it existed came through the CLI.

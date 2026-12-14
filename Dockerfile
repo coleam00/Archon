@@ -140,6 +140,10 @@ ENV AGENT_BROWSER_EXECUTABLE_PATH=/usr/bin/chromium
 
 ENV HOME=/home/appuser
 
+# Marks this image as an install kind (`resolveInstallKind`), so `archon update` refuses here
+# and names the image update instead. Only a label: the home is chosen by ARCHON_DOCKER.
+ENV ARCHON_INSTALL_KIND=docker
+
 # Create non-root user for running Claude Code
 # Claude Code refuses to run with --dangerously-skip-permissions as root for security
 # /app is still empty here (only WORKDIR created it) — non-recursive chown suffices.

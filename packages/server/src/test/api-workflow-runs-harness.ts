@@ -122,9 +122,6 @@ export const mockListAttentionQueueRows = mock(
   async (): Promise<AttentionRead<DashboardWorkflowRun>[]> => []
 );
 export const mockListDashboardRuns = makeListDashboardRunsMock();
-export const mockGetWorkflowRunByWorkerPlatformId = mock(
-  async (_id: string) => null as null | MockWorkflowRun
-);
 export const mockListWorkflowEvents = mock(
   async (_runId: string, _options?: { excludeEventTypes?: readonly string[] }) =>
     [] as MockWorkflowEvent[]
@@ -339,6 +336,9 @@ mock.module('@archon/git', () => ({
 }));
 
 mock.module('@archon/core/db/conversations', () => ({
+  bindConversationCheckout: mock(async () => true),
+  getConversationCheckoutFor: mock(async () => null),
+  selectConversationProject: mock(() => Promise.resolve()),
   findConversationByPlatformId: mockFindConversationByPlatformId,
   getConversationByPlatformId: (_platform: string, id: string) =>
     mockFindConversationByPlatformId(id),
@@ -392,7 +392,6 @@ mock.module('@archon/core/db/isolation-environments', () => ({
   findLatestByCodebaseAndWorkingPath: mockFindLatestEnvironment,
   createIsolationStore,
 }));
-export const mockDeleteWorkflowRun = mock(async (_id: string) => {});
 export const mockUpdateWorkflowRun = mock(async (_id: string, _update: unknown) => {});
 // CAS gate resolvers (#2113) — the real approve/reject operations stamp the
 // resolution here. resolveAndCancelApprovalGate is the atomic resolve+cancel for
@@ -415,9 +414,6 @@ export const mockSignalWorkflowWait = mock(
 export const mockAnswerAttentionWait = mock<
   typeof import('@archon/core/db/workflows')['answerAttentionWait']
 >(async () => ({ answered: true }));
-export const mockLabelAttentionWait = mock<
-  typeof import('@archon/core/db/workflows')['labelAttentionWait']
->(async () => ({ labeled: false }));
 
 mock.module('@archon/core/db/workflows', () => ({
   pauseWorkflowRunForOperator: mock(async () => ({ paused: false })),
@@ -434,14 +430,12 @@ mock.module('@archon/core/db/workflows', () => ({
   findChildRuns: mockFindChildRuns,
   findAdoptingRuns: mockFindAdoptingRuns,
   cancelWorkflowRun: mockCancelWorkflowRun,
-  deleteWorkflowRun: mockDeleteWorkflowRun,
   updateWorkflowRun: mockUpdateWorkflowRun,
   resolveApprovalGate: mockResolveApprovalGate,
   resolveAndCancelApprovalGate: mockResolveAndCancelApprovalGate,
   signalWorkflowWait: mockSignalWorkflowWait,
   answerAttentionWait: mockAnswerAttentionWait,
-  labelAttentionWait: mockLabelAttentionWait,
-  getWorkflowRunByWorkerPlatformId: mockGetWorkflowRunByWorkerPlatformId,
+  labelAttentionWait: mock(async () => ({ labeled: false })),
 }));
 
 export const mockCreateWorkflowEvent = mock(async (_event: unknown) => {});
@@ -704,7 +698,7 @@ export function makeApp(lockManager?: ConversationLockManager): {
     adapters: NO_PLATFORM_ADAPTERS,
     githubAppAuthProvider: null,
     webhookSources: undefined,
-    requestResourceStartDrain: () => {},
+    drainQueuedStarts: async () => ({ hostIds: [], failures: [] }),
     webDistPath: join(TEST_WORKTREE, 'no-web-ui'),
     commit: undefined,
   });

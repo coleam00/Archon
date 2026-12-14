@@ -25,7 +25,6 @@ import {
   isLoopGroupNode,
   isNodeContextSame,
 } from '../../../schemas';
-import { stripCompletionTags } from '../../../executor-shared';
 import { safeSendMessage } from '../../../platform-messages';
 import type { RunLayersContext, SequentialSessionCursor } from '../../run-context';
 import {
@@ -186,7 +185,7 @@ export async function completeInterruptedRound(
   if (round?.done !== true || round.exhausted) return undefined;
   const roundResult = loopGroupIterationOutput(run.bodyNodes, roundOutputs);
   const rawIterationOutput = roundResult?.output ?? '';
-  const completed = await resumedCompletion(run, roundOutputs, rawIterationOutput);
+  const completed = await resumedCompletion(run, roundOutputs);
   if (typeof completed !== 'boolean') return completed;
   if (!completed) return undefined;
   return completeResumedIteration(run, roundResult, rawIterationOutput);
@@ -522,7 +521,7 @@ export async function completeEscalatedResume(
   if (terminalNode === undefined || !currentBodyOutputs.has(terminalNode.id)) return undefined;
   const resumedResult = loopGroupIterationOutput(bodyNodes, currentBodyOutputs);
   const rawIterationOutput = resumedResult?.output ?? '';
-  const completed = await resumedCompletion(run, currentBodyOutputs, rawIterationOutput);
+  const completed = await resumedCompletion(run, currentBodyOutputs);
   if (typeof completed !== 'boolean') return completed;
   if (!completed) return undefined;
   return completeResumedIteration(run, resumedResult, rawIterationOutput);
@@ -530,11 +529,9 @@ export async function completeEscalatedResume(
 
 async function resumedCompletion(
   run: LoopGroupRun,
-  currentBodyOutputs: Map<string, NodeOutput>,
-  rawIterationOutput: string
+  currentBodyOutputs: Map<string, NodeOutput>
 ): Promise<boolean | LoopGroupBodyResult> {
   const completion = await checkLoopCompletion(run.node.loop_group, {
-    outputs: [rawIterationOutput],
     runUntilBash: async script =>
       resumedUntilBash(run, script, currentBodyOutputs, await restorePreviousIteration(run)),
   });
@@ -548,7 +545,6 @@ async function completeResumedIteration(
   rawIterationOutput: string
 ): Promise<LoopGroupBodyResult> {
   const resumedIteration = run.resume.resumeIteration;
-  const resumedOutput = stripCompletionTags(rawIterationOutput, run.node.loop_group.until);
   const resumedStructuredOutput =
     resumedResult !== undefined && 'structuredOutput' in resumedResult
       ? resumedResult.structuredOutput
@@ -561,7 +557,7 @@ async function completeResumedIteration(
   );
   return {
     state: 'completed',
-    output: resumedOutput,
+    output: rawIterationOutput,
     ...run.progress.usage,
     loopIterations: resumedIteration,
     ...(resumedStructuredOutput !== undefined ? { structuredOutput: resumedStructuredOutput } : {}),
@@ -574,7 +570,7 @@ function resumedUntilBash(
   currentBodyOutputs: Map<string, NodeOutput>,
   previousBodyOutputs: Map<string, NodeOutput>
 ): Promise<boolean | { failed: LoopGroupBodyResult }> {
-  const { ctx, node } = run;
+  const { ctx } = run;
   return groupUntilBash(run, untilBash, run.resume.resumeIteration, {
     references: {
       nodeOutputs: new Map([...ctx.nodeOutputs, ...currentBodyOutputs]),
@@ -591,10 +587,7 @@ function resumedUntilBash(
     // Only the legacy interactive gate carries a user input, and it applies to the
     // iteration after the paused one; this check re-runs the paused one.
     loopUserInput: '',
-    loopPrevOutput: stripCompletionTags(
-      loopGroupIterationOutput(run.bodyNodes, previousBodyOutputs)?.output ?? '',
-      node.loop_group.until
-    ),
+    loopPrevOutput: loopGroupIterationOutput(run.bodyNodes, previousBodyOutputs)?.output ?? '',
   });
 }
 
@@ -608,17 +601,13 @@ export function initialLoopGroupState(
   loopPrevOutputs: Map<string, NodeOutput> | undefined
 ): LoopGroupState {
   const { resume, bodyNodes } = run;
-  const group = run.node.loop_group;
   const prevResult =
     loopPrevOutputs === undefined
       ? undefined
       : loopGroupIterationOutput(bodyNodes, loopPrevOutputs);
   return {
     loopPrevOutputs,
-    lastOutput:
-      loopPrevOutputs === undefined
-        ? ''
-        : stripCompletionTags(prevResult?.output ?? '', group.until),
+    lastOutput: prevResult?.output ?? '',
     // A failure or kill restores the round's payload with its text, so a group that then
     // completes on exhaustion keeps the finished round's structured output. Pause shapes
     // keep their existing state.

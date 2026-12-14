@@ -251,6 +251,7 @@ const source: ItemReadSource = {
             occurredAt: null,
             sourceActor: { source: 'archon-run-ended', id: 'first', display: 'built' },
             itemKey: item.key,
+            retries: null,
             outcome: 'matched',
             reason: null,
             bindings: [],
@@ -577,6 +578,31 @@ describe('reading an item', () => {
     expect(read?.queued.map(start => [start.requestId, start.waitsForRunLimit])).toEqual([
       ['held', true],
       ['free', false],
+    ]);
+  });
+
+  test("marks each queued start with whether it moves the item, as the engine's standing reads it", async () => {
+    const queued = (requestId: string, role: 'step' | 'observer') => ({
+      requestId,
+      workflow: 'review',
+      role,
+      resource: 'build',
+      hostId: 'host',
+      queuedAt: '2026-11-01T09:35:00.000Z',
+      ahead: 0,
+      blockedBy: null,
+    });
+    const starts: ItemReadSource = {
+      ...source,
+      store: {
+        ...source.store,
+        listQueuedItemStarts: async () => [queued('obs', 'observer'), queued('step', 'step')],
+      },
+    };
+    const read = await readItem(starts, item.projectKey, item.key);
+    expect(read?.queued.map(start => [start.requestId, start.movesItem])).toEqual([
+      ['obs', false],
+      ['step', true],
     ]);
   });
 

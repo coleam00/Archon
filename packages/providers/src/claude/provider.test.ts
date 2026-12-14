@@ -3590,7 +3590,7 @@ describe('provider contract', () => {
     const options = {
       nativeTools: [
         {
-          name: 'manage_run',
+          name: 'sample_tool',
           description: 'Inspect a run',
           inputSchema: {
             properties: { action: { kind: 'string' as const } },
@@ -3604,7 +3604,7 @@ describe('provider contract', () => {
     for (const provider of [createProvider(), overStreams(createProvider, descriptor)]) {
       mockQuery.mockImplementation(async function* ({ options }) {
         expect(options?.mcpServers?.archon).toBeDefined();
-        const result = await sdkToolHandlers.get('manage_run')!(
+        const result = await sdkToolHandlers.get('sample_tool')!(
           { action: 'inspect' },
           { requestId: 1 }
         );

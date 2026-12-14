@@ -46,7 +46,7 @@ import {
 } from '../test-support/trigger-scratch';
 import { triggerCommand } from './trigger';
 import { validateWorkflowsCommand } from './validate';
-import { workflowAbandonCommand, workflowCancelCommand } from './workflow';
+import { operatorOperationCommand } from './operator-operations';
 
 registerTriggerScratch();
 
@@ -846,7 +846,13 @@ nodes:
       const cancelled = await inProcess(fixture.archonHome, async host => {
         expect(await fixture.fire(host)).toEqual([]);
         expect(fixture.requests()[1]?.status).toBe('queued');
-        return await workflowCancelCommand(host, first, false, fixture.projectRoot);
+        return await operatorOperationCommand(
+          host,
+          'run_cancel',
+          { run: first },
+          false,
+          process.env
+        );
       });
       expect(cancelled.value, cancelled.stdout + cancelled.stderr).toBe(0);
       activeRuns.delete(first);
@@ -936,7 +942,13 @@ nodes:
           expect(await fixture.fire(host)).toEqual([]);
           expect(await drain(host, fixture.hostId)).toEqual([]);
           expect(fixture.requests()[1]?.status).toBe('queued');
-          return await workflowAbandonCommand(host, first, false, fixture.projectRoot);
+          return await operatorOperationCommand(
+            host,
+            'run_abandon',
+            { run: first },
+            false,
+            process.env
+          );
         });
       });
       expect(abandon.value, abandon.stdout + abandon.stderr).toBe(0);
@@ -963,7 +975,7 @@ nodes:
 
   /**
    * Cancel through the shared op from outside the run's owner, the way the server's API
-   * route, chat `/workflow cancel`, Slack, and `manage_run` do.
+   * route and Slack do.
    */
   async function serverSideCancel(
     archonHome: string,
@@ -1073,7 +1085,7 @@ nodes:
         expect(fixture.runs()[0]?.status).toBe('running');
 
         const abandon = await inProcess(fixture.archonHome, host =>
-          workflowAbandonCommand(host, first, false, fixture.projectRoot)
+          operatorOperationCommand(host, 'run_abandon', { run: first }, false, process.env)
         );
 
         expect(abandon.value).toBe(0);

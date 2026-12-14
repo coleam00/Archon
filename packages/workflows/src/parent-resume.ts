@@ -17,7 +17,7 @@ import type {
   WorkflowRun,
   WorkflowRunStatus,
 } from './schemas';
-import { isApprovalContext, isFanOutBlockReleased, isRunBlockedOnChild } from './schemas';
+import { isChildBlockReleased, readChildBlock } from './schemas';
 import { checkoutUse, continuablePauseCursor } from './store';
 import { requireTerminalStatusWrite } from './terminal-status-write';
 
@@ -37,9 +37,9 @@ function getLog(): ReturnType<typeof createLogger> {
  * No-op (guarded) when:
  *  - the parent is not 'paused' (synchronous first-run path: the parent is still
  *    'running' on the call stack — output threads directly from the returned outcome),
- *  - the parent's gate isn't a `child_workflow` or `fan_out` gate,
+ *  - the parent is not blocked on sub-runs (`readChildBlock`),
  *  - a DIFFERENT child of the same parent terminated (childRunId mismatch), or
- *  - the parent is a fan-out still waiting on other children (`isFanOutBlockReleased`).
+ *  - the parent still waits on other children (`isChildBlockReleased`).
  *
  * Failures before the parent resumes leave the child result intact. Once the parent
  * has resumed, lifecycle interruptions propagate because the child cannot report an
@@ -68,7 +68,7 @@ export async function maybeResumeParentRun(
   // Surface a reconciliation failure to the user with a manual-recovery pointer
   // (per the repo's surface-ambiguous-state principle): the child terminated but the
   // parent stayed paused, so a log-only return leaves a stale "blocked on sub-run"
-  // gate with no signal. Guarded (safeSendMessage never throws) so it honors the
+  // pause with no signal. Guarded (safeSendMessage never throws) so it honors the
   // never-throws contract. Only called once we've confirmed the parent IS blocked on
   // THIS child — never for the synchronous no-op or a different-child terminal.
   const notifyStuck = async (reason: string): Promise<void> => {
@@ -94,28 +94,24 @@ export async function maybeResumeParentRun(
   }
   if (parent?.status !== 'paused') return; // synchronous no-op, or already resumed
 
-  // The core "parent blocked on THIS child" invariant lives in one shared predicate
-  // (isRunBlockedOnChild) so this hook and the abandon-strand detector can't drift.
-  if (!isRunBlockedOnChild(parent, childRun.id)) {
-    // Paused but not blocked on this child. Distinguish a MALFORMED child_workflow
-    // gate (missing childRunId — an invariant violation that would wedge the parent
-    // forever; make it loud) from a normal different-child / non-child gate (silent).
-    const approval = isApprovalContext(parent.metadata?.approval)
-      ? parent.metadata.approval
-      : undefined;
-    if (approval?.type === 'child_workflow' && !approval.childRunId) {
-      getLog().error(
-        { parentRunId, childRunId: childRun.id },
-        'workflow.parent_resume_malformed_gate_missing_child_run_id'
-      );
-    }
+  // "Parent blocked on THIS child" has one reader (readChildBlock), shared with the
+  // abandon-strand detector (isRunBlockedOnChild) so the two can't drift.
+  const block = readChildBlock(parent);
+  if (block?.kind === 'malformed') {
+    // A legacy gate that names no child would wedge the parent forever; make it loud.
+    getLog().error(
+      { parentRunId, childRunId: childRun.id },
+      'workflow.parent_resume_malformed_gate_missing_child_run_id'
+    );
     return;
   }
+  // Paused on something else, or blocked on other children: not this hook's to continue.
+  if (block === undefined || !block.childRunIds.includes(childRun.id)) return;
 
-  // A fan-out parent waits on several children. Continuing it on every child's finish
-  // would only re-pause it and send another "waiting" notice.
+  // A parent waiting on several children would only re-pause on every child's finish
+  // and send another "waiting" notice.
   try {
-    if (!(await isFanOutParentReleased(deps, parent))) {
+    if (!(await isChildBlockReleasedNow(deps, parent))) {
       getLog().info(
         { parentRunId, childRunId: childRun.id },
         'workflow.parent_resume_waiting_on_children'
@@ -143,19 +139,19 @@ export async function maybeResumeParentRun(
 }
 
 /**
- * True unless `run` is paused on a `fan_out` gate whose children have not released it
- * (`isFanOutBlockReleased`). Every other gate is released by its single child.
+ * True when `run` is paused blocked on sub-runs that, as the store reads them now, release
+ * it (`isChildBlockReleased`). False for any other run.
  */
-export async function isFanOutParentReleased(
+export async function isChildBlockReleasedNow(
   deps: WorkflowDeps,
   run: WorkflowRun
 ): Promise<boolean> {
-  const approval = run.metadata?.approval;
-  if (!isApprovalContext(approval) || approval.type !== 'fan_out') return true;
+  const block = readChildBlock(run);
+  if (block?.kind !== 'block') return false;
   const statusById = new Map(
     (await deps.store.findChildRuns(run.id)).map(child => [child.id, child.status])
   );
-  return isFanOutBlockReleased(approval, id => statusById.get(id));
+  return isChildBlockReleased(block, id => statusById.get(id));
 }
 
 /**

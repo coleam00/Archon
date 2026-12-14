@@ -6,7 +6,6 @@ import { existsSync, readFileSync, mkdirSync, writeFileSync } from 'fs';
 import { join } from 'path';
 import { tmpdir } from 'os';
 import {
-  GITHUB_APP_KEYS,
   checkExistingConfig,
   generateEnvContent,
   writeScopedEnv,
@@ -727,18 +726,5 @@ describe('writeScopedEnv (#1303)', () => {
       OPENAI_API_KEY: 'keep-me',
       CUSTOM: '1',
     });
-  });
-});
-
-describe('GITHUB_APP_KEYS', () => {
-  it('switch cleanup covers every App env key read by runtime authentication', () => {
-    const authDir = join(import.meta.dir, '../../../core/src/github-auth');
-    const readKeys = new Set<string>();
-    for (const file of new Bun.Glob('**/*.ts').scanSync(authDir)) {
-      if (file.endsWith('.test.ts')) continue;
-      const source = readFileSync(join(authDir, file), 'utf8');
-      for (const match of source.matchAll(/\benv\.(GITHUB_APP_[A-Z_]+)\b/g)) readKeys.add(match[1]);
-    }
-    expect([...readKeys].sort()).toEqual([...GITHUB_APP_KEYS].sort());
   });
 });

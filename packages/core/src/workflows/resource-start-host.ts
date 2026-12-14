@@ -81,23 +81,14 @@ import { unsealWorkflowRunConfig } from '../config/run-config';
 import type { Codebase } from '../schemas/codebase';
 import type { WorkflowHost } from './host-store';
 import { registerRepository } from '../handlers/clone';
-import {
-  registeredProjectKeyForPath,
-  resolveCodebaseForPath,
-} from '../services/codebase-checkout-resolver';
+import { resolveCodebaseForPath } from '../services/codebase-checkout-resolver';
 import { startRunLiveOwner, type RunLiveOwner } from '../services/run-live-owner';
 import { handOffAdmitted, type StartedExecutor } from './start-executor';
 import { leaveForInstalledEngine } from './installed-engine-preparation';
 import { releaseQueuedLaunchSource } from './queued-launch-source';
-import { bindingSource, type BindingSource } from './trigger-files';
-import {
-  getTriggersPath,
-  launchProjectKey,
-  readStartFiles,
-  type RebuildReads,
-  type RebuiltStart,
-  type StartFiles,
-} from './run-ended';
+import { bindingSource, type BindingSource, type StartFiles } from './trigger-files';
+import { getTriggersPath, readStartFiles, type RebuiltStart } from './run-ended';
+import { rebuildReads, type RebuildReads } from './rebuild-reads';
 import { rebuildStart, startFile, type WaitingStart } from './waiting-start';
 import { createCodebaseChildResolver } from './child-isolation-resolver';
 import {
@@ -535,13 +526,7 @@ function followPass(host: ResourceStartHost, holds: Holds): FollowPass {
   return {
     holds,
     files: () => (files ??= readStartFiles(getTriggersPath())),
-    reads: {
-      store: host.deps.store,
-      projectKeyOf: launchProjectKey(cwd =>
-        registeredProjectKeyForPath(cwd, host.records.codebases)
-      ),
-      now: new Date(),
-    },
+    reads: rebuildReads(host),
   };
 }
 

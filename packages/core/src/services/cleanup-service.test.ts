@@ -9,11 +9,10 @@ import {
   startCleanupScheduler,
   stopCleanupScheduler,
   getWorktreeStatusBreakdown,
-  cleanupStaleWorktrees,
   onConversationClosed,
-  cleanupContainerEnvironments,
   SESSION_RETENTION_DAYS,
 } from './cleanup-service';
+import { reapContainerEnvironments } from './cleanup/containers';
 import { removeEnvironment } from './cleanup/remove-environment';
 import {
   RETAINING_PLATFORM,
@@ -67,7 +66,7 @@ import {
 
 beforeEach(resetCleanupMocks);
 
-describe('cleanupContainerEnvironments', () => {
+describe('reapContainerEnvironments', () => {
   const oldRow = makeContainerEnvironment({
     codebase_name: 'ops',
     working_path: '/tmp/ops',
@@ -80,7 +79,7 @@ describe('cleanupContainerEnvironments', () => {
   test('does NOT destroy when the run lookup throws — reports the error instead', async () => {
     mockLiveRunOwner.mockRejectedValue(new Error('DB down'));
 
-    const report = await cleanupContainerEnvironments(7);
+    const report = await reapContainerEnvironments(7, 'codebase-123');
     expect(mockContainerDestroy).not.toHaveBeenCalled();
     expect(report.removed).toEqual([]);
     expect(report.errors).toHaveLength(1);
@@ -91,13 +90,13 @@ describe('cleanupContainerEnvironments', () => {
   // container survives for `workflow resume` exactly as a paused one does.
   test.each(['paused', 'failed'])('never reaps the container of a %s run', async status => {
     mockLiveRunOwner.mockResolvedValue({ id: 'run-1', status });
-    const report = await cleanupContainerEnvironments(7);
+    const report = await reapContainerEnvironments(7, 'codebase-123');
     expect(mockContainerDestroy).not.toHaveBeenCalled();
     expect(report.skipped).toEqual([{ id: oldRow.id, reason: `run run-1 is ${status}` }]);
   });
 
   test('reaps a container no run can claim, older than the threshold', async () => {
-    const report = await cleanupContainerEnvironments(7);
+    const report = await reapContainerEnvironments(7, 'codebase-123');
     expect(mockContainerDestroy).toHaveBeenCalledTimes(1);
     expect(report.removed).toEqual([oldRow.id]);
   });
@@ -105,7 +104,7 @@ describe('cleanupContainerEnvironments', () => {
   test('reports a failed destroy instead of claiming removal', async () => {
     mockContainerDestroy.mockRejectedValueOnce(new Error('status write failed'));
 
-    expect(await cleanupContainerEnvironments(7)).toEqual({
+    expect(await reapContainerEnvironments(7, 'codebase-123')).toEqual({
       removed: [],
       skipped: [],
       errors: [{ id: oldRow.id, error: 'status write failed' }],
@@ -117,7 +116,7 @@ describe('cleanupContainerEnvironments', () => {
       { ...oldRow, created_by_platform: RETAINING_PLATFORM },
     ]);
 
-    const report = await cleanupContainerEnvironments(7);
+    const report = await reapContainerEnvironments(7, 'codebase-123');
 
     expect(report).toEqual({
       removed: [],
@@ -615,15 +614,9 @@ describe('cleanup environment configuration', () => {
     storeHolds([env]);
     mockWorktreeExists.mockResolvedValue(true);
 
-    const result = await service.cleanupStaleWorktrees(env.codebase_id, '/workspace/repo');
+    const breakdown = await service.getWorktreeStatusBreakdown(env.codebase_id, '/workspace/repo');
 
-    expect(result).toEqual({
-      errors: [],
-      removed: [],
-      skipped: [],
-      warnings: [],
-      releasedFailedRuns: [],
-    });
+    expect(breakdown.stale).toBe(0);
     expect(mockDestroy).not.toHaveBeenCalled();
     expect(mockMarkDestroyed).not.toHaveBeenCalled();
   });
@@ -918,97 +911,6 @@ describe('onConversationClosed', () => {
   });
 });
 
-describe('cleanupStaleWorktrees', () => {
-  function staleWorktree(
-    overrides: Partial<IsolationEnvironmentRow & { days_since_activity: number }> = {}
-  ): IsolationEnvironmentRow & { days_since_activity: number } {
-    const env = makeEnvironmentWithAge({
-      branch_name: 'stale-branch',
-      created_by_platform: 'slack',
-      days_since_activity: 30,
-      ...overrides,
-    });
-    mockListByCodebaseWithAge.mockResolvedValue([env]);
-    storeHolds([env]);
-    return env;
-  }
-
-  test.each(['web', 'cli', null])(
-    'removes a stale worktree of registered surface %s (including legacy null)',
-    async platformId => {
-      const env = staleWorktree({ created_by_platform: platformId, days_since_activity: 100 });
-
-      const report = await cleanupStaleWorktrees('codebase-1', '/workspace/repo');
-
-      expect(report.removed).toEqual([env.branch_name]);
-      expect(report.skipped).toEqual([]);
-      expect(mockMarkDestroyed).toHaveBeenCalledWith(expect.objectContaining({ id: env.id }));
-    }
-  );
-
-  test('preserves provider warnings for a removed stale worktree', async () => {
-    const env = staleWorktree({ created_by_platform: 'web', days_since_activity: 100 });
-    mockDestroy.mockResolvedValueOnce({
-      worktreeRemoved: true,
-      directoryClean: true,
-      branchDeleted: false,
-      remoteBranchDeleted: null,
-      warnings: ['Local branch retained'],
-    });
-    const result = await cleanupStaleWorktrees('codebase-1', '/workspace/repo');
-    expect(result.removed).toEqual([env.branch_name]);
-    expect(result.warnings).toEqual([
-      { branchName: env.branch_name, message: 'Local branch retained' },
-    ]);
-  });
-
-  test('skips retain-policy worktrees even if old', async () => {
-    staleWorktree({ created_by_platform: RETAINING_PLATFORM, days_since_activity: 100 });
-
-    const result = await cleanupStaleWorktrees('codebase-1', '/workspace/repo');
-
-    expect(result.removed).toHaveLength(0);
-    expect(result.skipped).toHaveLength(0);
-  });
-
-  test('skips worktrees that are not stale', async () => {
-    staleWorktree({ days_since_activity: 5 });
-
-    const result = await cleanupStaleWorktrees('codebase-1', '/workspace/repo');
-
-    expect(result.removed).toHaveLength(0);
-    expect(result.skipped).toHaveLength(0);
-  });
-
-  test('skips stale worktrees with uncommitted changes', async () => {
-    staleWorktree();
-    mockWorktreeExists.mockResolvedValue(true);
-    mockHasUncommittedChanges.mockResolvedValue(true);
-
-    const result = await cleanupStaleWorktrees('codebase-1', '/workspace/repo');
-
-    expect(result.removed).toHaveLength(0);
-    expect(result.skipped).toContainEqual({
-      branchName: 'stale-branch',
-      reason: 'has uncommitted changes',
-    });
-  });
-
-  test('skips stale worktrees owned by a live run', async () => {
-    staleWorktree();
-    mockLiveRunOwner.mockResolvedValue({ id: 'run-live-stale', status: 'paused' });
-
-    const result = await cleanupStaleWorktrees('codebase-1', '/workspace/repo');
-
-    expect(result.removed).toHaveLength(0);
-    expect(result.skipped).toContainEqual({
-      branchName: 'stale-branch',
-      reason: 'run run-live is paused',
-    });
-    expect(mockGetById).not.toHaveBeenCalled();
-  });
-});
-
 describe('cleanup after a chat plugin is removed', () => {
   beforeEach(() => {
     mockGetPrState.mockResolvedValue(prAt('MERGED'));
@@ -1030,7 +932,7 @@ describe('cleanup after a chat plugin is removed', () => {
     expect(mockMarkDestroyed).not.toHaveBeenCalled();
   });
 
-  test('stale and merged sweeps report unknown workspaces and the breakdown keeps them active', async () => {
+  test('the merged sweep reports unknown workspaces and the breakdown keeps them active', async () => {
     const env = makeEnvironmentWithAge({
       created_by_platform: UNKNOWN_PLATFORM,
       days_since_activity: 100,
@@ -1038,17 +940,9 @@ describe('cleanup after a chat plugin is removed', () => {
     mockListByCodebaseWithAge.mockResolvedValue([env]);
     mockListByCodebase.mockResolvedValue([env]);
     const reason = UNKNOWN_PLATFORM_REASON;
-    const stale = await cleanupStaleWorktrees('codebase-1', '/workspace/repo');
     const merged = await sweepMerged('codebase-1', '/workspace/repo');
     const breakdown = await getWorktreeStatusBreakdown('codebase-1', '/workspace/repo');
-    expect(stale).toEqual({
-      errors: [],
-      removed: [],
-      warnings: [],
-      skipped: [{ branchName: env.branch_name, reason }],
-      releasedFailedRuns: [],
-    });
-    expect(merged.skipped).toEqual(stale.skipped);
+    expect(merged.skipped).toEqual([{ branchName: env.branch_name, reason }]);
     expect(merged.removed).toEqual([]);
     expect(breakdown.stale).toBe(0);
     expect(breakdown.merged).toBe(0);
@@ -1061,7 +955,7 @@ describe('cleanup after a chat plugin is removed', () => {
     mockListActiveContainerEnvironments.mockResolvedValue([
       makeContainerEnvironment({ created_by_platform: UNKNOWN_PLATFORM, days_since_created: 100 }),
     ]);
-    const report = await cleanupContainerEnvironments();
+    const report = await reapContainerEnvironments(14, 'codebase-123');
     expect(report.skipped).toEqual([{ id: 'env-1', reason: UNKNOWN_PLATFORM_REASON }]);
     expect(report.removed).toEqual([]);
     expect(mockContainerDestroy).not.toHaveBeenCalled();
@@ -1079,12 +973,11 @@ describe('cleanup after a chat plugin is removed', () => {
 });
 
 describe('worktree cleanup provider ownership', () => {
-  test('merged, stale, and status checks exclude containers before checking branches', async () => {
+  test('merged and status checks exclude containers before checking branches', async () => {
     const env = makeEnvironment({ provider: 'container', branch_name: '' });
     mockListByCodebase.mockResolvedValue([env]);
     mockListByCodebaseWithAge.mockResolvedValue([{ ...env, days_since_activity: 30 }]);
     expect((await sweepMerged('cb', '/repo')).removed).toEqual([]);
-    expect((await cleanupStaleWorktrees('cb', '/repo')).removed).toEqual([]);
     expect((await getWorktreeStatusBreakdown('cb', '/repo')).total).toBe(0);
     expect(mockGetPrState).not.toHaveBeenCalled();
     expect(mockWorktreeExists).not.toHaveBeenCalled();
@@ -1219,34 +1112,6 @@ describe('failed-run lock release', () => {
     expect(mockDestroy).not.toHaveBeenCalled();
   });
 
-  // The count mock answers only for the revs that shape should ask about, so a sweep
-  // that skipped the worktree-gone or branch-gone shape would see 0 and remove the env.
-  test.each([
-    ['worktree is gone', false, true, '/workspace/repo', ['refs/heads/stale-failed']],
-    ['branch is gone', true, false, '/workspace/worktrees/task-1', ['HEAD']],
-  ] as const)(
-    'the stale sweep keeps unpushed commits when the %s',
-    async (_shape, worktreeLeft, branchLeft, countPath, countRevs) => {
-      mockListByCodebaseWithAge.mockResolvedValue([
-        makeEnvironmentWithAge({ branch_name: 'stale-failed', days_since_activity: 30 }),
-      ]);
-      mockWorktreeExists.mockResolvedValue(worktreeLeft);
-      mockLocalBranchExists.mockResolvedValue(branchLeft);
-      releasedByTheSweep();
-      mockCountCommitsNotReachedBy.mockImplementation((path, revs) =>
-        Promise.resolve(path === countPath && Bun.deepEquals(revs, countRevs) ? 1 : 0)
-      );
-
-      const result = await cleanupStaleWorktrees('codebase-123', '/workspace/repo');
-
-      expect(result.skipped).toEqual([
-        { branchName: 'stale-failed', reason: 'failed run run-fail has 1 unpushed commit(s)' },
-      ]);
-      expect(result.removed).toEqual([]);
-      expect(mockDestroy).not.toHaveBeenCalled();
-    }
-  );
-
   test.each([
     ['its branch is left', true, ['refs/heads/stale-failed']],
     ['its branch is gone too', false, []],
@@ -1349,19 +1214,5 @@ describe('failed-run lock release', () => {
       reason: 'stale but run run-paus is paused',
     });
     expect(mockDestroy).not.toHaveBeenCalled();
-  });
-
-  test('the chat stale sweep removes a released failed run and reports it', async () => {
-    mockListByCodebaseWithAge.mockResolvedValue([
-      makeEnvironmentWithAge({ branch_name: 'stale-failed', days_since_activity: 30 }),
-    ]);
-    releasedByTheSweep();
-
-    const result = await cleanupStaleWorktrees('codebase-123', '/workspace/repo');
-
-    expect(result.removed).toEqual(['stale-failed']);
-    expect(result.releasedFailedRuns).toEqual([
-      { branchName: 'stale-failed', runId: FAILED_RUN.id, reason: 'stale' },
-    ]);
   });
 });

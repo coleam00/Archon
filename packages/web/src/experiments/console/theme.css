@@ -81,13 +81,11 @@
   --error: oklch(0.68 0.215 18);
   --error-soft: oklch(0.68 0.215 18 / 0.14);
 
-  /* Node variant stripes — the builder renders all eight variants. Six tokens
-     (--node-command/-prompt/-bash/-loop/-approval/-wait) inherit from the
-     shared :root in index.css; script and cancel exist only here. */
+  /* Console-only node tokens, beside the --node-* colours the shared :root in
+     index.css defines. The factory views read them (factory/tones.ts,
+     factory/overview/overview-kinds.ts); --node-opaque is deliberately
+     desaturated for stages that have no colour of their own. */
   --node-script: oklch(0.7 0.14 140);
-  --node-cancel: oklch(0.62 0.19 10);
-  /* Read-only nodes (loop_group / workflow / include): deliberately desaturated
-     so they read as "not editable here" next to the eight editable variants. */
   --node-opaque: oklch(0.6 0.02 265);
 
   /* Console values for semantic utility names defined by the global theme. */
@@ -132,14 +130,6 @@
   outline: 2px solid var(--accent-ring);
   outline-offset: 2px;
   border-radius: var(--radius-sm);
-}
-
-/* The workflow builder's React Flow canvas draws its handles, control buttons and drag
-   selection in the console's border colour, through the library's own theme variables. */
-.console-root .react-flow {
-  --xy-handle-border-color: var(--border);
-  --xy-controls-button-border-color: var(--border);
-  --xy-selection-border: 1px dotted var(--border);
 }
 
 /* Brand utilities — restricted to console scope.

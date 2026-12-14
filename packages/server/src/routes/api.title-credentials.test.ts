@@ -78,6 +78,9 @@ mock.module('@archon/core', () => ({
 mockAllWorkflowModules();
 
 mock.module('@archon/core/db/conversations', () => ({
+  bindConversationCheckout: mock(async () => true),
+  getConversationCheckoutFor: mock(async () => null),
+  selectConversationProject: mock(() => Promise.resolve()),
   findConversationByPlatformId: mockFindConversationByPlatformId,
   getConversationByPlatformId: (_platform: string, id: string) =>
     mockFindConversationByPlatformId(id),
@@ -135,7 +138,9 @@ const listCredentials = mock(async (_userId: string) => []);
 mock.module('../../../core/src/db/user-provider-key-store', () => ({
   listUserProviderKeys: listCredentials,
   getDecryptedProviderCredential: async () => ({ state: 'not_connected', source: 'archon' }),
-  providerRotationSaver: () => async () => {},
+  storedCredentialReader: () => async () => {
+    throw new Error('no test reads the stored credential again');
+  },
 }));
 const findUser = mock(async () => ({ id: 'requesting-user', role: 'member' }));
 mock.module('@archon/core/db/users', () => ({

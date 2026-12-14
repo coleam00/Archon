@@ -40,6 +40,12 @@ describe('buildRequestSubprocessEnv — container env isolation', () => {
     expect(env.FOO).toBe('bar');
   });
 
+  // An AI node withholds the install's home from its agent by blanking it in request env.
+  test("host run gives the agent the request's blank ARCHON_HOME over the host's", () => {
+    expect(process.env.ARCHON_HOME).toBeTruthy();
+    expect(buildRequestSubprocessEnv({ env: { ARCHON_HOME: '' } }).ARCHON_HOME).toBe('');
+  });
+
   test('container run mirrors CLAUDE_API_KEY -> ANTHROPIC_API_KEY', () => {
     const env = buildRequestSubprocessEnv({
       execContext: { kind: 'container', containerId: 'c1' },

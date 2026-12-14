@@ -38,6 +38,8 @@ function gateAttention(
     respondTo: { runId, nodeId },
     message: 'Approve?',
     occurrence,
+    ref: `${runId}:${occurrence}`,
+    decisions: [{ id: 'approve' }, { id: 'reject' }],
   };
 }
 
@@ -243,6 +245,7 @@ describe('watchRunAttention', () => {
           nodeId: 'w',
           message: 'Rotate key',
           occurrence: 'legacy:w',
+          ref: 'action:legacy:w',
           form: 'message',
           options: [],
         },
@@ -361,16 +364,24 @@ test('a new occurrence at the same gate alerts without an intermediate running c
     respondTo: { runId: 'r1', nodeId: 'review' },
     message: 'Approve?',
     occurrence: 'first',
+    ref: 'r1:first',
+    decisions: [{ id: 'approve' }, { id: 'reject' }],
   };
   const h = harness([run('r1', { status: 'paused', attention })]);
   await h.seed();
   await h.change(run('r1', { status: 'paused', attention }));
   expect(h.alerted).toEqual([]);
   await h.change(
-    run('r1', { status: 'paused', attention: { ...attention, occurrence: 'second' } })
+    run('r1', {
+      status: 'paused',
+      attention: { ...attention, occurrence: 'second', ref: 'r1:second' },
+    })
   );
   await h.change(
-    run('r1', { status: 'paused', attention: { ...attention, occurrence: 'second' } })
+    run('r1', {
+      status: 'paused',
+      attention: { ...attention, occurrence: 'second', ref: 'r1:second' },
+    })
   );
   expect(h.alerted).toEqual(['r1:paused']);
   h.watcher.stop();

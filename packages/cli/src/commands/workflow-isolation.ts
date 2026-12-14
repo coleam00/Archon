@@ -1,7 +1,7 @@
 import { CLI_WORKFLOW_SURFACE } from '@archon/workflows/deps';
 import { ISOLATION_ENV_ID_METADATA_KEY } from '@archon/workflows/schemas/run-metadata';
 import { canonicalPath } from '@archon/paths/canonical-path';
-import { ProjectRegistrationError } from '@archon/core/handlers/clone';
+import { ProjectRegistrationError, rejectExistingChoice } from '@archon/core/handlers/clone';
 import { registerLocalProject } from '@archon/core/handlers/register-local-project';
 import { InvalidCodebaseDefaultCwdError } from '@archon/core/utils/codebase-path';
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
@@ -329,10 +329,7 @@ function assertRegistrationOptions(
   if (options.registrationBaseBranch !== undefined) {
     if (options.folder || (!repoRoot && !codebase) || codebase?.kind === 'folder')
       throw new Error('Folder projects have no base branch; remove --base-branch.');
-    if (codebase)
-      throw new Error(
-        '--base-branch applies only to initial registration. This project is already registered; use --base for a run override.'
-      );
+    if (codebase) rejectExistingChoice({ baseBranch: options.registrationBaseBranch });
   }
   if (options.folder && codebase && codebase.kind !== 'folder') {
     throw new Error(

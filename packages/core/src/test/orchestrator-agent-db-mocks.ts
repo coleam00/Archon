@@ -10,6 +10,7 @@ import type * as MessageDb from '../db/messages';
 import type * as UserProviderKeyStore from '../db/user-provider-key-store';
 import type { ResolvedCredential } from '../credentials/delivery';
 import {
+  makeConversation,
   makeIsolationEnvironment,
   makeMessage,
   type AgentIsolationEnvironment,
@@ -37,6 +38,16 @@ export const mockGetCodebase = mock<typeof CodebaseDb.getCodebase>(() => Promise
 export const mockGetCodebaseEnvVars = mock(() => Promise.resolve({}));
 export const mockUpdateConversation = mock<typeof ConversationDb.updateConversation>(() =>
   Promise.resolve()
+);
+// The fixture conversation holds no checkout, so its binding for any project is none.
+export const mockGetConversationCheckoutFor = mock<
+  typeof ConversationDb.getConversationCheckoutFor
+>(async id => makeConversation({ id }));
+export const mockBindConversationCheckout = mock<typeof ConversationDb.bindConversationCheckout>(
+  () => Promise.resolve(true)
+);
+export const mockSelectConversationProject = mock<typeof ConversationDb.selectConversationProject>(
+  () => Promise.resolve()
 );
 export const mockDetachConversationProject =
   mock<typeof ConversationDb.detachConversationProject>();
@@ -146,7 +157,7 @@ export const mockGetWorkflowRunDb = mock<typeof WorkflowDb.getWorkflowRun>(() =>
 export const mockResolveAndCancelApprovalGate = mock<
   typeof WorkflowDb.resolveAndCancelApprovalGate
 >(() => Promise.resolve({ resolved: true }));
-// manage_run resolves every by-id action through this project-scoped prefix lookup.
+// The project-scoped run-id prefix lookup (`resolveProjectRun`).
 export const mockFindWorkflowRunsByIdPrefix = mock<typeof WorkflowDb.findWorkflowRunsByIdPrefix>(
   () => Promise.resolve([])
 );
@@ -210,3 +221,15 @@ export const mockListUserProviderKeys = mock(async (userId: string) =>
 export const mockRequireUserAiPrefs = mock(
   async (_userId: string) => ({}) as Record<string, unknown>
 );
+
+/** The conversations module as the harness registers it. */
+export const conversationsModuleMock = {
+  getOrCreateConversation: mockGetOrCreateConversation,
+  getConversationByPlatformId: mockGetConversationByPlatformId,
+  getConversationCheckoutFor: mockGetConversationCheckoutFor,
+  selectConversationProject: mockSelectConversationProject,
+  detachConversationProject: mockDetachConversationProject,
+  updateConversation: mockUpdateConversation,
+  bindConversationCheckout: mockBindConversationCheckout,
+  touchConversation: mock(() => Promise.resolve()),
+};

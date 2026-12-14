@@ -1,9 +1,11 @@
 import { describe, expect, test } from 'bun:test';
 import { renderToStaticMarkup } from 'react-dom/server';
+import { MemoryRouter } from 'react-router';
 import { toRun, type Run } from '../primitives/run';
 import { ApprovalPanel } from './ApprovalPanel';
 
 function pausedRun(pauseId?: string): Run {
+  const occurrence = pauseId ?? 'legacy:review-gate';
   return toRun({
     id: 'review-run',
     workflow_name: 'review',
@@ -19,20 +21,36 @@ function pausedRun(pauseId?: string): Run {
         decisionsAuthored: true,
       },
     },
+    attention: {
+      kind: 'awaiting_response',
+      runId: 'review-run',
+      respondTo: { runId: 'review-run', nodeId: 'review-gate' },
+      message: 'Review the plan',
+      occurrence,
+      ref: `review-run:${occurrence}`,
+      decisions: [{ id: 'approve' }, { id: 'revise', label: 'Revise plan' }, { id: 'escalate' }],
+    },
   });
 }
 
+/** The panel a run renders; every run here sits at an answerable gate. */
+function panel(run: Run) {
+  const rendered = ApprovalPanel({ run });
+  if (rendered === null) throw new Error('Expected an answerable gate');
+  return rendered;
+}
+
 describe('ApprovalPanel', () => {
-  test('keeps the API pause identity and remounts the form when the same node re-pauses', () => {
+  test('remounts the form when the gate it answers moves to a new ref', () => {
     const before = pausedRun('pause-before');
-    const after = pausedRun('pause-after');
-    expect(before.approval?.pauseId).toBe('pause-before');
-    expect(after.approval?.pauseId).toBe('pause-after');
-    const firstPanel = ApprovalPanel({ run: before });
-    expect(ApprovalPanel({ run: before }).key).toBe(firstPanel.key);
-    expect(ApprovalPanel({ run: after }).key).not.toBe(firstPanel.key);
-    expect(ApprovalPanel({ run: pausedRun() }).key).not.toBe(firstPanel.key);
-    expect(ApprovalPanel({ run: { ...before, id: 'other-run' } }).key).not.toBe(firstPanel.key);
+    const firstPanel = panel(before);
+    expect(panel(before).key).toBe(firstPanel.key);
+    expect(panel(pausedRun('pause-after')).key).not.toBe(firstPanel.key);
+    expect(panel(pausedRun()).key).not.toBe(firstPanel.key);
+  });
+
+  test('renders nothing for a gate that takes no answer', () => {
+    expect(ApprovalPanel({ run: { ...pausedRun('pause-before'), attention: null } })).toBeNull();
   });
 
   test('renders the declared decisions from the API snapshot', () => {
@@ -89,10 +107,10 @@ test.each(['/workflow approve child-full-id', 'Sub-run is paused awaiting review
       status: 'paused',
       started_at: '2026-10-05T10:00:00Z',
       attention: {
-        kind: 'blocked_on_child',
+        kind: 'blocked_on_children',
         runId: 'parent',
         nodeId: 'sub',
-        childRunId: 'child-full-id',
+        childRunIds: ['child-full-id'],
       },
       metadata: {
         approval: {
@@ -104,7 +122,11 @@ test.each(['/workflow approve child-full-id', 'Sub-run is paused awaiting review
         },
       },
     });
-    const html = renderToStaticMarkup(<ApprovalPanel run={run} />);
+    const html = renderToStaticMarkup(
+      <MemoryRouter>
+        <ApprovalPanel run={run} />
+      </MemoryRouter>
+    );
     expect(html).toContain('child-full-id');
     expect(html).not.toContain('/workflow ');
     expect(html).not.toContain('/archon-workflow ');
@@ -138,7 +160,11 @@ test('fan-out parent names every child without offering parent responses', () =>
       },
     },
   });
-  const html = renderToStaticMarkup(<ApprovalPanel run={run} />);
+  const html = renderToStaticMarkup(
+    <MemoryRouter>
+      <ApprovalPanel run={run} />
+    </MemoryRouter>
+  );
   expect(html).toContain('first-child-id');
   expect(html).toContain('second-child-id');
   expect(html).not.toContain('/workflow ');

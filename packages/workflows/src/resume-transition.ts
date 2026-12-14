@@ -6,6 +6,7 @@ import {
   TOOL_CALL_ATTENTION_METADATA_KEY,
   pendingScheduledResume,
   pausedUsageLimitWait,
+  readWorkflowWaitContext,
 } from './schemas/workflow-run';
 import { EXECUTION_OWNER_METADATA_KEY } from './schemas/run-metadata';
 import { CONTINUATION_GIVEN_UP_METADATA_KEY } from './schemas/continuation-give-up';
@@ -49,8 +50,11 @@ export function resumeTransition(run: Pick<WorkflowRun, 'id' | 'status' | 'metad
       data: error === null ? {} : { error },
     });
   if (run.status === 'paused') events.push(workflowUnpausedEvent(run.id));
-  // A usage-limit wait ends at admission so its nodes can run again.
-  if (pausedUsageLimitWait(run)) metadataPatch.wait = null;
+  // A usage-limit wait ends at admission so its nodes can run again. A children wait ends
+  // there too: its node re-runs, re-inspects its children and pauses again if they still
+  // hold it.
+  if (pausedUsageLimitWait(run) || readWorkflowWaitContext(run.metadata.wait)?.kind === 'children')
+    metadataPatch.wait = null;
   const scheduled = pendingScheduledResume(run);
   if (scheduled !== undefined) {
     metadataPatch.scheduled_resume = { ...scheduled, triggeredAt: new Date().toISOString() };

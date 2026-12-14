@@ -153,6 +153,7 @@ export function activeRuns() {
       nodeId: 'hold',
       message: 'Rotate the key',
       occurrence: 'legacy:hold',
+      ref: `${bareRun.id}:legacy:hold`,
       form: 'message',
       options: [],
     },

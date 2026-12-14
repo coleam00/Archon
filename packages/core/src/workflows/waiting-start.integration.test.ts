@@ -30,7 +30,6 @@ import { providerRegistry } from '@archon/providers';
 import { loadConfig } from '../config/config-loader';
 import { sealWorkflowRunConfig, unsealWorkflowRunConfig } from '../config/run-config';
 import { closeDatabase, getDatabase, resetDatabase } from '../db/connection';
-import { deleteWorkflowRun } from '../db/workflows';
 import * as codebaseDb from '../db/codebases';
 import { registerFolder } from '../handlers/clone';
 import { setPlatformPolicies } from '../platforms/registry';
@@ -58,6 +57,11 @@ beforeEach(async () => {
   );
   project = join(root, 'project');
   await mkdir(join(project, '.archon/workflows'), { recursive: true });
+  // The workflow whose run ends: a rebuilt start reads the inputs it declares.
+  await writeFile(
+    join(project, '.archon/workflows/stage-a.yaml'),
+    'name: stage-a\ndescription: A\ninputs:\n  issue: { required: true }\nnodes:\n  - id: a\n    bash: echo a\n'
+  );
 });
 
 afterEach(async () => {
@@ -168,7 +172,8 @@ async function endA(
   { store, runs, onDeps }: Setup,
   issue: string,
   metadata: Record<string, unknown> = {},
-  asks: readonly ItemAsk[] = []
+  asks: readonly ItemAsk[] = [],
+  retries?: string
 ): Promise<string> {
   const run = await store.createWorkflowRun({
     ...runs,
@@ -187,7 +192,7 @@ async function endA(
   const starts = await createRunEndedStarts({
     ...onDeps,
     endedCheckout: () => Promise.reject(new Error('no checkout here')),
-    listItemAsks: () => Promise.reject(new Error('no answers here')),
+    readItemAnswers: () => Promise.reject(new Error('no answers here')),
   })({
     run: ended,
     declaredInputs: ['issue'],
@@ -198,7 +203,11 @@ async function endA(
   });
   const [receipt] = starts.receipts;
   if (!receipt) throw new Error('no start matched');
-  return (await store.acceptStartReceipt(receipt)).receiptId;
+  return (
+    await store.acceptStartReceipt(
+      retries === undefined ? receipt : { ...receipt, receipt: { ...receipt.receipt, retries } }
+    )
+  ).receiptId;
 }
 
 async function startedInputs({ store }: Setup, receiptId: string) {
@@ -222,6 +231,27 @@ test('a pending start whose trigger file dropped an input starts with the inputs
   expect(await startedInputs(setupped, receiptId)).toEqual({
     status: 'admitted',
     inputs: { task: 'Fix the login page' },
+  });
+});
+
+test('a pending start whose trigger file now reads an input the ended workflow does not declare is refused', async () => {
+  const setupped = await setup();
+  await stage(['issue']);
+  await trigger(afterA({ issue: { input: 'issue' } }));
+  const receiptId = await endA(setupped, 'Fix the login page');
+
+  // As the completion refuses it: the read would map nothing on every start.
+  await trigger(afterA({ issue: { input: 'ticket' } }));
+  await setupped.pass();
+
+  expect(setupped.started).toEqual([]);
+  expect((await setupped.store.getStartReceipt(receiptId))?.bindings[0]).toMatchObject({
+    status: 'rejected',
+    error: expect.stringContaining("reads 'ticket', which 'stage-a' does not declare"),
+  });
+  const stopped = await setupped.store.listStoppedItemRuns();
+  expect(stopped.find(run => 'id' in run)?.metadata.item_stopped).toMatchObject({
+    refused: [expect.objectContaining({ reason: 'inputs_unmapped' })],
   });
 });
 
@@ -413,6 +443,44 @@ test('a queued start whose file changed is prepared again, even when its inputs 
   expect(setupped.started).toHaveLength(1);
 });
 
+test.each([
+  {
+    change: 'edited',
+    // An ordinary start would follow the new file; a retry must not.
+    act: () => trigger(afterA({ issue: { item: 'key' } }), 3),
+    error: 'changed since the start was refused',
+  },
+  {
+    change: 'removed',
+    // An ordinary start with no file runs as it is; a retry must not.
+    act: () => rm(join(getTriggersPath(), 'stage-b.json')),
+    error: 'the binding was removed',
+  },
+])(
+  'a queued retry whose trigger file was $change is refused when it is prepared again',
+  async ({ act, error }) => {
+    const setupped = await setup();
+    await stage(['issue']);
+    await trigger(afterA({ issue: { input: 'issue' } }), 1);
+    const release = await holdPool(setupped);
+    // A retry of an earlier refused receipt, queued behind the held pool.
+    const receiptId = await endA(setupped, 'Fix the login page', {}, [], crypto.randomUUID());
+    await setupped.pass();
+    expect(
+      (await setupped.store.getStartReceipt(receiptId))?.bindings[0]?.disposition?.status
+    ).toBe('queued');
+    await act();
+    await release();
+    await setupped.pass();
+
+    expect(await stageRuns()).toEqual([]);
+    expect((await setupped.store.getStartReceipt(receiptId))?.bindings[0]).toMatchObject({
+      status: 'rejected',
+      error: expect.stringContaining(error),
+    });
+  }
+);
+
 test('a queued start whose file newly takes a checkout without a hand-off is refused on its item', async () => {
   const setupped = await setup();
   const { receiptId, release } = await queueB(setupped, {}, 'Fix the login page', {
@@ -473,7 +541,14 @@ test('a start refused after its causing run was deleted is listed, with the reas
   const ended = await getDatabase().query<{ id: string }>(
     "SELECT id FROM remote_agent_workflow_runs WHERE workflow_name = 'stage-a'"
   );
-  await deleteWorkflowRun(String(ended.rows[0]?.id));
+  const endedId = String(ended.rows[0]?.id);
+  await getDatabase().query(
+    "UPDATE remote_agent_workflow_runs SET started_at = datetime(started_at, '-30 days'), active_phase_started_at = NULL WHERE id = $1",
+    [endedId]
+  );
+  expect((await setupped.store.deleteOldWorkflowRuns(7)).runs.map(run => run.id)).toEqual([
+    endedId,
+  ]);
   await stage(['task']);
   await trigger(afterA({ task: { input: 'issue' } }));
   await setupped.pass();

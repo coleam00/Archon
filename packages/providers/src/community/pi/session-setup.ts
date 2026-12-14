@@ -303,7 +303,8 @@ async function bindPiExtensions(
 
 /**
  * [LOOKUP-2] Re-check the registry after bindExtensions() for extension-registered
- * models. Safe to call session.setModel() here — no prompt has been sent yet.
+ * models and apply the node's thinking level to the model. Safe to call
+ * session.setModel() here — no prompt has been sent yet.
  */
 async function setExtensionModel(session: AgentSession, request: PiSessionRequest): Promise<void> {
   const { parsed, modelRegistry } = request;
@@ -318,6 +319,9 @@ async function setExtensionModel(session: AgentSession, request: PiSessionReques
   }
   try {
     await session.setModel(model);
+    // setModel re-derives the level from Pi settings (modelThinkingLevels, then
+    // defaultThinkingLevel), replacing the one createAgentSession got without a model.
+    if (request.thinkingLevel) session.setThinkingLevel(request.thinkingLevel);
     request.extensionTurn?.throwIfFailed();
   } catch (err) {
     session.dispose();
@@ -336,7 +340,7 @@ function modelNotFoundError(
     ? 'The provider is configured, but this model id is not in the Pi model catalog. ' +
       'Pi releases retire model ids, so an id that worked before an upgrade may be gone: ' +
       'pick a supported id from the Pi model list in Archon (console Settings, or ' +
-      '`GET /api/providers/pi/models`) and set it explicitly. ' +
+      '`GET /api/providers/pi/models?scope=install`) and set it explicitly. ' +
       'If the model is newer than your catalog, refresh it with `pi update --models`; ' +
       `Archon reads the refreshed store at ${getUserModelsStorePath()}.`
     : extensionProvider

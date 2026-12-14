@@ -90,7 +90,7 @@ describe('run job escape', () => {
     }
   });
 
-  for (const action of ['run', 'resume', 'approve', 'reject', 'respond']) {
+  for (const action of ['run', 'resume']) {
     it(`relays detached workflow ${action} through the broker`, async () => {
       const pipe = brokerPipe();
       const program = stubProgram();
@@ -539,14 +539,12 @@ nodes:
   });
 
   it('relays only detached launches', () => {
-    for (const action of ['run', 'resume', 'approve', 'reject', 'respond']) {
+    for (const action of ['run', 'resume']) {
       expect(isDetachedLaunch(['workflow', action, 'run-id', '--detach'])).toBe(true);
       expect(isDetachedLaunch(['workflow', action, 'run-id'])).toBe(false);
       expect(isDetachedLaunch(['workflow', action, 'run-id', '--', '--detach'])).toBe(false);
     }
-    for (const decision of ['approve', 'reject', 'custom']) {
-      expect(isDetachedLaunch(['workflow', 'respond', 'run-id', decision, '--detach'])).toBe(true);
-    }
+    expect(isDetachedLaunch(['workflow', 'answer', '--ref', 'r:p', '--detach'])).toBe(false);
     expect(isDetachedLaunch(['workflow', 'run', 'build', '--detach', '--json'])).toBe(true);
     expect(isDetachedLaunch(['workflow', 'run', 'build', 'ship --detach later'])).toBe(false);
     expect(isDetachedLaunch(['workflow', 'run', 'build', '--', '--detach'])).toBe(false);
