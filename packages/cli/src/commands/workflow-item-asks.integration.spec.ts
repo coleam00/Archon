@@ -10,6 +10,7 @@ import { afterEach, expect, test } from 'bun:test';
 import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { closeDatabase } from '@archon/core/db/connection';
 import { removeTempTree } from '@archon/paths/test-utils';
 import type { AttentionStreamLine } from '@archon/workflows/attention-watch';
 import { itemReadSchema } from '@archon/workflows/item-read';
@@ -147,6 +148,8 @@ async function startWatch(fixture: Fixture) {
     },
     async close(): Promise<void> {
       await watch.close();
+      // Its last read may have reopened this home's database, which the next command would use.
+      await closeDatabase();
       for (const [key, value] of Object.entries(saved)) {
         if (value === undefined) Reflect.deleteProperty(process.env, key);
         else process.env[key] = value;

@@ -12,7 +12,11 @@ const operation = operationOver<object>();
 const declaration = (name: string) =>
   ({
     name,
-    cli: { command: ['test', 'echo'], input: { value: 'string' }, usage: '' },
+    cli: {
+      command: ['test', 'echo'],
+      input: { value: { kind: 'string', value: '<value>', description: 'The value to echo' } },
+      usage: '',
+    },
     http: {
       method: 'post',
       path: '/api/test/echo',
@@ -54,4 +58,43 @@ test('an operation returns only the refusals it declares, and an object result w
     'scalar',
     'with_ok',
   ]);
+});
+
+test('a union input takes a flag from any of its variants, and no flag from none', () => {
+  const unionInput = z.union([
+    z.strictObject({ value: z.string() }),
+    z.strictObject({ other: z.string(), every: z.literal(true).optional() }),
+  ]);
+  const result = z.object({});
+  const refusals = { set: echoRefusals, codes: [] } as const;
+  const run = async () => ({ ok: true as const, result: {} });
+  const both = operation(
+    {
+      ...declaration('both'),
+      cli: {
+        ...declaration('both').cli,
+        input: {
+          value: { kind: 'string', value: '<value>', description: 'A value' },
+          other: { kind: 'string', value: '<other>', description: 'Another value' },
+          every: { kind: 'boolean', description: 'Every one' },
+        },
+      },
+    },
+    { input: unionInput, result, refusals, run }
+  );
+  const stray = operation(
+    {
+      ...declaration('stray'),
+      cli: {
+        ...declaration('stray').cli,
+        input: {
+          value: { kind: 'string', value: '<value>', description: 'A value' },
+          // @ts-expect-error `stray` is a key of neither variant.
+          stray: { kind: 'string', value: '<stray>', description: 'In no variant' },
+        },
+      },
+    },
+    { input: unionInput, result, refusals, run }
+  );
+  expect([both.name, stray.name]).toEqual(['both', 'stray']);
 });

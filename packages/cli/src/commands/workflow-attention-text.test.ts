@@ -362,9 +362,13 @@ test('a refused start names its item, its reason and what moves it on', () => {
     'this clears when a step starts on item issue-1: archon workflow run build --item issue-1'
   );
   expect(provider).toContain('or when binding build fires again and starts it');
-  // A fire has no recorded cause to rebuild from, and the text says so.
-  expect(provider).toContain('archon trigger retry does not apply: no recorded run caused it');
-  expect(provider).not.toContain('archon trigger retry r-1');
+  // A start refused while mapping recorded none to start again, and the text says so.
+  expect(provider).toContain('archon trigger retry does not apply: it was refused while');
+  expect(provider).not.toContain('archon trigger retry --receipt r-1');
+  // A start that recorded one is offered the retry, whatever its source.
+  expect(lines('no_default_provider', undefined, true)).toContain(
+    'start it again from its recorded start: archon trigger retry --receipt r-1 --binding build'
+  );
   const rounds = {
     name: 'rounds',
     starts: 1,
@@ -376,9 +380,9 @@ test('a refused start names its item, its reason and what moves it on', () => {
   const limited = lines('start_limit', rounds);
   expect(limited).toContain("start limit 'rounds': 1 of 1 starts used");
   // Retry is named exactly when it accepts the receipt, at a limit too.
-  expect(limited).not.toContain('archon trigger retry r-1');
+  expect(limited).not.toContain('archon trigger retry --receipt r-1');
   expect(lines('start_limit', rounds, true)).toContain(
-    'start it again as its binding would: archon trigger retry r-1'
+    'start it again from its recorded start: archon trigger retry --receipt r-1 --binding build'
   );
   // A code a newer binary wrote reads as it is.
   expect(lines('a_newer_code')).toContain('a_newer_code');
@@ -404,7 +408,9 @@ test('a refused start names its item, its reason and what moves it on', () => {
   expect(linked).toContain('archon workflow run build --item issue-1');
   expect(linked).toContain("closing run run-7's stop does not clear this");
   // A start a run caused is retried from its receipt once its cause is fixed.
-  expect(linked).toContain('start it again as its binding would: archon trigger retry r-1');
+  expect(linked).toContain(
+    'start it again from its recorded start: archon trigger retry --receipt r-1 --binding build'
+  );
 });
 
 test('a lost preparation names its start and the recovery that returns it to pending', () => {
@@ -604,7 +610,7 @@ test('a stopped item names its stage and outcome, and its commands work from any
   ).join('\n');
   expect(limited).toContain("'build-rounds'");
   // A start refused onto a stop was caused by its run, so retry accepts it.
-  expect(limited).toContain('archon trigger retry r-limit');
+  expect(limited).toContain('archon trigger retry --receipt r-limit');
   expect(limited).toContain('3 of 3');
   expect(limited).toContain("archon workflow run build --item 'release 1' --cwd '/srv/acme web'");
 
@@ -620,7 +626,7 @@ test('a stopped item names its stage and outcome, and its commands work from any
   expect(one).toContain("deliver ended as 'replan'; a start it caused was refused");
   expect(one).not.toContain('nothing started');
   // Each refused start names the command that starts it again from its receipt.
-  expect(one).toContain('archon trigger retry r-a');
+  expect(one).toContain('archon trigger retry --receipt r-a');
   const two = attentionItemLines(
     { ...stopped, refused: [refusal('a'), refusal('b')] },
     'brief'

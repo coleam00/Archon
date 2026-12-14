@@ -250,6 +250,14 @@ export function getCredentialKeyPath(): string {
 }
 
 /**
+ * Get the home's bindings directory (`~/.archon/bindings/`), where `archon pack bindings`
+ * keeps the operator's binding choices for each repository.
+ */
+export function getHomeBindingsPath(): string {
+  return join(getArchonHome(), 'bindings');
+}
+
+/**
  * Get the home-scoped workflows directory (`~/.archon/workflows/`).
  * Workflows placed here are discovered from every repo and apply globally —
  * overridden per-filename by the same name under `<repoRoot>/.archon/workflows/`.

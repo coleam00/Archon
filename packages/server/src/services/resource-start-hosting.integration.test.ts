@@ -298,6 +298,29 @@ afterEach(async () => {
 });
 
 describe('server resource-start host', () => {
+  test('a drain a capacity change waits on names this host, and reports its failure instead of swallowing it', async () => {
+    const sqlHost = createSqlWorkflowHost();
+    expect(await createServerResourceStartHost(HOST_ID, sqlHost).drain()).toEqual({
+      hostIds: [HOST_ID],
+      failures: [],
+    });
+    const broken = createServerResourceStartHost(HOST_ID, {
+      ...sqlHost,
+      deps: {
+        ...sqlHost.deps,
+        store: {
+          ...sqlHost.deps.store,
+          listQueuedResourceStartsForHost: async () => {
+            throw new Error('the queue did not read');
+          },
+        },
+      },
+    });
+    expect(await broken.drain()).toEqual({
+      hostIds: [HOST_ID],
+      failures: [{ hostId: HOST_ID, error: 'the queue did not read' }],
+    });
+  });
   test('a version-1 queued launch delivers output and metadata to its real conversation', async () => {
     const { deliver } = await fixture(false);
     expect((await deliver('blocker', 'queue')).status).toBe(200);

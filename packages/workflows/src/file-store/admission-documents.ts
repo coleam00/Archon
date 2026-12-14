@@ -10,6 +10,7 @@ import {
   resourceStartDispositionSchema,
   sourceReceiptInputSchema,
 } from '../schemas/resource-start';
+import { storedBindingRefusalSchema } from '../schemas/binding-refusal';
 import { startOverridesSchema } from '../schemas/start-overrides';
 
 export const slotMembershipSchema = z.object({
@@ -80,6 +81,8 @@ export const requestEnvelopeSchema = requestSchema.pick({ resource: true, status
 export const bindingSchema = startBindingInspectionSchema.extend({
   requestIds: z.array(z.string()),
   startOverrides: startOverridesSchema.nullable().default(null),
+  /** Why a rejected preparation refused it (`rejectedPreparationRefusal`); an older binary drops it. */
+  refusal: storedBindingRefusalSchema.optional(),
 });
 export const receiptFieldsSchema = sourceReceiptInputSchema.strip();
 export const receiptSchema = sourceReceiptInputSchema.loose().extend({

@@ -1,5 +1,5 @@
 // @archon-test-isolated
-import { describe, test, expect, beforeEach } from 'bun:test';
+import { describe, test, expect, beforeEach, mock } from 'bun:test';
 import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { hostname } from 'node:os';
@@ -25,6 +25,8 @@ import {
   mockRequestDetachedRunStop,
   makePausedRun,
   makeRunWithScratch,
+  mockReclaimContainerEnv,
+  isolationStore,
   CancelRefusedError,
   cancelWorkflow,
 } from './test-harness';
@@ -505,5 +507,84 @@ describe('cancelWorkflow', () => {
     expect(error.reason).toBe('not_running');
     expect(mockRequestDetachedRunStop).not.toHaveBeenCalled();
     expect(mockCancelWorkflowRun).not.toHaveBeenCalled();
+  });
+
+  test('does not report a stopped run cancelled when another transition won it', async () => {
+    mockGetWorkflowRun
+      .mockResolvedValueOnce(makePausedRun({ status: 'running' }))
+      .mockResolvedValueOnce(makePausedRun({ status: 'completed' }));
+    mockRequestDetachedRunStop.mockImplementationOnce(() =>
+      Promise.resolve({ pid: 42, stop: async () => ({ warnings: [] }), release: () => undefined })
+    );
+    mockCancelWorkflowRun.mockResolvedValueOnce({ cancelled: false });
+
+    await expect(cancelWorkflow('run-1', operator)).rejects.toThrow(
+      'The run status is completed; it was not reported as cancelled'
+    );
+  });
+
+  describe('a container run', () => {
+    const containerRun = (metadata: Record<string, unknown>) =>
+      makePausedRun({ status: 'running', metadata: { isolation: 'container', ...metadata } });
+    const getById = isolationStore.getById as ReturnType<typeof mock>;
+    const answeringOwner = (order: string[]) => () =>
+      Promise.resolve({
+        pid: 42,
+        stop: async () => {
+          order.push('stop');
+          return { warnings: [] };
+        },
+        release: () => undefined,
+      });
+
+    beforeEach(() => {
+      getById.mockReset();
+      getById.mockResolvedValue({ id: 'env-9', provider: 'container' });
+      mockReclaimContainerEnv.mockReset();
+      mockReclaimContainerEnv.mockResolvedValue();
+    });
+
+    test('stops its owner, then confirms its container stopped, before recording cancelled', async () => {
+      mockGetWorkflowRun.mockResolvedValueOnce(containerRun({ isolation_env_id: 'env-9' }));
+      const order: string[] = [];
+      mockRequestDetachedRunStop.mockImplementationOnce(answeringOwner(order));
+      mockReclaimContainerEnv.mockImplementation(async () => {
+        order.push('reclaim');
+      });
+      mockCancelWorkflowRun.mockImplementationOnce(() => {
+        order.push('cancel');
+        return Promise.resolve({ cancelled: true });
+      });
+
+      expect(await cancelWorkflow('run-1', operator)).toMatchObject({ kind: 'stopped' });
+      expect(order.slice(0, 3)).toEqual(['stop', 'reclaim', 'cancel']);
+    });
+
+    test('is refused unchanged when its container cannot be confirmed stopped', async () => {
+      mockGetWorkflowRun.mockResolvedValueOnce(containerRun({ isolation_env_id: 'env-9' }));
+      mockRequestDetachedRunStop.mockImplementationOnce(answeringOwner([]));
+      mockReclaimContainerEnv.mockRejectedValue(new Error('docker daemon unavailable'));
+
+      const error = await refusal();
+
+      expect(error.reason).toBe('not_stopped');
+      expect(error.message).toContain('could not be confirmed stopped. Run state was not changed');
+      expect(mockCancelWorkflowRun).not.toHaveBeenCalled();
+    });
+
+    test.each([
+      ['its container is not tracked', { isolation_env_id: 'missing-env' }],
+      ['it has no tracking id', {}],
+    ] as const)('is refused before its owner is stopped when %s', async (_case, metadata) => {
+      getById.mockResolvedValue(null);
+      mockGetWorkflowRun.mockResolvedValueOnce(containerRun(metadata));
+
+      const error = await refusal();
+
+      expect(error.reason).toBe('not_stopped');
+      expect(error.message).toContain('Cannot confirm the isolation container');
+      expect(mockRequestDetachedRunStop).not.toHaveBeenCalled();
+      expect(mockCancelWorkflowRun).not.toHaveBeenCalled();
+    });
   });
 });

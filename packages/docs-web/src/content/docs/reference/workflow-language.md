@@ -927,13 +927,13 @@ An attention wait pauses until someone answers it, in the form it declares. For 
 - `options` is required for `select` and `multi_select` and a load error on the other forms. Option ids are unique and kebab-case; `label` is display text only.
 - An option may say what choosing it does in `does`, which every surface shows with the option. A `select` option may also carry `value`, any JSON value. The engine never interprets it, and no console, CLI text or chat surface renders it, but it is part of the wait: the JSON attention output (`--json`), the API and the run record return it with the options, so do not put secrets in it. When the answer chooses that option, the wait's output includes its `value` unchanged, so the next node reads what the choice means as `$ask.output.value` instead of looking the id up again. An option without `value` leaves the output as `{ decision, text }`. Read `value` whole, for example as a script binding; its fields are not declared in the wait's output contract, so `$ask.output.value.<field>` is a load error. `value` on a `multi_select` option is a load error.
 - `other: true` adds one option with the reserved id `other` after the declared options of a `select` wait, for "none of these; here is what to do instead". An answer that chooses it is refused on every surface unless it carries non-empty text. The next node reads `{ decision: "other", text }`: `decision` is the literal `other`, `text` is the instruction, and there is no `value`. The option appears in the persisted wait, the attention queue item (which also carries `other: true`), the CLI and the console like a declared one. A chat plugin's notice offers only the declared options as controls, because a control sends no text, and its `answerLines` say how to answer in your own words: `archon workflow answer --ref <run-id>:<occurrence> --choose other --text <text>`. A declared option with the id `other` on the same wait is a load error, or a node failure when the options are a reference; without `other: true`, `other` is an ordinary id and needs no text. `other: true` on another form is a load error. A recommendation cannot name the reserved option. An Archon binary from before `other` reads such a wait as a plain `select` and accepts `other` without text, so answer it with a binary that knows the field.
-- `recommendation` names the option the workflow recommends, `why`, and optionally a `confidence` of `low`, `medium` or `high`. It is valid on `select` and `approval` waits (where it names `approve` or `reject`). A recommendation of an option the wait does not offer is a load error. The console, the CLI and the conversation's pause notice show it ahead of the choices. The answer may choose any declared option; [`respond --recommended`](/reference/cli/#workflow-answer) chooses the recommended one.
+- `recommendation` names the option the workflow recommends, `why`, and optionally a `confidence` of `low`, `medium` or `high`. It is valid on `select` and `approval` waits (where it names `approve` or `reject`). A recommendation of an option the wait does not offer is a load error. The console, the CLI and the conversation's pause notice show it ahead of the choices. The answer may choose any declared option; [`answer --recommended`](/reference/cli/#workflow-answer) chooses the recommended one.
 - `options` may instead be one whole reference to an upstream output, `options: "$plan.output.options"`, and so may `recommendation`, `recommendation: "$plan.output.recommendation"`. A reference is read when the wait pauses and must pass the same rules as its literal form, and the resolved recommendation must name a resolved option. If it does not, the wait node fails with an error naming the producer; it never pauses with a question nobody can answer. For plain-property declarations in the producer's `output_format`, the loader also checks that an options field is an array of `{ id, label?, does?, value? }`, where `value` may have any type. When the options declaration uses `allOf`, `anyOf`, or `oneOf` along its field path, in its items, or in an item property, its declared path is checked at load and its option shape is checked at runtime. Composition in unrelated fields does not bypass the plain-property check.
 - `form` is always a literal, because it fixes the node's output contract, so a strict `$ask.output.decision` reference is checked at load time.
 - An undeclared option is refused on every surface. In the `approval` form `reject` is an answer like any other and never cancels the run; wire `cancel:` with `when: "$ask.output.decision == 'reject'"` if a rejection should end it.
 - `labels` is an optional flat map of strings, resolved when the wait pauses. The engine gives labels no meaning; your own handler workflows select items in the [attention queue](/getting-started/operate/) by them. The wait's `wait_started` event records the labels it opened with, which is what [`archon workflow attention --count-by … --since …`](/reference/cli/#workflow-attention) counts, including waits already answered.
 
-Answer with [`archon workflow answer`](/reference/cli/#workflow-answer), `POST /api/workflows/runs/<run-id>/answer`, or the console. `approve`, `reject` and `respond <option>` work as shorthand on every surface: `approve [text]` answers a `message` wait with its text, and otherwise each verb chooses the option of the same id. An answer that names its occurrence is refused if it targets an earlier pause of the same run. For HTTP `/approve`, `/reject` and `/respond`, include the optional `expectedGate` using the [gate identity instructions in the API reference](/reference/api/#approve--reject-a-paused-run); omitting it answers the current pause. The answer is recorded with the surface it came through and the time (`answeredVia`, `answeredAt` on the wait, and a `wait_answered` event). The run stays `paused` until a continuation host (`archon serve`, or `archon workflow wake`) continues it; answering through the CLI without `--json` attempts to continue it in that process. If `archon serve` or `archon workflow wake` on the same database claims the continuation first, that host executes it instead. Only one host executes each continuation.
+Answer by the wait's ref, `<run-id>:<occurrence>`, with [`archon workflow answer --ref`](/reference/cli/#workflow-answer), `POST /api/attention/answer`, chat, or the console. The ref names the pause, so an answer that targets an earlier pause of the same run is refused. The answer is recorded with the surface it came through and the time (`answeredVia`, `answeredAt` on the wait, and a `wait_answered` event). The run stays `paused` until a continuation host (`archon serve`, or `archon workflow wake`) continues it, or `archon workflow resume <run-id>` continues it by hand. Only one host executes each continuation.
 
 On the first answer, an attention wait compares its current message, form, options, and recommendation with the question it paused on. If they changed, it discards the old answer and asks a fresh question. After this one re-ask, the next answer is accepted without comparing the question again, even if it changed. This bound prevents a question built from a value that changes on every resume from blocking the run forever. Loop-owned questions use the paused iteration's body outputs and saved loop reference values without repeating body work. Older loop waits without saved loop references can still resume when their question does not use those references; otherwise validation fails with a restart explanation. An older Archon binary can strip the saved references when writing the wait, so keep the newer binary for runs using this protection. An older binary also cannot read a wait whose options declare `does` or `value`: it reports the run as unreadable rather than answering it, and if it continues the run it asks the wait again, dropping an answer the newer binary recorded. Answer and continue such a wait with a binary that knows these fields.
 
@@ -1174,7 +1174,7 @@ To stop or discard a run instead:
 
 - **Web UI cleanup**: open the run and use **Cancel** in the run detail action bar. When no owner answers, Cancel refuses, shows what the run recorded, and offers **Abandon**; use it to discard the run after verifying the owner is gone.
 - **CLI orphan cleanup**: after verifying the owner is gone, use `archon workflow abandon <run-id>` to discard the run.
-- **Live detached CLI run**: use `archon workflow cancel <run-id>` (or Cancel on any surface) to stop the exact run's owner before marking it `cancelled`; see the reaped-leader exception under [Bash and script node timeouts](#bash-and-script-node-timeouts).
+- **Live detached CLI run**: use `archon workflow cancel --run <run-id>` (or Cancel on any surface) to stop the exact run's owner before marking it `cancelled`; see the reaped-leader exception under [Bash and script node timeouts](#bash-and-script-node-timeouts).
 
 Plain `archon workflow run` never resumes implicitly.
 
@@ -3371,7 +3371,7 @@ bindings:
     inputs:
       number: { input: number }       # one of the ended run's inputs; run-ended bindings only
       findings: { result: /findings } # a JSON Pointer into the ended run's result
-      decided: { item: answers }      # every answer on the item; not with linked
+      decided: { item: answers }      # every answer and standing ruling on the item; not with linked
   order-after-split:
     workflow: order
     resource: order
@@ -3396,7 +3396,7 @@ bindings:
       checkout: asking-run            # optional: continue on the asking run's branch
     inputs:
       decisions: { answers: true }    # the settled answers; asks-settled bindings only
-      decided: { item: answers }      # every answer on the item, these included
+      decided: { item: answers }      # every answer and standing ruling on the item, these included
       number: { input: number }       # one of the asking run's inputs
 ```
 
@@ -3429,15 +3429,15 @@ string `key`, as
 does; a named item that holds no such link is refused on the ended run's item. A
 `{ entry: <JSON Pointer> }` input reads from the started item's own entry of that list, so each
 start gets its own value, and is refused unless `linked.items` is set. A `{ item: key }` input,
-run-ended bindings only, passes the key of the item whose run ended. A `{ item: answers }` input passes every answer given on the item,
-as `on.runEnded.inputs` does; a binding with `linked` cannot map it.
+run-ended bindings only, passes the key of the item whose run ended. A `{ item: answers }` input passes every answer given on the item and every ruling recorded
+on it that stands, in time order, as `on.runEnded.inputs` does; a binding with `linked` cannot map it.
 
 An `asks_settled:` binding is an
 [asks-settled trigger file](/guides/workflow-triggers/#start-a-stage-again-when-its-asks-are-answered):
 it starts its workflow on an item when the asks a run of `asks_settled.workflow`, a workflow of
 this pack, left on that item are settled as `asks_settled.settled` says. `{ answers: true }`
 passes the settled answers, `{ item: answers }` every answer given on the item, this set's
-included, and `{ input: <name> }` and `{ result: <JSON Pointer> }` read the asking run's inputs
+included, with its standing rulings ([an entry of each](/guides/workflow-triggers/#start-a-stage-again-when-its-asks-are-answered)), and `{ input: <name> }` and `{ result: <JSON Pointer> }` read the asking run's inputs
 and result, as `on.asksSettled.inputs` does. `asks_settled.checkout:
 asking-run` starts it in the checkout the asking run left, as
 [`on.asksSettled.checkout`](/guides/workflow-triggers/#work-in-the-checkout-the-asking-run-left)
@@ -3449,6 +3449,21 @@ refuses the whole set, writing nothing, when the asking workflow does not declar
 or an input read from it, the started workflow does not declare an input mapped to it, or two
 files would both start when one option is chosen. With `checkout` on either form, `isolation`
 must be left out: the engine picks the start's checkout.
+
+In `{ item: answers }`, on any binding that maps it, an ask entry is the `{ answers: true }`
+entry plus `workflowName` and has no `kind`; a ruling entry is the ruling as
+`archon workflow runs --item <key> --json` lists it, with `kind: "ruling"`. A withdrawn ruling is
+left out, and an entry this binary cannot read refuses the start rather than being dropped:
+
+```json
+[
+  { "question": "Keep the flag?", "closedAs": "answered", "answer": { "decision": "keep", "text": "" },
+    "option": { "id": "keep", "does": "Keep it." }, "by": null, "via": "cli",
+    "at": "2026-12-11T09:05:00.000Z", "workflowName": "plan" },
+  { "kind": "ruling", "id": "3f6c2a1e-…", "text": "This change does not land without a permission check.",
+    "at": "2026-12-11T09:12:00.000Z", "via": "cli", "by": null, "fromRun": null, "withdrawn": null }
+]
+```
 
 `limit: { starts: <n>, reset_on: <workflow> }`, on any binding, caps how many times it starts
 its workflow on one item, as
@@ -3470,7 +3485,7 @@ matches, and a wait that names a subject only for an event about it. Without `it
 wait whose `subject` is the event's matches, on whichever item it is. A check names no single
 subject and maps no `item:`; it meets only a wait whose `subject` is `null`.
 `{ input: <name> }` reads an input of the run that left the met wait, which `wake.workflow` must
-declare, and `{ item: answers }` the item's answers. There is no `{ result }` mapping: a wake
+declare, and `{ item: answers }` the item's answers and standing rulings. There is no `{ result }` mapping: a wake
 start does not read the waiting run's returned value. `wake.checkout: waiting-run` starts the
 stage in the checkout that run recorded when it completed, and takes no `isolation`; a run
 records it only when its own pack declares such a binding on it for a wait it leaves. See
@@ -4589,7 +4604,7 @@ A workflow started from the Web UI runs in the background in a worker conversati
 
 ### Provider Validation
 
-A provider that is not installed does not stop a workflow from loading or saving, whether the workflow-level or node `provider:` names it directly or a tier or alias reaches it. `archon validate workflows` reports it as a warning on each AI node that would run on it, with the hint to install it or point the node at an installed provider. When any node would run on it, a run or dry run refuses before any node starts:
+A provider that is not installed does not stop a workflow from loading, whether the workflow-level or node `provider:` names it directly or a tier or alias reaches it. `archon validate workflows` reports it as a warning on each AI node that would run on it, with the hint to install it or point the node at an installed provider. When any node would run on it, a run or dry run refuses before any node starts:
 
 ```
 Unknown provider: 'claud'. Available: claude, codex, pi

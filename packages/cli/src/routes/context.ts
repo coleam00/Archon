@@ -51,8 +51,14 @@ export async function isPathDirectory(path: string): Promise<boolean> {
   }
 }
 
-/** Print help for `<command> [subcommand...]` positionals; none prints the global index. */
-export async function printUsageFor(positionals: readonly string[] = []): Promise<void> {
+/**
+ * Print help for `<command> [subcommand...]` positionals and the flags given with them, which
+ * select the mode whose flags it shows; none prints the global index.
+ */
+export async function printUsageFor(
+  positionals: readonly string[] = [],
+  values: Readonly<Record<string, unknown>> = {}
+): Promise<void> {
   const { renderHelpFor } = await import('../help');
-  console.log(renderHelpFor(positionals));
+  console.log(renderHelpFor(positionals, values));
 }

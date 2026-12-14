@@ -338,7 +338,7 @@ describe('checkout-in-use message', () => {
     expect(message).toContain('2m5s');
     expect(message).toContain('Wait for it to finish');
     expect(message).toContain('archon workflow status');
-    expect(message).toContain('archon workflow cancel abc12345');
+    expect(message).toContain('archon workflow cancel --run abc12345-rest-of-uuid');
     expect(message).toContain('archon workflow abandon abc12345');
     expect(message).toContain('--branch');
   });
@@ -507,7 +507,7 @@ describe('checkout-in-use message', () => {
       blocker({ started_at: new Date(Date.now() - 125000) }),
       makeCliPlatform()
     );
-    expect(message).toContain('archon workflow cancel abc12345');
+    expect(message).toContain('archon workflow cancel --run abc12345-rest-of-uuid');
     expect(message).toContain('archon workflow abandon abc12345');
     expect(message).not.toContain('/workflow ');
   });
@@ -1143,7 +1143,7 @@ describe('a start on a held checkout', () => {
     expect(sleeps).toHaveLength(3);
     expect(claimPendingWorkflowRun).toHaveBeenCalledTimes(2);
     expect(messages[0]).toContain("held by run holder-run of workflow 'holding'");
-    expect(messages[0]).toContain('archon workflow cancel starting-run');
+    expect(messages[0]).toContain('archon workflow cancel --run starting-run');
     expect(messages[0]).toContain('--no-wait');
     expect(store.updateWorkflowRunMetadataIfPending).toHaveBeenCalledWith('starting-run', {
       start_wait: { kind: 'checkout', heldBy: 'holder-run', since: expect.any(String) },

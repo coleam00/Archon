@@ -6,7 +6,7 @@
  */
 import { describe, expect, spyOn, test } from 'bun:test';
 import { renderQuestion } from '@archon/adapters/item-tracker/item-tracker-render';
-import { assertResponseAccepted } from '@archon/core/operations/workflow-operations';
+import { assertAnswerable, attentionAnswerFor } from '@archon/core/operations/workflow-operations';
 import { formatPausedGateSection } from '@archon/core/orchestrator/prompt-builder';
 import { CLI_WORKFLOW_SURFACE } from '@archon/workflows/deps';
 import * as owner from '@archon/workflows/pause-answer';
@@ -59,15 +59,18 @@ describe.each(PAUSED_RUN_FIXTURES.map(fixture => [fixture.name, fixture] as cons
     const { run } = fixture;
 
     test.each(SURFACES)(
-      '%s prints exactly its answers by its ref, each one the engine accepts',
+      "%s prints exactly its answers by its ref, and a wait's choices fit its form",
       (_surface, render) => {
         const text = render(run);
         expect(pauseAnswerProblems(text, fixture)).toEqual([]);
+        // A wait's form is checked by the engine's own answer validation; a gate's decisions
+        // are the fixture's, checked by `pauseAnswerProblems` above.
+        if (runAttention(run)?.kind !== 'attention') return;
         for (const { answer } of printedAnswers(text)) {
           if (answer.startsWith('--')) continue;
-          expect(() => {
-            assertResponseAccepted(run, answer, 'because');
-          }).not.toThrow();
+          expect(() =>
+            attentionAnswerFor(run, assertAnswerable(run), { choose: [answer], text: 'because' })
+          ).not.toThrow();
         }
       }
     );

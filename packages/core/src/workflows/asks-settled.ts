@@ -20,10 +20,7 @@
  * run-ended hand-off, which refuses a branch that moved off the recorded commit.
  */
 import { existsSync } from 'node:fs';
-import {
-  isAttentionDegraded,
-  type AttentionRead,
-} from '@archon/workflows/schemas/attention-degraded';
+import { isAttentionDegraded } from '@archon/workflows/schemas/attention-degraded';
 import type { StartReceiptInspection } from '@archon/workflows/resource-start-store';
 import { chosenAskOption, type StoredItemAsk } from '@archon/workflows/schemas/item-ask';
 import {
@@ -58,10 +55,10 @@ import {
   startedWorkflowInputProblems,
   type StartedWorkflow,
 } from './binding-workflow';
-import { itemAnswers, settledAnswer } from './item-answers';
+import { itemAnswers, settledAnswer, type ItemAnswerRows } from './item-answers';
 
 export interface AsksSettledStartsDependencies
-  extends Omit<RunEndedStartsDependencies, 'endedCheckout' | 'listItemAsks'> {
+  extends Omit<RunEndedStartsDependencies, 'endedCheckout' | 'readItemAnswers'> {
   getItemAsk: (id: string) => Promise<StoredItemAsk | null>;
 }
 
@@ -72,14 +69,14 @@ export interface AskingRunRow {
 
 /**
  * Builds the receipts a settled set causes, inside the transaction that settles it: the
- * set's rows as they read after this close, the run that left them, and every ask on the
- * item, this close included. Synchronous, so nothing slow runs while the set is locked.
+ * set's rows as they read after this close, the run that left them, and every ask and ruling
+ * on the item, this close included. Synchronous, so nothing slow runs while the set is locked.
  * Throws when a binding could not be read, which rolls the close back.
  */
 export type AsksSettledReceipts = (
   rows: readonly StoredItemAsk[],
   run: AskingRunRow | null,
-  itemAsks: readonly AttentionRead<StoredItemAsk>[]
+  item: ItemAnswerRows
 ) => SourceReceiptAcceptance[];
 
 /**
@@ -118,11 +115,11 @@ export function createAsksSettledStarts(
     }
     if (candidates.length === 0) return undefined;
     const now = dependencies.now?.() ?? new Date();
-    return (rows, run, itemAsks) => {
+    return (rows, run, item) => {
       const runId = rows[0]?.runId;
       if (runId === undefined) return [];
       const settledAs = settlement(rows);
-      const from = settledSources(runId, rows, run, itemAsks);
+      const from = settledSources(runId, rows, run, item);
       return candidates
         .filter(({ asksSettled }) => bindsSettlement(asksSettled, rows))
         .map(candidate =>
@@ -169,10 +166,10 @@ function settledSources(
   runId: string,
   rows: readonly StoredItemAsk[],
   run: AskingRunRow | null,
-  itemAsks: readonly AttentionRead<StoredItemAsk>[]
+  item: ItemAnswerRows
 ): MappedSources {
   const answers = rows.map(settledAnswer);
-  const itemAnswersRead = itemAnswers(itemAsks);
+  const itemAnswersRead = itemAnswers(item);
   return run === null
     ? {
         gone: `run '${runId}', which left the asks, no longer exists`,
@@ -204,9 +201,14 @@ export async function rebuildAsksSettledStart(
     project === null || receipt.itemKey === null
       ? null
       : await reads.store.getItemRuns(project, receipt.itemKey);
-  const itemAsks = found ? await reads.store.listItemAsks(found.item.id) : [];
+  const item: ItemAnswerRows = found
+    ? {
+        asks: await reads.store.listItemAsks(found.item.id),
+        rulings: await reads.store.listItemRulings(found.item.id),
+      }
+    : { asks: [], rulings: [] };
   const rows: StoredItemAsk[] = [];
-  for (const row of itemAsks) {
+  for (const row of item.asks) {
     if (row.runId !== runId) continue;
     // Thrown: this binary cannot read the set, so the start waits for one that can.
     if (isAttentionDegraded(row)) throw new Error(`An ask run '${runId}' left cannot be read`);
@@ -220,7 +222,7 @@ export async function rebuildAsksSettledStart(
       },
     };
   const run = await reads.store.getWorkflowRun(runId);
-  const mapped = mappedInputs(file.asksSettled.inputs, settledSources(runId, rows, run, itemAsks));
+  const mapped = mappedInputs(file.asksSettled.inputs, settledSources(runId, rows, run, item));
   return rebuiltStart(file, receipt, mapped, stored, reads.now);
 }
 
@@ -284,7 +286,7 @@ export function askingWorktreeGone(
  * many bindings match.
  */
 export function createAsksCheckout(
-  dependencies: Omit<RunEndedStartsDependencies, 'now' | 'listItemAsks'> & {
+  dependencies: Omit<RunEndedStartsDependencies, 'now' | 'readItemAnswers'> & {
     getRun: (id: string) => Promise<WorkflowRun | null>;
   }
 ): (run: WorkflowRun, left: { waits: boolean }) => Promise<AsksCheckout | undefined> {

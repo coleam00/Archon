@@ -80,22 +80,44 @@ export interface RefusedOutcome<R> {
 export type OperationOutcome<Result, R> = { ok: true; result: Result } | RefusedOutcome<R>;
 
 /**
- * How a CLI flag carries one input key: a string, a boolean switch, or a repeatable string
- * that fills an array.
+ * How a CLI flag carries one input key: a string, a boolean switch, a repeatable string
+ * that fills an array, or a whole number written as text.
  */
-export type CliFlagKind = 'string' | 'boolean' | 'strings';
+export type CliFlagKind = 'string' | 'boolean' | 'strings' | 'integer';
+
+/**
+ * One input flag as an operation declares it: the kind its value parses as and the help row
+ * the CLI prints for it. A flag that takes a value names its placeholder, such as `<ref>`;
+ * a switch has none.
+ */
+export type CliInputFlag<K extends CliFlagKind = CliFlagKind> = K extends 'boolean'
+  ? { kind: K; description: string }
+  : { kind: K; value: string; description: string };
 
 /** The flag kind that carries a value of type `V`; `never` when no flag can. */
 export type CliFlagOf<V> = V extends boolean
   ? 'boolean'
   : V extends string
     ? 'string'
-    : V extends readonly string[]
-      ? 'strings'
-      : never;
+    : V extends number
+      ? 'integer'
+      : V extends readonly string[]
+        ? 'strings'
+        : never;
 
 /** The inputs a CLI flag can carry, as a surface that serves every entry reads them. */
-type FlaggedInput = Record<string, string | boolean | readonly string[]>;
+type FlaggedInput = Record<string, string | boolean | number | readonly string[]>;
+
+/**
+ * The keys of an input, and the value one key holds, read through each variant of a union
+ * input: `keyof` of a union is only the keys every variant shares.
+ */
+type InputKey<I> = I extends unknown ? keyof I & string : never;
+type InputValue<I, K extends string> = I extends unknown
+  ? K extends keyof I
+    ? I[K]
+    : never
+  : never;
 
 /** How the CLI reaches an operation. */
 export interface CliAddress<Input = FlaggedInput> {
@@ -103,15 +125,17 @@ export interface CliAddress<Input = FlaggedInput> {
   command: readonly [string, string];
   /**
    * The flags that carry the input, each named as the input key it fills, with the kind its
-   * value's type allows. The CLI's argument parser accepts them from here; they, `--data-file`,
-   * `--as` and the global flags are all the command takes.
+   * value's type allows and its help. The CLI parses, accepts and prints help for them from
+   * here; they, `--data-file`, `--as` and the global flags are all the operation takes.
    */
-  input: { readonly [K in keyof Input & string]?: CliFlagOf<NonNullable<Input[K]>> };
+  input: {
+    readonly [K in InputKey<Input>]?: CliInputFlag<CliFlagOf<NonNullable<InputValue<Input, K>>>>;
+  };
   /**
    * When the command has another mode, the input flag that selects this operation; it is
    * selected by that flag or by `--data-file`. Absent: the command always runs it.
    */
-  selectedBy?: keyof Input & string;
+  selectedBy?: InputKey<Input>;
   usage: string;
   /**
    * What `--chat-project-id` does not apply to, and why, when an operation has more to say
@@ -207,10 +231,13 @@ export function operationOver<Deps>() {
     Code extends R['code'],
   >(
     // A generic `D` gets no excess-property check, so a flag that is not an input key is
-    // refused explicitly.
+    // refused explicitly. `Input` is bare here: wrapped in `NoInfer`, a union input's keys
+    // do not distribute, and every flag would be refused.
     declaration: D & {
       cli: CliAddress<NoInfer<Input>> & {
-        input: { readonly [K in Exclude<keyof D['cli']['input'], keyof NoInfer<Input>>]: never };
+        input: {
+          readonly [K in Exclude<keyof D['cli']['input'], InputKey<Input>>]: never;
+        };
       };
     },
     implementation: Omit<

@@ -33,7 +33,13 @@ afterEach(async () => {
   else process.env.SLACK_APP_TOKEN = saved.app;
 });
 
-const paused = { runId: 'run-1', workflowName: 'deploy', nodeId: 'ask', pauseId: 'p1' };
+const paused = {
+  runId: 'run-1',
+  workflowName: 'deploy',
+  nodeId: 'ask',
+  pauseId: 'p1',
+  ref: 'run-1:p1',
+};
 type WaitNotice = Extract<ChatAttentionNotice, { type: 'attention' }>;
 function wait(form: WaitNotice['form'], options: WaitNotice['options'] = []): WaitNotice {
   return { type: 'attention', ...paused, message: 'Which region?', form, options };
@@ -117,7 +123,7 @@ test('a stall posts the node and its open tools without controls', async () => {
   expect(buttons()).toEqual([]);
 });
 
-test('a gate posts to the destination with its decisions and answers with the pause identity', async () => {
+test('a gate posts to the destination with its decisions and answers by its ref', async () => {
   const conversationId = await notify({
     type: 'gate',
     ...paused,
@@ -132,19 +138,36 @@ test('a gate posts to the destination with its decisions and answers with the pa
 
   runAction.mockResolvedValueOnce({
     status: 'done',
-    result: { kind: 'approved', type: 'approval_gate', resumed: true },
+    result: { kind: 'answered', resumed: true },
   });
   await click(button('Approve'));
   expect(sent()).toEqual({
-    action: 'respond',
-    runId: 'run-1',
+    action: 'answer',
+    ref: 'run-1:p1',
     sender: { platformUserId: 'U1' },
-    response: { nodeId: 'ask', pauseId: 'p1', decision: 'approve' },
+    choose: ['approve'],
   });
   const settled = JSON.stringify(slack.updates.at(-1));
-  expect(settled).toContain('Approved by <@U1>');
+  expect(settled).toContain('Chose approve by <@U1>');
   expect(settled).toContain('Ship it?');
   expect(settled).not.toContain('actions');
+});
+
+test('a gate rejection that ended the run settles as rejected and cancelled', async () => {
+  await notify({
+    type: 'gate',
+    ...paused,
+    gateType: 'approval',
+    message: 'Ship it?',
+    decisions: [{ id: 'approve' }, { id: 'reject' }],
+  });
+  runAction.mockResolvedValueOnce({
+    status: 'done',
+    result: { kind: 'answered', resumed: false, cancelled: true },
+  });
+  await click(button('Reject'));
+  expect(sent()).toMatchObject({ action: 'answer', ref: 'run-1:p1', choose: ['reject'] });
+  expect(JSON.stringify(slack.updates.at(-1))).toContain('Rejected by <@U1> (cancelled)');
 });
 
 test('an interactive loop gate replies through a modal as approval with feedback', async () => {
@@ -160,12 +183,13 @@ test('an interactive loop gate replies through a modal as approval with feedback
   expect(runAction).not.toHaveBeenCalled();
   await submit('Tighten the intro');
   expect(sent()).toEqual({
-    action: 'respond',
-    runId: 'run-1',
+    action: 'answer',
+    ref: 'run-1:p1',
     sender: { platformUserId: 'U1' },
-    response: { nodeId: 'ask', pauseId: 'p1', decision: 'approve', text: 'Tighten the intro' },
+    choose: ['approve'],
+    text: 'Tighten the intro',
   });
-  expect(JSON.stringify(slack.updates.at(-1))).toContain('Replied by <@U1>');
+  expect(JSON.stringify(slack.updates.at(-1))).toContain('Answered by <@U1>');
 });
 
 test('a message wait answers its text through a modal', async () => {
@@ -174,9 +198,10 @@ test('a message wait answers its text through a modal', async () => {
   await submit('eu-west-1');
   expect(sent()).toEqual({
     action: 'answer',
-    runId: 'run-1',
+    ref: 'run-1:p1',
     sender: { platformUserId: 'U1' },
-    response: { nodeId: 'ask', pauseId: 'p1', choose: [], text: 'eu-west-1' },
+    choose: [],
+    text: 'eu-west-1',
   });
 });
 
@@ -197,7 +222,8 @@ for (const form of ['approval', 'select'] as const) {
     await click(button(label));
     expect(sent()).toMatchObject({
       action: 'answer',
-      response: { nodeId: 'ask', pauseId: 'p1', choose: [form === 'approval' ? 'reject' : 'eu'] },
+      ref: 'run-1:p1',
+      choose: [form === 'approval' ? 'reject' : 'eu'],
     });
     expect(buttons().some(element => element.action_id === 'cancel:run-1')).toBe(true);
   });
@@ -213,7 +239,7 @@ test('a multi-select wait submits every picked option', async () => {
     ],
   };
   await click(button('Submit'), { values: { 'attention:pick': { 'attention:pick': picked } } });
-  expect(sent()).toMatchObject({ action: 'answer', response: { choose: ['eu', 'ap'] } });
+  expect(sent()).toMatchObject({ action: 'answer', ref: 'run-1:p1', choose: ['eu', 'ap'] });
   expect(JSON.stringify(slack.updates.at(-1))).toContain('Chose eu, ap by <@U1>');
 });
 
@@ -383,7 +409,7 @@ test('a failed terminal post still closes the run notices, and the failure surfa
 
 test('a finished run closes only its own notices, and another run keeps live controls', async () => {
   await notify(wait('select', [{ id: 'eu' }]));
-  await notify({ ...wait('select', [{ id: 'us' }]), runId: 'run-2' });
+  await notify({ ...wait('select', [{ id: 'us' }]), runId: 'run-2', ref: 'run-2:p1' });
   const otherRun = button('us');
   await plugin.attentionNotice({
     destination: 'C9',
@@ -393,7 +419,7 @@ test('a finished run closes only its own notices, and another run keeps live con
     expect.objectContaining({ ts: 'msg-1', text: expect.stringContaining('Closed') }),
   ]);
   await click(otherRun);
-  expect(sent()).toMatchObject({ action: 'answer', runId: 'run-2' });
+  expect(sent()).toMatchObject({ action: 'answer', ref: 'run-2:p1' });
 });
 
 test('a select wait shows its recommendation and what each option does', async () => {

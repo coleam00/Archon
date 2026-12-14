@@ -9,12 +9,15 @@
  * `// @archon-test-isolated`, so the process has no other database open.
  */
 import { afterAll, beforeAll, describe } from 'bun:test';
-import { mkdtemp } from 'node:fs/promises';
+import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { removeTempTree } from '@archon/paths/test-utils';
 import type { IWorkflowStore } from '@archon/workflows/store';
 import { attentionConformance } from './attention-operations.conformance';
+import { triggerConformance } from './trigger-operations.conformance';
+import { capacityConformance } from './capacity-operations.conformance';
+import { homeBackupConformance } from './home-backup.conformance';
 import {
   depsOf,
   invokeOperation,
@@ -23,6 +26,7 @@ import {
   type TableDeps,
 } from './operation';
 import type { OperatorDeps, OperatorOperationName } from './operator-operations';
+import { runOperationsConformance } from './run-operations.conformance';
 
 /** What a surface answered: the operation's result, or its refusal. */
 export type SurfaceOutcome = { ok: true; result: unknown } | { ok: false; refusal: Refusal };
@@ -34,6 +38,8 @@ export interface OperationSurface<Name extends string> {
 
 /** The install a surface acts on: the deps of the operations, and the store behind them. */
 export interface ConformanceInstall {
+  /** `ARCHON_HOME`: a surface that builds its own deps, as the CLI does, opens the install here. */
+  home: string;
   deps: OperatorDeps;
   store: IWorkflowStore;
 }
@@ -44,13 +50,22 @@ export interface ConformanceInstall {
  * whose outcome comes back through JSON as the wire would carry it.
  */
 export interface ConformanceHost extends ConformanceInstall {
-  home: string;
+  /** The one host the install's drain of queued starts drains (`deps.drainQueuedStarts`). */
+  hostId: string;
   codebaseId: string;
   call: OperationSurface<OperatorOperationName>['call'];
 }
 
+const CONFORMANCE_HOST_ID = 'conformance-host';
+
 /** Every operation family's fixtures. */
-const FIXTURES: readonly ((host: ConformanceHost) => void)[] = [attentionConformance];
+const FIXTURES: readonly ((host: ConformanceHost) => void)[] = [
+  attentionConformance,
+  triggerConformance,
+  runOperationsConformance,
+  capacityConformance,
+  homeBackupConformance,
+];
 
 /** The operations of `table` called directly: the surface every other one translates. */
 export function coreSurface<T extends OperationTable>(
@@ -71,13 +86,15 @@ export function coreSurface<T extends OperationTable>(
 
 /**
  * Run every fixture suite against the surface `connect` builds over one scratch install.
- * `surface` names it in the test titles.
+ * `surface` names it in the test titles. `ownFixtures` are cases only this surface's transport
+ * can carry, such as a caller named on an HTTP request; they run over the same install.
  */
 export function runOperatorConformance(
   surface: string,
   connect: (
     install: ConformanceInstall
-  ) => OperationSurface<OperatorOperationName> | Promise<OperationSurface<OperatorOperationName>>
+  ) => OperationSurface<OperatorOperationName> | Promise<OperationSurface<OperatorOperationName>>,
+  ownFixtures: readonly ((host: ConformanceHost) => void)[] = []
 ): void {
   describe(`operator operations through ${surface}`, () => {
     let open: ConformanceHost | undefined;
@@ -92,6 +109,7 @@ export function runOperatorConformance(
       get codebaseId() {
         return live().codebaseId;
       },
+      hostId: CONFORMANCE_HOST_ID,
       get deps() {
         return live().deps;
       },
@@ -105,24 +123,81 @@ export function runOperatorConformance(
       const home = await mkdtemp(join(tmpdir(), 'archon-operator-conformance-'));
       process.env.ARCHON_HOME = home;
       process.env.DATABASE_URL = '';
+      // A trigger file naming the conformance host, so a surface that drains the hosts its
+      // install's trigger files name (the CLI) drains the host the fixtures queue starts on.
+      await mkdir(join(home, 'triggers'), { recursive: true });
+      await writeFile(
+        join(home, 'triggers', 'conformance.json'),
+        JSON.stringify({
+          version: 1,
+          sourceInstanceId: 'conformance',
+          binding: {
+            bindingId: 'conformance',
+            bindingRevision: null,
+            hostId: CONFORMANCE_HOST_ID,
+            runAsUserId: 'operator',
+            resource: 'conformance',
+            overlap: 'queue',
+            launch: {
+              cwd: home,
+              workflowName: 'build',
+              inputs: {},
+              isolation: { kind: 'in-place' },
+            },
+          },
+        })
+      );
+      // A backup copies the App key file the env names; the scratch install names none.
+      process.env.GITHUB_APP_PRIVATE_KEY_PATH = '';
       // Loaded only now, so the database they open is the scratch home's.
       const { attentionQueueSource } = await import('./attention-queue');
       const { createSqlWorkflowOperations, createWorkflowHostStore } = await import(
         '../workflows/sql-host'
       );
-      const { createWorkflowStore } = await import('../workflows/store-adapter');
+      const { createWorkflowDeps, createWorkflowStore } = await import(
+        '../workflows/store-adapter'
+      );
+      const { refusedStartDeps } = await import('./trigger-operations');
       const { createCodebase } = await import('../db/codebases');
+      const { createSqlWorkflowHost } = await import('../workflows/sql-host');
+      const { drainResourceStartHost } = await import('../workflows/resource-start-host');
       const store = createWorkflowStore();
       const records = createWorkflowHostStore();
+      const workflowHost = createSqlWorkflowHost();
       const codebaseId = (await createCodebase({ name: 'conformance', default_cwd: home })).id;
+      // One second apart, so two backups into one directory never share a name.
+      let tick = 0;
       const deps: OperatorDeps = {
         queue: attentionQueueSource(store, records.isolation),
         operations: createSqlWorkflowOperations(store, records),
+        // No surface starts what a retry writes here; its host's drain would.
+        ...refusedStartDeps({ deps: { ...createWorkflowDeps(), store }, records }),
+        runTargets: { store, codebases: records.codebases },
+        // A real drain of one host; an admitted start is left pending, as nothing executes it.
+        drainQueuedStarts: async () => {
+          await drainResourceStartHost({
+            ...workflowHost,
+            hostId: CONFORMANCE_HOST_ID,
+            startAdmitted: async () => null,
+          });
+          return { hostIds: [CONFORMANCE_HOST_ID], failures: [] };
+        },
+        capacity: {
+          store,
+          roleOf: async userId => (await records.users.getUserById(userId))?.role,
+        },
+        install: {
+          engineVersion: 'conformance',
+          storeKind: async () => 'sqlite',
+          getUserRole: async () => undefined,
+          now: () => new Date(Date.UTC(2026, 0, 1) + 1000 * tick++),
+        },
       };
-      const connected = await connect({ deps, store });
+      const connected = await connect({ home, deps, store });
       open = {
         home,
         codebaseId,
+        hostId: CONFORMANCE_HOST_ID,
         deps,
         store,
         // Through JSON, so every surface is compared as it would be read on the wire.
@@ -137,6 +212,6 @@ export function runOperatorConformance(
       if (open !== undefined) await removeTempTree(open.home);
     });
 
-    for (const fixtures of FIXTURES) fixtures(host);
+    for (const fixtures of [...FIXTURES, ...ownFixtures]) fixtures(host);
   });
 }

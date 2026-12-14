@@ -5,12 +5,14 @@ import { join } from 'node:path';
 import { cliForgeJsonSchemas } from '@archon/forge';
 import { forgeRequestSchema } from '@archon/forge/operations';
 import { convertOutputSchema } from '@archon/workflows/output-types/schema-to-ts';
-import { formatSpecLine, helpEntries, renderHelp, renderHelpFor } from './help';
+import { formatSpecLine, helpEntries, helpOptionGroups, renderHelp, renderHelpFor } from './help';
 import { forgeRequestHelp } from './help-table/forge-request';
 import { cliArgOptions, GLOBAL_FLAGS } from './args';
-import { acceptedFlagsFor } from './accepted-flags';
+import type { OperationDeclaration } from '@archon/core/operations/operation';
+import { operatorDeclarations } from '@archon/core/operations/operator-declarations';
+import { modeOf } from './accepted-flags';
 import { rejectFlags } from './dispatch-guards';
-import { flagNameOf, orderedFlags } from './help-table/options';
+import { flagNameOf, flagsIn, orderedFlags } from './help-table/options';
 import { attachmentCommands } from './attachment-commands';
 
 const CLI_ENTRY = join(import.meta.dir, 'cli.ts');
@@ -43,8 +45,8 @@ function templateData(template: string): unknown {
  * `scopedFlags` entry drops its line from this slice; deleting the whole block
  * suppresses the section and fails the marker assertion below.
  */
-function scopedHelpOptions(argv: string[]): string {
-  const output = renderHelpFor(argv);
+function scopedHelpOptions(argv: string[], values: Record<string, unknown> = {}): string {
+  const output = renderHelpFor(argv, values);
   const marker = '\nOptions:\n';
   const start = output.indexOf(marker);
   expect(start, `no Options block in 'archon ${argv.join(' ')} --help'`).toBeGreaterThanOrEqual(0);
@@ -75,33 +77,27 @@ it('advertises only flags the strict parser accepts', () => {
 });
 
 describe('help shows only flags the command accepts', () => {
-  /** Every whole `--name` token a help spec shows, such as `from` and `from-branch` in `--from, --from-branch <name>`. */
-  const flagsIn = (spec: string): string[] =>
-    spec
-      .split(/\s+/)
-      .flatMap(token => token.replace(/[[\]()]|,$/g, '').split('|'))
-      .filter(piece => piece.startsWith('--'))
-      .map(piece => piece.slice(2).split('=')[0] ?? '')
-      // `--` alone separates positionals; `--version` is answered before the parse.
-      .filter(name => name !== '' && name !== 'version');
-
   /**
    * The argv positionals a help spec advertises: the literal words it starts with, each
-   * `a|b` alternative its own invocation, after `base` when the spec is relative to its entry.
+   * `a|b` or `<a|b>` alternative its own invocation, after `base` when the spec is relative
+   * to its entry.
    */
   const invocationsOf = (spec: string, base: readonly string[]): string[][] => {
     let invocations = [[...base]];
     for (const token of spec.split(/\s+/)) {
-      const words = token.replace(/,$/, '').split('|');
+      const words = token
+        .replace(/,$/, '')
+        .replace(/^<(.*\|.*)>$/, '$1')
+        .split('|');
       if (!words.every(word => /^[a-z][a-z0-9.-]*$/.test(word))) break;
       invocations = invocations.flatMap(invocation => words.map(word => [...invocation, word]));
     }
     return invocations;
   };
 
-  /** The refusal the dispatch guard gives `archon <positionals> --<flag>`, if any. */
-  const refusal = (positionals: readonly string[], flag: string): string | undefined =>
-    rejectFlags(positionals, { [flag]: true });
+  /** The refusal the dispatch guard gives `archon <positionals>` with these flags, if any. */
+  const refusal = (positionals: readonly string[], flags: readonly string[]): string | undefined =>
+    rejectFlags(positionals, Object.fromEntries(flags.map(flag => [flag, true])));
 
   it('every owner of a listed flag accepts it, and a flag no command owns is global', () => {
     const globals: readonly string[] = GLOBAL_FLAGS;
@@ -110,7 +106,7 @@ describe('help shows only flags the command accepts', () => {
         if (owners.length === 0) expect(globals, spec).toContain(name);
         for (const { command, subcommand } of owners) {
           const positionals = [command, ...(subcommand?.split(' ') ?? [])];
-          expect(refusal(positionals, name), spec).toBeUndefined();
+          expect(refusal(positionals, [name]), spec).toBeUndefined();
         }
       }
   });
@@ -118,18 +114,91 @@ describe('help shows only flags the command accepts', () => {
   it('every entry is a declared command, and each invocation its synopsis and scoped help show accepts the flags it shows', () => {
     for (const entry of helpEntries) {
       const base = [entry.command, ...(entry.subcommand?.split(' ') ?? [])];
-      expect(acceptedFlagsFor(base), base.join(' ')).toBeDefined();
+      expect(modeOf(base, {}), base.join(' ')).toBeDefined();
       for (const flag of [{ spec: entry.spec }, ...(entry.scopedFlags ?? [])]) {
-        // A synopsis names its command; a scoped spec is relative to its entry.
+        // A synopsis names its command; a scoped spec is relative to its entry. The flags one
+        // spec shows go in one argv, so they select the mode as dispatch would.
         const relativeTo = flag.spec.startsWith(`${entry.command} `) ? [] : base;
         for (const positionals of invocationsOf(flag.spec, relativeTo))
-          for (const name of flagsIn(flag.spec))
-            expect(
-              refusal(positionals, name),
-              `${positionals.join(' ')}: ${flag.spec}`
-            ).toBeUndefined();
+          expect(
+            refusal(positionals, flagsIn(flag.spec)),
+            `${positionals.join(' ')}: ${flag.spec}`
+          ).toBeUndefined();
       }
     }
+  });
+
+  const globals: readonly string[] = GLOBAL_FLAGS;
+  /** The non-global flags each Options block of `archon <argv> --help` shows, by its title. */
+  const optionBlocks = (
+    argv: readonly string[],
+    values: Record<string, unknown> = {}
+  ): Map<string, string[]> =>
+    new Map(
+      helpOptionGroups(argv, values).map(({ title, flags }) => [
+        title,
+        flags
+          .flatMap(({ spec }) => flagsIn(spec))
+          .filter(flag => !globals.includes(flag))
+          .sort(),
+      ])
+    );
+  const acceptedOf = (argv: readonly string[], values: Record<string, unknown>): string[] =>
+    [...(modeOf(argv, values)?.flags ?? [])].filter(flag => !globals.includes(flag));
+
+  it("an operation's help lists exactly the flags its mode accepts, and the overview gives it its own block", () => {
+    for (const { cli } of Object.values<OperationDeclaration>(operatorDeclarations)) {
+      const argv = [...cli.command];
+      // The flag that selects the operation, or `--data-file`, which selects every operation.
+      const selector = { [cli.selectedBy ?? 'data-file']: 'x' };
+      expect(modeOf(argv, selector)?.kind, argv.join(' ')).toBe('operation');
+      const accepted = acceptedOf(argv, selector).sort();
+      expect([...optionBlocks(argv, selector).values()], argv.join(' ')).toEqual([accepted]);
+      // Bare, each mode is its own block: the command mode first, then the operation.
+      const overview = optionBlocks(argv);
+      if (cli.selectedBy === undefined) expect([...overview.values()]).toEqual([accepted]);
+      else {
+        expect(overview.get(`Options with --${cli.selectedBy} or --data-file:`)).toEqual(accepted);
+        const commandMode = acceptedOf(argv, {});
+        for (const flag of overview.get('Options:') ?? []) expect(commandMode).toContain(flag);
+      }
+    }
+  });
+
+  it('help with a mode selected, by a flag or a positional, shows only flags that mode accepts', () => {
+    for (const entry of helpEntries) {
+      const base = [entry.command, ...(entry.subcommand?.split(' ') ?? [])];
+      const shown = new Set([...optionBlocks(base).values()].flat());
+      const selectors: [string[], Record<string, unknown>][] = [
+        [[...base, 'scratch'], {}],
+        ...[...shown].map((flag): [string[], Record<string, unknown>] => [base, { [flag]: 'x' }]),
+      ];
+      for (const [argv, values] of selectors) {
+        if (modeOf(argv, values) === undefined || rejectFlags(argv, values) !== undefined) continue;
+        const accepted = acceptedOf(argv, values);
+        for (const flag of [...optionBlocks(argv, values).values()].flat())
+          expect(accepted, `${argv.join(' ')} ${JSON.stringify(values)}`).toContain(flag);
+      }
+    }
+  });
+
+  it('attention --watch is its own mode: its help omits the list flags it refuses', () => {
+    const argv = ['workflow', 'attention'];
+    const overview = [...optionBlocks(argv).values()].flat();
+    const watch = { watch: true };
+    const refused = overview.filter(flag => !acceptedOf(argv, watch).includes(flag));
+    expect(refused).toEqual(expect.arrayContaining(['sort', 'count-by', 'since']));
+    for (const flag of refused) expect(rejectFlags(argv, { ...watch, [flag]: 'x' })).toBeDefined();
+    const shown = [...optionBlocks(argv, watch).values()].flat();
+    for (const flag of refused) expect(shown).not.toContain(flag);
+  });
+
+  it('reads `<a|b>` alternatives in a synopsis as one invocation each', () => {
+    expect(invocationsOf('trigger schedule <install|remove|status> --config <file>', [])).toEqual([
+      ['trigger', 'schedule', 'install'],
+      ['trigger', 'schedule', 'remove'],
+      ['trigger', 'schedule', 'status'],
+    ]);
   });
 });
 
@@ -218,7 +287,7 @@ describe('CLI help output', () => {
     expect(scoped).not.toContain('--dry-run');
   });
 
-  for (const sub of ['approve', 'reject', 'cleanup', 'reset-sessions', 'event']) {
+  for (const sub of ['cleanup', 'reset-sessions', 'event']) {
     it(`renders a non-empty Commands block for workflow ${sub} --help`, () => {
       const scoped = renderHelp('workflow', sub);
       expect(scoped).toContain(`workflow ${sub}`);
@@ -227,13 +296,12 @@ describe('CLI help output', () => {
     });
   }
 
-  it('renders --detach in workflow approve --help without leaking other subcommands', () => {
-    const scoped = renderHelp('workflow', 'approve');
-    expect(scoped).toContain('--detach');
-    // --reason belongs to reject, not approve.
-    expect(scoped).not.toContain('--reason');
-    // --follow belongs to logs, not approve.
-    expect(scoped).not.toContain('--follow');
+  it('names no approve, reject or respond: a pause is decided only by answer --ref', () => {
+    const workflowHelp = renderHelp('workflow');
+    for (const verb of ['approve', 'reject', 'respond'])
+      expect(workflowHelp).not.toContain(`workflow ${verb}`);
+    expect(workflowHelp).not.toContain('<run-id> --occurrence <id>          In place of --ref');
+    expect(renderHelp('workflow', 'answer')).toContain('workflow answer --ref <ref>');
   });
 
   type Schema = Record<string, unknown>;
@@ -568,6 +636,8 @@ Commands:
                              Read and audit durable project or install JSON documents
   metrics [name]             Aggregate metric records by name, window and instrument
   home status                Show what the home holds per project and what the next retention pass frees
+  home backup --to <dir>     Back up the database and the operator files to a new directory under <dir>, while the install runs
+  home backups --from <dir>  List the backups in <dir>: when, by which install and version, and what each holds
   tracker sync               Bring every tracked project's item tracker up to date in one pass (no server needed)
   tracker release <project>  Let go of a project's tracker pass held by a process this host cannot prove gone
   forge resolve              Resolve an explicit remote through optional forge plugins
@@ -580,6 +650,10 @@ Commands:
                              Start configured workflows and inspect durable resource admission
   hold <set|allow|lift|list> Hold new runs on the install, a --project or an --item, allow one through a broader
                              hold, or lift either and start what it kept; running runs continue
+  capacity list              Show each resource's limit and its source, holders and queue (--resource <name> for one)
+  capacity set --resource <name> --limit <n>
+                             Set how many runs a resource admits at once in the install config, then drain, so queued
+                             starts that now fit start; lowering it ends no running run
   pack graph <pack>          Show a pack's stages, their outcomes and the run-ended arrows between them,
                              each active in this install or declared and inactive (--json for the read)
   pack bindings <pack>       Write a pack's recommended trigger bindings as files for one repository;
@@ -608,16 +682,14 @@ Commands:
   workflow resume <run-id>   Resume a failed, paused or killed run from completed nodes
   workflow wake [--watch] [--json] Wake due continuations across this install
   workflow signal <full-run-id> Signal and wake an event wait; use --occurrence for an exact match
-  workflow cancel <run-id> | --item <key>
-                             Stop a running workflow (stops an owning process first), or a queued one before it starts
+  workflow cancel --run <run-id> | --project <project> --item <key>
+                             Stop a pending or running run (stops an owning process first; a queued one before it starts)
                              With --item: the item's pending or running run; refuses when several are
+                             A refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }
   workflow abandon <run-id> | --item <key>
                              Mark a run cancelled, stopping a live owner first
                              With --item: the item's pending, running or paused run; refuses when several are
   workflow end-turn <run-id> Record a request to end stalled tools or reported work
-  workflow respond <run-id> <decision> [text]
-                             Resolve a paused gate with any of its declared decisions
-                             ('approve'/'reject' are sugar for the dedicated commands)
   workflow answer --ref <ref> Answer a paused gate or attention wait, or an ask, by its ref
   workflow withdraw --ref <ref> Withdraw an ask, or the open waits (wait:<run-id>), a completed run left;
                              it closes unanswered
@@ -716,8 +788,8 @@ Commands:
   help                       Show this help message
 
 Options:
-  --chat-project-id <id>     Confine chat workflow commands to a registered project ID; refused by the ref commands
-                             (attention --ref, answer --ref, withdraw), which read a ref across the install
+  --chat-project-id <id>     Confine chat workflow commands to a registered project ID; refused by the operator
+                             operations (attention --ref, answer --ref, withdraw, cancel), whose scope is their input
   --cwd <path>               Override working directory (default: current directory)
   --project <id|name>        Bind to a registered repository (see project list). Definitions come from the base branch
                              with --cwd's uncommitted changes on top; isolated execution uses the registered checkout.
@@ -757,21 +829,20 @@ Options:
   --spawn                    Open setup wizard in a new terminal window (for setup command)
   --quiet, -q                Log warnings and errors only (the default except for serve)
   --verbose, -v              Show debug-level logs (on stderr; on stdout for serve)
-  --json                     Output machine-readable JSON (list/status/get/artifacts/wait/attention/runs/approve/reject/respond/answer/cancel/pause/abandon/resume, project list/add/config)
+  --json                     Output machine-readable JSON (list/status/get/artifacts/wait/attention/runs/answer/cancel/pause/abandon/resume, project list/add/config)
   --events                   For verbose JSON status/get: output raw event rows instead of node summaries
-  --occurrence <id>          For 'workflow approve/reject/respond/answer/attention label': refuse the write unless the run is still
-                             paused at this occurrence (the 'occurrence' that 'workflow wait --json' reports; required by answer
-                             and attention label)
-  --as <name>                For 'workflow approve/reject/respond/answer/rule/end/link/pause': the name the answerer declares for itself,
+  --occurrence <id>          For 'workflow attention label': refuse the write unless the run is still paused at this
+                             occurrence (the 'occurrence' that 'workflow wait --json' reports)
+  --as <name>                For 'workflow answer/rule/end/link/pause': the name the answerer declares for itself,
                              recorded with an attention wait's answer, a ruling, an end, a link or a pause as a claim (never checked; refused at a gate)
-  --detach                   Run 'workflow run'/'approve'/'reject'/'respond'/'resume' in a detached background child (resume returns after acceptance, before completion)
+  --detach                   Run 'workflow run'/'resume' in a detached background child (resume returns after acceptance, before completion)
   --no-wait                  For 'workflow run': refuse instead of waiting, naming the holding run when another run
                              holds the checkout or another run of the workflow on the same --item is not terminal,
                              the resource when the workflow's resource is full, or the holds that keep the start
   --lost                     For 'workflow status': show only active runs reported unreachable: their recorded owner on this host does not answer
   --all                      For 'workflow status/runs': list across all projects (ignore cwd scope)
   --status <status>          For 'workflow runs': filter to one status (running, completed, failed, ...)
-  --item <key>               The item a 'workflow run' or 'trigger fire' start belongs to; for 'workflow runs': read the item's runs, open questions and answers; for 'workflow rule': the item the ruling is on; for 'workflow end': the item to end; for 'workflow merged': the item whose change merged; for 'workflow landing': the item whose landing branch is recorded; for 'workflow change': the item whose change is recorded; for 'workflow title': the item the title is set on; for 'workflow priority': the item to give priority or clear it on; for 'workflow link': the item the link is from; for 'workflow wait/cancel/abandon': the item whose runs to wait on or act on
+  --item <key>               The item a 'workflow run' or 'trigger fire' start belongs to; for 'workflow runs': read the item's runs, open questions and answers; for 'workflow rule': the item the ruling is on; for 'workflow end': the item to end; for 'workflow merged': the item whose change merged; for 'workflow landing': the item whose landing branch is recorded; for 'workflow change': the item whose change is recorded; for 'workflow title': the item the title is set on; for 'workflow priority': the item to give priority or clear it on; for 'workflow link': the item the link is from; for 'workflow wait/abandon': the item whose runs to wait on or act on
   --no-item                  For 'trigger fire': start the run on no item instead of inheriting the firing run's item
   --priority                 For 'trigger fire': give the start's item priority once, when the fire is accepted
   --open                     For 'workflow runs': the open-work inbox — failed runs nothing has adopted or superseded; items whose end holds are left out
@@ -809,8 +880,8 @@ Examples:
   archon workflow wait <run-id> --json
   archon workflow pause <run-id>
   archon workflow resume <run-id>
-  archon workflow cancel <run-id>
-  archon workflow cancel --item issue-42
+  archon workflow cancel --run <run-id>
+  archon workflow cancel --project my-app --item issue-42
   archon workflow runs --open
   archon workflow run archon-review --adopt <run-id> "Review the changes"
   archon forge <operation> --help    # that operation's request fields and an example

@@ -1,6 +1,6 @@
 /**
- * What each operator operation is, as plain data: its name, its CLI address and its HTTP
- * address. The operator table (`./operator-operations`) joins every declaration here to its
+ * What each operator operation is, as plain data: its name, its CLI address (with the help of
+ * its input flags) and its HTTP address. The operator table (`./operator-operations`) joins every declaration here to its
  * implementation, and the type of that join checks the declaration against the
  * implementation's input, so the two cannot drift.
  *
@@ -20,7 +20,14 @@ export const operatorDeclarations = {
     name: 'get',
     cli: {
       command: ['workflow', 'attention'],
-      input: { ref: 'string' },
+      input: {
+        ref: {
+          kind: 'string',
+          value: '<ref>',
+          description:
+            'In place of listing: read the open item the queue lists under that ref, with no list\nflag; refused (exit 2) once it closed or moved',
+        },
+      },
       selectedBy: 'ref',
       usage:
         'Usage: archon workflow attention --ref <ref> | --data-file <path|-> [--as <name>] [--json]',
@@ -38,8 +45,28 @@ export const operatorDeclarations = {
     name: 'answer',
     cli: {
       command: ['workflow', 'answer'],
-      input: { ref: 'string', choose: 'strings', recommended: 'boolean', text: 'string' },
-      selectedBy: 'ref',
+      input: {
+        ref: {
+          kind: 'string',
+          value: '<ref>',
+          description: 'The pause or ask to answer, by the ref the attention queue lists',
+        },
+        choose: {
+          kind: 'strings',
+          value: '<id>',
+          description:
+            'A choice the pause accepts: a gate decision or a declared option; repeat for a multi_select (omit for a message form)',
+        },
+        recommended: {
+          kind: 'boolean',
+          description: 'In place of --choose: the option the wait or ask recommends',
+        },
+        text: {
+          kind: 'string',
+          value: '<text>',
+          description: 'Free text recorded with the answer',
+        },
+      },
       usage:
         'Usage: archon workflow answer --ref <ref> [--choose <id>... | --recommended] [--text <text>] [--as <name>] [--json]\n' +
         '       archon workflow answer --data-file <path|-> [--as <name>] [--json]',
@@ -57,7 +84,13 @@ export const operatorDeclarations = {
     name: 'withdraw',
     cli: {
       command: ['workflow', 'withdraw'],
-      input: { ref: 'string' },
+      input: {
+        ref: {
+          kind: 'string',
+          value: '<ref>',
+          description: 'The ask, or wait:<run-id> for the open waits of a completed run',
+        },
+      },
       usage:
         'Usage: archon workflow withdraw --ref <ref> | --data-file <path|-> [--as <name>] [--json]',
       noProjectScope: REF_SCOPE,
@@ -68,6 +101,166 @@ export const operatorDeclarations = {
       summary: 'Withdraw an ask, or the open waits, a completed run left, by its ref',
       names: { input: 'WithdrawAttentionItemBody', result: 'WithdrawAttentionItemResponse' },
       failure: 'Failed to withdraw the attention item',
+    },
+  },
+  retryRefusedStart: {
+    name: 'retryRefusedStart',
+    cli: {
+      command: ['trigger', 'retry'],
+      input: {
+        receipt: {
+          kind: 'string',
+          value: '<receipt-id>',
+          description: 'The refused receipt, as attention or `trigger list` names it',
+        },
+        binding: {
+          kind: 'string',
+          value: '<binding-id>',
+          description: 'The refused binding to start again; required when several were refused',
+        },
+      },
+      usage:
+        'Usage: archon trigger retry --receipt <receipt-id> [--binding <binding-id>] [--json]\n' +
+        '       archon trigger retry --data-file <path|-> [--json]',
+    },
+    http: {
+      method: 'post',
+      path: '/api/triggers/retry',
+      summary: 'Start a refused binding start again from the start it recorded',
+      names: { input: 'RetryRefusedStartBody', result: 'RetryRefusedStartResponse' },
+      failure: 'Failed to retry the refused start',
+    },
+  },
+  run_cancel: {
+    name: 'run_cancel',
+    cli: {
+      command: ['workflow', 'cancel'],
+      input: {
+        run: {
+          kind: 'string',
+          value: '<run-id>',
+          description: 'The run to cancel, by its full id',
+        },
+        project: {
+          kind: 'string',
+          value: '<project>',
+          description: 'With --item: the project the item is in, by id, name or key',
+        },
+        item: {
+          kind: 'string',
+          value: '<key>',
+          description: 'In place of --run: the item whose pending or running run to cancel',
+        },
+        all: {
+          kind: 'boolean',
+          description: 'With --item: cancel each pending or running run of the item',
+        },
+      },
+      usage:
+        'Usage: archon workflow cancel --run <run-id> | --project <project> --item <key> [--all] | --data-file <path|-> [--as <name>] [--json]',
+      noProjectScope:
+        'a run target: it names its run, or its project, itself, and project scope on run targets comes in a later change.',
+    },
+    http: {
+      method: 'post',
+      path: '/api/workflows/runs/cancel',
+      summary: 'Cancel a pending or running run, by run id or by item',
+      names: { input: 'CancelRunBody', result: 'CancelRunResponse' },
+      failure: 'Failed to cancel the run',
+    },
+  },
+  capacityList: {
+    name: 'capacityList',
+    cli: {
+      command: ['capacity', 'list'],
+      input: {
+        resource: {
+          kind: 'string',
+          value: '<name>',
+          description: 'Show only this resource',
+        },
+      },
+      usage: 'Usage: archon capacity list [--resource <name>] [--json]',
+    },
+    http: {
+      method: 'get',
+      path: '/api/capacity',
+      summary: "List each resource's limit, where it comes from, its holders and its queue",
+      names: { input: 'ListCapacityQuery', result: 'ListCapacityResponse' },
+      failure: 'Failed to list capacity',
+    },
+  },
+  capacitySet: {
+    name: 'capacitySet',
+    cli: {
+      command: ['capacity', 'set'],
+      input: {
+        resource: { kind: 'string', value: '<name>', description: 'The resource to set' },
+        limit: {
+          kind: 'integer',
+          value: '<n>',
+          description: 'How many runs it admits at once, a positive whole number',
+        },
+      },
+      usage:
+        'Usage: archon capacity set --resource <name> --limit <n> | --data-file <path|-> [--json]',
+    },
+    http: {
+      method: 'post',
+      path: '/api/capacity/set',
+      summary: 'Set how many runs a resource admits at once, and admit the starts that now fit',
+      names: { input: 'SetCapacityBody', result: 'SetCapacityResponse' },
+      failure: 'Failed to set capacity',
+    },
+  },
+  backup: {
+    name: 'backup',
+    cli: {
+      command: ['home', 'backup'],
+      input: {
+        to: {
+          kind: 'string',
+          value: '<dir>',
+          description: 'The absolute directory the new backup directory is made in',
+        },
+        'inside-home': {
+          kind: 'boolean',
+          description: 'Allow <dir> inside the home, which deleting the home would delete too',
+        },
+      },
+      usage:
+        'Usage: archon home backup --to <absolute dir> [--inside-home] [--json]\n' +
+        '       archon home backup --data-file <path|-> [--json]',
+    },
+    http: {
+      method: 'post',
+      path: '/api/home/backups',
+      summary: "Back up the install's database and operator files to a directory",
+      names: { input: 'BackupHomeBody', result: 'BackupHomeResponse' },
+      failure: 'Failed to back up the install',
+    },
+  },
+  listBackups: {
+    name: 'listBackups',
+    cli: {
+      command: ['home', 'backups'],
+      input: {
+        from: {
+          kind: 'string',
+          value: '<dir>',
+          description: 'The absolute directory whose backups to list',
+        },
+      },
+      usage:
+        'Usage: archon home backups --from <absolute dir> [--json]\n' +
+        '       archon home backups --data-file <path|-> [--json]',
+    },
+    http: {
+      method: 'get',
+      path: '/api/home/backups',
+      summary: 'List the backups of the install in a directory',
+      names: { input: 'ListBackupsQuery', result: 'ListBackupsResponse' },
+      failure: 'Failed to list the backups',
     },
   },
 } as const satisfies Readonly<Record<string, OperationDeclaration>>;

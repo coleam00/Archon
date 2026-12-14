@@ -1669,4 +1669,16 @@ describe('removed run routes', () => {
     expect(run?.get).toBeDefined();
     expect(run?.delete).toBeUndefined();
   });
+
+  test('a pause is answered only at /api/attention/answer, never by a run gate route', async () => {
+    const { app } = makeApp();
+    const doc = (await (await app.request('/api/openapi.json')).json()) as ReturnType<
+      typeof app.getOpenAPIDocument
+    >;
+    for (const action of ['approve', 'reject', 'respond', 'answer'])
+      expect(doc.paths[`/api/workflows/runs/{runId}/${action}`]).toBeUndefined();
+    expect(doc.paths['/api/attention/answer']?.post).toBeDefined();
+    const response = await app.request('/api/workflows/runs/run-1/approve', { method: 'POST' });
+    expect(response.status).toBe(404);
+  });
 });

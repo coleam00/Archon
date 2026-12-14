@@ -1,9 +1,10 @@
 import { useState } from 'react';
 import * as skill from '../skills';
-import { HttpError, errorDetail } from './http';
+import { errorDetail } from './http';
 import { invalidate } from '../store/cache';
 import { K } from '../store/keys';
 import type { Run } from '../primitives/run';
+import { cancelRefusalOf, cancelRefusalOffersAbandon } from './cancel-refusal';
 import { refusedResume, resumeRefusalOf, type RefusedResume } from './resume-refusal';
 
 export type RunAction = 'cancel' | 'resume' | 'abandon';
@@ -33,8 +34,11 @@ export interface RunActions {
    * leaves the page unchanged, so the click needs its own acknowledgement.
    */
   notice: string | null;
-  /** A cancel the server refused (409): no live owner answered, or it could not be stopped. */
-  cancelRefused: boolean;
+  /**
+   * The server refused a cancel because no live owner answered or it could not be stopped,
+   * so abandon is the next step; `error` holds the refusal's message.
+   */
+  cancelOffersAbandon: boolean;
   /** The last resume the server refused; `error` holds its message. */
   resumeRefused: RefusedResume | null;
   call: (action: RunAction) => Promise<void>;
@@ -49,7 +53,7 @@ export function useRunActions(run: ActionRun): RunActions {
   const [busy, setBusy] = useState<RunAction | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  const [cancelRefused, setCancelRefused] = useState(false);
+  const [cancelOffersAbandon, setCancelOffersAbandon] = useState(false);
   const [resumeRefused, setResumeRefused] = useState<RefusedResume | null>(null);
 
   const call = async (action: RunAction): Promise<void> => {
@@ -66,9 +70,9 @@ export function useRunActions(run: ActionRun): RunActions {
       invalidate(K.railAttention);
       invalidate(K.run(run.id));
     } catch (e: unknown) {
-      if (action === 'cancel' && e instanceof HttpError && e.status === 409) {
-        setCancelRefused(true);
-      }
+      const cancelRefusal = action === 'cancel' ? cancelRefusalOf(e) : undefined;
+      if (cancelRefusal !== undefined && cancelRefusalOffersAbandon(cancelRefusal))
+        setCancelOffersAbandon(true);
       setResumeRefused(refusalOfAction(action, e));
       setError(errorDetail(e));
     } finally {
@@ -76,5 +80,5 @@ export function useRunActions(run: ActionRun): RunActions {
     }
   };
 
-  return { busy, error, notice, cancelRefused, resumeRefused, call };
+  return { busy, error, notice, cancelOffersAbandon, resumeRefused, call };
 }

@@ -79,3 +79,58 @@ test('an accepted resume shows what the server started', async () => {
   );
   expect(container.querySelector('.text-error')).toBeNull();
 });
+
+const runningRun = toRun({
+  id: 'running-run',
+  workflow_name: 'deliver',
+  codebase_id: null,
+  status: 'running',
+  started_at: '2026-12-07T10:00:00.000Z',
+});
+
+/** Click Cancel on a running run, confirming it, and return what the bar then shows. */
+async function clickCancel(): Promise<HTMLElement> {
+  const confirm = globalThis.confirm;
+  globalThis.confirm = () => true;
+  const mounted = await mount(
+    <MemoryRouter>
+      <RunActionBar run={runningRun} />
+    </MemoryRouter>
+  );
+  unmount = mounted.unmount;
+  const cancel = [...mounted.container.querySelectorAll('button')].find(
+    b => b.textContent === 'Cancel'
+  );
+  if (!cancel) throw new Error('no Cancel button');
+  try {
+    await act(async () => cancel.click());
+    await settle();
+  } finally {
+    globalThis.confirm = confirm;
+  }
+  return mounted.container;
+}
+
+const hasAbandon = (container: HTMLElement): boolean =>
+  [...container.querySelectorAll('button')].some(b => b.textContent === 'Abandon');
+
+test('a cancel refused because no owner answered shows the reason and offers Abandon', async () => {
+  const message = 'No live owner answered for run running-run.';
+  answer = () =>
+    Response.json(
+      { error: message, refusal: { code: 'no_owner_answered', message } },
+      { status: 409 }
+    );
+  const container = await clickCancel();
+  expect(container.textContent).toContain(message);
+  expect(hasAbandon(container)).toBe(true);
+});
+
+test('a cancel refused because the run already finished shows the reason and offers no Abandon', async () => {
+  const message = 'Run running-run finished before cancel; nothing to cancel.';
+  answer = () =>
+    Response.json({ error: message, refusal: { code: 'not_running', message } }, { status: 409 });
+  const container = await clickCancel();
+  expect(container.textContent).toContain(message);
+  expect(hasAbandon(container)).toBe(false);
+});

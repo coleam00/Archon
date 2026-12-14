@@ -1,5 +1,5 @@
 /**
- * Shared workflow business logic — approve, reject, status, resume, abandon.
+ * Shared workflow business logic — status, resume, cancel, abandon, and the answer to a pause.
  *
  * Both CLI and command-handler are thin formatting adapters over these functions.
  * Operations throw on errors; callers catch and format for their platform. Each
@@ -23,8 +23,8 @@ import {
   type AttentionLabelRequest,
   type AttentionLabelResult,
 } from './workflow/label';
-import { approveWorkflow, type ApprovalOperationResult } from './workflow/approve';
-import { rejectWorkflow, type RejectionOperationResult } from './workflow/reject';
+import type { ApprovalOperationResult } from './workflow/approve';
+import type { RejectionOperationResult } from './workflow/reject';
 import { respondToWorkflow } from './workflow/respond';
 import {
   abandonResumableRunsForConversation,
@@ -64,13 +64,8 @@ export {
   type AttentionLabelRequest,
   type AttentionLabelResult,
 } from './workflow/label';
-export { assertApprovable, type ApprovalOperationResult } from './workflow/approve';
-export {
-  assertRejectable,
-  isRejectableUnreadableGate,
-  type RejectionOperationResult,
-} from './workflow/reject';
-export { assertResponseAccepted } from './workflow/respond';
+export type { ApprovalOperationResult } from './workflow/approve';
+export type { RejectionOperationResult } from './workflow/reject';
 export {
   describeAbandonOwner,
   type AbandonOwnerOutcome,
@@ -116,18 +111,7 @@ export interface WorkflowOperations {
     conversationId: string,
     actor: RunActor
   ) => Promise<AbandonConversationRunsResult>;
-  approveWorkflow: (
-    runId: string,
-    comment: string | undefined,
-    actor: RunActor,
-    origin: GateAnswerOrigin
-  ) => Promise<ApprovalOperationResult>;
-  rejectWorkflow: (
-    runId: string,
-    reason: string | undefined,
-    actor: RunActor,
-    origin: GateAnswerOrigin
-  ) => Promise<RejectionOperationResult>;
+  /** Decide a gate with one of its decisions; the attention answer's gate path calls it. */
   respondToWorkflow: (
     runId: string,
     decision: string,
@@ -167,10 +151,6 @@ export function createWorkflowOperations(deps: WorkflowOperationsDeps): Workflow
     pauseWorkflow: (runId, actor, via) => pauseWorkflow(ctx, runId, actor, via),
     abandonResumableRunsForConversation: (conversationId, actor) =>
       abandonResumableRunsForConversation(ctx, conversationId, actor),
-    approveWorkflow: (runId, comment, actor, origin) =>
-      approveWorkflow(ctx, runId, comment, actor, origin),
-    rejectWorkflow: (runId, reason, actor, origin) =>
-      rejectWorkflow(ctx, runId, reason, actor, origin),
     respondToWorkflow: (runId, decision, text, actor, origin) =>
       respondToWorkflow(ctx, runId, decision, text, actor, origin),
     answerWorkflow: (runId, request, actor, origin) =>

@@ -63,7 +63,7 @@ export const loopControlSchema = z
       .string()
       .refine(isNonBlank, "'loop.until_bash' must be a non-blank shell script")
       .optional(),
-    /** When true, pause between iterations for user input via `archon workflow approve`. */
+    /** When true, pause between iterations for user input, answered with `archon workflow answer --ref`. */
     interactive: deprecatedField(z.boolean().optional(), {
       since: '0.10.0',
       kind: 'legacy_pause',

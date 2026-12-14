@@ -49,15 +49,14 @@ const commandArgOptions = {
   type: { type: 'string' },
   data: { type: 'string' },
   'data-file': { type: 'string' },
-  comment: { type: 'string' },
   reason: { type: 'string' },
   text: { type: 'string' },
   occurrence: { type: 'string' },
   // Repeatable: `--choose a --choose b` answers a multi_select attention wait with both.
   choose: { type: 'string', multiple: true },
-  // `workflow respond|answer --recommended`: answer with the option the wait recommends.
+  // `workflow answer --recommended`: answer with the option the pause recommends.
   recommended: { type: 'boolean' },
-  // `workflow approve|reject|respond|answer --as <name>`: the name the answerer declares.
+  // `workflow answer|rule|end|link|pause --as <name>`: the name the answerer declares.
   as: { type: 'string' },
   // Repeatable attention-queue filters and label writes: `--label k=v`, `--set k=v`, `--unset k`.
   label: { type: 'string', multiple: true },
@@ -151,7 +150,7 @@ const commandArgOptions = {
   host: { type: 'string' },
   'delivery-id': { type: 'string' },
   item: { type: 'string' },
-  // `workflow cancel|abandon --item <key> --all-runs`: act on every matching run of the item.
+  // `workflow abandon --item <key> --all-runs`: act on every matching run of the item.
   'all-runs': { type: 'boolean' },
   // `workflow runs --item-of <run-id>`: read the item a run belongs to; `workflow link`,
   // `merged`, `landing` and `change` write on it.
@@ -216,6 +215,8 @@ const FLAG_OPTIONS: Record<CliFlagKind, CliArgOption> = {
   string: { type: 'string' },
   boolean: { type: 'boolean' },
   strings: { type: 'string', multiple: true },
+  // Parsed as text; the command reads a number from it (`readInput`).
+  integer: { type: 'string' },
 };
 
 /**
@@ -229,8 +230,9 @@ export function cliArgOptionsServing(
 ): CliArgOptions {
   const options: CliArgOptions = { ...commandArgOptions };
   for (const operation of Object.values(declarations)) {
-    for (const [flag, kind] of Object.entries(operation.cli.input)) {
-      if (kind === undefined) continue;
+    for (const [flag, input] of Object.entries(operation.cli.input)) {
+      if (input === undefined) continue;
+      const { kind } = input;
       const option = FLAG_OPTIONS[kind];
       const declared = options[flag];
       if (

@@ -669,10 +669,7 @@ import { WebPushDestination } from '../services/web-push';
 
 export * from './api-workflow-runs-fixtures';
 
-export function makeApp(
-  lockManager?: ConversationLockManager,
-  wakes = true
-): {
+export function makeApp(lockManager?: ConversationLockManager): {
   app: OpenAPIHono;
   mockWebAdapter: WebAdapter;
 } {
@@ -704,10 +701,9 @@ export function makeApp(
     adapters: NO_PLATFORM_ADAPTERS,
     githubAppAuthProvider: null,
     webhookSources: undefined,
-    requestResourceStartDrain: () => {},
+    drainQueuedStarts: async () => ({ hostIds: [], failures: [] }),
     webDistPath: join(TEST_WORKTREE, 'no-web-ui'),
     commit: undefined,
-    wakes,
   });
   return { app, mockWebAdapter };
 }

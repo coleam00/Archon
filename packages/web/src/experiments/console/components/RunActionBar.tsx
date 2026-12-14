@@ -12,16 +12,18 @@ interface RunActionBarProps {
   run: Run;
 }
 
-function offersRunningAbandon(run: Run, cancelRefused: boolean): boolean {
-  return run.status === 'running' && (cancelRefused || run.ownerObservation === 'unreachable');
+function offersRunningAbandon(run: Run, cancelOffersAbandon: boolean): boolean {
+  return (
+    run.status === 'running' && (cancelOffersAbandon || run.ownerObservation === 'unreachable')
+  );
 }
 
 /**
  * Sticky bottom action bar. Contents are state-sensitive:
  *   running   → Cancel; Abandon too when the server reports the owner unreachable or
- *               once cancel was refused (409: no live owner answered, or it could not
- *               be stopped). Abandon is then how the
- *               operator releases a run whose process is gone.
+ *               once cancel was refused because no live owner answered or it could not
+ *               be stopped. Abandon is then how the operator releases a run whose
+ *               process is gone.
  *   paused    → Abandon for attention and provider-limit waits; Resume too for a
  *               provider-limit wait (it continues by itself, Resume tries sooner) and for
  *               an attention wait paused before answers existed; AttentionAnswerPanel
@@ -32,7 +34,7 @@ function offersRunningAbandon(run: Run, cancelRefused: boolean): boolean {
  *   cancelled → Re-run
  */
 export function RunActionBar({ run }: RunActionBarProps): ReactElement | null {
-  const { busy, error, notice, cancelRefused, resumeRefused, call } = useRunActions(run);
+  const { busy, error, notice, cancelOffersAbandon, resumeRefused, call } = useRunActions(run);
 
   const abandonableWait =
     run.attention?.kind === 'attention' || run.attention?.kind === 'usage_limit';
@@ -55,7 +57,7 @@ export function RunActionBar({ run }: RunActionBarProps): ReactElement | null {
           </button>
         ) : null}
 
-        {offersRunningAbandon(run, cancelRefused) ? (
+        {offersRunningAbandon(run, cancelOffersAbandon) ? (
           <AbandonButton busy={busy} onClick={() => void call('abandon')} />
         ) : null}
 

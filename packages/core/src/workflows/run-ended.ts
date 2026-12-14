@@ -48,15 +48,13 @@ import {
   type TriggerFileReport,
 } from '@archon/workflows/schemas/run-metadata';
 import type { IWorkflowStore } from '@archon/workflows/store';
-import type { AttentionRead } from '@archon/workflows/schemas/attention-degraded';
 import {
   readsItemAnswers,
   type AsksSettledInputSource,
   type RunEndedInputSource,
 } from '@archon/workflows/schemas/binding-input-source';
-import type { StoredItemAsk } from '@archon/workflows/schemas/item-ask';
 import { undeclaredInputReads } from './declared-inputs';
-import { itemAnswers, type ItemAnswers } from './item-answers';
+import { readItemAnswers, type ItemAnswers } from './item-answers';
 
 export {
   getTriggersPath,
@@ -192,10 +190,10 @@ export interface RunEndedStartsDependencies {
    */
   endedCheckout: (run: WorkflowRun) => Promise<EndedCheckout>;
   /**
-   * Every ask on an item, in the order they were left, for a binding that reads `{item: 'answers'}`. Read
-   * at most once per completion, and only when such a binding matches.
+   * What `{item: 'answers'}` passes for an item (`readItemAnswers`). Read at most once per
+   * completion, and only when a binding that reads it matches.
    */
-  listItemAsks: (itemId: string) => Promise<AttentionRead<StoredItemAsk>[]>;
+  readItemAnswers: (itemId: string) => Promise<ItemAnswers>;
   now?: () => Date;
 }
 
@@ -242,7 +240,7 @@ export function createRunEndedStarts(
       (checkout ??= dependencies.endedCheckout(run));
     let answers: Promise<ItemAnswers> | undefined;
     const answersOnItem = (): Promise<ItemAnswers> =>
-      (answers ??= dependencies.listItemAsks(item.id).then(itemAnswers));
+      (answers ??= dependencies.readItemAnswers(item.id));
     const now = dependencies.now?.() ?? new Date();
     for (const candidate of candidates) {
       if (!(await bindingMatches(candidate, ended, item, dependencies))) continue;
@@ -352,6 +350,7 @@ export interface RebuildReads {
     | 'getItemRuns'
     | 'listItemAsks'
     | 'listItemLinks'
+    | 'listItemRulings'
     | 'listWorkflowEvents'
   >;
   projectKeyOf: (cwd: string) => Promise<string | null>;
@@ -451,7 +450,7 @@ export async function rebuildRunEndedStart(
     itemKey: item.key,
     ...(entry === undefined ? {} : { entry }),
     ...(sources.some(readsItemAnswers)
-      ? { itemAnswers: itemAnswers(await reads.store.listItemAsks(item.id)) }
+      ? { itemAnswers: await readItemAnswers(reads.store, item.id) }
       : {}),
   });
   return rebuiltStart(file, receipt, mapped, stored, reads.now);

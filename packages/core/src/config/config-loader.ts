@@ -348,7 +348,7 @@ async function readGlobalConfigForUpdate(
 }
 
 /**
- * Apply a `tiers`, `aliases` or `concurrency.providers` patch per key: `null`
+ * Apply a `tiers`, `aliases`, `concurrency.providers` or `concurrency.resources` patch per key: `null`
  * unsets, a value sets, an absent key keeps the existing entry as-is. Collapses
  * to `undefined` when nothing is left, so no empty block is serialized.
  */
@@ -370,10 +370,10 @@ function mergeBindingPatch<T>(
 }
 
 /**
- * A per-key patch for `concurrency.providers` — `null` explicitly UNSETS a cap, and a
- * provider the patch does not name keeps its cap.
+ * A per-key patch for `concurrency.providers` or `concurrency.resources`: `null` unsets a
+ * number, and a key the patch does not name keeps its number.
  */
-type ProviderCapsPatch = Record<string, number | null>;
+type ConcurrencyNumbersPatch = Record<string, number | null>;
 
 type ConcurrencyConfig = NonNullable<GlobalConfig['concurrency']>;
 
@@ -386,7 +386,10 @@ type GlobalConfigUpdates = Partial<
   assistants?: AssistantsPatch;
   tiers?: TiersPatch;
   aliases?: AliasesPatch;
-  concurrency?: Omit<ConcurrencyConfig, 'providers'> & { providers?: ProviderCapsPatch };
+  concurrency?: Omit<ConcurrencyConfig, 'providers' | 'resources'> & {
+    providers?: ConcurrencyNumbersPatch;
+    resources?: ConcurrencyNumbersPatch;
+  };
 };
 
 /**
@@ -482,11 +485,15 @@ function applyGlobalConfigUpdates(
   }
 
   if (updates.concurrency) {
-    const { providers, ...rest } = updates.concurrency;
+    const { providers, resources, ...rest } = updates.concurrency;
     merged.concurrency = { ...current.concurrency, ...rest };
-    // Per-key, like tiers: repairing one cap must not drop another provider's cap.
+    // Per-key, like tiers: setting one provider's cap or one resource's capacity must not
+    // drop another's.
     if (providers) {
       merged.concurrency.providers = mergeBindingPatch(current.concurrency?.providers, providers);
+    }
+    if (resources) {
+      merged.concurrency.resources = mergeBindingPatch(current.concurrency?.resources, resources);
     }
   }
 

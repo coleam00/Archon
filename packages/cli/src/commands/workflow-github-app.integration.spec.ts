@@ -766,7 +766,7 @@ test('wait auto-resume re-resolves through the same process provider', async () 
   expect(readFileSync(join(f.root, 'mint'), 'utf8')).toBe('minted\nminted\n');
 });
 
-test('inline attention answer initializes App auth for the resumed nodes', async () => {
+test('an attention answer by ref, then resume, initializes App auth for the resumed nodes', async () => {
   const f = await fixture({ wait: 'attention', push: 'live', ai: false });
   expect((await runForeground(f)).status).toBe(0);
   const paused = row(f);
@@ -777,27 +777,32 @@ test('inline attention answer initializes App auth for the resumed nodes', async
   const answered = await cliRoute(f, [
     'workflow',
     'answer',
-    paused.id,
-    '--occurrence',
-    wait.pauseId,
+    '--ref',
+    `${paused.id}:${wait.pauseId}`,
     '--text',
     'ship it',
   ]);
   expect(answered.status, answered.output).toBe(0);
+  const resumed = await cliRoute(f, ['workflow', 'resume', paused.id]);
+  expect(resumed.status, resumed.output).toBe(0);
   expect(row(f)?.status).toBe('completed');
   expect(markers(f)).toBe('bash\nscript\n');
   expectPushedAsApp(f);
   expect(mintedTokens(f)).toHaveLength(2 + PUSH_MINTS);
 });
 
-test('approval resumes the run with a source serving its push and gh', async () => {
+test('an approval answered by ref, then resumed, gets a source serving its push and gh', async () => {
   const f = await fixture({ wait: 'approval', push: 'live', ai: false });
   expect((await runForeground(f)).status).toBe(0);
   const paused = row(f);
   expect(paused?.status).toBe('paused');
   if (!paused) throw new Error('Fixture run missing');
-  const approved = await cliRoute(f, ['workflow', 'approve', paused.id]);
+  const { approval } = JSON.parse(paused.metadata) as { approval: { pauseId: string } };
+  const ref = `${paused.id}:${approval.pauseId}`;
+  const approved = await cliRoute(f, ['workflow', 'answer', '--ref', ref, '--choose', 'approve']);
   expect(approved.status, approved.output).toBe(0);
+  const resumed = await cliRoute(f, ['workflow', 'resume', paused.id]);
+  expect(resumed.status, resumed.output).toBe(0);
   expect(row(f)?.status).toBe('completed');
   expect(markers(f)).toBe('bash\nscript\n');
   expectPushedAsApp(f);

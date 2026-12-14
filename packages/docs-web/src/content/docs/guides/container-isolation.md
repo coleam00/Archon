@@ -90,7 +90,7 @@ Stopping is best-effort: a backend failure is logged and reported to the operato
 
 Container pauses are only resumable **from the CLI**, where the Docker backend is wired. An answer from any surface, the CLI included, records the decision and does not continue the container; its reply names the command that does (`resumeCommand` in the HTTP and `--json` result). The run stays paused until you run `archon workflow resume <run-id>` from the CLI in the same project, which applies or discards what was answered. Do not re-send the answer: it is already recorded.
 
-A run that was paused at the earlier write-back approval gate, before write-back became an attention wait, still resolves with `workflow approve` and `workflow reject`.
+A run that was paused at the earlier write-back approval gate, before write-back became an attention wait, still resolves with `workflow answer --ref <ref> --choose approve` or `--choose reject`.
 
 ## Selection and configuration
 

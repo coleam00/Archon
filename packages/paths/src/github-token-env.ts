@@ -77,3 +77,24 @@ export function readGitHubAppEnv(env: NodeJS.ProcessEnv): Partial<Record<GitHubA
   }
   return app;
 }
+
+/** Where the install's GitHub App private key comes from. */
+export type GitHubAppPrivateKeySource =
+  | { kind: 'inline'; value: string }
+  | { kind: 'path'; path: string };
+
+/**
+ * The App private key's source in `env`: a nonblank inline `GITHUB_APP_PRIVATE_KEY` wins over a
+ * nonblank `GITHUB_APP_PRIVATE_KEY_PATH`. The runtime and the home backup both read the key
+ * through this, so they agree on which one the install uses.
+ */
+export function githubAppPrivateKeySource(
+  env: NodeJS.ProcessEnv
+): GitHubAppPrivateKeySource | undefined {
+  const app = readGitHubAppEnv(env);
+  if (app.GITHUB_APP_PRIVATE_KEY?.trim())
+    return { kind: 'inline', value: app.GITHUB_APP_PRIVATE_KEY };
+  if (app.GITHUB_APP_PRIVATE_KEY_PATH?.trim())
+    return { kind: 'path', path: app.GITHUB_APP_PRIVATE_KEY_PATH };
+  return undefined;
+}

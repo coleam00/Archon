@@ -193,22 +193,46 @@ export function projectRefForCodebase(codebase: Codebase): ProjectRef {
   return projectRef(projectKeyForCodebase(codebase, codebase.default_cwd), codebase);
 }
 
+/** What a project spec names: a project, several codebases sharing the name, or nothing. */
+export type ProjectSpecLookup =
+  | { kind: 'found'; project: ProjectRef }
+  | { kind: 'ambiguous'; candidates: readonly Codebase[] }
+  | { kind: 'not_found' };
+
 /**
- * Resolve `--project <id|name|key>`: a registered codebase by id, then by name, then a
- * project key with no codebase row, which is how an unregistered directory's project
- * is named. A name two codebases share is refused rather than guessed.
+ * What `--project <id|name|key>` names: a registered codebase by id, then by name, then a
+ * project key with no codebase row, which is how an unregistered directory's project is
+ * named. A name two codebases share is ambiguous rather than guessed.
  */
+export async function projectRefOf(
+  codebases: Pick<IWorkflowHostStore['codebases'], 'listCodebases'>,
+  spec: string
+): Promise<ProjectSpecLookup> {
+  const reference = resolveProjectReference(await codebases.listCodebases(), spec);
+  if (reference.kind === 'found')
+    return { kind: 'found', project: projectRefForCodebase(reference.project) };
+  if (reference.kind === 'ambiguous') return reference;
+  if (stateProjectKeySchema.safeParse(spec).success)
+    return { kind: 'found', project: projectRef(spec, null) };
+  return { kind: 'not_found' };
+}
+
+/** The message for a project spec that names no project. */
+export function unknownProjectMessage(spec: string): string {
+  return `No project matches '${spec}'. Pass a codebase id, a codebase name, or a project key.`;
+}
+
+/** {@link projectRefOf}, throwing when the spec names no one project. */
 export async function resolveAttentionProject(
   codebases: Pick<IWorkflowHostStore['codebases'], 'listCodebases'>,
   spec: string
 ): Promise<ProjectRef> {
-  const reference = resolveProjectReference(await codebases.listCodebases(), spec);
-  if (reference.kind === 'found') return projectRefForCodebase(reference.project);
-  if (reference.kind === 'ambiguous')
-    throw new Error(ambiguousProjectNameMessage(spec, reference.candidates));
-  if (stateProjectKeySchema.safeParse(spec).success) return projectRef(spec, null);
+  const lookup = await projectRefOf(codebases, spec);
+  if (lookup.kind === 'found') return lookup.project;
   throw new Error(
-    `No project matches '${spec}'. Pass a codebase id, a codebase name, or a project key.`
+    lookup.kind === 'ambiguous'
+      ? ambiguousProjectNameMessage(spec, lookup.candidates)
+      : unknownProjectMessage(spec)
   );
 }
 

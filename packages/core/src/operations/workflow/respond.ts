@@ -10,7 +10,6 @@ import {
   lostGateError,
   type GateAnswerOrigin,
 } from './answer-admission';
-import { answerRun, assertAnswerable, attentionAnswerFor, attentionSugarRequest } from './answer';
 import {
   approveWorkflow,
   assertApprovableContext,
@@ -26,10 +25,10 @@ import {
 } from './gate-publishing';
 
 /**
- * Read-only response precheck for CLI detach and HTTP validation: the gate must accept the
- * decision (`assertDeclaredDecision`, which reads `acceptedGateDecisions`).
+ * The gate `run` is paused at, refusing a decision it does not accept
+ * (`assertDeclaredDecision`, which reads `acceptedGateDecisions`).
  */
-export function assertRespondable(run: WorkflowRun, decision: string): ApprovalContext | undefined {
+function assertRespondable(run: WorkflowRun, decision: string): ApprovalContext | undefined {
   if (decision === 'reject') return assertRejectable(run);
   const approval = assertApprovableContext(run);
   assertDeclaredDecision(run, approval, decision);
@@ -37,29 +36,8 @@ export function assertRespondable(run: WorkflowRun, decision: string): ApprovalC
 }
 
 /**
- * Read-only precheck for `approve`, `reject` and `respond <decision>` on every surface. At
- * an attention wait the verb is sugar for an answer in the wait's form; at a gate it must
- * be a decision the gate accepts. The operations enforce the same rules.
- */
-export function assertResponseAccepted(
-  run: WorkflowRun,
-  decision: string,
-  text?: string,
-  actor: RunActor = { kind: 'operator' }
-): void {
-  const sugar = attentionSugarRequest(run, decision, text);
-  if (sugar !== undefined) {
-    attentionAnswerFor(run, assertAnswerable(run), sugar);
-    return;
-  }
-  assertRespondable(run, decision);
-  assertGateTakesNoAnswerer(run, actor);
-}
-
-/**
  * Resolve a paused gate with an author-declared decision beyond approve/reject
- * (#2707 step 2 — the general `workflow respond <id> <decision> [text]` verb).
- * `approve`/`reject` are NOT handled here — `respondToWorkflow` delegates those
+ * (#2707 step 2). `approve`/`reject` are NOT handled here — `respondToWorkflow` delegates those
  * to the existing `approveWorkflow`/`rejectWorkflow` functions unchanged, so
  * every gate shape that existed before this PR keeps its exact prior behavior
  * (legacy `on_reject` rework/cancel, `capture_response`, interactive_loop,
@@ -78,8 +56,6 @@ async function respondToWorkflowWithDeclaredDecision(
 ): Promise<ApprovalOperationResult> {
   const text = answerText(rawText);
   const run = await ctx.getRunOrThrow(runId, 'operations.workflow_respond_lookup_failed');
-  const sugar = attentionSugarRequest(run, decision, text);
-  if (sugar !== undefined) return answerRun(ctx, run, sugar, actor, origin, 'respond');
   await ctx.assertMayAct(run, actor, 'respond');
   assertAnswerAdmissible(run, origin);
   const approval = assertRespondable(run, decision);
@@ -134,16 +110,15 @@ async function respondToWorkflowWithDeclaredDecision(
 }
 
 /**
- * Resolve a paused gate with any author-declared decision (#2707 step 2's
- * general drive verb — `workflow respond <run-id> <decision> [text]`).
- * `approve`/`reject` are sugar: they delegate to the existing
+ * Resolve a paused gate with any decision it accepts: the gate path of the attention
+ * answer (`answerHeldItem`). `approve`/`reject` delegate to the existing
  * `approveWorkflow`/`rejectWorkflow` functions UNCHANGED, so every gate shape
  * that existed before this PR (legacy `on_reject`, `capture_response`,
  * `interactive_loop`, `writeback`, and step-1's new-mode 2-decision gates)
  * keeps its exact prior behavior byte-for-byte. Any other decision resolves
  * through `respondToWorkflowWithDeclaredDecision`, which only accepts a
- * decision the gate actually declared. Button actions also supply the expected
- * gate occurrence, checked atomically when the store commits the resolution.
+ * decision the gate actually declared. The answer supplies the expected gate
+ * occurrence, checked atomically when the store commits the resolution.
  */
 export async function respondToWorkflow(
   ctx: OperationContext,

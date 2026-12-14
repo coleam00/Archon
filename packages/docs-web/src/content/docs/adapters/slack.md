@@ -99,7 +99,7 @@ Two slash commands give the team an alternative to @mention:
 | Command | What it does |
 | --- | --- |
 | `/archon <message>` | Starts a new thread in the current channel. To continue an existing thread, post `@archon <message>` in that thread. |
-| `/archon-workflow <subcommand>` | The chat `/workflow` commands: `list`, `reload`, `run <name> <args>` and `reset-sessions <workflow-name> [<node-id>]`. Run control (status, get, cancel, resume, abandon, approve, reject, respond) is not a chat command: use `archon workflow <verb> <run-id>` in the CLI, the run's controls in the Web UI, or the buttons Archon posts in the thread. A removed subcommand answers `Unknown command` and names its CLI replacement. |
+| `/archon-workflow <subcommand>` | The chat `/workflow` commands: `list`, `reload`, `run <name> <args>` and `reset-sessions <workflow-name> [<node-id>]`. Run control (status, get, cancel, resume, abandon) and answering a pause are not chat commands: use `archon workflow <verb> <run-id>` or `archon workflow answer --ref <ref>` in the CLI, the run's controls in the Web UI, or the buttons Archon posts in the thread. A removed subcommand answers `Unknown command` and names its CLI replacement. |
 
 For each command:
 
@@ -228,8 +228,8 @@ When a workflow runs in a Slack thread, Archon also:
 - Posts a single status message in the thread that's edited in place as DAG
   nodes start, complete, fail, or get skipped
 - When approval details are available, renders the gate's declared decisions as
-  buttons, using labels when supplied and sending the exact decision ID.
-  Legacy gates keep **Approve** / **Reject**.
+  buttons, using labels when supplied. A click answers the gate by its ref with the exact
+  decision ID. Legacy gates keep **Approve** / **Reject**.
   The card and its fallback text also list the CLI command for each decision,
   `archon workflow answer --ref <run-id>:<occurrence> --choose <decision> [--text <text>]`;
   use it to include text with a decision. A parent blocked on its sub-runs gets a card with

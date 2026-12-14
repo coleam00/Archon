@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 
 import {
   buildApprovalBlocks,
-  parseApprovalValue,
+  parseNoticeAction,
   buildApprovalResolutionBlocks,
   buildNoticeTerminalBlocks,
   buildStatusBlocks,
@@ -42,7 +42,7 @@ describe('buildApprovalBlocks', () => {
   test('renders every declared choice and actionable fallback with exact IDs', () => {
     const { blocks, fallbackText } = buildApprovalBlocks({
       runId: 'r1',
-      nodeId: 'review',
+      ref: 'r1:p1',
       message: 'Choose',
       decisions: [
         { id: 'approve', label: 'Ship it' },
@@ -53,14 +53,25 @@ describe('buildApprovalBlocks', () => {
     const actions = blocks.find(block => block.type === 'actions');
     expect(actions).toMatchObject({
       elements: [
-        { text: { text: 'Ship it' }, action_id: 'respond:0' },
-        { text: { text: 'Try again' }, action_id: 'respond:1' },
-        { text: { text: 'cancel' }, action_id: 'respond:2' },
+        { text: { text: 'Ship it' }, action_id: 'gate:0' },
+        { text: { text: 'Try again' }, action_id: 'gate:1' },
+        { text: { text: 'cancel' }, action_id: 'gate:2' },
       ],
     });
     // A host before answer lines sends none: the decisions stand alone.
     expect(fallbackText).toContain('Try again (revise)');
     expect(fallbackText).not.toContain('reject');
+  });
+
+  test('a gate with no ref has no buttons, only its answer lines', () => {
+    const { runId, message, decisions } = {
+      runId: 'r1',
+      message: 'Choose',
+      decisions: [{ id: 'approve' }],
+    };
+    const { blocks } = buildApprovalBlocks({ runId, message, decisions, answerLines: ['a line'] });
+    expect(blocks.some(block => block.type === 'actions')).toBe(false);
+    expect(JSON.stringify(blocks)).toContain('a line');
   });
 
   test("the fallback prints the host's answer lines verbatim", () => {
@@ -70,10 +81,9 @@ describe('buildApprovalBlocks', () => {
     ];
     const { fallbackText } = buildApprovalBlocks({
       runId: 'r1',
-      nodeId: 'review',
+      ref: 'r1:p1',
       message: 'Choose',
       decisions: [{ id: 'approve' }, { id: 'reject' }],
-      pauseId: 'p1',
       answerLines,
     });
     expect(fallbackText).toBe(`Approval needed for run r1\nChoose\n${answerLines.join('\n')}`);
@@ -85,7 +95,7 @@ describe('buildApprovalBlocks', () => {
     }));
     const { blocks } = buildApprovalBlocks({
       runId: 'r1',
-      nodeId: 'review',
+      ref: 'r1:p1',
       message: 'Choose',
       decisions,
     });
@@ -96,23 +106,30 @@ describe('buildApprovalBlocks', () => {
       actions
         .flatMap(block => block.elements)
         .map(element => ('action_id' in element ? element.action_id : undefined))
-    ).toEqual(decisions.map((_, i) => `respond:${String(i)}`));
+    ).toEqual(decisions.map((_, i) => `gate:${String(i)}`));
     expect(
       actions
         .flatMap(block => block.elements)
         .map(element =>
           'value' in element && typeof element.value === 'string'
-            ? parseApprovalValue(element.value)?.decision
+            ? parseNoticeAction(element.value, 'U1')
             : undefined
         )
-    ).toEqual(decisions.map(d => d.id));
+    ).toEqual(
+      decisions.map(d => ({
+        action: 'answer',
+        ref: 'r1:p1',
+        choose: [d.id],
+        sender: { platformUserId: 'U1' },
+      }))
+    );
   });
 
   test('a 256-character decision ID fits the Slack action transport', () => {
     const decision = 'a'.repeat(256);
     const { blocks } = buildApprovalBlocks({
       runId: 'r1',
-      nodeId: 'review',
+      ref: 'r1:p1',
       message: 'Choose',
       decisions: [{ id: 'approve' }, { id: decision }],
     });
@@ -122,7 +139,7 @@ describe('buildApprovalBlocks', () => {
       if ('action_id' in element) expect(element.action_id?.length).toBeLessThanOrEqual(255);
     }
     expect(actions[0]?.elements[1]).toMatchObject({
-      value: JSON.stringify({ runId: 'r1', nodeId: 'review', decision }),
+      value: JSON.stringify({ action: 'answer', ref: 'r1:p1', choose: [decision] }),
     });
   });
 
@@ -130,7 +147,7 @@ describe('buildApprovalBlocks', () => {
     const decision = 'a'.repeat(2001);
     const { blocks, fallbackText } = buildApprovalBlocks({
       runId: 'r1',
-      nodeId: 'review',
+      ref: 'r1:p1',
       message: 'Choose',
       decisions: [{ id: 'approve' }, { id: decision }],
     });
@@ -142,7 +159,7 @@ describe('buildApprovalBlocks', () => {
   test('produces section + actions block with both buttons', () => {
     const { blocks, fallbackText } = buildApprovalBlocks({
       runId: 'a1b2c3d4-deadbeef',
-      nodeId: 'review-step',
+      ref: 'a1b2c3d4-deadbeef:p1',
       message: 'Approve the migration?',
       decisions: [{ id: 'approve' }, { id: 'reject' }],
     });
@@ -166,9 +183,9 @@ describe('buildApprovalBlocks', () => {
     expect(actions.type).toBe('actions');
     expect(actions.block_id).toBe('approval:0');
     expect(actions.elements).toHaveLength(2);
-    expect(actions.elements[0]?.action_id).toBe('respond:0');
+    expect(actions.elements[0]?.action_id).toBe('gate:0');
     expect(actions.elements[0]?.style).toBe('primary');
-    expect(actions.elements[1]?.action_id).toBe('respond:1');
+    expect(actions.elements[1]?.action_id).toBe('gate:1');
     expect(actions.elements[1]?.style).toBe('danger');
   });
 });
@@ -177,7 +194,6 @@ describe('buildApprovalResolutionBlocks', () => {
   test('approved variant includes actor and original message, no buttons', () => {
     const { blocks } = buildApprovalResolutionBlocks({
       runId: 'a1b2c3d4-x',
-      nodeId: 'review',
       decision: 'approve',
       actorUserId: 'U123ALICE',
       originalMessage: 'Approve the migration?',
@@ -196,7 +212,6 @@ describe('buildApprovalResolutionBlocks', () => {
   test('rejected variant uses red x and Rejected label', () => {
     const { blocks } = buildApprovalResolutionBlocks({
       runId: 'a1b2c3d4-x',
-      nodeId: 'review',
       decision: 'reject',
       actorUserId: 'U123BOB',
       originalMessage: 'Approve?',

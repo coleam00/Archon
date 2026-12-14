@@ -63,7 +63,7 @@ describe('CommandHandler', () => {
         { command: '/worktree list', cli: 'archon isolation list' },
         { command: '/workflow status', cli: 'archon workflow status' },
         { command: '/workflow get abc', cli: 'archon workflow get <run-id>' },
-        { command: '/workflow cancel abc', cli: 'archon workflow cancel <run-id>' },
+        { command: '/workflow cancel abc', cli: 'archon workflow cancel --run <run-id>' },
         { command: '/workflow resume abc', cli: 'archon workflow resume <run-id>' },
         { command: '/workflow abandon abc', cli: 'archon workflow abandon <run-id>' },
         { command: '/workflow approve abc ok', cli: 'archon workflow answer --ref <ref>' },
@@ -144,7 +144,7 @@ describe('CommandHandler', () => {
           makeWorkflowRun({ id: 'wf-active', workflow_name: 'investigate', user_message: 'x' })
         );
         const result = await handleCommand(baseConversation, '/status', operator, slack);
-        expect(result.message).toContain('`archon workflow cancel wf-active`');
+        expect(result.message).toContain('`archon workflow cancel --run wf-active`');
         expect(result.message).not.toContain('/archon-workflow cancel');
       });
 

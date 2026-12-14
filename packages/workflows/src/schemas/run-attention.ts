@@ -14,6 +14,7 @@ import { pauseContextsAreHistory, readPauseCause } from './pause-cause';
 import { attentionOccurrence, gateOccurrence } from './pause-occurrence';
 import { isContainerRun, readSourceRelease } from './run-metadata';
 import { readContinuationGiveUp } from './continuation-give-up';
+import { runItemRef } from './run-item-ref';
 import {
   isTerminalRunStatus,
   terminalWorkflowRunStatusSchema,
@@ -124,6 +125,8 @@ const nonTerminalRunAttentionSchemas = [
     respondTo: gateAddressSchema,
     message: z.string(),
     occurrence: z.string(),
+    /** The ref the pause is answered by (`runItemRef`). */
+    ref: z.string(),
     /** The decisions the gate accepts (`acceptedGateDecisions`). */
     decisions: z.array(approvalDecisionConfigSchema),
   }),
@@ -133,6 +136,8 @@ const nonTerminalRunAttentionSchemas = [
     nodeId: z.string(),
     message: z.string(),
     occurrence: z.string(),
+    /** The ref the wait is answered by (`runItemRef`). */
+    ref: z.string(),
     form: attentionFormSchema,
     options: z.array(attentionOptionSchema),
     /** The option with id `other` is the reserved one: an answer choosing it needs text. */
@@ -245,8 +250,7 @@ export function attentionChoiceSummary(
  * changes it commits an event, which the attention watch uses only as a wake, because
  * a delivered event can later be retracted by recovery.
  *
- * Consumed by `assertApprovable`/`assertRejectable`, the server approve/reject/respond
- * routes, the orchestrator's paused-gate prompt section, `waitForRunAttention`, and the
+ * Consumed by gate answer admission, the orchestrator's paused-gate prompt section, `waitForRunAttention`, and the
  * attention queue (`attention-queue.ts`).
  * Before this existed each of those re-derived the same four steps independently, in
  * three different orders, and the load-bearing "act on the child, not this run"
@@ -349,12 +353,14 @@ export function openAttention(
   runId: string,
   wait: WorkflowAttentionWaitContext
 ): Extract<RunAttention, { kind: 'attention' }> {
+  const occurrence = attentionOccurrence(wait);
   return {
     kind: 'attention',
     runId,
     nodeId: workflowWaitStepName(wait),
     message: wait.message,
-    occurrence: attentionOccurrence(wait),
+    occurrence,
+    ref: runItemRef(runId, occurrence),
     form: attentionForm(wait),
     options: [...attentionOptions(wait)],
     ...(wait.other === true ? { other: true } : {}),
@@ -391,7 +397,7 @@ export function gateAttention(runId: string, raw: unknown): RunAttention | null 
   // Every remaining recognized reason — `approval`, `interactive_loop`, `writeback`,
   // and `undefined` for legacy plain gates — needs a response from outside the run.
   // Who supplies it is the host's business: a person, or an agent through
-  // `archon workflow respond`. The engine only says that one is owed.
+  // `archon workflow answer --ref`. The engine only says that one is owed.
   return gateAwaitingResponse(runId, raw);
 }
 
@@ -400,12 +406,14 @@ export function gateAwaitingResponse(
   runId: string,
   approval: ApprovalContext
 ): Extract<RunAttention, { kind: 'awaiting_response' }> {
+  const occurrence = gateOccurrence(approval);
   return {
     kind: 'awaiting_response',
     runId,
     respondTo: { runId, nodeId: approval.nodeId },
     message: approval.message,
-    occurrence: gateOccurrence(approval),
+    occurrence,
+    ref: runItemRef(runId, occurrence),
     decisions: [...acceptedGateDecisions(approval)],
   };
 }

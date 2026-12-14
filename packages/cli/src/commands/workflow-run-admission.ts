@@ -235,7 +235,7 @@ export async function selectRunWorkflow(request: OwnedRunRequest): Promise<RunSe
  * risk — a change to the shared path would silently not reach CLI resume, and that is
  * exactly the shape that produced the mixed-vintage and default-settings bugs.
  *
- * Every resume form (`resume <id>`, approve, reject, answer, parent auto-resume) arrives
+ * Every resume form (`resume <id>`, a continuation host's wake, parent auto-resume) arrives
  * with the run it continues already in hand; nothing here selects one.
  */
 async function locateContinuation(request: OwnedRunRequest): Promise<{

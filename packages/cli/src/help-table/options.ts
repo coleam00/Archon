@@ -1,11 +1,17 @@
 import { CHAT_PROJECT_ID_ARG } from '@archon/paths/workflow-scope';
-import { ACCEPTED_FLAGS } from '../accepted-flags';
+import type { CliAddress } from '@archon/core/operations/operation';
+import { COMMAND_FLAGS } from '../accepted-flags';
 import { RUN_PROJECT_CONFLICT_FLAGS } from '../dispatch-guards';
+import { OPERATION_FLAGS } from '../routes/operator-operations';
 import type { FlagHelp, FlagOwner } from './types';
 
-/** The commands that accept `flag`, as help owners, from the flag declaration. */
+/**
+ * The commands that read `flag` themselves, as help owners, from the flag declaration. An
+ * operator operation accepts the chat project scope only to refuse it, so its help does not
+ * offer it.
+ */
 function ownersAccepting(flag: string): FlagOwner[] {
-  return Object.entries(ACCEPTED_FLAGS)
+  return Object.entries(COMMAND_FLAGS)
     .filter(([, flags]) => (flags as readonly string[]).includes(flag))
     .map(([path]) => {
       const [command = '', ...subcommand] = path.split(' ');
@@ -18,7 +24,7 @@ export const orderedFlags: FlagHelp[] = [
   {
     spec: `--${CHAT_PROJECT_ID_ARG} <id>`,
     description:
-      'Confine chat workflow commands to a registered project ID; refused by the ref commands\n(attention --ref, answer --ref, withdraw), which read a ref across the install',
+      'Confine chat workflow commands to a registered project ID; refused by the operator\noperations (attention --ref, answer --ref, withdraw, cancel), whose scope is their input',
     owners: ownersAccepting(CHAT_PROJECT_ID_ARG),
   },
   {
@@ -182,7 +188,7 @@ export const orderedFlags: FlagHelp[] = [
   {
     spec: '--json',
     description:
-      'Output machine-readable JSON (list/status/get/artifacts/wait/attention/runs/approve/reject/respond/answer/cancel/pause/abandon/resume, project list/add/config)',
+      'Output machine-readable JSON (list/status/get/artifacts/wait/attention/runs/answer/cancel/pause/abandon/resume, project list/add/config)',
     owners: [],
   },
   {
@@ -196,23 +202,14 @@ export const orderedFlags: FlagHelp[] = [
   {
     spec: '--occurrence <id>',
     description:
-      "For 'workflow approve/reject/respond/answer/attention label': refuse the write unless the run is still\npaused at this occurrence (the 'occurrence' that 'workflow wait --json' reports; required by answer\nand attention label)",
-    owners: [
-      { command: 'workflow', subcommand: 'approve' },
-      { command: 'workflow', subcommand: 'reject' },
-      { command: 'workflow', subcommand: 'respond' },
-      { command: 'workflow', subcommand: 'answer' },
-      { command: 'workflow', subcommand: 'attention label' },
-    ],
+      "For 'workflow attention label': refuse the write unless the run is still paused at this\noccurrence (the 'occurrence' that 'workflow wait --json' reports)",
+    owners: [{ command: 'workflow', subcommand: 'attention label' }],
   },
   {
     spec: '--as <name>',
     description:
-      "For 'workflow approve/reject/respond/answer/rule/end/link/pause': the name the answerer declares for itself,\nrecorded with an attention wait's answer, a ruling, an end, a link or a pause as a claim (never checked; refused at a gate)",
+      "For 'workflow answer/rule/end/link/pause': the name the answerer declares for itself,\nrecorded with an attention wait's answer, a ruling, an end, a link or a pause as a claim (never checked; refused at a gate)",
     owners: [
-      { command: 'workflow', subcommand: 'approve' },
-      { command: 'workflow', subcommand: 'reject' },
-      { command: 'workflow', subcommand: 'respond' },
       { command: 'workflow', subcommand: 'answer' },
       { command: 'workflow', subcommand: 'rule' },
       { command: 'workflow', subcommand: 'end' },
@@ -223,12 +220,9 @@ export const orderedFlags: FlagHelp[] = [
   {
     spec: '--detach',
     description:
-      "Run 'workflow run'/'approve'/'reject'/'respond'/'resume' in a detached background child (resume returns after acceptance, before completion)",
+      "Run 'workflow run'/'resume' in a detached background child (resume returns after acceptance, before completion)",
     owners: [
       { command: 'workflow', subcommand: 'run' },
-      { command: 'workflow', subcommand: 'approve' },
-      { command: 'workflow', subcommand: 'reject' },
-      { command: 'workflow', subcommand: 'respond' },
       { command: 'workflow', subcommand: 'resume' },
     ],
   },
@@ -260,7 +254,7 @@ export const orderedFlags: FlagHelp[] = [
   {
     spec: '--item <key>',
     description:
-      "The item a 'workflow run' or 'trigger fire' start belongs to; for 'workflow runs': read the item's runs, open questions and answers; for 'workflow rule': the item the ruling is on; for 'workflow end': the item to end; for 'workflow merged': the item whose change merged; for 'workflow landing': the item whose landing branch is recorded; for 'workflow change': the item whose change is recorded; for 'workflow title': the item the title is set on; for 'workflow priority': the item to give priority or clear it on; for 'workflow link': the item the link is from; for 'workflow wait/cancel/abandon': the item whose runs to wait on or act on",
+      "The item a 'workflow run' or 'trigger fire' start belongs to; for 'workflow runs': read the item's runs, open questions and answers; for 'workflow rule': the item the ruling is on; for 'workflow end': the item to end; for 'workflow merged': the item whose change merged; for 'workflow landing': the item whose landing branch is recorded; for 'workflow change': the item whose change is recorded; for 'workflow title': the item the title is set on; for 'workflow priority': the item to give priority or clear it on; for 'workflow link': the item the link is from; for 'workflow wait/abandon': the item whose runs to wait on or act on",
     owners: [
       { command: 'workflow', subcommand: 'run' },
       { command: 'workflow', subcommand: 'runs' },
@@ -273,7 +267,6 @@ export const orderedFlags: FlagHelp[] = [
       { command: 'workflow', subcommand: 'priority' },
       { command: 'workflow', subcommand: 'link' },
       { command: 'workflow', subcommand: 'wait' },
-      { command: 'workflow', subcommand: 'cancel' },
       { command: 'workflow', subcommand: 'abandon' },
       { command: 'trigger', subcommand: 'fire' },
     ],
@@ -350,6 +343,52 @@ export const orderedFlags: FlagHelp[] = [
     owners: [{ command: 'setup' }, { command: 'complete' }],
   },
 ];
+
+/**
+ * The help rows of an operator operation's input flags, from its declaration, so an input
+ * flag an operation gains is in its help with no second edit.
+ */
+export function inputFlagRows(cli: CliAddress): FlagHelp[] {
+  return Object.entries(cli.input).flatMap(([flag, input]) =>
+    input === undefined
+      ? []
+      : [
+          {
+            spec: 'value' in input ? `--${flag} ${input.value}` : `--${flag}`,
+            description: input.description,
+          },
+        ]
+  );
+}
+
+/** The help rows of the flags every operator operation takes besides its input flags. */
+export const OPERATION_FLAG_ROWS: Readonly<Record<(typeof OPERATION_FLAGS)[number], FlagHelp>> = {
+  'data-file': {
+    spec: '--data-file <path|->',
+    description:
+      'In place of the input flags: the input as JSON keyed by their names, from a file\nor stdin, so its text needs no shell quoting',
+  },
+  as: {
+    spec: '--as <name>',
+    description: 'The name the answerer declares for itself, recorded as a claim (never checked)',
+  },
+};
+
+/**
+ * Every whole `--name` token a help spec shows, such as `from` and `from-branch` in
+ * `--from, --from-branch <name>`, or `occurrence` in `<run-id> --occurrence <id>`.
+ */
+export function flagsIn(spec: string): string[] {
+  return (
+    spec
+      .split(/\s+/)
+      .flatMap(token => token.replace(/[[\]()]|,$/g, '').split('|'))
+      .filter(piece => piece.startsWith('--'))
+      .map(piece => piece.slice(2).split('=')[0] ?? '')
+      // `--` alone separates positionals; `--version` is answered before the parse.
+      .filter(name => name !== '' && name !== 'version')
+  );
+}
 
 /** The name a flag's spec declares: `--quiet, -q` is `quiet`. */
 export function flagNameOf(spec: string): string {

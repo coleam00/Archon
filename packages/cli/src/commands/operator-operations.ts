@@ -5,12 +5,17 @@
  * owns only the transport: flags, the JSON envelope, and the exit code of a refusal. How a
  * result reads as text is optional per operation; without it, text mode prints the result.
  */
+import { createLogger } from '@archon/paths';
 import { attentionQueueSource } from '@archon/core/operations/attention-queue';
+import type { QueuedStartDrain } from '@archon/core/operations/queued-start-drain';
+import { homeBackupInstall, type HomeBackupDeps } from '@archon/core/operations/home-backup';
 import {
   depsOf,
   parseOperationInput,
   runOperation,
   type AnyOperation,
+  type CliFlagKind,
+  type CliInputFlag,
   type DepsOf,
   type OperationTable,
   type Refusal,
@@ -23,12 +28,19 @@ import {
   type OperatorOperationName,
   type OperatorOperations,
 } from '@archon/core/operations/operator-operations';
+import { refusedStartDeps } from '@archon/core/operations/trigger-operations';
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
 import type { IWorkflowStore } from '@archon/workflows/store';
 import { cliActor } from '../utils/calling-node';
 import { readDataFile } from '../utils/data-file';
+import { drainFailureReasons } from '../utils/install-hosts';
+import { startWrittenStarts } from '../utils/workflow-host';
 import { writeJsonLine } from '../utils/stdout';
 import { ATTENTION_OPERATION_TEXT } from './attention-operation-text';
+import { TRIGGER_OPERATION_TEXT } from './trigger-operation-text';
+import { RUN_OPERATION_TEXT } from './run-operation-text';
+import { CAPACITY_OPERATION_TEXT } from './capacity-operation-text';
+import { getArchonVersion } from './version';
 
 /**
  * The exit code of every refusal, apart from success (0) and a usage or other failure (1).
@@ -57,7 +69,12 @@ export type OperationCommandDeps<T extends OperationTable> = TableDeps<T> & {
   store: OperationTextStore;
 };
 
-const OPERATOR_TEXT: OperationTexts<OperatorOperations> = ATTENTION_OPERATION_TEXT;
+const OPERATOR_TEXT: OperationTexts<OperatorOperations> = {
+  ...ATTENTION_OPERATION_TEXT,
+  ...TRIGGER_OPERATION_TEXT,
+  ...RUN_OPERATION_TEXT,
+  ...CAPACITY_OPERATION_TEXT,
+};
 
 const string = (value: unknown): string | undefined =>
   typeof value === 'string' ? value : undefined;
@@ -65,14 +82,30 @@ const string = (value: unknown): string | undefined =>
 class UsageError extends Error {}
 
 /**
+ * A flag's value as its input key takes it: an integer flag's text as a number when it reads
+ * as one. Text that does not stays text, so the operation's schema refuses it as it would
+ * any other input.
+ */
+function flagValue(kind: CliFlagKind | undefined, value: unknown): unknown {
+  if (kind !== 'integer' || typeof value !== 'string' || value.trim() === '') return value;
+  const number = Number(value);
+  return Number.isFinite(number) ? number : value;
+}
+
+/**
  * The operation's input: its input flags, each filling the key it is named for, or
  * `--data-file`, never both. Undefined when neither is given. The operation's input schema
  * validates it, not this.
  */
-async function readInput(input: readonly string[], flags: OperationFlags): Promise<unknown> {
-  const given = input.filter(key => flags[key] !== undefined);
+async function readInput(
+  input: Readonly<Record<string, CliInputFlag | undefined>>,
+  flags: OperationFlags
+): Promise<unknown> {
+  const given = Object.keys(input).filter(key => flags[key] !== undefined);
   const fromFlags =
-    given.length === 0 ? undefined : Object.fromEntries(given.map(key => [key, flags[key]]));
+    given.length === 0
+      ? undefined
+      : Object.fromEntries(given.map(key => [key, flagValue(input[key]?.kind, flags[key])]));
   const dataFile = string(flags['data-file']);
   if (dataFile === undefined) return fromFlags;
   if (fromFlags !== undefined)
@@ -107,8 +140,13 @@ async function execute<Op extends AnyOperation>(
 ): Promise<number> {
   let raw: unknown;
   try {
-    raw = await readInput(Object.keys(operation.cli.input), flags);
-    if (raw === undefined) throw new UsageError(operation.cli.usage);
+    raw = await readInput(operation.cli.input, flags);
+    // No input is an empty one for an operation whose every input is optional, and a usage
+    // error for any other.
+    if (raw === undefined) {
+      if (!operation.input.safeParse({}).success) throw new UsageError(operation.cli.usage);
+      raw = {};
+    }
   } catch (error) {
     if (!(error instanceof UsageError)) throw error;
     if (json) await writeJsonLine({ ok: false, error: error.message });
@@ -149,17 +187,71 @@ export async function runOperationCommand<T extends OperationTable, N extends ke
   return execute(operation, texts[name], depsOf(table, deps, name), deps.store, flags, json, env);
 }
 
+/**
+ * Drain every host this install's trigger files name, as `hold lift` does after it opens
+ * capacity, each failure as the operator reads it. Preparing a binding start reads the
+ * trusted forge env, so the drain builds its own executing host, as `hold` does.
+ */
+async function drainInstallStarts(forgeTrustedEnv: NodeJS.ProcessEnv): Promise<QueuedStartDrain> {
+  const [{ createCliWorkflowHost }, { spawnAdmitted }, { drainInstallHosts, drainFailureReasons }] =
+    await Promise.all([
+      import('../utils/workflow-host'),
+      import('../utils/spawn-admitted'),
+      import('../utils/install-hosts'),
+    ]);
+  const host = await createCliWorkflowHost({ forgeTrustedEnv });
+  const { hostIds, failures } = await drainInstallHosts(host, {
+    dispatch: (requestId, hostId) => spawnAdmitted(host, requestId, hostId),
+  });
+  return {
+    hostIds,
+    failures: failures.map(failure => ({
+      ...(failure.hostId === undefined ? {} : { hostId: failure.hostId }),
+      error: drainFailureReasons([failure.error]),
+    })),
+  };
+}
+
+/**
+ * The install the backup operations read, as the CLI sees it: `archon update` takes its
+ * pre-upgrade backup through the same deps.
+ */
+export async function cliInstallDeps(): Promise<HomeBackupDeps> {
+  // The CLI acts as the operator (`cliActor`), whose permission reads no role.
+  return { install: homeBackupInstall(await getArchonVersion(), async () => undefined) };
+}
+
 /** Operator operation `name` from the CLI, over the CLI's workflow host. */
 export async function operatorOperationCommand(
   host: WorkflowHost,
   name: OperatorOperationName,
   flags: OperationFlags,
-  json: boolean | undefined
+  json: boolean | undefined,
+  forgeTrustedEnv: NodeJS.ProcessEnv
 ): Promise<number> {
   const deps = {
     queue: attentionQueueSource(host.deps.store, host.records.isolation),
     operations: host.operations,
+    runTargets: { store: host.deps.store, codebases: host.records.codebases },
+    drainQueuedStarts: () => drainInstallStarts(forgeTrustedEnv),
+    capacity: {
+      store: host.deps.store,
+      roleOf: async (userId: string) => (await host.records.users.getUserById(userId))?.role,
+    },
+    ...(await cliInstallDeps()),
     store: host.deps.store,
+    // A retry's start is prepared here, before the operation reads it back, as a settlement's
+    // starts are after the close. Its receipt is durable either way: a preparation that
+    // refused or failed is recorded on its binding, which the operation reports, so the
+    // failure is logged with the receipt rather than thrown over that report.
+    ...refusedStartDeps(host, async written => {
+      const failures = await startWrittenStarts(host, [written]);
+      if (failures.length > 0)
+        createLogger('cli.trigger-retry').warn(
+          { receiptId: written.receipt.id, reasons: drainFailureReasons(failures) },
+          'trigger_retry.start_failed'
+        );
+    }),
   };
   return runOperationCommand(
     operatorOperations,

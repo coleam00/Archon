@@ -90,7 +90,7 @@ export function assertAnswerable(run: WorkflowRun): OpenAttentionWait {
       throw new ChildRunRedirectError(run.id, attention.childRunIds, attention.nodeId);
     throw new Error(
       attention?.kind === 'awaiting_response'
-        ? `Run ${run.id} is paused at a gate, not an attention wait. Answer it with approve, reject or respond.`
+        ? `Run ${run.id} is paused at a gate, not an attention wait.`
         : `Run ${run.id} is not paused at an attention wait (status '${run.status}').`
     );
   }
@@ -130,22 +130,6 @@ export function attentionAnswerFor(
   if (form === 'multi_select') return { decisions: [...choose], text };
   const [decision] = choose;
   return { decision, text };
-}
-
-/**
- * The answer `approve`, `reject` or `respond <decision>` stands for at an attention wait,
- * or undefined when the run is not paused at one. `approve` answers a message with its
- * text; otherwise the verb chooses the option of the same id, which the form validates.
- */
-export function attentionSugarRequest(
-  run: WorkflowRun,
-  decision: string,
-  text: string | undefined
-): AttentionAnswerRequest | undefined {
-  const wait = pausedAttentionWait(run);
-  if (wait === undefined) return undefined;
-  const choose = decision === 'approve' && attentionForm(wait) === 'message' ? [] : [decision];
-  return text === undefined ? { choose } : { choose, text };
 }
 
 /**

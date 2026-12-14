@@ -51,6 +51,20 @@ export const operatorHelp: HelpGroup = {
       ],
     },
     {
+      command: 'capacity',
+      subcommand: 'list',
+      spec: 'capacity list',
+      description:
+        "Show each resource's limit and its source, holders and queue (--resource <name> for one)",
+    },
+    {
+      command: 'capacity',
+      subcommand: 'set',
+      spec: 'capacity set --resource <name> --limit <n>',
+      description:
+        'Set how many runs a resource admits at once in the install config, then drain, so queued\nstarts that now fit start; lowering it ends no running run',
+    },
+    {
       command: 'pack',
       subcommand: 'graph',
       spec: 'pack graph <pack>',
@@ -228,9 +242,9 @@ export const operatorHelp: HelpGroup = {
     {
       command: 'trigger',
       subcommand: 'retry',
-      spec: 'trigger retry <receipt-id> [<binding-id>]',
+      spec: 'trigger retry --receipt <receipt-id> [--binding <binding-id>]',
       description:
-        'Start a refused run-ended, run-failed or asks-settled start again once its cause is fixed',
+        'Start a refused start again from the start it recorded, once its cause is fixed',
     },
     {
       command: 'trigger',

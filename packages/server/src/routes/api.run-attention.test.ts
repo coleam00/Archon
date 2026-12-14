@@ -77,6 +77,7 @@ test('the attention endpoint and detail expose the shared projection with wire d
     runId: run.id,
     nodeId: 'hold',
     occurrence: 'legacy:hold',
+    ref: `${run.id}:legacy:hold`,
     message: 'Rotate key',
     form: 'message',
     options: [],

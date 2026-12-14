@@ -201,7 +201,7 @@ Put install credentials such as `GH_TOKEN` in `~/.archon/.env`. Archon's own env
 
 ## Who can act on a run
 
-Approve, reject, respond, resume, cancel, abandon, signal and delete are authorized in core operations. `/reset` authorizes every resumable run in the conversation atomically before cancelling any of them. A refusal records no decision, changes no run, and stops no owner. HTTP returns 403; chat, forge comments, tools and Slack buttons report the refusal. Reads remain open.
+Answers, resume, cancel, abandon, signal and delete are authorized in core operations. `/reset` authorizes every resumable run in the conversation atomically before cancelling any of them. A refusal records no decision, changes no run, and stops no owner. HTTP returns 403; chat, forge comments, tools and Slack buttons report the refusal. Reads remain open.
 
 | Actor | Run with a starter | Run with no recorded starter |
 | --- | --- | --- |

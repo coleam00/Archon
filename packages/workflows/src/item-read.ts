@@ -708,8 +708,8 @@ export async function placeItem(
       ...rulings,
       ...askAnswers(asks.values, new Set(asks.degraded.map(report => report.runId))),
     ]
-      // Stable, so rows that tie on `at` keep their store order: append order within a run,
-      // recording order among rulings, and a set's last answer before its settle.
+      // Stable: ties keep store order (run append order, ruling order, last answer before settle).
+      // Core's `itemAnswers` gives bindings this list's asks and standing rulings in this order.
       .sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
     const holds = await itemHolds(source, found.item.id, own.values);
     const startLimits = await source.store.readItemStartLimits(found.item.id);

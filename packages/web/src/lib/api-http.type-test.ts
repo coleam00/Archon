@@ -49,7 +49,7 @@ export function apiHttpTypeChecks(): void {
   // @ts-expect-error form unsupported
   requestJson('/api/codebases', 'post', { body: new FormData() });
   // @ts-expect-error arbitrary request body unsupported
-  requestJson('/api/workflows/runs/{runId}/cancel', 'post', { params: { runId: 'r1' }, body: {} });
+  requestJson('/api/workflows/runs/{runId}/abandon', 'post', { params: { runId: 'r1' }, body: {} });
   void health;
   void conv;
 

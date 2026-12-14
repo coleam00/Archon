@@ -21,22 +21,7 @@ import {
   type WorkflowRun,
 } from './schemas/workflow-run';
 import { stalledStreams, type StalledAttention } from './stalled-streams';
-
-const RUN_REF_SEPARATOR = ':';
-
-/**
- * The ref of an item a run holds: its run and, for an item that takes an answer, the
- * occurrence of its pause, so a ref to an earlier pause of the same run no longer matches.
- * A stalled run can hold several items, so each names its stream instead. `runIdOfRef`
- * reads the run back; nothing else builds or parses one.
- */
-export function runItemRef(runId: string, part?: string): string {
-  return part === undefined ? runId : `${runId}${RUN_REF_SEPARATOR}${part}`;
-}
-
-export function runIdOfRef(ref: string): string {
-  return ref.split(RUN_REF_SEPARATOR, 1)[0] ?? '';
-}
+import { runItemRef } from './schemas/run-item-ref';
 
 /** The run facts an item needs beyond the row, read by the host. */
 export interface AttentionQueueItemSources {
@@ -147,7 +132,7 @@ function pausedRunItem(
     case 'attention':
       return {
         kind: 'attention',
-        ref: runItemRef(run.id, attention.occurrence),
+        ref: attention.ref,
         ...base,
         run: { ...held, node: attention.nodeId, occurrence: attention.occurrence },
         message: attention.message,
@@ -161,7 +146,7 @@ function pausedRunItem(
     case 'awaiting_response':
       return {
         kind: 'awaiting_response',
-        ref: runItemRef(run.id, attention.occurrence),
+        ref: attention.ref,
         ...base,
         run: { ...held, node: attention.respondTo.nodeId, occurrence: attention.occurrence },
         message: attention.message,

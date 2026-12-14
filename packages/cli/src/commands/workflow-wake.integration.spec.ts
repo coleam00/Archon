@@ -42,7 +42,7 @@ import { prepareWorkflowSource } from '@archon/workflows/run-source';
 import { discoverWorkflowsWithConfig } from '@archon/workflows/workflow-discovery';
 import { captureWorkflowCommand } from '../test-support/command';
 import { spyOnJsonStdout } from '../test-support/workflow-harness-output';
-import { workflowAnswerCommand, workflowRespondCommand } from './workflow-control';
+import { operatorOperationCommand } from './operator-operations';
 import { workflowContinuationCommand } from './workflow-continuations';
 
 const roots: string[] = [];
@@ -212,6 +212,7 @@ async function seed(first: string, second = ''): Promise<Fixture> {
 }
 function metadata(f: Fixture): {
   wait: { resumeAt: string; pauseId: string; signaledAt?: string };
+  approval: { pauseId: string };
   continuation_retry_at?: string;
   continuation_given_up?: { reason?: string };
   workflow_source: { root: string };
@@ -373,9 +374,16 @@ describe('cold CLI continuation host', () => {
     const before = await wake(f);
     expect(before.exitCode).toBe(0);
     expect(before.doc.accepted).toBe(0);
-    // `--json` records the answer and returns; it never continues the run itself.
+    // An answer records the decision and returns; it never continues the run itself.
+    const ref = `${id}:${metadata(f).approval.pauseId}`;
     const answered = await command(f, host =>
-      workflowRespondCommand(host, id, 'approve', 'ship it', true, f.project)
+      operatorOperationCommand(
+        host,
+        'answer',
+        { ref, choose: ['approve'], text: 'ship it' },
+        true,
+        process.env
+      )
     );
     expect(answered.exitCode, JSON.stringify(answered.docs)).toBe(0);
     expect(row(f).status).toBe('paused');
@@ -430,20 +438,23 @@ describe('cold CLI continuation host', () => {
       const occurrence = metadata(f).wait.pauseId;
       const answer = (pause: string, chosen: string[], text?: string) =>
         command(f, host =>
-          workflowAnswerCommand(host, id, pause, { choose: chosen }, text, true, f.project)
+          operatorOperationCommand(
+            host,
+            'answer',
+            { ref: `${id}:${pause}`, choose: chosen, ...(text === undefined ? {} : { text }) },
+            true,
+            process.env
+          )
         );
-      // A refused `--json` answer reports `ok: false`, like every answering command.
+      // A refused `--json` answer reports `ok: false` with its typed refusal.
       const bad = await answer(occurrence, refused);
-      expect(bad.docs).toMatchObject([{ ok: false }]);
-      expect(bad.exitCode).toBe(1);
+      expect(bad.docs).toMatchObject([{ ok: false, refusal: { code: 'answer_invalid' } }]);
+      expect(bad.exitCode).toBe(2);
       const stale = await answer('stale', choose);
       expect(stale.docs).toMatchObject([
-        {
-          ok: false,
-          error: expect.stringContaining(`It is now awaiting occurrence '${occurrence}'`),
-        },
+        { ok: false, refusal: { code: 'item_moved', movedTo: `${id}:${occurrence}` } },
       ]);
-      expect(stale.exitCode).toBe(1);
+      expect(stale.exitCode).toBe(2);
       expect(row(f).status).toBe('paused');
       expect(events(f, 'wait_answered')).toBe(0);
 

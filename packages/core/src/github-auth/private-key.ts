@@ -11,24 +11,22 @@
  * key-source precedence and normalization.
  */
 import { readFileSync } from 'node:fs';
-import { readGitHubAppEnv } from '@archon/paths/github-token-env';
+import { githubAppPrivateKeySource } from '@archon/paths/github-token-env';
 import { AppPrivateKeyError } from './errors';
 
 export function loadAppPrivateKey(env: NodeJS.ProcessEnv = process.env): string {
-  const app = readGitHubAppEnv(env);
-  const inline = app.GITHUB_APP_PRIVATE_KEY;
-  if (inline?.trim()) {
+  const source = githubAppPrivateKeySource(env);
+  if (source?.kind === 'inline') {
     // Allow `KEY="...\n..."` style .env values where newlines are escape-
     // encoded. Both `\\n` (two-char escape from a quoted .env value) and
     // `\\r\\n` (Windows-edited .env) collapse to real `\n`.
-    const normalized = inline.replace(/\\r\\n|\\n/g, '\n').replace(/\r\n/g, '\n');
+    const normalized = source.value.replace(/\\r\\n|\\n/g, '\n').replace(/\r\n/g, '\n');
     assertLooksLikePem(normalized);
     return normalized;
   }
-  const path = app.GITHUB_APP_PRIVATE_KEY_PATH;
-  if (path?.trim()) {
+  if (source?.kind === 'path') {
     try {
-      const raw = readFileSync(path, 'utf8');
+      const raw = readFileSync(source.path, 'utf8');
       // Windows-edited .pem files arrive with CRLF; OpenSSL tolerates it but
       // some SSH-style key parsers don't. Normalise so downstream JWT signing
       // never has to care.
