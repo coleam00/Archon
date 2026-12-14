@@ -283,11 +283,6 @@ nothing. Set the limit in global or repository config; a run config file refuses
 A silent turn with no open tool or background work is a different case: its node's
 `idle_timeout` fails it as before, with no request needed.
 
-## Gates beyond approve/reject
-
-Some gates declare decisions beyond the default pair. The item's `decisions` list
-them; choose one with `answer --ref <ref> --choose <decision>` instead of guessing.
-
 ## Judging a finished run
 
 A terminal run is not a good run. The three JSON modes expose different data:

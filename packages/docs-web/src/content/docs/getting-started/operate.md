@@ -296,7 +296,7 @@ With explicit chat scope (`--chat-project-id <id>`), CLI list, count and watch u
 - **`project`** is the project the run belongs to, never a label. `key` is the storage key [state documents](/reference/cli/#state) scope by, so `archon state --project <item.project.key>` reaches the same project. Copy it exactly when you pass `--project`. `codebaseId` is null for a project with no codebase row, such as a run in an unregistered directory (`@cwd/<basename>-<digest>`). A run started before its codebase was renamed keeps the key it started with. `project` is null only for a run with no trusted storage root.
 - **`run.parentRunId`** is the run's direct parent for any child run, such as a `workflow:` sub-run or a fan-out child, and null for a top-level run.
 - **`run.fanOut`** is `{ parentRunId, nodeId, index }` for a child of a `fan_out:` node, and null otherwise.
-- **`pausedAt`** is when the pause opened. Gates do not record it, so it is null for them and they sort after timed items.
+- **`pausedAt`** is when the pause opened. An item with no recorded opening, such as an `unreadable` one, has null and sorts after timed items.
 - **`run.context`** holds pointers, never pasted content.
 
 ### Several items from one workflow

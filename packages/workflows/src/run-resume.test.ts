@@ -141,12 +141,6 @@ describe('hydrateResumableRun', () => {
     const gate = { type: 'approval', nodeId: 'review', message: 'Ok?', pauseId: 'g-1' };
     const cases = [
       {
-        name: 'an approval gate',
-        status: 'paused',
-        metadata: { approval: gate, pause_cause: 'gate' },
-        cause: 'continue_after_wait',
-      },
-      {
         name: 'a time wait',
         status: 'paused',
         metadata: {
@@ -183,7 +177,14 @@ describe('hydrateResumableRun', () => {
         name: 'a child workflow',
         status: 'paused',
         metadata: {
-          approval: { type: 'child_workflow', nodeId: 'sub', message: 'child', childRunId: 'c-1' },
+          wait: {
+            owner: 'node',
+            nodeId: 'sub',
+            kind: 'children',
+            pauseId: 'c-1',
+            waitingSince: since,
+            childRunIds: ['child-1'],
+          },
           pause_cause: 'child',
         },
         cause: 'continue_after_wait',
@@ -206,6 +207,7 @@ describe('hydrateResumableRun', () => {
             sessionId: null,
             sessionProvider: null,
             kind: 'attention',
+            pauseId: 'a-1',
             waitingSince: since,
             message: 'Ok?',
           },
@@ -221,7 +223,11 @@ describe('hydrateResumableRun', () => {
         status: 'paused',
         metadata: {
           approval: { ...gate, resolved: 'approved' },
-          source_release: { nodeId: 'check', releaseId: 'r-1', releasedAt: since },
+          source_release: {
+            nodeId: 'check',
+            releaseId: '0b5f7a2e-0000-4000-8000-000000000001',
+            releasedAt: since,
+          },
           pause_cause: 'source_release',
         },
         cause: 'retry_failed',
@@ -245,7 +251,7 @@ describe('hydrateResumableRun', () => {
       {
         name: 'a pause with no recorded cause',
         status: 'paused',
-        metadata: { approval: gate },
+        metadata: {},
         cause: 'retry_failed',
       },
       { name: 'a failed run', status: 'failed', metadata: {}, cause: 'retry_failed' },

@@ -84,7 +84,7 @@ Archon uses **Socket Mode** for Slack integration, which means:
 
 ## Step 4b: Enable Interactivity
 
-Interactive buttons (gate decisions and Cancel on workflow runs) ride the same
+Interactive buttons (answer choices and Cancel on workflow runs) ride the same
 Socket Mode connection -- no public URL needed.
 
 1. In the left sidebar, click **Interactivity & Shortcuts**
@@ -227,9 +227,9 @@ When a workflow runs in a Slack thread, Archon also:
   A named outcome such as `built` gets no reaction; the status message shows it
 - Posts a single status message in the thread that's edited in place as DAG
   nodes start, complete, fail, or get skipped
-- When approval details are available, renders the gate's declared decisions as
-  buttons, using labels when supplied. A click answers the gate by its ref with the exact
-  decision ID. Legacy gates keep **Approve** / **Reject**.
+- When approval details are available, renders the attention wait's options as
+  buttons, using labels when supplied. A click answers the wait by its ref with the exact
+  option ID.
   The card and its fallback text also list the CLI command for each decision,
   `archon workflow answer --ref <run-id>:<occurrence> --choose <decision> [--text <text>]`;
   use it to include text with a decision. A parent blocked on its sub-runs gets a card with
@@ -250,7 +250,7 @@ When a workflow runs in a Slack thread, Archon also:
 - Annotates long responses split across multiple Slack messages with
   `_part i/n_` footers so it's clear they belong together
 
-All gate-decision and Cancel clicks run through the same
+All answer and Cancel clicks run through the same
 `SLACK_ALLOWED_USER_IDS` whitelist as inbound messages -- clicks from users
 outside it are dropped. A member who is not the run's starter or an admin sees
 a refusal only they can see.
