@@ -371,7 +371,7 @@ export const OPERATION_FLAG_ROWS: Readonly<Record<(typeof OPERATION_FLAGS)[numbe
   'data-file': {
     spec: `--data-file ${OPERATION_FLAG_VALUES['data-file']}`,
     description:
-      'In place of the input flags: the input as JSON keyed by their names, from a file\nor stdin, so its text needs no shell quoting',
+      'In place of the input flags: the input as JSON, from a file or stdin, so its text\nneeds no shell quoting. Its keys are the camelCase input names; each input flag\nis its key in kebab case',
   },
   as: {
     spec: `--as ${OPERATION_FLAG_VALUES.as}`,
