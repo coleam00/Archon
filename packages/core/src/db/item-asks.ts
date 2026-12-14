@@ -21,12 +21,13 @@ import {
 import type { AttentionRead } from '@archon/workflows/schemas/attention-degraded';
 import type { ItemRulingRead } from '@archon/workflows/schemas/item-ruling';
 import type { SourceReceiptAcceptance } from '@archon/workflows/schemas/resource-start';
+import type { TriggerFileReport } from '@archon/workflows/schemas/run-metadata';
 import { attentionAnswerSchema, type AttentionAnswer } from '@archon/workflows/schemas/run-wait';
 import { getDatabase, getDatabaseType, pool } from './connection';
 import type { TransactionQuery } from './resource-slots';
 import { toIsoTimestamp } from './timestamps';
 import { insertStartReceipt } from './start-receipt-writes';
-import { recordRefusedHandoffStops } from './item-stops';
+import { changeHandOffIncomplete, recordRefusedHandoffStops } from './item-stops';
 import { insertWorkflowEvent } from './workflow-events';
 import { readItemRulingsIn } from './item-rulings';
 import { getLog } from './workflow-run-shared';
@@ -235,13 +236,16 @@ async function recordSettlement(
     [runId]
   );
   const itemId = settledSet.rows[0]?.item_id;
-  const receipts = startsOnSettle(
+  const { receipts, unread, read } = startsOnSettle(
     settledSet.rows.map(readAskOrThrow),
     await readRunMetadataIn(query, runId),
     itemId === undefined ? { asks: [], rulings: [] } : await readItemAnswerRowsIn(query, itemId)
   );
   for (const receipt of receipts) await insertStartReceipt(query, receipt);
   await recordRefusedHandoffStops(query, receipts);
+  // The settlement is the hand-off of the asks-settled files it read, and is incomplete for
+  // the files that did not read: the asking run's stop says so, as its completion's does.
+  await changeHandOffIncomplete(query, runId, new Set(read), unread);
   return receipts;
 }
 
@@ -317,7 +321,18 @@ export type StartsOnSettle = (
   rows: readonly StoredItemAsk[],
   run: { metadata: Record<string, unknown> } | null,
   item: ItemAnswerRows
-) => readonly SourceReceiptAcceptance[];
+) => SettledHandOff;
+
+/**
+ * What a settlement hands on: the receipts it writes, the asks-settled files it read (`read`,
+ * handed on whether or not they bind this set), and the files that did not read and may bind
+ * it (`unread`), which the asking run's stop lists until a retry hands the set on to them.
+ */
+export interface SettledHandOff {
+  receipts: readonly SourceReceiptAcceptance[];
+  read: readonly string[];
+  unread: readonly TriggerFileReport[];
+}
 
 async function closeItemAsk(
   input: { askId: string } & ItemAskActInput,

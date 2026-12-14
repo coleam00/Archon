@@ -16,6 +16,7 @@ import type {
   StartReceiptInspection,
 } from '@archon/workflows/resource-start-store';
 import { retryCommand } from '@archon/workflows/attention-text';
+import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import type { WorkflowHost } from './host-store';
 import {
   asksCheckoutMetadata,
@@ -30,7 +31,6 @@ import {
 import { refusedStartRetryable } from '@archon/workflows/schemas/binding-refusal';
 import { askingCheckoutNow, recordedCheckout } from './asks-settled';
 import { createEndedCheckout } from './ended-checkout';
-import { rebuildReads } from './resource-start-host';
 import {
   getTriggersPath,
   onForm,
@@ -38,6 +38,7 @@ import {
   refusedAcceptance,
   type OnBinding,
 } from './run-ended';
+import { rebuildReads } from './rebuild-reads';
 import { rebuildStart, retryStartFile } from './waiting-start';
 
 /**
@@ -228,7 +229,7 @@ function refusedBinding(
     return {
       kind: 'binding_required',
       refused: refused.map(entry => entry.bindingId),
-      message: `Receipt ${receipt.id} refused ${String(refused.length)} starts (${refused.map(entry => entry.bindingId).join(', ')}); name the one to retry: ${retryCommand(receipt.id, '<binding-id>')}`,
+      message: `Receipt ${receipt.id} refused ${String(refused.length)} starts (${refused.map(entry => entry.bindingId).join(', ')}); name the one to retry: ${retryCommand({ receipt: receipt.id, binding: '<binding-id>' })}`,
     };
   return only;
 }
@@ -239,16 +240,13 @@ function refusedBinding(
  * read again and a hand-off it now gives is recorded on the asking run: execution checks the
  * start against that record (`assertAskingWorktree`), so both must agree.
  */
-async function checkoutNow(
+export async function checkoutNow(
   host: Pick<WorkflowHost, 'deps' | 'records'>,
   file: OnBinding,
   runId: string
 ): Promise<EndedCheckout> {
   const { store } = host.deps;
-  const endedCheckout = createEndedCheckout({
-    findEnvironmentByPath: (codebaseId, path, before) =>
-      host.records.isolation.findLatestByCodebaseAndWorkingPath(codebaseId, path, before),
-  });
+  const endedCheckout = hostEndedCheckout(host);
   const run = await store.getWorkflowRun(runId);
   if (!('asksSettled' in file))
     return run ? endedCheckout(run) : { refused: `run '${runId}' no longer exists` };
@@ -258,4 +256,14 @@ async function checkoutNow(
   if (!('handoff' in now)) return now;
   await store.updateWorkflowRun(run.id, { metadata: asksCheckoutMetadata(now) });
   return { handoff: now.handoff };
+}
+
+/** The checkout a run ended on, read through `host`'s isolation records (`createEndedCheckout`). */
+export function hostEndedCheckout(
+  host: Pick<WorkflowHost, 'records'>
+): (run: WorkflowRun) => Promise<EndedCheckout> {
+  return createEndedCheckout({
+    findEnvironmentByPath: (codebaseId, path, before) =>
+      host.records.isolation.findLatestByCodebaseAndWorkingPath(codebaseId, path, before),
+  });
 }

@@ -36,6 +36,7 @@ export type AdmissionQuery = <T>(call: (tx: AdmissionTransaction) => Promise<T>)
 type ReceiptOperations = Pick<
   IResourceStartStore,
   | 'acceptStartReceipt'
+  | 'completeHandOff'
   | 'hasStartReceiptForDelivery'
   | 'getStartReceipt'
   | 'listStartReceipts'
@@ -80,6 +81,10 @@ export function createReceiptOperations(
     };
   }
   return {
+    // A hand-off is owed only by a run on an item, which this store never holds.
+    completeHandOff: async () => {
+      throw new FileStoreUnsupportedError('items');
+    },
     acceptStartReceipt: input =>
       write(async tx => {
         sourceReceiptAcceptanceSchema.parse(input);

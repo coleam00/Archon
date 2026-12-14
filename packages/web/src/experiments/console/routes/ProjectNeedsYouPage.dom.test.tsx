@@ -366,7 +366,9 @@ test('a stopped item says why, links its run and gives what moves it on, and cou
         'archon trigger inspect receipt-1',
         'archon trigger remove b-1',
         'fix the JSON in /home/triggers/broken.json or delete it',
-        ...step('issue-300'),
+        // The retry attention names, not a stage started by hand.
+        'archon trigger retry --ref stopped:run-2',
+        "archon workflow end --item 'issue-300' --cwd '/work/web' -- <reason>",
       ],
     ],
     [unfollowed, 'nothing followed', step('issue-301')],
