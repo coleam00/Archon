@@ -284,7 +284,7 @@ test.each(['', 'unknown/repo', '@cwd/unknown', '_folder/unknown', 'not a key'])(
 test('refuses ambiguous names, naming both ids', async () => {
   const result = await invoke({ project: repo.name }, [repo, { ...repo, id: 'duplicate' }]);
   expect(result.exitCode).toBe(1);
-  expect(result.output).toContain('matches 2 codebases');
+  expect(result.output).toContain('matches 2 projects');
   expect(result.output).toContain(repo.id);
   expect(result.output).toContain('duplicate');
   expect(result.run).not.toHaveBeenCalled();
@@ -359,7 +359,7 @@ test.each([
     name: 'ambiguous name',
     rows: [repo, { ...repo, id: 'duplicate' }],
     options: {},
-    error: 'matches 2 codebases',
+    error: 'matches 2 projects',
   },
 ])('records a detached project resolution refusal: $name', async ({ rows, options, error }) => {
   const result = await invoke({ project: repo.name }, [...rows], {

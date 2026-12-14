@@ -2828,7 +2828,7 @@ message.
 | `code` | Meaning |
 | --- | --- |
 | `unknown_run`, `unknown_project`, `unknown_item` | Nothing has the run, project or item named. |
-| `project_ambiguous` | Several codebases share the name; `candidates` holds their ids. |
+| `project_ambiguous` | Several projects share the name; `candidates` lists each `{ id, name }`, to name one by ID. |
 | `item_unreadable` | A run of the item does not read; `runIds` names it. Restart a run by `--run`. |
 | `no_run`, `several_runs` | The item has no stopped run, or several; `runs` lists the item's runs, or the stopped ones. |
 | `not_permitted` | Only the user who started the run, or an admin, may restart it. |
