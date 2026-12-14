@@ -44,13 +44,18 @@ beforeEach(async () => {
   await mkdir(home);
   for (const key of SAVED) delete process.env[key];
   process.env.ARCHON_HOME = home;
-  // Every scheduler command succeeds, so an installed job reads as loaded.
-  scheduler = {
-    platform: 'darwin',
-    uid: 501,
-    launchAgentsDirectory: join(root, 'LaunchAgents'),
-    runCommand: async () => undefined,
-  };
+  // Every scheduler command succeeds, so an installed job reads as loaded. The backend is the
+  // host's: a job's paths are checked by its platform's rules, and the test's paths are the host's.
+  const runCommand = async (): Promise<void> => undefined;
+  scheduler =
+    process.platform === 'win32'
+      ? { platform: 'win32', windowsUserId: 'me', runCommand }
+      : {
+          platform: 'darwin',
+          uid: 501,
+          launchAgentsDirectory: join(root, 'LaunchAgents'),
+          runCommand,
+        };
 });
 
 afterEach(() => {
