@@ -3,7 +3,7 @@
 // works. Its phases, in order: estate, live owner, pre-created run, retained source,
 // announcement, detach; then, detached, checkout and execution. The dispatch prepared
 // everything else once (`owned-dispatch.ts`, `source.ts`).
-import { spellWorkflowCommand } from '@archon/workflows/deps';
+import { spellCancelRunCommand } from '@archon/workflows/deps';
 import type { JsonValue } from '@archon/workflows/output-ref';
 import { InProcessWorkflowEngine } from '@archon/workflows/in-process-engine';
 import { WORKFLOW_RUN_CONFIG_METADATA_KEY } from '@archon/workflows/run-config';
@@ -344,7 +344,7 @@ async function announceRun(
     // The link is part of the notice; an install that has not said where its console is
     // public says so instead of guessing an address.
     url ? `View it: ${url}` : 'No console link: set ARCHON_PUBLIC_URL to link runs here.',
-    `Cancel it: \`${spellWorkflowCommand(platform, `cancel ${runId}`)}\``,
+    `Cancel it: \`${spellCancelRunCommand(platform, runId)}\``,
   ].join('\n');
   if (estate.kind === 'thread') {
     await platform.sendMessage(conversationId, text, {

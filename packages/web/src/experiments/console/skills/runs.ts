@@ -88,7 +88,7 @@ export async function getRun(
 }
 
 export async function cancelRun(id: string): Promise<void> {
-  await requestJson('/api/workflows/runs/{runId}/cancel', 'post', { params: { runId: id } });
+  await requestJson('/api/workflows/runs/cancel', 'post', { body: { run: id } });
 }
 
 /** Records a request to end stalled tool turns; resolves to the server's account of it. */

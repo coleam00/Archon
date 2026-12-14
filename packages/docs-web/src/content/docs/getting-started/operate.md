@@ -102,7 +102,7 @@ An answer records the decision and returns; it does not continue the run in your
 archon workflow resume <run-id>       # rerun a failed or paused run, skipping completed nodes
 archon workflow resume <run-id> --detach
 archon workflow end-turn <run-id>     # end a running run's stalled turn
-archon workflow cancel <run-id>       # stop a running run, or a queued one before it starts
+archon workflow cancel --run <run-id> # stop a running run, or a queued one before it starts
 archon workflow abandon <run-id>      # give up on a run for good
 ```
 

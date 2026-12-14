@@ -10,7 +10,8 @@ import { toolCallAttentionContract } from './tool-call-attention.contract';
  *   Plain `||` stores the null, which leaves `metadata.stop_reason: null` on a resumed
  *   run and breaks the API contract that declares the key absent-or-object.
  * - run ids are a uuid column, so a short-id prefix lookup must compare them as text;
- *   Postgres has no LIKE operator for uuid.
+ *   Postgres has no LIKE operator for uuid, and a lookup by an id that is no uuid finds no
+ *   run where Postgres would refuse the comparison.
  *
  * Opt-in via ARCHON_TEST_PG_URL (postgres://user:pass@host:port/db). The test creates
  * and drops its own scratch database; the database named in the URL is only used to
@@ -319,6 +320,27 @@ describe.skipIf(!baseUrl)('workflow runs — real Postgres behavior', () => {
 
     expect(runs.map(r => r.id)).toEqual([id]);
   });
+  test('a run id that is no uuid names no run, so a run target refuses it as unknown_run', async () => {
+    expect(await workflows.getWorkflowRun('no-such-run')).toBeNull();
+    const { resolveRunTarget } = await import('../operations/run-target');
+    const target = await resolveRunTarget(
+      {
+        runTargets: {
+          store: {
+            getWorkflowRun: workflows.getWorkflowRun,
+            getItemRuns: () => Promise.reject(new Error('a run id reads no item')),
+          },
+          codebases: {
+            listCodebases: () => Promise.reject(new Error('a run id names no project')),
+          },
+        },
+      },
+      { run: 'abc12345' },
+      { applies: () => true, statePhrase: 'any' }
+    );
+    expect(target).toMatchObject({ ok: false, refusal: { code: 'unknown_run' } });
+  });
+
   test('reset refusal rolls back the locked snapshot without events', async () => {
     const { RunActionForbiddenError } = await import('../operations/run-authorization');
     const paused = await seed('paused', {});

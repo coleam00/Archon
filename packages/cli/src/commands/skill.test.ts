@@ -60,7 +60,7 @@ describe('copyArchonSkill', () => {
 
   it('bundles active cancel guidance without the obsolete abandon mapping', () => {
     const content = BUNDLED_SKILL_FILES['operate/managing-runs.md'];
-    expect(content).toContain('archon workflow cancel <run-id>');
+    expect(content).toContain('archon workflow cancel --run <run-id>');
     expect(content).toContain('archon workflow abandon <run-id>');
     expect(content).toContain('archon workflow answer --ref <ref>');
     expect(content).not.toContain('archon workflow respond');

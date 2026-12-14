@@ -512,7 +512,7 @@ Each conversation gets its own isolated copy of the repo:
 │   List available workflows          "/workflow list"                    │
 │   Reload workflow definitions       "/workflow reload"                  │
 │   Answer paused workflow            archon workflow answer --ref <ref>  │
-│   Cancel stuck workflow             archon workflow cancel <id>         │
+│   Cancel stuck workflow             archon workflow cancel --run <id>   │
 │   Start fresh                       "/reset"                            │
 │   Get help                          "/help"                             │
 │                                                                         │

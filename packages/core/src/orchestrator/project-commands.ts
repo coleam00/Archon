@@ -320,7 +320,7 @@ export async function handleDetachProject(
       const blockers = result.runs.map(run => `- Run ${run.id}: ${run.status}`);
       if (result.environmentId !== null)
         blockers.push(`- Attached environment: ${result.environmentId}`);
-      return `Cannot detach while this conversation owns work or an environment:\n${blockers.join('\n')}\nResolve runs through the CLI (\`archon workflow cancel|abandon <run-id>\`) or the Web UI run controls, and clean the environment through the existing isolation controls before retrying. Nothing was cancelled or removed.`;
+      return `Cannot detach while this conversation owns work or an environment:\n${blockers.join('\n')}\nResolve runs through the CLI (\`archon workflow cancel --run <run-id>\` or \`archon workflow abandon <run-id>\`) or the Web UI run controls, and clean the environment through the existing isolation controls before retrying. Nothing was cancelled or removed.`;
     }
     case 'refused':
       switch (result.reason) {

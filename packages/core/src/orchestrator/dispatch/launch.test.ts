@@ -296,7 +296,7 @@ describe('launchRun', () => {
     expect(messages[0]?.text).toBe(
       '🚀 Started **wf**, run `prepared-run-id`.\n' +
         'No console link: set ARCHON_PUBLIC_URL to link runs here.\n' +
-        'Cancel it: `archon workflow cancel prepared-run-id`'
+        'Cancel it: `archon workflow cancel --run prepared-run-id`'
     );
     // The thread gets the run's own result, as every chat does.
     expect(messages[1]).toEqual({
