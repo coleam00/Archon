@@ -23,6 +23,10 @@ const INSTALL_SCOPE = 'this command: it covers every project registered in the i
 /** Why `--chat-project-id` does not apply to an operation on a run target. */
 const RUN_TARGET_SCOPE =
   'a run target: it names its run, or its project, itself, and project scope on run targets comes in a later change.';
+/** Why `--chat-project-id` does not apply to an operation on an item target. */
+const ITEM_SCOPE = 'an item target: it names its project itself with --project.';
+/** Why `--chat-project-id` does not apply to an operation on a ruling. */
+const RULING_SCOPE = 'a ruling: its id names one ruling across the install.';
 /** Why `--chat-project-id` does not apply to a hold operation. */
 const HOLD_SCOPE = 'a hold: its scope is its --project and --item.';
 
@@ -38,6 +42,19 @@ const HOLD_TARGET = {
     value: '<key>',
     description: 'With --project: the item in it, and the items part_of it',
   },
+} as const;
+/**
+ * The flags of an item target (`itemTargetSchema` in `./run-target`), which every item
+ * operation spreads into its input; the table's join checks them against that schema.
+ */
+const ITEM_TARGET = {
+  project: {
+    kind: 'string',
+    required: true,
+    value: '<id|name|key>',
+    description: 'The project the item is in, by codebase id, name or project key',
+  },
+  item: { kind: 'string', required: true, value: '<key>', description: "The item's key" },
 } as const;
 const HOLD_REASON = {
   reason: { kind: 'string', value: '<text>', description: 'Why, shown wherever the hold is read' },
@@ -597,6 +614,52 @@ export const operatorDeclarations = declareOperations({
       summary:
         'Set the run config one item, or every open item of a project, runs on from its next start',
       failure: 'Failed to set the item config',
+    },
+  },
+  rulingRecord: {
+    resource: 'ruling',
+    action: 'record',
+    // A ruling has no starter: it reaches every later run on the item.
+    permission: 'admin',
+    cli: {
+      input: {
+        ...ITEM_TARGET,
+        text: {
+          kind: 'string',
+          required: true,
+          value: '<text>',
+          description: "The decision, as the stages that read the item's answers will see it",
+        },
+      },
+      noProjectScope: ITEM_SCOPE,
+    },
+    http: {
+      method: 'post',
+      summary:
+        'Record a ruling on an item, a decision made without a question being asked, and name the waiting starts it will not reach',
+      failure: 'Failed to record the ruling',
+    },
+  },
+  rulingWithdraw: {
+    resource: 'ruling',
+    action: 'withdraw',
+    permission: 'admin',
+    cli: {
+      input: {
+        ruling: {
+          kind: 'string',
+          required: true,
+          value: '<id>',
+          description: 'The ruling to withdraw, by its id',
+        },
+      },
+      noProjectScope: RULING_SCOPE,
+    },
+    http: {
+      method: 'post',
+      summary:
+        'Withdraw a ruling, keeping its record, and name the waiting starts the withdrawal will not reach',
+      failure: 'Failed to withdraw the ruling',
     },
   },
   capacityList: {

@@ -1826,7 +1826,7 @@ a guarantee; a prompt instructing an AI node to append is a convention it may no
 
 A run on an [item](/reference/cli/#items) can read what is recorded about it: the item's
 runs, the questions open in them, and the answers to them together with the item's
-[rulings](/reference/cli/#workflow-rule), the decisions an operator recorded without a
+[rulings](/reference/cli/#ruling), the decisions an operator recorded without a
 question being asked, and the item's [links](/reference/cli/#workflow-link) to other items.
 A ruling given to one run reaches every later run on the item this way, whichever workflow
 it is. The engine adds none of it to a prompt; a workflow that

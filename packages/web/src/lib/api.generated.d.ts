@@ -3436,6 +3436,203 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/api/ruling/record': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Record a ruling on an item, a decision made without a question being asked, and name the waiting starts it will not reach */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          'application/json': components['schemas']['RulingRecordInput'];
+        };
+      };
+      responses: {
+        /** @description Done, or nothing changed because it already was */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['RulingRecordResult'];
+          };
+        };
+        /** @description The project name is shared by several projects, or the input is not a project, an item and non-blank text */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['RulingRecordRefusalError'];
+          };
+        };
+        /** @description Only the operator or an admin may record a ruling */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['RulingRecordRefusalError'];
+          };
+        };
+        /** @description No project matches the target */
+        404: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['RulingRecordRefusalError'];
+          };
+        };
+        /** @description The body is not a JSON document */
+        415: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description Server error */
+        500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description The caller could not be looked up */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/ruling/withdraw': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Withdraw a ruling, keeping its record, and name the waiting starts the withdrawal will not reach */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          'application/json': components['schemas']['RulingWithdrawInput'];
+        };
+      };
+      responses: {
+        /** @description Done, or nothing changed because it already was */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['RulingWithdrawResult'];
+          };
+        };
+        /** @description The input is not a ruling id */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['RulingWithdrawRefusalError'];
+          };
+        };
+        /** @description Only the operator or an admin may withdraw a ruling */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['RulingWithdrawRefusalError'];
+          };
+        };
+        /** @description No ruling has the id */
+        404: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['RulingWithdrawRefusalError'];
+          };
+        };
+        /** @description The ruling was already withdrawn */
+        409: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['RulingWithdrawRefusalError'];
+          };
+        };
+        /** @description The body is not a JSON document */
+        415: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description Server error */
+        500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description The caller could not be looked up */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/api/capacity/list': {
     parameters: {
       query?: never;
@@ -4598,73 +4795,6 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
-  '/api/items/rulings': {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    get?: never;
-    put?: never;
-    /** Record a ruling on an item: a decision made without a question being asked */
-    post: {
-      parameters: {
-        query?: never;
-        header?: never;
-        path?: never;
-        cookie?: never;
-      };
-      requestBody?: {
-        content: {
-          'application/json': components['schemas']['RecordItemRulingBody'];
-        };
-      };
-      responses: {
-        /** @description The ruling as recorded */
-        201: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['ItemRuling'];
-          };
-        };
-        /** @description Bad request */
-        400: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-        /** @description Only the operator or an admin may record a ruling */
-        403: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-        /** @description Server error */
-        500: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-      };
-    };
-    delete?: never;
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
   '/api/items/ends': {
     parameters: {
       query?: never;
@@ -4731,93 +4861,6 @@ export interface paths {
           };
           content: {
             'application/json': components['schemas']['ItemEndRefused'];
-          };
-        };
-        /** @description Server error */
-        500: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-      };
-    };
-    delete?: never;
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
-  '/api/items/rulings/{rulingId}/withdraw': {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    get?: never;
-    put?: never;
-    /** Withdraw a ruling; the record stays and says it was withdrawn */
-    post: {
-      parameters: {
-        query?: never;
-        header?: never;
-        path: {
-          rulingId: string;
-        };
-        cookie?: never;
-      };
-      requestBody?: {
-        content: {
-          'application/json': components['schemas']['WithdrawItemRulingBody'];
-        };
-      };
-      responses: {
-        /** @description The ruling, now withdrawn */
-        200: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['ItemRuling'];
-          };
-        };
-        /** @description Bad request, an unknown project, or a ruling outside the named project */
-        400: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-        /** @description Only the operator or an admin may withdraw a ruling */
-        403: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-        /** @description No ruling with that id */
-        404: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-        /** @description The ruling was already withdrawn */
-        409: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
           };
         };
         /** @description Server error */
@@ -11213,6 +11256,190 @@ export interface components {
       item?: string;
       config: string;
     };
+    RulingRecordResult: {
+      ruling: {
+        /** @enum {string} */
+        kind: 'ruling';
+        id: string;
+        text: string;
+        /** Format: date-time */
+        at: string;
+        via: string;
+        by:
+          | {
+              declared: string;
+            }
+          | {
+              userId: string;
+            }
+          | unknown;
+        fromRun: {
+          runId: string;
+          nodePath: string;
+        } | null;
+        withdrawn: {
+          /** Format: date-time */
+          at: string;
+          via: string;
+          by:
+            | {
+                declared: string;
+              }
+            | {
+                userId: string;
+              }
+            | unknown;
+          fromRun: {
+            runId: string;
+            nodePath: string;
+          } | null;
+        } | null;
+      };
+      item: {
+        projectKey: string;
+        key: string;
+      };
+      unreached: (
+        | {
+            /** @enum {string} */
+            phase: 'queued';
+            requestId: string;
+            workflow: string | null;
+            receivedAt: string;
+          }
+        | {
+            /** @enum {string} */
+            phase: 'unprepared';
+            receiptId: string;
+            bindingId: string;
+            workflow: string | null;
+            receivedAt: string;
+          }
+      )[];
+    };
+    RulingRecordRefusalError: {
+      error: string;
+      refusal: components['schemas']['RulingRecordRefusal'];
+    };
+    RulingRecordRefusal:
+      | {
+          /** @enum {string} */
+          code: 'not_permitted';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'unknown_project';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'project_ambiguous';
+          message: string;
+          candidates: {
+            id: string;
+            name: string;
+          }[];
+        }
+      | {
+          /** @enum {string} */
+          code: 'input_invalid';
+          message: string;
+        };
+    RulingRecordInput: {
+      project: string;
+      item: string;
+      text: string;
+    };
+    RulingWithdrawResult: {
+      ruling: {
+        /** @enum {string} */
+        kind: 'ruling';
+        id: string;
+        text: string;
+        /** Format: date-time */
+        at: string;
+        via: string;
+        by:
+          | {
+              declared: string;
+            }
+          | {
+              userId: string;
+            }
+          | unknown;
+        fromRun: {
+          runId: string;
+          nodePath: string;
+        } | null;
+        withdrawn: {
+          /** Format: date-time */
+          at: string;
+          via: string;
+          by:
+            | {
+                declared: string;
+              }
+            | {
+                userId: string;
+              }
+            | unknown;
+          fromRun: {
+            runId: string;
+            nodePath: string;
+          } | null;
+        } | null;
+      };
+      item: {
+        projectKey: string;
+        key: string;
+      };
+      unreached: (
+        | {
+            /** @enum {string} */
+            phase: 'queued';
+            requestId: string;
+            workflow: string | null;
+            receivedAt: string;
+          }
+        | {
+            /** @enum {string} */
+            phase: 'unprepared';
+            receiptId: string;
+            bindingId: string;
+            workflow: string | null;
+            receivedAt: string;
+          }
+      )[];
+    };
+    RulingWithdrawRefusalError: {
+      error: string;
+      refusal: components['schemas']['RulingWithdrawRefusal'];
+    };
+    RulingWithdrawRefusal:
+      | {
+          /** @enum {string} */
+          code: 'not_permitted';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'unknown_ruling';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'already_withdrawn';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'input_invalid';
+          message: string;
+        };
+    RulingWithdrawInput: {
+      ruling: string;
+    };
     CapacityListResult: {
       resources: {
         resource: string;
@@ -13849,50 +14076,6 @@ export interface components {
           }
       )[];
     };
-    ItemRuling: {
-      /** @enum {string} */
-      kind: 'ruling';
-      id: string;
-      text: string;
-      /** Format: date-time */
-      at: string;
-      via: string;
-      by:
-        | {
-            declared: string;
-          }
-        | {
-            userId: string;
-          }
-        | unknown;
-      fromRun: {
-        runId: string;
-        nodePath: string;
-      } | null;
-      withdrawn: {
-        /** Format: date-time */
-        at: string;
-        via: string;
-        by:
-          | {
-              declared: string;
-            }
-          | {
-              userId: string;
-            }
-          | unknown;
-        fromRun: {
-          runId: string;
-          nodePath: string;
-        } | null;
-      } | null;
-    };
-    RecordItemRulingBody: {
-      project: string;
-      key: string;
-      text: string;
-      as?: string;
-    };
     ItemEnd: {
       /** @enum {string} */
       kind: 'ended';
@@ -13944,10 +14127,6 @@ export interface components {
       project: string;
       key: string;
       reason: string;
-      as?: string;
-    };
-    WithdrawItemRulingBody: {
-      project?: string;
       as?: string;
     };
     AttentionStreamLine: (

@@ -357,7 +357,10 @@ export function describeSqlItemAskStartConformance(makeHarness: () => Promise<Ha
       await Bun.sleep(5);
       await withdrawAttentionItem(deps, rename ?? '', operator, 'cli');
       // Recorded at the instant the ask was withdrawn: on a tie the ruling comes first.
-      const tied = await store.recordItemRuling({ ...on, text: 'Keep it behind a flag.' });
+      const { ruling: tied } = await store.recordItemRuling({
+        ...on,
+        text: 'Keep it behind a flag.',
+      });
       await harness.db.query(
         `UPDATE remote_agent_item_rulings SET created_at =
            (SELECT closed_at FROM remote_agent_item_asks WHERE closed_as = 'withdrawn')
@@ -367,7 +370,7 @@ export function describeSqlItemAskStartConformance(makeHarness: () => Promise<Ha
       await Bun.sleep(5);
       await store.recordItemRuling({ ...on, text: 'Keep the old flag name.' });
       await Bun.sleep(5);
-      const lifted = await store.recordItemRuling({ ...on, text: 'Skip the tests.' });
+      const { ruling: lifted } = await store.recordItemRuling({ ...on, text: 'Skip the tests.' });
       await store.withdrawItemRuling({ rulingId: lifted.id, ...act });
       await Bun.sleep(5);
       // This close settles the set; the binding reads the rulings in the same transaction.
@@ -446,7 +449,7 @@ export function describeSqlItemAskStartConformance(makeHarness: () => Promise<Ha
       const item = await harness.store.getItem(
         String((await harness.store.getWorkflowRun(run))?.item_id)
       );
-      const ruling = await store.recordItemRuling({
+      const { ruling } = await store.recordItemRuling({
         projectKey: String(item?.projectKey),
         key: 'issue-1',
         text: 'Land only with a permission check.',

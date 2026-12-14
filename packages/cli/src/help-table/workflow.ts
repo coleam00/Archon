@@ -225,19 +225,14 @@ export const workflowHelp: HelpGroup = {
         },
       ],
     },
-    {
-      command: 'workflow',
-      subcommand: 'rule',
-      spec: 'workflow rule --item <key> -- <text>',
-      description:
-        "Record a ruling on an item of this project: a decision made without a question.\nEvery later read of the item shows it with the answers; prints the ruling's id",
-      scopedFlags: [
-        {
-          spec: '--withdraw <ruling-id>',
-          description: 'Withdraw a ruling instead; the record stays and says it was withdrawn',
-        },
-      ],
-    },
+    operationEntry(
+      'rulingRecord',
+      'Record a ruling on an item: a decision made without a question. Every later read of the\nitem shows it with the answers; lists the starts already waiting on the item that will run\nwithout it, with how to stop each. Admin only\nA refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }'
+    ),
+    operationEntry(
+      'rulingWithdraw',
+      'Withdraw a ruling by its id; the record stays and says so. Lists the waiting starts that\nwill run with it still standing. Admin only\nA refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }'
+    ),
     {
       command: 'workflow',
       subcommand: 'end',

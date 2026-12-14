@@ -19,7 +19,6 @@ export {
   WORKFLOW_NOTICE_USAGE,
   WORKFLOW_PRIORITY_USAGE,
   WORKFLOW_RESULT_USAGE,
-  WORKFLOW_RULE_USAGE,
   WORKFLOW_TITLE_USAGE,
 } from './workflow-command-usage';
 
@@ -33,7 +32,6 @@ type QueryModule = typeof import('./workflow-query');
 type ItemRunsModule = typeof import('./workflow-item-runs');
 type AttentionModule = typeof import('./workflow-attention');
 type NoticeModule = typeof import('./workflow-notice');
-type RuleModule = typeof import('./workflow-rule');
 type EndModule = typeof import('./workflow-end');
 type ItemsModule = typeof import('./workflow-items');
 type ResultModule = typeof import('./workflow-result');
@@ -105,11 +103,6 @@ export async function workflowNoticeCommand(
   ...args: Parameters<NoticeModule['workflowNoticeCommand']>
 ): ReturnType<NoticeModule['workflowNoticeCommand']> {
   return (await import('./workflow-notice')).workflowNoticeCommand(...args);
-}
-export async function workflowRuleCommand(
-  ...args: Parameters<RuleModule['workflowRuleCommand']>
-): ReturnType<RuleModule['workflowRuleCommand']> {
-  return (await import('./workflow-rule')).workflowRuleCommand(...args);
 }
 export async function workflowEndCommand(
   ...args: Parameters<EndModule['workflowEndCommand']>

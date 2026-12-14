@@ -76,7 +76,7 @@ import { launchRunsStep } from './item-step';
 import { currentProcessOwner } from '@archon/paths/process-owner';
 import { readableLaunch, unreadableQueued } from './unreadable-queue';
 import { storableIntent } from './start-receipt-writes';
-import { parseStoredJson } from './stored-intent';
+import { parseStoredJson, storedWorkflowName } from './stored-intent';
 import { disposition, readStoredIntent, type RequestRow } from './start-receipt-reads';
 export {
   getStartReceipt,
@@ -424,19 +424,6 @@ export async function listQueuedResourceStartsForHost(
       };
     }
   });
-}
-
-const storedWorkflowNameSchema = z.object({ run: z.object({ workflow_name: z.string() }) });
-
-/** The launch's workflow name, or null when the stored launch does not read. */
-export function storedWorkflowName(launch: unknown): string | null {
-  try {
-    const parsed = storedWorkflowNameSchema.safeParse(parseStoredJson(launch));
-    return parsed.success ? parsed.data.run.workflow_name : null;
-  } catch {
-    // Malformed JSON: the item read reports the start without its workflow.
-    return null;
-  }
 }
 
 /**

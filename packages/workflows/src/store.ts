@@ -226,15 +226,15 @@ export interface IWorkflowStore
    */
   recordItemRuling(
     input: { projectKey: string; key: string; text: string } & ItemAct
-  ): Promise<import('./schemas/item-ruling').ItemRuling>;
+  ): Promise<import('./schemas/item-ruling').ItemRulingWritten>;
   /**
    * Withdraw a ruling by appending a withdrawal; the ruling's own row is never changed.
    * Throws `ItemRulingNotFoundError` for an id that names no ruling and
    * `ItemRulingWithdrawnError` for one already withdrawn.
    */
   withdrawItemRuling(
-    input: { rulingId: string; projectKey?: string } & ItemAct
-  ): Promise<import('./schemas/item-ruling').ItemRuling>;
+    input: { rulingId: string } & ItemAct
+  ): Promise<import('./schemas/item-ruling').ItemRulingWritten>;
   /**
    * The newest end on an item while no step on it is live or started or resumed since, or
    * null. Runs only: readers call `readHoldingItemEnd`, which adds `listItemStarts`. An

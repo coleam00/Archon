@@ -355,23 +355,6 @@ export async function runWorkflowNotice(route: WorkflowRoute): Promise<number> {
   );
 }
 
-export async function runWorkflowRule(route: WorkflowRoute): Promise<number> {
-  const { positionals, values, json, commands, effectiveCwd } = route;
-  const item = values.item as string | undefined;
-  const withdraw = values.withdraw as string | undefined;
-  const as = values.as as string | undefined;
-  const text = positionals[2];
-  // Exactly one of the two forms: a ruling's text after --, or the id of one to withdraw.
-  const request =
-    withdraw !== undefined && item === undefined && text === undefined
-      ? { withdraw, as }
-      : withdraw === undefined && item !== undefined && text?.trim() && positionals[3] === undefined
-        ? { item, text, as }
-        : undefined;
-  if (request === undefined) return await fail(json, commands.WORKFLOW_RULE_USAGE);
-  return await commands.workflowRuleCommand(route.host, effectiveCwd, request, json);
-}
-
 export async function runWorkflowEnd(route: WorkflowRoute): Promise<number> {
   const { positionals, values, json, commands, effectiveCwd } = route;
   const item = values.item as string | undefined;

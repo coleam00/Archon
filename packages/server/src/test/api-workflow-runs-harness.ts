@@ -501,17 +501,9 @@ mock.module('@archon/core/db/holds', () => ({
 }));
 type ItemRulingsDb = typeof import('@archon/core/db/item-rulings');
 export const mockListItemRulings = mock<ItemRulingsDb['listItemRulings']>(async () => []);
-export const mockRecordItemRuling = mock<ItemRulingsDb['recordItemRuling']>(
-  unexpected('recordItemRuling')
-);
-export const mockWithdrawItemRuling = mock<ItemRulingsDb['withdrawItemRuling']>(
-  unexpected('withdrawItemRuling')
-);
 mock.module('@archon/core/db/item-rulings', () => ({
   ...unusedItemRulings,
   listItemRulings: mockListItemRulings,
-  recordItemRuling: mockRecordItemRuling,
-  withdrawItemRuling: mockWithdrawItemRuling,
 }));
 mock.module('@archon/core/db/item-merges', () => ({
   ...unusedItemMerges,

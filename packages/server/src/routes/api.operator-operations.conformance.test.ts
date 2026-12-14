@@ -42,6 +42,8 @@ const REFUSAL_STATUS = {
   unknown_run: 404,
   unknown_project: 404,
   unknown_item: 404,
+  unknown_ruling: 404,
+  already_withdrawn: 409,
   project_ambiguous: 400,
   item_unreadable: 409,
   no_run: 409,

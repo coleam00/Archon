@@ -750,9 +750,15 @@ Commands:
                              wait: attention takes labels
   workflow reset-sessions <workflow-name>
                              Delete persisted sessions for a workflow (omits --scope only with --yes; [--node <id>] [--json])
-  workflow rule --item <key> -- <text>
-                             Record a ruling on an item of this project: a decision made without a question.
-                             Every later read of the item shows it with the answers; prints the ruling's id
+  ruling record --project <id|name|key> --item <key> --text <text> [--data-file <path|->] [--as <name>] [--json]
+                             Record a ruling on an item: a decision made without a question. Every later read of the
+                             item shows it with the answers; lists the starts already waiting on the item that will run
+                             without it, with how to stop each. Admin only
+                             A refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }
+  ruling withdraw --ruling <id> [--data-file <path|->] [--as <name>] [--json]
+                             Withdraw a ruling by its id; the record stays and says so. Lists the waiting starts that
+                             will run with it still standing. Admin only
+                             A refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }
   workflow end --item <key> -- <reason>
                              End an item of this project: nothing more will happen on it. Its stop leaves attention and
                              reads show who ended it and why; a newer run or start opens it again. Refused while anything
@@ -892,8 +898,8 @@ Options:
   --verbose, -v              Show debug-level logs (on stderr; on stdout for serve)
   --json                     Output machine-readable JSON (list/status/get/artifacts/wait/attention/runs/answer/cancel/pause/abandon/resume, project list/add/config)
   --events                   For verbose JSON status/get: output raw event rows instead of node summaries
-  --as <name>                For 'workflow answer/rule/end/link': the name the answerer declares for itself,
-                             recorded with an attention wait's answer, a ruling, an end or a link as a claim (never checked)
+  --as <name>                For 'workflow answer/end/link': the name the answerer declares for itself,
+                             recorded with an attention wait's answer, an end or a link as a claim (never checked)
   --detach                   Run 'workflow run' in a detached background child
   --no-wait                  For 'workflow run': refuse instead of waiting, naming the holding run when another run
                              holds the checkout or another run of the workflow on the same --item is not terminal,
@@ -901,7 +907,7 @@ Options:
   --lost                     For 'workflow status': show only active runs reported unreachable: their recorded owner on this host does not answer
   --all                      For 'workflow status/runs': list across all projects (ignore cwd scope)
   --status <status>          For 'workflow runs': filter to one status (running, completed, failed, ...)
-  --item <key>               The item a 'workflow run' or 'trigger fire' start belongs to; for 'workflow runs': read the item's runs, open questions and answers; for 'workflow rule': the item the ruling is on; for 'workflow end': the item to end; for 'workflow merged': the item whose change merged; for 'workflow landing': the item whose landing branch is recorded; for 'workflow change': the item whose change is recorded; for 'workflow title': the item the title is set on; for 'workflow priority': the item to give priority or clear it on; for 'workflow link': the item the link is from; for 'workflow wait': the item whose runs to wait on
+  --item <key>               The item a 'workflow run' or 'trigger fire' start belongs to; for 'workflow runs': read the item's runs, open questions and answers; for 'workflow end': the item to end; for 'workflow merged': the item whose change merged; for 'workflow landing': the item whose landing branch is recorded; for 'workflow change': the item whose change is recorded; for 'workflow title': the item the title is set on; for 'workflow priority': the item to give priority or clear it on; for 'workflow link': the item the link is from; for 'workflow wait': the item whose runs to wait on
   --no-item                  For 'trigger fire': start the run on no item instead of inheriting the firing run's item
   --priority                 For 'trigger fire': give the start's item priority once, when the fire is accepted
   --open                     For 'workflow runs': the open-work inbox — failed runs nothing has adopted or superseded; items whose end holds are left out
