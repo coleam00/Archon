@@ -88,7 +88,7 @@ function registerOperation<Op extends AnyOperation>(
     request:
       input instanceof z.ZodObject && http.method === 'get'
         ? { query: input }
-        : { body: { content: { 'application/json': { schema: input } } } },
+        : { body: { content: { 'application/json': { schema: input } }, required: true } },
     responses: {
       200: {
         content: {

@@ -9,6 +9,7 @@
  */
 import { attentionOperationEntries } from './attention-operations';
 import { capacityOperationEntries } from './capacity-operations';
+import { isolationOperationEntries } from './isolation-operations';
 import { homeBackupOperationEntries } from './home-backup';
 import { homeRestoreOperationEntries } from './home-restore';
 import type { AnyOperation, TableDeps } from './operation';
@@ -35,6 +36,7 @@ export const operatorOperations = operatorTable({
   ...triggerOperationEntries,
   ...runOperationEntries,
   ...capacityOperationEntries,
+  ...isolationOperationEntries,
   ...homeBackupOperationEntries,
   ...homeRestoreOperationEntries,
 });

@@ -268,7 +268,7 @@ export async function handleSetProject(
   // conversation from its worktree WITHOUT destroying it — the worktree may
   // hold uncommitted work and the user may switch back (project-switch is not
   // terminal, unlike conversation-closed). The env row stays active until
-  // `archon isolation cleanup` or the periodic isolation cleanup reaps it; we
+  // `archon isolation cleanup --days <n>|--merged` or the periodic isolation cleanup reaps it; we
   // surface that to the user below instead of tearing it down.
   const detachedWorktree = conversation.isolation_env_id !== null;
   await db.selectConversationProject(conversation.id, codebase.id, 'clear');
@@ -288,7 +288,7 @@ export async function handleSetProject(
     // Cleanup tools that operate on the environments table directly are the
     // remedies: this conversation no longer names the worktree.
     reply +=
-      '\n\nNote: the previous worktree was detached but left in place — clean it up with `archon isolation cleanup` or from the project’s Environments list in the web UI.';
+      '\n\nNote: the previous worktree was detached but left in place — clean it up with `archon isolation cleanup --days <n>` once it is stale, `archon isolation cleanup --merged` once it is merged, or from the project’s Environments list in the web UI.';
   }
   return reply;
 }
