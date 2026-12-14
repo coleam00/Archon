@@ -263,7 +263,7 @@ function placeholderForType(
 
 export function generatedStubFor(node: DagNode): DryRunStubValue {
   if (node.output_format === undefined) {
-    return isLoopNode(node) && node.loop.until !== undefined ? node.loop.until : 'TODO';
+    return 'TODO';
   }
   if (node.output_format.$async === true) {
     throw new Error(

@@ -126,7 +126,7 @@ afterEach(async () => {
 describe('install hold', () => {
   test('is kept as first set until lifted, and outlives the connection that set it', async () => {
     const store = createWorkflowStore();
-    const { hold, alreadySet } = await store.setHold({
+    const { hold, alreadySet, setId } = await store.setHold({
       target: { scope: 'install' },
       setBy: 'first',
       reason: null,
@@ -134,7 +134,7 @@ describe('install hold', () => {
     expect(alreadySet).toBe(false);
     expect(
       await store.setHold({ target: { scope: 'install' }, setBy: 'second', reason: null })
-    ).toEqual({ hold, alreadySet: true });
+    ).toEqual({ hold, alreadySet: true, setId });
 
     await closeDatabase();
     resetDatabase();
@@ -270,7 +270,14 @@ describe('install hold', () => {
     expect(await store.listHeldStarts()).toMatchObject([
       { kind: 'queued', requestId: queued.run.id, resource: 'pool', workflow: 'test' },
     ]);
+    // The capacity list shows the queue the drain considers, so a held start is not in it.
+    expect(await store.listResourceSlots({ resources: ['pool'] })).toMatchObject([
+      { resource: 'pool', holders: [], queued: [] },
+    ]);
     await store.liftHold({ scope: 'install' });
+    expect(await store.listResourceSlots({ resources: ['pool'] })).toMatchObject([
+      { resource: 'pool', queued: [{ requestId: queued.run.id, hostId: 'host' }] },
+    ]);
     expect(await store.drainResourceStarts({ resource: 'pool', hostId: 'host' })).toEqual([
       { status: 'admitted', requestId: queued.run.id, runId: queued.run.id },
     ]);

@@ -43,6 +43,7 @@ describe('executeDagWorkflow -- terminal node output selection', () => {
     mockGetAgentProviderDag.mockImplementation(() => ({
       sendQuery: mockSendQueryDag,
       checkCredential: async () => ({ state: 'not_checked' as const, source: 'native' as const }),
+      listModels: async () => ({ state: 'unsupported' as const }),
       getType: () => 'claude',
       getCapabilities: mockClaudeCapabilities,
     }));
@@ -56,6 +57,7 @@ describe('executeDagWorkflow -- terminal node output selection', () => {
     mockGetAgentProviderDag.mockImplementation(() => ({
       sendQuery: mockSendQueryDag,
       checkCredential: async () => ({ state: 'not_checked' as const, source: 'native' as const }),
+      listModels: async () => ({ state: 'unsupported' as const }),
       getType: () => 'claude',
       getCapabilities: mockClaudeCapabilities,
     }));
@@ -618,7 +620,7 @@ describe('executeDagWorkflow -- terminal node output selection', () => {
                 loop: {
                   fresh_context: false,
                   prompt: 'Implement the change.',
-                  until: 'COMPLETE',
+                  until_bash: 'true',
                   max_iterations: 1,
                 },
                 idle_timeout: 50,

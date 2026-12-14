@@ -25,8 +25,7 @@ import {
 } from '../triggers/native-schedule';
 import { timerProgramArguments } from '../triggers/timer-job';
 import { writeJsonLine } from '../utils/stdout';
-
-export type ScheduleOperation = 'install' | 'remove' | 'status';
+import type { ScheduleOperation } from './schedule-command';
 
 /** A timer binding to install: its file and where the scheduler is. */
 export interface TimerRequest {
@@ -58,7 +57,7 @@ function timerTarget(config: TriggerConfig): NativeScheduleTarget {
       JSON.stringify([archonHomeIdentity(), config.sourceInstanceId, config.binding.bindingId])
     )
     .digest('hex');
-  // The job records the home as spelled, as every other process on the install reads it.
+  // The job records the resolved home, as every other process on the install reads it.
   return { id, archonHome: getArchonHome() };
 }
 
@@ -100,6 +99,7 @@ function timerSchedule({ config, configPath }: TimerRequest): NativeScheduleConf
     path: process.env.PATH ?? '',
     schedule: config.schedule,
     output: 'log',
+    keyed: false,
     removeCommand: `archon trigger schedule remove --config ${shellQuote(configPath)}`,
     installCommand: `archon trigger schedule install --config ${shellQuote(configPath)}`,
   };

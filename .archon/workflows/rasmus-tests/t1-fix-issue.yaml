@@ -6,7 +6,8 @@ description: |
   Proves: bash node (stdout as output) · structured output + strict `.field` access ·
   `when:` on a structured field · `cancel:` as a first-class outcome · `loop_group`
   self-heal, where BOTH the validation failure and the review findings feed the next
-  implement iteration via `$LOOP_PREV` · `until:` signal · `max_iterations` bound.
+  implement iteration via `$LOOP_PREV` · `until_bash` on a structured field ·
+  `max_iterations` bound.
 
   NO ARTIFACTS. Nothing writes to $ARTIFACTS_DIR. Every hand-off between nodes is
   `$node.output`. This is the by-reference-vs-by-value experiment (#2123, #1848) run
@@ -47,7 +48,7 @@ nodes:
     depends_on: [assess]
     when: "$assess.output.verdict == 'fix'"
     loop_group:
-      until: 'BUILD-CLEAN'
+      until_bash: 'clean=$review.output.clean; [ "$clean" = true ]'
       max_iterations: 3
       nodes:
         - id: implement
@@ -59,7 +60,7 @@ nodes:
             $fetch.output
 
             Findings from the previous attempt (empty on the first iteration):
-            $LOOP_PREV.review.output
+            $LOOP_PREV.review.output.findings
 
         - id: check
           depends_on: [implement]
@@ -92,13 +93,21 @@ nodes:
             Review the working-tree diff against $BASE_BRANCH.
 
             The validation above is AUTHORITATIVE and you cannot overrule it. If it ends
-            in `VALIDATION: FAIL`, do not reply BUILD-CLEAN no matter how the diff reads —
-            say what failed and what to change.
+            in `VALIDATION: FAIL`, set `clean` to false no matter how the diff reads, and
+            say in `findings` what failed and what to change.
 
-            If it ends in `VALIDATION: PASS` and you have no findings of your own, reply
-            with exactly: BUILD-CLEAN
-            Otherwise list what to fix, in one short paragraph. That text is fed back
-            to the implementer verbatim on the next iteration.
+            Set `clean` to true only if it ends in `VALIDATION: PASS` and you have no
+            findings of your own; `findings` is then empty. Otherwise list what to fix in
+            `findings`, in one short paragraph. That text is fed back to the implementer
+            verbatim on the next iteration.
+          output_format:
+            type: object
+            properties:
+              clean:
+                type: boolean
+              findings:
+                type: string
+            required: [clean, findings]
 
   - id: open-pr
     depends_on: [build]

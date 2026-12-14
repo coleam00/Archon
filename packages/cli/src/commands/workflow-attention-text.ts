@@ -14,18 +14,16 @@ import {
   type RunAttentionQueueItem,
 } from '@archon/workflows/attention-queue';
 import { type AttentionQueueScope } from '@archon/workflows/attention-query';
-import {
-  attentionItemWithoutRunLines,
-  offerLines,
-  stalledLines,
-} from '@archon/workflows/attention-text';
+import { attentionItemWithoutRunLines, stalledLines } from '@archon/workflows/attention-text';
 import type { AttentionStreamLine } from '@archon/workflows/attention-watch';
 import { formatAge } from '@archon/paths/duration';
-import { CLI_WORKFLOW_SURFACE, spellWorkflowCommand } from '@archon/workflows/deps';
 import {
-  legacyOccurrenceStep,
-  type AttentionAnswerer,
-} from '@archon/workflows/schemas/workflow-run';
+  CLI_WORKFLOW_SURFACE,
+  spellWorkflowCommand,
+  spellRunCommand,
+} from '@archon/workflows/deps';
+import { pauseAnswerLines, queueItemPause } from '@archon/workflows/pause-answer';
+import type { AttentionAnswerer } from '@archon/workflows/schemas/workflow-run';
 import type { WorkflowNotice } from '@archon/workflows/workflow-notice';
 
 /**
@@ -52,43 +50,20 @@ function firstLine(message: string): string {
 const question = (message: string, detail: AttentionItemDetail): string =>
   detail === 'full' ? message : firstLine(message);
 
-/** A question a paused run holds, which the run's answer commands answer. */
-type RunAsk = Extract<RunAttentionQueueItem, { kind: 'attention' }>;
-
-/** The command that answers `ask` in its form, pinned to the occurrence the reader saw. */
-function answerCommand(ask: RunAsk): string {
-  const { id, occurrence } = ask.run;
-  const pin = `--occurrence ${occurrence}`;
-  switch (ask.form) {
-    case 'message':
-      return command(`answer ${id} ${pin} --text <your answer>`);
-    case 'approval':
-      return command(`respond ${id} approve|reject ${pin} [text]`);
-    case 'select':
-      return (
-        command(`respond ${id} <option> ${pin} [text]`) +
-        (ask.other === true ? " ('other' needs text)" : '')
-      );
-    case 'multi_select':
-      return command(`answer ${id} ${pin} --choose <option> [--choose <option>]… [--text <text>]`);
-  }
-}
-
-/** An attention wait: what is asked, recommended and offered, and how to answer it. */
-function askLines(ask: RunAsk, detail: AttentionItemDetail): string[] {
-  const { id, node, occurrence } = ask.run;
-  const lines = [`${node}: ${question(ask.message, detail)}`];
-  // A wait paused before answers existed takes none; it resumes.
-  if (legacyOccurrenceStep(occurrence) !== undefined)
-    return [...lines, `when it is done, resume: ${command(`resume ${id}`)}`];
-  lines.push(...offerLines(ask));
-  if (ask.recommendation !== undefined)
-    lines.push(
-      `accept the recommendation: ${command(`respond ${id} --recommended --occurrence ${occurrence} [--text <why>]`)}`
-    );
-  lines.push(`answer: ${answerCommand(ask)}`);
-  if (detail === 'brief') lines.push(`full question: ${command(`attention ${id}`)}`);
-  return lines;
+/**
+ * A pause a run holds: what is asked, and every way to answer it by its ref, which names
+ * the occurrence the reader saw.
+ */
+function pauseLines(
+  item: Extract<RunAttentionQueueItem, { kind: 'attention' | 'awaiting_response' }>,
+  detail: AttentionItemDetail
+): string[] {
+  const where = item.kind === 'awaiting_response' ? `gate '${item.run.node}'` : item.run.node;
+  return [
+    `${where}: ${question(item.message, detail)}`,
+    ...pauseAnswerLines(CLI_WORKFLOW_SURFACE, queueItemPause(item)),
+    ...(detail === 'brief' ? [`full question: ${command(`attention ${item.run.id}`)}`] : []),
+  ];
 }
 
 /** What an item a run holds says under its heading line. */
@@ -96,17 +71,12 @@ function itemBody(item: RunAttentionQueueItem, detail: AttentionItemDetail): str
   const { run } = item;
   switch (item.kind) {
     case 'attention':
-      return askLines(item, detail);
     case 'awaiting_response':
-      return [
-        `gate '${item.run.node}': ${question(item.message, detail)}`,
-        `answer: ${command(`approve ${run.id} --occurrence ${item.run.occurrence} [comment]`)}, or reject or respond <decision> the same way`,
-        ...(detail === 'brief' ? [`full question: ${command(`attention ${run.id}`)}`] : []),
-      ];
+      return pauseLines(item, detail);
     case 'usage_limit':
       return [
         `${item.run.node}: ${limitName(item)} reached; tries again by itself at ${item.resetAt}`,
-        `retry sooner: ${command(`resume ${run.id}`)}, or stop it: ${command(`abandon ${run.id}`)}`,
+        `retry sooner: ${command(`resume ${run.id}`)}, or stop it: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'abandon', run.id)}`,
       ];
     case 'stalled':
       return stalledLines(item);
@@ -121,17 +91,17 @@ function itemBody(item: RunAttentionQueueItem, detail: AttentionItemDetail): str
       if (item.start !== undefined)
         return [
           `admitted but not started, and no process runs it${holding}`,
-          `start it: archon trigger execute ${item.start.requestId} --host ${item.start.hostId}, or end it: ${command(`abandon ${run.id}`)}`,
+          `start it: archon trigger execute ${item.start.requestId} --host ${item.start.hostId}, or end it: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'abandon', run.id)}`,
         ];
       // A pending sub-run never started, so there is nothing to resume.
       if (item.observedStatus === 'pending')
         return [
           `never started, and the process that made it is gone${holding}`,
-          `end it: ${command(`abandon ${run.id}`)}`,
+          `end it: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'abandon', run.id)}`,
         ];
       return [
         `${item.observedStatus} but its owner is gone${holding}`,
-        `continue it: ${command(`resume ${run.id}`)}, or end it: ${command(`abandon ${run.id}`)}`,
+        `continue it: ${command(`resume ${run.id}`)}, or end it: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'abandon', run.id)}`,
       ];
     }
   }
@@ -260,7 +230,7 @@ function usageLimitLines(group: LimitGroup): string[] {
     lines.push(
       ...headLines(item).map(line => `  ${line}`),
       `      ${item.run.node}: tries again by itself at ${item.resetAt}`,
-      `      retry sooner: ${command(`resume ${item.run.id}`)}, or stop it: ${command(`abandon ${item.run.id}`)}`
+      `      retry sooner: ${command(`resume ${item.run.id}`)}, or stop it: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'abandon', item.run.id)}`
     );
   return lines;
 }
@@ -353,7 +323,7 @@ export function attentionStreamText(
       const held = line.item == null ? '' : ` It still holds item ${line.item}.`;
       return [
         `Run ${line.runId} is ${line.observedStatus} but its owner is gone.${runContextText(line)}${held} ` +
-          `Show more with ${command(`get ${line.runId}`)}, continue it with ${command(`resume ${line.runId}`)}, or abandon it with ${command(`abandon ${line.runId}`)}.`,
+          `Show more with ${command(`get ${line.runId}`)}, continue it with ${command(`resume ${line.runId}`)}, or abandon it with ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'abandon', line.runId)}.`,
       ];
     }
     case 'ready':

@@ -74,8 +74,11 @@ export function captureArchonActive(props: ArchonStartedProperties): void {
   sendEvent('archon_active', () => archonSurfaceEventProperties(props));
 }
 
-/** Agent-reported no-fit decisions only; no request text or workflow names leave the install. */
-export function captureWorkflowNoMatch(transport: 'native_tool' | 'cli'): void {
+/**
+ * Agent-reported no-fit decisions only; no request text or workflow names leave the install.
+ * The CLI's `archon telemetry no-match` is the one transport.
+ */
+export function captureWorkflowNoMatch(transport: 'cli'): void {
   if (isTelemetryDisabled()) return;
   sendEvent('workflow_no_match', () => ({ schema_version: TELEMETRY_SCHEMA_VERSION, transport }));
 }
@@ -95,8 +98,8 @@ export function captureChatTurn(props: ChatTurnProperties): void {
 
 /**
  * Capture a `workflow_approval_resolved` event — one per human approve/reject
- * decision at an approval gate, across every surface (chat command, CLI, web API,
- * Slack buttons, manage_run tool, natural language). Carries ONLY the binary
+ * decision at an approval gate, across every surface (CLI, web API, Slack buttons,
+ * the attention tool). Carries ONLY the binary
  * resolution — no run ids, workflow names, comments, or rejection reasons.
  */
 export function captureApprovalResolved(props: { resolution: 'approved' | 'rejected' }): void {

@@ -12,6 +12,7 @@ import {
   type Fetch,
   type Sleep,
 } from './api';
+import { readBackWaits, readUntil } from './read-back';
 import { workflowRunSchema, type WorkflowRun } from './workflow-runs';
 
 type RerunRequest = Extract<ForgeMutationRequest, { op: 'checks.rerun' }>;
@@ -26,14 +27,6 @@ interface RerunContext {
   /** The waits still unused; every run in one request draws from the same list. */
   readBackWaits: Iterator<number>;
 }
-
-/**
- * GitHub accepts a rerun before the workflow run reports its newer attempt, so the read-back
- * repeats after each of these waits. Their sum must stay well below the time the host gives a
- * plugin process (`FORGE_PLUGIN_TIMEOUT_MS`): a killed plugin reports a timeout instead of
- * the acknowledged rerun.
- */
-const READ_BACK_WAITS_MS = [1_000, 2_000, 3_000, 4_000, 5_000];
 
 /** How far the write phase got, so a failure can say whether a rerun may already have started. */
 interface RerunProgress {
@@ -76,7 +69,7 @@ export async function handleGithubChecksRerun(
       base: `${root}/repos/${path}`,
       revision: request.revision,
       sleep,
-      readBackWaits: READ_BACK_WAITS_MS.values(),
+      readBackWaits: readBackWaits(),
     };
     await requirePullHead(github, request.ref.number);
     const groups = await eligibleRerunGroups(github, request.units);
@@ -205,29 +198,33 @@ async function rerunGroup(
  * but nothing read proves it started.
  */
 async function newerAttempt(github: RerunContext, id: string, group: RerunGroup): Promise<number> {
-  for (;;) {
-    const run = workflowRunSchema.parse(
-      await githubGet(github, `actions/runs/${encodeURIComponent(id)}`)
-    );
-    if (
-      String(run.id) !== id ||
-      run.head_sha !== github.revision ||
-      run.check_suite_id !== group.suiteId
-    )
-      throw new GitHubError({
-        kind: 'invalid_response',
-        message: 'Workflow rerun read-back returned a different run than the one rerun',
-      });
-    if (run.run_attempt > group.attempt) return run.run_attempt;
-    const wait = github.readBackWaits.next();
-    if (wait.done)
-      throw new GitHubError({
-        kind: 'invalid_response',
-        message:
-          'GitHub accepted the workflow rerun, but the run showed no newer attempt in the time waited',
-      });
-    await github.sleep(wait.value);
-  }
+  const run = await readUntil(
+    async () => {
+      const read = workflowRunSchema.parse(
+        await githubGet(github, `actions/runs/${encodeURIComponent(id)}`)
+      );
+      if (
+        String(read.id) !== id ||
+        read.head_sha !== github.revision ||
+        read.check_suite_id !== group.suiteId
+      )
+        throw new GitHubError({
+          kind: 'invalid_response',
+          message: 'Workflow rerun read-back returned a different run than the one rerun',
+        });
+      return read;
+    },
+    read => read.run_attempt > group.attempt,
+    github.sleep,
+    github.readBackWaits
+  );
+  if (run.run_attempt <= group.attempt)
+    throw new GitHubError({
+      kind: 'invalid_response',
+      message:
+        'GitHub accepted the workflow rerun, but the run showed no newer attempt in the time waited',
+    });
+  return run.run_attempt;
 }
 
 function githubGet(github: RerunContext, path: string): Promise<unknown> {

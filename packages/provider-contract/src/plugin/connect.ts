@@ -1,10 +1,11 @@
 import { z } from 'zod';
 import { nativeToolInputParser } from '../native-tools';
 import {
+  listModelsRequestSchema,
   providerDiagnosticsSchema,
-  providerModelListSchema,
+  providerModelCatalogSchema,
   type ProviderDiagnostics,
-  type ProviderModelList,
+  type ProviderModelCatalog,
 } from '../information';
 import type { IAgentProvider, SendQueryOptions } from '../agent-provider';
 import { credentialStatusSchema, type CredentialStatus } from '../credential-status';
@@ -14,9 +15,8 @@ import { PluginProtocolError, PluginRpc, type PluginIO } from './rpc';
 import {
   PROVIDER_PLUGIN_PROTOCOL,
   diagnoseRequestSchema,
-  listModelsRequestSchema,
   chunkNotificationSchema,
-  credentialRotatedRequestSchema,
+  currentCredentialRequestSchema,
   toolCallRequestSchema,
   logNotificationSchema,
   type ProviderLog,
@@ -37,14 +37,13 @@ export interface ConnectedProvider extends IAgentProvider {
     request: Parameters<NonNullable<IAgentProvider['resolveCredentialModel']>>[0]
   ): Promise<string | undefined>;
   diagnose: NonNullable<IAgentProvider['diagnose']>;
-  listModels: NonNullable<IAgentProvider['listModels']>;
   close(): Promise<void>;
 }
 
 interface Turn {
   controller: ReadableStreamDefaultController<ProviderChunk>;
   tools: NonNullable<SendQueryOptions['nativeTools']>;
-  onCredentialRotated: SendQueryOptions['onUserCredentialRotated'];
+  currentCredential: SendQueryOptions['currentUserCredential'];
   settled: ProviderSettled | undefined;
   ended: boolean;
   cancelled: boolean;
@@ -104,14 +103,12 @@ export async function connectProvider(
     const call = providerCallId === undefined ? undefined : { providerCallId };
     return { text: await tool.handler(parsed.data, call) };
   });
-  rpc.handle('_archon/credential_rotated', async raw => {
-    const { sessionId, credential } = rpc.parse(credentialRotatedRequestSchema, raw);
+  rpc.handle('_archon/current_credential', async raw => {
+    const { sessionId, vendor } = rpc.parse(currentCredentialRequestSchema, raw);
     const turn = turns.get(sessionId);
-    // A rotation can land while the turn is unwinding, so only an unknown session refuses.
-    if (!turn) throw rpc.error('credential rotation names an unknown session');
-    if (!turn.onCredentialRotated) throw rpc.error('the host takes no credential rotation');
-    await turn.onCredentialRotated(credential);
-    return {};
+    if (!turn) throw rpc.error('current credential request names an unknown session');
+    if (!turn.currentCredential) throw rpc.error('the turn has no delivered credentials');
+    return { credential: await turn.currentCredential(vendor) };
   });
   rpc.on('_archon/log', raw => {
     const record = rpc.parse(logNotificationSchema, raw);
@@ -176,13 +173,20 @@ export async function connectProvider(
         request.signal
       );
     },
-    async listModels(request): Promise<ProviderModelList> {
+    // The env stays out of the request, as a host turn's does: the process host starts the
+    // plugin with it, and `serveProvider` hands the provider its own process env.
+    async listModels(request): Promise<ProviderModelCatalog> {
       request.signal.throwIfAborted();
       return abortable(
         rpc.request(
           '_archon/list_models',
-          listModelsRequestSchema.parse({}),
-          providerModelListSchema
+          listModelsRequestSchema.parse({
+            scope: request.scope,
+            assistantConfig: omitUndefinedFields(request.assistantConfig),
+            userCredentialEnvKeys: request.userCredentialEnvKeys,
+            userCredentials: request.userCredentials,
+          }),
+          providerModelCatalogSchema
         ),
         request.signal
       );
@@ -253,7 +257,7 @@ export async function connectProvider(
           turn = {
             controller,
             tools: options.nativeTools ?? [],
-            onCredentialRotated: options.onUserCredentialRotated,
+            currentCredential: options.currentUserCredential,
             settled: undefined,
             ended: false,
             cancelled: false,

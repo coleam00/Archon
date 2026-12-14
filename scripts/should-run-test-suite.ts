@@ -325,6 +325,7 @@ const PUSH_ONLY_MODES = {
   ],
   'serve-binary': [
     'scripts/build-binaries.sh',
+    'scripts/plugin-companion-sources.ts',
     'scripts/smoke-serve.ts',
     'packages/core/src/test/provider-plugin-smoke.ts',
   ],

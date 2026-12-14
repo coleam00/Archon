@@ -41,6 +41,7 @@ import {
   type ScopeFiles,
 } from './workflow-discovery/scopes';
 import { getLog } from './workflow-discovery/log';
+import { liveFiles } from './workflow-discovery/files';
 import { configEnvVarNames, configuredEnvNames } from './workflow-discovery/env-names';
 // Re-exported here because this is the module callers already import to discover with.
 export { liveSourceRoots } from './workflow-source';
@@ -108,6 +109,7 @@ export async function discoverWorkflows(
     },
     allErrors: [],
     admittedRun: options.admittedRun,
+    files: liveFiles,
   };
   // Map of filename -> workflow + source + parse warnings, for deduplication.
   // A later scope's `set()` replaces all three together, so a clean project file

@@ -1,5 +1,4 @@
 // Container isolation environments (folder-project container backend).
-import type { WorkflowRunStatus } from '@archon/workflows/schemas/workflow-run';
 import { ContainerBackend } from '@archon/isolation';
 import type { CheckoutHolder, ContainerBackendConfig, IIsolationStore } from '@archon/isolation';
 import {
@@ -11,6 +10,7 @@ import * as isolationEnvDb from '../../db/isolation-environments';
 import * as workflowDb from '../../db/workflows';
 import { readCheckoutHolders } from '../../db/isolation-env-users';
 import { getLog } from './log';
+import type { ContainerCleanupReport, ContainerEnvSummary } from './reports';
 import { createRunResourceRelease } from './run-verification-images';
 
 /**
@@ -24,21 +24,6 @@ const CLEANUP_PLACEHOLDER_CONTAINER_CONFIG: ContainerBackendConfig = {
   memoryMb: 4096,
   pidsLimit: 512,
 };
-
-export interface ContainerEnvSummary {
-  envId: string;
-  codebaseName: string;
-  workingPath: string;
-  ageDays: number;
-  runId: string | null;
-  runStatus: WorkflowRunStatus | 'lookup-failed' | null;
-}
-
-export interface ContainerCleanupReport {
-  removed: string[];
-  skipped: { id: string; reason: string }[];
-  errors: { id: string; error: string }[];
-}
 
 /**
  * Immediately reclaim (destroy) a single container isolation environment by id —
@@ -96,14 +81,18 @@ export async function listContainerEnvironments(): Promise<readonly ContainerEnv
  * paused, or failed-but-resumable — is NEVER touched: it is awaited state, not
  * garbage (No-Autonomous-Lifecycle-Mutation Across Process Boundaries), and is
  * surfaced by `isolation list` with its age instead. All pruning is label-scoped
- * (via the tracking row), never a bare `docker prune`.
+ * (via the tracking row), never a bare `docker prune`. Reaps one project's containers, so
+ * the stale sweep reports and isolates each project on its own.
  */
 export async function reapContainerEnvironments(
-  daysStale: number
+  daysStale: number,
+  codebaseId: string
 ): Promise<ContainerCleanupReport> {
   getRegisteredPlatformPolicies();
   const report: ContainerCleanupReport = { removed: [], skipped: [], errors: [] };
-  const rows = await isolationEnvDb.listActiveContainerEnvironments();
+  const rows = (await isolationEnvDb.listActiveContainerEnvironments()).filter(
+    row => row.codebase_id === codebaseId
+  );
   if (rows.length === 0) return report;
 
   const backend = new ContainerBackend({

@@ -9,7 +9,7 @@
  */
 
 import { readFileSync } from 'node:fs';
-import { forge, type ForgeOperations } from 'archon:script';
+import { artifactsDir, forge, type ForgeOperations } from 'archon:script';
 import { type PrRecord, type QualifiedPr } from './identity.ts';
 import { record } from './inputs.ts';
 
@@ -155,8 +155,24 @@ export interface CommentSubject {
  * not there yet and replacing it in place when it is. More than one marked comment
  * is a conflict the forge refuses: guessing which one is canonical would silently
  * abandon the other.
+ *
+ * A comment is public, so one that names the run's artifacts directory or the
+ * node's checkout is refused rather than posted or edited: either path is a host
+ * path no reader can open, and it publishes the host's user name and layout. The
+ * check is on those two exact values, not on a path pattern, so a repository
+ * path or a path a document quotes still publishes. Separators are compared as
+ * `/`, because a Windows path reaches text written either way.
  */
 export function upsertComment(subject: CommentSubject, marker: string, body: string): { readonly url: string } {
+  const slashed = (text: string): string => text.replaceAll('\\', '/');
+  for (const [name, path] of [
+    ["the run's artifacts directory", artifactsDir()],
+    ['the checkout', process.cwd()],
+  ] as const) {
+    if (slashed(body).includes(slashed(path))) {
+      throw new Error(`the comment names a local path (${name}: ${path}); refusing to publish it`);
+    }
+  }
   const ref = { repo: subject.ref.repo, number: subject.ref.number };
   // A pull request keeps the original operation, so a plugin that predates
   // subjects still publishes reviews; an issue needs the subject form.

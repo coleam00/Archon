@@ -3,13 +3,13 @@
  * `trigger check` and `pack bindings --apply` read back from it which file the job fires.
  */
 import { resolve } from 'node:path';
-import { cliProgramArguments } from '../utils/cli-program-arguments';
+import { scheduledCliProgramArguments } from '../utils/cli-program-arguments';
 
 /** The arguments a timer's job runs: `trigger fire` on its binding file. */
 export function timerProgramArguments(configPath: string): [string, ...string[]] {
   // `--config`, not `--binding`: the job an earlier release installed under the same id
   // spells it that way, and a reinstall compares the definitions before replacing one.
-  return [...cliProgramArguments(), 'trigger', 'fire', '--config', configPath];
+  return [...scheduledCliProgramArguments(), 'trigger', 'fire', '--config', configPath];
 }
 
 /** The config path a timer's `trigger fire` job names, whatever flag `schedule install` wrote it with. */

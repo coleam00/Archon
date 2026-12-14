@@ -2,7 +2,7 @@
  * How a DAG pass ends once its layers have run: the node-outcome tally, the failure and
  * usage-limit dispositions, the write-back gate, and the completion write.
  */
-import type { RunEndedFacts, RunEndedStarts, WorkflowDeps } from '../deps';
+import type { RunEndedStarts, WorkflowDeps } from '../deps';
 import type {
   NodeOutput,
   ResolvedWorkflow,
@@ -24,17 +24,18 @@ import { getWorkflowEventEmitter } from '../event-emitter';
 import { requireTerminalStatusWrite } from '../terminal-status-write';
 import { failRun } from './fail-run';
 import { rootOutputFields, type DeclaredOutputPaths, type JsonValue } from '../output-ref';
-import { declaredOutcome, readCompletedOutcome } from '../completed-outcome';
+import { declaredOutcome, readCompletedOutcome, runEndedFacts } from '../completed-outcome';
 import { readCompletedItemFacts, type CompletedItemFacts } from '../completed-asks';
 import {
   asksCheckoutMetadata,
   type AsksCheckout,
   type SourceReceiptAcceptance,
 } from '../schemas/resource-start';
+import { refusedStartRetryable } from '../schemas/binding-refusal';
 import { keepHandedOff } from './handed-off-worktree';
+import { retryLine } from '../attention-text';
 import { readRunStatusAtBoundary } from './run-control';
 import { packWakeTakesCheckout } from '../pack-graph';
-import { resolveRunInputs } from './references';
 import { logWorkflowComplete, logWorkflowError, type WorkflowUsage } from '../logger';
 import { isProviderLimit, rootFailures, type ProviderLimitFailure } from '../executor-shared';
 import { safeSendMessage } from '../platform-messages';
@@ -111,16 +112,16 @@ export async function finishRun(
   // Check if status was changed externally (e.g. cancelled) before marking complete.
   if (await skipIfStatusChanged(deps, workflowRun, 'dag.skip_complete_status_changed')) return;
 
-  // Container write-back gate (Phase C): all nodes succeeded — before completing,
-  // present the overlay diff and (unless auto) pause for approval. This is an
-  // ENGINE-level gate with no DAG node. On the FIRST arrival it either pauses
-  // (approve policy, non-empty diff) or applies (auto / has changes) / skips
-  // (empty diff). On a RESUME after the decision, the DAG re-ran with every node
-  // skipped and lands here again with `pending_writeback` set — it applies or
-  // discards and falls through to completion. A pause receipt short-circuits after
-  // the suspension attempt; other outcomes fall through to completeWorkflowRun.
-  // The result is read before the write-back gate, so a returns node that broke its
-  // declared outcome or asks fails the run before anyone is asked to approve its changes.
+  // Container write-back (Phase C): all nodes succeeded — before completing, present
+  // the overlay diff and (unless auto) pause at the write-back attention wait. The
+  // engine raises that wait itself; it has no DAG node. On the FIRST arrival it either
+  // pauses (approve policy, non-empty diff) or applies (auto) / skips (empty diff). On a
+  // RESUME after the wait was answered, the DAG re-ran with every node skipped and lands
+  // here again with `pending_writeback` set — it applies or discards and falls through
+  // to completion. A pause receipt short-circuits after the suspension attempt; other
+  // outcomes fall through to completeWorkflowRun. The result is read before write-back,
+  // so a returns node that broke its declared outcome or asks fails the run before
+  // anyone is asked to approve its changes.
   const returned = await readReturnedResult(ctx, runTranscriptUsage);
   if (returned === undefined) return;
   const { outcome } = returned;
@@ -236,10 +237,17 @@ async function reportUnstartedStages(
 ): Promise<void> {
   for (const accepted of receipts) {
     if (accepted.outcome === 'matched') continue;
+    // The retry is offered only on a refused binding that recorded its start.
+    const retries = (accepted.evaluatedBindings ?? [])
+      .filter(
+        binding =>
+          binding.status === 'rejected' && refusedStartRetryable(binding.intent, binding.refused)
+      )
+      .map(binding => `; ${retryLine(accepted.receipt.id, binding.bindingId)}`);
     await safeSendMessage(
       ctx.platform,
       ctx.conversationId,
-      `\u26a0\ufe0f The next stage was not started: ${accepted.reason ?? 'its binding was rejected'}. Receipt ${accepted.receipt.id} records it (archon trigger inspect ${accepted.receipt.id}). Fix what it names, then start the stage again: for a binding that maps inputs, with archon trigger fire --item <key>; for one that takes this run's checkout (on.runEnded.checkout), which a fire refuses, run '${ctx.workflow.name}' again on the item in a worktree, and its end starts the stage.`,
+      `\u26a0\ufe0f The next stage was not started: ${accepted.reason ?? 'its binding was rejected'}. Receipt ${accepted.receipt.id} records it (archon trigger inspect ${accepted.receipt.id})${retries.join('')}. To start it by hand, as after a fix to the trigger file: archon trigger fire --item <key>, or for one that takes this run's checkout (on.runEnded.checkout), which a fire refuses, run '${ctx.workflow.name}' again on the item in a worktree, and its end starts the stage.`,
       { workflowId: ctx.workflowRun.id }
     );
   }
@@ -300,29 +308,6 @@ async function readHandOffs(
     );
     return undefined;
   }
-}
-
-/** The ended run as a run-ended binding reads it: its result, inputs and declarations. */
-function runEndedFacts(
-  workflow: ResolvedWorkflow,
-  workflowRun: WorkflowRun,
-  outcome: RunCompletedOutcome,
-  result: JsonValue | undefined
-): RunEndedFacts {
-  const declared = declaredOutcome(workflow);
-  // Unreachable: a run completes with an outcome only when its workflow declares one.
-  if (declared === undefined) throw new Error(`Workflow '${workflow.name}' declares no outcome`);
-  return {
-    run: workflowRun,
-    declaredInputs: [
-      ...Object.keys(workflow.inputs ?? {}),
-      ...Object.keys(workflow.pack?.settings ?? {}),
-    ],
-    outcomeForm: declared.form,
-    outcome,
-    result,
-    inputs: resolveRunInputs(workflowRun) ?? {},
-  };
 }
 
 /**

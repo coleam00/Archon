@@ -8,7 +8,7 @@ import type {
   WorkItemList,
   WorkItemOpened,
 } from '@archon/forge';
-import type { ItemWaitSubject } from './schemas/item-wait';
+import { type ItemWaitAbout, type ItemWaitSubject, itemWaitAboutSchema } from './schemas/item-wait';
 import { sourceReceiptAcceptanceSchema } from './schemas/resource-start';
 
 export interface WebhookSourceRequest {
@@ -47,11 +47,13 @@ export type WebhookSourceResult = z.infer<typeof webhookSourceResultSchema>;
 export interface ObservedItemWait {
   workflowName: string;
   event: string;
-  about: string;
+  about: ItemWaitAbout;
   /** The issue or pull request the wait names, or null when it names none. */
   subject: ItemWaitSubject | null;
   /** The key of the item the wait is on. */
   itemKey: string;
+  /** The run that left the wait. */
+  runId: string;
   /** The repository URL of the project of the run that left the wait, when it has one. */
   remote: string | null;
   /**
@@ -134,7 +136,8 @@ export const unservedBindingsSchema = z.array(unservedBindingSchema);
 
 /**
  * The forge reads a source may make while it observes. Each refuses what nothing passed to
- * the same call names: a commit a wait is about; a pull request (its reviews, or its checks
+ * the same call names: a commit a wait is about; the head of a branch a wait is about; a
+ * pull request (its reviews, or its checks
  * with the checks its base requires) a wait names as its subject, or whose number ends the
  * key of an item a wait is on; the open items of a repository with a label a declared read
  * names; and when a label was added to an issue or pull request that list returned in the
@@ -142,6 +145,11 @@ export const unservedBindingsSchema = z.array(unservedBindingSchema);
  */
 export interface SourceForgeReader {
   commitChecks(input: { remote: string; revision: string }): Promise<CommitChecksObservation>;
+  /**
+   * The checks on the head of `branch`, the ones its pushes ran, with the checks the branch
+   * requires. `revision` on the answer is the head that was read.
+   */
+  branchChecks(input: { remote: string; branch: string }): Promise<CommitChecksObservation>;
   prReviews(input: { remote: string; number: number }): Promise<PrReviewsObservation>;
   /** A commit's checks, with the checks the base of the pull request `number` requires. */
   prChecks(input: { remote: string; number: number; revision: string }): Promise<ChecksObservation>;
@@ -164,7 +172,12 @@ export interface SourceForgeReader {
 }
 
 const observedWaitSchema = z
-  .object({ workflowName: z.string(), event: z.string(), about: z.string(), itemKey: z.string() })
+  .object({
+    workflowName: z.string(),
+    event: z.string(),
+    about: itemWaitAboutSchema,
+    itemKey: z.string(),
+  })
   .strict();
 
 export const sourceObservationSchema = z

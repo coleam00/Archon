@@ -2,7 +2,7 @@
 import { beforeAll, beforeEach, afterEach, mock } from 'bun:test';
 import { mkdtempSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { isDocker } from '@archon/paths';
 import { removeTempTree } from '@archon/paths/test-utils';
 import {
@@ -81,8 +81,15 @@ mock.module('@archon/paths', () => ({
   createLogger: mock(() => mockLogger),
   expandTilde: mockExpandTilde,
   isDocker,
+  // The real resolution order, with testHome in place of ~/.archon.
   getArchonHome: mock((env: NodeJS.ProcessEnv = process.env) =>
-    isDocker(env) ? '/.archon' : env.ARCHON_HOME ? mockExpandTilde(env.ARCHON_HOME) : testHome
+    isDocker(env)
+      ? '/.archon'
+      : env.ARCHON_HOME
+        ? resolve(mockExpandTilde(env.ARCHON_HOME))
+        : env.ARCHON_INSTALL_HOME
+          ? resolve(mockExpandTilde(env.ARCHON_INSTALL_HOME))
+          : testHome
   ),
   getProjectStoragePaths: getProjectStoragePathsReal,
   getRunArtifactsDirForRoot: getRunArtifactsDirForRootReal,

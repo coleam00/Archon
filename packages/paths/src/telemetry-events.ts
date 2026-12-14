@@ -4,7 +4,7 @@
  * event/property inventory.
  */
 import { createHash } from 'crypto';
-import { isDocker } from './home-paths';
+import { resolveInstallKind, type InstallKind } from './install-kind';
 import { BUNDLED_GIT_COMMIT, BUNDLED_IS_BINARY, BUNDLED_VERSION } from './bundled-build';
 import { readSourceCommit } from './source-commit';
 import { getTelemetryId } from './telemetry-consent';
@@ -28,18 +28,16 @@ export const PRIVACY_INVARIANTS = {
   $ip: '',
 } as const;
 
-/** How this Archon was installed, from build constants and the Docker env marker. */
+/** How this Archon was installed, coarsened to what telemetry reports. */
 export type InstallChannel = 'binary' | 'docker' | 'source';
 
 /**
- * `binary` wins because a compiled build can also run inside a container;
- * `docker` means the source tree running in Archon's image (`ARCHON_DOCKER`).
- * Never derived from a filesystem path.
+ * Telemetry reports both compiled kinds as `binary`, so the wire values stay as they were
+ * before `InstallKind` told Homebrew from the quick installer.
  * @internal exported for tests
  */
-export function resolveInstallChannel(env: NodeJS.ProcessEnv = process.env): InstallChannel {
-  if (BUNDLED_IS_BINARY) return 'binary';
-  return isDocker(env) ? 'docker' : 'source';
+export function resolveInstallChannel(kind: InstallKind = resolveInstallKind()): InstallChannel {
+  return kind === 'homebrew' || kind === 'quick-installer' ? 'binary' : kind;
 }
 
 /**

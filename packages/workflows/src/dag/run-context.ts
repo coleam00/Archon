@@ -5,6 +5,7 @@ import type { InteractionAdmission } from '../interaction-admission';
 import { newNodeInvocation, startNodeExecution } from '../node-execution';
 import { observeCheckout } from '../checkout-observation';
 import { buildAiNodeEnvironment, hostCliEnvironment } from '../exec-environment';
+import { agentArchonHomeEnv } from '@archon/paths/archon-paths';
 import type { NodeExecutionResult } from '../node-record-serialization';
 import type { FanOutFrame, NodeExecutionRecord, NodeInvocation } from '../schemas/node-execution';
 import type { CheckoutObservation } from '../schemas/checkout-observation';
@@ -378,7 +379,9 @@ export function aiNodeEnvironment(
 ): Record<string, string> {
   return buildAiNodeEnvironment(
     execution,
-    hostCliEnvironment(ctx.execContext, ctx.config.envVars ?? {})
+    hostCliEnvironment(ctx.execContext, ctx.config.envVars ?? {}),
+    // The engine's own home: project env cannot move the install a node acts on.
+    agentArchonHomeEnv()
   );
 }
 

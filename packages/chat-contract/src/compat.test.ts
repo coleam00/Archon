@@ -58,6 +58,7 @@ const runEvents: ChatRunEvent[] = [
     message: 'Choose',
     decisions: [{ id: 'ship', label: 'Ship it' }],
     pauseId: 'pause',
+    ref: 'run:pause',
     authoredOutcome: 'succeeded',
   },
   {
@@ -79,6 +80,7 @@ const notices: ChatAttentionNoticeRequest[] = [
       workflowName: 'nightly',
       nodeId: 'review',
       pauseId: 'pause',
+      ref: 'run:pause',
       gateType: 'approval',
       message: 'Review',
       decisions: [{ id: 'approve', label: 'Approve' }],
@@ -92,6 +94,7 @@ const notices: ChatAttentionNoticeRequest[] = [
       workflowName: 'nightly',
       nodeId: 'hold',
       pauseId: 'pause',
+      ref: 'run:pause',
       message: 'Pick',
       form: 'select',
       options: [{ id: 'a', label: 'A' }],
@@ -141,16 +144,6 @@ test("a continuation refusal is additive: a baseline plugin parses the host's re
 test('the current parser keeps a refusal of a kind it does not know on every result that continues', () => {
   const refusal = { kind: 'a_kind_from_a_newer_host', message: 'why' };
   const results = [
-    { kind: 'approved', type: 'approval_gate', resumed: false, refusal },
-    {
-      kind: 'rejected',
-      cancelled: false,
-      maxAttemptsReached: false,
-      writeBack: false,
-      newMode: true,
-      resumed: false,
-      refusal,
-    },
     { kind: 'answered', resumed: false, refusal },
     { kind: 'resumed', resumed: false, refusal },
   ];

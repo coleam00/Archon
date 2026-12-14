@@ -6,19 +6,15 @@ import { deprecatedField, deprecatedFields } from './field-deprecation';
 test('live authored fields project nested paths, original releases and shared owners', () => {
   const fields = nodeFieldDeprecations();
   expect(fields.map(field => [field.path, field.metadata.since])).toEqual([
-    [['loop', 'until'], '0.10.0'],
     [['loop', 'interactive'], '0.10.0'],
-    [['loop_group', 'until'], '0.10.0'],
     [['loop_group', 'interactive'], '0.10.0'],
     [['approval'], '0.12.0'],
     [['approval', 'decisions'], '0.12.0'],
     [['approval', 'capture_response'], '0.10.0'],
     [['approval', 'on_reject'], '0.10.0'],
   ]);
-  const untils = fields.filter(field => field.metadata.kind === 'prose_until');
-  expect(untils[0].schema).toBe(untils[1].schema);
-  expect(untils[0].replacement).toContain('loop.until_field');
-  expect(untils[1].replacement).not.toContain('until_field');
+  const interactives = fields.filter(field => field.path[1] === 'interactive');
+  expect(interactives[0].schema).toBe(interactives[1].schema);
 });
 
 test('only reachable declarations project, including optional wrappers and object children', () => {
@@ -44,9 +40,7 @@ test('only reachable declarations project, including optional wrappers and objec
 test('removing an accepted field removes its entire deprecation subtree', () => {
   const withoutApproval = deprecatedFields(dagNodeFlatSchema.omit({ approval: true }));
   expect(withoutApproval.map(field => field.path)).toEqual([
-    ['loop', 'until'],
     ['loop', 'interactive'],
-    ['loop_group', 'until'],
     ['loop_group', 'interactive'],
   ]);
 });

@@ -17,12 +17,13 @@ test('unsupported targets fail clearly', () => {
 });
 
 test('launch arguments round-trip paths with spaces and optional overrides', () => {
-  const options = { cliVersion: 'dev', port: 8080, webDistPath: '/web dist' };
+  const options = { cliVersion: 'dev', port: 8080, webDistPath: '/web dist', noWake: true };
   expect(parseServerLaunchArgv(serverLaunchArgv(options))).toEqual(options);
   expect(parseServerLaunchArgv(serverLaunchArgv({ cliVersion: 'dev' }))).toEqual({
     cliVersion: 'dev',
     port: undefined,
     webDistPath: undefined,
+    noWake: undefined,
   });
 });
 
@@ -33,7 +34,13 @@ test.each(['0', '65536', '1.5', 'invalid', ''])('rejects invalid port %s', port 
 });
 
 test.each(
-  [[], ['--cli-version', ''], ['--cli-version', 'dev', '--unknown'], ['positional']].map(args => ({
+  [
+    [],
+    ['--cli-version', ''],
+    ['--cli-version', 'dev', '--unknown'],
+    ['--cli-version', 'dev', '--no-wake=1'],
+    ['positional'],
+  ].map(args => ({
     args,
   }))
 )('rejects missing contracts and unsupported arguments: %j', ({ args }) => {

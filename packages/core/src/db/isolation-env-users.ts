@@ -437,6 +437,25 @@ export async function readClaimableRunPaths(): Promise<{ holder: CheckoutHolder;
   }));
 }
 
+/**
+ * The project's runs that are not terminal, newest first, wherever they work: in a worktree,
+ * in place in the project's checkout, or not yet started anywhere. Removing the project
+ * would leave each of them running without one.
+ */
+export async function readLiveProjectRuns(codebaseId: string): Promise<CheckoutHolder[]> {
+  const params: unknown[] = [codebaseId];
+  const terminal = sqlInList(params, TERMINAL_WORKFLOW_STATUSES);
+  const result = await pool.query<{ id: string; status: string }>(
+    `SELECT id, status FROM remote_agent_workflow_runs
+     WHERE codebase_id = $1 AND status NOT IN (${terminal})
+     ORDER BY started_at DESC`,
+    params
+  );
+  return result.rows.map(row =>
+    runHolder({ id: String(row.id), status: readWorkflowRunStatus(String(row.id), row.status) })
+  );
+}
+
 function toWaitingHandoff(row: {
   receipt_id: string | null;
   binding_id: string | null;

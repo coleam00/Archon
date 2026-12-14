@@ -29,12 +29,15 @@ import {
 } from './linked-starts.conformance-harness';
 import { describeSqlItemAskStartConformance } from './item-ask-starts.conformance';
 import { describeSqlItemAskConformance } from './item-asks.conformance';
-import { describeSqlRunDeleteConformance } from './workflow-run-delete.conformance';
 import {
   describeSqlRunEventRetentionConformance,
   replyChunk,
 } from './run-event-retention.conformance';
-import { describeSqlItemStopConformance } from './item-stops.conformance';
+import {
+  describeSqlItemStopConformance,
+  expectHandedOnOnce,
+  incompleteHandOff,
+} from './item-stops.conformance';
 import { describeSqlDerivedItemStopConformance } from './item-derived-stops.conformance';
 import { describeSqlUsageHistoryConformance } from './usage-history.conformance';
 import { describeSqlCheckoutGoneWakeConformance } from './checkout-gone-wake.conformance';
@@ -434,7 +437,6 @@ describe.skipIf(!baseUrl)('scratch PostgreSQL', () => {
   describeSqlItemEndConformance(makeHarness);
   describePostgresItemEndOverlap(makeHarness);
   describeSqlItemAskStartConformance(makeHarness);
-  describeSqlRunDeleteConformance(makeHarness);
   describeSqlRunEventRetentionConformance(makeHarness);
   describeSqlUsageHistoryConformance(makeHarness);
   describeSqlStartLimitConformance(makeHarness);
@@ -495,6 +497,42 @@ describe.skipIf(!baseUrl)('scratch PostgreSQL', () => {
       expect(await admit(first)).toEqual({ kind: 'run', id: second.run.id, holds: 'slot' });
     } finally {
       await endPgPool(other);
+      await harness.close();
+    }
+  });
+  // Each retry locks the run row before it reads the stop, so two that overlap serialize there:
+  // the second reads the stop the first left and replays it. A gate holds the row until both
+  // wait on it, so they really overlap.
+  test('two retries of one incomplete hand-off that overlap: one writes its start, the other replays it', async () => {
+    const harness = await makeHarness();
+    const gate = new Pool({ connectionString: harness.url, max: 1 });
+    let gateOpen = false;
+    try {
+      const { runId, file, handOn } = await incompleteHandOff(harness);
+      await gate.query('BEGIN');
+      gateOpen = true;
+      await gate.query('SELECT 1 FROM remote_agent_workflow_runs WHERE id = $1 FOR UPDATE', [
+        runId,
+      ]);
+      const raced = Promise.all([
+        harness.store.completeHandOff(handOn),
+        harness.store.completeHandOff(handOn),
+      ]);
+      for (let tries = 0; ; tries++) {
+        const waiting = await harness.db.query<{ n: number }>(
+          `SELECT count(*)::int AS n FROM pg_stat_activity
+           WHERE datname = current_database() AND wait_event_type = 'Lock'`
+        );
+        if ((waiting.rows[0]?.n ?? 0) >= 2) break;
+        if (tries > 200) throw new Error('Expected both retries to wait on the run row');
+        await new Promise(resolve => setTimeout(resolve, 25));
+      }
+      await gate.query('COMMIT');
+      gateOpen = false;
+      await expectHandedOnOnce(harness, await raced, runId, file);
+    } finally {
+      if (gateOpen) await gate.query('ROLLBACK');
+      await endPgPool(gate);
       await harness.close();
     }
   });
@@ -933,25 +971,6 @@ describe.skipIf(!baseUrl)('scratch PostgreSQL', () => {
       }
     }
   );
-  test('explicit deletion retains SQL feed payloads from an earlier cursor', async () => {
-    const harness = await makeHarness();
-    try {
-      const { store } = harness;
-      const run = await store.createWorkflowRun({ workflow_name: 'delete-feed', user_message: '' });
-      const head = await store.getWorkflowEventHead();
-      await store.cancelWorkflowRun(run.id);
-      const committed = await store.listWorkflowEvents(run.id);
-      const { deleteWorkflowRun } = await import('./workflows');
-      await deleteWorkflowRun(run.id);
-      expect(await store.getWorkflowRun(run.id)).toBeNull();
-      expect(await store.listWorkflowEvents(run.id)).toEqual([]);
-      expect(
-        (await store.readWorkflowEventsAfter(head, { limit: 1 })).events.map(row => row.event)
-      ).toEqual(committed);
-    } finally {
-      await harness.close();
-    }
-  });
   test('an event removed before commit retains final commit order in the archive', async () => {
     const harness = await makeHarness();
     try {

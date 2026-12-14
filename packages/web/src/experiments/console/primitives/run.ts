@@ -174,16 +174,28 @@ export function runPhaseStart(run: Pick<Run, 'startedAt' | 'activePhaseStartedAt
   return run.activePhaseStartedAt ?? run.startedAt;
 }
 
+/** The views a project has, each a route under the project; `runs` is the project root. */
+export type ProjectView =
+  | 'runs'
+  | 'overview'
+  | 'board'
+  | 'needs-you'
+  | 'chat'
+  | 'metrics'
+  | 'forge';
+
+/** A project's view. The one place a project URL is built and its id encoded. */
+export function projectPath(projectId: string, view: ProjectView = 'runs'): string {
+  const root = `/console/p/${encodeURIComponent(projectId)}`;
+  return view === 'runs' ? root : `${root}/${view}`;
+}
+
+/** A run's page: under its project, or at `/console/r/` for a run with none. */
 export function runDetailPath(run: Pick<Run, 'id' | 'projectId'>): string {
   const runId = encodeURIComponent(run.id);
   return run.projectId === null
     ? `/console/r/${runId}`
-    : `/console/p/${encodeURIComponent(run.projectId)}/r/${runId}`;
-}
-
-/** A project's board. */
-export function boardPath(projectId: string): string {
-  return `/console/p/${encodeURIComponent(projectId)}/board`;
+    : `${projectPath(run.projectId)}/r/${runId}`;
 }
 
 type WorkflowRun = components['schemas']['WorkflowRun'];
@@ -527,29 +539,22 @@ export interface TextEntry extends EntryFacts {
   lines: string[];
 }
 
-/** A stopped item: its card says why and links the run; the server's text holds the commands. */
+/** A stopped item: its card draws the server's text and links the run that stopped it. */
 export interface StoppedEntry extends EntryFacts {
   kind: 'stopped';
-  stop: Pick<
-    StoppedItem,
-    | 'stoppedIn'
-    | 'summary'
-    | 'checkout'
-    | 'limit'
-    | 'refused'
-    | 'handOffIncomplete'
-    | 'failed'
-    | 'cancelled'
-  >;
+  lines: string[];
+  stoppedIn: Pick<StoppedItem['stoppedIn'], 'runId' | 'workflow'>;
 }
 
 /**
- * A failed run that stopped no item, one that observes its item or one on no item: its card says
- * why and offers resume and abandon.
+ * A failed run that stopped no item, one that observes its item or one on no item: its card
+ * draws the server's text, links the run and offers resume and abandon.
  */
 export interface RunFailedEntry extends EntryFacts {
   kind: 'run_failed';
-  failure: Pick<RunFailedItem, 'failedIn' | 'failed' | 'restart' | 'resumable'>;
+  lines: string[];
+  failedIn: RunFailedItem['failedIn'];
+  resumable: RunFailedItem['resumable'];
 }
 
 export type AttentionEntry = StalledEntry | StoppedEntry | RunFailedEntry | TextEntry;
@@ -570,7 +575,7 @@ export interface RunsAttention {
 }
 
 /**
- * The listed entries (`AttentionEntry`), with the server's text for each but a stall and a stop. An entry
+ * The listed entries (`AttentionEntry`), with the server's text for each but a stall. An entry
  * drawn from text the server did not send breaks the response's contract, so it throws rather
  * than vanish from the page.
  */
@@ -585,30 +590,16 @@ export function toAttentionEntries(
       const { run, quietSince, calls } = item;
       return { ...entry, kind: item.kind, stall: { run, quietSince, calls } };
     }
-    if (item.kind === 'stopped') {
-      const { stoppedIn, summary, checkout, limit, refused, handOffIncomplete, failed, cancelled } =
-        item;
-      return {
-        ...entry,
-        kind: item.kind,
-        stop: {
-          stoppedIn,
-          summary,
-          checkout,
-          limit,
-          refused,
-          handOffIncomplete,
-          failed,
-          cancelled,
-        },
-      };
-    }
-    if (item.kind === 'run_failed') {
-      const { failedIn, failed, restart, resumable } = item;
-      return { ...entry, kind: item.kind, failure: { failedIn, failed, restart, resumable } };
-    }
     const text = lines[ref];
     if (text === undefined) throw new Error(`Attention endpoint listed ${ref} without its text`);
+    if (item.kind === 'stopped') {
+      const { runId, workflow } = item.stoppedIn;
+      return { ...entry, kind: item.kind, lines: text, stoppedIn: { runId, workflow } };
+    }
+    if (item.kind === 'run_failed') {
+      const { failedIn, resumable } = item;
+      return { ...entry, kind: item.kind, lines: text, failedIn, resumable };
+    }
     return { ...entry, kind: item.kind, lines: text };
   });
 }

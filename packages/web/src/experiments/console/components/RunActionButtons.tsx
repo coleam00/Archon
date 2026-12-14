@@ -20,6 +20,32 @@ interface ActionButtonProps {
   onClick: () => void;
 }
 
+export function PauseButton({ busy, onClick }: ActionButtonProps): ReactElement {
+  return (
+    <button
+      type="button"
+      onClick={own(onClick)}
+      disabled={busy !== null}
+      className="rounded-lg border border-border-bright bg-surface-elevated px-4.5 py-2.5 text-console-13 font-semibold text-text-secondary transition-colors hover:bg-surface-hover hover:text-text-primary disabled:opacity-50"
+    >
+      {busy === 'pause' ? 'Pausing…' : 'Pause'}
+    </button>
+  );
+}
+
+export function CancelButton({ busy, onClick }: ActionButtonProps): ReactElement {
+  return (
+    <button
+      type="button"
+      onClick={own(onClick)}
+      disabled={busy !== null}
+      className="rounded-lg border border-error/40 px-4.5 py-2.5 text-console-13 font-semibold text-error transition-colors hover:bg-error/10 disabled:opacity-50"
+    >
+      {busy === 'cancel' ? 'Cancelling…' : 'Cancel'}
+    </button>
+  );
+}
+
 export function ResumeButton({ busy, onClick }: ActionButtonProps): ReactElement {
   return (
     <button

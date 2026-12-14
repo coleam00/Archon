@@ -7,9 +7,9 @@
  */
 import { hostname } from 'node:os';
 import {
-  isApprovalContext,
-  isFanOutBlockReleased,
+  isChildBlockReleased,
   isTerminalRunStatus,
+  readChildBlock,
   readExecutionOwner,
   runAttention,
   type ExecutionOwnerRecord,
@@ -38,7 +38,7 @@ export type RunResolution =
 
 type OwnerRequired = Extract<RunResolution, { kind: 'owner_required' }>;
 type AttentionResolution = Extract<RunResolution, { kind: 'attention' }>;
-type BlockedAttention = Extract<RunAttention, { kind: 'blocked_on_child' | 'blocked_on_children' }>;
+type BlockedAttention = Extract<RunAttention, { kind: 'blocked_on_children' }>;
 
 function unreadable(
   runId: string,
@@ -83,7 +83,7 @@ export interface RunExecutor {
  * when both record the same process. An unfinished sub-run's endpoint answers for that
  * sub-run alone. An ancestor with no record cannot be told apart, so it counts. For a finished
  * sub-run the question is who continues its parent, which the parent's own process can do too
- * (`continueReleasedFanOutParent`), so the parent counts whatever it records.
+ * (`continueReleasedBlockedParent`), so the parent counts whatever it records.
  */
 export async function runExecutor(
   store: RunExecutorReadStore,
@@ -143,8 +143,7 @@ export async function needsOwnProcess(
 ): Promise<boolean> {
   if (run.status !== 'paused') return !isTerminalRunStatus(run.status);
   const attention = runAttention(run);
-  if (attention?.kind !== 'blocked_on_child' && attention?.kind !== 'blocked_on_children')
-    return false;
+  if (attention?.kind !== 'blocked_on_children') return false;
   const resolution = await resolveRunAttention(store, run);
   return (
     resolution.kind === 'owner_required' &&
@@ -175,7 +174,7 @@ async function resolveFrom(
   visited: Set<string>
 ): Promise<RunResolution> {
   const attention = runAttention(current);
-  if (attention?.kind === 'blocked_on_child' || attention?.kind === 'blocked_on_children') {
+  if (attention?.kind === 'blocked_on_children') {
     return resolveBlockedRun(store, current, attention, rootId, visited);
   }
   const isRoot = current.id === rootId;
@@ -204,7 +203,7 @@ async function resolveBlockedRun(
   const read = await readBlockingChildren(store, attention, rootId, visited);
   if (read.kind === 'attention') return read;
   const { children } = read;
-  const released = isBlockReleased(current, attention, children);
+  const released = isBlockReleased(current, children);
   const ownerNeeded: OwnerRequired[] = [];
   for (const child of children) {
     if (!released && isTerminalRunStatus(child.status)) continue;
@@ -221,10 +220,8 @@ async function readBlockingChildren(
   rootId: string,
   visited: Set<string>
 ): Promise<{ kind: 'children'; children: WorkflowRun[] } | AttentionResolution> {
-  const childRunIds =
-    attention.kind === 'blocked_on_child' ? [attention.childRunId] : attention.childRunIds;
   const children: WorkflowRun[] = [];
-  for (const childRunId of childRunIds) {
+  for (const childRunId of attention.childRunIds) {
     if (visited.has(childRunId) || visited.size >= MAX_CHAIN_RUNS) {
       // Names the walk's root: the budget and the revisit are properties of this walk,
       // and a walk started from the run below would read that run's tree fine.
@@ -255,19 +252,14 @@ async function readBlockingChildren(
 }
 
 /**
- * A finished fan-out child's hook stands down until the gate is released, so until then
+ * A finished child's hook stands down until the block is released, so until then
  * nothing owns that child.
  */
-function isBlockReleased(
-  current: WorkflowRun,
-  attention: BlockedAttention,
-  children: readonly WorkflowRun[]
-): boolean {
-  if (attention.kind === 'blocked_on_child') return true;
-  const approval = current.metadata?.approval;
+function isBlockReleased(current: WorkflowRun, children: readonly WorkflowRun[]): boolean {
+  const block = readChildBlock(current);
   return (
-    isApprovalContext(approval) &&
-    isFanOutBlockReleased(approval, id => children.find(child => child.id === id)?.status)
+    block?.kind === 'block' &&
+    isChildBlockReleased(block, id => children.find(child => child.id === id)?.status)
   );
 }
 

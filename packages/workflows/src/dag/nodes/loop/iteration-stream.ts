@@ -5,7 +5,6 @@ import { STEP_IDLE_TIMEOUT_MS } from '../../../utils/idle-timeout';
 import { substituteWorkflowVariables } from '../../../workflow-variables';
 import { writeInvocationListings, type InvocationListings } from '../../../invocation-listings';
 import { getWorkflowEventEmitter } from '../../../event-emitter';
-import { stripCompletionTags } from '../../../executor-shared';
 import { safeSendMessage } from '../../../platform-messages';
 import { sumTokenUsage } from '../../usage';
 import { resolveRunInputs, nodeTemplateReferences } from '../../references';
@@ -301,7 +300,6 @@ function iterationTurn(
     attemptEvents: run.attemptEvents,
     nodeContext: run.msgContext,
     streamingMode: ctx.platform.getStreamingMode() === 'stream' ? 'stream' : 'silent',
-    presentText: text => stripCompletionTags(text, node.loop.until),
     abortController,
     idleTimeoutMs: node.idle_timeout ?? STEP_IDLE_TIMEOUT_MS,
     statusCheckAt: 0,
@@ -347,7 +345,7 @@ function attemptPrompt(
   // Build prompt — substituteWorkflowVariables throws if $BASE_BRANCH referenced but empty
   // Pass loopUserInput on the first resumed iteration; '' on all others (non-interactive
   // or subsequent iterations) so $LOOP_USER_INPUT substitutes to empty string explicitly.
-  // $LOOP_PREV_OUTPUT carries the previous iteration's cleaned output and is empty on
+  // $LOOP_PREV_OUTPUT carries the previous iteration's output and is empty on
   // the first iteration (no prior output exists).
   const { prompt } = substituteWorkflowVariables(
     run.promptTemplate,

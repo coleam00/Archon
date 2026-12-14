@@ -5,6 +5,12 @@ import {
   mockCreateAgentSession,
   type MockModelRuntime,
   mockModelRuntimeCreate,
+  mockCatalog,
+  runtimeOverrides,
+  mockCatalogError,
+  mockRefreshErrors,
+  mockStoredCredentialAccepted,
+  createMockModel,
   mockSessionList,
   mockDefineTool,
   consume,
@@ -12,6 +18,7 @@ import {
   readEnv,
   scriptedAgentEnd,
 } from './provider-test-fixture';
+import type { Api, Model } from '@earendil-works/pi-ai';
 import { overStreams } from '../../test/plugin';
 import { createProvider, descriptor } from './index';
 import { readFileSync } from 'node:fs';
@@ -196,7 +203,7 @@ describe('PiProvider contract', () => {
         resetScript(scriptedAgentEnd());
         let toolResult: unknown;
         mockCreateAgentSession.mockImplementationOnce(async options => {
-          const native = options?.customTools?.find(tool => tool.name === 'manage_run');
+          const native = options?.customTools?.find(tool => tool.name === 'sample_tool');
           expect(native).toBeDefined();
           const defined = mockDefineTool.mock.calls.at(-1)![0];
           expect(defined.name).toBe(native!.name);
@@ -209,7 +216,7 @@ describe('PiProvider contract', () => {
               model: 'google/gemini-2.5-pro',
               nativeTools: [
                 {
-                  name: 'manage_run',
+                  name: 'sample_tool',
                   description: 'Inspect a run',
                   inputSchema: { properties: { action: { kind: 'string' } }, required: ['action'] },
                   handler,
@@ -235,7 +242,7 @@ describe('PiProvider contract', () => {
   });
 
   test.each(['direct', 'transport'] as const)(
-    'Pi %s model listing propagates in-flight cancellation without caching an empty catalog',
+    'Pi %s model listing stops when the caller cancels',
     async mode => {
       const started = Promise.withResolvers<AbortSignal>();
       const runtimeCancelled = Promise.withResolvers<void>();
@@ -254,16 +261,15 @@ describe('PiProvider contract', () => {
           );
         });
       });
-      const direct = createProvider();
       const abort = new AbortController();
+      const request = { scope: 'install' as const, env: {}, signal: abort.signal };
       if (mode === 'direct') {
-        const pending = direct.listModels({ signal: abort.signal });
+        const pending = createProvider().listModels(request);
         expect(await started.promise).toBe(abort.signal);
         abort.abort(new Error('catalog deadline'));
-        await expect(pending).rejects.toThrow('catalog deadline');
+        expect(await pending).toEqual({ state: 'failed', reason: 'catalog deadline' });
       } else {
-        const remote = overStreams(createProvider, descriptor);
-        const pending = remote.listModels!({ signal: abort.signal });
+        const pending = overStreams(createProvider, descriptor).listModels(request);
         await started.promise;
         abort.abort(new Error('catalog deadline'));
         await expect(pending).rejects.toThrow('catalog deadline');
@@ -285,23 +291,189 @@ describe('PiProvider contract', () => {
     expect(diagnostics.checks.map(check => check.status)).toEqual(['ok', 'ok']);
     expect(await remote.diagnose!(request)).toEqual(diagnostics);
     expect(JSON.stringify(diagnostics)).not.toContain('p4-backend-secret');
+    const listing = { ...request, scope: 'install' as const, env: {} };
     const models = {
-      models: [
-        {
-          id: 'google/gemini-2.5-pro',
-          label: 'google/gemini-2.5-pro',
-          details: {
-            provider: 'google',
-            modelId: 'gemini-2.5-pro',
-            reasoning: false,
-            cost: { input: 0, output: 0 },
-            contextWindow: 128_000,
-          },
-        },
-      ],
+      state: 'models' as const,
+      models: [{ id: 'google/gemini-2.5-pro', label: 'google/gemini-2.5-pro' }],
     };
-    expect(await direct.listModels({ signal: new AbortController().signal })).toEqual(models);
-    expect(await remote.listModels!({ signal: new AbortController().signal })).toEqual(models);
+    expect(await direct.listModels(listing)).toEqual(models);
+    expect(await remote.listModels(listing)).toEqual(models);
+  });
+
+  test('Pi install listing with no backend login answers not_connected', async () => {
+    expect(
+      await createProvider().listModels({
+        scope: 'install',
+        env: {},
+        signal: new AbortController().signal,
+      })
+    ).toEqual({ state: 'not_connected' });
+  });
+
+  test('a Pi catalog that did not load is failed with its reason, not not_connected', async () => {
+    mockCatalogError.mockImplementationOnce(() => 'Failed to parse models.json');
+    expect(
+      await createProvider().listModels({
+        scope: 'install',
+        env: {},
+        signal: new AbortController().signal,
+      })
+    ).toEqual({ state: 'failed', reason: 'Failed to parse models.json' });
+  });
+
+  /** Runs `body` with the mock runtimes reporting `models` as Pi's catalog. */
+  async function withCatalog<T>(models: Model<Api>[], body: () => Promise<T>): Promise<T> {
+    mockCatalog.mockImplementation(() => models);
+    try {
+      return await body();
+    } finally {
+      mockCatalog.mockImplementation(() => [createMockModel('google', 'gemini-2.5-pro')]);
+    }
+  }
+
+  test('Pi user listing offers only what Pi accepts for the delivered backends, with their thinking levels', async () => {
+    // Pi's default saved catalog is the install's models-store.json. It holds a model only the
+    // install's own OpenRouter account sees, and a runtime reads it unless given another store.
+    const installOnly = createMockModel('openrouter', 'acme/install-account-only');
+    const installSavedCatalog = {
+      read: async (backend: string) =>
+        backend === 'openrouter' ? { models: [installOnly] } : undefined,
+    };
+    const fixtureCreate = mockModelRuntimeCreate.getMockImplementation();
+    if (!fixtureCreate) throw new Error('the fixture runtime has no implementation');
+    mockModelRuntimeCreate.mockImplementation(async options => {
+      const runtime = await fixtureCreate(options);
+      const saved = await (options?.modelsStore ?? installSavedCatalog).read('openrouter');
+      const savedIds = new Set(saved?.models.map(model => model.id));
+      const savedModels = [installOnly].filter(model => savedIds.has(model.id));
+      return {
+        ...runtime,
+        getModels: (backend?: string) => [
+          ...runtime.getModels(backend),
+          ...savedModels.filter(model => backend === undefined || model.provider === backend),
+        ],
+        // A saved model is available when Pi accepts its backend's credential.
+        getAvailable: async (...args: Parameters<MockModelRuntime['getAvailable']>) => {
+          const available = await runtime.getAvailable(...args);
+          return available.some(model => model.provider === 'openrouter')
+            ? [...available, ...savedModels]
+            : available;
+        },
+      };
+    });
+    // Pi counts the host's own Gemini and OpenRouter keys as available; they must not reach the
+    // user's list.
+    runtimeOverrides.google = 'host-backend-secret';
+    runtimeOverrides.openrouter = 'host-openrouter-secret';
+    const signal = new AbortController().signal;
+    try {
+      const [install, personal] = await withCatalog(
+        [
+          createMockModel('google', 'gemini-2.5-pro'),
+          { ...createMockModel('openai', 'gpt-5'), reasoning: true },
+          createMockModel('openrouter', 'qwen/qwen3-coder'),
+        ],
+        async () => [
+          await createProvider().listModels({ scope: 'install', env: {}, signal }),
+          await createProvider().listModels({
+            scope: 'user',
+            env: {},
+            userCredentials: [
+              { vendor: 'openai', kind: 'api_key', key: 'sk-user-key' },
+              { vendor: 'openrouter', kind: 'api_key', key: 'sk-or-user-key' },
+            ],
+            signal,
+          }),
+        ]
+      );
+      // The install lists its own saved OpenRouter model; the user's list never does.
+      const ids = (catalog: typeof install): string[] =>
+        catalog.state === 'models' ? catalog.models.map(model => model.id) : [];
+      expect(ids(install)).toContain('openrouter/acme/install-account-only');
+      expect(ids(personal)).not.toContain('openrouter/acme/install-account-only');
+      expect(personal).toEqual({
+        state: 'models',
+        models: [
+          {
+            id: 'openai/gpt-5',
+            label: 'openai/gpt-5',
+            reasoningLevels: ['off', 'minimal', 'low', 'medium', 'high'],
+          },
+          { id: 'openrouter/qwen/qwen3-coder', label: 'openrouter/qwen/qwen3-coder' },
+        ],
+      });
+      // OpenAI is available only through the delivered key in the runtime's credential store.
+      const options = mockModelRuntimeCreate.mock.calls.at(-1)?.[0];
+      expect(await options?.credentials?.read('openai')).toEqual({
+        type: 'api_key',
+        key: 'sk-user-key',
+      });
+    } finally {
+      mockModelRuntimeCreate.mockImplementation(fixtureCreate);
+    }
+  });
+
+  test('a Pi saved catalog that did not load is failed with its reason', async () => {
+    mockRefreshErrors.mockImplementationOnce(
+      () =>
+        new Map([
+          ['openrouter', new Error('Invalid model catalog for provider "openrouter"')],
+          ['groq', new Error('JSON Parse error')],
+          ['google', new Error('JSON Parse error')],
+        ])
+    );
+    expect(
+      await createProvider().listModels({
+        scope: 'install',
+        env: {},
+        signal: new AbortController().signal,
+      })
+    ).toEqual({
+      state: 'failed',
+      reason:
+        'Pi could not load its saved model catalog: openrouter: Invalid model catalog for provider "openrouter"; JSON Parse error (2 providers)',
+    });
+  });
+
+  test('a delivered credential Pi does not accept is failed, never an empty list', async () => {
+    mockStoredCredentialAccepted.mockImplementation(() => false);
+    const catalog = await withCatalog([createMockModel('anthropic', 'claude-opus')], () =>
+      createProvider().listModels({
+        scope: 'user',
+        env: {},
+        userCredentials: [{ vendor: 'anthropic', kind: 'api_key', key: 'sk-rejected-key' }],
+        signal: new AbortController().signal,
+      })
+    ).finally(() => mockStoredCredentialAccepted.mockImplementation(() => true));
+    expect(catalog).toEqual({
+      state: 'failed',
+      reason: 'Pi does not accept the connected credential for anthropic.',
+    });
+  });
+
+  test('Pi user listing with no delivered credential answers not_connected', async () => {
+    expect(
+      await createProvider().listModels({
+        scope: 'user',
+        env: {},
+        signal: new AbortController().signal,
+      })
+    ).toEqual({ state: 'not_connected' });
+    expect(mockModelRuntimeCreate).not.toHaveBeenCalled();
+  });
+
+  test('a Pi runtime error answers failed without the credential, never an empty list', async () => {
+    mockModelRuntimeCreate.mockImplementationOnce(async () => {
+      throw new Error('auth.json unreadable near sk-user-key');
+    });
+    expect(
+      await createProvider().listModels({
+        scope: 'user',
+        env: {},
+        userCredentials: [{ vendor: 'openai', kind: 'api_key', key: 'sk-user-key' }],
+        signal: new AbortController().signal,
+      })
+    ).toEqual({ state: 'failed', reason: 'auth.json unreadable near [REDACTED]' });
   });
 
   test('Pi diagnostics check the model the host resolved when the config names none', async () => {

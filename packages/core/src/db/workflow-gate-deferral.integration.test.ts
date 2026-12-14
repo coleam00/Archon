@@ -15,7 +15,7 @@ import { isApprovalContext } from '@archon/workflows/schemas/workflow-run';
 import { closeDatabase, getDatabase, resetDatabase } from './connection';
 import { getWorkflowRun, createWorkflowRun, pauseWorkflowRun } from './workflows';
 
-const { approveWorkflow, rejectWorkflow } = createSqlWorkflowOperations();
+const { respondToWorkflow } = createSqlWorkflowOperations();
 
 const originalHome = process.env.ARCHON_HOME;
 const originalDatabaseUrl = process.env.DATABASE_URL;
@@ -81,6 +81,7 @@ describe('per-run gate deferral — real SQLite', () => {
           getType: () => 'claude',
           getCapabilities: () => getProviderCapabilities('claude'),
           checkCredential: async () => ({ state: 'not_checked', source: 'native' }),
+          listModels: async () => ({ state: 'unsupported' as const }),
           sendQuery: async function* () {
             providerCalls++;
             yield { type: 'agent_message_chunk', text: 'COMPLETE' };
@@ -107,7 +108,7 @@ describe('per-run gate deferral — real SQLite', () => {
           id,
           loop: {
             prompt: 'Review',
-            until: 'COMPLETE',
+            until_bash: 'true',
             interactive: true,
             gate_message: 'Feedback?',
             max_iterations: 2,
@@ -145,7 +146,7 @@ describe('per-run gate deferral — real SQLite', () => {
         const approval = (await getWorkflowRun(id))?.metadata.approval;
         if (!isApprovalContext(approval)) throw new Error('Missing paid loop gate');
         expect(approval.nodeId).toBe(nodeIds[index]);
-        await approveWorkflow(id, undefined, { kind: 'operator' }, { via: 'cli' });
+        await respondToWorkflow(id, 'approve', undefined, { kind: 'operator' }, { via: 'cli' });
         winner = nodeIds[index + 1];
         winnerPaused = admissionBarrier();
         await coldResume();
@@ -205,7 +206,7 @@ describe('per-run gate deferral — real SQLite', () => {
             );
             suspensionVisible = events.rowCount === 1;
             if (outcome === 'failed delivery') throw new Error('Transport unavailable');
-            await approveWorkflow(id, undefined, { kind: 'operator' }, { via: 'cli' });
+            await respondToWorkflow(id, 'approve', undefined, { kind: 'operator' }, { via: 'cli' });
             if (outcome === 'failed delivery after decision')
               throw new Error('Transport failed after decision');
           },
@@ -219,6 +220,7 @@ describe('per-run gate deferral — real SQLite', () => {
             getType: () => 'claude',
             getCapabilities: () => getProviderCapabilities('claude'),
             checkCredential: async () => ({ state: 'not_checked', source: 'native' }),
+            listModels: async () => ({ state: 'unsupported' as const }),
             sendQuery: async function* () {
               providerCalls++;
               yield { type: 'agent_message_chunk', text: 'COMPLETE' };
@@ -235,7 +237,7 @@ describe('per-run gate deferral — real SQLite', () => {
           }),
         };
         const gate = {
-          until: 'COMPLETE',
+          until_bash: 'true',
           interactive: true,
           gate_message: 'Feedback?',
           max_iterations: 2,
@@ -269,7 +271,7 @@ describe('per-run gate deferral — real SQLite', () => {
             [id]
           );
           expect(undelivered.rowCount).toBe(1);
-          await approveWorkflow(id, undefined, { kind: 'operator' }, { via: 'cli' });
+          await respondToWorkflow(id, 'approve', undefined, { kind: 'operator' }, { via: 'cli' });
         }
         await closeDatabase();
         resetDatabase();
@@ -310,6 +312,7 @@ describe('per-run gate deferral — real SQLite', () => {
         getType: () => 'claude',
         getCapabilities: () => getProviderCapabilities('claude'),
         checkCredential: async () => ({ state: 'not_checked', source: 'native' }),
+        listModels: async () => ({ state: 'unsupported' as const }),
         sendQuery: () => {
           providerQueries++;
           throw new Error('Work cannot start before the early gate resolves');
@@ -334,7 +337,7 @@ describe('per-run gate deferral — real SQLite', () => {
           {
             id: 'group',
             loop_group: {
-              until: 'COMPLETE',
+              until_bash: 'true',
               max_iterations: 2,
               nodes: [
                 { id: 'start', approval: { message: 'Start?' } },
@@ -352,7 +355,7 @@ describe('per-run gate deferral — real SQLite', () => {
     if (!isApprovalContext(approval)) throw new Error('Missing early gate');
     expect(approval.nodeId).toBe('start');
     expect(approval.bodyGateId).toBeUndefined();
-    await approveWorkflow(id, undefined, { kind: 'operator' }, { via: 'cli' });
+    await respondToWorkflow(id, 'approve', undefined, { kind: 'operator' }, { via: 'cli' });
     const snapshot = await store.getDagResumeSnapshot(id);
     expect(snapshot.completedNodeOutputs.has('group.start')).toBe(true);
     expect(snapshot.completedNodeOutputs.has('group.review')).toBe(false);
@@ -429,12 +432,7 @@ describe('per-run gate deferral — real SQLite', () => {
           [id]
         )
       ).toMatchObject({ rowCount: 0 });
-      await (action === 'approve' ? approveWorkflow : rejectWorkflow)(
-        id,
-        'first decision',
-        { kind: 'operator' },
-        { via: 'cli' }
-      );
+      await respondToWorkflow(id, action, 'first decision', { kind: 'operator' }, { via: 'cli' });
       await closeDatabase();
       resetDatabase();
       await resume();
@@ -442,7 +440,13 @@ describe('per-run gate deferral — real SQLite', () => {
       const second = (await getWorkflowRun(id))?.metadata?.approval;
       if (!isApprovalContext(second)) throw new Error('Missing second gate');
       expect(second.nodeId).not.toBe(first.nodeId);
-      await approveWorkflow(id, 'second decision', { kind: 'operator' }, { via: 'cli' });
+      await respondToWorkflow(
+        id,
+        'approve',
+        'second decision',
+        { kind: 'operator' },
+        { via: 'cli' }
+      );
       await resume();
       expect((await getWorkflowRun(id))?.status).toBe('completed');
       expect(messages.filter(message => message.includes('**Approval required**'))).toHaveLength(2);
@@ -493,8 +497,9 @@ describe('per-run gate deferral — real SQLite', () => {
             'SELECT id FROM remote_agent_workflow_runs WHERE conversation_id = $1',
             [conversationId]
           );
-          await approveWorkflow(
+          await respondToWorkflow(
             runs.rows[0].id,
+            'approve',
             'immediate decision',
             { kind: 'operator' },
             { via: 'cli' }

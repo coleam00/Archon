@@ -5,11 +5,21 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DEFAULT_TEST_TIMEOUT_MS, removeTempTree } from '@archon/paths/test-utils';
 import { chatRunEventSchema, type ConnectedChat, type ChatRunEvent } from '@archon/chat-contract';
-import { getApprovalDecisions } from '@archon/workflows/schemas/dag-node';
 import { serializeRunUsage } from '@archon/workflows/schemas/run-usage';
-import { terminalWorkflowRunStatusSchema } from '@archon/workflows/schemas/workflow-run';
+import {
+  gateAttention,
+  isApprovalContext,
+  terminalWorkflowRunStatusSchema,
+  type WorkflowRun,
+} from '@archon/workflows/schemas/workflow-run';
+import * as owner from '@archon/workflows/pause-answer';
+import {
+  OWNER_SENTINEL,
+  PAUSED_RUN_FIXTURES,
+  pauseAnswerProblems,
+} from '@archon/workflows/test-utils';
 import { closeDatabase, getDatabase, resetDatabase } from '@archon/core/db/connection';
-import { createWorkflowRun, pauseWorkflowRun } from '@archon/core/db/workflows';
+import { createWorkflowRun } from '@archon/core/db/workflows';
 import { failWorkflowRun } from '@archon/core/db/workflow-run-transitions';
 import * as workflowEventDb from '@archon/core/db/workflow-events';
 import * as workflowDb from '@archon/core/db/workflows';
@@ -22,9 +32,11 @@ import {
   serializeNodeEmitter,
   serializeNodeStateRecord,
 } from '@archon/workflows/node-record-serialization';
-import { getWorkflowEventEmitter } from '@archon/workflows/event-emitter';
+import {
+  getWorkflowEventEmitter,
+  type WorkflowEmitterEvent,
+} from '@archon/workflows/event-emitter';
 import { ChatSupervisor } from './supervisor';
-import { ChatPluginPlatform } from './platform';
 import { subscribeChatRunEvents, projectRunEvent } from './run-events';
 import { descriptor } from './fixtures/descriptor';
 
@@ -102,7 +114,7 @@ test.each([false, true])(
     ]);
     // The inbound message that started the first run, as the chat host recorded it.
     const triggers = new RunTriggers();
-    const unsubscribe = subscribeChatRunEvents(plugins, new Map(), triggers);
+    const unsubscribe = subscribeChatRunEvents(plugins, triggers);
     try {
       const runs = await Promise.all(
         ['fixture-chat', 'other-chat', 'web'].map(platform => createRun(platform, background))
@@ -220,7 +232,7 @@ test('a stalled plugin does not delay run events for another plugin', async () =
       }),
     ],
   ]);
-  const unsubscribe = subscribeChatRunEvents(plugins, new Map(), new RunTriggers());
+  const unsubscribe = subscribeChatRunEvents(plugins, new RunTriggers());
   try {
     const stalled = await createRun('fixture-chat');
     const healthy = await createRun('other-chat');
@@ -256,7 +268,6 @@ test('a cancelled run carries its cancellation reason to the plugin', async () =
   };
   const unsubscribe = subscribeChatRunEvents(
     new Map([['fixture-chat', supervisor]]),
-    new Map(),
     new RunTriggers()
   );
   try {
@@ -337,7 +348,6 @@ test('a failed run keeps the kind of its own failure when routing lags behind a 
   const delivered: ChatRunEvent[] = [];
   const unsubscribe = subscribeChatRunEvents(
     new Map([['fixture-chat', collectingSupervisor(delivered)]]),
-    new Map(),
     new RunTriggers()
   );
   let release: () => void = () => {};
@@ -389,7 +399,6 @@ test('a failed node and its failed run carry the recorded failure kind to the pl
   };
   const unsubscribe = subscribeChatRunEvents(
     new Map([['fixture-chat', supervisor]]),
-    new Map(),
     new RunTriggers()
   );
   try {
@@ -455,7 +464,6 @@ test('a failed event for a run that has since completed carries no outcome', asy
   };
   const unsubscribe = subscribeChatRunEvents(
     new Map([['fixture-chat', supervisor]]),
-    new Map(),
     new RunTriggers()
   );
   try {
@@ -521,85 +529,37 @@ test('suspended and prior-success nodes retain the Slack rendering states', () =
   ).toMatchObject({ type: 'node_state', state: 'completed' });
 });
 
-test('approval projections resolve choices through the workflow owner', () => {
-  for (const decisions of [undefined, [{ id: 'ship', label: 'Ship it' }, { id: 'hold' }]]) {
-    const projected = projectRunEvent({
-      type: 'approval_pending',
-      runId: 'run',
-      nodeId: 'gate',
-      message: 'Choose',
-      decisions,
-    });
-    expect(projected).toMatchObject({ decisions: getApprovalDecisions({ decisions }) });
-  }
-});
+/** The event the engine emits when `run`'s gate paused, as `pauseGateRespectingExternalTransition` builds it. */
+function pendingEvent(run: WorkflowRun): WorkflowEmitterEvent {
+  const approval = run.metadata.approval;
+  if (!isApprovalContext(approval)) throw new Error(`fixture ${run.id} has no gate`);
+  const gate = gateAttention(run.id, approval);
+  return {
+    type: 'approval_pending',
+    runId: run.id,
+    nodeId: approval.nodeId,
+    message: approval.message,
+    pauseId: approval.pauseId,
+    ...(gate?.kind === 'awaiting_response' ? { gate } : {}),
+  };
+}
 
-test.each(['matching', 'stale-pause', 'stale-node', 'missing-platform'] as const)(
-  'child guidance routing: %s',
-  async identity => {
-    const delivered: ChatRunEvent[] = [];
-    const supervisor = new ChatSupervisor(
-      { descriptor, argv: [process.execPath] },
-      () => {},
-      () => {}
-    );
-    let routed!: () => void;
-    const finished = new Promise<void>(resolve => {
-      routed = resolve;
-    });
-    supervisor.runEvent = async event => {
-      delivered.push(event);
-      if (event.type === 'terminal') routed();
-    };
-    const platform = new ChatPluginPlatform(
-      { ...descriptor, workflowCommand: { prefix: '/archon-workflow ' } },
-      supervisor,
-      {}
-    );
-    const unsubscribe = subscribeChatRunEvents(
-      new Map([[descriptor.id, supervisor]]),
-      identity === 'missing-platform' ? new Map() : new Map([[descriptor.id, platform]]),
-      new RunTriggers()
-    );
+const GATE_FIXTURES = PAUSED_RUN_FIXTURES.filter(({ run }) => run.metadata.wait === undefined);
+
+const projectedAnswers = (run: WorkflowRun): string => {
+  const projected = projectRunEvent(pendingEvent(run));
+  return projected?.type === 'approval_pending' ? (projected.answerLines ?? []).join('\n') : '';
+};
+
+test.each(GATE_FIXTURES.map(fixture => [fixture.name, fixture] as const))(
+  'an approval projection for a %s says exactly its answers, by its ref',
+  (_name, fixture) => {
+    expect(pauseAnswerProblems(projectedAnswers(fixture.run), fixture)).toEqual([]);
+    const lines = spyOn(owner, 'pauseAnswerLines').mockReturnValue([OWNER_SENTINEL]);
     try {
-      const run = await createRun(descriptor.id);
-      await getDatabase().query(
-        "UPDATE remote_agent_workflow_runs SET status = 'running' WHERE id = $1",
-        [run.id]
-      );
-      await pauseWorkflowRun(run.id, {
-        nodeId: 'sub',
-        pauseId: 'current',
-        type: 'child_workflow',
-        childRunId: 'child-full-id',
-        message: 'Waiting',
-      });
-      const emitter = getWorkflowEventEmitter();
-      emitter.emit({
-        type: 'approval_pending',
-        runId: run.id,
-        nodeId: identity === 'stale-node' ? 'other' : 'sub',
-        pauseId: identity === 'stale-pause' ? 'old' : 'current',
-        message: 'Waiting',
-      });
-      emitter.emit({
-        type: 'workflow_completed',
-        runId: run.id,
-        workflowName: 'fixture',
-        duration: 0,
-      });
-      await finished;
-      const card = delivered.find(event => event.type === 'approval_pending');
-      if (identity === 'matching') {
-        expect(card?.message).toContain('/archon-workflow approve child-full-id');
-        expect(card?.message).not.toContain('/workflow ');
-      } else if (identity === 'missing-platform') {
-        expect(card).toBeUndefined();
-      } else {
-        expect(card?.message).toBe('Waiting');
-      }
+      expect(projectedAnswers(fixture.run)).toBe(OWNER_SENTINEL);
     } finally {
-      unsubscribe();
+      lines.mockRestore();
     }
   }
 );

@@ -138,7 +138,6 @@ const STRING_FIELD_CLASSIFICATIONS = {
   command: { kind: 'literal', reason: 'Resource identifier resolved before execution' },
   prompt: { kind: 'template', slots: ['agent.prompt'] },
   bash: { kind: 'template', slots: ['exec.bash'] },
-  'loop.until': { kind: 'literal', reason: 'Loop completion signal is matched verbatim' },
   'loop.until_bash': { kind: 'template', slots: ['loop.until_bash'] },
   'loop.gate_message': {
     kind: 'literal',
@@ -157,10 +156,6 @@ const STRING_FIELD_CLASSIFICATIONS = {
   'loop_group.on_exhausted': {
     kind: 'literal',
     reason: 'Loop-group exhaustion policy is an enum the executor reads',
-  },
-  'loop_group.until': {
-    kind: 'literal',
-    reason: 'Loop-group completion signal is matched verbatim',
   },
   'loop_group.until_bash': { kind: 'template', slots: ['loop_group.until_bash'] },
   'loop_group.gate_message': {

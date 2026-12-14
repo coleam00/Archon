@@ -92,18 +92,20 @@ mock.module('@archon/paths', () => ({
 
 export const {
   createWorkflowOperations,
-  AbandonOwnerNotStoppedError,
+  AbandonRefusedError,
+  abandonOwnerFacts,
   CancelRefusedError,
   PauseRefusedError,
   ResumeRefusedError,
   describeAbandonOwner,
   assertAnswerable,
-  assertApprovable,
-  assertRejectable,
   ChildRunRedirectError,
   expectedGateForOccurrence,
   StaleGateAnswerError,
 } = await import('../workflow-operations');
+// The gate resolution `respondToWorkflow` delegates to, which the attention answer reaches.
+export const { assertApprovable } = await import('./approve');
+export const { assertRejectable } = await import('./reject');
 export const { isRunOwnedByThisProcess, probeRunOwner } = await import(
   '../../services/run-live-owner'
 );
@@ -139,8 +141,6 @@ export const mockPersistWorkflowEvent = mock<
 >(async () => undefined);
 export const store: WorkflowOperationsDeps['store'] = {
   persistWorkflowEvent: mockPersistWorkflowEvent,
-  signalWorkflowWait: mock(async () => ({ signaled: true })),
-  deleteWorkflowRun: mock(async () => undefined),
   getCodebase: async () => null,
   getWorkflowRun: mockGetWorkflowRun,
   listWorkflowRuns: mockListWorkflowRuns,
@@ -157,9 +157,6 @@ export const store: WorkflowOperationsDeps['store'] = {
   answerAttentionWait: async () => {
     throw new Error('Unexpected answerAttentionWait');
   },
-  labelAttentionWait: async () => {
-    throw new Error('Unexpected labelAttentionWait');
-  },
   deleteWorkflowNodeSessions: mockDeleteWorkflowNodeSessions,
 };
 export const operationsDeps: WorkflowOperationsDeps = {
@@ -173,9 +170,21 @@ export const operationsDeps: WorkflowOperationsDeps = {
   reclaimContainerEnv: mockReclaimContainerEnv,
   releaseRunResources: mockReleaseRunResources,
 };
+const gateContext = (await import('./context')).createOperationContext(operationsDeps);
+const gates = { approve: await import('./approve'), reject: await import('./reject') };
+export const approveWorkflow = (
+  ...args: Parameters<typeof gates.approve.approveWorkflow> extends [unknown, ...infer Rest]
+    ? Rest
+    : never
+): ReturnType<typeof gates.approve.approveWorkflow> =>
+  gates.approve.approveWorkflow(gateContext, ...args);
+export const rejectWorkflow = (
+  ...args: Parameters<typeof gates.reject.rejectWorkflow> extends [unknown, ...infer Rest]
+    ? Rest
+    : never
+): ReturnType<typeof gates.reject.rejectWorkflow> =>
+  gates.reject.rejectWorkflow(gateContext, ...args);
 export const {
-  approveWorkflow,
-  rejectWorkflow,
   respondToWorkflow,
   getWorkflowStatus,
   resumeWorkflow,

@@ -42,7 +42,3 @@ export const WORKFLOW_LINK_USAGE =
   `Usage: archon workflow link --item <key> --kind <${KINDS}> --to <key> [--as <name>] [--json]\n` +
   `       archon workflow link --item-of <run-id> --kind <${KINDS}> --to <key>|--from <key> [--as <name>] [--json]\n` +
   '       archon workflow link --end <link-id> [--as <name>] [--json]';
-
-export const WORKFLOW_ANSWER_REF_USAGE =
-  'Usage: archon workflow answer --ref <ref> [--choose <id>... | --recommended] [--text <text>] [--as <name>] [--json]\n' +
-  '       archon workflow answer --withdraw <ref> [--as <name>] [--json]';

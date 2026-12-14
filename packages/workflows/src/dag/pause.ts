@@ -11,12 +11,13 @@ import type {
   WorkflowExecutionResult,
   WorkflowRun,
 } from '../schemas';
+import { gateAttention } from '../schemas/run-attention';
 import {
   isApprovalContext,
   isWorkflowWaitContext,
   type BodySessionCursorAncestry,
 } from '../schemas';
-import type { GatePauseEventInput } from '../store';
+import type { GatePauseEventInput, WorkflowWaitPause } from '../store';
 import { executionClaim, WorkflowRunPauseConflictError } from '../store';
 import { getLog } from './log';
 import { type RunLayersContext } from './run-context';
@@ -185,7 +186,6 @@ export async function statusAfterPauseFailure(
 /**
  * A same-run gate that loses the running-to-paused CAS stays unfinished for resume.
  * External stops retain ownership of terminal state; other store failures propagate.
- * Write-back requires a successful pause before its apply/teardown path can proceed.
  * `event` commits with the pause, so every gate pause reaches the event feed the
  * attention watch follows. Returns the persisted context, including its minted
  * `pauseId`; undefined when the gate did not pause.
@@ -196,17 +196,14 @@ export async function pauseGateRespectingExternalTransition(
   approvalContext: ApprovalContext,
   options: {
     event: GatePauseEventInput;
-    extraMetadata?: Record<string, unknown>;
-    failClosed?: boolean;
     boundary?: ContainerPauseBoundary;
   }
 ): Promise<ApprovalContext | undefined> {
-  const { extraMetadata, failClosed = false } = options;
   approvalContext = { ...approvalContext, pauseId: randomUUID() };
   try {
-    await deps.store.pauseWorkflowRun(runId, approvalContext, extraMetadata, options.event);
+    await deps.store.pauseWorkflowRun(runId, approvalContext, undefined, options.event);
   } catch (pauseErr) {
-    if (failClosed || !(pauseErr instanceof WorkflowRunPauseConflictError)) throw pauseErr;
+    if (!(pauseErr instanceof WorkflowRunPauseConflictError)) throw pauseErr;
     return recoverGatePauseConflict(deps, runId, approvalContext, pauseErr);
   }
   if (options.boundary !== undefined) {
@@ -215,15 +212,45 @@ export async function pauseGateRespectingExternalTransition(
       pause: { kind: 'gate', context: approvalContext },
     };
   }
+  const gate = gateAttention(runId, approvalContext);
   getWorkflowEventEmitter().emit({
     type: 'approval_pending',
     runId,
     nodeId: approvalContext.nodeId,
     message: approvalContext.message,
-    decisions: approvalContext.decisions,
     pauseId: approvalContext.pauseId,
+    ...(gate?.kind === 'awaiting_response' ? { gate } : {}),
   });
   return approvalContext;
+}
+
+/**
+ * Pause a running run on a wait. A run that is no longer running when the write lands was
+ * stopped or paused from outside, and that transition stands: this returns false and the
+ * node stays unfinished. A failed write on a run that is still running propagates. A pause
+ * inside a container execution records its receipt on `boundary`.
+ */
+export async function pauseWaitRespectingExternalTransition(
+  deps: WorkflowDeps,
+  runId: string,
+  wait: WorkflowWaitContext,
+  pause: WorkflowWaitPause,
+  boundary: ContainerPauseBoundary | undefined
+): Promise<boolean> {
+  try {
+    await deps.store.pauseWorkflowRunForWait(runId, wait, pause);
+  } catch (pauseError) {
+    const status = await statusAfterPauseFailure(deps.store, runId, pauseError);
+    if (status === 'running') throw pauseError;
+    getLog().warn(
+      { workflowRunId: runId, nodeId: wait.nodeId, status: status ?? 'deleted' },
+      'dag.wait_pause_skipped_external_transition'
+    );
+    return false;
+  }
+  if (boundary !== undefined)
+    boundary.receipt = { kind: 'container_pause', pause: { kind: 'wait', context: wait } };
+  return true;
 }
 
 async function recoverGatePauseConflict(

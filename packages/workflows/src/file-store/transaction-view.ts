@@ -12,7 +12,6 @@ import { createLogger } from '@archon/paths';
 import {
   createTransactionReads,
   isConversationResetTarget,
-  isResumable,
   listRunEvents,
   newestFirst,
 } from './transaction-reads';
@@ -59,6 +58,7 @@ import {
 import { EXECUTION_OWNER_METADATA_KEY } from '../schemas/run-metadata';
 import { START_WAIT_METADATA_KEY } from '../schemas/start-wait';
 import {
+  isResumableRunStatus,
   isTerminalRunStatus,
   isWorkflowWaitContext,
   readWorkflowWaitContext,
@@ -244,7 +244,8 @@ export function createTransactionView(
     requireOwnerlessLease(id, cursor);
     const run = row(id);
     assertRunFilesNotRetired(run);
-    const statusAllows = isResumable(run) || cursor?.kind === 'ownerless';
+    // Resumable without a cursor; a `running` run needs a matching `ownerless` cursor too.
+    const statusAllows = isResumableRunStatus(run.status) || cursor?.kind === 'ownerless';
     if (!statusAllows || (cursor !== undefined && !resumeCursorMatches(run, cursor)))
       throw new WorkflowNotResumableError(id, run.status);
     // An automatic claim never continues a run holding a live unknown outcome.
@@ -744,8 +745,10 @@ export function createTransactionView(
       delete run.metadata.approval;
       run.metadata.wait = workflowWaitContextSchema.parse(wait);
       run.metadata[PAUSE_CAUSE_METADATA_KEY] = pauseCauseOfWait(wait);
-      if (pause.kind === 'started') record(waitStartedEvent(id, wait, pause.stepName));
-      else record(waitContinuedEvent(id, wait));
+      if (pause.kind === 'started') {
+        record(waitStartedEvent(id, wait, pause.stepName));
+        if (pause.nodeEvent) record(pause.nodeEvent);
+      } else record(waitContinuedEvent(id, wait));
     },
     clearWorkflowWaitContext: async (id, wait, completion) => {
       const run = runs.get(id);
@@ -754,6 +757,7 @@ export function createTransactionView(
       if (
         run.status !== 'running' ||
         !isWorkflowWaitContext(current) ||
+        current.kind === 'children' ||
         current.nodeId !== wait.nodeId ||
         current.pauseId !== wait.pauseId ||
         (current.kind === 'attention' ? current.waitingSince : current.resumeAt) !==

@@ -28,7 +28,6 @@ export {
   findChildRuns,
   getRunAncestry,
   isRunTranscriptConversation,
-  getWorkflowRunByWorkerPlatformId,
   listConversationDetachBlockers,
 } from './workflow-run-reads';
 export {
@@ -84,5 +83,4 @@ export {
   claimWriteback,
   releaseWritebackClaim,
   deleteOldWorkflowRuns,
-  deleteWorkflowRun,
 } from './workflow-run-writes';

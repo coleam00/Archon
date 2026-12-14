@@ -188,8 +188,8 @@ export async function makeFixture(
   writeFileSync(join(workflows, 'build-answers.yaml'), BUILD_ANSWERS);
   expect(Bun.spawnSync(['git', 'init', '-q'], { cwd: projectRoot }).exitCode).toBe(0);
 
-  // A suite run inside a workflow node inherits its run identity and the operator's forge
-  // credentials; no command here may act as that node or reach a forge.
+  // A suite run inside a workflow node inherits its run identity; no command here may act
+  // as that node.
   const env = {
     WORKFLOW_ID: '',
     ARCHON_NODE_EXECUTION: '',
@@ -198,9 +198,6 @@ export async function makeFixture(
     // A shell inside an Archon run exports its own provider.
     DEFAULT_AI_ASSISTANT: '',
     ARCHON_HOME: archonHome,
-    GITHUB_TOKEN: '',
-    GH_TOKEN: '',
-    GITHUB_APP_ID: '',
   };
   const attempt = (cliRoute: CliRoute, args: string[], extra: Record<string, string> = {}) =>
     runRoute({ ...env, ...extra }, projectRoot, cliRoute, args);
@@ -351,3 +348,54 @@ export const runOn = (workflow: string, item: string, plan = 'p1', issue = 'i1')
   ...['workflow', 'run', workflow, '--no-worktree', '--item', item],
   ...['--input', `plan=${plan}`, '--input', `issue=${issue}`],
 ];
+
+// An AI stage whose only prompt is skipped, so it needs a provider to start and never calls one.
+export const STAGE_AI = `name: stage-ai
+description: Judge what stage A planned.
+mutates_checkout: false
+inputs:
+  plan: { required: true }
+  issue: { required: true }
+nodes:
+  - id: gate
+    bash: echo no
+  - id: judge
+    depends_on: [gate]
+    when: "$gate.output == 'yes'"
+    prompt: Judge the plan.
+`;
+
+/** A fixture with the AI stage and a CLI on a home with no default provider. */
+export async function noProviderFixture(track: (root: string) => string, label: string) {
+  const fixture = await makeFixture(track, label);
+  writeFileSync(join(fixture.projectRoot, '.archon', 'workflows', 'stage-ai.yaml'), STAGE_AI);
+  // A Claude key that passes the credential check and reaches nothing: the stage's only
+  // prompt is skipped by its `when:`, so no provider is called.
+  const claude = {
+    CLAUDE_CONFIG_DIR: join(fixture.root, 'claude-config'),
+    ANTHROPIC_API_KEY: 'fixture-key',
+    ANTHROPIC_BASE_URL: 'http://127.0.0.1:9',
+    CLAUDE_API_KEY: '',
+    CLAUDE_CODE_OAUTH_TOKEN: '',
+    ANTHROPIC_AUTH_TOKEN: '',
+    CLAUDE_CODE_USE_BEDROCK: '0',
+    CLAUDE_CODE_USE_VERTEX: '0',
+    CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1',
+  };
+  mkdirSync(claude.CLAUDE_CONFIG_DIR);
+  const cli = (cliRoute: CliRoute, args: string[]) => fixture.cli(cliRoute, args, claude);
+  const attempt = (cliRoute: CliRoute, args: string[]) => fixture.attempt(cliRoute, args, claude);
+  const attention = async () =>
+    (
+      JSON.parse(await cli(route.attention, ['workflow', 'attention', '--all', '--json'])) as {
+        items: {
+          kind: string;
+          ref: string;
+          item?: { key: string };
+          stoppedIn?: { runId: string };
+          refused?: { workflow: string; reason: string }[];
+        }[];
+      }
+    ).items;
+  return { fixture, cli, attempt, attention };
+}

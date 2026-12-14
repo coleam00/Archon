@@ -23,10 +23,6 @@ import { createMockLogger } from '../../test/mocks/logger';
 import type { Codebase, Conversation, Session, WorkflowRequest } from '../../types';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import type { ListedWorkflowRun } from '../../schemas/workflow-run';
-import type {
-  CleanupOperationResult,
-  MergedCleanupOutcome,
-} from '../../services/cleanup/merged-sweep';
 import {
   WorktreeUncommittedChangesError,
   worktreeRegistrationMetadata,
@@ -134,38 +130,10 @@ export function makeWorkflowRun(overrides: Partial<WorkflowRun> = {}): WorkflowR
   };
 }
 
-export function startRequest(
-  request: WorkflowRequest | undefined
-): Extract<WorkflowRequest, { kind: 'start' }> {
+export function startRequest(request: WorkflowRequest | undefined): WorkflowRequest {
   expect(request?.kind).toBe('start');
-  return request as Extract<WorkflowRequest, { kind: 'start' }>;
+  return request as WorkflowRequest;
 }
-
-export function resumeRequest(
-  request: WorkflowRequest | undefined
-): Extract<WorkflowRequest, { kind: 'resume' }> {
-  expect(request?.kind).toBe('resume');
-  return request as Extract<WorkflowRequest, { kind: 'resume' }>;
-}
-
-export const workflowRequestTypeChecks = (): void => {
-  const run = makeWorkflowRun();
-  const resume: WorkflowRequest = { kind: 'resume', run };
-  void resume;
-  // @ts-expect-error A resume request must carry its selected run.
-  const missingRun: WorkflowRequest = { kind: 'resume' };
-  // @ts-expect-error A resume request cannot supply an independent graph.
-  const mismatchedGraph: WorkflowRequest = { kind: 'resume', run, definition: {} };
-  // @ts-expect-error A resume request cannot supply an independent run id.
-  const mismatchedId: WorkflowRequest = { kind: 'resume', run, resumeRunId: 'other-run' };
-  // @ts-expect-error A start request must carry a definition and arguments.
-  const incompleteStart: WorkflowRequest = { kind: 'start' };
-  void missingRun;
-  void mismatchedGraph;
-  void mismatchedId;
-  void incompleteStart;
-};
-void workflowRequestTypeChecks;
 
 export const EMPTY_DASHBOARD_COUNTS = {
   all: 0,
@@ -267,7 +235,7 @@ export const mockFailWorkflowRun = mock<typeof WorkflowDb.failWorkflowRun>(() =>
 export const mockUpdateWorkflowRun = mock<typeof WorkflowDb.updateWorkflowRun>(() =>
   Promise.resolve()
 );
-// /workflow abandon cascade-cancels the sub-run tree (#2121 Phase 2), walking it
+// Abandon cascade-cancels the sub-run tree (#2121 Phase 2), walking it
 // via findChildRuns. This entry is load-bearing: mock.module MERGES over the real
 // module rather than replacing the namespace, so an omitted export keeps its REAL
 // implementation. While this was missing, every abandon test ran the real
@@ -312,6 +280,9 @@ export let spyDiscoverWorkflows: ReturnType<typeof spyOn>;
 
 // Mock database modules (safe - these don't have standalone tests that would be affected)
 mock.module('../../db/conversations', () => ({
+  bindConversationCheckout: mock(async () => true),
+  getConversationCheckoutFor: mock(async () => null),
+  selectConversationProject: mock(() => Promise.resolve()),
   updateConversation: mockUpdateConversation,
 }));
 
@@ -477,18 +448,6 @@ mock.module('@archon/isolation', () => ({
   classifyIsolationError: (err: Error) => `classified: ${err.message}`,
 }));
 
-// Mock cleanup service
-export const emptyCleanup = (): CleanupOperationResult => ({
-  removed: [],
-  skipped: [],
-  errors: [],
-  releasedFailedRuns: [],
-  warnings: [],
-});
-export const mockCleanupMergedWorktrees = mock(
-  (): Promise<MergedCleanupOutcome> => Promise.resolve({ kind: 'swept', result: emptyCleanup() })
-);
-export const mockCleanupStaleWorktrees = mock(() => Promise.resolve(emptyCleanup()));
 // Capture the real class before mock.module replaces the module, so the mock
 // re-exports it rather than a hand-declared copy that could drift.
 // Abandon asks the run's live-owner endpoint first (#2325). Default: nothing answers,
@@ -525,7 +484,6 @@ export const mockGetWorktreeStatusBreakdown = mock<
   })
 );
 mock.module('../../services/cleanup-service', () => ({
-  cleanupStaleWorktrees: mockCleanupStaleWorktrees,
   getWorktreeStatusBreakdown: mockGetWorktreeStatusBreakdown,
 }));
 mock.module('../../services/cleanup/run-lock', () => ({
@@ -547,10 +505,6 @@ mock.module('../../services/cleanup/containers', () => ({
   reclaimContainerEnv: mockReclaimContainerEnv,
   listContainerEnvironments: mock(),
   reapContainerEnvironments: mock(),
-}));
-mock.module('../../services/cleanup/merged-sweep', () => ({
-  cleanupMergedWorktrees: mockCleanupMergedWorktrees,
-  recordCleanupRemoval: mock(),
 }));
 
 // Note: We removed mock.module('child_process') because:
@@ -615,8 +569,6 @@ export function clearAllMocks(): void {
   mockReadCheckoutHolders.mockReset();
   mockReadCheckoutHolders.mockResolvedValue({ holder: null, releasedRun: null });
   // Cleanup service mocks
-  mockCleanupMergedWorktrees.mockClear();
-  mockCleanupStaleWorktrees.mockClear();
   mockCountActiveByCodebase.mockClear();
 }
 

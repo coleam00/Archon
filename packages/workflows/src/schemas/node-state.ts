@@ -41,11 +41,12 @@ export type NodeSkipReason = z.infer<typeof nodeSkipReasonSchema>;
  * dag/pause.ts), but each reason's RESUME path stays deliberately separate and
  * lives at its own named site:
  *  - `'approval'` / `'interactive_loop'` — resolved externally by a human decision:
- *    `approveWorkflow`/`rejectWorkflow` (operations/workflow-operations.ts).
+ *    `approveWorkflow`/`rejectWorkflow` (operations/workflow/approve.ts, reject.ts), which
+ *    `respondToWorkflow` reaches from the attention answer.
  *  - `'writeback'` — also resolved by `approveWorkflow`/`rejectWorkflow`'s write-back
  *    branch, then applied on parent resume by `runContainerWriteBackGate`
  *    (dag/container-gate.ts, `raiseWriteBackGate`'s sibling).
- *  - `'child_workflow'` — never resolved by the approve/reject endpoints directly
+ *  - `'child_workflow'` — never resolved by a gate answer directly
  *    (redirected instead — `assertApprovable`/`assertRejectable`); re-inspected by
  *    `executeWorkflowNode` re-running on parent resume (dag/nodes/workflow).
  *  - `'fan_out'` — a `fan_out:` workflow node waiting on its non-terminal children.

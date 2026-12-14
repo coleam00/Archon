@@ -24,9 +24,13 @@ export const pauseCauseSchema = z.enum([
 ]);
 export type PauseCause = z.infer<typeof pauseCauseSchema>;
 
-/** The cause a wait pause records: a provider-limit wait is a failure, every other wait is not. */
+/**
+ * The cause a wait pause records: a provider-limit wait is a failure, a children wait is
+ * blocked on sub-runs, every other wait is not.
+ */
 export function pauseCauseOfWait(wait: WorkflowWaitContext): PauseCause {
-  return wait.kind === 'quota' ? 'quota' : 'wait';
+  if (wait.kind === 'quota') return 'quota';
+  return wait.kind === 'children' ? 'child' : 'wait';
 }
 
 /** The cause a gate pause records: blocked on children, or a gate someone answers. */

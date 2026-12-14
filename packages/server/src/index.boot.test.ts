@@ -98,11 +98,12 @@ mock.module('./chat-host/runtime', () => ({
 mock.module('@archon/paths/strip-cwd-env-boot', () => ({
   cwdEnvStrip: { cwd: '', files: [], keys: [] },
 }));
-mock.module('dotenv', () => ({ config: (): object => ({}) }));
-// Only the load is stubbed; the rest reads paths and files and stays real.
+// Only the loads are stubbed, so the boot reads no env file (the checkout's root `.env` holds
+// a developer's real credentials); the rest reads paths and files and stays real.
 mock.module('@archon/paths/env-loader', async () => ({
   ...(await import('@archon/paths/env-loader')),
   loadArchonEnv: (): void => undefined,
+  loadSourceCheckoutEnv: (): void => undefined,
 }));
 // In-process boots must not publish a store id or server record into the real home.
 mock.module('@archon/paths/server-discovery', () => ({
@@ -361,7 +362,10 @@ const servedTriggerHosts: string[] = [];
 mock.module('./services/resource-start-hosting', () => ({
   createServerResourceStartHost: (hostId: string) => {
     servedTriggerHosts.push(hostId);
-    return { requestDrain: async (): Promise<void> => undefined };
+    return {
+      requestDrain: async () => ({ hostId }),
+      drain: async () => ({ hostIds: [hostId], failures: [] }),
+    };
   },
 }));
 mock.module('./services/attention-router', () => ({
@@ -378,13 +382,16 @@ mock.module('@archon/core/workflows/sql-host', () => ({
     throw new Error('No plugin action expected during boot');
   },
 }));
-mock.module('@archon/core/workflows/store-adapter', () => ({ createWorkflowStore: () => ({}) }));
 
+const mockStartContinuationScheduler = mock(
+  (_options: import('./services/workflow-resume-service').WorkflowContinuationSchedulerOptions) =>
+    undefined
+);
 mock.module('./services/workflow-resume-service', () => ({
   resumeWorkflowRunFromServer: async (): Promise<never> => {
     throw new Error('No resume expected during boot');
   },
-  startWorkflowContinuationScheduler: (): void => undefined,
+  startWorkflowContinuationScheduler: mockStartContinuationScheduler,
   stopWorkflowContinuationScheduler: (): void => undefined,
   workflowResumeTargetForRun: async (): Promise<never> => {
     throw new Error('No resume expected during boot');
@@ -401,44 +408,40 @@ mock.module('./auth', () => ({
   getSignupMode: (): 'disabled' => 'disabled',
   isArchonOwnedAuthPath: (): boolean => false,
 }));
-// The git credential source's run lookup reads one run and its codebase; the rest of each
-// module stays real.
+// The git credential source reads one run and its codebase through the workflow store.
 const credentialRun = {
   id: '0f1e2d3c-4b5a-6978-8a9b-0c1d2e3f4a5b',
   codebaseId: '1a2b3c4d-0000-4000-8000-000000000001',
   credential: newGitCredential('0f1e2d3c-4b5a-6978-8a9b-0c1d2e3f4a5b'),
   status: 'running',
 };
-const realRunReads = await import('@archon/core/db/workflow-run-reads');
-mock.module('@archon/core/db/workflow-run-reads', () => ({
-  ...realRunReads,
-  getWorkflowRun: async (runId: string) =>
-    runId === credentialRun.id
-      ? {
-          id: runId,
-          status: credentialRun.status,
-          codebase_id: credentialRun.codebaseId,
-          metadata: {
-            [GIT_CREDENTIAL_HASH_METADATA_KEY]: hashGitCredentialSecret(
-              credentialRun.credential.secret
-            ),
-          },
-        }
-      : realRunReads.getWorkflowRun(runId),
-}));
-const realCodebases = await import('@archon/core/db/codebases');
-mock.module('@archon/core/db/codebases', () => ({
-  ...realCodebases,
-  getCodebase: async (id: string) =>
-    id === credentialRun.codebaseId
-      ? {
-          id,
-          kind: 'repository',
-          name: 'acme/factory',
-          default_cwd: '/nonexistent/acme/factory',
-          repository_url: 'https://github.com/acme/factory',
-        }
-      : realCodebases.getCodebase(id),
+mock.module('@archon/core/workflows/store-adapter', () => ({
+  registeredGitHubAppAuth: () => null,
+  createWorkflowStore: () => ({
+    getWorkflowRun: async (runId: string) =>
+      runId === credentialRun.id
+        ? {
+            id: runId,
+            status: credentialRun.status,
+            codebase_id: credentialRun.codebaseId,
+            metadata: {
+              [GIT_CREDENTIAL_HASH_METADATA_KEY]: hashGitCredentialSecret(
+                credentialRun.credential.secret
+              ),
+            },
+          }
+        : null,
+    getCodebase: async (id: string) =>
+      id === credentialRun.codebaseId
+        ? {
+            id,
+            kind: 'repo',
+            name: 'acme/factory',
+            default_cwd: '/nonexistent/acme/factory',
+            repository_url: 'https://github.com/acme/factory',
+          }
+        : null,
+  }),
 }));
 const realGit = await import('@archon/git');
 mock.module('@archon/git', () => ({
@@ -905,6 +908,27 @@ describe('server platform composition', () => {
     }
   });
 
+  test.each([
+    { noWake: true, wakes: false },
+    { noWake: undefined, wakes: true },
+  ])(
+    'noWake $noWake: the server serves HTTP and wakes continuations: $wakes',
+    async ({ noWake, wakes }) => {
+      const serveSpy = stubServe(12345);
+      mockStartContinuationScheduler.mockClear();
+      try {
+        const { startServer } = await import('./index');
+        await startServer({ port: 12345, skipPlatformAdapters: true, noWake });
+        expect(serveSpy).toHaveBeenCalledTimes(1);
+        const [options] = mockStartContinuationScheduler.mock.calls[0] ?? [];
+        expect(options?.onTick).toBeDefined();
+        expect(options?.wake?.host).toBe(wakes ? workflowHost : undefined);
+      } finally {
+        serveSpy.mockRestore();
+      }
+    }
+  );
+
   test('a rejected web-auth configuration stops App startup before the credential source starts', async () => {
     process.env.GITHUB_APP_ID = '123';
     process.env.GITHUB_APP_PRIVATE_KEY = appPrivateKey;
@@ -1065,6 +1089,8 @@ describe('server platform composition', () => {
               ARCHON_HOME: root,
               GIT_CONFIG_GLOBAL: '/dev/null',
               GIT_CONFIG_SYSTEM: '/dev/null',
+              // The launcher's own command-scoped git config must not add helpers here.
+              GIT_CONFIG_PARAMETERS: '',
               GIT_TERMINAL_PROMPT: '0',
             },
             stdin: 'pipe',

@@ -23,8 +23,8 @@ import { probeRunOwner, requestRunLiveOwnerStop } from '@archon/core/services/ru
 import { requestDetachedRunStop } from '@archon/core/services/run-owner-stop';
 import { signalWorkflowWait } from '@archon/core/db/workflows';
 import { captureCommand, captureWorkflowCommand } from '../test-support/command';
-import { workflowAbandonCommand, workflowCancelCommand } from './workflow-control';
-import { workflowContinuationCommand } from './workflow-continuations';
+import { operatorOperationCommand } from './operator-operations';
+import { detachedRunLogPath } from './workflow-detach';
 import {
   workflowWaitContextSchema,
   type WorkflowWaitContext,
@@ -550,7 +550,9 @@ describe('archon workflow wait against a detached run', () => {
     expect(await waiter.attached()).toEqual({ observedStatus: 'running' });
 
     await control(fixture, async host => {
-      expect(await workflowCancelCommand(host, runId)).toBe(0);
+      expect(
+        await operatorOperationCommand(host, 'run_cancel', { run: runId }, false, process.env)
+      ).toBe(0);
     });
     const settled = await waiter.settled();
     activeRunIds.delete(runId);
@@ -595,7 +597,9 @@ describe('archon workflow wait against a detached run', () => {
     expect(readRunStatus(fixture.archonHome, runId)).toBe('running');
 
     await control(fixture, async host => {
-      expect(await workflowAbandonCommand(host, runId)).toBe(0);
+      expect(
+        await operatorOperationCommand(host, 'run_abandon', { run: runId }, false, process.env)
+      ).toBe(0);
     });
     expect(readRunStatus(fixture.archonHome, runId)).toBe('cancelled');
     activeRunIds.delete(runId);
@@ -603,10 +607,9 @@ describe('archon workflow wait against a detached run', () => {
 
   /**
    * #3312: with no `archon serve` anywhere, the process that owns a run enforces its own
-   * durable wait. A signal reaches the owner sleeping in another process two ways: only
-   * recorded in the store, which the owner must notice itself, and through
-   * `workflow signal`, which admits the run while the owner still sleeps. Either way the
-   * run completes once and the owner exits cleanly. The waiter attached to the recorded
+   * durable wait. A signal reaches the owner sleeping in another process two ways: recorded
+   * in the store directly, and through the operator's `workflow signal --ref`; the owner
+   * notices either itself. Either way the run completes once and the owner exits cleanly. The waiter attached to the recorded
    * run at its pause must return at the run's terminal, not at the wait. The two runs
    * use separate homes and park concurrently; only the in-process deliveries are serial.
    */
@@ -621,7 +624,7 @@ describe('archon workflow wait against a detached run', () => {
           { env: { DATABASE_URL: '' } }
         );
         const { startedPath, exitPath } = captureDetachedOwnerExit(fixture);
-        const { runId } = await launchDetached(fixture, 'wait-signaled');
+        const { runId, conversationId } = await launchDetached(fixture, 'wait-signaled');
         const owner = await waitFor(
           'the detached owner to start',
           () =>
@@ -643,7 +646,7 @@ describe('archon workflow wait against a detached run', () => {
         );
         expect(existsSync(exitPath)).toBe(false);
         process.kill(owner.pid, 0);
-        return { fixture, exitPath, runId, owner, wait };
+        return { delivery, fixture, exitPath, runId, conversationId, owner, wait };
       })
     );
     const [recorded, sent] = parked.map(branch => {
@@ -666,10 +669,13 @@ describe('archon workflow wait against a detached run', () => {
 
     await control(sent.fixture, async host => {
       expect(
-        await workflowContinuationCommand(host, 'signal', [sent.runId], {
-          event: sent.wait.event,
-          occurrence: sent.wait.pauseId,
-        })
+        await operatorOperationCommand(
+          host,
+          'wait-signal',
+          { ref: `${sent.runId}:${sent.wait.pauseId}` },
+          true,
+          process.env
+        )
       ).toBe(0);
     });
 
@@ -684,7 +690,10 @@ describe('archon workflow wait against a detached run', () => {
       () => (readRunStatus(sent.fixture.archonHome, sent.runId) === 'completed' ? true : undefined),
       20_000
     );
-    for (const { fixture, exitPath, runId, owner, wait } of [recorded, sent]) {
+    for (const { delivery, fixture, exitPath, runId, conversationId, owner, wait } of [
+      recorded,
+      sent,
+    ]) {
       expect(Date.now()).toBeLessThan(Date.parse(wait.resumeAt));
       expect(readNodeCompletedOutput(fixture.archonHome, runId, 'checks')).toMatchObject({
         status: 'satisfied',
@@ -699,7 +708,14 @@ describe('archon workflow wait against a detached run', () => {
         15_000
       );
       observedDetachedOwners.delete(owner.pid);
-      expect(exit).toEqual({ code: 0 });
+      // The owner's run log records how it left, so a non-zero exit names its own cause.
+      if (exit.code !== 0) {
+        const logPath = detachedRunLogPath(fixture.archonHome, conversationId);
+        throw new Error(
+          `the ${delivery} branch's detached owner exited ${String(exit.code)}, expected 0 — run log:\n` +
+            (existsSync(logPath) ? readFileSync(logPath, 'utf8') : '(missing)')
+        );
+      }
       activeRunIds.delete(runId);
       expect(countNodeCompletions(fixture.archonHome, runId, 'finish')).toBe(1);
     }

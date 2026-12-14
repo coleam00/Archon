@@ -169,8 +169,9 @@ Performs a soft delete -- the conversation is hidden but not destroyed.
 | GET | `/api/codebases` | List codebases with one representative per resolved repository remote. Each has `item_packs`: the keys of the workflow packs with a run on an item of the project, empty when it has none, or null on every codebase when the item runs could not be scanned (the list still answers) |
 | GET | `/api/codebases/{id}` | Get a single codebase |
 | POST | `/api/codebases` | Register a codebase (clone or local path) |
-| PATCH | `/api/codebases/{id}` | Rename a codebase |
-| DELETE | `/api/codebases/{id}` | Delete a codebase: removes its worktrees, the registration, and the clone when Archon manages it. Refused with 409 while active containers remain, or, with nothing removed, while a run, a start handed a worktree, or open asks or waits hold one of its worktrees, or a run works in the managed clone, or the managed clone holds another registered project or another project's worktree, held or not, compared by real path (the error names each one). `?force=true` skips the holder checks and the other-checkout refusal: a forced delete removes the managed clone recursively, including another project's checkout inside it, idle or dirty. Active containers still refuse, and the project's own worktrees still go through Git, so one Git will not remove (uncommitted work) keeps the project |
+| PATCH | `/api/codebases/{id}` | Rename a codebase (`name`) |
+| POST | `/api/projects/base-branch` | Set a registered project's base branch from `{ project, baseBranch }`, or clear it to follow the remote default from `{ project, clearBaseBranch: true }`; `project` is its ID or exact name. The same operation as [`archon project set`](/reference/cli/#project-set), with the same checks: a folder project, an invalid branch name, or a branch the reachable remote lacks is refused with 400 and nothing written. 200 with `{ project: { id, name }, baseBranch }`; a refusal otherwise, as below |
+| POST | `/api/projects/remove` | Remove a project from `{ project, force? }`: its worktrees, the registration, and the clone when Archon manages it. The same operation as [`archon project remove`](/reference/cli/#project-remove), refused in the same cases, each by its code. `force: true` skips the holder checks and the other-checkout refusal, and removes the managed clone with anything inside it; active containers and a worktree Git would refuse to remove still keep the project. 200 with `{ removed: { id, name } }`; a refusal otherwise, as below |
 | GET | `/api/codebases/{id}/environments` | List isolation environments for a codebase |
 | GET | `/api/codebases/{id}/forge` | The codebase's repository on its forge, as `ProjectForge`: `none` for a folder, a remote no forge plugin claims, or a remote whose plugin does not declare `repo.overview`, `unresolved` with the error when the forge could not be determined, or `forge` with the plugin that answered and its [`repo.overview`](/reference/forge/#work-item-writes), which is `ok` with the facts and counts or `failed` with the error kind and a remedy. A successful read answers the same codebase and user for 60 seconds from when it arrives, and a request made while a read is in flight joins it, except a refresh, which joins only another refresh. `?refresh=true` reads the forge again inside that time and later requests get its answer; refreshes that arrive together share one read, however long it takes, and a refresh that fails leaves nothing cached. The read uses the caller's own forge credential. With per-user GitHub on, a GitHub-family read of a github.com repository (including one addressed as `github.com:443`) uses only the caller's own github.com token, under whichever variable the read selects, including a configured `token_env`. A connected user's read for another GitHub host such as GitHub Enterprise gets a `no_credential` failure, never the server's shared credential nor a github.com token. So does a user with no connected token, unless `ARCHON_ALLOW_ORG_GITHUB_TOKEN_FALLBACK` is set, which gives them the server's shared credential as it does a run. A read on another forge takes its credential from the server's environment and never receives the caller's GitHub token, even under a GitHub-style variable such as `GH_TOKEN`. A caller who cannot be looked up because the identity backend is unavailable gets 503, and where web authentication is required a caller with no identity gets 401, rather than a read with a shared one |
 | POST | `/api/codebases/base-branch` | Inspect what registering would do without registering: `registered` for a local path that answers with an existing project, `folder` for a path in no git repository, else the remote default branch (read at the repository root) |
@@ -237,17 +238,20 @@ curl -X PATCH http://localhost:3090/api/codebases/{id} \
 
 Returns the updated codebase. The name is trimmed and must be 1 to 255 characters. The response is `409` when another codebase already uses the name, or when the new name would change where Archon stores the project's worktrees, state, logs and artifacts. Repository state, logs and artifacts use the `owner/repo` name when supplied, otherwise `_local/<directory name>`; folder storage uses the slug of its name. Default worktree locations also use repository identity, which can come from the checkout path. A configured repo-local `worktree.path` instead anchors worktrees to the checkout. Rename checks the actual storage and worktree locations and succeeds only when they stay unchanged. The Web UI renames from the project's **More actions** menu or by double-clicking its name.
 
-### Delete a Codebase
+### Set a base branch, or remove a project
 
 ```bash
-curl -X DELETE http://localhost:3090/api/codebases/{id}
+curl -X POST http://localhost:3090/api/projects/base-branch \
+  -H "Content-Type: application/json" \
+  -d '{"project": "acme/widget", "baseBranch": "release"}'
+curl -X POST http://localhost:3090/api/projects/remove \
+  -H "Content-Type: application/json" \
+  -d '{"project": "acme/widget"}'
 ```
 
-Removes the codebase registration and cleans up associated worktrees. If active container environments remain, returns `409` with their environment IDs and leaves the registration intact. Deletion does not remove containers or volumes. A worktree cleanup failure returns `500` and keeps the registration and unfinished cleanup records for retry. A `409` can also come after the worktrees were removed: the final check before the registration is deleted refuses when a worktree or container environment of the project became active during cleanup, or when a removed worktree's registration changed before it was retired. The registration is kept and the removed worktrees stay removed; the error does not say which worktrees were removed. Retry the request to finish the deletion.
+Both answer a refusal as `{ error, refusal: { code, message, ... } }`, with the codes [`archon project set` and `project remove`](/reference/cli/#project-remove) list. Only the operator or an admin may call either; anyone else gets `403` with `not_permitted` before the project is read (see [Who can change a project](/reference/security/#who-can-change-a-project)), and `503` when the caller cannot be looked up. The status follows the code: `404` for `unknown_project`; `400` for `ambiguous_project` (with `candidates`), `base_branch_invalid`, `base_branch_not_found` and `input_invalid`; `409` when the project is kept and a retry finishes the removal once the conflict is resolved (`checkouts_held`, `clone_holds_other_checkouts`, `clone_path_unreadable`, `active_containers`, `active_worktrees`, `registration_changed`; the last three can come after the worktrees were removed, when the project changed during the removal); and `500` with a refusal when part of the removal was done or could not be done and the operator must act (`worktree_cleanup_failed`, `workspace_retained`): the message says what was already removed, or which managed clone path to remove by hand. A `500` without `refusal` is a failure of Archon's own.
 
-If managed-workspace removal fails after the registration is deleted, the response is `500` and names the retained path. Resolve the filesystem error and remove that directory manually.
-
-Run `archon isolation cleanup 0` to remove eligible containers, then retry the DELETE request. Cleanup preserves containers owned by resumable runs; release those runs before cleanup.
+Removal does not remove containers or volumes. Run `archon isolation cleanup --days 0` to remove eligible containers, then retry. Cleanup preserves containers owned by resumable runs; release those runs before cleanup.
 
 ### List Environments
 
@@ -256,6 +260,24 @@ curl http://localhost:3090/api/codebases/{id}/environments
 ```
 
 Returns the active isolation environments (worktrees and containers) associated with a codebase.
+
+## Worktrees
+
+| Method | Path | Description |
+|--------|------|-------------|
+| GET | `/api/isolation/environments` | List every project's active worktrees and the container environments. Changes nothing: a record whose worktree directory is gone is listed as it is. 200 with `{ projects, totalEnvironments, containers }`, the result `archon isolation list --json` prints |
+| POST | `/api/isolation/cleanup/stale` | Remove eligible worktrees inactive for `days` or more and containers created that long ago, from `{ days }` (a whole number, `0` or more), project by project. 200 with `{ days, projects, totals }`, the result `archon isolation cleanup --days <n> --json` prints, also when some removals or a project failed. A project whose checkout is gone is not checked: its worktree records are kept and listed in `repositoryGone`, with the `reason` and the `release` call (`cleanupMerged` with `{ releaseGone: true }`) that releases them. 403 `not_permitted` unless the caller is the operator or an admin; nothing is removed |
+| POST | `/api/isolation/cleanup/merged` | Remove merged worktrees, and ended runs' worktrees whose commits are all on the remote, from `{ includeClosed?, releaseGone? }`, both false by default, across every project. 200 with `{ projects, totals }`, the result `archon isolation cleanup --merged --json` prints, also when a project failed; a project whose checkout is gone is released only with `releaseGone: true`, and otherwise reported with the `reason` and that `release` call. 403 `not_permitted` unless the caller is the operator or an admin; nothing is removed |
+
+These are the operations `archon isolation list`, `isolation cleanup --days <n>` and
+`isolation cleanup --merged` call ([fields](/reference/cli/#isolation-cleanup)). They refuse
+a query or body their schema does not take, with 400 and
+`{ error, refusal: { code: "input_invalid", message } }`. The two cleanups also refuse a
+caller who is neither the operator nor an admin, with 403 and
+`{ error, refusal: { code: "not_permitted", message } }`, before anything is removed; listing
+is open to any caller ([Security](/reference/security/#worktree-cleanup)). What could not be cleaned is
+reported in the result. A file-store install answers 500: only the database store keeps
+isolation records.
 
 ---
 
@@ -266,10 +288,6 @@ Returns the active isolation environments (worktrees and containers) associated 
 | Method | Path | Description |
 |--------|------|-------------|
 | GET | `/api/workflows` | List available workflows |
-| GET | `/api/workflows/{name}` | Get a single workflow definition, by the name `GET /api/workflows` lists it under |
-| POST | `/api/workflows/validate` | Validate a workflow definition (in-memory, no save) |
-| PUT | `/api/workflows/{name}` | Save (create or update) a workflow, by the name `GET /api/workflows` lists it under |
-| DELETE | `/api/workflows/{name}` | Delete a user-defined workflow, by the name `GET /api/workflows` lists it under |
 | GET | `/api/observing` | What this install reads for event bindings without receiving webhooks, as `Observing`: `sources`, the observing sources of the file the server started with (`ARCHON_WEBHOOK_SOURCES`), each with its interval, the label reads its bindings name and the label bindings it cannot read with why; `lastPass`, the last pass the wake watcher recorded with its failures, null when none is recorded or its record does not read; and `lastPassUnreadable`, why a record that exists could not be read or validated, null otherwise. The reads are the whole install's, not a project's. It does not say whether a scheduler job runs the watcher: `archon workflow wake schedule status` does |
 | GET | `/api/packs/{pack}/graph` | A pack's [stage graph](/guides/workflow-triggers/#see-how-a-packs-stages-connect) as `PackGraph`: its stages with their outcomes and nodes, and the run-ended arrows between them, each active or declared and inactive. A stage, outcome value and node carry the workflow's `display:` words as written, absent when it has none, and the pack's document its groups, `words` and `exit`. A stage's `options` are the options every ask of it offers, its declared `returns.options` in order, each with its `label` when it declares one, then the reserved `other`; null when it declares none. `codebaseId` (required) names the project the pack is discovered from and its arrows launch in; `workflowSource` (an absolute directory, optional) discovers the pack there instead, as a binding's `launch.discoveryCwd` does. 400 for a relative `workflowSource`; 404 for an unknown codebase or a pack with no workflow there; 422 naming the files for run-ended files under `store: files`. A trigger file that does not read is served in `unreadTriggerFiles` with why and its fix, not refused. The same read as `archon pack graph --json` |
 | DELETE | `/api/workflows/{name}/node-sessions` | Reset persisted per-node provider sessions with optional `scope` and `node` filters; omitting `scope` requires `confirm=all-scopes`, and returns `403` when conversations are private ([Security](/reference/security/#adapter-authorization)); there `scope` must name an existing conversation, and a web or CLI one must be the caller's own (chat and forge conversations need no ownership) |
@@ -283,65 +301,13 @@ curl 'http://localhost:3090/api/workflows?cwd=/path/to/project'
 Query parameters:
 - `cwd` (required) -- A path inside a registered project. The route acts on that project's root, so a subdirectory or a linked worktree of the project lists the same workflows as its root.
 
-Every workflow definition route (list, get, validate, save and delete) requires `cwd` and resolves it the way Archon resolves a path everywhere else: `~`, symlinks and linked worktrees resolve to the registered project they are in. A missing `cwd` is **400** with `code: "CWD_REQUIRED"`; a `cwd` that does not exist, is not a directory, or is in no registered project is **400** with `code: "INVALID_CWD"`. Other 400s on these routes carry no `code`.
+The list route requires `cwd` and resolves it the way Archon resolves a path everywhere else: `~`, symlinks and linked worktrees resolve to the registered project they are in. A missing `cwd` is **400** with `code: "CWD_REQUIRED"`; a `cwd` that does not exist, is not a directory, or is in no registered project is **400** with `code: "INVALID_CWD"`. Other 400s on this route carry no `code`.
 
 Returns `{ workflows: [...], recommended: [...], errors?: [...] }`.
 
 - `workflows[]` — each entry is `{ workflow, source, parseWarnings? }`. Each of `workflow.nodes`, and each node in a loop group's `loop_group.nodes`, carries `kind`, the node's closed kind (`WorkflowNodeKind`: `bash`, `approval`, `cancel` and the rest), the same value the pack graph serves. `parseWarnings` contains warning messages identifying the keys the engine silently dropped from that workflow's YAML, each with the node it was found on and what to write instead (see [Unknown keys](/reference/workflow-language/#unknown-keys-are-reported-not-rejected)); it is **omitted entirely** when the workflow is clean, so its presence alone is the signal.
 - `recommended[]` — repo-owner-curated workflow names from `.archon/config.yaml`, filtered to discovered names and kept in declared order. Empty when there is no project context.
 - `errors[]` — YAML parsing failures encountered during discovery. Unlike `parseWarnings`, these workflows did **not** load.
-
-#### Get a Workflow
-
-```bash
-curl 'http://localhost:3090/api/workflows/archon-investigate?cwd=/path/to/project'
-```
-
-Query parameters:
-- `cwd` (required) -- A path inside a registered project; the lookup reads that project's root
-
-Returns `{ workflow, authored?, filename, source }`: the workflow `GET /api/workflows` lists under that name, with the file's parsed definition in `workflow` (the one the builder edits: includes as written and no execution plan; the list serves a display summary, with each node's closed kind), the YAML mapping as written in `authored`, and in `filename` the file it was read from. For a project or home workflow, `filename` is a path under its scope's workflow folder (`deploy-v2.yaml`, `team/sub.yaml`, or `<pack>/<workflow>/<file>.yaml`); for a workflow Archon ships, it is the bare file name (`<file>.yaml`) and `source` is `"bundled"`, also in Archon's own source checkout, where the shipped packs sit in the project's workflow folder. `source: "global"` is returned when the workflow comes from `~/.archon/workflows/`. An installed workflow (`owner/plugin:entrypoint`) has no `authored`. When discovery reports a load error for the name instead, the endpoint returns 500 with that error; when it knows nothing by that name, 404.
-
-#### Validate a Workflow
-
-```bash
-curl -X POST 'http://localhost:3090/api/workflows/validate?cwd=/path/to/project' \
-  -H "Content-Type: application/json" \
-  -d '{"definition": {"name": "my-wf", "description": "Test", "nodes": [{"id": "a", "prompt": "hello"}]}}'
-```
-
-Query parameters:
-- `cwd` (required) -- A path inside a registered project to check the workflow's resources against
-
-Returns `{ valid, issues, errors? }` and saves nothing. `issues[]` holds each finding as `{ level: "error" | "warning", nodeId?, field, message, hint? }`, as `archon validate workflows` reports it. A definition that does not load gives its load error, one issue per failing node when the engine knows the node, and `errors` repeats that load error as one string. A definition that loads gives its parse warnings and the resource checks against the project (commands, scripts, MCP configs, skills, models and providers, including a provider that is not installed), and `valid` is false when any issue is an error. Models resolve with the requesting user's [AI preferences](#per-user-ai-preferences); when those are needed and cannot be used, each affected node gets an error issue whose `hint` names the fix.
-
-GET, PUT and DELETE resolve a name the way the list does: the name a workflow declares (`name:`), whatever its file is called and whichever folder holds it. A name containing `/` or `:` is sent percent-encoded.
-
-#### Save a Workflow
-
-```bash
-curl -X PUT 'http://localhost:3090/api/workflows/my-workflow?cwd=/path/to/project' \
-  -H "Content-Type: application/json" \
-  -d '{"definition": {"name": "my-workflow", "description": "My custom workflow", "nodes": [{"id": "plan", "prompt": "Plan the feature"}]}}'
-```
-
-Query parameters:
-- `cwd` (required) -- A path inside a registered project. A project save goes to that project's root, in `<project root>/.archon/workflows/`.
-- `source` (optional, enum: `project` \| `global`) -- Scope to write the workflow to. Defaults to `project`. Pass `source=global` to write to the home-scoped location (`~/.archon/workflows/`). Returns `400 "Invalid workflow source"` if any other value is supplied.
-
-Validates the definition before saving, by the rules discovery reads the target file with (a packaged workflow with its pack's settings and named schemas); an invalid definition returns 400 with the parse error as `detail` and writes nothing. When the target scope already holds a workflow of that name, the save overwrites the file it was read from. When another scope holds it (a home or bundled workflow saved into a project), the save creates a file of the same file name in the target scope, which overrides that workflow, since workflows override by file name. The exception is a packaged workflow that uses its pack: it runs one of the pack's commands or scripts, reads a setting the pack declares, or reads `$PACK_DIR`. Those resolve only inside the pack, so the save returns 400 and writes nothing. A name no scope holds creates `<name>.yaml` in the scope's workflow folder. A create never replaces a file: when its file already exists (for example as the file of a workflow declaring another name), it returns 409 and writes nothing. A name that discovery reports as a load error is refused with 500, and a workflow Archon ships with 400, and nothing is written. A refused `cwd` writes nothing, with `source=global` too. A project save only writes inside the project's workflow folder, `<project root>/.archon/workflows/`, or anywhere in the project when its root is itself a workflow pack (it has an `archon-plugin.json` of kind `workflow-pack`). A save whose file or folder is a symbolic link leading anywhere else, or to nothing, is **400** and writes nothing. Returns the saved workflow.
-
-#### Delete a Workflow
-
-```bash
-curl -X DELETE 'http://localhost:3090/api/workflows/my-workflow?cwd=/path/to/project'
-```
-
-Query parameters:
-- `cwd` (required) -- A path inside a registered project; a project delete acts on that project's root
-- `source` (optional, enum: `project` \| `global`) -- Scope to delete from. Defaults to `project`. Pass `source=global` to delete from `~/.archon/workflows/`. Returns `400 "Invalid workflow source"` if any other value is supplied.
-
-Only user-defined workflows can be deleted: the file the target scope's workflow of that name was read from, or the whole workflow folder of a packaged workflow. Workflows Archon ships cannot be removed (400), including the shipped packs of Archon's own source checkout, and a name that discovery reports as a load error is refused with 500. A project delete is bounded the same way as a save: through a symbolic link leading outside that folder it is **400** and removes nothing.
 
 ### Runs
 
@@ -354,19 +320,11 @@ Only user-defined workflows can be deleted: the file the target scope's workflow
 | GET | `/api/workflows/runs/{runId}/provider-events` | The run's provider events as `{events: ProviderEventRecord[]}`: each is `{runId, stepName, attemptId, seq, observedAt, event}`, grouped by node and in emission order within one. `?step=` limits it to one node. `?attemptId=&afterSeq=` (both, and with `step`) returns only the events after that one: the attempt's later events and every later attempt's. Rows written before the engine recorded envelopes come back translated, with `attemptId: null`. Returns **400** for a partial cursor |
 | GET | `/api/runs/{runId}/artifacts` | List artifact files produced by a run |
 | GET | `/api/artifacts/{runId}/{filename}` | Read an artifact's text content; encode the complete relative filename, including slashes, as one path value |
-| GET | `/api/workflows/runs/by-worker/{platformId}` | Look up a run by worker conversation ID |
-| POST | `/api/workflows/runs/{runId}/cancel` | Cancel a pending or running workflow: a pending run that no process on this machine is starting is cancelled before it starts (it cannot see a starter on another machine that shares the database; see the [cancel reference](/reference/cli/#workflow-cancel)); a running run this server executes stops at its next status check; a run another process owns has that owner stopped first. Returns **409** with the reason, and leaves the run unchanged, when a process is still preparing the pending run (one waiting for its turn is cancelled), when no owner answers for a running run (abandon it once its process is gone), or when the owner cannot be stopped; **400** for a run that is neither pending nor running |
+| POST | `/api/workflows/runs/cancel` | Cancel a pending or running run, by `{ run }` (its full id) or by `{ project, item, all? }` (the item's pending or running run, or each with `all: true`, in start order). A pending run that no process on this machine is starting is cancelled before it starts (it cannot see a starter on another machine that shares the database; see the [cancel reference](/reference/cli/#workflow-cancel)); a running run this server executes stops at its next status check; a run another process owns has that owner stopped first. 200 with `{ runs: [{ runId, workflowName, stop, pid?, cleanupWarnings, cascadeFailures?, blockedParentRunId? }] }`, the result `archon workflow cancel --json` prints. A refusal leaves each refused run unchanged and answers `{ error, refusal: { code, message, ... } }`: **404** for `unknown_run`, `unknown_project` or `unknown_item`; **403** for `not_permitted`; **409** for `not_running` (including a run that finished before cancel), `starting`, `no_owner_answered` (abandon it once its process is gone), `not_stopped`, `item_unreadable`, `no_run`, `several_runs` and `some_refused`; **400** for `project_ambiguous` and `input_invalid`. The [cancel reference](/reference/cli/#workflow-cancel) lists each code |
+| POST | `/api/workflows/runs/pause` | Request a pause of a running run at its next node boundary, by `{ run }` (its full id) or by `{ project, item, all? }` (the item's running run, or each with `all: true`, in start order). Only the request is recorded, and only while the run's owner answers: the nodes running now finish, and the executor moves the run to `paused` itself. 200 with `{ runs: [{ runId, workflowName, requestedAt, alreadyRequested }] }`, the result `archon workflow pause --json` prints; `alreadyRequested` is true when an earlier request was still pending, and `requestedAt` is that request's. A refusal leaves each refused run unchanged and answers `{ error, refusal: { code, message, ... } }`: **404** for `unknown_run`, `unknown_project` or `unknown_item`; **403** for `not_permitted`; **409** for `not_running`, `sub_run` (pause its root run), `no_owner_answered`, `owner_unreachable`, `item_unreadable`, `no_run`, `several_runs` and `some_refused`; **400** for `project_ambiguous` and `input_invalid`. The [pause reference](/reference/cli/#workflow-pause) lists each code |
 | POST | `/api/workflows/runs/{runId}/resume` | Resume a failed or paused workflow, or a running one whose owner is gone (400 when an owner still answers). The route answers once the run continues or the resume is refused; a run started from a web chat also says in that chat that it was resumed and how it ended. It returns **409** with the reason, leaving the run unchanged, when the run conflicts with other work. Retry later when its resource is full (a paused run that is ready to continue keeps its place and a continuation host continues it; a failed run stays failed until it is resumed again), another run holds its item or checkout, the run limit is full, a hold keeps the failed run (`held`, with the `holds` that keep it: retry once no hold keeps it), or another process is already continuing it. A **409** for its worktree depends on which case it is: a worktree that was removed, or whose directory is gone, never clears, so restart the run from its record with the command the message names; a removal still in progress can clear if that removal fails, so a retry works only while the checkout still exists. It returns **400** with the reason when the run cannot continue as asked, for example when retention retired its files, and when this server cannot resume it (for example a container run, or a source it cannot verify); that message names the CLI command to use instead. Any other failure, including a config or workflow discovery error, returns **500** `Failed to resume workflow run` and is logged on the server. A run started from a conversation on another platform, such as Slack, returns **400** and is resumed there or from the CLI |
-| POST | `/api/workflows/runs/{runId}/abandon` | Abandon a run (running, paused, or failed); stops a live detached owner first, attempts to cancel discovered `workflow:` descendants except completed and cancelled runs within the [500-parent expansion bound](/reference/workflow-language/#max_parallel-bounds-concurrency-not-count), and attempts to remove the worktrees those runs created, keeping their branches. Owner warnings retain affected checkouts: inspect them (`lsof` when output is still held), resolve the warning, then abandon the cancelled run again to retry removal. Returns **409** with the reason, and leaves the run unchanged, when an owner answers but cannot be stopped or the run cannot be abandoned. A silent descendant also retains its checkout and the selected root's checkout, even if the root's owner stopped; each descendant needs its own owner check. If the selected sub-run has no answering endpoint, cancellation succeeds but its subtree's owned checkouts remain: silence does not prove the enclosing execution stopped. Inspect the owning execution and stop or abandon it only if you intend to stop its whole scope; repeated child-only abandonment may still retain the checkouts. |
-| POST | `/api/workflows/runs/{runId}/approve` | Approve a paused workflow; optional `expectedGate` refuses stale answers with 409 (400 if paused blocked on a `workflow:` child — approve the child) |
-| POST | `/api/workflows/runs/{runId}/reject` | Reject a paused workflow; optional `expectedGate` refuses stale answers with 409 (400 if paused blocked on a `workflow:` child — reject the child) |
-| POST | `/api/workflows/runs/{runId}/respond` | Resolve a paused gate with one of its declared decisions |
-| POST | `/api/workflows/runs/{runId}/answer` | Answer a paused attention wait in its declared form, naming the exact occurrence; `recommended: true` chooses the option it recommends, and `as` records a self-declared answerer |
-| POST | `/api/workflows/runs/{runId}/signal` | Signal an external event wait; use `occurrence` for an exact match |
+| POST | `/api/workflows/runs/abandon` | Abandon a run, by `{ run }` (its full id: a pending, running, paused or failed run, or a cancelled run whose worktree removal is retried) or by `{ project, item, all? }` (the item's pending, running or paused run, or each with `all: true`, in start order). Stops a live owner first, records the run `cancelled`, attempts to cancel discovered `workflow:` descendants except completed and cancelled runs within the [500-parent expansion bound](/reference/workflow-language/#max_parallel-bounds-concurrency-not-count), and attempts to remove the worktrees those runs created, keeping their branches. When no owner answers it records `cancelled` and reports the recorded owner facts. 200 with `{ runs: [{ runId, workflowName, cancelled, owner, releasedWorktrees, cleanupWarnings, cascadeFailures?, blockedParentRunId?, restartCommand? }] }`, the result `archon workflow abandon --json` prints. Owner warnings retain affected checkouts: inspect them (`lsof` when output is still held), resolve the warning, then abandon the cancelled run again to retry removal. A silent descendant also retains its checkout and the selected root's checkout; see the [abandon reference](/reference/cli/#workflow-abandon). A refusal leaves each refused run unchanged and answers `{ error, refusal: { code, message, ... } }`: **404** for `unknown_run`, `unknown_project` or `unknown_item`; **403** for `not_permitted`; **409** for `not_running` (a completed run, or a cancelled one with nothing to release), `not_stopped` (an owner answered but could not be stopped), `item_unreadable`, `no_run`, `several_runs` and `some_refused`; **400** for `project_ambiguous` and `input_invalid` |
 | POST | `/api/workflows/runs/{runId}/end-turn` | Record a request to end the turns of stalled tool calls or background work; send `{"stalls":[{"streamId":"STREAM_ID","toolCallId":"TOOL_CALL_ID","raisedAt":"RAISED_AT"}]}`, copying the three values from the stall rows you saw. The run stays running and a live owner ends a turn only if that exact stall is still active. Returns **400** when the run has nothing stalled to end, and **409** when those stalls changed since that view, the run stopped, or its attention is unreadable |
-| DELETE | `/api/workflows/runs/{runId}` | Delete a terminal run, its events and [its files](/reference/database/#a-runs-files-on-disk). Returns **400** with the reason, and deletes nothing, for a run that is not terminal, left asks or waits open on its item, has a `workflow:` sub-run, at any depth, that has not ended, or is adopted by a run that has not ended. A **200** means the row is deleted; `files.failed` lists each path still on disk with its error, and `files.unlocated` names a run whose files could not be located |
-
-For `/signal`, send `{ "event": "checks.complete", "occurrence": "<metadata.wait.pauseId>", "payload": { "conclusion": "success" } }`. The occurrence identifies the exact wait, including when deadlines repeat. The legacy `resumeAt` selector remains accepted and is required when `occurrence` is omitted; it cannot distinguish two occurrences with the same event and deadline. If both selectors are supplied, both must match. Waits persisted without a `pauseId` can still be signaled using `resumeAt`.
 
 Without `open=true`, `GET /api/workflows/runs` rejects the entire list if any row it reads has
 an unsupported persisted status. It returns HTTP 500 (`Failed to list workflow runs`), with no partial list;
@@ -392,7 +350,7 @@ lifecycle. `outcome` is the workflow-authored verdict (`"succeeded"`, `"failed"`
 is never derived by the API from status or output text. Contradictory combinations are valid: for
 example, `{"status":"completed","outcome":"failed"}` means execution finished but the workflow
 rejected its result. `null` means no verdict has been authored, including undeclared and historical
-runs. The list, detail, by-worker, and dashboard run endpoints preserve both fields.
+runs. The list, detail, and dashboard run endpoints preserve both fields.
 
 #### Run a Workflow
 
@@ -425,8 +383,8 @@ If the conversation holds a run of the same workflow it would continue, or sever
 list, either declaration is refused as `continuation_refused` (HTTP 409) before uploads, history
 writes or queuing, and is
 refused again at execution before any of those runs is resumed. The refusal names the existing
-runs: resume one with `/workflow resume <id>`, abandon it with `/workflow abandon <id>` before
-retrying, or use a conversation with no open run. Beside one run the conversation would only offer to
+runs: resume one with `archon workflow resume <id>`, abandon it with `archon workflow abandon --run <id>`
+(or the run's controls in the Web UI) before retrying, or use a conversation with no open run. Beside one run the conversation would only offer to
 resume, a failed run or one an operator paused, the declaration starts a fresh run and leaves that run
 as it is. A failed run can itself be the target, since it is terminal; a paused one cannot, so declare
 a different terminal run. An accepted fresh supersede records the replaced run ID in
@@ -549,34 +507,25 @@ A refused resume leaves the run unchanged and says why:
 
 `refusal.kind` names the reason, and `holderRunId` the run that holds the item, checkout or resource when a run does. `refusal` is absent from an error that is not a refusal, for example when this server cannot resume the run.
 
-#### Approve / Reject a Paused Run
+#### Answer a paused run
+
+A run's gate or attention wait is answered by its ref through
+[`POST /api/attention/answer`](#attention-queue), the same operation every surface calls. The
+ref is `run.attention.ref` in the run detail response, and each attention queue item's `ref`:
 
 ```bash
-# Approve (optionally with a comment)
-curl -X POST http://localhost:3090/api/workflows/runs/{runId}/approve \
+curl -X POST http://localhost:3090/api/attention/answer \
   -H "Content-Type: application/json" \
-  -d '{"comment": "Looks good, proceed", "expectedGate": {"nodeId": "review", "pauseId": "pause-id"}}'
-
-# Reject (optionally with a reason)
-curl -X POST http://localhost:3090/api/workflows/runs/{runId}/reject \
-  -H "Content-Type: application/json" \
-  -d '{"reason": "Please add error handling first", "expectedGate": {"nodeId": "review", "pauseId": "pause-id"}}'
+  -d '{"ref": "<run-id>:<occurrence>", "choose": ["approve"], "text": "Looks good, proceed"}'
 ```
 
-Both routes accept optional `expectedGate: { nodeId, pauseId }`. For an approval
-gate with a `pauseId`, copy `nodeId` and `pauseId` from `run.metadata.approval`
-in the run detail response. For a legacy gate without `pauseId`, send its node ID
-as a string instead, for example `expectedGate: "review"`. This legacy identity
-can answer only a gate without a pause ID; it cannot answer a later gate with one. For an attention wait, use `run.attention.nodeId` as `nodeId` and
-`run.attention.occurrence` as `pauseId`. When
-the run is no longer paused at that gate occurrence, the request returns **409**
-and leaves the current pause unchanged. The identity is checked atomically with
-the answer write. Omitting `expectedGate` answers the current gate as before;
-`comment` and `reason` remain optional, and a request without a body is supported.
+The ref names the pause, so an answer for a pause the run has moved past is refused with
+`item_moved` and the ref of what the run asks now. The answer is recorded and the route
+returns. The server's continuation scheduler then continues the run on the platform that
+started it, whichever surface answered; a container run is the exception, and the result's
+`resumeCommand` names the `archon workflow resume <run-id>` command it needs.
 
-These routes record the decision and return. The server's continuation scheduler then continues the run on the platform that started it, whichever surface answered; a container run, or a gate that was already paused when you upgraded to this version, is the exception and needs `archon workflow resume <run-id>`. The response message says which applies.
-
-**Sub-run child gates (#2121 Phase 2):** when a `workflow:` sub-run pauses at its own gate, its parent run pauses "blocked on child". Approve/reject the **child** run using the full `run.metadata.approval.childRunId` from the parent's run detail response. The stored block message contains only a short child label; a surface notice may include the full child command. The parent auto-resumes when the child completes. A child inside a `fan_out:` expansion pauses the same way: it stays paused as its own run, and the parent pauses on a `fan_out` gate listing every unfinished child, then continues once they finish. Calling approve/reject on the *parent's* id while it is blocked on a child returns **400** with a redirect to the child id (a fan-out parent's error names every child it waits on). `abandon` on a parent attempts to cancel discovered sub-run descendants except completed and cancelled runs within the [500-parent expansion bound](/reference/workflow-language/#max_parallel-bounds-concurrency-not-count). Completed and cancelled runs are left alone, but the walk still inspects beneath them. The response's `cascadeFailures` counts failed child cancellations, failed lookups, and unresolved subtrees beyond the bound. `blockedParentRunId` is set when the abandoned run was itself a child stranding a paused parent.
+**Sub-runs (#2121 Phase 2):** when a `workflow:` sub-run pauses, its parent run pauses on a `children` wait (`run.metadata.wait.childRunIds` in the parent's run detail response) and its attention is `blocked_on_children`. The parent has no decision of its own and no ref to answer: each sub-run is its own attention item, answered by its own ref. The parent continues by itself when its sub-runs finish. A child inside a `fan_out:` expansion pauses the same way: it stays paused as its own run, and the parent waits on every unfinished child. `abandon` on a parent attempts to cancel discovered sub-run descendants except completed and cancelled runs within the [500-parent expansion bound](/reference/workflow-language/#max_parallel-bounds-concurrency-not-count). Completed and cancelled runs are left alone, but the walk still inspects beneath them. The response's `cascadeFailures` counts failed child cancellations, failed lookups, and unresolved subtrees beyond the bound. `blockedParentRunId` is set when the abandoned run was itself a child stranding a paused parent.
 
 ---
 
@@ -586,16 +535,40 @@ These routes record the decision and return. The server's continuation scheduler
 |--------|------|-------------|
 | GET | `/api/runs/attention` | List attention queue items or count them with `countBy` |
 | GET | `/api/runs/attention/stream` | Stream the attention queue as server-sent events; `level=quiet\|notices\|protocol` selects how much, and `Last-Event-ID` resumes ([stream over HTTP](/getting-started/operate/#stream-over-http)) |
-| GET | `/api/runs/{runId}/attention` | Read `{ item: <attention item> }`, or `{ item: null }` when there is no queue item |
-| POST | `/api/runs/{runId}/attention/labels` | Set or remove labels on the exact attention wait occurrence a run is paused at |
-| POST | `/api/attention/answer` | Answer the item a queue `ref` names, from `{ ref, choose?, recommended?, text? }`; `recommended: true` takes the place of `choose`. The only way to answer an [ask](/reference/workflow-language/#asks-decisions-a-run-leaves-on-its-item) a completed run left. 200 with `{ ref, action: "answer", unchanged, settled?, nothingStarted? }`, where `settled` is true when the answer closed the last open ask of its set and `nothingStarted: true` when that settlement started no [asks-settled binding](/guides/workflow-triggers/#start-a-different-stage-for-each-option), or with `runId`, `continues` and `cancelled` for an item a paused run holds; 400 when the answer does not fit the item; 404 when nothing the caller may answer has the ref; 409 when the item is closed, moved, takes no answer, or was answered differently |
-| POST | `/api/attention/withdraw` | Withdraw an ask, or the open [waits](/reference/workflow-language/#waits-what-an-item-waits-for-outside-archon) a run left (`wait:<run-id>`), by its `ref`, from `{ ref }`; it closes unanswered, or unmet, and a withdrawn wait starts nothing. 200 with `{ ref, action: "withdraw", unchanged, settled?, nothingStarted? }`, as for an answer; 400 for any other item, which cannot be withdrawn; 404 when nothing the caller may withdraw has the ref; 409 when the ask was already answered or replaced, or the waits already met or replaced |
+| GET | `/api/attention/item` | Read the open item the queue `ref` query parameter names, exactly as the list shows it, for any caller. 200 with `{ item }`; a refusal otherwise, as below |
+| POST | `/api/attention/answer` | Answer the item a queue `ref` names, from `{ ref, choose?, recommended?, text? }`; `recommended: true` takes the place of `choose`. The one HTTP answer: it decides a run's gate or attention wait, and answers an [ask](/reference/workflow-language/#asks-decisions-a-run-leaves-on-its-item) a completed run left. 200 with `{ ref, action: "answer", unchanged, item, settled?, nothingStarted?, starts }`, the result `archon workflow answer --ref --json` prints ([fields](/reference/cli/#answering-by-ref)), where `settled` is true when the answer closed the last open ask of its set and `nothingStarted: true` when that settlement started no [asks-settled binding](/guides/workflow-triggers/#start-a-different-stage-for-each-option), or with `runId`, `continues`, `cancelled` and, when nothing continues the run by itself, `resumeCommand` for an item a paused run holds; a refusal otherwise, as below |
+| POST | `/api/waits/signal` | Signal the [event wait](/reference/workflow-language/#durable-waits) a `ref` names, from `{ ref, data? }`; `data` is the payload the wait's node reads. A run paused at an event wait shows its ref as `event_wait_ref` on `GET /api/workflows/runs/{runId}` and in the run lists; it is null otherwise. 200 with `{ ref, action: "signal", runId, event }`; the server's continuation scheduler, or the run's owning process, continues the run. A refusal otherwise, as below; `run_deleted` is the run deleted while the signal was written |
+| POST | `/api/attention/withdraw` | Withdraw an ask, or the open [waits](/reference/workflow-language/#waits-what-an-item-waits-for-outside-archon) a run left (`wait:<run-id>`), by its `ref`, from `{ ref }`; it closes unanswered, or unmet, and a withdrawn wait starts nothing. 200 with `{ ref, action: "withdraw", unchanged, item, settled?, nothingStarted?, starts }`, as for an answer; a refusal otherwise, as below |
+| POST | `/api/attention/label` | Set or remove labels on the attention wait a queue `ref` names, from `{ ref, set?, unset? }`, without answering it. 200 with `{ ref, action: "label", runId, revision, labels }`, the labels after the write; a refusal otherwise, as below |
+| POST | `/api/triggers/retry` | Start a refused start again from the start it recorded, from `{ receipt, binding? }`, as [`archon trigger retry`](/reference/cli/#trigger) does: a `refused_start` item, or a refusal on a run's stop, whose `retryable` is true. 200 with `{ receiptId, retries, bindingId, replay, bindingRevision, snapshot, start }`. Or, from `{ ref }`, a `stopped:<run-id>` ref whose stop lists `handOffIncomplete`: hand the run's end on to those files as they read now, once per run and file; 200 with `{ ref, runId, files }`, each file with its `status` and, when `handed_on`, the `starts` it made. The server prepares a start on its trigger host's next drain, so a start is often still `pending`. A refusal otherwise, as below |
 | GET | `/api/holds` | Every [hold](/reference/cli/#hold) set, on the install, a project or an item, and every allow, as `archon hold list --json` prints them: `{ holds, allows }`. Read-only; set and lift holds with `archon hold` |
+| GET | `/api/capacity` | How many runs each resource admits at once, as `archon capacity list --json` prints it ([capacity](/reference/cli/#capacity)): `{ resources }`, each with its `limit`, the `source` of that limit (`install_config` or `start`), its live `holders` and the `queued` starts a drain considers, in drain order (a start a hold keeps is left out). `resource` reads one. Anyone may read it |
+| POST | `/api/capacity/set` | Set how many runs a resource admits at once, from `{ resource, limit }`: writes `concurrency.resources.<resource>` in the install config, then drains this server's resource-start host, so a queued start that now fits starts at once. Lowering it ends no run. 200 with `{ resource, limit, previous, drainedHosts, failures, slot }`, as `archon capacity set --json` prints it; a refusal otherwise, as below |
 | GET | `/api/items` | Read the [item](/reference/cli/#items) named by `key` in `project`: its runs, open waits, open questions, answers with rulings, links, and its end while it holds, as `archon workflow runs --item --json` prints them; 404 when nothing has named the key. `project` takes a codebase id, a codebase name or a project key |
 | GET | `/api/items/window` | A page of the project's items with a run started in a window, as `archon workflow items --json` prints it: `{ window, items, next }`. Takes `project`, and either `since`/`until` (`archon metrics` syntax, default the last 30 days) or the `after` cursor a page returned, and `limit` (1 to 100, default 20). `states=<state,...>` keeps only the items whose `standing.state` is one of them, and `pack=<key>` only the items that count for that pack (`standing.pack`). With either, every item of the window is placed, the page comes most recently active first, and the answer carries `totals`, a count per state for the window (of that pack, when named); without them `totals` is null. The cursor carries neither, so name them on every page. Each page of such a read places every item of the window again, so `all=true` answers every item of the window at once, with `next` null; it is refused with `after` or `limit`. 400 for an unknown project, a malformed window or limit, `all=true` with `after` or `limit`, or a cursor that is not one this read returned or is for another project |
 | POST | `/api/items/rulings` | Record a ruling on the item named by `key` in `project`, from `{ project, key, text, as? }`: a decision made without a question, which every later read of the item shows with the answers. Writes the item if nothing named it yet. 201 with the ruling; 403 unless the caller is the operator or an admin; `as` declares the operator's name and is ignored for an identified user |
 | POST | `/api/items/ends` | [End](/reference/cli/#workflow-end) the item named by `key` in `project`, from `{ project, key, reason, as? }`: nothing more will happen on it, so its stop leaves the attention queue and the item read shows the end under `ended` until a run created or resumed on the item since, or a waiting start, opens it again. Never writes an item. 201 with the end; 400 for a blank reason, an unknown project, or an operator request without `as`; 403 unless the caller is the operator or an admin; 404 when nothing has named the key; 409 with `{ error, blocker }` while a run, a start, an ask or a wait on the item is active or waiting, `blocker` naming the first one; `as` declares the operator's name and is ignored for an identified user |
 | POST | `/api/items/rulings/{rulingId}/withdraw` | Withdraw a ruling, from `{ project?, as? }`. The ruling stays in the item read with `withdrawn` set. With `project`, a ruling on another project's item is refused with 400 and stays as it was; without it the id alone names the ruling. 200 with the ruling; 400 for an unknown project; 404 for no such ruling; 409 when it was already withdrawn; 403 unless the caller is the operator or an admin |
+
+`GET /api/attention/item`, `POST /api/attention/answer`, `POST /api/attention/withdraw` and
+`POST /api/attention/label` are the attention operations `archon workflow attention --ref`,
+`workflow answer --ref`, `workflow withdraw` and `workflow label` call, and `POST /api/waits/signal` is the
+operation `workflow signal` calls. A refusal answers `{ error, refusal: { code, message, ... } }`, with
+the same `refusal` the CLI prints ([codes](/reference/cli/#answering-by-ref)): 404 for
+`unknown_ref`; 403 for `not_permitted`; 409 for `item_closed`, `item_moved`, `takes_no_answer`, `run_deleted`, `not_withdrawable`,
+`not_labelable` and `already_answered`; 400 for `answer_invalid`, `not_event_wait` and `input_invalid` (a query or body the operation's schema refuses, a key it does not take included, answered as a refusal like any other). A caller whose user record cannot be looked up is not refused: the request fails with 503, as on every route that needs the caller.
+
+`POST /api/triggers/retry` is the operation `archon trigger retry` calls, and refuses the same way: 404 for `unknown_receipt`; 403 for `not_permitted` (only the operator side or an admin may retry, since a refused start has no starter); 409 for `not_refused`, `not_retryable` (it recorded no start, and the message names what starts it instead, or the trigger file of a start a run caused was removed or changed since) and `refused_again` (the retry was written and refused again with the current reason; `receiptId` names its receipt, to retry once the cause is fixed, and `refusal` the typed refusal its binding recorded); 400 for `binding_required` (the receipt refused several, listed in `refused`) and `input_invalid`. By `ref`: 404 for `unknown_ref`; 409 for `not_incomplete` (the stop lists no file that did not read), `not_handed_on` (no listed file could be handed on, each in `files` with why: still unread with its `reason` and `fix`, or `waits_for_asks`) and `end_unreadable` (the run's recorded workflow cannot be read).
+
+`GET /api/capacity` and `POST /api/capacity/set` are the capacity operations `archon capacity
+list` and `capacity set` call, and refuse the same way: 403 for `not_permitted` (a set by a
+signed-in user who is not an admin), 409 for `config_refused` (the install config does not
+read, or cannot take the change; nothing was written), 400 for `input_invalid` (a name that is
+not a resource name, or a limit that is not a positive whole number). A set over HTTP drains
+only this server's host: a start queued for another host stays in `slot.queued` with its
+`hostId` until that host's own next pass. The pack graph's `capacity` lists each resource a
+pack's arrows start work on with its stages and `declared` capacity only; its limit, holders
+and queue are this read's.
 
 List and count responses add a `degraded` array when a paused row or a descendant needed
 to project its attention item cannot be read:
@@ -620,7 +593,7 @@ one that only observes its item, one on no item or one that failed at launch (`f
 `failed`, `checkout`, `restart`, `resumable`, and `item` when it has one; `restart` is `binding`
 for a run on a pull request's head, which `--supersedes` cannot start again, and `resumable` is
 false for a run that failed before its checkout was prepared or whose files retention retired); its text is in `lines` too. Outside answerers can submit an
-answer through `/api/workflows/runs/{runId}/answer`. Answers and label writes that name a stale occurrence return `409`.
+answer through `/api/attention/answer` by the item's `ref`. An answer whose ref names a pause that is over, and a label write that names a stale occurrence, return `409`.
 
 ---
 
@@ -643,9 +616,10 @@ reading a run, so the server looks up a run with the unsupported status only whe
 If that lookup fails or the run was deleted in between, `workflowRunId` is `null`. The HTTP
 error does not include those details.
 
-Each run includes `active_nodes`, ordered by unresolved `node_started` event order, and `queued_nodes`: the active nodes whose provider attempt is waiting for a slot under that provider's concurrency cap (`{ node_id, provider }`, from the node's `provider_slot_wait` events). A queued node is in `active_nodes` too; it leaves `queued_nodes` when it takes a slot or ends. Completion,
-failure, and both skip lifecycle events remove a node; `node_suspended` keeps it active; a retrying start adds it again. Concurrent
-nodes remain separate entries. This state describes node lifecycle, not process-owner liveness.
+Each run includes `active_nodes`, in the order the nodes became active, and `queued_nodes`: the active nodes whose provider attempt is waiting for a slot under that provider's concurrency cap (`{ node_id, provider }`, from the node's `provider_slot_wait` events). A queued node is in `active_nodes` too; it leaves `queued_nodes` when it takes a slot or ends. Completion,
+failure, both skip events, and a resume's cache reset (`node_always_run_reset`, `node_prior_cache_invalidated`) remove a node;
+`node_suspended` keeps it active; a scheduled retry (`node_retry_scheduled`) keeps it active through its backoff and into
+the next attempt. A node in backoff holds no provider slot, so it is not in `queued_nodes`. Concurrent nodes remain separate entries. This state describes node lifecycle, not process-owner liveness.
 
 Each run also includes `item_key`, the key of the item the run is on exactly as recorded, or
 `null` for a run on none, and `item_title`, what that item is called, or `null` when nothing
@@ -655,10 +629,11 @@ item of its own, so both fields are `null` on it even though it works on its roo
 read them from the root run.
 
 Each run of `GET /api/dashboard/runs` also includes `start_origin`, why a trigger binding
-started it: `{ bindingId, cause }`, where `cause` is the cause its start receipt records (a
-`StartCause`: the trigger that fired, or the run it followed), or `null` when that receipt is
-gone. It is `null` for a run no binding started, and is read for display only: the console
-shows it where the message would be when the run has none. The `runs` of
+started it: `{ bindingId, cause, text }`, where `cause` is the cause its start receipt records
+(a `StartCause`: the trigger that fired, or the run it followed), or `null` when that receipt
+is gone, and `text` is the same wording `archon workflow runs` prints for the run. It is `null`
+for a run no binding started, and is read for display only: the console shows its `text` where
+the message would be when the run has none. The `runs` of
 `GET /api/runs/attention` do not carry it.
 
 A running or paused run carries `progress`; it is `null` for any other run, for the `runs` of
@@ -781,11 +756,11 @@ number that is not a positive whole number, returns **400**; an unknown `codebas
 | Method | Path | Description |
 |--------|------|-------------|
 | GET | `/api/config` | Get read-only configuration (safe subset) |
-| PATCH | `/api/config/assistants` | Update the default assistant and per-provider model defaults |
+| PATCH | `/api/config/assistants` | Update the default assistant and per-provider model defaults (per-field merge within a provider; a `null` field removes it) |
 | PATCH | `/api/config/tiers` | Update model-tier presets (`small`/`medium`/`large`) |
 | PATCH | `/api/config/aliases` | Update `@custom` model aliases (per-key merge; `null` unsets) |
-| GET | `/api/providers/pi/models` | Pi's model catalog (cost/reasoning metadata; best-effort, `[]` on failure) |
 | GET | `/api/providers` | List registered AI providers |
+| GET | `/api/providers/{id}/models` | List the models a provider connection offers: `?scope=install` for the install's own login, `?scope=user` for the calling user's connected credentials (401 without an identity). Answers `models` (each with `id`, `label` and, when reported, `reasoningLevels`), `not_connected`, `unsupported` or `failed` with a `reason`; can start the provider process |
 | POST | `/api/providers/{id}/credential-check` | Run an agent's own login check (can start the provider process) |
 
 `GET /api/config` returns the safe config subset, now including the configured `tiers`, the built-in `tierDefaults` for the current default provider (what an unset tier resolves to), and the configured `aliases`.
@@ -941,6 +916,26 @@ The CLI equivalent of this whole surface is [`archon ai`](/reference/cli/#ai). F
 | DELETE | `/api/web-push/subscriptions` | Remove a browser push subscription by endpoint for the current user |
 
 Subscription writes require a resolved Web identity, including on solo installs.
+
+---
+
+## Backups
+
+| Method | Path | Description |
+|--------|------|-------------|
+| POST | `/api/home/backups` | Back up the install, while it runs, into a new directory under `to`, from `{ to, "inside-home"? }`. `to` is an absolute path on the server's machine. 200 with `{ path, takenAt, database: { quickCheck: "ok", bytes }, files: [{ name, secret, bytes }], unclassified, notHeld }`, the result `archon home backup --json` prints ([what a backup holds](/getting-started/updating/#back-up-the-install)); a refusal otherwise, as below |
+| GET | `/api/home/backups` | List the backups in the directory the `from` query parameter names (an absolute path on the server's machine), read from their manifests. 200 with `{ backups, unreadable }`, as `archon home backups --json` prints them; a refusal otherwise, as below |
+| POST | `/api/home/restore` | Restore the install from the backup `{ backup }` names (an absolute path on the server's machine). The server holds the store open, so this always refuses with 409, naming the server (`server_running`, with its `pid` and `port`) or, when its record is missing, what its store records (`install_held`, `runs_live`) or else the open connection (`store_in_use`), read through the server's own connection, which stays open; a backup that does not read is refused first, as below. Restore with `archon home restore` once the server is stopped |
+
+These are the operations `archon home backup`, `archon home backups` and `archon home restore`
+call, and only the operator or an admin may call them, since a backup holds the install's secrets. A refusal answers
+`{ error, refusal: { code, message, ... } }`, with the same `refusal` the CLI prints: 403 for
+`not_permitted`; 409 for `store_not_copyable` (PostgreSQL or the file store; `store` says which),
+`store_absent` and `copy_failed` (`verdict` holds what `quick_check` found, when it ran); 404 for
+`destination_missing`; 400 for `destination_inside_home` and `input_invalid` (a relative path among them).
+Restore adds 404 for `backup_missing`, 400 for `backup_unreadable`, and 409 for `backup_incomplete`,
+`server_running`, `waker_may_run`, `install_held`, `runs_live`, `store_in_use` and `store_unreadable`;
+[`home restore`](/reference/cli/#home-restore) says what each means.
 
 ---
 

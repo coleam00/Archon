@@ -9,7 +9,7 @@ import {
   type WorkflowRun,
 } from '../schemas/workflow-run';
 import { executionClaim } from './run-writes';
-import { isApprovalContext, isRunBlockedOnChild } from '../schemas/approval-context';
+import { isRunBlockedOnChild, readChildBlock } from '../schemas/child-block';
 
 /** Exact persisted cursor expected by an automatic continuation claim. */
 export type WorkflowResumeCursor =
@@ -147,12 +147,7 @@ export function resumeCursorMatches(
       return run.status === 'running' && executionClaim(run.metadata) === cursor.executionClaim;
     case 'child': {
       if (cursor.childRunId !== undefined) return isRunBlockedOnChild(run, cursor.childRunId);
-      const gate = run.metadata.approval;
-      return (
-        run.status === 'paused' &&
-        isApprovalContext(gate) &&
-        (gate.type === 'child_workflow' || gate.type === 'fan_out')
-      );
+      return readChildBlock(run)?.kind === 'block';
     }
     case 'redrive':
       return run.status === 'failed';

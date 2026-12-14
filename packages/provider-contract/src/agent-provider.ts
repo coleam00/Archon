@@ -1,5 +1,5 @@
 import type { checkCredentialRequestSchema, diagnoseRequestSchema } from './plugin/wire';
-import type { ProviderDiagnostics, ProviderModelList } from './information';
+import type { ListModelsRequest, ProviderDiagnostics, ProviderModelCatalog } from './information';
 import { z } from 'zod';
 import type { CredentialStatus } from './credential-status';
 import type { ProviderCapabilities } from './capabilities';
@@ -204,12 +204,12 @@ export interface AgentRequestOptions {
    */
   userCredentials?: readonly UserCredential[];
   /**
-   * Called when the provider replaced one of `userCredentials` during the turn (an OAuth
-   * refresh that rotated the grant). A refresh can invalidate the grant it replaced, so the
-   * host saves the new one as the user's stored credential. Host-only: a plugin reaches it
-   * as an `_archon/credential_rotated` request.
+   * The user's current credential for `vendor`, from the host that owns it. A provider that
+   * would refresh a delivered OAuth grant asks here instead of refreshing it: the host
+   * refreshes when needed and saves a rotation once, so no copy of the grant holds a spent
+   * refresh token. Host-only: a plugin reaches it as an `_archon/current_credential` request.
    */
-  onUserCredentialRotated?: (credential: UserCredential) => Promise<void>;
+  currentUserCredential?: (vendor: string) => Promise<UserCredential>;
   maxBudgetUsd?: number;
   fallbackModel?: string;
   /**
@@ -221,7 +221,7 @@ export interface AgentRequestOptions {
   forkSession?: boolean;
   /**
    * In-process tools the model may call this turn. Defined once by the caller
-   * (e.g. core's manage_run) and adapted per provider — Claude wraps each via
+   * (e.g. core's attention tool) and adapted per provider — Claude wraps each via
    * `createSdkMcpServer`/`tool()`, Codex via dynamic tools, Pi via `customTools`.
    * Providers without an in-process tool path ignore them. Gated on the
    * `nativeTools` capability.
@@ -231,14 +231,18 @@ export interface AgentRequestOptions {
 
 /**
  * What one provider's requests carry of a user's credentials: env its CLI reads, or
- * request data it authenticates from in memory.
+ * request data it authenticates from in memory. Credentials delivered as data come with
+ * `current`, the owner to ask for their current values, so a provider never has to
+ * refresh a copy itself.
  */
-export interface UserCredentialDelivery {
-  env: Readonly<Record<string, string>>;
-  userCredentials: readonly UserCredential[];
-  /** Saves a credential the provider rotated; see `onUserCredentialRotated`. */
-  onRotated?: (credential: UserCredential) => Promise<void>;
-}
+export type UserCredentialDelivery =
+  | { env: Readonly<Record<string, string>>; userCredentials: readonly never[] }
+  | {
+      env: Readonly<Record<string, string>>;
+      userCredentials: readonly UserCredential[];
+      /** The vendor's current credential from its owner; see `currentUserCredential`. */
+      current: (vendor: string) => Promise<UserCredential>;
+    };
 
 /**
  * `options` for a request of the provider `delivery` was made for. Its env lies over the
@@ -261,11 +265,8 @@ export function withUserCredentials<T extends AgentRequestOptions>(
         }
       : {}),
     userCredentialEnvKeys: keys,
-    ...(delivery.userCredentials.length > 0
-      ? {
-          userCredentials: delivery.userCredentials,
-          ...(delivery.onRotated ? { onUserCredentialRotated: delivery.onRotated } : {}),
-        }
+    ...('current' in delivery && delivery.userCredentials.length > 0
+      ? { userCredentials: delivery.userCredentials, currentUserCredential: delivery.current }
       : {}),
   };
 }
@@ -437,7 +438,28 @@ export interface IAgentProvider {
       signal: AbortSignal;
     }
   ): Promise<ProviderDiagnostics>;
-  listModels?(request: { signal: AbortSignal }): Promise<ProviderModelList>;
+
+  /**
+   * List the models the connection for `request.scope` offers.
+   *
+   * - `install` lists what the provider's native login or the install env offers, and
+   *   answers `not_connected` when there is none.
+   * - `user` authenticates only from the delivered credentials (the `env` keys named in
+   *   `userCredentialEnvKeys`, and `userCredentials`) and never falls back to the
+   *   install login. The host answers `not_connected` itself when the user has none.
+   *
+   * A provider that cannot discover models answers `unsupported`. A lookup that does not
+   * finish answers `failed` with a reason that carries no secret. Throwing is for
+   * unexpected bugs only.
+   */
+  listModels(
+    request: Omit<ListModelsRequest, 'assistantConfig'> & {
+      assistantConfig?: SendQueryOptions['assistantConfig'];
+      env: Record<string, string>;
+      protectedEnvKeys?: readonly string[];
+      signal: AbortSignal;
+    }
+  ): Promise<ProviderModelCatalog>;
 
   resolveCredentialModel?(request: {
     model?: string;

@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { runAttentionLines } from './attention-text';
+import { runAttentionLines, stopCause } from './attention-text';
 import { CLI_WORKFLOW_SURFACE } from './deps';
 import type { RunAttentionInput } from './schemas/run-attention';
 
@@ -15,30 +15,6 @@ const gateRun = (approval: Record<string, unknown>): RunAttentionInput => ({
 const operatorPause = { requested: { by: null, via: 'cli', at: '2026-12-01T10:00:00.000Z' } };
 
 describe('runAttentionLines', () => {
-  test('a gate with authored decisions is answered by respond, never approve', () => {
-    const run = gateRun({
-      type: 'approval',
-      decisionsAuthored: true,
-      decisions: [{ id: 'ship' }, { id: 'rework', label: 'Send back' }],
-    });
-    expect(runAttentionLines(CHAT, run)).toEqual([
-      "Waiting for a response at gate 'review': Ship it?",
-      'ship: `/workflow respond run-1 ship [text]`',
-      'Send back (rework): `/workflow respond run-1 rework [text]`',
-    ]);
-    const cli = runAttentionLines(CLI_WORKFLOW_SURFACE, run).join('\n');
-    expect(cli).toContain('`archon workflow respond run-1 ship [text]`');
-    expect(cli).not.toContain('approve');
-  });
-
-  test('a plain gate is answered by approve or reject', () => {
-    expect(runAttentionLines(CLI_WORKFLOW_SURFACE, gateRun({}))).toEqual([
-      "Waiting for a response at gate 'review': Ship it?",
-      'Approve: `archon workflow approve run-1 [text]`',
-      'Reject: `archon workflow reject run-1 <reason>`',
-    ]);
-  });
-
   test('a stall lists each call and the CLI-only next steps on every surface', () => {
     const run: RunAttentionInput = {
       id: ID,
@@ -82,7 +58,7 @@ describe('runAttentionLines', () => {
     };
     expect(runAttentionLines(CHAT, run)).toEqual([
       'Paused by an operator (cli) at 2026-12-01T10:01:00.000Z',
-      'Resume: `/workflow resume run-1`',
+      'Resume: `archon workflow resume run-1`',
     ]);
   });
 
@@ -114,38 +90,92 @@ describe('runAttentionLines', () => {
     };
     expect(runAttentionLines(CHAT, run)).toEqual([
       "Waiting out a provider usage or rate limit at 'build'; tries again by itself at 2026-12-01T11:00:00.000Z",
-      'Retry sooner: `/workflow resume run-1`',
-      'Stop it: `/workflow abandon run-1`',
+      'Retry sooner: `archon workflow resume run-1`',
+      'Stop it: `archon workflow abandon --run run-1`',
     ]);
   });
 
-  test('a run blocked on a sub-run points at the sub-run', () => {
-    expect(
-      runAttentionLines(CHAT, gateRun({ type: 'child_workflow', childRunId: 'child-1' }))
-    ).toEqual([
-      "Waiting on sub-run child-1 at 'review'; continues when that run finishes",
-      'Show the sub-run: `/workflow get child-1`',
+  test("a run waiting on its sub-run sends the operator to the sub-run's attention read", () => {
+    const blocked: RunAttentionInput = {
+      id: ID,
+      status: 'paused',
+      metadata: {
+        wait: {
+          owner: 'node',
+          nodeId: 'review',
+          kind: 'children',
+          pauseId: 'p1',
+          waitingSince: '2026-08-28T10:00:00.000Z',
+          childRunIds: ['child-1'],
+        },
+      },
+    };
+    expect(runAttentionLines(CHAT, blocked)).toEqual([
+      "Waiting on sub-run child-1 at 'review'; this run continues by itself when it finishes.",
+      'What it needs, and how to answer it: `archon workflow attention child-1`',
     ]);
   });
 
-  test('a run blocked on fan-out sub-runs names each of them', () => {
-    expect(
-      runAttentionLines(CHAT, gateRun({ type: 'fan_out', childRunIds: ['child-1', 'child-2'] }))
-    ).toEqual(["Waiting on sub-runs child-1, child-2 at 'review'; continues when they finish"]);
-  });
-
-  test('pinned gate answers carry the occurrence of the pause shown', () => {
-    const lines = runAttentionLines(
-      CLI_WORKFLOW_SURFACE,
-      gateRun({ pauseId: 'gate-1', decisionsAuthored: true, decisions: [{ id: 'ship' }] }),
-      { pinGateAnswers: true }
-    );
-    expect(lines).toContain(
-      'ship: `archon workflow respond run-1 ship --occurrence gate-1 [text]`'
-    );
+  test('a run blocked on many sub-runs stays one size and points at the attention list', () => {
+    const childRunIds = Array.from({ length: 500 }, (_, index) => `child-${String(index)}`);
+    const lines = runAttentionLines(CHAT, gateRun({ type: 'fan_out', childRunIds }));
+    // Two lines however wide: the count, then the attention list, from its project or anywhere.
+    expect(lines).toHaveLength(2);
+    expect(lines[0]).toContain('500 sub-runs');
+    expect(lines[1]).toContain('`archon workflow attention --all`');
+    expect(lines.join('\n')).not.toMatch(/approve|reject|respond|run id/);
+    // It names no stored field: this parent, paused by an older build, has no `metadata.wait`.
+    expect(lines.join('\n')).not.toContain('metadata');
   });
 
   test('a terminal run needs nothing', () => {
     expect(runAttentionLines(CHAT, { id: ID, status: 'completed', metadata: {} })).toEqual([]);
+  });
+});
+
+describe('stopCause', () => {
+  const refusal = {
+    receiptId: 'r-1',
+    bindingId: 'b-1',
+    workflow: 'review',
+    refusedAt: '2026-12-01T10:00:00.000Z',
+  };
+
+  test('says each cause in words, joined, without naming the run', () => {
+    expect(
+      stopCause({
+        limit: {
+          name: 'fix-loop',
+          starts: 2,
+          granted: 1,
+          used: 3,
+          bindingId: 'b-0',
+          workflow: 'fix',
+        },
+        refused: [
+          { ...refusal, reason: 'no_default_provider' },
+          {
+            ...refusal,
+            workflow: 'ship',
+            reason: 'launch_preparation_failed',
+            binding: {
+              file: 'triggers/ship.yaml',
+              reason: 'it names no stage ship',
+              fix: 'edit it',
+            },
+          },
+        ],
+        handOffIncomplete: [{ file: 'triggers/a.yaml', reason: 'bad yaml', fix: 'edit it' }],
+      })
+    ).toBe(
+      "its start of fix was refused at start limit 'fix-loop': 3 of 3 starts used" +
+        ' and the start of review was refused: no default AI provider is set' +
+        ' and the start of ship was refused: it names no stage ship' +
+        ' and its hand-off may be incomplete: a trigger file that may bind its end does not read'
+    );
+  });
+
+  test('is undefined for a stop that records no cause', () => {
+    expect(stopCause({})).toBeUndefined();
   });
 });

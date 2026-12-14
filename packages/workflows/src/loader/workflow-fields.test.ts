@@ -330,15 +330,6 @@ describe('workflow-level field parity (#2457)', () => {
     nodes: { yaml: '', present: w => w.nodes?.length === 1 },
     provider: { yaml: 'provider: claude', present: w => w.provider === 'claude' },
     model: { yaml: 'model: sonnet', present: w => w.model === 'sonnet' },
-    // The one field that survives as a DIFFERENT key. #2556 deprecated it and
-    // the loader translates it into `effort:`, so asserting `w.modelReasoningEffort`
-    // would now fail for the right reason. The guard's invariant is "a schema
-    // field must not be silently inert", and translation satisfies it — so the
-    // fixture proves the value arrived, and that the deprecated key did not.
-    modelReasoningEffort: {
-      yaml: 'modelReasoningEffort: high',
-      present: w => w.effort === 'high' && w.modelReasoningEffort === undefined,
-    },
     webSearchMode: { yaml: 'webSearchMode: live', present: w => w.webSearchMode === 'live' },
     effort: { yaml: 'effort: high', present: w => w.effort === 'high' },
     fallbackModel: {
@@ -767,9 +758,9 @@ describe('run budget (#2814)', () => {
 
   it('rejects loops, workflow: children and fan-out under a budget', () => {
     for (const [nodeYaml, kind] of [
-      ['    loop:\n      until: done\n      max_iterations: 1\n      prompt: p', 'loop'],
+      ['    loop:\n      until_bash: "true"\n      max_iterations: 1\n      prompt: p', 'loop'],
       [
-        '    loop_group:\n      nodes:\n        - id: b\n          bash: echo hi\n      until: done\n      max_iterations: 1',
+        '    loop_group:\n      nodes:\n        - id: b\n          bash: echo hi\n      until_bash: "true"\n      max_iterations: 1',
         'loop_group',
       ],
       ['    workflow: child', 'workflow'],
@@ -848,7 +839,6 @@ nodes:
 description: Codex options are parsed
 provider: codex
 model: gpt-5.6-sol
-modelReasoningEffort: medium
 webSearchMode: live
 additionalDirectories:
   - /repo/a
@@ -858,113 +848,13 @@ nodes:
     command: test
 `);
 
-    // #2556: translated into `effort:` at load, never carried forward.
-    expect(workflow.effort).toBe('medium');
-    expect(workflow.modelReasoningEffort).toBeUndefined();
     expect(workflow.webSearchMode).toBe('live');
     // The removed field is not carried onto the workflow object.
     expect((workflow as Record<string, unknown>).additionalDirectories).toBeUndefined();
   });
 
-  it('should translate modelReasoningEffort into effort and say so', () => {
-    // #2556: warn-and-TRANSLATE. The value must survive to the executor — an
-    // author who reads the warning and does nothing must see no change in the
-    // depth their nodes run at — but it survives as `effort:`, the field that
-    // has a node-level counterpart. That is what makes the deprecation
-    // terminal, and what lets a later pass collapse workflow-level config onto
-    // nodes (#1764) without a hole for this field.
-    const { workflow, warnings } = parseWorkflowYaml(`name: deprecated-effort-spelling
-description: Uses the old Codex-only spelling
-provider: codex
-modelReasoningEffort: xhigh
-nodes:
-  - id: test
-    command: test
-`);
-
-    // The value arrives under the canonical spelling; the deprecated key is gone.
-    expect(workflow.effort).toBe('xhigh');
-    expect(workflow.modelReasoningEffort).toBeUndefined();
-
-    const deprecation = warnings.find(w => w.includes('modelReasoningEffort'));
-    expect(deprecation).toBeDefined();
-    expect(deprecation).toContain('deprecated');
-    // The message must name what actually happened, not just what to write —
-    // an author who reads "deprecated" and nothing else cannot tell whether
-    // their value still applies.
-    expect(deprecation).toContain("has been applied as 'effort: xhigh'");
-    // The scope change must be disclosed, not just the rename. The old field
-    // was Codex-only; `effort:` is not, so a workflow that declares only the
-    // deprecated field now reasons deeper on its Claude/Pi/Copilot nodes too,
-    // where before it affected none of them. Silent is exactly what this
-    // issue exists to remove.
-    expect(deprecation).toContain('EVERY node');
-    expect(deprecation).toContain('non-Codex');
-  });
-
-  it('translates for a NON-Codex workflow too — the widening, pinned', () => {
-    // R22's cost, as behavior rather than a sentence. The deprecated field was
-    // Codex-gated in the executor: on a Claude workflow it applied to nothing
-    // and warned. Translation is provider-blind (the loader cannot know which
-    // nodes resolve to Codex), so it now applies. That is deliberate and
-    // disclosed — and a plausible "fix" would be to re-add a Codex gate here,
-    // which would silently restore the two-field hole #1764 Task 1 needs gone.
-    // This test is what makes that regression fail.
-    const { workflow } = parseWorkflowYaml(`name: deprecated-on-claude
-description: Codex-only spelling on a Claude workflow
-provider: claude
-modelReasoningEffort: high
-nodes:
-  - id: test
-    command: test
-`);
-
-    expect(workflow.provider).toBe('claude');
-    // Applied, not dropped, and under the canonical spelling.
-    expect(workflow.effort).toBe('high');
-    expect(workflow.modelReasoningEffort).toBeUndefined();
-  });
-
-  it('should ignore modelReasoningEffort when effort is also declared, and say which won', () => {
-    // The loader cannot know which nodes resolve to Codex, so the deprecated
-    // field's Codex-only precedence is not expressible at load time. `effort:`
-    // wins, and the warning has to say so plainly — silently picking one of
-    // two declared depths is the failure this issue exists to remove.
-    const { workflow, warnings } = parseWorkflowYaml(`name: both-spellings
-description: Declares both reasoning-depth fields
-provider: codex
-effort: minimal
-modelReasoningEffort: xhigh
-nodes:
-  - id: test
-    command: test
-`);
-
-    expect(workflow.effort).toBe('minimal');
-    expect(workflow.modelReasoningEffort).toBeUndefined();
-
-    const deprecation = warnings.find(w => w.includes('modelReasoningEffort'));
-    expect(deprecation).toBeDefined();
-    expect(deprecation).toContain('IGNORED');
-    expect(deprecation).toContain('effort: minimal');
-  });
-
-  it('should not warn about deprecation when modelReasoningEffort is absent', () => {
-    const { workflow, warnings } = parseWorkflowYaml(`name: current-effort-spelling
-description: Uses the one spelling
-provider: codex
-effort: xhigh
-nodes:
-  - id: test
-    command: test
-`);
-
-    expect(workflow.effort).toBe('xhigh');
-    expect(warnings).toEqual([]);
-  });
-
   it('should warn-and-drop invalid workflow-level fallback fields without rejecting the workflow', () => {
-    // Same warn-and-ignore policy as `interactive` / `modelReasoningEffort`:
+    // Same warn-and-ignore policy as `interactive` / `webSearchMode`:
     // a typo in one workflow-level field must not nuke the whole discovery pass.
     mockLogger.warn.mockClear();
     parseWorkflowYaml(`name: bad

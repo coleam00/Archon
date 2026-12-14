@@ -33,17 +33,10 @@ const DEADLINE_MS = 15_000;
 export const cliPath = resolve(import.meta.dir, '..', 'cli.ts');
 
 // A suite run inside a workflow node inherits its run identity; the in-process commands, and
-// the detached owners they start, must not act as that node's caller. Forge credentials from
-// the operator's shell must not reach the host either: a GitHub App id without its key fails
-// host setup.
+// the detached owners they start, must not act as that node's caller.
 const callerEnv: NodeJS.ProcessEnv = {
   WORKFLOW_ID: '',
   ARCHON_NODE_EXECUTION: '',
-  GITHUB_TOKEN: '',
-  GH_TOKEN: '',
-  GITHUB_APP_ID: '',
-  GITHUB_APP_PRIVATE_KEY: '',
-  GITHUB_APP_PRIVATE_KEY_PATH: '',
 };
 
 /**

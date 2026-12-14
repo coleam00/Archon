@@ -4,6 +4,7 @@ import {
   executionClaim,
   type IWorkflowStore,
   type NodeStateEventInput,
+  WorkflowNotResumableError,
 } from '../store';
 import { TERMINAL_WORKFLOW_STATUSES, isTerminalRunStatus } from '../schemas/workflow-run';
 import { terminalRecordSchema } from '../schemas/terminal-record';
@@ -450,6 +451,19 @@ export function describeGatesAndTerminalsConformance(getHarness: () => WorkflowS
       await store.cancelWorkflowRun(run.id);
       expect(await rejection(store.recoverCancelledFanOutRun(run.id))).toBeInstanceOf(Error);
       expect(await types(store, run.id)).toEqual(['workflow_resumed', 'workflow_cancelled']);
+    });
+    // `pending` is outside the schema's resumable set: neither backend may widen it locally.
+    test('a pending run is neither resumed nor cancelled by conversation reset', async () => {
+      const pending = await create(store, {
+        origin: { conversationId: CONFORMANCE_CONVERSATION_ID },
+      });
+      expect(await rejection(store.resumeWorkflowRun(pending.id))).toBeInstanceOf(
+        WorkflowNotResumableError
+      );
+      expect(await store.cancelResumableRunsForConversation(CONFORMANCE_CONVERSATION_ID)).toEqual(
+        []
+      );
+      expect(await store.getWorkflowRunStatus(pending.id)).toBe('pending');
     });
     test('conversation cancellation includes parent-conversation matches, leaves live and unrelated descendants alone', async () => {
       const origin = { conversationId: CONFORMANCE_CONVERSATION_ID };

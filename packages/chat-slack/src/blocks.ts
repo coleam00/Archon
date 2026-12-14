@@ -6,7 +6,6 @@ import {
   type ChatResultFooter,
 } from '@archon/chat-contract';
 import type { types } from '@slack/bolt';
-import { descriptor } from './descriptor';
 
 type TerminalEvent = Extract<ChatRunEvent, { type: 'terminal' }>;
 type ApprovalEvent = Extract<ChatRunEvent, { type: 'approval_pending' }>;
@@ -100,33 +99,6 @@ function formatTokenCount(n: number): string {
   return String(n);
 }
 
-export type SlackApprovalAction = Pick<ApprovalEvent, 'runId' | 'nodeId' | 'pauseId'> &
-  Pick<Extract<ChatRunAction, { action: 'respond' }>['response'], 'decision'>;
-
-export function parseApprovalValue(value: string): SlackApprovalAction | undefined {
-  let raw: unknown;
-  try {
-    raw = JSON.parse(value);
-  } catch {
-    return undefined;
-  }
-  if (typeof raw !== 'object' || raw === null || !('runId' in raw)) return undefined;
-  const parsed = chatRunActionSchema.safeParse({
-    action: 'respond',
-    runId: raw.runId,
-    sender: { platformUserId: 'button' },
-    response: raw,
-  });
-  if (!parsed.success || parsed.data.action !== 'respond' || !parsed.data.response.nodeId)
-    return undefined;
-  return {
-    runId: parsed.data.runId,
-    nodeId: parsed.data.response.nodeId,
-    decision: parsed.data.response.decision,
-    pauseId: parsed.data.response.pauseId,
-  };
-}
-
 function decisionButton(decision: Decision): Omit<types.Button, 'action_id' | 'value'> {
   const label =
     decision.label ??
@@ -142,12 +114,19 @@ function decisionButton(decision: Decision): Omit<types.Button, 'action_id' | 'v
   };
 }
 
+/** The action id prefix of an approval card's decision buttons. */
+export const GATE_ACTION_PATTERN = /^gate:/;
+
+/**
+ * An approval card. Its buttons answer the gate by `ref`; a gate with no ref (one the host
+ * could not read) shows only its answer lines.
+ */
 export function buildApprovalBlocks(input: {
   runId: string;
-  nodeId: string;
+  ref?: string;
   message: string;
   decisions: ApprovalEvent['decisions'];
-  pauseId?: string;
+  answerLines?: string[];
 }): {
   blocks: KnownBlock[];
   fallbackText: string;
@@ -162,33 +141,40 @@ export function buildApprovalBlocks(input: {
       },
     },
   ];
-  const values = decisions.map(decision =>
-    JSON.stringify({
-      runId: input.runId,
-      nodeId: input.nodeId,
-      pauseId: input.pauseId,
-      decision: decision.id,
-    } satisfies SlackApprovalAction)
-  );
+  const { ref } = input;
+  const values =
+    ref === undefined
+      ? []
+      : decisions.map(decision =>
+          JSON.stringify({
+            action: 'answer',
+            ref,
+            choose: [decision.id],
+          } satisfies SlackNoticeAction)
+        );
   const controlsFit = decisions.length <= 49 * 25 && values.every(value => value.length <= 2000);
   // Slack allows 50 blocks, 25 controls per actions block, 2000 characters per value, and 75 per label.
-  for (let offset = 0; controlsFit && offset < decisions.length; offset += 25) {
+  for (let offset = 0; controlsFit && offset < values.length; offset += 25) {
     blocks.push({
       type: 'actions',
       block_id: `approval:${String(offset)}`,
       elements: decisions.slice(offset, offset + 25).map((decision, index) => ({
         ...decisionButton(decision),
-        action_id: `respond:${String(offset + index)}`,
+        action_id: `gate:${String(offset + index)}`,
         value: values[offset + index],
       })),
     });
   }
-  const choices = decisions.map(decision => {
-    const display = decision.label ? `${decision.label} (${decision.id})` : decision.id;
-    return `${display}: ${descriptor.workflowCommand.prefix}respond ${input.runId} ${decision.id} [text]`;
-  });
+  blocks.push(...answerLineBlocks(input.answerLines ?? []));
+  // The host's answer lines; a host before them sends none, so the decisions stand alone.
+  const choices =
+    input.answerLines ??
+    decisions.map(decision =>
+      decision.label ? `${decision.label} (${decision.id})` : decision.id
+    );
   return {
-    blocks: controlsFit ? blocks : [],
+    // Past Slack's 50 blocks the message is its text alone, which carries every line.
+    blocks: controlsFit && blocks.length <= MESSAGE_BLOCKS_MAX ? blocks : [],
     fallbackText: `Approval needed for run ${shortRunId(input.runId)}\n${input.message}\n${choices.join('\n')}`,
   };
 }
@@ -196,9 +182,29 @@ export function buildApprovalBlocks(input: {
 /** Slack rejects section text over 3000 characters. */
 const SECTION_TEXT_MAX = 3000;
 
+/** Slack rejects a message with more than 50 blocks. */
+const MESSAGE_BLOCKS_MAX = 50;
+
+/**
+ * The host's lines saying how to answer a pause from the CLI, as context blocks. Lines are
+ * split between blocks, never inside one, so every command a block shows is whole.
+ */
+function answerLineBlocks(lines: readonly string[]): KnownBlock[] {
+  const chunks: string[] = [];
+  let chunk = 'Answer from the CLI:';
+  for (const line of lines) {
+    if (chunk.length + 1 + line.length > SECTION_TEXT_MAX) {
+      chunks.push(chunk);
+      chunk = truncate(line, SECTION_TEXT_MAX);
+    } else chunk = `${chunk}\n${line}`;
+  }
+  if (lines.length > 0) chunks.push(chunk);
+  return chunks.map(text => ({ type: 'context', elements: [{ type: 'mrkdwn', text }] }));
+}
+
 export function buildApprovalResolutionBlocks(input: {
-  runId: string;
-  nodeId: string;
+  /** Unknown when the card outlived the process that posted it. */
+  runId?: string;
   decision: string;
   actorUserId: string;
   originalMessage: string;
@@ -211,7 +217,8 @@ export function buildApprovalResolutionBlocks(input: {
       : input.decision === 'reject'
         ? 'Rejected'
         : `Selected ${input.decision}`;
-  const intro = `${icon} *${verb}* by <@${input.actorUserId}> — run \`${shortRunId(input.runId)}\``;
+  const run = input.runId === undefined ? '' : ` — run \`${shortRunId(input.runId)}\``;
+  const intro = `${icon} *${verb}* by <@${input.actorUserId}>${run}`;
   const blocks: KnownBlock[] = [
     {
       type: 'section',
@@ -230,7 +237,7 @@ export function buildApprovalResolutionBlocks(input: {
   }
   return {
     blocks,
-    fallbackText: `${verb} run ${shortRunId(input.runId)}`,
+    fallbackText: input.runId === undefined ? verb : `${verb} run ${shortRunId(input.runId)}`,
   };
 }
 
@@ -270,7 +277,7 @@ export function buildStatusBlocks(
   const blocks: KnownBlock[] = [buildStatusHeader(snapshot, header, elapsed)];
   const approvalRecovery =
     snapshot.status === 'paused' && snapshot.approvalDeliveryFailed
-      ? `Approval card could not be delivered. Run \`${snapshot.runId}\` is awaiting approval. Open the run in the Web UI to respond, or check \`${descriptor.workflowCommand.prefix}get ${snapshot.runId}\` for the gate and respond with \`${descriptor.workflowCommand.prefix}respond\`.`
+      ? `Approval card could not be delivered. Run \`${snapshot.runId}\` is awaiting approval. Open the run in the Web UI to respond, or run \`archon workflow attention ${snapshot.runId}\` for the command that answers it.`
       : undefined;
   if (approvalRecovery) {
     blocks.push({
@@ -472,25 +479,25 @@ function actionBlocks(controls: (types.Button | undefined)[]): KnownBlock[] | un
 
 /** The notice's answer controls, or undefined when they exceed Slack's limits. */
 function noticeControls(notice: OpenNotice): KnownBlock[] | undefined {
-  const { runId, nodeId, pauseId } = notice;
+  const { runId, ref, pauseId } = notice;
   const choices = (options: Decision[], action: (id: string) => SlackNoticeAction) =>
     options.map((option, index) =>
       noticeButton(decisionButton(option), `${NOTICE_CHOOSE}:${String(index)}`, action(option.id))
     );
   if (notice.type === 'gate') {
     const decisions = choices(notice.decisions, decision => ({
-      action: 'respond',
-      runId,
-      response: { nodeId, pauseId, decision },
+      action: 'answer',
+      ref,
+      choose: [decision],
     }));
     // A reply approves the loop gate with feedback, so the loop runs another iteration.
     const reply =
       notice.gateType === 'interactive_loop'
         ? [
             noticeButton(plainButton('Reply'), NOTICE_COMPOSE, {
-              action: 'respond',
-              runId,
-              response: { nodeId, pauseId, decision: 'approve' },
+              action: 'answer',
+              ref,
+              choose: ['approve'],
             }),
           ]
         : [];
@@ -505,11 +512,7 @@ function noticeControls(notice: OpenNotice): KnownBlock[] | undefined {
       }),
       cancel,
     ]);
-  const answer = (choose: string[]): SlackNoticeAction => ({
-    action: 'answer',
-    runId,
-    response: { nodeId, pauseId, choose },
-  });
+  const answer = (choose: string[]): SlackNoticeAction => ({ action: 'answer', ref, choose });
   switch (notice.form) {
     case 'message':
       return actionBlocks([
@@ -583,18 +586,28 @@ export function buildAttentionNoticeBlocks(notice: OpenNotice): {
   blocks: KnownBlock[];
   fallbackText: string;
 } {
+  const intro = noticeIntro(notice, `:bell: Needs attention — ${noticeHeader(notice)}`);
+  // How to answer from the CLI, including what no control offers (an answer in words).
+  const answers = answerLineBlocks(notice.answerLines ?? []);
   const controls = noticeControls(notice);
+  const fits = controls !== undefined && 1 + controls.length + answers.length <= MESSAGE_BLOCKS_MAX;
   return {
     blocks: [
-      noticeIntro(notice, `:bell: Needs attention — ${noticeHeader(notice)}`),
-      ...(controls ?? [
-        {
-          type: 'context',
-          elements: [
-            { type: 'mrkdwn', text: 'Too many choices to answer in Slack; answer in Archon.' },
-          ],
-        },
-      ]),
+      intro,
+      ...(fits
+        ? controls
+        : [
+            {
+              type: 'context' as const,
+              elements: [
+                {
+                  type: 'mrkdwn' as const,
+                  text: 'Too many choices to answer in Slack; answer in Archon.',
+                },
+              ],
+            },
+          ]),
+      ...answers,
     ],
     fallbackText: truncate(
       `${notice.workflowName} needs attention (run ${shortRunId(notice.runId)}): ${notice.message}`,
@@ -642,17 +655,24 @@ export function buildStallNoticeBlocks(notice: StalledNotice): {
 /** A notice whose controls no longer apply: answered, or closed by the run finishing. */
 export function buildSettledNoticeBlocks(
   notice: OpenNotice | undefined,
-  runId: string,
+  /** The run, when the action named it; an answer names only its ref. */
+  runId: string | undefined,
   outcome: string
 ): { blocks: KnownBlock[]; fallbackText: string } {
-  const header = notice ? noticeHeader(notice) : `run \`${shortRunId(runId)}\``;
+  const shownRunId = notice?.runId ?? runId;
+  const run = shownRunId === undefined ? '' : ` — run ${shortRunId(shownRunId)}`;
+  const header = notice
+    ? ` — ${noticeHeader(notice)}`
+    : shownRunId === undefined
+      ? ''
+      : ` — run \`${shortRunId(shownRunId)}\``;
   return {
     blocks: [
       notice
-        ? noticeIntro(notice, `${outcome} — ${header}`)
-        : { type: 'section', text: { type: 'mrkdwn', text: `${outcome} — ${header}` } },
+        ? noticeIntro(notice, `${outcome}${header}`)
+        : { type: 'section', text: { type: 'mrkdwn', text: `${outcome}${header}` } },
     ],
-    fallbackText: `${outcome} — run ${shortRunId(runId)}`,
+    fallbackText: `${outcome}${run}`,
   };
 }
 

@@ -8,7 +8,7 @@ import type {
   ModelRegistry,
   ModelRuntime,
 } from '@earendil-works/pi-coding-agent';
-import type { Api, Model } from '@earendil-works/pi-ai';
+import type { Api, Credential, Model } from '@earendil-works/pi-ai';
 import type { ExtensionProviderRegistration } from './resource-loader';
 import { createMockLogger } from '../../test/mocks/logger';
 import { resetReloadedExtensionLoaderCache } from './resource-loader';
@@ -151,6 +151,9 @@ export type MockModelRegistry = Pick<ModelRegistry, 'find'> &
 export type MockModelRuntime = Pick<
   ModelRuntime,
   | 'checkAuth'
+  | 'getAvailable'
+  | 'getError'
+  | 'refresh'
   | 'getModels'
   | 'setRuntimeApiKey'
   | 'getAuth'
@@ -198,10 +201,38 @@ function noBackend(): never {
 }
 export const mockStreamSimple = mock<ModelRuntime['streamSimple']>(noBackend);
 
+/** The catalog every mock runtime reports; `getAvailable` keeps the models with auth. */
+export const mockCatalog = mock((): Model<Api>[] => [createMockModel('google', 'gemini-2.5-pro')]);
+
+/** What every mock runtime's `getError` reports: Pi's record of a catalog it could not load. */
+export const mockCatalogError = mock((): string | undefined => undefined);
+
+/** The per-backend errors every mock runtime's `refresh` reports, as Pi's saved-catalog load does. */
+export const mockRefreshErrors = mock((): ReadonlyMap<string, Error> => new Map());
+
+/** Whether the mock Pi accepts a credential read from the store it was created with. */
+export const mockStoredCredentialAccepted = mock((_credential: Credential): boolean => true);
+
 export const mockModelRuntimeCreate = mock(
-  async (..._args: Parameters<typeof ModelRuntime.create>): Promise<MockModelRuntime> => ({
+  async (...[options]: Parameters<typeof ModelRuntime.create>): Promise<MockModelRuntime> => ({
     checkAuth: mockCheckAuth,
-    getModels: () => [createMockModel('google', 'gemini-2.5-pro')],
+    // Available: a backend Pi has auth for, or one whose credential is in the runtime's own
+    // store and accepted, as Pi resolves a delivered credential.
+    getAvailable: async () => {
+      const models = mockCatalog();
+      const auth = await Promise.all(
+        models.map(async model => {
+          if ((await mockCheckAuth(model.provider)) !== undefined) return true;
+          const stored = await options?.credentials?.read(model.provider);
+          return stored !== undefined && mockStoredCredentialAccepted(stored);
+        })
+      );
+      return models.filter((_model, index) => auth[index]);
+    },
+    getError: () => mockCatalogError(),
+    refresh: async () => ({ aborted: false, errors: mockRefreshErrors() }),
+    getModels: (providerId?: string) =>
+      mockCatalog().filter(model => providerId === undefined || model.provider === providerId),
     setRuntimeApiKey: mockSetRuntimeApiKey,
     getAuth: mockGetAuth,
     hasConfiguredAuth: mockHasConfiguredAuth,

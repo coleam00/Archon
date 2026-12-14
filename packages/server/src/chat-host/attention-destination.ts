@@ -3,7 +3,7 @@ import { getDatabase } from '@archon/core/db/connection';
 import { hasAnyAttentionNotice } from '@archon/core/db/workflow-events';
 import type { AttentionNotice } from '@archon/core/services/attention-notices';
 import { attentionNoticeRouteId, type AttentionNoticeRoute } from '@archon/core/config';
-import { getApprovalDecisions, OTHER_ATTENTION_OPTION } from '@archon/workflows/schemas/dag-node';
+import { OTHER_ATTENTION_OPTION } from '@archon/workflows/schemas/dag-node';
 import {
   isApprovalContext,
   isTerminalRunStatus,
@@ -13,6 +13,8 @@ import {
 } from '@archon/workflows/schemas/workflow-run';
 import type { AttentionNoticeData } from '@archon/workflows/schemas/attention-notice';
 import { createLogger } from '@archon/paths';
+import { CLI_WORKFLOW_SURFACE } from '@archon/workflows/deps';
+import { pauseAnswerLines } from '@archon/workflows/pause-answer';
 import {
   recordActivationBaseline,
   type PushDeliveryResult,
@@ -36,18 +38,20 @@ function gateNotice(run: WorkflowRun): ChatAttentionNotice {
     workflowName: run.workflow_name,
     nodeId: approval.nodeId,
     ...(approval.pauseId ? { pauseId: approval.pauseId } : {}),
+    ref: attention.ref,
     gateType,
     message: approval.message,
-    decisions: getApprovalDecisions(approval),
+    decisions: attention.decisions,
+    answerLines: pauseAnswerLines(CLI_WORKFLOW_SURFACE, attention),
   };
 }
 
 /**
  * A chat control sends an option with no text, and the reserved `other` option of a wait
  * declared with `other: true` is refused without text. So it is never offered as a
- * control: the message says how to answer in words, and the plugin gets the rest.
+ * control: `answerLines` says how to answer it in words.
  */
-function waitNotice(run: WorkflowRun, commandPrefix: string): ChatAttentionNotice {
+function waitNotice(run: WorkflowRun): ChatAttentionNotice {
   const attention = runAttention(run);
   if (attention?.kind !== 'attention')
     throw new Error(`Run ${run.id} is no longer paused at an attention wait`);
@@ -58,10 +62,9 @@ function waitNotice(run: WorkflowRun, commandPrefix: string): ChatAttentionNotic
     workflowName: run.workflow_name,
     nodeId: attention.nodeId,
     ...(pauseId ? { pauseId } : {}),
-    message:
-      attention.other === true
-        ? `${attention.message}\n\nNone of these? Answer in your own words: \`${commandPrefix}respond ${run.id} ${OTHER_ATTENTION_OPTION.id} <your answer>\``
-        : attention.message,
+    ref: attention.ref,
+    message: attention.message,
+    answerLines: pauseAnswerLines(CLI_WORKFLOW_SURFACE, attention),
     form: attention.form,
     // An option's `value` is the workflow's own data; a plugin gets what it can show.
     options: (attention.other === true
@@ -93,16 +96,12 @@ function terminalNotice(run: WorkflowRun): ChatAttentionNotice {
  * The chat projection of a selected notice. Selection already read `runAttention`; a run
  * that moved since then throws, so the router logs the failure and selects again next scan.
  */
-export function chatAttentionNotice(
-  notice: AttentionNotice,
-  /** How the plugin's platform spells a workflow command; the core chat grammar otherwise. */
-  commandPrefix = '/workflow '
-): ChatAttentionNotice {
+export function chatAttentionNotice(notice: AttentionNotice): ChatAttentionNotice {
   switch (notice.kind) {
     case 'gate':
       return gateNotice(notice.run);
     case 'attention':
-      return waitNotice(notice.run, commandPrefix);
+      return waitNotice(notice.run);
     case 'terminal':
       return terminalNotice(notice.run);
     case 'stalled': {
@@ -172,7 +171,7 @@ export class ChatAttentionDestination implements PushDestination {
     const params = {
       destination: this.route.destination,
       ...(previous?.conversationId ? { conversationId: previous.conversationId } : {}),
-      notice: chatAttentionNotice(notice, supervisor.plugin.descriptor.workflowCommand?.prefix),
+      notice: chatAttentionNotice(notice),
     };
     return supervisor.request(chat => chat.attentionNotice(params));
   }

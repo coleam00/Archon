@@ -155,6 +155,7 @@ describe('a start limit', () => {
           used: 2,
           bindingId: 'check-again',
           workflow: 'check',
+          receiptId: expect.any(String),
         },
       }),
     ]);

@@ -116,7 +116,7 @@ test('an answer past the limit runs one iteration, and its exhaustion completes 
         id: 'grp',
         loop_group: {
           max_iterations: 1,
-          until: 'DONE',
+          until_bash: 'false',
           on_exhausted: 'complete',
           nodes: [
             { id: 'work', prompt: 'Produce a value' },

@@ -2,7 +2,11 @@ import { formatSkipCause } from '../../../skip-cause';
 import { boundaryIdComponent } from '../../../include/inline';
 import { DAG_RESUME_EVENT_TYPES, foldDagResumeSnapshot } from '../../../dag-resume-snapshot';
 import { attemptSpend } from '../../../run-budget';
-import { nodeInvocationKey, readNodeRecordEvent } from '../../../node-record-reader';
+import {
+  decodeEventData,
+  nodeInvocationKey,
+  readNodeRecordEvent,
+} from '../../../node-record-reader';
 import {
   startNodeExecution,
   finishNodeExecution,
@@ -243,8 +247,12 @@ function instanceRunContext(
 
 /** Whether an instance terminal's record reads; one that does not is left to the usage fold. */
 function terminalReads(row: DagUsageEventRow, runId: string): boolean {
+  const decoded = decodeEventData(row.data);
+  if (!decoded.readable) return false;
   try {
-    return readNodeRecordEvent({ ...row, workflow_run_id: runId }) !== undefined;
+    return (
+      readNodeRecordEvent({ ...row, workflow_run_id: runId, data: decoded.data }) !== undefined
+    );
   } catch {
     return false;
   }
@@ -261,8 +269,7 @@ async function readOpenInstanceUsage(
     row.step_name === instance.scopeName &&
     (row.event_type === 'node_completed' || row.event_type === 'node_failed');
   // Only a terminal whose record reads closes a segment: an unreadable one owns no usage, so
-  // the spend before it stays open, and the fold below marks the row unreadable (cost partial)
-  // or refuses it when it is JSON that fails its record check.
+  // the spend before it stays open, and the fold below marks the row unreadable (cost partial).
   let lastTerminal = rows.length - 1;
   while (
     lastTerminal >= 0 &&

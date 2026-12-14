@@ -10,7 +10,7 @@ describe('collectFileBackedCommandNames', () => {
       name: 'fan-out-body',
       nodes: [
         { id: 'fan', bash: 'echo fan' },
-        { id: 'repeat', loop: { command: 'plan', until: 'DONE', max_iterations: 1 } },
+        { id: 'repeat', loop: { command: 'plan', until_bash: 'true', max_iterations: 1 } },
       ],
     });
     const fan = nodes.find(node => node.id === 'fan');

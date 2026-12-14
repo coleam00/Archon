@@ -6,7 +6,7 @@ description: |
   discoveries), set up, update or configure Archon, and author and validate workflows.
   Use when the user says "use archon", "run archon", "archon workflow", "fix issue #N
   with archon", "have archon review this PR", "what's running / check run <id>",
-  "approve/reject/answer/cancel/resume that run", "run the build queue", "drain
+  "answer/cancel/resume that run", "run the build queue", "drain
   discoveries", "set up archon", "update archon", "configure archon", "change my archon config",
   "create a workflow", "author a workflow", or asks how to write a better Archon prompt.
   NOT for: doing the coding work yourself. Archon delegates it to isolated runs.
@@ -75,8 +75,10 @@ Route by intent:
    were cancelled or resumed, and the notices runs emit. Or check `archon workflow runs
    --json`, or block on one run with `archon workflow wait <run-id> --json`. Act on the line, then keep reading.
 5. **Answer deliberately.** Read the item's question, its recommendation and the
-   evidence it links. Answer with a reason, detached:
-   `archon workflow respond <run-id> <decision> "<reason>" --detach`.
+   evidence it links. Answer it by its ref, with a reason:
+   `archon workflow answer --ref <ref> --choose <decision> --text "<reason>" --json`.
+   The answer is recorded; a running `archon serve` or `archon workflow wake`
+   continues the run, or the result names the `resume` command to run detached.
    Add `--as <name>` on an attention wait so the record says which agent answered.
    `operate/managing-runs.md` covers every form.
 6. **Read the result.** A completed run is not a verdict. `archon workflow get
@@ -87,9 +89,9 @@ Route by intent:
 
 - **Never launch on a thin brief.** A weak input does not produce a weak result. It
   produces a confident, well-formed answer to the wrong question, at full price.
-- **Launch and answer with `--detach`.** A detached run starts its own session and
-  survives your shell. A foreground `respond` or `resume` continues the run inside
-  your shell, and closing the shell stops it.
+- **Launch and resume with `--detach`.** A detached run starts its own session and
+  survives your shell. A foreground `run` or `resume` continues the run inside your
+  shell, and closing the shell stops it.
 - **Never put a shell `timeout` on a run.** A full pipeline outlasts any wrapper you would pick, and the wrapper kills it mid-node. The task's exit status is then the wrapper's, not the run's, so a killed run can read as success. Launch with `--detach` or as a background task with no timeout, and read `archon workflow get <run-id>` for the real status. A `failed` or `paused` run is resumable: `archon workflow resume <run-id> --detach` skips completed nodes, so resume it instead of relaunching. A killed run can still show `running`; `archon workflow resume <run-id>` continues it too. Resume checks for a live owner first: if one still answers it refuses and names its host and pid, and if the recorded owner is on another host or user it refuses because it cannot ask. To keep a run with a live owner resumable, wait for that process to exit or stop that process yourself, then resume. Do not `archon workflow cancel` it first: cancel ends the run as `cancelled`, and resume refuses a cancelled run. Resume never picks a run for you; find the id with `archon workflow runs` (`--item <key>` narrows it to one item).
 - **One watcher, not one per run.** One `workflow attention --watch` stream covers
   every run in scope, including runs that triggers or other sessions start. A
@@ -118,7 +120,7 @@ Route by intent:
 - Attention items are more than paused runs. A run waiting for an answer is an
   item with `needs: "answer"`; a failed, stopped or ownerless run, a stalled turn, a
   usage limit or a refused start is an item with `needs: "look"`. Only the first kind
-  takes `respond` or `answer`.
+  takes `answer --ref`.
 - `workflow status` and `workflow runs` set `scopeFallback: true` in JSON when an
   unregistered project produced an install-wide result.
 - Prefer `--json` whenever you will parse output.

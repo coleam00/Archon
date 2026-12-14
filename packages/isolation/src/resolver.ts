@@ -538,7 +538,7 @@ export class IsolationResolver {
   private assertWorktreeEnvironment(env: IsolationEnvironmentRow): void {
     if (env.provider !== 'worktree') {
       throw new Error(
-        `Environment ${env.id} is not a worktree. Use archon isolation cleanup 0 for container cleanup.`
+        `Environment ${env.id} is not a worktree. Use archon isolation cleanup --days 0 for container cleanup.`
       );
     }
   }

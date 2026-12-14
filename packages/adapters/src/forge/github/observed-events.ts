@@ -44,6 +44,22 @@ export function commitCheckEvents(observed: CommitChecksObservation): ObservedEv
  * the checks the pull request's base requires; none before. `revision` is the commit read,
  * so it meets only a wait about that commit.
  */
+/**
+ * The settled state of a set of checks as one digest of each check's outcome, so the same
+ * state observed again, in any order, is one delivery. A check run counts by its id, so a
+ * rerun (new ids on GitHub) settles as a new one. A commit status counts by its case-folded
+ * context, as GitHub folds it: a reporter that posts the same result again makes a new
+ * status id, not a new state.
+ */
+function outcomeDigest(units: ChecksObservation['units']): string {
+  const outcomes = units.map(unit =>
+    unit.unit.kind === 'check'
+      ? `check:${unit.unit.id}:${unit.nativeResult ?? ''}`
+      : `commit_status:${unit.unit.name.toLowerCase()}:${unit.nativeResult ?? ''}`
+  );
+  return createHash('sha256').update(outcomes.sort().join('\n')).digest('hex');
+}
+
 export function prCheckEvents(observed: ChecksObservation): ObservedEvent[] {
   const result = settledChecks(observed);
   if (result === null) return [];
@@ -51,16 +67,7 @@ export function prCheckEvents(observed: ChecksObservation): ObservedEvent[] {
     repo: { host: observed.ref.repo.host, path: observed.ref.repo.path },
     number: observed.ref.number,
   };
-  // Keyed by each check's outcome, so the same settled state observed again, in any order,
-  // is one delivery. A check run counts by its id, so a rerun (new ids on GitHub) settles as
-  // a new one. A commit status counts by its case-folded context, as GitHub folds it: a
-  // reporter that posts the same result again makes a new status id, not a new state.
-  const outcomes = observed.units.map(unit =>
-    unit.unit.kind === 'check'
-      ? `check:${unit.unit.id}:${unit.nativeResult ?? ''}`
-      : `commit_status:${unit.unit.name.toLowerCase()}:${unit.nativeResult ?? ''}`
-  );
-  const digest = createHash('sha256').update(outcomes.sort().join('\n')).digest('hex');
+  const digest = outcomeDigest(observed.units);
   return [
     {
       key: `checks-settled:${pr.repo.host}/${pr.repo.path}#${String(pr.number)}@${observed.revision}:${result}:${digest}`,
@@ -68,6 +75,32 @@ export function prCheckEvents(observed: ChecksObservation): ObservedEvent[] {
         kind: 'checks.settled',
         action: 'settled',
         pr,
+        revision: observed.revision,
+        result,
+      },
+    },
+  ];
+}
+
+/**
+ * The `branch.checks.settled` event no webhook carries, once the checks on a branch's head
+ * have settled green, with the checks the branch requires. A wait about a branch waits for
+ * green, so a head still pending, settled red or gated, or with no checks at all, makes none
+ * and the wait stays open. `revision` is the head that was read, so a head that moved reads
+ * as a new state.
+ */
+export function branchCheckEvents(observed: CommitChecksObservation): ObservedEvent[] {
+  const result = settledChecks(observed);
+  if (result !== 'green' || observed.branch === null) return [];
+  const repo = { host: observed.repo.host, path: observed.repo.path };
+  return [
+    {
+      key: `branch-checks-settled:${repo.host}/${repo.path}@${observed.branch}:${observed.revision}:${result}:${outcomeDigest(observed.units)}`,
+      event: {
+        kind: 'branch.checks.settled',
+        action: 'settled',
+        repo,
+        branch: observed.branch,
         revision: observed.revision,
         result,
       },

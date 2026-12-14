@@ -24,7 +24,6 @@ import {
   usageLimitNotAGateMessage,
   type GateAnswerOrigin,
 } from './answer-admission';
-import { answerRun, attentionSugarRequest } from './answer';
 import { assertDeclaredDecision } from './approve';
 import {
   answeredGate,
@@ -79,7 +78,7 @@ export interface RejectionOperationResult {
  * rejectable for a legacy gate. Malformed authored decisions are not, nor is an
  * unrecognized TYPE or a block pointer with nothing to follow.
  */
-export function isRejectableUnreadableGate(
+function isRejectableUnreadableGate(
   run: Pick<WorkflowRun, 'metadata'>,
   attention: Extract<RunAttention, { kind: 'unreadable' }>
 ): boolean {
@@ -119,14 +118,12 @@ export function assertRejectable(run: WorkflowRun): ApprovalContext | undefined 
       throw new Error(
         `Run ${run.id} is paused at an attention wait, not a gate. Answer it in its form.`
       );
-    case 'blocked_on_child':
+    case 'blocked_on_children':
       // Same redirect as assertApprovable: the parent's pause is not a rejectable
       // gate — cancelling the parent here would silently orphan the still-paused
-      // child run. Reject the child (its own gate) or abandon the parent (which
+      // children. Answer each child's own item, or abandon the parent (which
       // cascade-cancels the subtree) instead.
-      throw new ChildRunRedirectError(run.id, [attention.childRunId], attention.nodeId, 'reject');
-    case 'blocked_on_children':
-      throw new ChildRunRedirectError(run.id, attention.childRunIds, attention.nodeId, 'reject');
+      throw new ChildRunRedirectError(run.id, attention.childRunIds, attention.nodeId);
     case 'unreadable':
       if (isRejectableUnreadableGate(run, attention)) break;
       if (attention.reason === 'malformed_gate') {
@@ -175,18 +172,6 @@ export async function rejectWorkflow(
 ): Promise<RejectionOperationResult> {
   const reason = answerText(rawReason);
   const run = await ctx.getRunOrThrow(runId, 'operations.workflow_reject_lookup_failed');
-  const sugar = attentionSugarRequest(run, 'reject', reason);
-  if (sugar !== undefined) {
-    // At an attention wait a reject is an answer like any other; it never cancels.
-    const answered = await answerRun(ctx, run, sugar, actor, origin, 'reject');
-    return {
-      ...answered,
-      cancelled: false,
-      maxAttemptsReached: false,
-      writeBack: false,
-      newMode: true,
-    };
-  }
   await ctx.assertMayAct(run, actor, 'reject');
   assertAnswerAdmissible(run, origin);
   const approval = assertRejectable(run);
@@ -223,7 +208,8 @@ export async function rejectWorkflow(
 }
 
 /**
- * Engine-level container write-back gate: reject means DISCARD the
+ * Legacy container write-back gate, for runs paused at it before write-back became an
+ * attention wait (removed by #7494): reject means DISCARD the
  * overlay, but the RUN itself succeeded — keep it resumable (never cancel) so
  * the resumed executor discards + completes with a note. Distinct from a DAG
  * approval reject (which cancels or stages an on_reject rework).
