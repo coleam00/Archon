@@ -142,7 +142,7 @@ export const homeBackupRefusals = refusalSet({
     not_permitted: 'forbidden',
     store_not_copyable: 'conflict',
     store_absent: 'conflict',
-    copy_failed: 'conflict',
+    copy_failed: 'failed',
     destination_inside_home: 'invalid',
     destination_missing: 'unknown',
     backup_missing: 'unknown',
@@ -159,10 +159,12 @@ export const homeBackupRefusals = refusalSet({
   described: {
     forbidden: 'Only the operator or an admin may back up, list or restore the install',
     conflict:
-      'The store cannot be copied consistently, does not exist yet, or its copy did not check; for a restore, also: a backup item is missing or changed, or a server, a waker, the install hold, a live run or an open connection may still use the store',
+      'The store cannot be copied consistently, or does not exist yet; for a restore, also: a backup item is missing or changed, or a server, a waker, the install hold, a live run or an open connection may still use the store',
     invalid:
       'The destination or backup is not an absolute path, the destination is inside the home, or the backup does not read',
     unknown: 'The directory to list, or the backup to restore, does not exist',
+    failed:
+      'The database copy failed, or the copy did not pass quick_check; the copy is discarded, and a restore changed nothing in the home',
   },
 });
 

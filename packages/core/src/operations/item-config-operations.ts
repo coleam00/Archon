@@ -27,7 +27,9 @@ import { inputInvalidRefusalSchema, operationOver, refusalSet } from './operatio
 import { operatorDeclarations } from './operator-declarations';
 import { notPermittedRefusalSchema } from './run-authorization';
 import {
+  itemTargetRefusalKinds,
   projectAmbiguousRefusalSchema,
+  projectTargetRefusalKinds,
   resolveTargetProject,
   targetRun,
   targetRunSchema,
@@ -69,9 +71,8 @@ export const itemConfigRefusals = refusalSet({
   kinds: {
     not_permitted: 'forbidden',
     config_invalid: 'invalid',
-    unknown_project: 'unknown',
-    unknown_item: 'unknown',
-    project_ambiguous: 'invalid',
+    ...projectTargetRefusalKinds,
+    ...itemTargetRefusalKinds,
     input_invalid: 'invalid',
   },
   described: {

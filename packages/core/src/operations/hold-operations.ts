@@ -24,10 +24,7 @@ import type { RecordSurface } from '@archon/workflows/schemas/record-surface';
 import { itemKeySchema } from '@archon/workflows/schemas/workflow-run';
 import { HoldRefusedError, type IWorkflowStore } from '@archon/workflows/store';
 import { z } from 'zod';
-import {
-  ambiguousProjectNameMessage,
-  resolveProjectReference,
-} from '../services/project-reference';
+import { resolveProjectReference } from '../services/project-reference';
 import type { IWorkflowHostStore } from '../workflows/host-store';
 import { projectRefForCodebase } from './attention-queue';
 import {
@@ -43,6 +40,12 @@ import {
   type QueuedStartDrainDeps,
 } from './queued-start-drain';
 import { notPermittedRefusalSchema, requireStartActor, type RunActor } from './run-authorization';
+import {
+  projectAmbiguousRefusal,
+  projectAmbiguousRefusalSchema,
+  projectTargetRefusalKinds,
+  unknownProjectRefusalSchema,
+} from './run-target';
 
 /**
  * What the hold operations read and write: the store's holds, the registered projects a
@@ -62,9 +65,8 @@ const message = z.string();
 
 export const holdRefusalSchema = z.discriminatedUnion('code', [
   /** No registered project has the id, name or project key `project` names. */
-  z.object({ code: z.literal('unknown_project'), message }),
-  /** `project` is a name two registered projects share; name one by id. */
-  z.object({ code: z.literal('project_ambiguous'), message }),
+  unknownProjectRefusalSchema,
+  projectAmbiguousRefusalSchema,
   /** Only the operator or an admin may set, allow or lift a hold. */
   notPermittedRefusalSchema,
   /** A hold on a scope an allow opens: lift the allow first. */
@@ -83,8 +85,7 @@ export const holdRefusals = refusalSet({
   name: 'HoldRefusal',
   schema: holdRefusalSchema,
   kinds: {
-    unknown_project: 'unknown',
-    project_ambiguous: 'invalid',
+    ...projectTargetRefusalKinds,
     not_permitted: 'forbidden',
     allowed: 'conflict',
     held: 'conflict',
@@ -134,10 +135,7 @@ async function projectTarget(
   const codebases = await deps.holds.codebases.listCodebases();
   const reference = resolveProjectReference(codebases, project);
   if (reference.kind === 'ambiguous')
-    return refuse({
-      code: 'project_ambiguous',
-      message: ambiguousProjectNameMessage(project, reference.candidates),
-    });
+    return refuse(projectAmbiguousRefusal(project, reference.candidates));
   const projectKey =
     reference.kind === 'found'
       ? projectRefForCodebase(reference.project).key

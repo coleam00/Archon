@@ -4,8 +4,9 @@
  * argv check, to the operation over the deps given, and the outcome is read back from stdout
  * and the exit code, as a script would read them: 2 for a refusal, and for a result the code
  * the operation's text gives it (`OperationText.exitCode`), else 0. An input the
- * command's flags cannot spell (a key it does not take, a value no flag carries, or no flag
- * selecting the operation) goes in as `--data-file`, after the operation's mode flag.
+ * command's flags cannot spell (a key it does not take, a value no flag carries, no flag
+ * selecting the operation, or an empty input the operation refuses, since the CLI answers no
+ * flags with its usage) goes in as `--data-file`, after the operation's mode flag.
  */
 import { mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -73,8 +74,11 @@ export function cliSurface<T extends OperationTable>(
   };
   return {
     call: async (name, input) => {
-      const { cli } = table[name];
-      let argv = spelled(cli, input);
+      const { cli, input: schema } = table[name];
+      let argv =
+        Object.keys(input).length === 0 && !schema.safeParse({}).success
+          ? undefined
+          : spelled(cli, input);
       if (argv === undefined) {
         const file = join(
           track(await mkdtemp(join(tmpdir(), 'archon-operation-cli-'))),

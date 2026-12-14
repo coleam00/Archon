@@ -9,8 +9,8 @@ import {
   wakeAdmission,
   type ContinuationWakeOutcome,
   type ContinuationAdmission,
-  type WakeAdmission,
 } from '@archon/core/workflows/continuation-resume';
+import type { EndedOutcome, SettledOutcome } from '@archon/core/workflows/continuation-outcome';
 import { HeadlessPlatform } from '@archon/core/workflows/headless-platform';
 import { recordWakePass, WAKE_PASS_INTERVAL_MS } from '@archon/core/workflows/wake-last-pass';
 import { createLogger } from '@archon/paths';
@@ -18,12 +18,12 @@ import { drainResourceStartHost } from '@archon/core/workflows/resource-start-ho
 import type { ItemWaitObserver, ObservedSourceReport } from '@archon/core/workflows/source-plugins';
 import type { StartedExecutor } from '@archon/core/workflows/start-executor';
 import { waitAboutText } from '@archon/workflows/schemas/item-wait';
-import type { WorkflowRun, WorkflowRunStatus } from '@archon/workflows/schemas/workflow-run';
+import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import type { WorkflowExecutionResult } from '@archon/workflows/schemas/workflow';
-import type { CancelledByNode } from '@archon/workflows/schemas/run-terminal-reason';
 import { deadlineWaitCursor, type WorkflowResumeCursor } from '@archon/workflows/store';
 import { eventWaitRef } from '@archon/workflows/attention-queue';
 import { pausedEventWait } from '@archon/workflows/schemas/run-wait';
+import { describeOutcome, successful } from './continuation-text';
 import { engineFingerprint } from '../utils/engine-fingerprint';
 import { writeStdout } from '../utils/stdout';
 import { drainFailureReasons } from '@archon/core/operations/queued-start-drain';
@@ -108,30 +108,17 @@ async function admit(
   );
 }
 
-type EndedOutcome =
-  | { status: 'completed' }
-  | { status: 'cancelled_by_node'; cancelledByNode: CancelledByNode }
-  | { status: 'failed'; error: string };
-
-type SettledOutcome = { runId: string; deferError?: string } & (
-  | { kind: 'accepted'; status: 'paused' }
-  | (EndedOutcome & { kind: 'accepted' })
-  | {
-      kind: 'accepted';
-      status: 'handed_off';
-      observedStatus: Exclude<WorkflowRunStatus, 'failed' | 'cancelled'> | null;
-    }
-  | Exclude<WakeAdmission, { kind: 'accepted' | 'failed' }>
-  | { kind: 'failed'; error: string }
-);
-
 /** How a continuation that neither paused nor handed off ended; a cancel node's end is not a failure. */
 function endedStatus(
+  runId: string,
   result: Exclude<WorkflowExecutionResult, { paused: true } | { handedOff: true; success: true }>
 ): EndedOutcome {
+  const kind = 'accepted';
   if ('cancelledByNode' in result)
-    return { status: 'cancelled_by_node', cancelledByNode: result.cancelledByNode };
-  return result.success ? { status: 'completed' } : { status: 'failed', error: result.error };
+    return { runId, kind, status: 'cancelled_by_node', cancelledByNode: result.cancelledByNode };
+  return result.success
+    ? { runId, kind, status: 'completed' }
+    : { runId, kind, status: 'failed', error: result.error };
 }
 
 async function settle(outcome: ContinuationWakeOutcome): Promise<SettledOutcome> {
@@ -145,7 +132,7 @@ async function settle(outcome: ContinuationWakeOutcome): Promise<SettledOutcome>
         const { observedStatus } = result;
         return { runId, kind: outcome.kind, status: 'handed_off', observedStatus, ...deferral };
       }
-      return { runId, kind: outcome.kind, ...endedStatus(result), ...deferral };
+      return { ...endedStatus(runId, result), ...deferral };
     } catch (error) {
       return {
         runId,
@@ -169,23 +156,6 @@ async function settle(outcome: ContinuationWakeOutcome): Promise<SettledOutcome>
     return { ...refusal, ...deferral };
   }
   return { runId, kind: outcome.kind, ...deferral };
-}
-
-function successful(outcome: SettledOutcome): boolean {
-  return (
-    outcome.deferError === undefined &&
-    (outcome.kind === 'not-accepted' ||
-      outcome.kind === 'waiting_for_capacity' ||
-      outcome.kind === 'resource_busy' ||
-      outcome.kind === 'run_limit_full' ||
-      (outcome.kind === 'accepted' && outcome.status !== 'failed'))
-  );
-}
-
-function describeOutcome(outcome: SettledOutcome): string {
-  const observed =
-    'observedStatus' in outcome ? `, observed ${outcome.observedStatus ?? 'run removed'}` : '';
-  return `${outcome.runId}: ${outcome.kind}${'status' in outcome ? ` (${outcome.status}${observed})` : ''}${'reason' in outcome ? `: ${outcome.reason}` : ''}${'blocker' in outcome ? `: blocked by ${outcome.blocker.kind} ${outcome.blocker.id}` : ''}${'error' in outcome ? `: ${outcome.error}` : ''}${outcome.deferError ? `; deferral failed: ${outcome.deferError}` : ''}`;
 }
 
 /** A pass succeeds when every continuation did and every install host drained. */
@@ -230,16 +200,16 @@ async function report(
 
 /**
  * Continue, from this process, the run whose event wait `workflow signal` just recorded at
- * `ref`, as a wake pass continues a due wait. This is the host's work after the operation's
- * write: the signal stands whatever this reports, and a refusal or failure here leaves the
- * run to its owner, a server or `workflow wake`. A run no longer at that wait was continued
- * by someone else, so it is not accepted here.
+ * `ref`, as a wake pass continues a due wait: the CLI's `continueSignaledWait` for the signal
+ * operation. The signal stands whatever this reports, and a refusal or failure here leaves
+ * the run to its owner, a server or `workflow wake`. A run no longer at that wait was
+ * continued by someone else, so it is not accepted here.
  */
 export async function continueSignaledWait(
   host: WorkflowHost,
   ref: string,
   runId: string
-): Promise<{ continuation: SettledOutcome; text: string }> {
+): Promise<SettledOutcome> {
   let outcome: ContinuationWakeOutcome;
   try {
     const run = await host.deps.store.getWorkflowRun(runId);
@@ -251,11 +221,7 @@ export async function continueSignaledWait(
   } catch (error) {
     outcome = { runId, kind: 'failed', error };
   }
-  const continuation = await settle(outcome);
-  const retry = successful(continuation)
-    ? ''
-    : '\nThe signal stands; archon workflow wake retries the continuation.';
-  return { continuation, text: `Continuation: ${describeOutcome(continuation)}${retry}` };
+  return settle(outcome);
 }
 
 /**

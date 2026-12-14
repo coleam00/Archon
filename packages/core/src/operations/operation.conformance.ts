@@ -225,6 +225,8 @@ export function runOperatorConformance(
           await store.resumeWorkflowRun(run.id);
           return { ok: true };
         },
+        // Nothing continues the signalled run here; the result says a wake pass will.
+        continueSignaledWait: async (_ref, runId) => ({ runId, kind: 'scheduled' }),
         // A real drain of one host; an admitted start is left pending, as nothing executes it.
         drainQueuedStarts: async () => {
           await drainResourceStartHost({

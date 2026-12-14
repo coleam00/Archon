@@ -113,11 +113,11 @@ export function runOperationsConformance(host: ConformanceHost): void {
       );
     });
 
-    test('a running run no owner answers for is refused, and the refusal names abandon', async () => {
+    test('a running run no owner answers for is refused, with abandon as its next step', async () => {
       const runId = await ownerlessRun('build');
-      const outcome = await call('run_cancel', { run: runId });
-      expect(outcome).toEqual(refused('no_owner_answered'));
-      expect(!outcome.ok && outcome.refusal.message).toContain(`abandon --run ${runId}`);
+      expect(await call('run_cancel', { run: runId })).toEqual(
+        refused('no_owner_answered', { runId, next: 'abandon' })
+      );
       expect(await statusOf(runId)).toBe('running');
     });
 
@@ -126,7 +126,9 @@ export function runOperationsConformance(host: ConformanceHost): void {
       await host.store.updateWorkflowRun(runId, {
         metadata: { [CONTAINER_ISOLATION_MARKER.key]: CONTAINER_ISOLATION_MARKER.value },
       });
-      expect(await call('run_cancel', { run: runId })).toEqual(refused('not_stopped'));
+      expect(await call('run_cancel', { run: runId })).toEqual(
+        refused('not_stopped', { runId, next: 'abandon' })
+      );
       expect(await statusOf(runId)).toBe('running');
     });
 
@@ -168,7 +170,12 @@ export function runOperationsConformance(host: ConformanceHost): void {
           refused: [
             {
               runId: running,
-              refusal: { code: 'no_owner_answered', message: expect.any(String) },
+              refusal: {
+                code: 'no_owner_answered',
+                message: expect.any(String),
+                runId: running,
+                next: 'abandon',
+              },
             },
           ],
         })
@@ -177,7 +184,7 @@ export function runOperationsConformance(host: ConformanceHost): void {
       expect(await statusOf(running)).toBe('running');
     });
 
-    test('a project name two codebases share is refused with their ids', async () => {
+    test('a project name two codebases share is refused with each project', async () => {
       // Registration refuses a second codebase of the same name; an install from before it can
       // still hold two, so the rows go in directly.
       const { getDatabase } = await import('../db/connection');
@@ -188,7 +195,9 @@ export function runOperationsConformance(host: ConformanceHost): void {
           [id, `${host.home}/${id}`]
         );
       expect(await call('run_cancel', { project: 'twin', item: 'x' })).toEqual(
-        refused('project_ambiguous', { candidates: expect.arrayContaining(twins) })
+        refused('project_ambiguous', {
+          candidates: expect.arrayContaining(twins.map(id => ({ id, name: 'twin' }))),
+        })
       );
     });
 
@@ -256,6 +265,7 @@ export function runOperationsConformance(host: ConformanceHost): void {
     });
 
     test('an input that is neither one run nor one item is refused input_invalid', async () => {
+      expect(await call('run_cancel', {})).toEqual(refused('input_invalid'));
       expect(await call('run_cancel', { run: 'x', item: 'y' })).toEqual(refused('input_invalid'));
       expect(await call('run_cancel', { project: 'conformance', item: 'y', all: false })).toEqual(
         refused('input_invalid')

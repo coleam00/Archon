@@ -137,16 +137,31 @@ async function clickCancel(): Promise<HTMLElement> {
 const hasAbandon = (container: HTMLElement): boolean =>
   [...container.querySelectorAll('button')].some(b => b.textContent === 'Abandon');
 
-test('a cancel refused because no owner answered shows the reason and offers Abandon', async () => {
+test('a cancel refusal whose next step is abandon shows the reason and offers Abandon', async () => {
   const message = 'No live owner answered for run running-run.';
   answer = () =>
     Response.json(
-      { error: message, refusal: { code: 'no_owner_answered', message } },
+      {
+        error: message,
+        refusal: { code: 'no_owner_answered', message, runId: 'running-run', next: 'abandon' },
+      },
       { status: 409 }
     );
   const container = await clickCancel();
   expect(container.textContent).toContain(message);
   expect(hasAbandon(container)).toBe(true);
+});
+
+test('a cancel refusal with no next step offers no Abandon, whatever its code', async () => {
+  const message = 'Run running-run is executing in another live Archon process.';
+  answer = () =>
+    Response.json(
+      { error: message, refusal: { code: 'not_stopped', message, runId: 'running-run' } },
+      { status: 409 }
+    );
+  const container = await clickCancel();
+  expect(container.textContent).toContain(message);
+  expect(hasAbandon(container)).toBe(false);
 });
 
 test('a cancel refused because the run already finished shows the reason and offers no Abandon', async () => {

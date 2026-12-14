@@ -30,9 +30,9 @@ export function holdConformance(host: ConformanceHost): void {
     });
 
     // The message is prose for whoever reads it, so only its presence is compared.
-    const refused = (code: HoldRefusal['code']): SurfaceOutcome => ({
+    const refused = (code: HoldRefusal['code'], fields: object = {}): SurfaceOutcome => ({
       ok: false,
-      refusal: { code, message: expect.any(String) } as HoldRefusal,
+      refusal: { code, message: expect.any(String), ...fields } as HoldRefusal,
     });
 
     /** A hold as a result carries it; `setBy` names the surface, so only its presence is compared. */
@@ -368,6 +368,23 @@ export function holdConformance(host: ConformanceHost): void {
       );
       expect(await call('hold-lift', { project: 'no-such-project', item: 'x' })).toEqual(
         refused('unknown_project')
+      );
+    });
+
+    test('a project name two projects share is refused with each of them', async () => {
+      // Registration refuses a second project of the same name; an install from before it can
+      // still hold two, so the rows go in directly.
+      const { getDatabase } = await import('../db/connection');
+      const twins = ['hold-twin-a', 'hold-twin-b'];
+      for (const id of twins)
+        await getDatabase().query(
+          "INSERT INTO remote_agent_codebases (id, name, default_cwd) VALUES ($1, 'hold-twin', $2)",
+          [id, join(host.home, id)]
+        );
+      expect(await call('hold-set', { project: 'hold-twin' })).toEqual(
+        refused('project_ambiguous', {
+          candidates: expect.arrayContaining(twins.map(id => ({ id, name: 'hold-twin' }))),
+        })
       );
     });
 
