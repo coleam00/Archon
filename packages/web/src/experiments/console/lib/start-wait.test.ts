@@ -126,7 +126,7 @@ test("an observer's pending run is not what the item waits for", () => {
   );
 });
 
-test('a refused start names its limit, file setting or checkout holder, else the engine words', () => {
+test('a refused start names its limit or checkout holder, else the engine words', () => {
   const start = {
     workflow: 'build',
     reason: 'checkout_refused',

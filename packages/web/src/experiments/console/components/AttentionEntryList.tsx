@@ -1,17 +1,16 @@
 /**
  * The attention entries no answer form fits (`AttentionEntry`): a stalled run, a stopped item,
- * a refused or lost start, an overdue wait, an unreadable queued start, due continuations no
- * waker resumes. A stall's card shows its open calls and the run page's action on them; a
- * stopped item's says why it stopped, links the run and gives the command that moves it on; a
- * failed run's that stopped no item says why it failed and offers resume and abandon. Every
- * other card prints the lines `archon workflow attention` prints for it, next step included, as
- * the server sent them; the commands are selectable text to copy, not buttons.
+ * a failed run, a refused or lost start, an overdue wait, an unreadable queued start, due
+ * continuations no waker resumes. A stall's card shows its open calls and the run page's
+ * action on them. Every other card prints the lines `archon workflow attention` prints for it,
+ * next step included, as the server sent them; the commands are selectable text to copy, not
+ * buttons. A stopped item's and a failed run's card also link the run, and a failed run's
+ * offers resume and abandon.
  */
 import type { ReactElement } from 'react';
 import { Link } from 'react-router';
 import { relativeTime, shortRunId } from '../lib/format';
 import { STALLED_LABEL } from '../lib/run-status';
-import { stopReason, stopSteps } from '../lib/stop-reason';
 import { useNow } from '../lib/use-now';
 import * as skill from '../skills';
 import { EndStalledTurns } from './EndStalledTurns';
@@ -21,7 +20,6 @@ import {
   type AttentionEntry,
   type RunFailedEntry,
   type StalledEntry,
-  type StoppedEntry,
 } from '../primitives/run';
 import { StatusStrip } from './StatusStrip';
 import { StuckRunActions } from './StuckRunActions';
@@ -69,80 +67,6 @@ function StallBody({ stall }: { stall: StalledEntry['stall'] }): ReactElement {
   );
 }
 
-/** Why a failed run needs someone; with an unknown outcome a restart would not close it. */
-function failedReason(
-  workflow: string,
-  failed: NonNullable<StoppedEntry['stop']['failed']> | RunFailedEntry['failure']['failed']
-): string {
-  const what = `${workflow} failed${failed.error === null ? '' : `: ${failed.error}`}`;
-  if (failed.outcomeUnknown === undefined) return what;
-  const nodes = failed.outcomeUnknown.join(', ');
-  return `${what}. The outcome${nodes === '' ? '' : ` of ${nodes}`} is unknown: check what it did, then resume or abandon it on its page.`;
-}
-
-function StopBody({ entry }: { entry: StoppedEntry }): ReactElement {
-  const { stop } = entry;
-  const { workflow, outcome } = stop.stoppedIn;
-  return (
-    <div className="mt-3 flex flex-col gap-2 text-sm text-text-primary">
-      <p className="whitespace-pre-wrap break-words">
-        {stop.failed === undefined
-          ? stopReason(
-              stop,
-              stop.cancelled === true
-                ? `${workflow} was cancelled`
-                : `${workflow} ended${outcome === null ? '' : ` (${outcome})`}`
-            )
-          : failedReason(workflow, stop.failed)}
-      </p>
-      {stopSteps(entry).map(step => (
-        <StepLine key={step.command} {...step} />
-      ))}
-    </div>
-  );
-}
-
-/** A step only a terminal can take, its command selectable to copy. */
-function StepLine({ does, command }: { does: string; command: string }): ReactElement {
-  return (
-    <p className="text-console-12 text-text-secondary">
-      {does}: <code className="select-text break-words text-text-primary">{command}</code>
-    </p>
-  );
-}
-
-/** Why a run failed that stopped no item, and what clears it. */
-function RunFailedBody({
-  failure: { failedIn, failed, restart, resumable },
-  onItem,
-}: {
-  failure: RunFailedEntry['failure'];
-  onItem: boolean;
-}): ReactElement {
-  return (
-    <div className="mt-3 flex flex-col gap-2 text-sm text-text-primary">
-      <p className="whitespace-pre-wrap break-words">{failedReason(failedIn.workflow, failed)}</p>
-      <p>
-        {onItem
-          ? 'No stop on the item shows this failure, and no other step on it clears it.'
-          : 'It ran on no item, so nothing else shows this failure.'}
-      </p>
-      <StuckRunActions stuck={{ runId: failedIn.runId, workflow: failedIn.workflow, resumable }} />
-      {restart === 'record' ? (
-        <StepLine
-          does="Or start it again from its record"
-          command={`archon workflow run --supersedes ${failedIn.runId}`}
-        />
-      ) : (
-        <p className="text-console-12 text-text-secondary">
-          Or start it again with a new event its binding matches: it ran on a pull request's head,
-          which a restart from its record cannot read.
-        </p>
-      )}
-    </div>
-  );
-}
-
 /** The server's own text for an entry, its commands selectable to copy. */
 function TextLines({ lines }: { lines: readonly string[] }): ReactElement {
   return (
@@ -160,13 +84,26 @@ function TextLines({ lines }: { lines: readonly string[] }): ReactElement {
   );
 }
 
+/** A failed run's text, then the resume and abandon its page offers. */
+function RunFailedBody({ entry }: { entry: RunFailedEntry }): ReactElement {
+  const { runId, workflow } = entry.failedIn;
+  return (
+    <>
+      <TextLines lines={entry.lines} />
+      <div className="mt-2">
+        <StuckRunActions stuck={{ runId, workflow, resumable: entry.resumable }} />
+      </div>
+    </>
+  );
+}
+
 /** The run a card is about, for the kinds that name one. */
 function entryRun(entry: AttentionEntry): { id: string; workflow: string } | undefined {
   if (entry.kind === 'stalled') return entry.stall.run;
   if (entry.kind === 'run_failed')
-    return { id: entry.failure.failedIn.runId, workflow: entry.failure.failedIn.workflow };
+    return { id: entry.failedIn.runId, workflow: entry.failedIn.workflow };
   if (entry.kind !== 'stopped') return undefined;
-  return { id: entry.stop.stoppedIn.runId, workflow: entry.stop.stoppedIn.workflow };
+  return { id: entry.stoppedIn.runId, workflow: entry.stoppedIn.workflow };
 }
 
 function EntryCard({
@@ -228,10 +165,8 @@ function EntryCard({
         </div>
         {entry.kind === 'stalled' ? (
           <StallBody stall={entry.stall} />
-        ) : entry.kind === 'stopped' ? (
-          <StopBody entry={entry} />
         ) : entry.kind === 'run_failed' ? (
-          <RunFailedBody failure={entry.failure} onItem={entry.item !== undefined} />
+          <RunFailedBody entry={entry} />
         ) : (
           <TextLines lines={entry.lines} />
         )}

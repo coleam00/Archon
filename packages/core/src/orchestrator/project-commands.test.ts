@@ -567,7 +567,7 @@ describe('handleMessage — legacy registration recovery', () => {
       .map(call => call[1])
       .join('\n');
     expect(messages).toContain('container-one');
-    expect(messages).toContain('archon isolation cleanup 0');
+    expect(messages).toContain('archon isolation cleanup --days 0');
     expect(messages).not.toContain('removed.');
   });
 

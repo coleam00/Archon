@@ -33,12 +33,14 @@ export function operatorApp(deps: OperatorDeps): OpenAPIHono {
 /**
  * `table`'s operations through the HTTP API `app` serves. `status` is the status the caller
  * expects for each refusal code, stated by the test rather than read from the server's own
- * map, so a status that moves fails here.
+ * map, so a status that moves fails here. `headers` go on every request, such as the
+ * trusted-proxy identity header that makes the caller a user rather than the operator.
  */
 export function httpSurface<T extends OperationTable>(
   table: T,
   app: OpenAPIHono,
-  status: Readonly<Record<string, number>>
+  status: Readonly<Record<string, number>>,
+  headers: Readonly<Record<string, string>> = {}
 ): OperationSurface<keyof T & string> {
   return {
     call: async (name, input) => {
@@ -47,11 +49,12 @@ export function httpSurface<T extends OperationTable>(
       const response =
         method === 'get'
           ? await app.request(
-              `${path}?${new URLSearchParams(Object.entries(input).map(([key, value]): [string, string] => [key, String(value)]))}`
+              `${path}?${new URLSearchParams(Object.entries(input).map(([key, value]): [string, string] => [key, String(value)]))}`,
+              { headers }
             )
           : await app.request(path, {
               method: 'POST',
-              headers: { 'content-type': 'application/json' },
+              headers: { ...headers, 'content-type': 'application/json' },
               body: JSON.stringify(input),
             });
       const body = (await response.json()) as Record<string, unknown>;
