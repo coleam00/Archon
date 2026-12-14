@@ -1770,8 +1770,8 @@ archon workflow attention --notices --since 24h --json             # the notices
 archon workflow attention --notices --since 24h --count-by label:kind
 archon workflow attention --watch --protocol --json                # the full sync protocol, for programs
 archon workflow attention --watch --protocol --json --after <cursor>  # resume it
-archon workflow attention --wait --json                          # every open item now, with a cursor
-archon workflow attention --wait --after <cursor> --json         # block until something changed since it
+archon workflow attention --wait --json --all                    # every open item now, with a cursor
+archon workflow attention --wait --after <cursor> --json --all   # block until something changed since it
 ```
 
 The default scope is the current project, resolved from the working directory as [`state`](#state) resolves it. `--all` covers the install. `--project` takes a codebase id, a codebase name, or a project key such as `@cwd/scratch-<digest>`; copy the exact key from `items[].project.key` in `archon workflow attention --all --json`. A run is in scope when its codebase id matches, when both sides have one, and otherwise when its project key matches, so a run paused before its codebase was renamed is still listed under the new name. Under [`--chat-project-id`](#global-options), list, count and watch use the selected project whatever the working directory; `--all` and a `--project` naming another project are rejected.
@@ -1905,11 +1905,15 @@ Every kind is covered, also those that open with no event (`stalled`, `usage_lim
 The cursor is opaque and stores nothing: it is a short digest of each item handed out,
 signed with this install's credential key (`TOKEN_ENCRYPTION_KEY`, or `ARCHON_HOME/credential-key`), so any process of the install takes it, and one with another key refuses it. A cursor
 from another install, an altered one, or text that is no cursor is refused `cursor_invalid`
-(exit `2`); start again without `--after`. At worst a cursor delivers an item again. The scope
-is `--project <id|name|key>` or the whole install: the working directory and
-`--chat-project-id` do not scope it. `--label k=v` filters as for the list. It cannot be
-combined with `--watch` or the list flags. `--data-file <path|->` takes the same input as
-JSON, `{ after?, timeout?, project?, label? }`. Over HTTP it is `POST /api/attention/feed`.
+(exit `2`); start again without `--after`. At worst a cursor delivers an item again. Scope and
+`--label k=v` work as for the list: the current project by default, `--project <id|name|key>`
+for another, `--all` for the whole install. Pass the same scope on every call: the cursor
+does not record it, so a call in another scope sees the difference as changes and closes.
+`--chat-project-id` is refused. It cannot be combined with `--watch` or the list's other
+flags. `--data-file <path|->` takes the same input as JSON, `{ after?, timeout?, project?,
+all?, label? }`; given neither `project` nor `all`, the working directory's project is filled
+in as for the flags. Over HTTP it is `POST /api/attention/feed`, where no `project` means the
+whole install, as for the list's route.
 
 HTTP: `GET /api/runs/attention` takes `project`, `all`, `label` (repeated), `sort` and
 `countBy` (`project` or `label:<key>`; it counts open items, so not `answerer`), and returns `items` beside the console's `runs`, or `{ counts }`. A server has

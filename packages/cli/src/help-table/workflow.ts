@@ -88,7 +88,6 @@ export const workflowHelp: HelpGroup = {
       description:
         'List, count or stream the attention queue, wait for it to change, or read the item one\nrun stands for (defaults to the current project)',
       scopedFlags: [
-        { spec: '--all', description: 'The whole install' },
         {
           spec: '--sort age|label:<key>',
           description: 'Oldest pause first (default), or by a label',

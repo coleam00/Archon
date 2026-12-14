@@ -270,7 +270,7 @@ function rejectFlagsWithoutTheirMode(opts: WorkflowAttentionOptions): void {
     needs('--notices', '--watch, or --since to list the notices of a window');
   if (opts.notices && opts.protocol)
     throw new Error('workflow attention --watch takes --notices or --protocol, not both');
-  if (opts.after !== undefined && !opts.protocol) needs('--after', '--watch --protocol');
+  if (opts.after !== undefined && !opts.protocol) needs('--after', '--wait, or --watch --protocol');
   if (opts.since !== undefined && opts.countBy === undefined && !opts.notices)
     needs('--since', '--count-by or --notices');
 }

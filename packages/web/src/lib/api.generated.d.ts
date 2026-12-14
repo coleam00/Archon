@@ -8973,6 +8973,8 @@ export interface components {
       after?: string;
       timeout?: number;
       project?: string;
+      /** @enum {boolean} */
+      all?: true;
       label?: {
         [key: string]: string;
       };

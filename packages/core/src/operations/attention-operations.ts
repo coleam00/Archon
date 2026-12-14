@@ -635,16 +635,27 @@ const FEED_MAX_WAIT_SECONDS = 240;
 /** How long a waiting feed sleeps between two reads of the queue. */
 export const ATTENTION_FEED_INTERVAL_MS = 2000;
 
-export const attentionFeedInputSchema = z.strictObject({
-  /** The cursor the last batch returned; without it the batch is the current set, at once. */
-  after: z.string().min(1).optional(),
-  /** With `after`: how long to wait, in seconds. */
-  timeout: z.number().int().min(0).max(FEED_MAX_WAIT_SECONDS).optional(),
-  /** One project, by id, name or key; without it, the whole install. */
-  project: z.string().min(1).optional(),
-  /** Exact label matches; every one must hold. */
-  label: attentionLabelsSchema.optional(),
-});
+/**
+ * The feed's input. Its scope is `project`, or the whole install; `all` says the install
+ * outright, so a host that defaults a missing `project`, as the CLI does from its working
+ * directory, can tell "none given" from "the install".
+ */
+export const attentionFeedInputSchema = z
+  .strictObject({
+    /** The cursor the last batch returned; without it the batch is the current set, at once. */
+    after: z.string().min(1).optional(),
+    /** With `after`: how long to wait, in seconds. */
+    timeout: z.number().int().min(0).max(FEED_MAX_WAIT_SECONDS).optional(),
+    /** One project, by id, name or key. */
+    project: z.string().min(1).optional(),
+    /** The whole install. */
+    all: z.literal(true).optional(),
+    /** Exact label matches; every one must hold. */
+    label: attentionLabelsSchema.optional(),
+  })
+  .refine(input => !(input.project !== undefined && input.all === true), {
+    message: 'Use project or all, not both',
+  });
 
 /**
  * A feed's batch. `changed`: `items` are the items new or changed since the cursor (every

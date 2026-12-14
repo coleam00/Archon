@@ -5,6 +5,7 @@
  * reads what changed against a cursor it took itself, not the whole set.
  */
 import { randomBytes } from 'node:crypto';
+import { join } from 'node:path';
 import { describe, expect, test } from 'bun:test';
 import { askItemRef } from '@archon/workflows/attention-item-refs';
 import { readAttentionQueueItem, type AttentionQueueItem } from '@archon/workflows/attention-queue';
@@ -91,13 +92,16 @@ export function attentionFeedConformance(host: ConformanceHost): void {
     }
 
     /** The current set's cursor, with no wait. */
-    async function cursorNow(): Promise<string> {
-      return (await feed({})).cursor;
+    async function cursorNow(scope: Record<string, unknown> = {}): Promise<string> {
+      return (await feed(scope)).cursor;
     }
 
     /** The batch since `after`, which must have changed, read at once. */
-    async function changedSince(after: string): Promise<Extract<Batch, { outcome: 'changed' }>> {
-      const batch = await feed({ after, timeout: 0 });
+    async function changedSince(
+      after: string,
+      scope: Record<string, unknown> = {}
+    ): Promise<Extract<Batch, { outcome: 'changed' }>> {
+      const batch = await feed({ ...scope, after, timeout: 0 });
       if (batch.outcome !== 'changed') throw new Error('nothing changed');
       return batch;
     }
@@ -143,6 +147,24 @@ export function attentionFeedConformance(host: ConformanceHost): void {
       const filtered = await feed({ label: { lane: 'feed' } });
       if (filtered.outcome !== 'changed') throw new Error('unreachable');
       expect(refs(filtered)).toEqual([ref]);
+    });
+
+    test("a project scope delivers its own project's asks and not another's", async () => {
+      const { createCodebase } = await import('../db/codebases');
+      const other = (
+        await createCodebase({ name: 'feed-other', default_cwd: join(host.home, 'feed-other') })
+      ).id;
+      const elsewhere = await cursorNow({ project: other });
+      const here = await cursorNow({ project: host.codebaseId });
+      const ref = await openAsk();
+      expect(await feed({ after: elsewhere, project: other, timeout: 0 })).toMatchObject({
+        outcome: 'timeout',
+      });
+      expect(refs(await changedSince(here, { project: host.codebaseId }))).toEqual([ref]);
+      expect(await host.call('attentionFeed', { project: other, all: true })).toEqual({
+        ok: false,
+        refusal: { code: 'input_invalid', message: expect.any(String) },
+      });
     });
 
     test('a project that names nothing is unknown_project', async () => {

@@ -56,8 +56,8 @@ export const operatorDeclarations = {
         description:
           'Wait until the attention items differ from --after, print what changed and every\nopen ref with the next cursor, and exit; exit 3 when --timeout passes first',
       },
-      // Help shows one row per flag for the whole command, so `--after`, `--project` and
-      // `--label` describe the list and `--watch` modes too.
+      // Help shows one row per flag for the whole command, so `--after`, `--project`, `--all`
+      // and `--label` describe the list and `--watch` modes too.
       input: {
         after: {
           kind: 'string',
@@ -73,9 +73,9 @@ export const operatorDeclarations = {
         project: {
           kind: 'string',
           value: '<id|name|key>',
-          description:
-            'Scope to another project; with --wait, without it the scope is the whole install',
+          description: 'Scope to another project',
         },
+        all: { kind: 'boolean', description: 'The whole install' },
         label: {
           kind: 'pairs',
           value: '<k=v>',
@@ -85,9 +85,10 @@ export const operatorDeclarations = {
       // A read records nothing, so a declared name would be dropped.
       refusesAs: true,
       usage:
-        'Usage: archon workflow attention --wait [--after <cursor>] [--timeout <seconds>] [--project <id|name|key>] [--label <k=v>]... [--json]\n' +
+        'Usage: archon workflow attention --wait [--after <cursor>] [--timeout <seconds>] [--project <id|name|key> | --all] [--label <k=v>]... [--json]\n' +
         '       archon workflow attention --wait --data-file <path|-> [--json]',
-      noProjectScope: 'this command: its scope is --project, or the whole install.',
+      noProjectScope:
+        "this command: its scope is --project, --all, or the working directory's project.",
     },
     // POST: a cursor over many items outgrows a query string.
     http: {
