@@ -8769,6 +8769,7 @@ export interface components {
         reason: string;
         fix: string;
       }[];
+      cause?: string;
       failed?: {
         error: string | null;
         outcomeUnknown?: string[];
