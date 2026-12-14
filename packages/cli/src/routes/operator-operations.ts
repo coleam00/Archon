@@ -76,26 +76,38 @@ export function inputFlagSpec(key: string, input: CliInputFlag): string {
   return 'value' in input ? `--${inputFlag(key)} ${input.value}` : `--${inputFlag(key)}`;
 }
 
-/**
- * The command line of `cli`'s operation, as usage and help show it: its command, then the
- * flags that select it bare (the mode flag, the `selectedBy` flag), then every other flag it
- * takes in brackets, a repeatable one marked `...`. The list is flat: the declaration does not
- * say which inputs are required or which go together. The input schema does, and its
- * `input_invalid` refusal names the valid combination.
- */
-export function operationSpec(cli: CliAddress): string {
-  const inputs = Object.entries(cli.input).flatMap(([key, input]) =>
+/** The input flags declared for `cli`, in declaration order. */
+function inputFlags(cli: CliAddress): { key: string; input: CliInputFlag }[] {
+  return Object.entries(cli.input).flatMap(([key, input]) =>
     input === undefined ? [] : [{ key, input }]
   );
+}
+
+/** The flags a call of `cli`'s operation must give unless it passes `--data-file`. */
+export function requiredFlagSpecs(cli: CliAddress): string[] {
+  return inputFlags(cli)
+    .filter(({ input }) => input.required)
+    .map(({ key, input }) => inputFlagSpec(key, input));
+}
+
+/**
+ * The command line of `cli`'s operation, as usage and help show it: its command, its mode
+ * flag, then its input flags in declaration order, bare when the call must give it (marked
+ * `required`) or it selects the operation (`selectedBy`), else in brackets, a repeatable one
+ * marked `...`; then the operation flags and `--json`. The list is flat: inputs that go
+ * together (`--run`, or `--project` with `--item`) are named by the schema's `input_invalid`.
+ */
+export function operationSpec(cli: CliAddress): string {
   const repeatable = (input: CliInputFlag): boolean =>
     input.kind === 'strings' || input.kind === 'pairs';
   return [
     ...cli.command,
     ...(cli.modeFlag === undefined ? [] : [`--${cli.modeFlag.flag}`]),
-    ...inputs.filter(({ key }) => key === cli.selectedBy).map(f => inputFlagSpec(f.key, f.input)),
-    ...inputs
-      .filter(({ key }) => key !== cli.selectedBy)
-      .map(f => `[${inputFlagSpec(f.key, f.input)}]${repeatable(f.input) ? '...' : ''}`),
+    ...inputFlags(cli).map(({ key, input }) => {
+      const spec = inputFlagSpec(key, input);
+      const shown = input.required || key === cli.selectedBy ? spec : `[${spec}]`;
+      return repeatable(input) ? `${shown}...` : shown;
+    }),
     ...takenOperationFlags(cli).map(flag => `[--${flag} ${OPERATION_FLAG_VALUES[flag]}]`),
     '[--json]',
   ].join(' ');

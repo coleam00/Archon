@@ -946,7 +946,7 @@ describe('flags a command does not read (#7443)', () => {
 
   it('decides per mode: an operation refuses a flag its input does not name', () => {
     expect(rejectFlags(['workflow', 'answer'], { ref: 'x', occurrence: 'y' })).toStartWith(
-      '--occurrence does not apply to this command.\nUsage: archon workflow answer [--ref'
+      '--occurrence does not apply to this command.\nUsage: archon workflow answer --ref'
     );
     expect(rejectFlags(['workflow', 'withdraw'], { ref: 'x', 'chat-project-id': 'p' })).toStartWith(
       '--chat-project-id does not apply to a ref:'

@@ -25,7 +25,14 @@ const declaration = <const P extends OperationPermission = 'anyone'>(
     permission,
     cli: {
       command: ['test', 'echo'],
-      input: { value: { kind: 'string', value: '<value>', description: 'The value to echo' } },
+      input: {
+        value: {
+          kind: 'string',
+          required: true,
+          value: '<value>',
+          description: 'The value to echo',
+        },
+      },
     },
     http: {
       method: 'post',
@@ -107,6 +114,46 @@ test('a union input takes a flag from any of its variants, and no flag from none
     { input: unionInput, result, refusals, run }
   );
   expect([both.name, stray.name]).toEqual(['both', 'stray']);
+});
+
+test('a flag is marked required exactly when every variant of the input requires its key', () => {
+  const result = z.object({});
+  const refusals = { set: echoRefusals, codes: [] } as const;
+  const run = async () => ({ ok: true as const, result: {} });
+  const unmarked = operation(
+    {
+      ...declaration('unmarked'),
+      cli: {
+        command: ['test', 'echo'],
+        // @ts-expect-error `value` is required by the input, so its flag must say so.
+        input: { value: { kind: 'string', value: '<value>', description: 'A value' } },
+      },
+    },
+    { input, result, refusals, run }
+  );
+  const optional = operation(
+    // @ts-expect-error `value` is optional in the input, so its flag may not be marked required.
+    declaration('optional'),
+    { input: z.strictObject({ value: z.string().optional() }), result, refusals, run }
+  );
+  const oneVariant = operation(
+    // @ts-expect-error `value` is in one variant of the union only, so a call need not give it.
+    declaration('one_variant'),
+    {
+      input: z.union([
+        z.strictObject({ value: z.string() }),
+        z.strictObject({ other: z.string() }),
+      ]),
+      result,
+      refusals,
+      run,
+    }
+  );
+  expect([unmarked.name, optional.name, oneVariant.name]).toEqual([
+    'unmarked',
+    'optional',
+    'one_variant',
+  ]);
 });
 
 test('a declaration states who may use it, and the codes run returns fit that', () => {

@@ -318,7 +318,7 @@ describe('CLI help output', () => {
     for (const verb of ['approve', 'reject', 'respond'])
       expect(workflowHelp).not.toContain(`workflow ${verb}`);
     expect(workflowHelp).not.toContain('<run-id> --occurrence <id>          In place of --ref');
-    expect(renderHelp('workflow', 'answer')).toContain('workflow answer [--ref <ref>]');
+    expect(renderHelp('workflow', 'answer')).toContain('workflow answer --ref <ref>');
   });
 
   type Schema = Record<string, unknown>;
@@ -653,11 +653,11 @@ Commands:
                              Read and audit durable project or install JSON documents
   metrics [name]             Aggregate metric records by name, window and instrument
   home status                Show what the home holds per project and what the next retention pass frees
-  home backup [--to <dir>] [--inside-home] [--data-file <path|->] [--as <name>] [--json]
+  home backup --to <dir> [--inside-home] [--data-file <path|->] [--as <name>] [--json]
                              Back up the database and the operator files to a new directory under <dir>, while the install runs
-  home backups [--from <dir>] [--data-file <path|->] [--as <name>] [--json]
+  home backups --from <dir> [--data-file <path|->] [--as <name>] [--json]
                              List the backups in <dir>: when, by which install and version, and what each holds
-  home restore [--backup <path>] [--data-file <path|->] [--as <name>] [--json]
+  home restore --backup <path> [--data-file <path|->] [--as <name>] [--json]
                              Put a backup back, with the server and every waker stopped; what it replaces is kept under restores/
   home backup-schedule install|remove|status
                              Manage the OS timer that backs up the install to a directory and keeps its newest backups there
@@ -669,15 +669,15 @@ Commands:
   project list               List registered projects (id, kind, name, key, path)
   project add [path]         Register a project (this checkout, or path) before its first run; --folder for a non-git directory
   project config <id|name>   Show a project's merged config with secrets removed (env key names only)
-  project set [--project <id|name>] [--base-branch <name>] [--clear-base-branch] [--data-file <path|->] [--as <name>] [--json]
+  project set --project <id|name> [--base-branch <name>] [--clear-base-branch] [--data-file <path|->] [--as <name>] [--json]
                              Set a project's base branch (--base-branch), or follow the remote default (--clear-base-branch)
-  project remove [--project <id|name>] [--force] [--data-file <path|->] [--as <name>] [--json]
+  project remove --project <id|name> [--force] [--data-file <path|->] [--as <name>] [--json]
                              Remove a project and its worktrees; refused (exit 2) while work holds its checkouts
   trigger <fire|retry|drain|list|inspect|withdraw|recover-preparation|schedule>
                              Start configured workflows and inspect durable resource admission
   hold set [--project <id|name|key>] [--item <key>] [--reason <text>] [--data-file <path|->] [--as <name>] [--json]
                              Hold new runs on the install, a --project or an --item in it; running runs continue
-  hold allow [--project <id|name|key>] [--item <key>] [--reason <text>] [--data-file <path|->] [--as <name>] [--json]
+  hold allow --project <id|name|key> [--item <key>] [--reason <text>] [--data-file <path|->] [--as <name>] [--json]
                              Allow a project, or an --item in it, through every broader hold that keeps it,
                              then drain, so what that opens starts
   hold lift [--project <id|name|key>] [--item <key>] [--data-file <path|->] [--json]
@@ -687,7 +687,7 @@ Commands:
                              List every hold and every allow through one
   capacity list [--resource <name>] [--data-file <path|->] [--as <name>] [--json]
                              Show each resource's limit and its source, holders and queue (--resource <name> for one)
-  capacity set [--resource <name>] [--limit <n>] [--data-file <path|->] [--as <name>] [--json]
+  capacity set --resource <name> --limit <n> [--data-file <path|->] [--as <name>] [--json]
                              Set how many runs a resource admits at once in the install config, then drain, so queued
                              starts that now fit start; lowering it ends no running run
   pack graph <pack>          Show a pack's stages, their outcomes and the run-ended arrows between them,
@@ -722,7 +722,7 @@ Commands:
                              Returns once the run continues; follow it with 'workflow logs <run-id> --follow'
                              A refusal exits 2; with --json it prints { ok: false, refusal: { code, message, final } }
   workflow wake [--watch] [--json] Wake due continuations across this install
-  workflow signal [--ref <ref>] [--data-file <path|->] [--as <name>] [--json]
+  workflow signal --ref <ref> [--data-file <path|->] [--as <name>] [--json]
                              Signal the event wait a ref names, as workflow get and status show it
   workflow cancel [--run <run-id>] [--project <project>] [--item <key>] [--all] [--data-file <path|->] [--as <name>] [--json]
                              Stop a pending or running run (stops an owning process first; a queued one before it starts)
@@ -733,12 +733,12 @@ Commands:
                              With --item: the item's pending, running or paused run; refuses when several are
                              A refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }
   workflow end-turn <run-id> Record a request to end stalled tools or reported work
-  workflow answer [--ref <ref>] [--choose <id>]... [--recommended] [--text <text>] [--data-file <path|->] [--as <name>] [--json]
+  workflow answer --ref <ref> [--choose <id>]... [--recommended] [--text <text>] [--data-file <path|->] [--as <name>] [--json]
                              Answer a paused attention wait, or an ask, by its ref
-  workflow withdraw [--ref <ref>] [--data-file <path|->] [--as <name>] [--json]
+  workflow withdraw --ref <ref> [--data-file <path|->] [--as <name>] [--json]
                              Withdraw an ask, or the open waits (wait:<run-id>), a completed run left;
                              it closes unanswered
-  workflow label [--ref <ref>] [--set <k=v>]... [--unset <k>]... [--data-file <path|->] [--json]
+  workflow label --ref <ref> [--set <k=v>]... [--unset <k>]... [--data-file <path|->] [--json]
                              Set or remove labels on the attention wait a ref names; only a paused run's
                              wait: attention takes labels
   workflow reset-sessions <workflow-name>
@@ -768,7 +768,7 @@ Commands:
                              Record the branch an item's change lands on. Every fresh run on the item, and on
                              an item part_of it that records none, is cut from it and proposes against it.
                              Recording again replaces it. With --from, first create the branch on the remote
-  workflow config [--project <project>] [--item <key>] [--config <absolute path>] [--data-file <path|->] [--as <name>] [--json]
+  workflow config --project <project> [--item <key>] --config <absolute path> [--data-file <path|->] [--as <name>] [--json]
                              Set the run config an item runs on from its next start; without --item, every open item
                              of the project. Runs in progress and queued starts keep theirs, and are listed. Admin only
                              A refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }

@@ -29,7 +29,12 @@ const echo = operationOver<object>()(
     cli: {
       command: ['test', 'echo'],
       input: {
-        value: { kind: 'string', value: '<value>', description: 'The value to echo' },
+        value: {
+          kind: 'string',
+          required: true,
+          value: '<value>',
+          description: 'The value to echo',
+        },
         times: { kind: 'integer', value: '<n>', description: 'How many times to echo it' },
         tag: { kind: 'pairs', value: '<k=v>', description: 'A tag to echo; repeatable' },
       },
@@ -83,7 +88,9 @@ const tally = operationOver<object>()(
     permission: 'anyone',
     cli: {
       command: ['test', 'tally'],
-      input: { atMost: { kind: 'integer', value: '<n>', description: 'The most to tally' } },
+      input: {
+        atMost: { kind: 'integer', required: true, value: '<n>', description: 'The most to tally' },
+      },
       selectedBy: 'atMost',
     },
     http: tallyHttp('/api/test/tally'),

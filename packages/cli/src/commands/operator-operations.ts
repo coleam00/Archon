@@ -47,7 +47,7 @@ import { drainFailureReasons } from '../utils/install-hosts';
 import { startWrittenStarts } from '../utils/workflow-host';
 import { writeJsonLine } from '../utils/stdout';
 import { inputFlag } from '../args';
-import { inputFlagSpec, operationUsage } from '../routes/operator-operations';
+import { inputFlagSpec, operationUsage, requiredFlagSpecs } from '../routes/operator-operations';
 import { OPERATION_REFUSAL_EXIT } from '../utils/workflow-exit-code';
 import { ATTENTION_OPERATION_TEXT } from './attention-operation-text';
 import { EVENT_WAIT_OPERATION_TEXT } from './event-wait-text';
@@ -215,12 +215,16 @@ async function execute<Op extends AnyOperation>(
   try {
     raw = await readInput(operation.cli.input, flags);
     // No input is an empty one for an operation whose every input is optional, and a usage
-    // error for any other: what the schema finds missing, since the usage line is a flat list
-    // that does not say which flags are required.
+    // error for any other, naming the flags the call must give; an input that is a choice
+    // between flags marks none, and its schema's refusal names the choice.
     if (raw === undefined) {
       const empty = parseOperationInput(operation, {});
-      if (!empty.ok)
-        throw new UsageError(`${empty.refusal.message}\n${operationUsage(operation.cli)}`);
+      if (!empty.ok) {
+        const required = requiredFlagSpecs(operation.cli);
+        const missing =
+          required.length > 0 ? `Missing ${required.join(' and ')}.` : empty.refusal.message;
+        throw new UsageError(`${missing}\n${operationUsage(operation.cli)}`);
+      }
       raw = {};
     }
   } catch (error) {

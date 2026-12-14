@@ -49,6 +49,7 @@ export const operatorDeclarations = {
       input: {
         ref: {
           kind: 'string',
+          required: true,
           value: '<ref>',
           description:
             'In place of listing: read the open item the queue lists under that ref, with no list\nflag; refused (exit 2) once it closed or moved',
@@ -124,6 +125,7 @@ export const operatorDeclarations = {
       input: {
         ref: {
           kind: 'string',
+          required: true,
           value: '<ref>',
           description: 'The pause or ask to answer, by the ref the attention queue lists',
         },
@@ -161,6 +163,7 @@ export const operatorDeclarations = {
       input: {
         ref: {
           kind: 'string',
+          required: true,
           value: '<ref>',
           description: 'The ask, or wait:<run-id> for the open waits of a completed run',
         },
@@ -183,6 +186,7 @@ export const operatorDeclarations = {
       input: {
         ref: {
           kind: 'string',
+          required: true,
           value: '<ref>',
           description: 'The attention wait to label, by the ref the attention queue lists',
         },
@@ -208,6 +212,7 @@ export const operatorDeclarations = {
       input: {
         ref: {
           kind: 'string',
+          required: true,
           value: '<ref>',
           description:
             'The event wait to signal, by the ref the run shows for it; to send event data,\npass { ref, data } with --data-file instead',
@@ -232,6 +237,7 @@ export const operatorDeclarations = {
       input: {
         project: {
           kind: 'string',
+          required: true,
           value: '<id|name>',
           description: 'The project, by ID or exact name',
         },
@@ -263,6 +269,7 @@ export const operatorDeclarations = {
       input: {
         project: {
           kind: 'string',
+          required: true,
           value: '<id|name>',
           description: 'The project, by ID or exact name',
         },
@@ -309,6 +316,7 @@ export const operatorDeclarations = {
       input: {
         days: {
           kind: 'integer',
+          required: true,
           value: '<n>',
           description:
             'Remove worktrees inactive for <n> days or more, and containers created that long ago',
@@ -551,6 +559,7 @@ export const operatorDeclarations = {
       input: {
         project: {
           kind: 'string',
+          required: true,
           value: '<project>',
           description: 'The project the items are in, by id, name or key',
         },
@@ -561,6 +570,7 @@ export const operatorDeclarations = {
         },
         config: {
           kind: 'string',
+          required: true,
           value: '<absolute path>',
           description: 'The run config file the items run on from their next start',
         },
@@ -604,9 +614,15 @@ export const operatorDeclarations = {
     cli: {
       command: ['capacity', 'set'],
       input: {
-        resource: { kind: 'string', value: '<name>', description: 'The resource to set' },
+        resource: {
+          kind: 'string',
+          required: true,
+          value: '<name>',
+          description: 'The resource to set',
+        },
         limit: {
           kind: 'integer',
+          required: true,
           value: '<n>',
           description: 'How many runs it admits at once, a positive whole number',
         },
@@ -629,6 +645,7 @@ export const operatorDeclarations = {
       input: {
         to: {
           kind: 'string',
+          required: true,
           value: '<dir>',
           description: 'The absolute directory the new backup directory is made in',
         },
@@ -654,6 +671,7 @@ export const operatorDeclarations = {
       input: {
         from: {
           kind: 'string',
+          required: true,
           value: '<dir>',
           description: 'The absolute directory whose backups to list',
         },
@@ -675,6 +693,7 @@ export const operatorDeclarations = {
       input: {
         backup: {
           kind: 'string',
+          required: true,
           value: '<path>',
           description: 'The absolute path of a backup `archon home backups` lists',
         },
@@ -712,7 +731,12 @@ export const operatorDeclarations = {
     permission: 'admin',
     cli: {
       command: ['hold', 'allow'],
-      input: { ...HOLD_TARGET, ...HOLD_REASON },
+      // An allow names the project it lets through; a set or lift with none names the install.
+      input: {
+        ...HOLD_TARGET,
+        project: { ...HOLD_TARGET.project, required: true },
+        ...HOLD_REASON,
+      },
       noProjectScope: HOLD_SCOPE,
     },
     http: {

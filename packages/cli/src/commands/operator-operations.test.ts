@@ -129,7 +129,7 @@ test('a flag it does not read, a positional, or no input at all is a usage error
   const none = await echo('--json');
   expect(JSON.parse(none.stdout)).toEqual({
     ok: false,
-    error: `value: Invalid input: expected string, received undefined\n${operationUsage(echoOperations.echo.cli)}`,
+    error: `Missing --value <value>.\n${operationUsage(echoOperations.echo.cli)}`,
   });
   expect(none.status).toBe(1);
 });
@@ -165,9 +165,9 @@ async function tally(...args: string[]) {
 
 test("an operation's usage is derived from its declaration as one flat flag list", () => {
   expect(operationSpec(echoOperations.echo.cli)).toBe(
-    'test echo [--value <value>] [--times <n>] [--tag <k=v>]... [--data-file <path|->] [--as <name>] [--json]'
+    'test echo --value <value> [--times <n>] [--tag <k=v>]... [--data-file <path|->] [--as <name>] [--json]'
   );
-  // The flag that selects the operation is bare, ahead of the rest.
+  // A flag the call must give, or that selects the operation, is bare; the rest are bracketed.
   expect(operationSpec(tallyOperations.tally.cli)).toBe(
     'test tally --at-most <n> [--data-file <path|->] [--as <name>] [--json]'
   );
