@@ -2,6 +2,7 @@ import { childBlockLines } from '@archon/workflows/attention-text';
 import { recordSurfaceSchema, type RecordSurface } from '@archon/workflows/schemas/record-surface';
 import {
   pausedAttentionWait,
+  removedPauseRefusal,
   runAttention,
   workflowWaitStepName,
 } from '@archon/workflows/schemas/workflow-run';
@@ -72,14 +73,17 @@ function stalePauseError(runId: string, current: WorkflowRun | null): StalePause
 }
 
 /**
- * The checks every answer passes before anything else judges it: the surface id is
- * well formed, and a named occurrence is the run's open one. The occurrence goes first
+ * The checks every answer and label write passes before anything else judges it: the
+ * surface id is well formed, the run is not at a pause an older version recorded in a
+ * removed shape (`removedPauseRefusal`), and a named occurrence is the run's open one. The occurrence goes first
  * so an answer prepared for an earlier pause is reported as stale, not as an invalid
  * answer for a pause its sender never saw. The store checks the occurrence again as it
  * commits. Read-only, so the CLI's detached pre-flight runs it too.
  */
 export function assertAnswerAdmissible(run: WorkflowRun, origin: AnswerOrigin): void {
   recordSurfaceSchema.parse(origin.via);
+  const removed = removedPauseRefusal(run);
+  if (removed !== undefined) throw new Error(removed);
   const expected = origin.expectedPause;
   if (expected === undefined) return;
   const open = openPause(run);

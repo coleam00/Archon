@@ -85,7 +85,7 @@ export interface WorkflowOperations {
     runId: string,
     request: SignalWorkflowWaitRequest,
     actor: RunActor
-  ) => Promise<{ signaled: boolean }>;
+  ) => Promise<{ signaled: boolean; refusal?: string }>;
   /** Active runs; `every` drops the dashboard bound for a read whose answer must be complete. */
   getWorkflowStatus: (options?: {
     codebaseId?: string;

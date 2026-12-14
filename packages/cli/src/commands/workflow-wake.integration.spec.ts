@@ -1,6 +1,6 @@
 // @archon-test-isolated
 /**
- * A cold continuation host: `workflow wake`, `signal`, `answer` and `respond` continue a
+ * A cold continuation host: `workflow wake`, `signal` and `answer` continue a
  * run another host paused, from the store and the run's captured workflow source alone.
  *
  * The seed pauses a run with its own engine and owner, then rewrites the live workflow

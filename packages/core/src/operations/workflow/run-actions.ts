@@ -28,14 +28,21 @@ export interface WorkflowStatusData {
   runs: DashboardWorkflowRun[];
 }
 
+/**
+ * Signal the event wait `runId` is paused at, by its occurrence. Not signaled when the run is
+ * not at that occurrence; `refusal` says why when the reason is not the caller's to guess: an
+ * older version paused the run at a removed pause shape, which takes only abandon.
+ */
 export async function signalWorkflowWait(
   ctx: OperationContext,
   runId: string,
   request: SignalWorkflowWaitRequest,
   actor: RunActor
-): Promise<{ signaled: boolean }> {
+): Promise<{ signaled: boolean; refusal?: string }> {
   const run = await ctx.getRunOrThrow(runId, 'operations.workflow_signal_lookup_failed');
   await ctx.assertMayAct(run, actor, 'signal');
+  const removed = removedPauseRefusal(run);
+  if (removed !== undefined) return { signaled: false, refusal: removed };
   const wait = readWorkflowWaitContext(run.metadata?.wait);
   const { event, occurrence, payload } = signalWorkflowWaitRequestSchema.parse(request);
   if (wait?.kind !== 'event' || wait.event !== event || wait.pauseId !== occurrence)

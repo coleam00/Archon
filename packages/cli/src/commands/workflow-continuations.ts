@@ -18,7 +18,7 @@ import { createLogger } from '@archon/paths';
 import { drainResourceStartHost } from '@archon/core/workflows/resource-start-host';
 import type { ItemWaitObserver, ObservedSourceReport } from '@archon/core/workflows/source-plugins';
 import type { StartedExecutor } from '@archon/core/workflows/start-executor';
-import { isWorkflowWaitContext } from '@archon/workflows/schemas/workflow-run';
+import { isWorkflowWaitContext, removedPauseRefusal } from '@archon/workflows/schemas/workflow-run';
 import { waitAboutText } from '@archon/workflows/schemas/item-wait';
 import type { WorkflowRun, WorkflowRunStatus } from '@archon/workflows/schemas/workflow-run';
 import type { WorkflowExecutionResult } from '@archon/workflows/schemas/workflow';
@@ -310,14 +310,12 @@ async function signalEvent(
   const { event, occurrence } = request;
   const run = await host.deps.store.getWorkflowRun(runId);
   const wait = run && isWorkflowWaitContext(run.metadata.wait) ? run.metadata.wait : undefined;
-  if (
-    !run ||
-    wait?.kind !== 'event' ||
-    wait.event !== event ||
-    wait.pauseId !== occurrence
-  ) {
+  if (!run || wait?.kind !== 'event' || wait.event !== event || wait.pauseId !== occurrence) {
+    // This pre-check restates the operation's match; a run at a removed pause gets the
+    // operation's own refusal, naming why and `abandon`.
     throw new Error(
-      'Run is not waiting on that event occurrence; use its full run id and current pauseId'
+      (run && removedPauseRefusal(run)) ??
+        'Run is not waiting on that event occurrence; use its full run id and current pauseId'
     );
   }
   const { signaled } = await host.operations.signalWorkflowWait(runId, request, {

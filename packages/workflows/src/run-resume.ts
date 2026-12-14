@@ -28,10 +28,9 @@ export interface ResumableRunInspection {
 
 /**
  * Why a run resumes. `continue_after_wait` continues a run that paused at a node that
- * waits on purpose: an attention, time or event wait (or an approval gate an older version
- * recorded, cause `gate`), or children it is
- * blocked on; or one an operator paused at a node boundary. The run had moved past any node that failed before that pause, so those
- * failures replay. `retry_failed` covers everything else, where the failures are what
+ * waits on purpose: an attention, time or event wait, or children it is blocked on; or one
+ * an operator paused at a node boundary. The run had moved past any node that failed before
+ * that pause, so those failures replay. `retry_failed` covers everything else, where the failures are what
  * stopped the run: a failed run an operator resumes, a provider-limit pause, a released
  * source, or a pause with no recorded cause. Those failed nodes run again, as they always
  * have.
@@ -46,7 +45,8 @@ export type ResumeCause = 'continue_after_wait' | 'retry_failed';
 function resumeCauseOf(candidate: WorkflowRun, resumed: WorkflowRun): ResumeCause {
   if (candidate.status !== 'paused') return 'retry_failed';
   const cause = readPauseCause(resumed.metadata);
-  return cause === 'wait' || cause === 'gate' || cause === 'child' || cause === 'operator'
+  // `gate`, which older versions wrote, never reaches here: such a run is refused above.
+  return cause === 'wait' || cause === 'child' || cause === 'operator'
     ? 'continue_after_wait'
     : 'retry_failed';
 }

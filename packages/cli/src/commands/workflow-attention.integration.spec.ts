@@ -312,7 +312,7 @@ test('the queue scopes by project the way archon state names it, across a rename
   );
   expect(conflicting).toMatchObject({ code: 1, json: { ok: false } });
 
-  // A short run id resolves from a project subdirectory, as it does for `approve`.
+  // A short run id resolves from a project subdirectory, as it does for `resume`.
   const subdir = join(registeredDir, 'src');
   mkdirSync(subdir);
   const prefix = current.slice(0, 8);

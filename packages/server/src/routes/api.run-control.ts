@@ -95,8 +95,7 @@ const signalWorkflowWaitRoute = createRoute({
   method: 'post',
   path: '/api/workflows/runs/{runId}/signal',
   tags: ['Workflows'],
-  summary:
-    'Signal an external event awaited by a paused workflow run, selected by its occurrence',
+  summary: 'Signal an external event awaited by a paused workflow run, selected by its occurrence',
   request: {
     params: z.object({ runId: z.string() }),
     body: {
@@ -278,9 +277,13 @@ export function registerRunControlRoutes(
       const store = createWorkflowStore();
       const run = await store.getWorkflowRun(runId);
       if (!run) return apiError(c, 404, 'Workflow run not found');
-      const { signaled } = await signalWorkflowWait(runId, request, await resolveRunActor(c));
+      const { signaled, refusal } = await signalWorkflowWait(
+        runId,
+        request,
+        await resolveRunActor(c)
+      );
       if (!signaled) {
-        return apiError(c, 400, `Run is not waiting on event '${event}'`);
+        return apiError(c, 400, refusal ?? `Run is not waiting on event '${event}'`);
       }
       return c.json({
         success: true,

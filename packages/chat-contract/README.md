@@ -77,16 +77,13 @@ only to a plugin that declares `stallNotices`; it takes no answer, and nothing f
 the stall clears or the run ends. A plugin that can
 thread a follow-up returns `conversationId`; otherwise it returns `{}`.
 
-Run actions are approve, reject, respond, answer, resume and cancel. An optional
-response carries node/pause identity and feedback; respond requires an explicit
-decision. Answer carries a typed answer to an attention wait: the required
-`nodeId` and `pauseId` of the occurrence it answers, the chosen option ids and
-optional text. The host refuses an answer to an occurrence that is no longer open.
-Resume continues a paused or failed run, such as an attention wait without a
-`pauseId`. `RunActionResult` carries the approval/rejection presentation facts and
-whether resume succeeded, an answer or resume and whether it resumed, cooperative
-cancellation (including already-finished), or a stopped live owner with cleanup
-warnings, cascade failures and a blocked parent.
+Run actions are answer, resume and cancel. Answer decides an attention wait by
+the ref a notice carries, with the chosen option ids (or the recommendation) and
+optional text. The host refuses an answer to a pause that is no longer open.
+Resume continues a paused or failed run; cancel cancels it. `RunActionResult`
+carries an answer or resume and whether it resumed, cooperative cancellation
+(including already-finished), or a stopped live owner with cleanup warnings,
+cascade failures and a blocked parent.
 Unexpected host operation failures should become RPC errors, not a successful
 action result.
 

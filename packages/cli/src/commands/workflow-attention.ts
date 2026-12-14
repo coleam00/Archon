@@ -221,7 +221,7 @@ export async function workflowAttentionWatch(
 /**
  * The attention queue as typed JSON for answerers outside Archon: the items in scope,
  * how many fall under each project or label value, or the one item a run stands for.
- * Read-only; answering goes through `answer`, `approve`, `reject` or `respond`.
+ * Read-only; answering goes through `answer`.
  */
 export async function workflowAttentionCommand(
   host: WorkflowHost,

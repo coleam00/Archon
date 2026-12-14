@@ -214,14 +214,17 @@ describe('answering an attention wait', () => {
     });
   });
 
-  test('a wait an older version recorded without a pause id takes no answer and stays unchanged', async () => {
+  test('a wait an older version recorded without a pause id takes only abandon: answer, label and signal name why, and change nothing', async () => {
     await setup();
     const legacy = await paused(undefined, null);
     const before = await storedWait(legacy);
+    const takesOnlyAbandon = new RegExp(
+      `^Run ${legacy} takes only abandon: .*without a pause identity\\. Abandon it with: archon workflow abandon ${legacy}$`
+    );
     await expect(
       operations.answerWorkflow(legacy, { choose: [], text: 'done' }, operator, cli)
-    ).rejects.toThrow('recorded without a pause identity');
-    // Its `legacy:<step>` ref, as older versions named it, is a stale occurrence.
+    ).rejects.toThrow(takesOnlyAbandon);
+    // Its `legacy:<step>` occurrence, as older versions named it, is refused the same way.
     const run = await store.getWorkflowRun(legacy);
     if (!run) throw new Error('missing run');
     const legacyRef = {
@@ -230,7 +233,15 @@ describe('answering an attention wait', () => {
     };
     await expect(
       operations.answerWorkflow(legacy, { choose: [], text: 'done' }, operator, legacyRef)
-    ).rejects.toBeInstanceOf(StalePauseAnswerError);
+    ).rejects.toThrow(takesOnlyAbandon);
+    const label = { occurrence: 'legacy:ask', set: { k: 'v' }, unset: [] };
+    await expect(operations.labelAttentionWait(legacy, label, operator, 'cli')).rejects.toThrow(
+      takesOnlyAbandon
+    );
+    const signal = { event: 'ready', occurrence: 'legacy:ask' };
+    const signaled = await operations.signalWorkflowWait(legacy, signal, operator);
+    expect(signaled.signaled).toBe(false);
+    expect(signaled.refusal).toMatch(takesOnlyAbandon);
     expect(await storedWait(legacy)).toEqual(before);
     expect((await store.getWorkflowRun(legacy))?.status).toBe('paused');
   });

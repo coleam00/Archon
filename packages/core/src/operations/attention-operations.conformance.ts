@@ -347,7 +347,7 @@ export function attentionConformance(host: ConformanceHost): void {
       );
     });
 
-    test('a run an older version paused at a removed gate takes no answer, also by its legacy ref, and stays as stored', async () => {
+    test('every ref on a run an older version paused at a removed gate reads its item, with the reason, and changes nothing', async () => {
       const runId = await runningRun('ship');
       const metadata = {
         approval: { nodeId: 'review', message: 'Ship it?', type: 'approval', pauseId: 'old-1' },
@@ -366,12 +366,14 @@ export function attentionConformance(host: ConformanceHost): void {
       const item = await readAttentionQueueItem(host.deps.queue, runId);
       expect(item).toMatchObject({ kind: 'unreadable', reason: 'removed_approval_gate' });
       if (item === null || item === undefined) throw new Error('the run is not in the queue');
-      expect(await call('answer', { ref: item.ref, choose: ['approve'] })).toMatchObject({
-        ok: false,
-        refusal: { code: 'takes_no_answer' },
-      });
-      for (const ref of [`${runId}:legacy:review`, `${runId}:old-1`])
-        expect(await call('answer', { ref, choose: ['approve'] })).toMatchObject({ ok: false });
+      // The ref a 0.19 notice handed out reads the same item: never as moved.
+      for (const ref of [item.ref, `${runId}:legacy:review`, `${runId}:old-1`]) {
+        expect(await call('get', { ref })).toEqual({ ok: true, result: { item } });
+        expect(await call('answer', { ref, choose: ['approve'] })).toEqual(
+          refused('takes_no_answer', { item })
+        );
+        expect(await call('withdraw', { ref })).toEqual(refused('takes_no_answer', { item }));
+      }
       expect(await stored()).toEqual(before);
     });
 

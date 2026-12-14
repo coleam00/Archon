@@ -304,7 +304,7 @@ Returns `{ workflows: [...], recommended: [...], errors?: [...] }`.
 | POST | `/api/workflows/runs/{runId}/signal` | Signal an external event wait; use `occurrence` for an exact match |
 | POST | `/api/workflows/runs/{runId}/end-turn` | Record a request to end the turns of stalled tool calls or background work; send `{"stalls":[{"streamId":"STREAM_ID","toolCallId":"TOOL_CALL_ID","raisedAt":"RAISED_AT"}]}`, copying the three values from the stall rows you saw. The run stays running and a live owner ends a turn only if that exact stall is still active. Returns **400** when the run has nothing stalled to end, and **409** when those stalls changed since that view, the run stopped, or its attention is unreadable |
 
-For `/signal`, send `{ "event": "checks.complete", "occurrence": "<metadata.wait.pauseId>", "payload": { "conclusion": "success" } }`. The occurrence identifies the exact wait, including when deadlines repeat. `occurrence` is required and is the one selector; the `resumeAt` selector was removed in 0.20 and the body is refused with it. An event wait an older version recorded without a `pauseId` cannot be signaled; attention lists it as `unreadable` with reason `wait_without_pause_id`.
+For `/signal`, send `{ "event": "checks.complete", "occurrence": "<metadata.wait.pauseId>", "payload": { "conclusion": "success" } }`. The occurrence identifies the exact wait, including when deadlines repeat. `occurrence` is required and is the one selector; the `resumeAt` selector was removed in 0.20 and the body is refused with it. A run an older version paused at an approval gate, or at an event wait recorded without a `pauseId`, cannot be signaled: the 400 names why and `archon workflow abandon <run-id>`.
 
 Without `open=true`, `GET /api/workflows/runs` rejects the entire list if any row it reads has
 an unsupported persisted status. It returns HTTP 500 (`Failed to list workflow runs`), with no partial list;
@@ -565,7 +565,8 @@ only `attention` accepts answers. An `unreadable` item's `reason` says why: amon
 `removed_approval_gate` (an older version paused it at an approval gate, interactive loop
 gate, or old sub-run or write-back gate) and `wait_without_pause_id` (an older version
 paused it at an event or attention wait recorded without a pause identity). Nothing
-resumes, answers or fails those two; abandon the run. A `stalled` item names the node
+resumes, answers, labels or signals those two, and any ref on such a run, including one an
+older version handed out, reads this item rather than `item_moved`; abandon the run. A `stalled` item names the node
 (`run.node`), `quietSince` and the open `calls`; its run is running, so it is not in `runs`,
 and its text is in `lines`. A `run_failed` item is a failed top-level run no stop shows,
 one that only observes its item, one on no item or one that failed at launch (`failedIn`,

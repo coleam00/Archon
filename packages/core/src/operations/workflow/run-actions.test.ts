@@ -167,7 +167,7 @@ describe('resumeWorkflow', () => {
     const refused = resumeWorkflow('run-1', operator);
     await expect(refused).rejects.toBeInstanceOf(ResumeRefusedError);
     await expect(refused).rejects.toThrow(
-      /^Run run-1 cannot be resumed: paused by an older version .*Abandon it with: archon workflow abandon run-1$/
+      /^Run run-1 takes only abandon: it was paused by an older version .*Abandon it with: archon workflow abandon run-1$/
     );
   });
 

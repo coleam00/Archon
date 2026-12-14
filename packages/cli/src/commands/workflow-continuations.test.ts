@@ -1204,6 +1204,30 @@ test('a stale occurrence never signals or resumes', async () => {
   expect(resume).not.toHaveBeenCalled();
 });
 
+test('a run an older version paused at a removed gate is refused naming why and abandon', async () => {
+  getRun.mockResolvedValue(
+    makeTestWorkflowRun({
+      id: 'old',
+      status: 'paused',
+      metadata: { approval: { nodeId: 'review', message: 'Ship it?', type: 'approval' } },
+    })
+  );
+  expect(
+    await workflowContinuationCommand(host, 'signal', ['old'], {
+      json: true,
+      event: 'ready',
+      occurrence: 'legacy:review',
+    })
+  ).toBe(1);
+  expect(output[0]).toMatchObject({
+    ok: false,
+    error: expect.stringMatching(
+      /^Run old takes only abandon: .*approval gate.*archon workflow abandon old$/
+    ),
+  });
+  expect(signal).not.toHaveBeenCalled();
+});
+
 test('SIGTERM wakes installed idle sleep without firing its timer or scanning again', async () => {
   const installed = Promise.withResolvers<void>();
   const originalTimeout = globalThis.setTimeout;
