@@ -9,6 +9,7 @@
  */
 import { formatAge } from '@archon/paths/duration';
 import type { AttentionQueueItem, RunAttentionQueueItem } from './attention-queue';
+import { stoppedItemRef } from './attention-item-refs';
 import {
   CLI_WORKFLOW_SURFACE,
   spellRunCommand,
@@ -158,11 +159,16 @@ export function refusedStartLines(refused: readonly StoppedRefusal[]): string[] 
 }
 
 /**
- * The command that starts a refused start again from the start its receipt recorded: one
- * spelling for attention, the causing stage's output and the CLI's refused-again message.
+ * `archon trigger retry`, by its two targets: a refused start, by the receipt that recorded it
+ * (and its binding when the receipt refused several), or a stopped item whose hand-off is
+ * incomplete, by its ref. One spelling for attention, the causing stage's output and the
+ * operation's own messages.
  */
-export function retryCommand(receiptId: string, bindingId?: string): string {
-  return `archon trigger retry --receipt ${receiptId}${bindingId === undefined ? '' : ` --binding ${bindingId}`}`;
+export function retryCommand(
+  target: { receipt: string; binding?: string } | { ref: string }
+): string {
+  if ('ref' in target) return `archon trigger retry --ref ${target.ref}`;
+  return `archon trigger retry --receipt ${target.receipt}${target.binding === undefined ? '' : ` --binding ${target.binding}`}`;
 }
 
 /**
@@ -172,7 +178,7 @@ export function retryCommand(receiptId: string, bindingId?: string): string {
  * offer names that condition rather than asserting it.
  */
 export function retryLine(receiptId: string, bindingId: string | undefined): string {
-  return `once that is fixed, start it again from its recorded start: ${retryCommand(receiptId, bindingId)} (a start a run caused starts again only while its trigger file is unchanged since the refusal)`;
+  return `once that is fixed, start it again from its recorded start: ${retryCommand({ receipt: receiptId, ...(bindingId === undefined ? {} : { binding: bindingId }) })} (a start a run caused starts again only while its trigger file is unchanged since the refusal)`;
 }
 
 /**
@@ -299,7 +305,7 @@ function stoppedLines(item: StoppedItem): string[] {
   const lines = [
     ...stopCauseLines(item),
     ...refusedStartLines(item.refused ?? []),
-    ...handOffIncompleteLines(item.handOffIncomplete ?? []),
+    ...handOffIncompleteLines(runId, item.handOffIncomplete ?? []),
   ];
   if (item.summary !== null) lines.push(`summary: ${oneLine(item.summary)}`);
   lines.push(
@@ -321,15 +327,19 @@ function stoppedLines(item: StoppedItem): string[] {
 }
 
 /**
- * The trigger files that did not read when a run completed and may have been bindings of its
- * end: a start may be missing. Each file, why, and its fix, then how to start what is missing.
+ * The trigger files that did not read when run `runId` completed and may have been bindings of
+ * its end: a start may be missing. Each file, why, and its fix, then the retry that hands the
+ * run's end on to them once they read.
  */
-export function handOffIncompleteLines(files: readonly TriggerFileReport[]): string[] {
+export function handOffIncompleteLines(
+  runId: string,
+  files: readonly TriggerFileReport[]
+): string[] {
   if (files.length === 0) return [];
   return [
     `its hand-off may be incomplete: ${files.length === 1 ? 'a trigger file that may bind its end does' : `${String(files.length)} trigger files that may bind its end do`} not read`,
     ...unreadTriggerFileLines(files),
-    'once fixed, start a missing stage on the item by hand or run this workflow again on it',
+    `once fixed, hand the run's end on to them: ${retryCommand({ ref: stoppedItemRef(runId) })} (it starts what they bind as they read now, once)`,
   ];
 }
 

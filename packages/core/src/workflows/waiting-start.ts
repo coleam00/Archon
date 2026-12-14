@@ -7,13 +7,12 @@ import { rebuildAsksSettledStart } from './asks-settled';
 import { rebuildRunFailedStart } from './run-failed';
 import {
   rebuildRunEndedStart,
-  startFileKey,
   startRevision,
   type OnBinding,
-  type RebuildReads,
   type RebuiltStart,
-  type StartFiles,
 } from './run-ended';
+import { type RebuildReads } from './rebuild-reads';
+import { startFileKey, type StartFiles } from './trigger-files';
 
 /** A waiting start's receipt, and its binding as recorded. */
 export interface WaitingStart {

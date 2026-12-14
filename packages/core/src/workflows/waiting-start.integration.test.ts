@@ -57,6 +57,11 @@ beforeEach(async () => {
   );
   project = join(root, 'project');
   await mkdir(join(project, '.archon/workflows'), { recursive: true });
+  // The workflow whose run ends: a rebuilt start reads the inputs it declares.
+  await writeFile(
+    join(project, '.archon/workflows/stage-a.yaml'),
+    'name: stage-a\ndescription: A\ninputs:\n  issue: { required: true }\nnodes:\n  - id: a\n    bash: echo a\n'
+  );
 });
 
 afterEach(async () => {
@@ -226,6 +231,27 @@ test('a pending start whose trigger file dropped an input starts with the inputs
   expect(await startedInputs(setupped, receiptId)).toEqual({
     status: 'admitted',
     inputs: { task: 'Fix the login page' },
+  });
+});
+
+test('a pending start whose trigger file now reads an input the ended workflow does not declare is refused', async () => {
+  const setupped = await setup();
+  await stage(['issue']);
+  await trigger(afterA({ issue: { input: 'issue' } }));
+  const receiptId = await endA(setupped, 'Fix the login page');
+
+  // As the completion refuses it: the read would map nothing on every start.
+  await trigger(afterA({ issue: { input: 'ticket' } }));
+  await setupped.pass();
+
+  expect(setupped.started).toEqual([]);
+  expect((await setupped.store.getStartReceipt(receiptId))?.bindings[0]).toMatchObject({
+    status: 'rejected',
+    error: expect.stringContaining("reads 'ticket', which 'stage-a' does not declare"),
+  });
+  const stopped = await setupped.store.listStoppedItemRuns();
+  expect(stopped.find(run => 'id' in run)?.metadata.item_stopped).toMatchObject({
+    refused: [expect.objectContaining({ reason: 'inputs_unmapped' })],
   });
 });
 
