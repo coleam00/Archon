@@ -969,10 +969,9 @@ describe('starter or admin authorization on every HTTP run action', () => {
     expect(mockRequestDetachedRunStop).not.toHaveBeenCalled();
   });
 
-  // `pause` has no HTTP route; its authorization is tested at the operation. `approve`,
-  // `reject` and `respond` authorize a gate answer, which `/api/attention/answer` carries.
-  // `cancel` and `abandon` are operator-table routes; the conformance suite proves their refusal
-  // of a caller.
+  // `approve`, `reject` and `respond` authorize a gate answer, which `/api/attention/answer`
+  // carries. `cancel`, `abandon` and `pause` are operator-table routes; the conformance suite
+  // proves their refusal of a caller.
   // `end-turn` authorizes as a cancel-level run action but is not in RUN_ACTIONS.
   const noRunRoute: readonly string[] = [
     'pause',

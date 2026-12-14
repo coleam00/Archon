@@ -1,13 +1,15 @@
 /**
- * How the run operations (`workflow cancel`, `workflow abandon`) read as CLI text: each run
- * they acted on, and a refusal that lists the runs to choose from. The command itself is the
- * operator table's (`./operator-operations`).
+ * How the run operations (`workflow cancel`, `workflow abandon`, `workflow pause`) read as CLI
+ * text: each run they acted on, and a refusal that lists the runs to choose from. The command
+ * itself is the operator table's (`./operator-operations`).
  */
 import type {
   RunAbandoned,
   RunAbandonRefusal,
   RunCancelled,
   RunCancelRefusal,
+  RunPauseRefusal,
+  RunPauseRequested,
   runOperationEntries,
 } from '@archon/core/operations/run-operations';
 import type { TargetRun } from '@archon/core/operations/run-target';
@@ -85,11 +87,25 @@ function abandonedLines(run: RunAbandoned): string[] {
   ];
 }
 
+function pauseRequestedLines(run: RunPauseRequested): string[] {
+  return [
+    run.alreadyRequested
+      ? `A pause of run ${run.runId} (${run.workflowName}) was already requested at ${run.requestedAt}.`
+      : `Pause requested for run ${run.runId} (${run.workflowName}).`,
+    'It pauses before its next node starts, once the nodes running now finish; ' +
+      'if no node is left, it completes instead. A paused run keeps its checkout, results, resource slot and item.',
+    `Once \`archon workflow status\` shows it paused, resume it: archon workflow resume ${run.runId}`,
+  ];
+}
+
 /**
  * A refusal that lists runs says which; a partial `all` (`some_refused`) prints `acted`, the
  * lines of each run it did act on.
  */
-function refusalText(refusal: RunCancelRefusal | RunAbandonRefusal, acted: string[][]): string {
+function refusalText(
+  refusal: RunCancelRefusal | RunAbandonRefusal | RunPauseRefusal,
+  acted: string[][]
+): string {
   const lines = [`Error: ${refusal.message}`];
   if (refusal.code === 'no_run' || refusal.code === 'several_runs')
     lines.push(...refusal.runs.map(itemRunLine));
@@ -117,6 +133,14 @@ export const RUN_OPERATION_TEXT: {
       refusalText(
         refusal,
         refusal.code === 'some_refused' ? refusal.abandoned.map(abandonedLines) : []
+      ),
+  },
+  run_pause: {
+    text: async result => result.runs.map(run => pauseRequestedLines(run).join('\n')).join('\n\n'),
+    refusal: refusal =>
+      refusalText(
+        refusal,
+        refusal.code === 'some_refused' ? refusal.requested.map(pauseRequestedLines) : []
       ),
   },
 };

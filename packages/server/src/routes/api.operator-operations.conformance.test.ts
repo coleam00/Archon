@@ -6,6 +6,8 @@ import {
   type ConformanceHost,
 } from '@archon/core/operations/operation.conformance';
 import { operatorOperations } from '@archon/core/operations/operator-operations';
+import { startRunLiveOwner } from '@archon/core/services/run-live-owner';
+import { operatorPause } from '@archon/workflows/schemas/operator-pause';
 import { DEFAULT_WEB_AUTH_HEADER } from '../auth/config';
 import { httpSurface, operatorApp } from '../test-support/operation-surface';
 
@@ -36,6 +38,8 @@ const REFUSAL_STATUS = {
   not_running: 409,
   starting: 409,
   no_owner_answered: 409,
+  sub_run: 409,
+  owner_unreachable: 409,
   not_stopped: 409,
   some_refused: 409,
   store_not_copyable: 409,
@@ -57,8 +61,8 @@ const REFUSAL_STATUS = {
 
 /**
  * The caller of an HTTP request is who its identity names, resolved by the route, never the
- * operator: a cancel or abandon by someone who neither started the run nor is an admin is
- * refused by the engine's own check, and the one who started it may cancel or abandon it.
+ * operator: a cancel, abandon or pause by someone who neither started the run nor is an admin
+ * is refused by the engine's own check, and the one who started it may act on it.
  */
 function callerOnTheRequest(host: ConformanceHost): void {
   /** A pending run that `owner` started, on `item` when given. */
@@ -74,7 +78,7 @@ function callerOnTheRequest(host: ConformanceHost): void {
     });
     return run.id;
   }
-  async function postAs(verb: 'cancel' | 'abandon', caller: string, body: object) {
+  async function postAs(verb: 'cancel' | 'abandon' | 'pause', caller: string, body: object) {
     return operatorApp(host.deps).request(`/api/workflows/runs/${verb}`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', [DEFAULT_WEB_AUTH_HEADER]: caller },
@@ -140,6 +144,29 @@ function callerOnTheRequest(host: ConformanceHost): void {
     });
     expect(await statusOf(mine)).toBe('cancelled');
     expect(await statusOf(theirs)).toBe('pending');
+  });
+
+  test('a pause names its caller on the request: a non-owner is refused 403 not_permitted, the starter is not', async () => {
+    const runId = await runOf('starter');
+    await host.store.claimPendingWorkflowRun(runId);
+    const owner = await startRunLiveOwner(runId);
+    const pauseAs = (caller: string) => postAs('pause', caller, { run: runId });
+    const pauseOf = async () => {
+      const run = await host.store.getWorkflowRun(runId);
+      return run === null ? null : operatorPause(run);
+    };
+    try {
+      const refused = await pauseAs('someone-else');
+      expect(refused.status).toBe(403);
+      expect(await refused.json()).toMatchObject({ refusal: { code: 'not_permitted' } });
+      expect(await pauseOf()).toBeNull();
+
+      const requested = await pauseAs('starter');
+      expect(requested.status).toBe(200);
+      expect((await pauseOf())?.state).toBe('requested');
+    } finally {
+      await owner.close();
+    }
   });
 }
 

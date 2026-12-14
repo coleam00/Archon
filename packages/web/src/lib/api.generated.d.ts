@@ -2655,6 +2655,100 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/api/workflows/runs/pause': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Request a pause of a running run at its next node boundary, by run id or by item */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody?: {
+        content: {
+          'application/json': components['schemas']['PauseRunBody'];
+        };
+      };
+      responses: {
+        /** @description Done, or nothing changed because it already was */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['PauseRunResponse'];
+          };
+        };
+        /** @description The target is not one run or one item of one project */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['RunPauseRefusalError'];
+          };
+        };
+        /** @description The caller may not pause the run */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['RunPauseRefusalError'];
+          };
+        };
+        /** @description No run, project or item matches the target */
+        404: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['RunPauseRefusalError'];
+          };
+        };
+        /** @description A run is not running, is a sub-run, has no owner that answered or can be asked from here, or the item names no one run to pause */
+        409: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['RunPauseRefusalError'];
+          };
+        };
+        /** @description Server error */
+        500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description The caller could not be looked up */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/api/capacity': {
     parameters: {
       query?: never;
@@ -9385,6 +9479,148 @@ export interface components {
           message: string;
         };
     AbandonRunBody:
+      | {
+          run: string;
+        }
+      | {
+          project: string;
+          item: string;
+          /** @enum {boolean} */
+          all?: true;
+        };
+    PauseRunResponse: {
+      runs: {
+        runId: string;
+        workflowName: string;
+        requestedAt: string;
+        alreadyRequested: boolean;
+      }[];
+    };
+    RunPauseRefusalError: {
+      error: string;
+      refusal: components['schemas']['RunPauseRefusal'];
+    };
+    RunPauseRefusal:
+      | {
+          /** @enum {string} */
+          code: 'unknown_run';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'unknown_project';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'project_ambiguous';
+          message: string;
+          candidates: string[];
+        }
+      | {
+          /** @enum {string} */
+          code: 'unknown_item';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'item_unreadable';
+          message: string;
+          runIds: string[];
+        }
+      | {
+          /** @enum {string} */
+          code: 'no_run';
+          message: string;
+          runs: {
+            id: string;
+            workflow: string;
+            status: string;
+            startedAt: string;
+          }[];
+        }
+      | {
+          /** @enum {string} */
+          code: 'several_runs';
+          message: string;
+          runs: {
+            id: string;
+            workflow: string;
+            status: string;
+            startedAt: string;
+          }[];
+        }
+      | {
+          /** @enum {string} */
+          code: 'not_permitted';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'not_running';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'sub_run';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'no_owner_answered';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'owner_unreachable';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'some_refused';
+          message: string;
+          requested: {
+            runId: string;
+            workflowName: string;
+            requestedAt: string;
+            alreadyRequested: boolean;
+          }[];
+          refused: {
+            runId: string;
+            refusal:
+              | {
+                  /** @enum {string} */
+                  code: 'not_permitted';
+                  message: string;
+                }
+              | {
+                  /** @enum {string} */
+                  code: 'not_running';
+                  message: string;
+                }
+              | {
+                  /** @enum {string} */
+                  code: 'sub_run';
+                  message: string;
+                }
+              | {
+                  /** @enum {string} */
+                  code: 'no_owner_answered';
+                  message: string;
+                }
+              | {
+                  /** @enum {string} */
+                  code: 'owner_unreachable';
+                  message: string;
+                };
+          }[];
+        }
+      | {
+          /** @enum {string} */
+          code: 'input_invalid';
+          message: string;
+        };
+    PauseRunBody:
       | {
           run: string;
         }

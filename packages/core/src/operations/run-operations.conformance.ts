@@ -3,14 +3,19 @@
  * HTTP) runs them through its own transport, from `runOperatorConformance`, and must return
  * the same result, or the same refusal, for the same input.
  */
-import { describe, expect, test } from 'bun:test';
-import { CONTAINER_ISOLATION_MARKER } from '@archon/workflows/schemas/run-metadata';
-import { startRunLiveOwner } from '../services/run-live-owner';
+import { afterEach, describe, expect, test } from 'bun:test';
+import { hostname } from 'node:os';
+import { operatorPause } from '@archon/workflows/schemas/operator-pause';
+import {
+  CONTAINER_ISOLATION_MARKER,
+  EXECUTION_OWNER_METADATA_KEY,
+} from '@archon/workflows/schemas/run-metadata';
+import { type RunLiveOwner, startRunLiveOwner } from '../services/run-live-owner';
 import type { ConformanceHost, SurfaceOutcome } from './operation.conformance';
 import { invokeOperation } from './operation';
 import { operatorOperations } from './operator-operations';
 import { RunActionForbiddenError } from './run-authorization';
-import type { RunAbandonRefusal, RunCancelRefusal } from './run-operations';
+import type { RunAbandonRefusal, RunCancelRefusal, RunPauseRefusal } from './run-operations';
 
 /** The run operations' fixtures, over the install `host` opens. */
 export function runOperationsConformance(host: ConformanceHost): void {
@@ -55,7 +60,7 @@ export function runOperationsConformance(host: ConformanceHost): void {
 
     // The message is prose for whoever reads it, so only its presence is compared.
     const refused = (
-      code: RunCancelRefusal['code'] | RunAbandonRefusal['code'],
+      code: RunCancelRefusal['code'] | RunAbandonRefusal['code'] | RunPauseRefusal['code'],
       fields: object = {}
     ): SurfaceOutcome => ({
       ok: false,
@@ -422,6 +427,191 @@ export function runOperationsConformance(host: ConformanceHost): void {
 
     test('abandon refuses an input that is neither one run nor one item input_invalid', async () => {
       expect(await call('run_abandon', { run: 'x', item: 'y' })).toEqual(refused('input_invalid'));
+    });
+
+    describe('pause', () => {
+      /** Live owners a test started; each test closes its own. */
+      let owners: RunLiveOwner[] = [];
+      afterEach(async () => {
+        await Promise.all(owners.map(owner => owner.close()));
+        owners = [];
+      });
+
+      /** A running run whose live owner answers on this host. */
+      async function ownedRun(workflow: string, item?: string): Promise<string> {
+        const runId = await ownerlessRun(workflow, item);
+        owners.push(await startRunLiveOwner(runId));
+        return runId;
+      }
+
+      /** The operator pause the stored run is in, or null. */
+      async function pauseOf(runId: string) {
+        const run = await host.store.getWorkflowRun(runId);
+        return run === null ? null : operatorPause(run);
+      }
+
+      const requested = (runId: string, workflowName: string, alreadyRequested = false) => ({
+        runId,
+        workflowName,
+        requestedAt: expect.any(String),
+        alreadyRequested,
+      });
+
+      test('a running run whose owner answers has its pause requested, and a second request says it already was', async () => {
+        const runId = await ownedRun('build');
+        const first = await call('run_pause', { run: runId });
+        expect(first).toEqual({ ok: true, result: { runs: [requested(runId, 'build')] } });
+        // Only the request is recorded; the executor moves the run to `paused` itself.
+        expect(await statusOf(runId)).toBe('running');
+        expect((await pauseOf(runId))?.state).toBe('requested');
+        const second = await call('run_pause', { run: runId });
+        expect(second).toEqual({ ok: true, result: { runs: [requested(runId, 'build', true)] } });
+        const at = (outcome: SurfaceOutcome) =>
+          outcome.ok
+            ? (outcome.result as { runs: { requestedAt: string }[] }).runs[0].requestedAt
+            : '';
+        expect(at(second)).toBe(at(first));
+      });
+
+      test("an item's one running run has its pause requested, the project named by name or by id", async () => {
+        const byName = newItem();
+        const first = await ownedRun('build', byName);
+        expect(await call('run_pause', { project: 'conformance', item: byName })).toEqual({
+          ok: true,
+          result: { runs: [requested(first, 'build')] },
+        });
+        const byId = newItem();
+        const second = await ownedRun('build', byId);
+        expect(await call('run_pause', { project: host.codebaseId, item: byId })).toEqual({
+          ok: true,
+          result: { runs: [requested(second, 'build')] },
+        });
+      });
+
+      test('an item with several running runs is refused them listed, and all pauses each in start order', async () => {
+        const item = newItem();
+        const first = await ownedRun('plan', item);
+        const second = await ownedRun('build', item);
+        expect(await call('run_pause', { project: 'conformance', item })).toEqual(
+          refused('several_runs', { runs: listed(first, second) })
+        );
+        expect(await call('run_pause', { project: 'conformance', item, all: true })).toEqual({
+          ok: true,
+          result: { runs: [requested(first, 'plan'), requested(second, 'build')] },
+        });
+      });
+
+      test('an item with no running run is refused no_run, its runs listed', async () => {
+        const item = newItem();
+        const pending = await pendingRun('build', item);
+        expect(await call('run_pause', { project: 'conformance', item })).toEqual(
+          refused('no_run', { runs: listed(pending) })
+        );
+      });
+
+      test('a pending or completed run is refused not_running, and is unchanged', async () => {
+        const pending = await pendingRun('build');
+        expect(await call('run_pause', { run: pending })).toEqual(refused('not_running'));
+        const completed = await ownerlessRun('build');
+        await host.store.completeWorkflowRun(completed, { duration_ms: 1 });
+        expect(await call('run_pause', { run: completed })).toEqual(refused('not_running'));
+        expect(await statusOf(pending)).toBe('pending');
+        expect(await statusOf(completed)).toBe('completed');
+      });
+
+      test('a sub-run is refused sub_run, naming its root', async () => {
+        const root = await ownedRun('build');
+        const child = await host.store.createWorkflowRun({
+          workflow_name: 'child',
+          user_message: '',
+          codebase_id: host.codebaseId,
+          parent_run_id: root,
+        });
+        await host.store.claimPendingWorkflowRun(child.id);
+        const outcome = await call('run_pause', { run: child.id });
+        expect(outcome).toEqual(refused('sub_run'));
+        expect(!outcome.ok && outcome.refusal.message).toContain(root);
+        expect(await pauseOf(child.id)).toBeNull();
+      });
+
+      test('a running run no owner answers for is refused no_owner_answered, and is unchanged', async () => {
+        const runId = await ownerlessRun('build');
+        expect(await call('run_pause', { run: runId })).toEqual(refused('no_owner_answered'));
+        expect(await pauseOf(runId)).toBeNull();
+        expect(await statusOf(runId)).toBe('running');
+      });
+
+      test('a running run whose recorded owner is on another host is refused owner_unreachable, and is unchanged', async () => {
+        const runId = await ownerlessRun('build');
+        await host.store.updateWorkflowRun(runId, {
+          metadata: { [EXECUTION_OWNER_METADATA_KEY]: { host: `${hostname()}-elsewhere`, pid: 1 } },
+        });
+        expect(await call('run_pause', { run: runId })).toEqual(refused('owner_unreachable'));
+        expect(await pauseOf(runId)).toBeNull();
+      });
+
+      test('all with one run refused and a later one paused is refused some_refused, saying which', async () => {
+        const item = newItem();
+        // The refused run starts first, so a pause that stopped at a refusal would miss the other.
+        const ownerless = await ownerlessRun('build', item);
+        const owned = await ownedRun('plan', item);
+        expect(await call('run_pause', { project: 'conformance', item, all: true })).toEqual(
+          refused('some_refused', {
+            requested: [requested(owned, 'plan')],
+            refused: [
+              {
+                runId: ownerless,
+                refusal: { code: 'no_owner_answered', message: expect.any(String) },
+              },
+            ],
+          })
+        );
+        expect((await pauseOf(owned))?.state).toBe('requested');
+        expect(await pauseOf(ownerless)).toBeNull();
+      });
+
+      test("a user who neither started the run nor is an admin is refused by the engine's own check", async () => {
+        const { getDatabase } = await import('../db/connection');
+        await getDatabase().query(
+          "INSERT INTO remote_agent_users (id, role) VALUES ('pause-starter', 'member')"
+        );
+        const { id: runId } = await host.store.createWorkflowRun({
+          workflow_name: 'build',
+          user_message: '',
+          codebase_id: host.codebaseId,
+          origin: { userId: 'pause-starter' },
+        });
+        await host.store.claimPendingWorkflowRun(runId);
+        owners.push(await startRunLiveOwner(runId));
+        const pauseAs = (userId: string) =>
+          invokeOperation(
+            operatorOperations.run_pause,
+            host.deps,
+            { run: runId },
+            { kind: 'user', userId },
+            'conformance'
+          );
+        expect(await pauseAs('member-b')).toMatchObject({
+          ok: false,
+          refusal: {
+            code: 'not_permitted',
+            message: expect.stringContaining('Only the user who started this run'),
+          },
+        });
+        expect(await pauseOf(runId)).toBeNull();
+        expect(await pauseAs('pause-starter')).toMatchObject({ ok: true });
+      });
+
+      test('a target that names nothing, or is neither one run nor one item, is refused for it', async () => {
+        expect(await call('run_pause', { run: 'no-such-run' })).toEqual(refused('unknown_run'));
+        expect(await call('run_pause', { project: 'no such project', item: 'x' })).toEqual(
+          refused('unknown_project')
+        );
+        expect(await call('run_pause', { project: 'conformance', item: 'no-such-item' })).toEqual(
+          refused('unknown_item')
+        );
+        expect(await call('run_pause', { run: 'x', item: 'y' })).toEqual(refused('input_invalid'));
+      });
     });
   });
 }

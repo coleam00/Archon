@@ -6,6 +6,7 @@
  * holds them, and every surface reaches them through it.
  */
 import { CLI_WORKFLOW_SURFACE, spellRunCommand } from '@archon/workflows/deps';
+import type { RecordSurface } from '@archon/workflows/schemas/record-surface';
 import { isLiveRunStatus, type WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import { z } from 'zod';
 import { inputInvalidRefusalSchema, operationOver, refusalSet } from './operation';
@@ -27,6 +28,7 @@ import {
   abandonOwnerFacts,
   abandonOwnerSchema,
   AbandonRefusedError,
+  PauseRefusedError,
   CancelRefusedError,
   isCancellableRun,
   restartCommandFor,
@@ -35,7 +37,7 @@ import {
 } from './workflow-operations';
 
 export type RunOperationDeps = RunTargetDeps & {
-  operations: Pick<WorkflowOperations, 'cancelWorkflow' | 'abandonWorkflow'>;
+  operations: Pick<WorkflowOperations, 'cancelWorkflow' | 'abandonWorkflow' | 'pauseWorkflow'>;
 };
 
 type RunOutcome<Done, Refused> = { ok: true; run: Done } | { ok: false; refusal: Refused };
@@ -400,5 +402,142 @@ const run_abandon = operation(operatorDeclarations.run_abandon, {
   },
 });
 
+/**
+ * Why one run was not paused: `not_permitted`, or `pauseWorkflow`'s own reason
+ * (`PauseRefusal`), with its message.
+ */
+const runPauseRunRefusalSchema = z.discriminatedUnion('code', [
+  notPermittedRefusalSchema,
+  z.object({ code: z.literal('not_running'), message: z.string() }),
+  z.object({ code: z.literal('sub_run'), message: z.string() }),
+  z.object({ code: z.literal('no_owner_answered'), message: z.string() }),
+  z.object({ code: z.literal('owner_unreachable'), message: z.string() }),
+]);
+type RunPauseRunRefusal = z.infer<typeof runPauseRunRefusalSchema>;
+
+/**
+ * A run whose pause is requested. `alreadyRequested`: an earlier request was pending, so
+ * nothing was written and `requestedAt` is that request's.
+ */
+export const runPauseRequestedSchema = z.object({
+  runId: z.string(),
+  workflowName: z.string(),
+  requestedAt: z.string(),
+  alreadyRequested: z.boolean(),
+});
+export type RunPauseRequested = z.infer<typeof runPauseRequestedSchema>;
+
+export const runPauseRefusalSchema = z.discriminatedUnion('code', [
+  ...runTargetRefusalSchemas,
+  ...runPauseRunRefusalSchema.options,
+  /** With `all`, some runs' pauses were requested and some refused; `requested` and `refused` say which. */
+  z.object({
+    code: z.literal('some_refused'),
+    message: z.string(),
+    requested: z.array(runPauseRequestedSchema),
+    refused: z.array(z.object({ runId: z.string(), refusal: runPauseRunRefusalSchema })),
+  }),
+  inputInvalidRefusalSchema,
+]);
+export type RunPauseRefusal = z.infer<typeof runPauseRefusalSchema>;
+
+export const runPauseRefusals = refusalSet({
+  name: 'RunPauseRefusal',
+  schema: runPauseRefusalSchema,
+  kinds: {
+    ...runTargetRefusalKinds,
+    not_permitted: 'forbidden',
+    not_running: 'conflict',
+    sub_run: 'conflict',
+    no_owner_answered: 'conflict',
+    owner_unreachable: 'conflict',
+    some_refused: 'conflict',
+    input_invalid: 'invalid',
+  },
+  described: {
+    unknown: 'No run, project or item matches the target',
+    forbidden: 'The caller may not pause the run',
+    conflict:
+      'A run is not running, is a sub-run, has no owner that answered or can be asked from here, or the item names no one run to pause',
+    invalid: 'The target is not one run or one item of one project',
+  },
+});
+
+/** Request a pause of one run through `pauseWorkflow`, which owns every lifecycle and permission rule. */
+async function pauseOne(
+  deps: RunOperationDeps,
+  run: WorkflowRun,
+  actor: RunActor,
+  via: RecordSurface
+): Promise<RunOutcome<RunPauseRequested, RunPauseRunRefusal>> {
+  try {
+    const { requested, alreadyRequested } = await deps.operations.pauseWorkflow(run.id, actor, via);
+    return {
+      ok: true,
+      run: {
+        runId: run.id,
+        workflowName: run.workflow_name,
+        requestedAt: requested.at,
+        alreadyRequested,
+      },
+    };
+  } catch (error) {
+    if (error instanceof RunActionForbiddenError)
+      return { ok: false, refusal: notPermittedRefusal(error) };
+    if (!(error instanceof PauseRefusedError)) throw error;
+    return { ok: false, refusal: { code: error.reason, message: error.message } };
+  }
+}
+
+export const runPauseResultSchema = z.object({
+  /** Each run whose pause is requested, in start order. */
+  runs: z.array(runPauseRequestedSchema),
+});
+
+/**
+ * Ask the executor that owns a running run to pause it at its next node boundary, or an
+ * item's: its one running run, or with `all` each of them, in start order. Only the request
+ * is recorded; the executor moves the run to `paused` itself.
+ */
+const run_pause = operation(operatorDeclarations.run_pause, {
+  input: runTargetSchema,
+  result: runPauseResultSchema,
+  refusals: {
+    set: runPauseRefusals,
+    codes: [
+      'unknown_run',
+      'unknown_project',
+      'project_ambiguous',
+      'unknown_item',
+      'item_unreadable',
+      'no_run',
+      'several_runs',
+      'not_permitted',
+      'not_running',
+      'sub_run',
+      'no_owner_answered',
+      'owner_unreachable',
+      'some_refused',
+    ],
+  },
+  run: async (deps, input, actor, via) => {
+    const target = await resolveRunTarget(deps, input, {
+      applies: run => run.status === 'running',
+      statePhrase: 'running',
+    });
+    if (!target.ok) return runPauseRefusals.refuse(target.refusal);
+    const acted = await actOnEach(target.runs, run => pauseOne(deps, run, actor, via));
+    if (acted.refused.length === 0) return { ok: true, result: { runs: acted.done } };
+    if (!('all' in input && input.all === true))
+      return runPauseRefusals.refuse(acted.refused[0].refusal);
+    return runPauseRefusals.refuse({
+      code: 'some_refused',
+      message: someRefusedMessage('asked to pause', input.item, target.runs.length, acted),
+      requested: acted.done,
+      refused: acted.refused,
+    });
+  },
+});
+
 /** The run operations; each is an entry on the operator table. */
-export const runOperationEntries = { run_cancel, run_abandon } as const;
+export const runOperationEntries = { run_cancel, run_abandon, run_pause } as const;

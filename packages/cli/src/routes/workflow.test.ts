@@ -2,18 +2,12 @@ import { expect, mock, spyOn, test } from 'bun:test';
 import { parseArgs } from 'node:util';
 import { cliArgOptions } from '../args';
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
-import {
-  runWorkflowCleanup,
-  runWorkflowPause,
-  runWorkflowWait,
-  type WorkflowRoute,
-} from './workflow';
+import { runWorkflowCleanup, runWorkflowWait, type WorkflowRoute } from './workflow';
 
 function route(positionals: string[], values: Record<string, unknown>) {
   const commands = {
     workflowWaitCommand: mock(async () => 0),
     workflowWaitItemCommand: mock(async () => 0),
-    workflowPauseCommand: mock(async () => 0),
     workflowRetentionCommand: mock(async () => 0),
     workflowCleanupCommand: mock(async () => 0),
     workflowOrphanCleanupCommand: mock(async () => 0),
@@ -44,25 +38,6 @@ test('wait refuses a run id and --item together without acting', async () => {
       'Pass a run id or --item <key>, not both.'
     );
     for (const command of Object.values(commands)) expect(command).not.toHaveBeenCalled();
-  } finally {
-    errorSpy.mockRestore();
-  }
-});
-
-test('pause passes the run id and the declared name, and refuses without a run id', async () => {
-  const { context, commands } = route(['pause', 'run-1'], { as: 'ops' });
-  expect(await runWorkflowPause(context)).toBe(0);
-  expect(commands.workflowPauseCommand).toHaveBeenCalledWith(context.host, 'run-1', {
-    json: undefined,
-    cwd: '/repo',
-    as: 'ops',
-  });
-
-  const errorSpy = spyOn(console, 'error').mockImplementation(() => {});
-  try {
-    const missing = route(['pause'], {});
-    expect(await runWorkflowPause(missing.context)).toBe(1);
-    expect(missing.commands.workflowPauseCommand).not.toHaveBeenCalled();
   } finally {
     errorSpy.mockRestore();
   }
