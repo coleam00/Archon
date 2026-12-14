@@ -79,18 +79,18 @@ To run the same pattern on a timer instead, use a [schedule binding](/guides/wor
 
 ## Review the draft
 
-A triggered run has no chat conversation, so the attention message is not posted to a chat. The console's [Needs your input](/guides/workflow-triggers/#find-runs-needing-your-input) banner lists the paused run with its message and approve and reject controls. From the CLI, find paused runs and read the draft with:
+A triggered run has no chat conversation, so the attention message is not posted to a chat. The console's [Needs you](/guides/workflow-triggers/#find-runs-needing-your-input) page lists the paused run with its message and approve and reject controls. From the CLI, find paused runs and read the draft with:
 
 ```bash
 archon workflow status --all
 archon workflow get <run-id>
 ```
 
-Then approve or reject it. Approving continues the run to `post`. Rejecting continues it to `drop`, which cancels the run. The reason is recorded as the answer's `text`:
+Then approve or reject it by its ref, which `archon workflow attention <run-id>` prints. Approving continues the run to `post`. Rejecting continues it to `drop`, which cancels the run. The reason is recorded as the answer's `text`:
 
 ```bash
-archon workflow approve <run-id>
-archon workflow reject <run-id> "Wrong root cause"
+archon workflow answer --ref <ref> --choose approve
+archon workflow answer --ref <ref> --choose reject --text "Wrong root cause"
 ```
 
 ## Check the routes before deploying

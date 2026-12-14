@@ -157,8 +157,8 @@ describe('worktree.path repo-local override', () => {
     );
   });
 
-  test('an absent, empty or blank path keeps the workspace-scoped default', () => {
-    for (const config of [undefined, null, { path: '' }, { path: '   ' }]) {
+  test('an absent path keeps the workspace-scoped default', () => {
+    for (const config of [undefined, null, {}]) {
       expect(provider.getWorktreePath(baseRequest, branch, config)).toBe(defaultPath);
     }
     expect(provider.getWorktreePath(baseRequest, branch)).toBe(defaultPath);

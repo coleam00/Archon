@@ -8,7 +8,7 @@ import {
   type ProjectBaseBranchInspection,
 } from '../schemas/codebase';
 import { access, rm, stat } from 'fs/promises';
-import { join, basename, isAbsolute, resolve } from 'path';
+import { join, basename, dirname, isAbsolute, resolve } from 'path';
 import type { IWorkflowHostStore } from '../workflows/host-store';
 import type { Codebase } from '../types';
 import {
@@ -22,7 +22,8 @@ import {
   findRepoRoot,
   resolveGitHubHost,
   trustRegisteredPath,
-  inspectRemoteBranches,
+  inspectRemoteBranch,
+  inspectRemoteDefaultBranch,
   validateBranchName,
   ConfiguredBaseBranchNotFoundError,
   InvalidBaseBranchError,
@@ -33,20 +34,23 @@ import {
   assertSavedCheckoutRemote,
   findRemoteOwner,
   effectiveRegistrationUrl,
+  isCheckoutMissing,
   registrationRemotes,
+  remoteOwnedError,
 } from '../services/registration-remote';
 export { ProjectRegistrationError } from '../services/registration-remote';
 
-import { findCodebaseForCheckoutPath } from '../services/codebase-checkout-resolver';
+import {
+  findCodebaseForCheckoutPath,
+  repositoryRegistrationPath,
+} from '../services/codebase-checkout-resolver';
 import { assertAbsoluteDefaultCwd } from '../utils/codebase-path';
 import {
   allocateProjectName,
   type ProjectIdentity,
 } from '../services/project-registration-identity';
-import { quoteCommandArg } from '../utils/command-args';
 import {
   expandTilde,
-  canonicalizeProjectPath,
   getCommandFolderSearchPaths,
   ensureProjectStructure,
   ensureFolderProjectStructure,
@@ -58,11 +62,13 @@ import {
   resolveRepoProjectIdentity,
   slugifyFolderName,
 } from '@archon/paths';
+import { canonicalPath } from '@archon/paths/canonical-path';
+import { parseGitRemote } from '@archon/paths/git-remote';
 import { findCommandFiles } from '../utils/commands';
 import { createLogger } from '@archon/paths';
 import type { IGitHubAppAuthProvider } from '../github-auth/types';
 import { installCredentialHelper } from '../github-auth/credential-helper-install';
-import { resolveForgeAuth, safeParseUrl } from './forge-auth';
+import { resolveForgeAuth } from './forge-auth';
 export { resolveForgeAuth } from './forge-auth';
 
 /** Lazy-initialized logger (deferred so test mocks can intercept createLogger) */
@@ -91,28 +97,31 @@ export interface CloneOptions extends RegistrationOptions {
   githubAppAuth?: Pick<IGitHubAppAuthProvider, 'getInstallationToken'>;
 }
 
-function appRepository(url: string, options: CloneOptions): { owner: string; repo: string } | null {
+type AppCloneAuth = Pick<CloneOptions, 'githubAppAuth'>;
+
+function appRepository(url: string, options: AppCloneAuth): { owner: string; repo: string } | null {
   if (!options.githubAppAuth) return null;
-  const parsed = safeParseUrl(url);
+  const parsed = parseGitRemote(url);
   const github = new URL(resolveGitHubHost().webUrl);
-  if (!parsed || parsed.host.toLowerCase() !== github.host) return null;
-  if (parsed.protocol === 'http:' && github.protocol === 'https:')
+  if (parsed.kind !== 'git' || parsed.remote.endpoint !== github.host) return null;
+  const { form, repository } = parsed.remote;
+  if (form === 'http' && github.protocol === 'https:')
     throw new ProjectRegistrationError('GitHub App URLs require HTTPS.');
-  if (parsed.protocol !== github.protocol) return null;
-  const identity = parseOwnerRepo(
-    parsed.pathname
-      .replace(/\/+$/, '')
-      .replace(/\.git$/, '')
-      .slice(1)
-  );
+  if (`${form}:` !== github.protocol) return null;
+  const identity = parseOwnerRepo(repository);
   if (!identity)
     throw new ProjectRegistrationError('GitHub App URLs must identify an owner/repository.');
   return identity;
 }
 
-async function repositoryCredentials(
+/**
+ * The credentials a clone of `url` gets: an App installation token when `url` is on the
+ * configured GitHub host over its scheme, otherwise the env token `resolveForgeAuth` binds to
+ * the URL's host. `/clone` and GitHub webhook readiness both decide through here.
+ */
+export async function repositoryCredentials(
   url: string,
-  options: CloneOptions
+  options: AppCloneAuth
 ): Promise<CloneCredentials | undefined> {
   const repository = appRepository(url, options);
   return repository && options.githubAppAuth
@@ -122,7 +131,8 @@ async function repositoryCredentials(
     : resolveForgeAuth(url);
 }
 
-async function setupAppRepository(path: string): Promise<void> {
+/** Install the refreshable credential helper an App-mode checkout needs once its clone token expires. */
+export async function setupAppRepository(path: string): Promise<void> {
   const result = await installCredentialHelper(path);
   if (result.kind === 'failed') {
     throw new Error(
@@ -138,10 +148,11 @@ function localCloneSource(url: string): string | null {
   return isAbsolute(url) || url.startsWith('.') ? resolve(url) : null;
 }
 
-function rejectExistingChoice(options: RegistrationOptions): void {
+export function rejectExistingChoice(options: RegistrationOptions): void {
   if (options.baseBranch !== undefined)
     throw new ProjectRegistrationError(
-      '--base-branch applies only to initial registration. This project is already registered; use --base for a run override.'
+      '--base-branch applies only to initial registration. This project is already registered; ' +
+        'change it with archon project set <project> --base-branch <name>, or use --base for a run override.'
     );
 }
 
@@ -170,25 +181,26 @@ async function findRegisteredRemote(
   return owner;
 }
 
-async function validateRegistrationChoice(
-  path: string,
-  options: RegistrationOptions
-): Promise<void> {
-  if (options.baseBranch === undefined) return;
-  await validateBaseBranchSyntax(options.baseBranch);
+/** Refuse an invalid branch name, or one the selected remote lacks; a missing or unreachable
+ * remote only warns. Registration and `setProjectBaseBranch` both apply this one rule. */
+export async function validateBaseBranch(path: string, branch: string): Promise<void> {
+  await validateBaseBranchSyntax(branch);
   const { selected: remote } = await registrationRemotes(path);
   if (!remote) {
     getLog().warn({ path }, 'registration.base_branch_no_remote');
     return;
   }
-  const result = await inspectRemoteBranches({ kind: 'local', repoPath: toRepoPath(path), remote });
+  const result = await inspectRemoteBranch(
+    { kind: 'local', repoPath: toRepoPath(path), remote },
+    branch
+  );
   if (result.status === 'unavailable') {
     getLog().warn(
       { path, remote, evidence: result.evidence },
       'registration.base_branch_remote_unavailable'
     );
-  } else if (!result.branches.some(branch => branch === options.baseBranch)) {
-    throw new ConfiguredBaseBranchNotFoundError(options.baseBranch, remote);
+  } else if (!result.exists) {
+    throw new ConfiguredBaseBranchNotFoundError(branch, remote);
   }
 }
 
@@ -205,15 +217,16 @@ export async function inspectProjectBaseBranch(
     if (!validated.ok) throw new ProjectRegistrationError(validated.error);
     const localPath = localCloneSource(validated.url);
     if (localPath) return inspectProjectBaseBranch({ path: localPath });
-    result = await inspectRemoteBranches({
+    result = await inspectRemoteDefaultBranch({
       kind: 'url',
       url: validated.url,
       credentials: await repositoryCredentials(validated.url, options),
     });
   } else {
-    const path = await canonicalizeProjectPath(source.path);
-    const repoRoot = await findRepoRoot(path);
-    if (!repoRoot) return { kind: 'folder' };
+    const requested = await canonicalPath(source.path);
+    if (!(await findRepoRoot(requested))) return { kind: 'folder' };
+    // Preview what registration does: read the settings of the checkout it registers.
+    const path = await repositoryRegistrationPath(requested);
     const { selected: remote, names } = await registrationRemotes(path);
     if (!remote) {
       return {
@@ -222,7 +235,11 @@ export async function inspectProjectBaseBranch(
         reason: names.length ? 'ambiguous_remote' : 'no_remote',
       };
     }
-    result = await inspectRemoteBranches({ kind: 'local', repoPath: toRepoPath(path), remote });
+    result = await inspectRemoteDefaultBranch({
+      kind: 'local',
+      repoPath: toRepoPath(path),
+      remote,
+    });
   }
   if (result.status === 'unavailable') {
     getLog().warn({ evidence: result.evidence }, 'registration.prefill_remote_unavailable');
@@ -288,15 +305,60 @@ function deriveRepoCloneTarget(validatedUrl: string): {
   targetPath: string;
 } {
   const workingUrl = validatedUrl.replace(/\/+$/, '');
-
-  const urlParts = workingUrl.replace(/\.git$/, '').split('/');
-  const repoName = urlParts.pop() ?? 'unknown';
-  const ownerName = urlParts.pop() ?? 'unknown';
+  const { owner: ownerName, repo: repoName } = cloneOwnerRepo(workingUrl);
 
   // Clone into project-centric source/ directory
   const targetPath = getProjectSourcePath(ownerName, repoName);
 
   return { workingUrl, ownerName, repoName, targetPath };
+}
+
+/**
+ * The owner and repository directory a clone is stored under: the last two path
+ * segments of a remote. A single-segment remote keeps its host and port, as
+ * written, as the owner, so repositories on two ports of one host stay apart. A source the
+ * parser does not read, such as the relative path `mirrors/app.git`, is a path:
+ * its parent directory and base name.
+ */
+function cloneOwnerRepo(source: string): { owner: string; repo: string } {
+  const parsed = parseGitRemote(source);
+  let owner: string | undefined;
+  let repo: string | undefined;
+  if (parsed.kind === 'git') {
+    const { authority, segments } = parsed.remote;
+    repo = segments.at(-1);
+    owner = segments.at(-2) ?? authority;
+  } else {
+    repo = basename(source).replace(/\.git$/, '');
+    const parent = dirname(source);
+    owner = parent === '.' ? undefined : basename(parent);
+    // A login and host can hold a credential, and these names are stored, shown and logged.
+    if ([owner, repo].some(name => name && /:.*[@?#]|[@?#].*:/.test(name))) owner = undefined;
+  }
+  if (!isDirectoryName(owner) || !isDirectoryName(repo)) {
+    throw new Error(
+      'Failed to clone repository: cannot derive an owner and repository directory from the URL'
+    );
+  }
+  return { owner, repo };
+}
+
+/** One path component that stays inside its parent directory. */
+function isDirectoryName(name: string | undefined): name is string {
+  return !!name && name !== '.' && name !== '..' && !/[/\\\0]/.test(name);
+}
+
+/**
+ * The owner and repository a remote names for its project name: its last two
+ * path segments, or its host and its only segment. A sub-group path keeps only
+ * the last two segments.
+ */
+function remoteOwnerRepo(remoteUrl: string): { owner: string; repo: string } | null {
+  const parsed = parseGitRemote(remoteUrl);
+  if (parsed.kind !== 'git') return null;
+  const { host, segments } = parsed.remote;
+  const repo = segments.at(-1);
+  return repo ? { owner: segments.at(-2) ?? host, repo } : null;
 }
 
 async function cloneCheckout(
@@ -413,7 +475,7 @@ export async function cloneRepository(
 ): Promise<RegisterResult> {
   const validatedUrl = validateCloneUrl(repoUrl);
   if (!validatedUrl.ok) {
-    throw new Error(`Failed to clone repository: ${validatedUrl.error}`);
+    throw new ProjectRegistrationError(`Failed to clone repository: ${validatedUrl.error}`);
   }
   repoUrl = validatedUrl.url;
 
@@ -448,7 +510,7 @@ export async function cloneRepository(
   try {
     getLog().debug({ path: targetPath }, 'safe_directory_added');
     if (appSource) await setupAppRepository(targetPath);
-    await validateRegistrationChoice(targetPath, options);
+    if (options.baseBranch !== undefined) await validateBaseBranch(targetPath, options.baseBranch);
     codebase = await codebases.createCodebase({
       name,
       repository_url: workingUrl,
@@ -461,7 +523,7 @@ export async function cloneRepository(
   }
 
   const result = await loadRepositoryCommands(codebases, codebase, targetPath, workingUrl, false);
-  getLog().info({ url: workingUrl, targetPath }, 'clone_completed');
+  getLog().info({ name, targetPath }, 'clone_completed');
   return result;
 }
 
@@ -500,14 +562,8 @@ export async function registerRepository(
   localPath: string,
   options: RegistrationOptions = {}
 ): Promise<RegisterResult> {
-  localPath = await canonicalizeProjectPath(localPath);
-  await trustRegisteredPath(localPath);
-  // Validate path exists and is a git repo
-  try {
-    await execFileAsync('git', ['-C', localPath, 'rev-parse', '--git-dir']);
-  } catch (error) {
-    throw new Error(`Path is not a git repository: ${localPath} (${(error as Error).message})`);
-  }
+  localPath = await canonicalPath(localPath);
+  await assertRegistrableCheckout(localPath);
 
   // Git's physical common directory proves linked-checkout ownership without
   // conflating separate clones, remotes, names, or branches (#1192).
@@ -515,33 +571,67 @@ export async function registerRepository(
     findCodebaseByDefaultCwd: codebases.findCodebaseByDefaultCwd,
     listCodebaseClaims: codebases.listCodebaseClaims,
   });
-  if (existing) {
-    rejectExistingChoice(options);
-    if (existing.repository_url)
-      await assertCheckoutRemote(existing.default_cwd, existing.repository_url);
-    return existingRegistration(existing);
+  if (existing) return existingRepository(existing, options);
+
+  const registeredPath = await repositoryRegistrationPath(localPath);
+  if (registeredPath !== localPath) {
+    await assertRegistrableCheckout(registeredPath);
+    // The lookup above found no repository there, so any row is a folder project, whose
+    // identity a worktree does not inherit; a second row at one path would split the project.
+    const folder = await codebases.findCodebaseByDefaultCwd(registeredPath);
+    if (folder) {
+      throw new ProjectRegistrationError(
+        `Project "${folder.name}" is registered as a folder project at ${folder.default_cwd}, ` +
+          `the primary checkout of ${localPath}. Use that project, or register this worktree ` +
+          'as a folder project.'
+      );
+    }
   }
 
-  const remoteUrl = await unclaimedRegistrationRemote(codebases, localPath);
-  await validateRegistrationChoice(localPath, options);
+  // The registered checkout's settings choose the remote, as they govern the project's runs
+  // and every later ownership check of the stored row.
+  const remoteUrl = await unclaimedRegistrationRemote(codebases, registeredPath);
+  if (options.baseBranch !== undefined)
+    await validateBaseBranch(registeredPath, options.baseBranch);
   const name = await claimProjectName(codebases, {
     kind: 'repo',
-    name: options.name?.trim() || registrationName(localPath, remoteUrl),
-    default_cwd: localPath,
+    name: options.name?.trim() || registrationName(registeredPath, remoteUrl),
+    default_cwd: registeredPath,
   });
-  await createRegisteredProjectStorage(name, localPath);
+  await createRegisteredProjectStorage(name, registeredPath);
 
   // default_cwd is the real local path (not the symlink)
   const codebase = await codebases.createCodebase({
     name,
     repository_url: remoteUrl ?? undefined,
-    default_cwd: localPath,
+    default_cwd: registeredPath,
     default_branch: options.baseBranch ?? null,
   });
-  return loadRepositoryCommands(codebases, codebase, localPath, remoteUrl, false);
+  return loadRepositoryCommands(codebases, codebase, registeredPath, remoteUrl, false);
 }
 
-function existingRegistration(existing: Codebase): RegisterResult {
+/** Trust `path` for Git and refuse it unless Git reads it as a repository. */
+async function assertRegistrableCheckout(path: string): Promise<void> {
+  await trustRegisteredPath(path);
+  try {
+    await execFileAsync('git', ['-C', path, 'rev-parse', '--git-dir']);
+  } catch (error) {
+    throw new Error(`Path is not a git repository: ${path} (${(error as Error).message})`);
+  }
+}
+
+/** The answer for a checkout a project already holds: unchanged, its remote still the saved one. */
+export async function existingRepository(
+  existing: Codebase,
+  options: RegistrationOptions
+): Promise<RegisterResult> {
+  rejectExistingChoice(options);
+  if (existing.repository_url)
+    await assertCheckoutRemote(existing.default_cwd, existing.repository_url);
+  return existingRegistration(existing);
+}
+
+export function existingRegistration(existing: Codebase): RegisterResult {
   return {
     codebaseId: existing.id,
     name: existing.name,
@@ -554,56 +644,38 @@ function existingRegistration(existing: Codebase): RegisterResult {
 }
 
 /**
- * The checkout's selected remote URL, or null when none is selected. Refuses a
- * remote another project already owns.
+ * The remote URL the checkout at `registeredPath` selects, or null when none is selected.
+ * Refuses a remote another project already owns.
  */
 async function unclaimedRegistrationRemote(
   codebases: IWorkflowHostStore['codebases'],
-  localPath: string
+  registeredPath: string
 ): Promise<string | null> {
-  const { selected, names } = await registrationRemotes(localPath);
-  // With several remotes and none selected, the checkout registers without a
-  // URL, as before remote selection existed. It is refused when another project
-  // already owns one of its remotes, but it owns none of them itself, so a
-  // later clone of one still registers separately.
-  for (const remote of selected ? [] : names) {
-    const url = await effectiveRegistrationUrl(localPath, remote);
+  const { selected, names } = await registrationRemotes(registeredPath);
+  // Another project's row owning one of this checkout's remotes refuses registration when
+  // that remote is the selected one; when none is selected, as the checkout then registers
+  // without a URL and owns none of them; or when the row's checkout cannot be found.
+  // assertCheckoutRemote takes any remote as proof of ownership, and after
+  // `git worktree remove` Git keeps no other link to a row an older version stored at a
+  // linked worktree. A live clone owning only an unselected remote registers separately.
+  let selectedUrl: string | null = null;
+  for (const remote of selected ? [selected, ...names.filter(n => n !== selected)] : names) {
+    const url = await effectiveRegistrationUrl(registeredPath, remote);
+    if (remote === selected) selectedUrl = url;
     const owner = url && (await findRegisteredRemote(codebases, url));
-    if (owner) {
-      throw new ProjectRegistrationError(
-        `Project "${owner.name}" is already registered at ${owner.default_cwd}. ` +
-          'Two clones of one remote cannot be separate projects; use worktrees for parallel checkouts.'
-      );
+    if (!owner) continue;
+    const missing = await isCheckoutMissing(owner.default_cwd);
+    if (remote === selected || !selected || missing) {
+      throw remoteOwnedError(owner, registeredPath, missing);
     }
   }
-  if (!selected) return null;
-  const remoteUrl = await effectiveRegistrationUrl(localPath, selected);
-  const registeredRemote = remoteUrl ? await findRegisteredRemote(codebases, remoteUrl) : null;
-  if (registeredRemote) {
-    throw new ProjectRegistrationError(
-      `Project "${registeredRemote.name}" is already registered at ${registeredRemote.default_cwd}, ` +
-        `a different clone of the same remote than ${localPath}. Two clones of one remote ` +
-        'cannot be separate projects: use worktrees for parallel checkouts (`git worktree add` ' +
-        `from ${registeredRemote.default_cwd}, or run workflows with --branch). If this checkout ` +
-        `replaces the registered one, run /update-project ${quoteCommandArg(registeredRemote.name)} ` +
-        quoteCommandArg(localPath)
-    );
-  }
-  return remoteUrl;
+  return selectedUrl;
 }
 
 /** `owner/repo` from the remote URL, else the checkout's directory name. */
 function registrationName(localPath: string, remoteUrl: string | null): string {
-  if (!remoteUrl) return basename(localPath);
-  const cleaned = remoteUrl.replace(/\/+$/, '').replace(/\.git$/, '');
-  const sshRemoteMatch = /^git@([^:]+):(.+)$/.exec(cleaned);
-  const workingRemote = sshRemoteMatch
-    ? `https://${sshRemoteMatch[1]}/${sshRemoteMatch[2]}`
-    : cleaned;
-  const parts = workingRemote.split('/');
-  const r = parts.pop();
-  const o = parts.pop();
-  return o && r ? `${o}/${r}` : basename(localPath);
+  const named = remoteUrl ? remoteOwnerRepo(remoteUrl) : null;
+  return named ? `${named.owner}/${named.repo}` : basename(localPath);
 }
 
 /** Create the project structure and its source symlink to the real checkout. */
@@ -656,11 +728,11 @@ export async function registerFolder(
     throw new ProjectRegistrationError(
       'Folder projects have no base branch; remove --base-branch.'
     );
-  // `canonicalizeProjectPath` is the one canonicalizer for `default_cwd`; the CLI
+  // `canonicalPath` is the one canonicalizer for `default_cwd`; the CLI
   // gate, `archon doctor` and `/register-project` all resolve through it, so a
   // symlinked root (macOS `/tmp` → `/private/tmp`) or a Windows 8.3 short path
   // registers under exactly the string those lookups will ask for (#2927).
-  const resolvedPath = await canonicalizeProjectPath(localPath);
+  const resolvedPath = await canonicalPath(localPath);
 
   // The stat below is the existence gate: canonicalization is fail-safe and
   // returns the unresolved path, so a missing/unreadable path surfaces here with

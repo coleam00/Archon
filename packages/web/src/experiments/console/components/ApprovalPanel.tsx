@@ -7,6 +7,7 @@ import {
 import * as skill from '../skills';
 import { invalidate } from '../store/cache';
 import type { Run } from '../primitives/run';
+import { SubRunsBlock } from './SubRunsBlock';
 
 interface ApprovalPanelProps {
   run: Run;
@@ -21,7 +22,8 @@ function decisionLabel(id: string, label: string | undefined): string {
 }
 
 /**
- * Inline approval surface for a paused run.
+ * Inline approval surface for a paused run. Every decision is an answer to the gate's
+ * attention item, by its ref (`/api/attention/answer`).
  *
  * Renders whichever decisions the gate actually declared (#2707 step 2) —
  * `approve`/`reject` for an ordinary gate, or any author-declared vocabulary for
@@ -35,39 +37,36 @@ function decisionLabel(id: string, label: string | undefined): string {
  *     textarea for the reviewer's text; the confirm button is only enabled once
  *     the textarea has content. `reject` behaves exactly as it always has — it is simply
  *     one entry in the declared vocabulary now, not a hardcoded second button.
- *
- * Demo runs (id starts with `demo-`) short-circuit to a no-op so the
- * preview UI doesn't hit the backend with bogus ids.
  */
-export function ApprovalPanel({ run }: ApprovalPanelProps): ReactElement {
+export function ApprovalPanel({ run }: ApprovalPanelProps): ReactElement | null {
   const attention = run.attention;
-  if (attention?.kind === 'blocked_on_child' || attention?.kind === 'blocked_on_children') {
-    const childRunIds =
-      attention.kind === 'blocked_on_child' ? [attention.childRunId] : attention.childRunIds;
+  if (attention?.kind === 'blocked_on_children') {
     return (
-      <p className="mt-2 rounded border border-warning/30 bg-warning/[0.06] p-3 text-console-12 text-warning">
-        Waiting on sub-runs: {childRunIds.join(', ')}. Review the child runs to continue.
+      <p className="mt-2 rounded border border-warning/30 bg-warning/[0.06] p-3 text-console-12">
+        <SubRunsBlock childRunIds={attention.childRunIds} projectId={run.projectId} />
       </p>
     );
   }
-  return (
-    <GateResponsePanel
-      key={JSON.stringify([run.id, run.approval?.nodeId, run.approval?.pauseId])}
-      run={run}
-    />
-  );
+  // A gate is answered by the ref its attention carries; one that is resolved or
+  // unreadable takes no answer.
+  if (attention?.kind !== 'awaiting_response') return null;
+  return <GateResponsePanel key={attention.ref} run={run} gate={attention} />;
 }
 
-function GateResponsePanel({ run }: ApprovalPanelProps): ReactElement {
+type GateAttention = Extract<NonNullable<Run['attention']>, { kind: 'awaiting_response' }>;
+
+function GateResponsePanel({
+  run,
+  gate,
+}: ApprovalPanelProps & { gate: GateAttention }): ReactElement {
   const [comment, setComment] = useState('');
   const [text, setText] = useState('');
   const [mode, setMode] = useState<Mode>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const isDemo = run.id.startsWith('demo-');
   // Signal-bearing interactive-loop gate (#2074): a bare approve finalizes the
   // node from the already-computed output (no re-run); a comment runs another
-  // iteration. Same respond call either way — the backend derives
+  // iteration. Same answer either way — the backend derives
   // finalize-vs-iterate from comment presence.
   const signalBearing = run.approval?.completionSignaled === true;
 
@@ -91,18 +90,11 @@ function GateResponsePanel({ run }: ApprovalPanelProps): ReactElement {
     setBusy(true);
     setError(null);
     try {
-      if (isDemo) {
-        await new Promise<void>(r => setTimeout(r, 300));
-      } else {
-        await skill.respondRun(
-          run.id,
-          decisionId,
-          trimmed.length > 0 ? trimmed : undefined,
-          run.approval?.pauseId === undefined
-            ? undefined
-            : { nodeId: run.approval.nodeId, pauseId: run.approval.pauseId }
-        );
-      }
+      await skill.answerAttentionItem(
+        gate.ref,
+        [decisionId],
+        trimmed.length > 0 ? trimmed : undefined
+      );
       invalidate('runs');
       invalidate(`run:${run.id}`);
       setComment('');

@@ -6,7 +6,7 @@ import { ChatStartError, connectChat } from '../../packages/chat-contract/src/in
 import { loadChatPlugins } from '../../packages/core/src/platforms/chat-plugins';
 import { chatReceiptSchema } from '../../packages/plugin-manifest/src/index';
 import { readReceipts, receiptPath } from '../../packages/plugin-manifest/src/store';
-import { inspectChatPlugin } from '../../packages/cli/src/commands/inspect-chat-plugin';
+import { inspectChatPlugin } from '../../packages/core/src/platforms/inspect-chat-plugin';
 import { IMAGE_SLACK_PLUGIN } from '../../packages/cli/src/commands/image-chat-plugin';
 
 const pluginsDir = '/.archon/plugins';

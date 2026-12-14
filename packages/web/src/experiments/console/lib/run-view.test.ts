@@ -28,6 +28,15 @@ describe('runPosition', () => {
     ).toEqual({ kind: 'starting' });
   });
 
+  test('a paused run, one waiting to start or one whose owner is gone is not said to be starting', () => {
+    expect(runPosition({ ...startingRun, status: 'paused' })).toBeNull();
+    expect(runPosition({ ...startingRun, waitingToStart: true })).toBeNull();
+    expect(runPosition({ ...startingRun, ownerObservation: 'unreachable' })).toBeNull();
+    expect(
+      runActivity({ ...startingRun, ownerObservation: 'unreachable' }, Date.now())?.kind
+    ).not.toBe('starting');
+  });
+
   test('a run between steps says how many are done', () => {
     expect(
       runPosition({
@@ -42,6 +51,19 @@ describe('runPosition', () => {
   test('a run with no progress names its active nodes, or nothing', () => {
     expect(runPosition(bareRun)).toEqual({ kind: 'nodes', names: ['implement'] });
     expect(runPosition({ ...bareRun, activeNodes: [] })).toBeNull();
+  });
+
+  test('a node waiting for a provider slot says so wherever the run names it', () => {
+    const queuedNodes = [{ node_id: 'implement', provider: 'codex' }];
+    const waiting = 'implement (waiting for a codex slot)';
+    expect(runPosition({ ...titledRun, queuedNodes })).toMatchObject({ name: waiting });
+    expect(runPosition({ ...bareRun, queuedNodes })).toEqual({ kind: 'nodes', names: [waiting] });
+    expect(
+      runPosition({ ...parallelRun, queuedNodes: [{ node_id: 'tests', provider: 'claude' }] })
+    ).toEqual({
+      kind: 'parallel',
+      names: ['code', 'tests (waiting for a claude slot)', 'docs'],
+    });
   });
 });
 

@@ -174,7 +174,8 @@ test('creation racing an independent deletion cannot reuse the run ID', async ()
         '-e',
         `import {createFileWorkflowStore} from ${JSON.stringify(join(import.meta.dir, 'store.ts'))};
 const store=await createFileWorkflowStore({root:${JSON.stringify(root)}});
-await store.deleteWorkflowRun(${JSON.stringify(run.id)});`,
+await Bun.sleep(2);
+await store.deleteOldWorkflowRuns(0);`,
       ],
       { stdout: 'pipe', stderr: 'pipe', env: { ...process.env, LOG_LEVEL: 'info' } }
     );

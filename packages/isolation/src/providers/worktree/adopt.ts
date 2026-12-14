@@ -3,6 +3,7 @@
  * is proven to belong to the same repository and to be finished.
  */
 
+import { canonicalPath } from '@archon/paths/canonical-path';
 import {
   addSafeDirectory,
   execFileAsync,
@@ -21,7 +22,7 @@ import type { BranchName, RepoPath, WorktreePath } from '@archon/git';
 import { IsolationFailure } from '../../errors';
 import type { IsolationRequest, WorktreeCreationEnvironment } from '../../types';
 import { isPRIsolationRequest } from '../../types';
-import { refuseUnfinishedWorktree } from './setup-lock';
+import { markSafeDirectoryGrant, refuseUnfinishedWorktree } from './setup-lock';
 import { getForkReviewBranch, getLog } from './shared';
 
 /**
@@ -63,12 +64,14 @@ async function adoptAtPath(
   worktreePath: WorktreePath,
   exactBranch: BranchName | undefined
 ): Promise<WorktreeCreationEnvironment> {
-  await addSafeDirectory(toRepoPath(worktreePath));
+  // Under the canonical path, the form destroy removes the entry by.
+  const addedSafeDirectory = await addSafeDirectory(toRepoPath(await canonicalPath(worktreePath)));
   // Two clones of the same remote resolve to the same worktree base dir, so a
   // worktree created from clone A is visible from clone B. Refusing it is safer
   // than falling through to createNewBranch (which would report a confusing
   // "branch already exists" cascade) or silently adopting.
   await verifySameRepository(request, branchName, worktreePath);
+  if (addedSafeDirectory) await markSafeDirectoryGrant(worktreePath);
 
   const expectedBranch =
     exactBranch ?? (request.workflowType === 'task' ? request.taskBranch?.branch : undefined);
@@ -154,17 +157,20 @@ export async function findRegisteredWorktree(
   branchName: BranchName,
   requireExactBranch = false
 ): Promise<WorktreeCreationEnvironment | null> {
-  const worktreePath = requireExactBranch
+  const listedPath = requireExactBranch
     ? ((await listWorktrees(request.canonicalRepoPath)).find(
         worktree => worktree.branch === branchName
       )?.path ?? null)
     : await findWorktreeByBranch(request.canonicalRepoPath, branchName);
-  if (!worktreePath) {
+  if (!listedPath) {
     return null;
   }
+  // The form the record stores (`canonicalPath`), whatever spelling Git printed it in.
+  const worktreePath = toWorktreePath(await canonicalPath(listedPath));
 
-  await addSafeDirectory(toRepoPath(worktreePath));
+  const addedSafeDirectory = await addSafeDirectory(toRepoPath(worktreePath));
   await verifySameRepository(request, branchName, worktreePath);
+  if (addedSafeDirectory) await markSafeDirectoryGrant(worktreePath);
   return adoptWorktree(worktreePath, branchName, request, 'branch');
 }
 

@@ -33,6 +33,20 @@ export type WebPushSubscription = z.infer<typeof webPushSubscriptionSchema>;
 export type WebPushSubscriptionRow = z.infer<typeof webPushSubscriptionRowSchema>;
 
 export const webPushPayloadSchema = z
-  .object({ runId: z.string(), workflowName: z.string(), kind: attentionNoticeKindSchema })
+  .discriminatedUnion('kind', [
+    z.object({
+      runId: z.string(),
+      workflowName: z.string(),
+      kind: attentionNoticeKindSchema.exclude(['stalled']),
+    }),
+    z.object({
+      runId: z.string(),
+      workflowName: z.string(),
+      kind: attentionNoticeKindSchema.extract(['stalled']),
+      nodeId: z.string(),
+      /** Names of the open tools; never a call's title or command line. */
+      tools: z.array(z.string()),
+    }),
+  ])
   .openapi('WebPushPayload');
 export type WebPushPayload = z.infer<typeof webPushPayloadSchema>;

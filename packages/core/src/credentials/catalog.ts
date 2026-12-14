@@ -4,24 +4,20 @@
  * The connectable-credential surface is the union of every registered agent's
  * `credentials` declaration — there is no hand-maintained list. Each entry
  * records which agents consume the vendor, powering the agent → credential
- * matrix in GET /api/auth/providers and the connect-time validation.
+ * matrix (GET /api/auth/providers and the boot credential warning) and the
+ * connect-time validation.
  *
  * Requires the provider registry to be bootstrapped (registerHostProviders) —
  * all process entrypoints do this before serving requests.
  */
-import { existsSync } from 'node:fs';
-import { homedir } from 'node:os';
-import { join } from 'node:path';
-import {
-  getRegisteredProviders,
-  PI_PROVIDER_ENV_VARS,
-  type CredentialKind,
-} from '@archon/providers';
+import { getRegisteredProviders, type CredentialKind } from '@archon/providers';
 import {
   consumesStoredCredential,
+  hasInstallCredentialEnv,
   type CredentialSpec,
   type StoredCredentialKind,
 } from '@archon/provider-contract';
+import { isAmbientConfigured } from './ambient';
 import { KNOWN_VENDORS, normalizeCredentialVendor } from './delivery';
 import { SUBSCRIPTION_PROVIDERS } from './oauth-providers';
 
@@ -36,8 +32,8 @@ export interface VendorCatalogEntry {
 
 /**
  * Build the vendor catalog from the registry's static credential declarations.
- * Agents with a `dynamic` catalog (OpenCode) contribute nothing here — their
- * surface is resolved at runtime via their own introspection endpoint.
+ * Agents with a `dynamic` catalog contribute nothing here — they resolve their
+ * credentials at runtime.
  *
  * Throws when a registration declares an `api_key` vendor the delivery map
  * cannot deliver — that is a registration bug and must fail loud, not surface
@@ -124,97 +120,55 @@ export interface AgentCredentialStatus {
 }
 
 /**
- * One agent's credential surface + readiness.
+ * Whether an agent has a credential Archon can see. `not_checked` means Archon sees no
+ * stored connection, env credential or ambient chain for it, and the provider's own
+ * login (`IAgentProvider.checkCredential`, which every provider implements) was not
+ * run: a native `claude /login` or `codex login` may still authenticate it. This
+ * function never runs that check.
  */
-export interface AgentCredentialMatrixEntry {
+export type AgentReadiness = 'ready' | 'not_checked';
+
+interface AgentCredentialMatrixBase {
   id: string;
   displayName: string;
-  catalog: 'static' | 'dynamic';
-  /**
-   * Whether at least one credential is `usable`. Always false for `dynamic` agents —
-   * their surface is only knowable from their own runtime introspection.
-   */
-  ready: boolean;
   credentials: AgentCredentialStatus[];
 }
 
 /**
- * Env vars, beyond the vendor's API-key var, whose presence means the install env already
- * authenticates `agent` for the vendor. Scoped per agent: Pi never reads the Claude SDK's
- * variables, so a `CLAUDE_CODE_OAUTH_TOKEN`-only install leaves Pi unauthenticated.
+ * One agent's credential surface + readiness. A `dynamic` agent resolves its
+ * credentials at runtime, so its `credentials` is empty and it carries no readiness.
  */
-const EXTRA_INSTALL_ENV_VARS: Record<string, Record<string, string[]>> = {
-  // CLAUDE_API_KEY: read by the native Claude provider (and set by Archon's
-  // own anthropic api_key delivery) — an install configured with only this
-  // var is authenticated.
-  claude: { anthropic: ['CLAUDE_API_KEY', 'CLAUDE_CODE_OAUTH_TOKEN'] },
-};
-
-function hasInstallEnv(agent: string, vendor: string): boolean {
-  const vars = [
-    ...(PI_PROVIDER_ENV_VARS[vendor] ?? []),
-    ...(EXTRA_INSTALL_ENV_VARS[agent]?.[vendor] ?? []),
-  ];
-  return vars.some(v => !!process.env[v]);
-}
+export type AgentCredentialMatrixEntry =
+  | (AgentCredentialMatrixBase & { catalog: 'static'; readiness: AgentReadiness })
+  | (AgentCredentialMatrixBase & { catalog: 'dynamic' });
 
 /**
- * Ambient cloud-credential detection (status-only, mirrors pi-ai's
- * env-api-keys logic). Never reads or returns secret values.
- */
-function isAmbientConfigured(vendor: string): boolean {
-  if (vendor === 'amazon-bedrock') {
-    return !!(
-      process.env.AWS_PROFILE ||
-      (process.env.AWS_ACCESS_KEY_ID && process.env.AWS_SECRET_ACCESS_KEY) ||
-      process.env.AWS_BEARER_TOKEN_BEDROCK ||
-      process.env.AWS_CONTAINER_CREDENTIALS_RELATIVE_URI ||
-      process.env.AWS_CONTAINER_CREDENTIALS_FULL_URI ||
-      process.env.AWS_WEB_IDENTITY_TOKEN_FILE
-    );
-  }
-  if (vendor === 'google-vertex') {
-    const adcPath =
-      process.env.GOOGLE_APPLICATION_CREDENTIALS ||
-      join(homedir(), '.config', 'gcloud', 'application_default_credentials.json');
-    const hasAdc = existsSync(adcPath);
-    const hasProject = !!(process.env.GOOGLE_CLOUD_PROJECT || process.env.GCLOUD_PROJECT);
-    const hasLocation = !!process.env.GOOGLE_CLOUD_LOCATION;
-    return hasAdc && hasProject && hasLocation;
-  }
-  return false;
-}
-
-/**
- * Build the per-agent credential matrix for the grouped
- * GET /api/auth/providers response. `connections` is the calling user's stored
- * credential metadata (no secrets); pass [] when per-user keys are disabled —
- * install-env and ambient detection still populate readiness.
+ * Build the per-agent credential matrix. This is the one place that decides whether
+ * an agent has a credential Archon can see: GET /api/auth/providers renders it and
+ * the server's boot check warns from it. `connections` is the calling user's stored
+ * credential metadata (no secrets); pass [] when per-user keys are disabled or at
+ * boot. `env` is the environment the install credentials and ambient chains are
+ * read from.
  */
 export function buildAgentCredentialMatrix(
-  connections: { provider: string; kind: StoredCredentialKind }[]
+  connections: { provider: string; kind: StoredCredentialKind }[],
+  env: Record<string, string | undefined>
 ): AgentCredentialMatrixEntry[] {
   const connectedByVendor = new Map<string, StoredCredentialKind>(
     connections.map(c => [normalizeCredentialVendor(c.provider), c.kind])
   );
-  return getRegisteredProviders().map(reg => {
+  return getRegisteredProviders().map((reg): AgentCredentialMatrixEntry => {
     if (reg.credentials.kind !== 'static') {
-      return {
-        id: reg.id,
-        displayName: reg.displayName,
-        catalog: 'dynamic' as const,
-        ready: false,
-        credentials: [],
-      };
+      return { id: reg.id, displayName: reg.displayName, catalog: 'dynamic', credentials: [] };
     }
     const catalog = reg.credentials;
     const credentials = catalog.specs.map((spec): AgentCredentialStatus => {
       const connected = connectedByVendor.get(spec.vendor) ?? null;
       const connectionConsumed =
         connected !== null && consumesStoredCredential(catalog, spec.vendor, connected);
-      const installEnv = hasInstallEnv(reg.id, spec.vendor);
+      const installEnv = hasInstallCredentialEnv(spec, env);
       const ambientConfigured = spec.kinds.includes('ambient')
-        ? isAmbientConfigured(spec.vendor)
+        ? isAmbientConfigured(spec.vendor, env)
         : undefined;
       return {
         vendor: spec.vendor,
@@ -232,8 +186,8 @@ export function buildAgentCredentialMatrix(
     return {
       id: reg.id,
       displayName: reg.displayName,
-      catalog: 'static' as const,
-      ready: credentials.some(s => s.usable),
+      catalog: 'static',
+      readiness: credentials.some(s => s.usable) ? 'ready' : 'not_checked',
       credentials,
     };
   });

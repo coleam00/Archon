@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import { join } from 'node:path';
+import { homedir } from 'node:os';
+import { isAbsolute, join } from 'node:path';
 
 import { declaredSkillRoots, type SkillDiscovery } from './skills';
 
@@ -58,5 +59,12 @@ describe('declaredSkillRoots', () => {
         env: { STUB_CONFIG_DIR: '/ignored' },
       })
     ).toEqual([join('/home/u', '.agents/skills')]);
+  });
+
+  test('an empty HOME still gives absolute user roots', () => {
+    process.env.HOME = '';
+    const roots = declaredSkillRoots(discovery, '/repo', { includeProject: false });
+    expect(roots.every(root => isAbsolute(root))).toBe(true);
+    expect(roots).toEqual([join(homedir(), '.stub', 'skills')]);
   });
 });

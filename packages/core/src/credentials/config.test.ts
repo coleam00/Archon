@@ -3,7 +3,7 @@ import { describe, test, expect, beforeEach, afterEach } from 'bun:test';
 import { tmpdir } from 'os';
 import { join } from 'path';
 import { mkdirSync, rmSync } from 'fs';
-import { isPerUserProviderKeysEnabled, assertProviderKeysKeyAtBoot } from './config';
+import { assertProviderKeysKeyAtBoot } from './config';
 import { isPerUserGitHubEnabled } from '../github-auth/config';
 import { clearLocalKeyCache } from '../utils/token-crypto';
 
@@ -31,24 +31,6 @@ afterEach(() => {
 });
 
 describe('credentials/config', () => {
-  describe('isPerUserProviderKeysEnabled', () => {
-    test('true when TOKEN_ENCRYPTION_KEY is set', () => {
-      expect(isPerUserProviderKeysEnabled({ TOKEN_ENCRYPTION_KEY: VALID_KEY })).toBe(true);
-    });
-
-    test('true without TOKEN_ENCRYPTION_KEY (auto-key enabled by default)', () => {
-      expect(isPerUserProviderKeysEnabled({})).toBe(true);
-    });
-
-    test('true with an empty TOKEN_ENCRYPTION_KEY (auto-key fallback)', () => {
-      expect(isPerUserProviderKeysEnabled({ TOKEN_ENCRYPTION_KEY: '' })).toBe(true);
-    });
-
-    test('GITHUB_APP_ID alone does not gate the AI vault (independent gate)', () => {
-      expect(isPerUserProviderKeysEnabled({ GITHUB_APP_ID: '1' })).toBe(true);
-    });
-  });
-
   describe('assertProviderKeysKeyAtBoot', () => {
     test('succeeds on a fresh install (auto-generates the local key file)', () => {
       expect(() => assertProviderKeysKeyAtBoot({})).not.toThrow();

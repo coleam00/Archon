@@ -1,4 +1,3 @@
-import type { WireWorkflowDefinition } from '../builder/types/wire';
 import type { components } from '@/lib/api.generated';
 
 /**
@@ -19,7 +18,9 @@ export type WorkflowSource = components['schemas']['WorkflowSource'];
  * rendering. A run supplies values for these; an omitted name takes `default`, and a
  * `required` one with no value is refused before the run starts (#2554).
  */
-type WorkflowInputSpec = NonNullable<components['schemas']['WorkflowDefinition']['inputs']>[string];
+type WorkflowInputSpec = NonNullable<
+  components['schemas']['WorkflowListDefinition']['inputs']
+>[string];
 
 export interface WorkflowInput {
   name: string;
@@ -29,14 +30,12 @@ export interface WorkflowInput {
 }
 
 export interface Workflow {
-  name: components['schemas']['WorkflowDefinition']['name'];
-  description: components['schemas']['WorkflowDefinition']['description'] | null;
+  name: components['schemas']['WorkflowListDefinition']['name'];
+  description: components['schemas']['WorkflowListDefinition']['description'] | null;
   /**
-   * Where the workflow came from. Known values carry `WorkflowSource` literals
-   * so the downstream helpers (`isReadOnlySource`, `saveTargetFor`) keep their
-   * type-narrowed callers; the `(string & {})` widening surfaces an
-   * unrecognised value verbatim rather than collapsing it to `'bundled'`,
-   * which would silently mark it read-only and turn Save into Save-as
+   * Where the workflow came from. Known values carry `WorkflowSource` literals;
+   * the `(string & {})` widening surfaces an unrecognised value verbatim rather
+   * than collapsing it to `'bundled'`, which would misreport where it lives
    * (#2578). The `& {}` keeps the known literals visible in autocomplete.
    */
   source: WorkflowSource | (string & {});
@@ -50,8 +49,10 @@ export interface Workflow {
   inputs: WorkflowInput[];
 }
 
-type RawWorkflowShape = Pick<components['schemas']['WorkflowDefinition'], 'name'> &
-  Partial<Pick<components['schemas']['WorkflowDefinition'], 'description' | 'inputs' | 'returns'>>;
+type RawWorkflowShape = Pick<components['schemas']['WorkflowListDefinition'], 'name'> &
+  Partial<
+    Pick<components['schemas']['WorkflowListDefinition'], 'description' | 'inputs' | 'returns'>
+  >;
 type RawWorkflowEntry = Pick<components['schemas']['WorkflowListEntry'], 'parseWarnings'> & {
   workflow: RawWorkflowShape;
   source: Workflow['source'];
@@ -62,7 +63,7 @@ export function toWorkflow(raw: RawWorkflowEntry): Workflow {
   // sort + badge — project (repo-local) > global (home-scoped
   // `~/.archon/workflows`) > bundled (defaults shipped with Archon) — but
   // an unrecognised value must not be collapsed to `'bundled'` (that would
-  // mark it read-only and turn Save into Save-as, #2578). Mirrors
+  // misreport where it lives, #2578). Mirrors
   // `groupCommandsBySource` in `@/lib/command-groups.ts` (#2570): surface
   // unknown values rather than hide them.
   const src: WorkflowSource | (string & {}) = raw.source;
@@ -93,29 +94,3 @@ export interface WorkflowListResult {
   workflows: Workflow[];
   recommended: components['schemas']['WorkflowListResponse']['recommended'];
 }
-
-/** Normalized result of `loadWorkflow`. */
-export interface LoadedWorkflow {
-  definition: WireWorkflowDefinition;
-  filename: components['schemas']['GetWorkflowResponse']['filename'];
-  /**
-   * Where the workflow came from. Same widening rationale as
-   * `Workflow.source`: an unrecognised value reaches the editor
-   * verbatim and the downstream helpers (`isReadOnlySource`, `saveTargetFor`)
-   * — both accepting `string` — decide what to do with it.
-   */
-  source: Workflow['source'];
-}
-
-/**
- * An installed-pack workflow (`owner/plugin:entrypoint`). The server resolves it through
- * the catalog and returns no authored form, so the builder shows it as read-only instead
- * of opening an editor on it.
- */
-export interface InstalledPackWorkflow {
-  installedPack: true;
-  name: components['schemas']['WorkflowDefinition']['name'];
-}
-
-/** What `loadWorkflow` resolves to: a definition to edit, or a pack workflow that has none. */
-export type WorkflowLoad = LoadedWorkflow | InstalledPackWorkflow;

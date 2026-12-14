@@ -17,7 +17,7 @@ import { trackTempRoots } from '@archon/paths/test-utils';
 import {
   runLiveOwnerPath,
   isRunOwnedByThisProcess,
-  isRunOwnerAnswering,
+  probeRunOwner,
 } from '@archon/core/services/run-live-owner';
 import { createWorkflowOperations } from '@archon/core/operations/workflow-operations';
 import { commit, createFileWorkflowStore } from '@archon/workflows/file-store';
@@ -179,7 +179,7 @@ function stubOwner(pid: number, windowsJob?: string): Server {
  * ready. Its fixture directory's name is on the command line of every process in its tree.
  */
 async function startWindowsRunOwner(
-  mode: 'orphan' | 'orphan-exit' | 'trigger-exit' | 'spawner' | 'nested' | 'nested-approve'
+  mode: 'orphan' | 'orphan-exit' | 'trigger-exit' | 'spawner' | 'nested' | 'nested-answer'
 ): Promise<{
   runId: string;
   dir: string;
@@ -228,12 +228,11 @@ function cancellationOperations(
   beforeRecord: () => Promise<void>
 ) {
   const unused = async (): Promise<never> => {
-    throw new Error('Unexpected isolation or delete operation');
+    throw new Error('Unexpected isolation operation');
   };
   return createWorkflowOperations({
     store: {
       ...store,
-      deleteWorkflowRun: unused,
       cancelWorkflowRun: async (...args) => {
         await beforeRecord();
         return store.cancelWorkflowRun(...args);
@@ -243,7 +242,7 @@ function cancellationOperations(
     getUserRole: async () => undefined,
     requestDetachedRunStop,
     isRunOwnedByThisProcess,
-    isRunOwnerAnswering,
+    probeRunOwner,
     reclaimRunWorktree: unused,
     reclaimContainerEnv: unused,
   });
@@ -558,7 +557,7 @@ describe('detached run tree stop', () => {
     RACING_STOP_TEST_TIMEOUT_MS
   );
 
-  for (const mode of ['nested', 'nested-approve'] as const) {
+  for (const mode of ['nested', 'nested-answer'] as const) {
     windowsOnly(
       `leaves a Windows ${mode} run running and owned when its launcher is cancelled`,
       async () => {

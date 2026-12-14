@@ -1,5 +1,5 @@
 import type { paths } from '../../../lib/api.generated';
-import { requestJson, buildApiUrl, HttpError } from '../lib/http';
+import { requestJson, buildApiUrl, failedResponse } from '../lib/http';
 import { toConversationSummary, type ConversationSummary } from '../primitives/conversation';
 
 /**
@@ -74,26 +74,7 @@ export async function sendMessage(
     form.append(filesKey, file, file.name);
   }
   const res = await fetch(url, { method: 'POST', body: form });
-  if (!res.ok) {
-    const text = await res.text().catch(() => '');
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(text);
-    } catch {
-      /* not JSON */
-    }
-    const error: SendMessageError['error'] | undefined =
-      typeof parsed === 'object' &&
-      parsed !== null &&
-      'error' in parsed &&
-      typeof parsed.error === 'string'
-        ? parsed.error
-        : undefined;
-    const raw = error ?? (text.length > 0 ? text : `HTTP ${res.status.toString()}`);
-    const msg = raw.length > 200 ? `${raw.slice(0, 200)}...` : raw;
-    const path = new URL(url, window.location.origin).pathname;
-    throw new HttpError(res.status, path, msg);
-  }
+  if (!res.ok) throw await failedResponse(res, url);
   return ((await res.json()) as SendMessageResponse).turnId;
 }
 
@@ -102,8 +83,6 @@ type SendMessageResponse =
 
 type SendMessageMultipart =
   paths['/api/conversations/{id}/message']['post']['requestBody']['content']['multipart/form-data'];
-type SendMessageError =
-  paths['/api/conversations/{id}/message']['post']['responses'][400]['content']['application/json'];
 
 /** Stop the reply `turnId` names. Resolves whether it was stopped. */
 export async function cancelConversation(

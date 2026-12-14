@@ -166,21 +166,3 @@ export function stageHandOffs(
       toLabel: view.stages.find(stage => stage.id === arrow.to)?.label ?? stageWords(arrow.to),
     }));
 }
-
-/** One graph stage of a map stage and its steps, by step id in the graph's order. */
-export interface StageWorkflowSteps {
-  workflow: string;
-  /** Undefined when the graph has no such stage. */
-  steps: string[] | undefined;
-}
-
-/** The steps of each graph stage a map stage lists, from the graph. */
-export function stageSteps(
-  stage: { workflows: readonly string[] },
-  graph: PackGraph
-): StageWorkflowSteps[] {
-  return stage.workflows.map(workflow => {
-    const found = graph.stages.find(entry => entry.workflow === workflow);
-    return { workflow, steps: found?.nodes.map(node => node.id) };
-  });
-}

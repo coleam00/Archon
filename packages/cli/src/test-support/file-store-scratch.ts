@@ -12,7 +12,7 @@ import * as connection from '@archon/core/db/connection';
 import { clearPlatformPolicies, setPlatformPolicies } from '@archon/core/platforms/registry';
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
 import { registerGitHubAppAuthProvider } from '@archon/core/workflows/store-adapter';
-import { getLogLevel, setLogLevel } from '@archon/paths';
+import { getArchonConfigPath, getLogLevel, setLogLevel } from '@archon/paths';
 import { removeTempTree } from '@archon/paths/test-utils';
 import { clearRegistry } from '@archon/providers';
 import { ClaudeProvider } from '@archon/providers/claude/provider';
@@ -21,17 +21,13 @@ import { createFileWorkflowStore } from '@archon/workflows/file-store';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import * as workflowCommands from '../commands/workflow';
 import {
-  runWorkflowAbandon,
-  runWorkflowAnswer,
-  runWorkflowApprove,
   runWorkflowCleanup,
   runWorkflowGet,
-  runWorkflowReject,
-  runWorkflowRespond,
   runWorkflowResume,
   runWorkflowRuns,
   type WorkflowRoute,
 } from '../routes/workflow';
+import { operatorCliOperations, runOperation } from '../routes/operator-operations';
 import { runWorkflowRun } from '../routes/workflow-run';
 import { createCliWorkflowHost } from '../utils/workflow-host';
 import { captureCommand, captureWorkflowCommand } from './command';
@@ -75,7 +71,7 @@ export function fixture(config = 'store: files\n'): Fixture {
     home = join(root, 'home');
   mkdirSync(join(project, '.archon/workflows'), { recursive: true });
   mkdirSync(home);
-  writeFileSync(join(home, 'config.yaml'), config);
+  writeFileSync(getArchonConfigPath(home), config);
   writeFileSync(
     join(project, '.archon/workflows/portable.yaml'),
     `name: portable
@@ -99,9 +95,6 @@ nodes:
   );
   Object.assign(process.env, {
     ARCHON_HOME: home,
-    GITHUB_APP_ID: '',
-    GITHUB_APP_PRIVATE_KEY: '',
-    GITHUB_APP_PRIVATE_KEY_PATH: '',
     GITHUB_APP_CLIENT_ID: '',
     TOKEN_ENCRYPTION_KEY: '',
     ARCHON_USER_ID: 'file-operator',
@@ -167,12 +160,10 @@ export const routes = {
   runs: runWorkflowRuns,
   get: runWorkflowGet,
   resume: runWorkflowResume,
-  abandon: runWorkflowAbandon,
+  abandon: (route: WorkflowRoute) => runOperation(route, operatorCliOperations, 'run_abandon'),
   cleanup: runWorkflowCleanup,
-  answer: runWorkflowAnswer,
-  respond: runWorkflowRespond,
-  approve: runWorkflowApprove,
-  reject: runWorkflowReject,
+  // `workflow answer` is the operator operation's, by ref.
+  answer: (route: WorkflowRoute) => runOperation(route, operatorCliOperations, 'answer'),
 } as const;
 /**
  * `archon workflow <positionals> <values>` through its route, as cli.ts dispatches it once

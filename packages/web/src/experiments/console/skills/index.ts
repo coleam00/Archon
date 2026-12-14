@@ -9,7 +9,6 @@
 
 export * from './projects';
 export * from './workflows';
-export * from './worktrees';
 export * from './runs';
 export * from './metrics';
 export * from './forge';
@@ -21,5 +20,3 @@ export * from './settings';
 export * from './providers';
 export * from './github';
 export * from './providerKeys';
-
-export { HttpError } from '../lib/http';

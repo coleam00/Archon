@@ -201,6 +201,7 @@ describe('workflowRunCommand — dry-run', () => {
       const dryRun = await import('@archon/workflows/dry-run');
       (core.loadConfig as ReturnType<typeof mock>).mockResolvedValueOnce({
         assistant: 'claude',
+        assistants: {},
         tiers: {},
         aliases: {},
       });

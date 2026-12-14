@@ -44,6 +44,7 @@ export function registerStructuredOutputTests() {
       mockGetAgentProviderDag.mockImplementation(() => ({
         sendQuery: mockSendQueryDag,
         checkCredential: async () => ({ state: 'not_checked' as const, source: 'native' as const }),
+        listModels: async () => ({ state: 'unsupported' as const }),
         getType: () => 'claude',
         getCapabilities: mockClaudeCapabilities,
       }));
@@ -68,7 +69,7 @@ export function registerStructuredOutputTests() {
                 sessionId: 's',
                 tokens: usage,
                 cost: 0.1,
-                text: '<promise>COMPLETE</promise>',
+                text: 'Done.',
               };
             } else {
               yield {
@@ -78,7 +79,7 @@ export function registerStructuredOutputTests() {
                 ...(unknown ? { tokensUnknown: true } : { tokens: usage }),
                 ...(reask
                   ? { structuredOutput: calls === 1 ? {} : { done: true } }
-                  : { text: calls === 3 ? '<promise>COMPLETE</promise>' : 'Keep working.' }),
+                  : { text: calls === 3 ? 'Done.' : 'Keep working.' }),
               };
             }
           });
@@ -104,7 +105,13 @@ export function registerStructuredOutputTests() {
                     prompt: 'Work.',
                     fresh_context: false,
                     max_iterations: 3,
-                    ...(reask ? { until_field: 'done' } : { until: 'COMPLETE' }),
+                    ...(reask
+                      ? { until_field: 'done' }
+                      : {
+                          // The cwd counts iterations; the stream run completes on the
+                          // first, the iterations run on the third.
+                          until_bash: `echo >> iterations; test $(wc -l < iterations) -ge ${mode === 'stream' ? 1 : 3}`,
+                        }),
                   },
                 };
           }
@@ -130,6 +137,69 @@ export function registerStructuredOutputTests() {
             mode === 'stream' ? 0.4 : reask ? 0.2 : 0.3
           );
           expect(store.completeWorkflowRun).toHaveBeenCalled();
+        });
+      }
+    }
+
+    // Pi corrects in a fresh session: an agent node sums turns over its passes, as a loop iteration does.
+    for (const kind of ['agent', 'loop'] as const) {
+      for (const passes of [[5, 1], [3]]) {
+        it(`sums ${kind} node turns over ${passes.length} structured-output pass(es)`, async () => {
+          let calls = 0;
+          mockSendQueryDag.mockImplementation(async function* () {
+            calls++;
+            yield {
+              type: 'result',
+              sessionId: 's',
+              cost: 0.01,
+              numTurns: passes[calls - 1],
+              structuredOutput: calls === passes.length ? { done: true } : {},
+            };
+          });
+          const store = createMockStore();
+          const outputFormat = {
+            type: 'object',
+            properties: { done: { type: 'boolean' } },
+            required: ['done'],
+          };
+          const work: DagNode =
+            kind === 'agent'
+              ? {
+                  id: 'work',
+                  kind: 'agent',
+                  source: { kind: 'inline', prompt: 'Work.' },
+                  output_format: outputFormat,
+                }
+              : {
+                  id: 'work',
+                  kind: 'loop',
+                  output_format: outputFormat,
+                  loop: {
+                    prompt: 'Work.',
+                    fresh_context: false,
+                    max_iterations: 1,
+                    until_field: 'done',
+                  },
+                };
+          await executeDagWorkflow(
+            dagOptions({
+              deps: createMockDeps(store),
+              cwd: testDir,
+              workflow: { name: 'reask-turns', nodes: [work] },
+              workflowRun: makeWorkflowRun('reask-turns-run'),
+              workflowProvider: 'pi',
+              config: { ...minimalConfig, assistant: 'pi' },
+            })
+          );
+          const turns = passes.reduce((sum, n) => sum + n, 0);
+          expect(calls).toBe(passes.length);
+          const completed = persistedEvents(store).find(
+            event => event.event_type === 'node_completed' && event.step_name === 'work'
+          );
+          expect(completed?.data?.num_turns).toBe(turns);
+          expect(completed?.data?.cost_usd).toBeCloseTo(0.01 * passes.length);
+          const record = completed && readNodeRecordEvent({ ...completed, data: completed.data });
+          expect(record?.metadata?.spend.numTurns).toEqual({ source: 'provider', value: turns });
         });
       }
     }
@@ -229,7 +299,7 @@ export function registerStructuredOutputTests() {
               kind: 'loop',
               loop: {
                 prompt: 'Work.',
-                until: 'COMPLETE',
+                until_bash: 'true',
                 fresh_context: false,
                 max_iterations: 3,
                 interactive: true,
@@ -244,7 +314,7 @@ export function registerStructuredOutputTests() {
             sessionId: 's',
             cost: 0.1,
             tokensUnknown: true,
-            text: '<promise>COMPLETE</promise>',
+            text: 'Done.',
           };
         });
         const store = createMockStore();
@@ -264,7 +334,7 @@ export function registerStructuredOutputTests() {
             sessionId: 's',
             cost: 0.2,
             tokens: { input: 170, output: 20, cacheRead: 30, cacheWrite: 40 },
-            text: '<promise>COMPLETE</promise>',
+            text: 'Done.',
           };
         });
         const resumedStore = createMockStore();
@@ -407,6 +477,7 @@ export function registerStructuredOutputTests() {
       mockGetAgentProviderDag.mockImplementation(() => ({
         sendQuery: mockSendQueryDag,
         checkCredential: async () => ({ state: 'not_checked' as const, source: 'native' as const }),
+        listModels: async () => ({ state: 'unsupported' as const }),
         getType: () => 'codex',
         getCapabilities: mockCodexCapabilities,
       }));
@@ -494,6 +565,7 @@ export function registerStreamingTests() {
       mockGetAgentProviderDag.mockImplementation(() => ({
         sendQuery: mockSendQueryDag,
         checkCredential: async () => ({ state: 'not_checked' as const, source: 'native' as const }),
+        listModels: async () => ({ state: 'unsupported' as const }),
         getType: () => 'claude',
         getCapabilities: mockClaudeCapabilities,
       }));

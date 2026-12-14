@@ -3,15 +3,18 @@
  */
 import { z } from 'zod';
 import {
+  acceptedGateDecisions,
   type ApprovalContext,
   isApprovalContext,
   isGateResolved,
   isRecognizedSuspendReason,
 } from './approval-context';
+import { readChildBlock } from './child-block';
 import { pauseContextsAreHistory, readPauseCause } from './pause-cause';
-import { attentionOccurrence, gateOccurrence } from './pause-occurrence';
+import { waitOccurrence, gateOccurrence } from './pause-occurrence';
 import { isContainerRun, readSourceRelease } from './run-metadata';
 import { readContinuationGiveUp } from './continuation-give-up';
+import { runItemRef } from './run-item-ref';
 import {
   isTerminalRunStatus,
   terminalWorkflowRunStatusSchema,
@@ -31,6 +34,7 @@ import {
   type AttentionRecommendation,
 } from './wait-node';
 import type { WorkflowRun } from './workflow-run';
+import { approvalDecisionConfigSchema } from './gate-node';
 
 // ---------------------------------------------------------------------------
 // RunAttention — "what does this run need from outside, if anything"
@@ -86,8 +90,7 @@ export type GateAddress = z.infer<typeof gateAddressSchema>;
  * `malformed_tool_call_attention`, `malformed_gate`, `unrecognized_gate_type`,
  * `child_pointer_missing`, and `source_release_not_continued` come from
  * `runAttention` itself. `child_run_missing` and `child_chain_too_deep` can only be
- * produced by a reader that follows a `blocked_on_child` or `blocked_on_children`
- * pointer into the store (`resolveRunAttention`); the projection is pure and never does.
+ * produced by a reader that follows a `blocked_on_children` pointer into the store (`resolveRunAttention`); the projection is pure and never does.
  */
 export const runAttentionUnreadableReasonSchema = z.enum([
   'malformed_tool_call_attention',
@@ -122,6 +125,10 @@ const nonTerminalRunAttentionSchemas = [
     respondTo: gateAddressSchema,
     message: z.string(),
     occurrence: z.string(),
+    /** The ref the pause is answered by (`runItemRef`). */
+    ref: z.string(),
+    /** The decisions the gate accepts (`acceptedGateDecisions`). */
+    decisions: z.array(approvalDecisionConfigSchema),
   }),
   z.object({
     kind: z.literal('attention'),
@@ -129,6 +136,8 @@ const nonTerminalRunAttentionSchemas = [
     nodeId: z.string(),
     message: z.string(),
     occurrence: z.string(),
+    /** The ref the wait is answered by (`runItemRef`). */
+    ref: z.string(),
     form: attentionFormSchema,
     options: z.array(attentionOptionSchema),
     /** The option with id `other` is the reserved one: an answer choosing it needs text. */
@@ -140,12 +149,6 @@ const nonTerminalRunAttentionSchemas = [
     runId: z.string(),
     nodeId: z.string(),
     resumeAt: z.string().datetime(),
-  }),
-  z.object({
-    kind: z.literal('blocked_on_child'),
-    runId: z.string(),
-    childRunId: z.string(),
-    nodeId: z.string(),
   }),
   z.object({
     kind: z.literal('blocked_on_children'),
@@ -186,16 +189,14 @@ export const runAttentionSchema = createRunAttentionSchema(z.date());
  * `usage_limit` is a run paused on a provider usage limit, or on a rate limit that
  * outlasted its retries: it needs no answer and tries again by itself at `resumeAt`, but an operator may still resume it sooner, cancel it or abandon it.
  *
- * `blocked_on_child` is deliberately NOT an answer to "does someone need to respond".
- * A parent pauses blocked on a child whether that child is sitting on its own gate
- * or merely still running (`pauseParentOnChild` is reached from two sites in
- * `executeWorkflowNode`, the second on a child that is `paused`, `running`, OR `pending`),
- * and the parent row cannot tell those apart. Claiming `awaiting_response` here would
- * wake a host for normal progress; returning null would strand one when the child
- * really is on a gate. So the projection reports what it knows — this run is blocked
- * on that child — and a reader with database access resolves the chain.
- * `blocked_on_children` is the same for a fan-out node waiting on several children:
- * each child is its own queue item, never the parent's.
+ * `blocked_on_children` is deliberately NOT an answer to "does someone need to respond".
+ * A `workflow:` node blocks its run on one sub-run, a `fan_out` node on several, whether
+ * each is sitting at its own pause or merely still running, and the parent row cannot
+ * tell those apart (`readChildBlock`). Claiming `awaiting_response` here would wake a
+ * host for normal progress; returning null would strand one when a child really waits
+ * on an answer. So the projection reports what it knows — this run is blocked on those
+ * children — and a reader with database access resolves the chain. Each child is its own
+ * queue item, never the parent's.
  */
 export type RunAttention = z.infer<typeof runAttentionSchema>;
 
@@ -249,8 +250,7 @@ export function attentionChoiceSummary(
  * changes it commits an event, which the attention watch uses only as a wake, because
  * a delivered event can later be retracted by recovery.
  *
- * Consumed by `assertApprovable`/`assertRejectable`, the server approve/reject/respond
- * routes, the orchestrator's paused-gate prompt section, `waitForRunAttention`, and the
+ * Consumed by gate answer admission, the orchestrator's paused-gate prompt section, `waitForRunAttention`, and the
  * attention queue (`attention-queue.ts`).
  * Before this existed each of those re-derived the same four steps independently, in
  * three different orders, and the load-bearing "act on the child, not this run"
@@ -290,7 +290,10 @@ function runningAttention(run: RunAttentionInput, now: number): RunAttention | n
       };
 }
 
-/** A paused run is released, paused by an operator, waiting, or at a gate, checked in that order. */
+/**
+ * A paused run is released, paused by an operator, blocked on sub-runs, waiting, or at a
+ * gate, checked in that order.
+ */
 function pausedAttention(run: RunAttentionInput): RunAttention | null {
   // A release is written only by the running -> paused transition and cleared on resume,
   // so while it is present it is why the run is paused; any gate or wait beside it is
@@ -307,6 +310,17 @@ function pausedAttention(run: RunAttentionInput): RunAttention | null {
   }
   // An operator pause asks nothing; it ends on an explicit resume.
   if (readPauseCause(run.metadata) === 'operator') return null;
+
+  const block = readChildBlock(run);
+  if (block?.kind === 'block')
+    return {
+      kind: 'blocked_on_children',
+      runId: run.id,
+      nodeId: block.nodeId,
+      childRunIds: [...block.childRunIds],
+    };
+  if (block?.kind === 'malformed')
+    return unreadableAttention(run.id, 'child_pointer_missing', block.detail);
 
   const wait = run.metadata?.wait;
   if (isWorkflowWaitContext(wait) && wait.kind === 'quota') {
@@ -335,13 +349,18 @@ function pausedAttention(run: RunAttentionInput): RunAttention | null {
 }
 
 /** The attention an unanswered attention wait asks for. */
-function openAttention(runId: string, wait: WorkflowAttentionWaitContext): RunAttention {
+export function openAttention(
+  runId: string,
+  wait: WorkflowAttentionWaitContext
+): Extract<RunAttention, { kind: 'attention' }> {
+  const occurrence = waitOccurrence(wait);
   return {
     kind: 'attention',
     runId,
     nodeId: workflowWaitStepName(wait),
     message: wait.message,
-    occurrence: attentionOccurrence(wait),
+    occurrence,
+    ref: runItemRef(runId, occurrence),
     form: attentionForm(wait),
     options: [...attentionOptions(wait)],
     ...(wait.other === true ? { other: true } : {}),
@@ -349,8 +368,12 @@ function openAttention(runId: string, wait: WorkflowAttentionWaitContext): RunAt
   };
 }
 
-/** The attention a recorded gate asks for: none once resolved, else whom to answer. */
-function gateAttention(runId: string, raw: unknown): RunAttention | null {
+/**
+ * The attention a recorded gate asks for: none once resolved, else the gate's answer. A
+ * legacy sub-run gate (`child_workflow`, `fan_out`) never reaches here from a paused run:
+ * `readChildBlock` reads it first, as a block that takes no answer.
+ */
+export function gateAttention(runId: string, raw: unknown): RunAttention | null {
   if (!isApprovalContext(raw) || raw.nodeId === '') {
     // A gate WAS recorded but cannot be read, or names no node. An `awaiting_response`
     // with an empty address would be a lie, so this stays unreadable.
@@ -370,63 +393,49 @@ function gateAttention(runId: string, raw: unknown): RunAttention | null {
   // Resolved: the run is waiting on the machine to resume it, not on a response
   // (see `isGateResolved`).
   if (isGateResolved(raw)) return null;
-  if (raw.type === 'child_workflow') return childBlockAttention(runId, raw);
-  if (raw.type === 'fan_out') return childrenBlockAttention(runId, raw);
 
   // Every remaining recognized reason — `approval`, `interactive_loop`, `writeback`,
   // and `undefined` for legacy plain gates — needs a response from outside the run.
   // Who supplies it is the host's business: a person, or an agent through
-  // `archon workflow respond`. The engine only says that one is owed.
+  // `archon workflow answer --ref`. The engine only says that one is owed.
+  return gateAwaitingResponse(runId, raw);
+}
+
+/** What an unresolved gate the run sits at asks for: whom to answer, and what it accepts. */
+export function gateAwaitingResponse(
+  runId: string,
+  approval: ApprovalContext
+): Extract<RunAttention, { kind: 'awaiting_response' }> {
+  const occurrence = gateOccurrence(approval);
   return {
     kind: 'awaiting_response',
     runId,
-    respondTo: { runId, nodeId: raw.nodeId },
-    message: raw.message,
-    occurrence: gateOccurrence(raw),
+    respondTo: { runId, nodeId: approval.nodeId },
+    message: approval.message,
+    occurrence,
+    ref: runItemRef(runId, occurrence),
+    decisions: [...acceptedGateDecisions(approval)],
   };
-}
-
-function childBlockAttention(runId: string, gate: ApprovalContext): RunAttention {
-  if (gate.childRunId === undefined || gate.childRunId === '') {
-    // A block pointer with nothing to follow is a corrupt row, not a state to
-    // wait on — never a redirect naming '<unknown>'.
-    return unreadableAttention(
-      runId,
-      'child_pointer_missing',
-      `blocked on a sub-run at node '${gate.nodeId}' but the child run id is missing`
-    );
-  }
-  return { kind: 'blocked_on_child', runId, childRunId: gate.childRunId, nodeId: gate.nodeId };
-}
-
-function childrenBlockAttention(runId: string, gate: ApprovalContext): RunAttention {
-  if (gate.childRunIds === undefined || gate.childRunIds.length === 0) {
-    return unreadableAttention(
-      runId,
-      'child_pointer_missing',
-      `blocked on fan-out sub-runs at node '${gate.nodeId}' but no child run ids are recorded`
-    );
-  }
-  return { kind: 'blocked_on_children', runId, nodeId: gate.nodeId, childRunIds: gate.childRunIds };
 }
 
 /** The run-attention of a run the attention queue lists. */
 export type QueuedRunAttention = Extract<
   RunAttention,
-  { kind: 'attention' | 'awaiting_response' | 'usage_limit' | 'unreadable' }
+  { kind: 'attention' | 'awaiting_response' | 'usage_limit' | 'unreadable' | 'stalled_tool_calls' }
 >;
 
 /**
  * The run-attention that puts `run` in the attention queue, if any: a paused run with a
  * pause someone must answer, a paused run waiting for a provider usage or rate limit,
- * which an operator may want to see or cancel, or a paused run nothing can read or will
- * continue, which
- * needs someone to look. The queue's list and single read both build items by this one rule.
+ * which an operator may want to see or cancel, a paused run nothing can read or will
+ * continue, which needs someone to look, or a running run with stalled tool calls. The queue's list and single read both build items by this one rule.
  */
 export function queuedRunAttention(
   run: RunAttentionInput,
   attention: RunAttention | null = runAttention(run)
 ): QueuedRunAttention | undefined {
+  if (attention?.kind === 'stalled_tool_calls')
+    return run.status === 'running' ? attention : undefined;
   if (run.status !== 'paused' || attention === null) return undefined;
   switch (attention.kind) {
     case 'attention':
@@ -450,8 +459,7 @@ export function isAttentionQueueRow(run: RunAttentionInput): boolean {
     queuedRunAttention(run, attention) !== undefined ||
     // A host that gave up on it records why; the queue lists it while it applies.
     (run.status === 'paused' && readContinuationGiveUp(run.metadata ?? {}) !== undefined) ||
-    (run.status === 'paused' &&
-      (attention?.kind === 'blocked_on_child' || attention?.kind === 'blocked_on_children'))
+    (run.status === 'paused' && attention?.kind === 'blocked_on_children')
   );
 }
 

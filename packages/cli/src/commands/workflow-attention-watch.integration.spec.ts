@@ -14,8 +14,8 @@ import {
   attentionQueueItemSchema,
   isHeldByRun,
   heldRunOf,
-  type AttentionQueueScope,
 } from '@archon/workflows/attention-queue';
+import { type AttentionQueueScope } from '@archon/workflows/attention-query';
 import { attentionWatchReader } from '@archon/workflows/attention-needs';
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
 import { afterEach, expect, spyOn, test } from 'bun:test';
@@ -25,7 +25,12 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { removeTempTree } from '@archon/paths/test-utils';
 import { captureWorkflowCommand } from '../test-support/command';
-import { workflowAnswerCommand, workflowGetCommand, workflowRunCommand } from './workflow';
+import {
+  operatorOperationCommand,
+  workflowGetCommand,
+  workflowResumeCommand,
+  workflowRunCommand,
+} from './workflow';
 import { workflowAttentionCommand, type WorkflowAttentionOptions } from './workflow-attention';
 import { attentionStreamText } from './workflow-attention-text';
 
@@ -346,8 +351,18 @@ test('a launch failure reaches the watch as a fixed reason, without its diagnost
       for (const output of [text, JSON.stringify(watch.lines)]) {
         expect(output).not.toContain('setup-diagnostic');
         expect(output).not.toContain('Could not create isolated workspace');
-        expect(output).not.toContain(fixture.projectRoot);
       }
+      expect(JSON.stringify(terminal)).not.toContain(fixture.projectRoot);
+      // It ran on no item, so attention keeps it, with the same fixed reason. Its `checkout`
+      // names the project's checkout so its commands work from anywhere, as every entry's does.
+      const kept = await watch.next('kept', line => line.type === 'attention');
+      expect(kept).toMatchObject({
+        item: {
+          kind: 'run_failed',
+          failedIn: { runId },
+          failed: { error: 'launch failed before the first node' },
+        },
+      });
     } finally {
       await watch.close();
     }
@@ -412,15 +427,18 @@ test('a run started and answered by another process reaches the watch from the s
       expect(await quiet.stop()).toBe(0);
     }
 
-    const occurrence = (opened.item as { run: { occurrence: string } }).run.occurrence;
-    expect(await workflowAnswerCommand(host, runId, occurrence, { choose: [] }, 'yes', false)).toBe(
-      0
-    );
+    const { ref, run } = opened.item as { ref: string; run: { occurrence: string } };
+    const { occurrence } = run;
+    expect(
+      await operatorOperationCommand(host, 'answer', { ref, text: 'yes' }, false, process.env)
+    ).toBe(0);
     expect(await watch.next('resolved', ofRun(runId, 'resolved'))).toMatchObject({
       occurrence,
       reason: 'answered',
       answeredVia: 'cli',
     });
+    // An answer only records; the resume continues the run.
+    expect(await workflowResumeCommand(host, runId)).toBe(0);
     const terminal = await watch.next('terminal', ofRun(runId, 'terminal'));
     stdout.take();
     expect(await workflowGetCommand(host, runId, true)).toBe(0);
@@ -508,20 +526,20 @@ test('fan-out questions have independent stream identities and resolve second fi
       const answer = async (item: typeof first, choose: string) => {
         if (item.kind !== 'attention') throw new Error('Expected attention');
         expect(
-          await workflowAnswerCommand(
+          await operatorOperationCommand(
             host,
-            item.run.id,
-            item.run.occurrence,
-            { choose: [choose] },
-            undefined,
+            'answer',
+            { ref: item.ref, choose: [choose] },
             false,
-            fixture.projectRoot
+            process.env
           )
         ).toBe(0);
         expect(await watch.next('resolved', ofRun(item.run.id, 'resolved'))).toMatchObject({
           occurrence: item.run.occurrence,
           reason: 'answered',
         });
+        // An answer only records; the resume continues the sub-run.
+        expect(await workflowResumeCommand(host, item.run.id, false, fixture.projectRoot)).toBe(0);
       };
       await answer(second, 'defer');
       stdout.take();

@@ -10,6 +10,8 @@ import { InMemoryStore } from './child-runs/test-store';
 import { providerRegistry } from '@archon/providers';
 import { describe, it, expect, beforeEach, afterEach, spyOn } from 'bun:test';
 import { mkdir, writeFile, rm, cp } from 'fs/promises';
+import { existsSync } from 'fs';
+import * as git from '@archon/git';
 import { removeTempTree } from '@archon/paths/test-utils';
 import { join } from 'path';
 import { tmpdir } from 'os';
@@ -120,6 +122,58 @@ nodes:
     expect(child?.status).toBe('completed');
     expect(child?.working_path).toBe(childCwd);
     expect(child?.working_path).not.toBe(cwd);
+  });
+
+  it("an isolated child holds its worktree alone, so its guarded node's scratch is moved (#6750)", async () => {
+    await writeWorkflow(
+      'child-scratch',
+      `
+name: child-scratch
+description: child whose read-only node leaves scratch
+nodes:
+  - id: verdict
+    bash: touch stray.txt
+    mutates_checkout: false
+`
+    );
+    await writeWorkflow(
+      'parent-scratch',
+      `
+name: parent-scratch
+description: parent that isolates its child
+nodes:
+  - id: sub
+    workflow: child-scratch
+    input: "x"
+    isolation: worktree
+`
+    );
+    const childCwd = join(cwd, 'child-worktree-0');
+    await mkdir(childCwd, { recursive: true });
+    await git.execFileAsync('git', ['init', '-q'], { cwd: childCwd });
+    await git.execFileAsync(
+      'git',
+      ['-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-qm', 'init', '--allow-empty'],
+      { cwd: childCwd }
+    );
+    const store = new InMemoryStore();
+    const { resolver } = makeFakeResolver(childCwd);
+
+    const result = await executeWorkflow(
+      makeDeps(store),
+      makePlatform(),
+      'conv-plat',
+      cwd,
+      await discover('parent-scratch'),
+      'goal',
+      { conversationId: 'conv-db' },
+      { resolveChildIsolation: resolver }
+    );
+
+    expect(result.success).toBe(true);
+    const child = [...store.runs.values()].find(r => r.workflow_name === 'child-scratch');
+    expect(child?.status).toBe('completed');
+    expect(existsSync(join(childCwd, 'stray.txt'))).toBe(false);
   });
 
   it("isolation: 'worktree' with NO resolver injected fails the node fast (no shared-checkout fallback)", async () => {

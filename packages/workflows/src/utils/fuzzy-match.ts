@@ -4,7 +4,7 @@
 //
 // Pure string utilities with zero package deps, so lean modules (output-ref,
 // condition-evaluator) can produce did-you-mean hints without pulling in the
-// heavy transitive deps of validator.ts, which is where these used to live.
+// heavy transitive deps of validator.ts.
 
 /** Classic Levenshtein distance between two strings */
 export function levenshtein(a: string, b: string): number {
@@ -26,12 +26,8 @@ export function levenshtein(a: string, b: string): number {
 }
 
 /** Find the closest matches from a list of candidates */
-export function findSimilar(
-  name: string,
-  candidates: readonly string[],
-  maxDistance?: number
-): string[] {
-  const threshold = maxDistance ?? Math.max(2, Math.floor(name.length * 0.3));
+export function findSimilar(name: string, candidates: readonly string[]): string[] {
+  const threshold = Math.max(2, Math.floor(name.length * 0.3));
   const scored = candidates
     .map(c => ({ name: c, distance: levenshtein(name.toLowerCase(), c.toLowerCase()) }))
     .filter(s => s.distance <= threshold && s.distance > 0)

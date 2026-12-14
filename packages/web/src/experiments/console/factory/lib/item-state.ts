@@ -64,6 +64,7 @@ export function itemStateLine(
       return { tone: 'quiet', text: ended ?? at(CHIP[chip].label) };
     case 'waiting':
     case 'queued':
+    case 'preparing':
       return { tone: 'quiet', text: at(CHIP[chip].label) };
   }
 }

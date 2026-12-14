@@ -78,7 +78,7 @@ FROM oven/bun:${BUN_VERSION}-slim AS production
 
 # OCI Labels for GHCR
 LABEL org.opencontainers.image.source="https://github.com/coleam00/Archon"
-LABEL org.opencontainers.image.description="Control AI coding assistants remotely from Telegram, Slack, Discord, and GitHub"
+LABEL org.opencontainers.image.description="Control AI coding assistants remotely from Slack, GitHub, and the Web UI"
 LABEL org.opencontainers.image.licenses="MIT"
 
 # Prevent interactive prompts during installation
@@ -139,6 +139,10 @@ ENV AGENT_BROWSER_EXECUTABLE_PATH=/usr/bin/chromium
 # The entrypoint pins the glibc variant to bypass the SDK's musl-first resolver.
 
 ENV HOME=/home/appuser
+
+# Marks this image as an install kind (`resolveInstallKind`), so `archon update` refuses here
+# and names the image update instead. Only a label: the home is chosen by ARCHON_DOCKER.
+ENV ARCHON_INSTALL_KIND=docker
 
 # Create non-root user for running Claude Code
 # Claude Code refuses to run with --dangerously-skip-permissions as root for security

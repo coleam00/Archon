@@ -6,7 +6,9 @@ import type { SDKMessage } from '@anthropic-ai/claude-agent-sdk';
 import { removeTempTree } from '@archon/paths/test-utils';
 import { ClassifiedProviderError } from '../shared/failure';
 import {
+  buildClaudePluginSettings,
   buildPluginListCommand,
+  isBuiltinPluginId,
   readClaudePluginInventory,
   resolveBundledClaudeBinary,
   withPluginScopeCheck,
@@ -150,7 +152,7 @@ describe('buildPluginListCommand', () => {
 // dev-mode binary lookup still finds it and the CLI's JSON still parses, so an
 // SDK bump that changes either fails here instead of failing every workflow node.
 describe('real bundled Claude CLI', () => {
-  test('lists plugins as JSON Archon can parse', async () => {
+  test('lists only built-in plugins with an empty config, and the overlay leaves them on', async () => {
     expect(resolveBundledClaudeBinary()).toBeDefined();
     const configDir = mkdtempSync(join(tmpdir(), 'archon-plugin-list-'));
     try {
@@ -162,7 +164,10 @@ describe('real bundled Claude CLI', () => {
           execContext: undefined,
         })
       );
-      expect(inventory).toEqual({ installed: [], managed: [] });
+      // Claude Code ships built-ins (AGENTS.md guidance among them) and adds more over time.
+      expect(inventory.managed).toEqual([]);
+      expect(inventory.installed.filter(id => !isBuiltinPluginId(id))).toEqual([]);
+      expect(buildClaudePluginSettings(inventory.installed, []).enabledPlugins).toEqual({});
     } finally {
       await removeTempTree(configDir);
     }

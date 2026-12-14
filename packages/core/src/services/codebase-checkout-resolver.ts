@@ -1,6 +1,7 @@
 import type { Codebase } from '../types';
 import { resolve, relative, isAbsolute, sep } from 'node:path';
-import { canonicalizeProjectPath, projectKeyForCodebase } from '@archon/paths';
+import { isPathInside, projectKeyForCodebase } from '@archon/paths';
+import { canonicalPath } from '@archon/paths/canonical-path';
 import {
   findRepoRoot,
   CanonicalRepoPathUnavailableError,
@@ -8,6 +9,7 @@ import {
   getGitCheckoutIdentity,
   type GitCheckoutIdentity,
 } from '@archon/git';
+import { ProjectRegistrationError } from './registration-remote';
 
 export interface CodebaseCheckoutResolverDeps {
   findCodebaseByDefaultCwd: (cwd: string) => Promise<Codebase | null>;
@@ -25,44 +27,89 @@ type CheckoutLookupDeps = Pick<
 /**
  * Resolve a checkout to an existing codebase without remote or branch inference.
  *
- * Exact registration wins. Normal linked worktrees then use their Git-proven
- * primary checkout. A linked worktree backed by `--separate-git-dir` has no
- * reverse primary-path pointer, so the final tier matches Git's exact common
- * directory against registered repository checkouts and rejects ambiguity.
+ * Exact registration wins. A linked worktree then uses its Git-proven primary checkout.
+ * When that primary has no row, or Git cannot name it (`--separate-git-dir` keeps no
+ * reverse pointer), the final tier matches Git's exact common directory against registered
+ * repository checkouts and rejects ambiguity. That tier is how a sibling finds a project an
+ * older version registered at another linked worktree, while that worktree exists.
  */
 export async function findCodebaseForCheckoutPath(
   cwd: string,
   deps: CheckoutLookupDeps
 ): Promise<Codebase | null> {
-  cwd = await canonicalizeProjectPath(cwd);
+  cwd = await canonicalPath(cwd);
   const exact = await deps.findCodebaseByDefaultCwd(cwd);
   if (exact) return exact;
-  const primary = await findPrimaryCheckoutCodebase(cwd, deps);
-  if (primary !== undefined) return primary;
+  const primaryPath = await primaryCheckoutPath(cwd, deps);
+  // Not a linked worktree, or not a Git checkout at all: there is nothing to inherit, and a
+  // non-Git path must not reach the Git identity read below.
+  if (primaryPath === cwd) return null;
+  if (primaryPath !== undefined) {
+    const primary = await deps.findCodebaseByDefaultCwd(primaryPath);
+    // A folder row is exact-only: its identity is not inherited through a worktree.
+    if (primary) return primary.kind === 'repo' ? primary : null;
+  }
   return findCodebaseByCommonGitDir(cwd, deps);
 }
 
 /**
- * The repository codebase registered at the checkout's primary path, or null when there
- * is none. Undefined when Git cannot name a primary path (`--separate-git-dir`).
+ * The project a repository root registers as: the codebase the checkout resolves to,
+ * else the one row an older version registered at a subdirectory of this same checkout.
+ * Registration returns that row instead of adding a second project for one repository.
  */
-async function findPrimaryCheckoutCodebase(
-  cwd: string,
+export async function findRegisteredCheckout(
+  root: string,
   deps: CheckoutLookupDeps
-): Promise<Codebase | null | undefined> {
+): Promise<Codebase | null> {
+  const found = await findCodebaseForCheckoutPath(root, deps);
+  if (found) return found;
+  root = await canonicalPath(root);
+  const inside: Codebase[] = [];
+  for (const codebase of await deps.listCodebaseClaims()) {
+    if (
+      codebase.kind !== 'repo' ||
+      !isAbsolute(codebase.default_cwd) ||
+      !isPathInside(root, codebase.default_cwd)
+    )
+      continue;
+    // A row whose path is gone cannot be shown to be in this checkout.
+    const owner = await findRepoRoot(codebase.default_cwd).catch(() => null);
+    if (owner && (await canonicalPath(owner)) === root) inside.push(codebase);
+  }
+  if (inside.length > 1) {
+    const paths = inside.map(codebase => codebase.default_cwd).join(', ');
+    throw new ProjectRegistrationError(
+      `Repository ${root} is registered as several projects at its subdirectories: ${paths}. Remove all but one.`
+    );
+  }
+  return inside[0] ?? null;
+}
+
+/**
+ * The checkout's primary path in canonical form (the checkout itself when it is not a linked
+ * worktree), or undefined when Git cannot name one (`--separate-git-dir`).
+ */
+async function primaryCheckoutPath(
+  cwd: string,
+  deps: Partial<Pick<CodebaseCheckoutResolverDeps, 'getCanonicalRepoPath'>> = {}
+): Promise<string | undefined> {
   try {
-    const canonicalCwd = await (deps.getCanonicalRepoPath ?? getCanonicalRepoPath)(cwd);
-    if (canonicalCwd === cwd) return null;
     // The primary path comes from `git worktree list` (forward slashes on
     // Windows); `default_cwd` is stored in canonical form.
-    const primary = await deps.findCodebaseByDefaultCwd(
-      await canonicalizeProjectPath(canonicalCwd)
-    );
-    return primary?.kind === 'repo' ? primary : null;
+    return await canonicalPath(await (deps.getCanonicalRepoPath ?? getCanonicalRepoPath)(cwd));
   } catch (error) {
     if (!(error instanceof CanonicalRepoPathUnavailableError)) throw error;
     return undefined;
   }
+}
+
+/**
+ * The checkout a repository registers as: its primary checkout, so every linked worktree
+ * resolves to one project. A `--separate-git-dir` worktree has no pointer back to a primary
+ * and registers as itself. Registration and its preview both read the project's settings here.
+ */
+export async function repositoryRegistrationPath(checkout: string): Promise<string> {
+  return (await primaryCheckoutPath(checkout)) ?? checkout;
 }
 
 /**
@@ -125,7 +172,7 @@ export async function resolveCodebaseForPath(
     findCodebaseByPathPrefix: (cwd: string) => Promise<Codebase | null>;
   }
 ): Promise<{ codebase: Codebase | null; repoRoot: string | null }> {
-  cwd = await canonicalizeProjectPath(cwd);
+  cwd = await canonicalPath(cwd);
   const exact = await deps.findCodebaseByDefaultCwd(cwd);
   if (exact?.kind === 'folder') return { codebase: exact, repoRoot: null };
   // Repository roots always come from Git: runs record this string as their working
@@ -149,7 +196,9 @@ export async function resolveCodebaseForPath(
     }
   }
   return {
-    codebase: repoRoot ? await findCodebaseForCheckoutPath(repoRoot, deps) : parent,
+    // The same owner registration answers with, an older version's subdirectory row
+    // included, so a run's plan and its launch agree on the project.
+    codebase: repoRoot ? await findRegisteredCheckout(repoRoot, deps) : parent,
     repoRoot,
   };
 }

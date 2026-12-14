@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, relative } from 'node:path';
 import { removeTempTree } from '@archon/paths/test-utils';
@@ -9,6 +9,14 @@ import * as bundledBuild from '../packages/paths/src/bundled-build';
 import { MAINTAINED_PROVIDER_IDS } from '../packages/provider-contract/src/registration';
 
 const repoRoot = join(import.meta.dir, '..');
+/**
+ * The operator operations' declarations: plain data the CLI parses, routes and helps from at
+ * startup. The one core module CLI startup may load; the operations' implementations load
+ * only when one is selected.
+ */
+const OPERATOR_DECLARATIONS = 'packages/core/src/operations/operator-declarations.ts';
+/** The operator table, which joins each declaration to its implementation. */
+const OPERATOR_TABLE = 'packages/core/src/operations/operator-operations.ts';
 const CLI_ENTRY = join(repoRoot, 'packages/cli/src/cli.ts');
 const SERVER_ENTRY = join(repoRoot, 'packages/server/src/bin.ts');
 const HOST_PROVIDERS = /packages[/\\]core[/\\]src[/\\]providers[/\\]register-host-providers\.ts$/;
@@ -99,13 +107,12 @@ function forbiddenBundleInput(input: string): boolean {
   }
   // Shared runtime schemas use @hono/zod-openapi. Its empty Hono wrappers are
   // permitted; removing them requires the separate SDK schema work (#3647).
-  return /(?:^|[/\\])node_modules[/\\](?:better-auth|@better-auth[/\\][^/\\]+|@slack[/\\][^/\\]+|discord\.js|@discordjs[/\\][^/\\]+|grammy|telegramify-markdown)(?:[/\\]|$)/.test(
+  return /(?:^|[/\\])node_modules[/\\](?:better-auth|@better-auth[/\\][^/\\]+|@slack[/\\][^/\\]+)(?:[/\\]|$)/.test(
     input
   );
 }
 
-// Release binaries load Claude, Codex and Pi from installed provider plugins. OpenCode
-// and Copilot stay bundled in process until community plugins replace them (#3684).
+// Release binaries load Claude, Codex and Pi from installed provider plugins.
 // Codex has no bundled npm SDK (its provider drives the spawned codex binary), so its
 // in-process provider module is the evidence that Codex was bundled.
 const MAINTAINED_PROVIDER_IMPLEMENTATIONS = MAINTAINED_PROVIDER_IDS.map(id =>
@@ -198,6 +205,81 @@ const DEFINITION_FREE_ENTRIES = [
   'packages/core/src/workflows/sql-host.ts',
 ];
 
+/**
+ * Invocations that select no operation: the help forms, an option error, and an unrelated
+ * two-word command. Routing them reads declarations only, so none loads an implementation.
+ */
+const NO_OPERATION_INVOCATIONS = [
+  ['--help'],
+  ['help', 'workflow'],
+  ['workflow', '--help'],
+  ['version', '--json=oops'],
+  ['trigger', 'list'],
+];
+
+/** Records every core module a process evaluates, written to PROBE_OUT on exit. */
+const MODULE_LOAD_PROBE = `
+import { plugin } from 'bun';
+import { writeFileSync } from 'node:fs';
+const loaded = [];
+plugin({
+  name: 'module-load-probe',
+  setup(build) {
+    build.onLoad({ filter: /packages[/\\\\]core[/\\\\]src[/\\\\].*\\.ts$/ }, async args => {
+      loaded.push(args.path);
+      return { contents: await Bun.file(args.path).text(), loader: 'ts' };
+    });
+  },
+});
+process.on('exit', () => writeFileSync(process.env.PROBE_OUT, JSON.stringify(loaded)));
+`;
+
+/**
+ * Run the CLI for each invocation that selects no operation and assert, at runtime, that it
+ * loads neither the operator table nor any module the table imports beside the
+ * declarations. The static graph cannot see this: the table is reached by a dynamic import.
+ */
+async function assertNoOperationLoads(tableMetafile: BuildMetafile): Promise<void> {
+  const table = Object.entries(tableMetafile.inputs).find(
+    ([input]) => repositoryInput(input) === OPERATOR_TABLE
+  )?.[1];
+  assert.ok(table, `${OPERATOR_TABLE} is missing from its build graph`);
+  const implementations = new Set([
+    OPERATOR_TABLE,
+    ...table.imports
+      .map(imported => repositoryInput(imported.path))
+      .filter(
+        (input): input is string =>
+          input !== undefined && input.startsWith('packages/') && input !== OPERATOR_DECLARATIONS
+      ),
+  ]);
+  const scratch = mkdtempSync(join(tmpdir(), 'archon-cli-module-loads-'));
+  try {
+    const probe = join(scratch, 'probe.ts');
+    writeFileSync(probe, MODULE_LOAD_PROBE);
+    for (const argv of NO_OPERATION_INVOCATIONS) {
+      const out = join(scratch, 'loaded.json');
+      spawnSync(process.execPath, ['--preload', probe, CLI_ENTRY, ...argv], {
+        cwd: scratch,
+        // A scratch home, and no inherited Archon or GitHub configuration.
+        env: { PATH: process.env.PATH, HOME: scratch, ARCHON_HOME: scratch, PROBE_OUT: out },
+        encoding: 'utf8',
+        timeout: 60000,
+      });
+      const loaded = (JSON.parse(readFileSync(out, 'utf8')) as string[])
+        .map(repositoryInput)
+        .filter((input): input is string => input !== undefined && implementations.has(input));
+      assert.deepEqual(
+        loaded,
+        [],
+        `archon ${argv.join(' ')} loads an operator operation's implementation`
+      );
+    }
+  } finally {
+    await removeTempTree(scratch);
+  }
+}
+
 const buildDir = mkdtempSync(join(tmpdir(), 'archon-cli-import-graph-'));
 try {
   const metafile = buildImportGraph(CLI_ENTRY, join(buildDir, 'cli'));
@@ -216,6 +298,7 @@ try {
     .filter(
       (input): input is string =>
         input !== undefined &&
+        input !== OPERATOR_DECLARATIONS &&
         (input.startsWith('packages/cli/src/commands/') ||
           input.startsWith('packages/core/src/') ||
           input.startsWith('packages/git/src/') ||
@@ -223,6 +306,19 @@ try {
           input.startsWith('packages/workflows/src/'))
     );
   assert.deepEqual(forbidden, [], 'CLI startup imports heavyweight implementation');
+  // The declarations stay plain data: they import nothing that runs.
+  const declarationsMetafile = buildImportGraph(
+    join(repoRoot, OPERATOR_DECLARATIONS),
+    join(buildDir, 'declarations')
+  );
+  assert.deepEqual(
+    Object.keys(declarationsMetafile.inputs).map(repositoryInput),
+    [OPERATOR_DECLARATIONS],
+    'The operator declarations import code; CLI startup would load it'
+  );
+  await assertNoOperationLoads(
+    buildImportGraph(join(repoRoot, OPERATOR_TABLE), join(buildDir, 'table'))
+  );
   const internalInputs = Object.keys(handoffMetafile.inputs)
     .map(repositoryInput)
     .filter((input): input is string => input !== undefined)
@@ -232,15 +328,22 @@ try {
     'packages/core/src/utils/token-crypto.ts',
     'packages/paths/src/archon-paths.ts',
     'packages/paths/src/bundled-build.ts',
+    'packages/paths/src/canonical-path.ts',
+    'packages/paths/src/credential-redaction.ts',
+    'packages/paths/src/git-remote.ts',
+    'packages/paths/src/home-input-keys.ts',
     'packages/paths/src/home-paths.ts',
     'packages/paths/src/log-error-serializer.ts',
     'packages/paths/src/logger.ts',
     'packages/paths/src/markdown-discovery.ts',
+    'packages/paths/src/missing-path.ts',
     'packages/paths/src/project-paths.ts',
+    'packages/paths/src/record.ts',
+    'packages/paths/src/regexp.ts',
     'packages/paths/src/run-paths.ts',
+    'packages/paths/src/source-root.ts',
     'packages/paths/src/source-tree-paths.ts',
     'packages/provider-contract/src/effort.ts',
-    'packages/workflows/src/schemas/durable-wait.ts',
     'packages/workflows/src/schemas/effort.ts',
     'packages/workflows/src/schemas/model-binding.ts',
     'packages/workflows/src/schemas/run-config.ts',
@@ -314,8 +417,8 @@ try {
       'Negative proof did not include auth'
     );
     assert.ok(
-      restored.some(input => input.includes('discord.js')),
-      'Negative proof did not include chat'
+      restored.some(input => input.includes('packages/adapters/src/forge/github/adapter.ts')),
+      'Negative proof did not include the bundled forge adapter'
     );
     for (const evidence of [
       ...MAINTAINED_PROVIDER_IMPLEMENTATIONS,

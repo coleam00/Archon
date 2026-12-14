@@ -30,6 +30,16 @@ describe('expandWorkflowIncludes — when gate combination', () => {
     );
   });
 
+  test('combines gates whose || sits only inside a quoted literal', () => {
+    const { workflows, errors } = expandWorkflowIncludes(
+      parentWith("$gate.output == 'a||b'", "$INPUTS.gate == 'c||d'")
+    );
+    expect(errors).toHaveLength(0);
+    expect(nodeById(workflows.get('parent')!, 'review__e')?.when).toBe(
+      "$gate.output == 'a||b' && $gate.output == 'c||d'"
+    );
+  });
+
   test('fails the expansion when the ENTRY own when uses || (precedence would change)', () => {
     const { workflows, errors } = expandWorkflowIncludes(
       parentWith("$gate.output == 'go'", "$INPUTS.gate == 'a' || $INPUTS.gate == 'b'")

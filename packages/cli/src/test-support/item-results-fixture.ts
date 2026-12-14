@@ -180,17 +180,14 @@ export async function makeFixture(
   for (const [name, body] of Object.entries(workflowFiles))
     writeFileSync(join(workflows, `${name}.yaml`), body);
   expect(Bun.spawnSync(['git', 'init', '-q'], { cwd: projectRoot }).exitCode).toBe(0);
-  // A suite run inside a workflow node inherits its run identity and the operator's forge
-  // credentials; no command here may act as that node or reach a forge.
+  // A suite run inside a workflow node inherits its run identity; no command here may act
+  // as that node.
   const env = {
     WORKFLOW_ID: '',
     ARCHON_NODE_EXECUTION: '',
     ARCHON_TRIGGER_HOST: '',
     DATABASE_URL: '',
     ARCHON_HOME: join(root, 'home'),
-    GITHUB_TOKEN: '',
-    GH_TOKEN: '',
-    GITHUB_APP_ID: '',
   };
   const attempt = (
     cliRoute: CliRoute,
@@ -359,7 +356,7 @@ nodes:
       required: [landed, message]
 `;
 
-// A read-only check, which takes no path lock: it marks that it is judging, then waits
+// A read-only check, which skips the checkout rule: it marks that it is judging, then waits
 // for another process to commit in its checkout.
 export const CHECK = `name: check
 description: Check the change without writing to it.

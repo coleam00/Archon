@@ -21,21 +21,16 @@ import { resolveNodeModelScope, type WorkflowModelScope } from '../node-model-re
 import type { ResolvedAiProfile } from '../model-validation';
 import { assertWorkflowSourceIntegrity, type WorkflowSourceRoots } from '../workflow-source';
 import {
-  isGateNode,
   isExecNode,
-  isHaltNode,
-  isAgentNode,
-  isComposeFanOutNode,
-  isLoopGroupNode,
-  isLoopNode,
-  isWaitNode,
-  isWorkflowNode,
   type DagNode,
+  type SessionCursor,
   type NodeOutput,
   type SkipCause,
   type ResolvedWorkflow,
 } from '../schemas';
-import type { DryRunNodeType, DryRunResolution, DryRunTraceEntry } from './schemas';
+import type { DryRunResolution, DryRunTraceEntry } from './schemas';
+import { nodeTypeName } from '../node-type-name';
+import { isExportedSessionKey, type ResumeLineage } from '../dag/resume-lineage';
 import {
   assertAuthoredStubSatisfiesSchema,
   generatedStubFor,
@@ -43,20 +38,6 @@ import {
   type DryRunIterationStubs,
   type DryRunStubValue,
 } from './stubs';
-
-export function nodeType(node: DagNode): DryRunNodeType {
-  // `include:` is no longer a DagNode member (#2486) — it never reaches this function.
-  if (isAgentNode(node) && node.source.kind === 'command') return 'command';
-  if (isExecNode(node)) return node.runtime === 'sh' ? 'bash' : 'script';
-  if (isLoopNode(node)) return 'loop';
-  if (isLoopGroupNode(node)) return 'loop_group';
-  if (isGateNode(node)) return 'approval';
-  if (isWaitNode(node)) return 'wait';
-  if (isHaltNode(node)) return 'cancel';
-  if (isWorkflowNode(node)) return 'workflow';
-  if (isComposeFanOutNode(node)) return 'compose_fan_out';
-  return 'prompt';
-}
 
 export interface DryRunContext
   extends Pick<WorkflowConfig, 'envVars' | 'protectedEnvKeys' | 'protectedCredentialValues'> {
@@ -133,6 +114,39 @@ export interface DryRunContext
   scope: WorkflowModelScope;
   assistantModels: Readonly<Record<string, string | undefined>>;
   aiProfile?: ResolvedAiProfile;
+  /** What a named resume in the graph being simulated continues; swapped for each loop body. */
+  sessionScope: DryRunSessionScope;
+}
+
+/**
+ * The sessions a named resume may continue within one graph, as the executor holds them in
+ * `nodeSessionHandles`, `resumeEntryLineages` and `bodySessionCursors` (#6470).
+ */
+export interface DryRunSessionScope {
+  /** The graph's nodes: the workflow's, or a loop_group body's. */
+  nodes: readonly DagNode[];
+  /** Per outside source, the lineage the enclosing group was reached with. */
+  entry: ReadonlyMap<string, ResumeLineage>;
+  /** Simulated sessions of the resumers this scope completed, and the exports it can see. */
+  handles: Map<string, SessionCursor>;
+  /** Inside a body: owner cursors and nested exports, kept across the group's iterations. */
+  bodyCursors: Map<string, SessionCursor> | undefined;
+}
+
+/**
+ * The simulated session a named resume may fork under `key`, read as the executor reads
+ * `forkableHandle`. A completed node that resumed nothing stands for itself by its key.
+ */
+export function dryRunHandle(
+  key: string,
+  outputs: ReadonlyMap<string, NodeOutput>,
+  scope: DryRunSessionScope
+): SessionCursor | undefined {
+  return (
+    scope.handles.get(key) ??
+    (isExportedSessionKey(key) ? scope.bodyCursors?.get(key) : undefined) ??
+    (outputs.get(key)?.state === 'completed' ? { sessionId: key, provider: 'dry-run' } : undefined)
+  );
 }
 
 export async function loadDryRunCommand(
@@ -236,7 +250,7 @@ export function bindingShellContext(
  * would drift, and a drifted report is worse than no report.
  */
 function resolutionFor(node: DagNode, ctx: DryRunContext): DryRunResolution | undefined {
-  const type = nodeType(node);
+  const type = nodeTypeName(node);
   if (type !== 'command' && type !== 'prompt' && type !== 'loop' && type !== 'loop_group') {
     return undefined;
   }
@@ -274,7 +288,7 @@ export function recordSkipped(
   outputs.set(node.id, { state: 'skipped', output: '', cause });
   ctx.trace.push({
     nodeId: node.id,
-    nodeType: nodeType(node),
+    nodeType: nodeTypeName(node),
     state: 'skipped',
     reason,
     cause,
@@ -295,7 +309,7 @@ export function recordFailed(
   outputs.set(node.id, { state: 'failed', output: '', error: reason });
   ctx.trace.push({
     nodeId: node.id,
-    nodeType: nodeType(node),
+    nodeType: nodeTypeName(node),
     state: 'failed',
     reason,
     ...(kind !== undefined ? { kind } : {}),

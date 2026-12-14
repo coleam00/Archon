@@ -11,7 +11,7 @@ import { readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { WorkflowRun } from '../schemas/workflow-run';
 import type { IWorkflowStore, RunFilesRetention } from '../store';
-import { countArchivedRunEvents, listArchivedRunIds, readRunState } from './commit';
+import { listArchivedRunIds, readRunEventCount } from './commit';
 import { createTransactionView } from './transaction-view';
 
 /**
@@ -26,8 +26,8 @@ export const fileStoreEventRetention = async (): Promise<{ kind: 'append_only' }
 export interface FileStoreSnapshot {
   runs: ReadonlyMap<string, WorkflowRun>;
   /**
-   * Committed event rows per run: a live run's history, and every row the feed still
-   * delivers from a deleted run's archived log. A key with no entry in `runs` is a deleted
+   * Committed event rows per run, as the feed delivers them: every event of the run's log,
+   * live or archived, retracted ones included. A key with no entry in `runs` is a deleted
    * run.
    */
   events: ReadonlyMap<string, number>;
@@ -45,18 +45,18 @@ export async function readFileStoreSnapshot(
   const events = new Map<string, number>();
   for (const dir of await readdir(join(root, 'runs'), { withFileTypes: true })) {
     if (!dir.isDirectory()) continue;
-    const state = await readRunState(root, dir.name);
-    if (!state) continue;
-    runs.set(state.run.id, state.run);
-    events.set(state.run.id, state.events.length);
+    const log = await readRunEventCount(root, dir.name);
+    if (!log) continue;
+    runs.set(log.run.id, log.run);
+    events.set(log.run.id, log.events);
   }
   // A deleted run stays out of `runs`, so it is never a retention candidate or readable as
-  // a run. Its rows are counted as the feed delivers them. Deletion makes the archive
-  // directory before it moves the log there, so an archive with no rows yet must not
+  // a run, and gets an entry only when its log holds rows. Deletion makes the archive
+  // directory before it moves the log there, so an archive with no log yet must not
   // replace the live count; ids are never reused, so no run is counted twice.
   for (const id of await listArchivedRunIds(root)) {
-    const count = await countArchivedRunEvents(root, id);
-    if (count > 0) events.set(id, count);
+    const log = await readRunEventCount(root, id, true);
+    if (log && log.events > 0) events.set(id, log.events);
   }
   // The same view the store answers through; retention reads no events.
   const view = createTransactionView(runs, [], getCodebase, new Map());

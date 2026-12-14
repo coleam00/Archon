@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { trackTempRoots } from '@archon/paths/test-utils';
 import { readCheckoutMark } from './checkout-mark';
 import * as checkout from './checkout-observation';
-import { REPOSITORY_SELECTORS } from './checkout-observation';
+import { withoutRepositorySelectors } from '@archon/git/archon-commit';
 import type { IWorkflowPlatform, WorkflowDeps } from './deps';
 import {
   readItemInputs,
@@ -458,9 +458,7 @@ const host = { kind: 'host' } as const;
 
 // The production reader's own selector list: an inherited one would point the test's
 // commits at another repository while the reader reads this one.
-const gitEnv = Object.fromEntries(
-  Object.entries(process.env).filter(([key]) => !REPOSITORY_SELECTORS.has(key))
-);
+const gitEnv = withoutRepositorySelectors(process.env);
 
 /** A scratch repository with commit X. */
 function scratchRepo(): { cwd: string; git: (...args: string[]) => string } {
@@ -540,7 +538,7 @@ async function resultAfterExcursion(
       git('-C', `${cwd}-other`, 'update-ref', 'refs/heads/judged', x);
     }
   };
-  // A run that takes no path lock is exposed from its start; one that takes the lock is
+  // A run that skips the checkout rule is exposed from its start; one the rule judges is
   // exposed only to a writer that ignores it, after its returns node.
   if (!mutatesCheckout) moveAway();
   await observeReturnsCheckout(ctx, 'judge', { state: 'completed' }, undefined);
@@ -548,12 +546,12 @@ async function resultAfterExcursion(
   return { x, held: (await sampleResultCommit(run, 'run-1')).resultCommit };
 }
 
-test('a run that takes no path lock holds at no commit when its checkout moved and came back', async () => {
+test('a run that skips the checkout rule holds at no commit when its checkout moved and came back', async () => {
   const { held } = await resultAfterExcursion(false, 'detached');
   expect(held).toEqual({ held: false, reason: 'moved' });
 });
 
-test('a run that takes no path lock holds at its commit when nothing moved', async () => {
+test('a run that skips the checkout rule holds at its commit when nothing moved', async () => {
   const { x, held } = await resultAfterExcursion(false, 'none');
   expect(held).toEqual({ held: true, commit: x });
 });

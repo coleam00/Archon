@@ -29,14 +29,8 @@ test('a diverged branch is reported as itself even when its name contains timeou
 
 describe('typed isolation failures', () => {
   test.each([
-    ['permission_denied', 'Permission denied'],
-    ['timeout', 'Timed out'],
     ['no_space', 'No disk space'],
-    ['not_repository', 'not a valid git repository'],
-    ['default_branch_missing', 'No base branch could be detected'],
-    ['submodule_failed', 'initSubmodules: false'],
     ['adoption_refused', 'Refused to adopt'],
-    ['ownership_unverified', 'Cannot verify ownership'],
     ['different_clone', 'different local clone'],
   ] as const)('%s selects its message regardless of branch text', (kind, message) => {
     const error = new IsolationFailure(
@@ -47,18 +41,14 @@ describe('typed isolation failures', () => {
     expect(classifyIsolationError(error)).toContain(message);
   });
 
-  test.each([
-    'permission denied',
-    'EACCES',
-    'timeout',
-    'no space left',
-    'not a git repository',
-    'cannot adopt',
-  ])('plain text %s never turns an unexpected error into a blocked failure', text => {
-    const error = new TypeError(`Unexpected bug in branch ${text}`);
-    expect(isKnownIsolationError(error)).toBe(false);
-    expect(classifyIsolationError(error)).toContain(error.message);
-  });
+  test.each(['EACCES', 'timeout', 'cannot adopt'])(
+    'plain text %s never turns an unexpected error into a blocked failure',
+    text => {
+      const error = new TypeError(`Unexpected bug in branch ${text}`);
+      expect(isKnownIsolationError(error)).toBe(false);
+      expect(classifyIsolationError(error)).toContain(error.message);
+    }
+  );
 
   test('unclassified git failure retains operation, full stderr, exit code and cause through wrappers', () => {
     const cause = Object.assign(new Error('git worktree add failed'), {

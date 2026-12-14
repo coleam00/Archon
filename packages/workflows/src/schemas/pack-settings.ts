@@ -124,6 +124,8 @@ export interface PublishedPackIdentity {
  * `bindings` is the trigger bindings the pack recommends, by id; no run reads them.
  * `forge` is what the pack's workflows need from the forge; a fresh run of any of them is
  * refused at start when the run's repository cannot serve it.
+ * `deprecated` is the pack's deprecation message: a top-level run of any of its workflows gives
+ * it as a notice, and the workflow list marks them. It never blocks a run.
  */
 export interface WorkflowPack {
   readonly key: string;
@@ -132,6 +134,7 @@ export interface WorkflowPack {
   readonly settings?: Readonly<Record<string, PackSettingSpec>>;
   readonly bindings?: Readonly<Record<string, PackBinding>>;
   readonly forge?: PackForgeNeeds;
+  readonly deprecated?: string;
 }
 
 /**

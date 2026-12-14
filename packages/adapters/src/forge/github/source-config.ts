@@ -130,6 +130,13 @@ export function prHeadCheckout(
   return { checkoutPr: { repo: { host, path }, number } };
 }
 
+/** Why a binding cannot be read, by path within it: its `wake` and `checkout`. */
+function bindingProblems(
+  binding: GitHubSourceBindingConfig
+): { path: string[]; message: string }[] {
+  return [...wakeProblems(binding), ...prHeadProblems(binding)];
+}
+
 /** Why a binding's `wake` cannot be read against its selector, by path within the binding. */
 function wakeProblems(binding: GitHubSourceBindingConfig): { path: string[]; message: string }[] {
   const { wake, selector } = binding;
@@ -196,7 +203,7 @@ export const githubWebhookSourceConfigSchema = z
           path: ['bindings', index, 'item', 'field'],
           message: `${binding.item.field} is unavailable for ${binding.selector.kind}`,
         });
-      for (const problem of [...wakeProblems(binding), ...prHeadProblems(binding)])
+      for (const problem of bindingProblems(binding))
         context.addIssue({
           code: 'custom',
           path: ['bindings', index, ...problem.path],

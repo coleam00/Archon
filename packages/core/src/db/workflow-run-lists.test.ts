@@ -65,9 +65,6 @@ describe('workflow run lists', () => {
               platform_type: 'web',
               worker_platform_id: 'worker-1',
               parent_platform_id: null,
-              agents_completed: 0,
-              agents_failed: 0,
-              agents_total: null,
             },
           ])
         )
@@ -116,45 +113,15 @@ describe('workflow run lists', () => {
 
       expect(result.runs[0]).toMatchObject({
         active_nodes: ['implement'],
-        current_step_name: 'implement',
-        current_step_status: 'running',
-        total_steps: null,
       });
       const listSql = String(mockQuery.mock.calls[0]?.[0]);
       expect(listSql).not.toContain('step_started');
       expect(listSql).not.toContain('step_completed');
       expect(listSql).not.toContain('step_failed');
+      expect(listSql).not.toContain('remote_agent_workflow_events');
     });
 
-    test('reads PostgreSQL text counts as numbers', async () => {
-      mockQuery
-        .mockResolvedValueOnce(
-          createQueryResult([
-            {
-              ...mockWorkflowRun,
-              codebase_name: null,
-              platform_type: null,
-              worker_platform_id: null,
-              parent_platform_id: null,
-              agents_completed: '2',
-              agents_failed: '1',
-              agents_total: null,
-            },
-          ])
-        )
-        .mockResolvedValueOnce(createQueryResult([{ status: 'running', cnt: '1' }]))
-        .mockResolvedValueOnce(createQueryResult([]));
-
-      const result = await listDashboardRuns();
-
-      expect(result.runs[0]).toMatchObject({
-        agents_completed: 2,
-        agents_failed: 1,
-        agents_total: null,
-      });
-    });
-
-    test('does not collapse parallel active nodes into the singular compatibility fields', async () => {
+    test('keeps concurrent nodes as separate active_nodes entries', async () => {
       mockQuery
         .mockResolvedValueOnce(
           createQueryResult([
@@ -164,9 +131,6 @@ describe('workflow run lists', () => {
               platform_type: 'web',
               worker_platform_id: 'worker-1',
               parent_platform_id: null,
-              agents_completed: 0,
-              agents_failed: 0,
-              agents_total: null,
             },
           ])
         )
@@ -190,9 +154,6 @@ describe('workflow run lists', () => {
 
       expect(result.runs[0]).toMatchObject({
         active_nodes: ['parallel-a', 'parallel-b'],
-        current_step_name: null,
-        current_step_status: null,
-        total_steps: null,
       });
     });
 
@@ -206,9 +167,6 @@ describe('workflow run lists', () => {
               platform_type: 'web',
               worker_platform_id: 'worker-1',
               parent_platform_id: null,
-              agents_completed: 0,
-              agents_failed: 0,
-              agents_total: null,
             },
           ])
         )
@@ -232,9 +190,6 @@ describe('workflow run lists', () => {
 
       expect(result.runs[0]).toMatchObject({
         active_nodes: [],
-        current_step_name: null,
-        current_step_status: null,
-        total_steps: null,
       });
     });
 

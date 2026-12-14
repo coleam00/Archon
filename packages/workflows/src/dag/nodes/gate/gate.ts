@@ -13,11 +13,18 @@ import {
   type NodeExecutionResult,
 } from '../../../node-record-serialization';
 import { recordDerivedExecution, recordNodeState } from '../../../node-event-write';
-import { spellWorkflowCommand } from '../../../deps';
-import { approvalContextSchema, gateOccurrence } from '../../../schemas/workflow-run';
+import type { WorkflowCommandSurface } from '../../../deps';
+import { pauseAnswerLines } from '../../../pause-answer';
+import {
+  approvalContextSchema,
+  DEFAULT_ON_REJECT_MAX_ATTEMPTS,
+  gateOccurrence,
+} from '../../../schemas/workflow-run';
 import type { GateNode } from '../../../schemas';
 import type { NodeExecutionRecord } from '../../../schemas/node-execution';
 import { isApprovalContext } from '../../../schemas';
+import type { ApprovalContext } from '../../../schemas/approval-context';
+import { gateAwaitingResponse } from '../../../schemas/run-attention';
 import { getWorkflowEventEmitter } from '../../../event-emitter';
 import { requireTerminalStatusWrite } from '../../../terminal-status-write';
 import { writeInvocationListings } from '../../../invocation-listings';
@@ -67,7 +74,7 @@ export async function executeApprovalNode(
   const rejectDecision = node.decisions.find(d => d.id === 'reject');
   const rework = rejectDecision?.rework;
   if (rejectionReason !== '' && rework) {
-    const maxAttempts = rework.maxAttempts ?? 3;
+    const maxAttempts = rework.maxAttempts ?? DEFAULT_ON_REJECT_MAX_ATTEMPTS;
     const rejectionCount = (workflowRun.metadata?.rejection_count as number | undefined) ?? 0;
 
     // Check if max attempts exhausted
@@ -123,11 +130,13 @@ export async function executeApprovalNode(
       tier: resolvedTier,
       effort: resolvedEffort,
     } = await resolveNodeProviderAndModel(ctx, syntheticNode, {
-      // Engine-synthesised from `approval.on_reject.prompt` alone — it carries no
-      // systemPrompt/agents, so there is no AI-configuration text to resolve.
+      // Engine-synthesised from `approval.on_reject.prompt` plus the gate's provider,
+      // model, effort, fallbackModel, betas and sandbox (gateReworkNode). None of those
+      // is systemPrompt/agents text, so there is no AI-configuration text to resolve.
       resolveAiText: text => text,
-      // Also carries no `model:`, so it cannot raise a provider conflict to de-duplicate.
-      warnedProviderConflicts: undefined,
+      // The gate's `model:` can override its `provider:`; warn about that once per run,
+      // as for any other node.
+      warnedProviderConflicts: ctx.warnedProviderConflicts,
     });
 
     const output = await runBudgetedAttempt(ctx, syntheticNode, reserve =>
@@ -145,7 +154,7 @@ export async function executeApprovalNode(
         iteration,
         undefined, // synthetic on_reject node never carries a session checkpoint
         listings,
-        'ordinary',
+        { intent: 'ordinary' },
         rejectionReason
       )
     );
@@ -164,7 +173,6 @@ export async function executeApprovalNode(
   // Resolve $nodeId.output[.field] references so the human sees concrete values
   // (parity with prompt/bash/loop/cancel nodes, which all run the same substitution).
   const renderedMessage = substituteNodeOutputRefs(node.message, nodeOutputs, ctx.loopBodyScopes);
-  const choices = approvalChoices(ctx, node);
   const suspended = finishNodeExecution(
     execution,
     { status: 'suspended', point: 'approval' },
@@ -185,10 +193,7 @@ export async function executeApprovalNode(
       );
       if (!paused) return { ...serializeNodeOutput(execution), ...reworkUsage };
       await recordDerivedExecution({ logDir: ctx.logDir }, suspended);
-      const approvalMsg =
-        `⏸ **Approval required**: ${renderedMessage}\n\n` +
-        `Run ID: \`${workflowRun.id}\`\n` +
-        choices.join(' | ');
+      const approvalMsg = gatePauseNotice(platform, workflowRun.id, paused);
       await sendPauseNotice(
         deps,
         platform,
@@ -224,18 +229,17 @@ export async function executeApprovalNode(
   );
 }
 
-function approvalChoices(ctx: RunLayersContext, node: GateNode): string[] {
-  return node.decisions.map(decision => {
-    const label =
-      decision.label ??
-      (decision.id === 'approve' ? 'Approve' : decision.id === 'reject' ? 'Reject' : decision.id);
-    const display = decision.label ? `${label} (${decision.id})` : label;
-    const command =
-      decision.id === 'approve' || decision.id === 'reject'
-        ? `${decision.id} ${ctx.workflowRun.id}`
-        : `respond ${ctx.workflowRun.id} ${decision.id} [text]`;
-    return `${display}: \`${spellWorkflowCommand(ctx.platform, command)}\``;
-  });
+/** The notice a gate sends when it pauses: its message and how to answer it. */
+export function gatePauseNotice(
+  surface: WorkflowCommandSurface,
+  runId: string,
+  approval: ApprovalContext
+): string {
+  return (
+    `⏸ **Approval required**: ${approval.message}\n\n` +
+    `Run ID: \`${runId}\`\n` +
+    pauseAnswerLines(surface, gateAwaitingResponse(runId, approval)).join('\n')
+  );
 }
 
 function buildApprovalContext(

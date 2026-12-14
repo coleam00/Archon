@@ -1,0 +1,58 @@
+/**
+ * The config files as `archon doctor` reports them: each read once, fresh, with nothing
+ * cached and no template created, so a run reports every warning in the files as they are.
+ */
+import { join } from 'path';
+import { getArchonConfigPath } from '@archon/paths';
+import { type ConfigFileScope, type ConfigWarning, readConfigFileAt } from './config-file';
+import { applyEnvOverrides, getDefaults, mergeGlobalConfig, mergeRepoConfig } from './config-merge';
+import type { MergedConfig } from './config-types';
+
+/** One config file's warnings. */
+export interface ConfigFileWarnings {
+  configPath: string;
+  scope: ConfigFileScope;
+  warnings: ConfigWarning[];
+}
+
+export interface ConfigInspection {
+  /** The merged config, when both files loaded and merged. */
+  config?: MergedConfig;
+  /** Every warning of each file that loaded, whether or not the other one did. */
+  files: ConfigFileWarnings[];
+  /** Why a file did not load, or why the files did not merge. */
+  errors: Error[];
+}
+
+/** Read the global and repository config files and merge them as `loadConfig` does. */
+export async function inspectConfig(repoPath: string): Promise<ConfigInspection> {
+  const files: ConfigFileWarnings[] = [];
+  const errors: Error[] = [];
+  const settle = async <T extends { warnings: ConfigWarning[] }>(
+    configPath: string,
+    scope: ConfigFileScope,
+    read: Promise<T | undefined>
+  ): Promise<T | undefined> => {
+    try {
+      const result = await read;
+      if (result) files.push({ configPath, scope, warnings: result.warnings });
+      return result;
+    } catch (error) {
+      errors.push(error instanceof Error ? error : new Error(String(error)));
+      return undefined;
+    }
+  };
+  const globalPath = getArchonConfigPath();
+  const repoFile = join(repoPath, '.archon', 'config.yaml');
+  const global = await settle(globalPath, 'global', readConfigFileAt(globalPath, 'global'));
+  const repo = await settle(repoFile, 'repo', readConfigFileAt(repoFile, 'repo'));
+  if (errors.length > 0) return { files, errors };
+  try {
+    const globalConfig = global?.config ?? {};
+    const repoConfig = repo?.config ?? {};
+    const merged = mergeRepoConfig(mergeGlobalConfig(getDefaults(), globalConfig), repoConfig);
+    return { config: applyEnvOverrides(merged, globalConfig, repoConfig), files, errors };
+  } catch (error) {
+    return { files, errors: [error instanceof Error ? error : new Error(String(error))] };
+  }
+}

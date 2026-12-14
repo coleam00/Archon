@@ -20,6 +20,7 @@ import {
   readRepository,
   type Fetch,
 } from './api';
+import { namesRepository } from './api-url';
 import { actor, authorField, userSchema } from './actor';
 import { applied, failure, refused, unreadable, unverified, type Submit } from './mutation-outcome';
 
@@ -51,11 +52,7 @@ export function itemRecord(
   item: Pick<Issue, 'number' | 'repository_url' | 'html_url' | 'state' | 'pull_request'>,
   number = item.number
 ): ForgeSubjectRecord {
-  const { root, path } = location(repo);
-  if (
-    item.number !== number ||
-    item.repository_url.toLowerCase() !== `${root}/repos/${path}`.toLowerCase()
-  ) {
+  if (item.number !== number || !namesRepository(item.repository_url, location(repo).path)) {
     throw new GitHubError(
       {
         kind: 'invalid_response',
@@ -101,7 +98,7 @@ export async function readIssue(fetchImpl: Fetch, token: string, ref: PrRef): Pr
     await githubRequest(fetchImpl, token, `${root}/repos/${path}/issues/${String(ref.number)}`)
   );
 }
-function firstLine(body: string | null): string {
+export function firstLine(body: string | null): string {
   return (body ?? '').split(/\r?\n/, 1)[0];
 }
 const searchSchema = z.object({
@@ -550,9 +547,12 @@ export async function editWorkItemBody(
   const before = await readIssue(fetchImpl, token, request.ref);
   // subjectRecord refuses a pull request number, so the record is an issue's.
   const workitem = { ...subjectRecord(issue, before), kind: 'issue' as const };
-  const bodyDigest = contentDigest(request.body);
   if ((before.body ?? '') === request.body)
-    return applied(request, { changed: false, workitem, bodyDigest });
+    return applied(request, {
+      changed: false,
+      workitem,
+      bodyDigest: contentDigest(before.body ?? ''),
+    });
   const { root, path } = location(request.ref.repo);
   submit('submitted');
   await githubRequest(
@@ -571,12 +571,13 @@ export async function editWorkItemBody(
   } catch (cause) {
     return unreadable(request, 'Edited issue could not be read back', cause, leaveBehind);
   }
-  const observed = issueRecord(request.ref.repo, after, request.ref.number);
-  return (after.body ?? '') === request.body
-    ? applied(request, { changed: true, workitem: observed, bodyDigest })
-    : unverified(request, 'Issue body read-back did not match', leaveBehind, {
-        workitem: observed,
-      });
+  // The receipt is the body GitHub stored, whatever it is; the host says whether it is the
+  // requested one.
+  return applied(request, {
+    changed: true,
+    workitem: issueRecord(request.ref.repo, after, request.ref.number),
+    bodyDigest: contentDigest(after.body ?? ''),
+  });
 }
 
 export async function handleGithubWorkItemView(

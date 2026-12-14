@@ -10,7 +10,7 @@ import { makeTestWorkflowWithSource } from '@archon/workflows/test-utils';
 import { discoverWorkflowsWithConfig } from '@archon/workflows/workflow-discovery';
 import { asksSettledBindingCheck } from './asks-settled';
 import { selectStartedWorkflow } from './binding-workflow';
-import { runEndedBindingCheck } from './run-ended';
+import { runEndedBindingCheck } from './run-ended-checks';
 
 const track = trackTempRoots();
 

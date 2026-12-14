@@ -166,7 +166,14 @@ export function providerEventReaderContract(
       tool_call_id: 'old',
     });
     // Unawaited store writes can commit out of order: attempt a's seq 1 lands first.
-    await write('build', envelope('a', 1, { type: 'agent_message_chunk', text: 'second' }));
+    const refusal: ProviderEvent = {
+      type: 'tool_call_update',
+      toolCallId: 'denied-call',
+      status: 'failed',
+      refused: true,
+      output: 'Provider policy denied this call',
+    };
+    await write('build', envelope('a', 1, refusal));
     await write('build', envelope('a', 0, { type: 'agent_message_chunk', text: 'first' }));
     await write('review', envelope('r', 0, { type: 'agent_message_chunk', text: 'other node' }));
     await write('build', envelope('b', 0, { type: 'state_update', state: 'running' }));
@@ -175,6 +182,7 @@ export function providerEventReaderContract(
     await write('build', { attemptId: 'a', seq: 'not a number' });
 
     const build = await listProviderEvents(runId, { stepName: 'build' });
+    expect(build[2]?.event).toEqual(refusal);
     expect(build.map(r => [r.attemptId, r.seq])).toEqual([
       [null, 0],
       ['a', 0],

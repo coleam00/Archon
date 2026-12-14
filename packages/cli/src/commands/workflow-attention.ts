@@ -1,4 +1,3 @@
-import { askIdOfRef } from '@archon/workflows/attention-item-refs';
 import {
   splitAttentionRead,
   scopeAttentionDegraded,
@@ -24,29 +23,32 @@ import {
 } from '@archon/workflows/attention-counts';
 import {
   listAttentionQueue,
-  parseAttentionLabelPairs,
-  parseAttentionQueueRequest,
   readAttentionQueueItem,
-  selectAttentionQueue,
   type AttentionQueueItem,
-  type AttentionQueueScope,
   type AttentionQueueSource,
 } from '@archon/workflows/attention-queue';
+import {
+  parseAttentionQueueRequest,
+  selectAttentionQueue,
+  type AttentionQueueScope,
+} from '@archon/workflows/attention-query';
 import { MetricsQueryError, resolveMetricsWindow } from '@archon/workflows/metrics';
 import { countWorkflowNotices, listWorkflowNotices } from '@archon/workflows/workflow-notice';
 import { writeJsonLine, writeStderr, writeStdout } from '../utils/stdout';
+import {
+  describeHold,
+  describeHoldScope,
+  type HoldAllow,
+  type Holds,
+  type HoldScope,
+} from '@archon/workflows/schemas/hold';
 import {
   attentionItemLines,
   attentionListBlocks,
   attentionStreamText,
   noticeText,
 } from './workflow-attention-text';
-import {
-  getLog,
-  inheritedWorkflowCodebase,
-  printJsonWriteError,
-  resolveRunIdArg,
-} from './workflow-shared';
+import { getLog, inheritedWorkflowCodebase, resolveRunIdArg } from './workflow-shared';
 
 export interface WorkflowAttentionOptions {
   json?: boolean;
@@ -184,6 +186,9 @@ export async function workflowAttentionWatch(
   };
   process.on('SIGINT', stop);
   process.on('SIGTERM', stop);
+  // A failed write also emits on the stream itself, after the write's own rejection that the
+  // listener handles; unheard, that event ends the process as an uncaught error.
+  process.stdout.on('error', stop);
   try {
     let watch: AttentionWatch;
     try {
@@ -203,6 +208,7 @@ export async function workflowAttentionWatch(
   } finally {
     process.off('SIGINT', stop);
     process.off('SIGTERM', stop);
+    process.stdout.off('error', stop);
   }
 }
 
@@ -253,7 +259,8 @@ export async function workflowAttentionCommand(
       selectAttentionQueue(items, { scope, labels, order }),
       scope,
       opts.json,
-      reports
+      reports,
+      scopedHolds(await host.deps.store.listHolds(), scope)
     );
   } catch (error) {
     return attentionCommandFailure(error, runId, opts.json);
@@ -273,8 +280,6 @@ function rejectFlagsWithoutTheirMode(opts: WorkflowAttentionOptions): void {
   if (opts.after !== undefined && !opts.protocol) needs('--after', '--watch --protocol');
   if (opts.since !== undefined && opts.countBy === undefined && !opts.notices)
     needs('--since', '--count-by or --notices');
-  if (opts.since !== undefined && opts.watch)
-    throw new Error('workflow attention --watch takes no --since; the stream starts now');
 }
 
 /**
@@ -325,43 +330,14 @@ function rejectConflictingAttentionOptions(
   const shaped = opts.sort !== undefined || opts.countBy !== undefined;
   if (opts.notices && !opts.watch && (runId !== undefined || opts.sort !== undefined))
     throw new Error('workflow attention --notices --since takes no run id or --sort');
-  if (opts.watch && (runId !== undefined || shaped))
-    throw new Error('workflow attention --watch takes no run id, --sort or --count-by');
+  // The flags `--watch` does not read are refused before dispatch (`modeOf`).
+  if (opts.watch && runId !== undefined)
+    throw new Error('workflow attention --watch takes no run id');
   const scoped = opts.project !== undefined || opts.all || opts.labels.length > 0;
   if (runId !== undefined && (scoped || shaped))
     throw new Error(
       'workflow attention <run-id> takes no --project, --all, --label, --sort or --count-by'
     );
-}
-
-/** `workflow attention ask:<id>`: an ask a completed run left, open or how it closed. */
-async function attentionAskCommand(
-  host: WorkflowHost,
-  source: AttentionQueueSource,
-  ref: string,
-  json: boolean | undefined
-): Promise<number> {
-  const { values } = splitAttentionRead(await listAttentionQueue(source));
-  const item = values.find(candidate => candidate.ref === ref);
-  if (item !== undefined) {
-    if (json) await writeJsonLine({ ok: true, action: 'attention', ref, item });
-    else for (const line of attentionItemLines(item, 'full')) console.log(line);
-    return 0;
-  }
-  const stored = await host.deps.store.getItemAsk(askIdOfRef(ref) ?? '');
-  if (stored === null) {
-    if (json) await writeJsonLine({ ok: false, ref, action: 'attention', error: 'not_found' });
-    else console.log(`Ask not found: ${ref}`);
-    return 1;
-  }
-  if (stored.closed === null)
-    throw new Error(
-      `Ask ${ref} is open but its queue item could not be read; check the operator log`
-    );
-  // Closed: it needs no attention, as a run that is not paused needs none.
-  if (json) await writeJsonLine({ ok: true, action: 'attention', ref, item: null });
-  else console.log(`Ask ${ref} needs no attention now: it was ${stored.closed.as}.`);
-  return 0;
 }
 
 /** `workflow attention <run-id>`: the one item the run stands for, null when it needs none. */
@@ -372,7 +348,6 @@ async function attentionRunCommand(
   runId: string,
   json: boolean | undefined
 ): Promise<number> {
-  if (askIdOfRef(runId) !== undefined) return attentionAskCommand(host, source, runId, json);
   const resolvedId = await resolveAttentionRunId(host, runId, cwd);
   const item = await readAttentionQueueItem(source, resolvedId);
   if (item === undefined) {
@@ -453,11 +428,28 @@ function recommendationText(totals: AttentionCountEntry['recommendations']): str
   return `  (${String(totals.asked)} with a recommendation: ${String(totals.answered)} answered, ${String(totals.followed)} as recommended)`;
 }
 
+/**
+ * The holds and allows that bear on `scope`: every one for the install, else the install hold
+ * and those on the project or its items. A hold is not an attention item, since it asks no
+ * question; it is listed beside them so an operator reading the queue sees what keeps work out.
+ */
+function scopedHolds(holds: Holds, scope: AttentionQueueScope): Holds {
+  if (scope.kind === 'all') return holds;
+  const inScope = (target: HoldScope | HoldAllow['target']) =>
+    target.scope === 'install' ||
+    (target.scope === 'project' ? target.projectKey : target.item.projectKey) === scope.project.key;
+  return {
+    holds: holds.holds.filter(hold => inScope(hold.target)),
+    allows: holds.allows.filter(allow => inScope(allow.target)),
+  };
+}
+
 async function renderAttentionItems(
   selected: AttentionQueueItem[],
   scope: AttentionQueueScope,
   json: boolean | undefined,
-  degraded: AttentionDegraded[]
+  degraded: AttentionDegraded[],
+  holds: Holds
 ): Promise<number> {
   if (json) {
     await writeJsonLine({
@@ -465,11 +457,18 @@ async function renderAttentionItems(
       action: 'attention',
       scope,
       items: selected,
+      holds: holds.holds,
+      allows: holds.allows,
       ...(degraded.length === 0 ? {} : { degraded }),
     });
     return 0;
   }
   printAttentionDegraded(degraded);
+  for (const hold of holds.holds) console.log(`Held: ${describeHold(hold)}`);
+  for (const allow of holds.allows)
+    console.log(
+      `Allowed: ${describeHoldScope(allow.target)} through ${describeHold(allow.excepts)}`
+    );
   const where = scope.kind === 'all' ? 'this install' : `project ${scope.project.name}`;
   if (selected.length === 0) {
     console.log(
@@ -504,44 +503,4 @@ async function attentionCommandFailure(
     error: err.message,
   });
   return 1;
-}
-
-/**
- * Merge a label write into the attention wait a run is paused at: `set` pairs replace
- * the same keys, `unset` keys are removed, nothing else changes. Refused when the run is
- * no longer at `occurrence`.
- */
-export async function workflowAttentionLabelCommand(
-  host: WorkflowHost,
-  runId: string,
-  occurrence: string,
-  set: readonly string[],
-  unset: readonly string[],
-  json: boolean | undefined,
-  cwd: string
-): Promise<number> {
-  try {
-    const resolvedId = await resolveAttentionRunId(host, runId, cwd);
-    const result = await host.operations.labelAttentionWait(
-      resolvedId,
-      { occurrence, set: parseAttentionLabelPairs(set), unset },
-      { kind: 'operator' },
-      'cli'
-    );
-    if (json) {
-      await writeJsonLine({ ok: true, action: 'attention_label', ...result });
-    } else {
-      const labels = Object.entries(result.labels).map(([key, value]) => `${key}=${value}`);
-      console.log(
-        `Labeled run ${result.runId} at revision ${String(result.revision)}: ${
-          labels.length > 0 ? labels.join(', ') : 'no labels'
-        }`
-      );
-    }
-    return 0;
-  } catch (error) {
-    if (!json) throw error;
-    await printJsonWriteError(runId, 'attention_label', error);
-    return 1;
-  }
 }

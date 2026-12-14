@@ -3,6 +3,7 @@ import {
   buildRunLog,
   nodeTurns,
   pairProviderToolCalls,
+  runToolCalls,
   type LogEntry,
   type RunLogInput,
   type Turn,
@@ -124,7 +125,9 @@ function build(
 function turnShape(turn: Turn): (string | null)[] {
   return [
     turn.text,
-    ...turn.items.map(item => (item.kind === 'tool' ? item.call.name : item.event.hookName)),
+    ...turn.items.map(item =>
+      item.kind === 'tool' ? (item.call.name ?? null) : item.event.hookName
+    ),
   ];
 }
 
@@ -139,6 +142,18 @@ function shape(entries: readonly LogEntry[]): unknown[] {
 }
 
 describe('pairProviderToolCalls', () => {
+  test('an ordinary update with no start is still not shown', () => {
+    const paired = pairProviderToolCalls(
+      new Map([
+        [
+          'build',
+          step('build', [{ type: 'tool_call_update', toolCallId: 'lost', status: 'completed' }]),
+        ],
+      ])
+    );
+    expect(paired).toEqual([]);
+  });
+
   test('pairs two concurrent calls of one tool by id, not by name or order', () => {
     const events: RunProviderEvents = new Map([
       [
@@ -265,6 +280,52 @@ describe('nodeTurns', () => {
     ]);
   });
 
+  test('a refusal the turn never started is an item of its turn', () => {
+    const turns = nodeTurns(
+      'build',
+      step('build', [
+        say('The command was declined.'),
+        {
+          type: 'tool_call_update',
+          toolCallId: 'declined-background',
+          status: 'failed',
+          refused: true,
+          output: 'declined by the operator',
+        },
+      ]),
+      true
+    );
+
+    expect(turns.map(turnShape)).toEqual([['The command was declined.', null]]);
+    const item = turns[0]?.items[0];
+    expect(item?.kind).toBe('tool');
+    if (item?.kind === 'tool') {
+      expect(item.call).toEqual({
+        input: undefined,
+        status: 'failed',
+        refused: true,
+        output: 'declined by the operator',
+      });
+    }
+    // Paired on its own, it keeps its step's time and invents no start.
+    const events: RunProviderEvents = new Map([
+      [
+        'build',
+        step('build', [
+          {
+            type: 'tool_call_update',
+            toolCallId: 'declined-background',
+            status: 'failed',
+            refused: true,
+            output: 'declined by the operator',
+          },
+        ]),
+      ],
+    ]);
+    expect(pairProviderToolCalls(events)[0]?.timestamp).toBe(at(1));
+    expect(runToolCalls([], events).count).toBe(1);
+  });
+
   test('a new attempt opens a new turn, and a call before any text opens one with no text', () => {
     const turns = nodeTurns(
       'plan',
@@ -287,6 +348,21 @@ describe('nodeTurns', () => {
 });
 
 describe('buildRunLog', () => {
+  test('a provider slot wait reads as a line in the log', () => {
+    const wait = toRunEvent({
+      id: 'w1',
+      workflow_run_id: 'r1',
+      event_type: 'provider_slot_wait',
+      step_index: null,
+      step_name: 'review',
+      data: { state: 'waiting', nodeId: 'review', provider: 'codex', attemptId: 'a', capacity: 1 },
+      created_at: at(2),
+    });
+    const log = build([node('review', 1, 'running')], { events: [wait] });
+    const lines = log.entries.flatMap(e => (e.kind === 'text' ? [e.event.content] : []));
+    expect(lines).toEqual(['Waiting for a codex slot (cap 1)']);
+  });
+
   const marked = (step: string): Record<string, unknown> => ({ nodeText: { stepName: step } });
 
   test('renders no empty message, not even behind System', () => {
@@ -368,14 +444,6 @@ describe('buildRunLog', () => {
     ]);
   });
 
-  test('a run with no conversation draws its turns’ text from its events', () => {
-    const route = node('route', 0, 'completed', 60_000);
-    const log = build([route], {
-      providerEvents: new Map([['route', step('route', [say('Reading.'), call('t1', 'Read')])]]),
-    });
-    expect(shape(log.entries)).toEqual([{ section: 'route', turns: [['Reading.', 'Read']] }]);
-  });
-
   test('a blank message whose calls the log draws from events makes no card', () => {
     const route = node('route', 0, 'completed', 60_000);
     const log = build([route], {
@@ -443,17 +511,6 @@ describe('buildRunLog', () => {
       if (viewerTimezone === undefined) delete process.env.TZ;
       else process.env.TZ = viewerTimezone;
     }
-  });
-
-  test('an older run with no prose at all keeps a calls-only record inside its node', () => {
-    // No mark and no prose: the run reads as one that draws provider text, and it has none.
-    const implement = node('implement', 0, 'completed', 60_000);
-    const log = build([implement], {
-      messages: [message('m1', '', 20, { toolCalls: [{ name: 'Bash', input: {} }] })],
-    });
-    expect(shape(log.entries)).toEqual([{ section: 'implement', turns: [[null, 'Bash']] }]);
-    const section = log.entries[0];
-    expect(section?.kind === 'section' ? section.toolCallCount : 0).toBe(1);
   });
 
   test('an engine notice stays a card in its node’s window, between the sections', () => {

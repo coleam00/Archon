@@ -53,7 +53,7 @@ test('rejects Bun-inert rm retry options', () => {
 
 test('identifies bare recursive cleanup', () => {
   const violations = checkSource(
-    'scripts/migrate-state-dir.test.ts',
+    'scripts/example.test.ts',
     "import { rm } from 'node:fs/promises';\ntry { await run(); } finally { await rm(root, { recursive: true, force: true }); }"
   );
 

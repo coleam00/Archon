@@ -2,19 +2,13 @@
 import { clearRegistry, providerRegistry } from '@archon/providers';
 import { registerBuiltinProviders } from '@archon/providers/in-process';
 import { describe, it, expect } from 'bun:test';
-import {
-  isAgentNode,
-  isExecNode,
-  isLoopGroupNode,
-  workflowDefinitionSchema,
-  type DagNode,
-} from '../schemas';
+import { isAgentNode, isLoopGroupNode, workflowDefinitionSchema, type DagNode } from '../schemas';
 import { withEngineResultSchemas } from '../completed-asks';
 import { parseWorkflow as parseWorkflowWithProviders, type ParseResult } from '../loader';
 import { resolveWorkflow, resolvedBodyNodes } from '../graph-plan';
 import { findPreparedStrictSchemaIssues } from '@archon/provider-contract';
 import { itemAsksJsonSchema, parseItemAsks, storedItemAskSchema } from '../schemas/item-ask';
-import { itemWaitsJsonSchema } from '../schemas/item-wait';
+import { itemWaitsJsonSchema, parseItemWaits } from '../schemas/item-wait';
 import { validateWorkflowResultContract } from './contracts';
 import { validateStructuredOutput } from '../structured-output';
 
@@ -435,7 +429,7 @@ nodes:
         green: { type: boolean }
       required: [green]
     loop_group:
-      until: DONE
+      until_bash: 'true'
       max_iterations: 2
       nodes:
         - id: author
@@ -580,7 +574,7 @@ nodes:${node}
       type: object
       properties: {}
     loop_group:
-      until: DONE
+      until_bash: 'true'
       max_iterations: 2
       nodes:
         - id: author
@@ -914,6 +908,33 @@ nodes:
     expect(validateWorkflowResultContract(resolved)).toBeNull();
   });
 
+  it('takes a wait about a branch, in a form a strict provider accepts, and refuses it a subject', () => {
+    const { workflow } = parse('returns: { node: host, waits: waits }');
+    if (workflow === null) throw new Error('Expected the workflow to load');
+    const node = resolveWorkflow(workflow).nodes.find(candidate => candidate.id === 'host');
+    if (node === undefined) throw new Error('Expected the host node');
+    expect(findPreparedStrictSchemaIssues(itemWaitsJsonSchema(node))).toEqual([]);
+    const branch = {
+      event: 'dev-green',
+      about: { branch: 'dev' },
+      subject: null,
+      within_minutes: 90,
+    };
+    expect(parseItemWaits([branch])).toEqual({ waits: [branch] });
+    expect(
+      validateStructuredOutput({ summary: 's', waits: [branch] }, node.output_format ?? {})
+    ).toEqual({
+      valid: true,
+    });
+    expect(parseItemWaits([{ ...branch, subject: { kind: 'pr', number: 7 } }])).toEqual({
+      problem:
+        '[0].subject must be null for a wait about a branch: a branch names no issue or pull request',
+    });
+    expect(parseItemWaits([{ ...branch, about: { branch: 'dev', commit: 'x' } }])).toHaveProperty(
+      'problem'
+    );
+  });
+
   it('refuses an authored waits property and waits naming the asks property', () => {
     expect(
       parse('returns: { node: host, waits: waits }', 'waits: { type: array }').error?.error
@@ -1112,7 +1133,7 @@ nodes:
   - id: refine
     loop_group:
       max_iterations: 2
-      until: "$check.output.done == true"
+      until_bash: 'true'
       nodes:
         - id: check
           prompt: judge the work
@@ -1156,160 +1177,5 @@ nodes:
     expect(annotated !== undefined && isAgentNode(annotated)).toBe(true);
     if (annotated === undefined || !isAgentNode(annotated)) throw new Error('unreachable');
     expect(annotated.output_format).toBeDefined();
-  });
-
-  it('leaves a schemaless node untouched', () => {
-    const { workflow, error } = parseWorkflow(
-      `
-name: schemaless
-description: no declared contract, nothing to compile
-nodes:
-  - id: run
-    bash: echo hi
-`,
-      'schemaless.yaml'
-    );
-
-    expect(error).toBeNull();
-    const schemaless = (workflow?.nodes as DagNode[] | undefined)?.[0];
-    expect(schemaless !== undefined && isExecNode(schemaless)).toBe(true);
-    if (schemaless === undefined || !isExecNode(schemaless)) throw new Error('unreachable');
-    expect(schemaless.output_format).toBeUndefined();
-  });
-});
-
-describe('loop_group prose completion with structured terminal output (#2998)', () => {
-  function parseGroup(outputFormat?: Record<string, unknown>, untilBash?: string): ParseResult {
-    return parseWorkflow(
-      Bun.YAML.stringify({
-        name: 'structured-group',
-        description: 'test',
-        nodes: [
-          {
-            id: 'refine',
-            loop_group: {
-              until: 'DONE',
-              ...(untilBash === undefined ? {} : { until_bash: untilBash }),
-              max_iterations: 3,
-              nodes: [
-                { id: 'work', prompt: 'work' },
-                {
-                  id: 'review',
-                  depends_on: ['work'],
-                  prompt: 'review',
-                  ...(outputFormat === undefined ? {} : { output_format: outputFormat }),
-                },
-              ],
-            },
-          },
-        ],
-      }),
-      'structured-group.yaml'
-    );
-  }
-
-  it('rejects an object terminal schema when until is the sole completion channel', () => {
-    const result = parseGroup({ type: 'object', properties: { done: { type: 'boolean' } } });
-    expect(result.workflow).toBeNull();
-    expect(result.error?.errorType).toBe('validation_error');
-    expect(result.error?.error).toContain("'refine'");
-    expect(result.error?.error).toContain("'review'");
-    expect(result.error?.error).toContain('serialized structured output');
-    expect(result.error?.error).toContain('until_bash');
-    expect(result.error?.error).toContain('structured field');
-  });
-
-  it.each([
-    { type: 'array' },
-    { type: 'number' },
-    { type: 'integer' },
-    { type: 'boolean' },
-    { type: 'null' },
-    { type: ['object', 'null'] },
-  ])('rejects a non-string terminal schema: %j', schema => {
-    expect(parseGroup(schema).error?.errorType).toBe('validation_error');
-  });
-
-  it.each([{}, { type: ['string', 'object'] }])(
-    'accepts a schema that permits string output: %j',
-    schema => {
-      expect(parseGroup(schema).error).toBeNull();
-    }
-  );
-
-  it('judges the node a terminal gate reads past to (#4043)', () => {
-    const result = parseWorkflow(
-      Bun.YAML.stringify({
-        name: 'structured-group-gate',
-        description: 'test',
-        nodes: [
-          {
-            id: 'refine',
-            loop_group: {
-              until: 'DONE',
-              max_iterations: 3,
-              nodes: [
-                {
-                  id: 'work',
-                  prompt: 'work',
-                  output_format: { type: 'object', properties: { done: { type: 'boolean' } } },
-                },
-                { id: 'ask', depends_on: ['work'], approval: { message: 'ok?' } },
-              ],
-            },
-          },
-        ],
-      }),
-      'structured-group-gate.yaml'
-    );
-    expect(result.error?.error).toContain("node 'work', which the group's output is read from");
-  });
-
-  it('judges every node a terminal gate reads past to (#4043)', () => {
-    const result = parseWorkflow(
-      Bun.YAML.stringify({
-        name: 'structured-group-gate-fan-in',
-        description: 'test',
-        nodes: [
-          {
-            id: 'refine',
-            loop_group: {
-              until: 'DONE',
-              max_iterations: 3,
-              nodes: [
-                { id: 'notes', prompt: 'notes' },
-                {
-                  id: 'work',
-                  prompt: 'work',
-                  output_format: { type: 'object', properties: { done: { type: 'boolean' } } },
-                },
-                { id: 'ask', depends_on: ['notes', 'work'], approval: { message: 'ok?' } },
-              ],
-            },
-          },
-        ],
-      }),
-      'structured-group-gate-fan-in.yaml'
-    );
-    expect(result.error?.error).toContain("node 'work', which the group's output is read from");
-  });
-
-  it('accepts a terminal node without output_format', () => {
-    expect(parseGroup().error).toBeNull();
-  });
-
-  it('accepts a string terminal schema', () => {
-    expect(parseGroup({ type: 'string' }).error).toBeNull();
-  });
-
-  it('accepts an object terminal schema with until_bash and retains the deprecation warning', () => {
-    const result = parseGroup(
-      { type: 'object', properties: { done: { type: 'boolean' } } },
-      'exit 0'
-    );
-    expect(result.error).toBeNull();
-    expect(
-      result.warnings?.some(w => w.includes("'loop_group.until' completion signal is deprecated"))
-    ).toBe(true);
   });
 });

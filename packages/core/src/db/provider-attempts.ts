@@ -9,6 +9,7 @@
  */
 import { PROVIDER_RESOURCE_PREFIX } from '@archon/workflows/schemas/resource-start';
 import { getDatabase } from './connection';
+import { toIsoTimestamp } from './timestamps';
 import {
   addResourceSlotHolder,
   countLiveSlotHolders,
@@ -113,7 +114,7 @@ export async function listProviderAttemptHolders(): Promise<ProviderAttemptHolde
     const holder = {
       provider: row.resource_key.slice(PROVIDER_RESOURCE_PREFIX.length),
       attemptId: row.holder_id,
-      acquiredAt: row.acquired_at instanceof Date ? row.acquired_at.toISOString() : row.acquired_at,
+      acquiredAt: toIsoTimestamp(row.acquired_at),
     };
     try {
       const owner = parseProcessOwner(

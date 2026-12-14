@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { tokenUsageSchema } from '@archon/provider-contract';
+import { reportedCostUsd, tokenUsageSchema } from '@archon/provider-contract';
 import type { WorkflowRun } from './workflow-run';
 
 export const runUsageSchema = z.object({
@@ -94,7 +94,7 @@ export function parseRunUsage(
   );
   const tokens = !tokensUnknown && parsedTokens.success ? parsedTokens.data : undefined;
   return {
-    costUsd: typeof cost === 'number' && Number.isFinite(cost) && cost >= 0 ? cost : undefined,
+    costUsd: reportedCostUsd(cost),
     ...(tokensUnknown ? { tokensUnknown: true } : { tokens }),
   };
 }

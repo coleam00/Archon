@@ -178,6 +178,21 @@ afterEach(() => {
 });
 
 describe('installed packs in the catalog', () => {
+  // An installed entrypoint is addressed by its manifest key; its authored `name:` only names
+  // it inside the pack, so a name the HTTP routes would refuse does not drop it.
+  test('an entrypoint loads under its manifest name whatever its authored name', async () => {
+    const kit = reviewKit();
+    const files = { ...kit.files };
+    files['review/code-review.yaml'] = files['review/code-review.yaml'].replace(
+      'name: code-review',
+      'name: "v1..2"'
+    );
+    await install({ ...kit, files });
+    const catalog = await discover();
+    expect(catalog.errors).toEqual([]);
+    expect(names(catalog.workflows)).toContain(REVIEW);
+  });
+
   test('a broken pack affects only the workflows that name it, in the run and its children', async () => {
     await install(reviewKit());
     await writeFile(
@@ -806,6 +821,52 @@ describe('a pack folder given as the source', () => {
   }
   const flow = (name: string): string =>
     `name: ${name}\ndescription: d\nnodes:\n  - id: a\n    bash: echo ${name}\n`;
+
+  test('keys grouped workflows by path, so groups may reuse a file name, locally and installed (#7302)', async () => {
+    const grouped: PackFixture = {
+      id: 'acme/packs/grouped-kit',
+      name: 'grouped-kit',
+      commit: COMMIT_A,
+      entrypoints: { main: 'flows/main/main.yaml' },
+      files: {
+        '.pack/pack.yaml': 'groups: [flows, steps]\n',
+        'flows/main/main.yaml':
+          'name: main\ndescription: d\nnodes:\n  - id: a\n    include: step-a\n',
+        'steps/a/main.yaml': flow('step-a'),
+      },
+    };
+    await install(grouped);
+    const dir = join(dirname(project), 'grouped-kit-checkout');
+    for (const [path, content] of Object.entries({
+      ...grouped.files,
+      'archon-plugin.json': JSON.stringify({
+        schemaVersion: 1,
+        kind: 'workflow-pack',
+        name: 'grouped-kit',
+        description: 'fixture pack',
+        entrypoints: grouped.entrypoints,
+      }),
+    })) {
+      await mkdir(dirname(join(dir, path)), { recursive: true });
+      await writeFile(join(dir, path), content);
+    }
+
+    const { workflows, errors } = await discoverFrom(dir);
+    expect(errors).toEqual([]);
+    const names = workflows.map(entry => entry.workflow.name);
+    expect(names).toEqual(expect.arrayContaining(['main', 'step-a', 'acme/grouped-kit:main']));
+    const local = workflows.find(entry => entry.workflow.name === 'main')?.workflow;
+    expect(local?.nodes.map(node => node.id)).toEqual(['a__a']);
+  });
+
+  test('reports a declared entrypoint the pack does not load, as installing would', async () => {
+    const folder = await rawPackFolder('gap-kit', { 'two/workflow.yaml': flow('two') });
+    const live = await discoverFrom(folder);
+    expect(live.workflows.map(entry => entry.workflow.name)).toContain('two');
+    expect(live.errors).toContainEqual(
+      expect.objectContaining({ filename: 'one/workflow.yaml', errorType: 'validation_error' })
+    );
+  });
 
   test('two workflow files with one filename fail live as they fail from the capture', async () => {
     const folder = await rawPackFolder('twin-kit', {

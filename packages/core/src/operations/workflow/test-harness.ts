@@ -9,7 +9,7 @@ import { hostname } from 'node:os';
 import { join } from 'node:path';
 import { getRunArtifactsDirForRoot, getRunScratchDir } from '@archon/paths/archon-paths';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
-import type { DashboardWorkflowRun } from '../../schemas/workflow-run';
+import type { ListedWorkflowRun } from '../../schemas/workflow-run';
 import type { IWorkflowStore } from '@archon/workflows/store';
 import type { WorkflowOperationsDeps } from '../workflow-operations';
 import type { IIsolationStore } from '@archon/isolation';
@@ -92,19 +92,21 @@ mock.module('@archon/paths', () => ({
 
 export const {
   createWorkflowOperations,
-  AbandonOwnerNotStoppedError,
+  AbandonRefusedError,
+  abandonOwnerFacts,
   CancelRefusedError,
   PauseRefusedError,
   ResumeRefusedError,
   describeAbandonOwner,
   assertAnswerable,
-  assertApprovable,
-  assertRejectable,
   ChildRunRedirectError,
   expectedGateForOccurrence,
   StaleGateAnswerError,
 } = await import('../workflow-operations');
-export const { isRunOwnedByThisProcess, isRunOwnerAnswering } = await import(
+// The gate resolution `respondToWorkflow` delegates to, which the attention answer reaches.
+export const { assertApprovable } = await import('./approve');
+export const { assertRejectable } = await import('./reject');
+export const { isRunOwnedByThisProcess, probeRunOwner } = await import(
   '../../services/run-live-owner'
 );
 export const isolationStore: IIsolationStore = {
@@ -121,11 +123,11 @@ export const isolationStore: IIsolationStore = {
   updateStatus: () => {
     throw new Error('Unexpected isolation update');
   },
-  withWorktreeRegistration: async () => {
-    throw new Error('Unexpected worktree removal');
+  readCheckoutHolder: () => {
+    throw new Error('Unexpected holder read');
   },
-  markWorktreeDestroyed: () => {
-    throw new Error('Unexpected isolation update');
+  withCheckoutRemoval: async () => {
+    throw new Error('Unexpected worktree removal');
   },
   updateMetadata: () => {
     throw new Error('unused');
@@ -139,8 +141,6 @@ export const mockPersistWorkflowEvent = mock<
 >(async () => undefined);
 export const store: WorkflowOperationsDeps['store'] = {
   persistWorkflowEvent: mockPersistWorkflowEvent,
-  signalWorkflowWait: mock(async () => ({ signaled: true })),
-  deleteWorkflowRun: mock(async () => undefined),
   getCodebase: async () => null,
   getWorkflowRun: mockGetWorkflowRun,
   listWorkflowRuns: mockListWorkflowRuns,
@@ -157,14 +157,34 @@ export const store: WorkflowOperationsDeps['store'] = {
   answerAttentionWait: async () => {
     throw new Error('Unexpected answerAttentionWait');
   },
-  labelAttentionWait: async () => {
-    throw new Error('Unexpected labelAttentionWait');
-  },
   deleteWorkflowNodeSessions: mockDeleteWorkflowNodeSessions,
 };
+export const operationsDeps: WorkflowOperationsDeps = {
+  getUserRole: async () => undefined,
+  store,
+  hostStore: { isolation: isolationStore },
+  requestDetachedRunStop: mockRequestDetachedRunStop,
+  isRunOwnedByThisProcess,
+  probeRunOwner,
+  reclaimRunWorktree: async () => ({ warnings: [] }),
+  reclaimContainerEnv: mockReclaimContainerEnv,
+  releaseRunResources: mockReleaseRunResources,
+};
+const gateContext = (await import('./context')).createOperationContext(operationsDeps);
+const gates = { approve: await import('./approve'), reject: await import('./reject') };
+export const approveWorkflow = (
+  ...args: Parameters<typeof gates.approve.approveWorkflow> extends [unknown, ...infer Rest]
+    ? Rest
+    : never
+): ReturnType<typeof gates.approve.approveWorkflow> =>
+  gates.approve.approveWorkflow(gateContext, ...args);
+export const rejectWorkflow = (
+  ...args: Parameters<typeof gates.reject.rejectWorkflow> extends [unknown, ...infer Rest]
+    ? Rest
+    : never
+): ReturnType<typeof gates.reject.rejectWorkflow> =>
+  gates.reject.rejectWorkflow(gateContext, ...args);
 export const {
-  approveWorkflow,
-  rejectWorkflow,
   respondToWorkflow,
   getWorkflowStatus,
   resumeWorkflow,
@@ -172,18 +192,7 @@ export const {
   cancelWorkflow,
   abandonResumableRunsForConversation,
   resetWorkflowNodeSessions,
-} = createWorkflowOperations({
-  getUserRole: async () => undefined,
-  store,
-  hostStore: { isolation: isolationStore },
-  requestDetachedRunStop: mockRequestDetachedRunStop,
-  isRunOwnedByThisProcess,
-  isRunOwnerAnswering,
-  reclaimRunWorktree: async () => ({ warnings: [] }),
-  reclaimContainerEnv: mockReclaimContainerEnv,
-  releaseRunResources: mockReleaseRunResources,
-});
-
+} = createWorkflowOperations(operationsDeps);
 // ---------------------------------------------------------------------------
 // Fixtures
 // ---------------------------------------------------------------------------
@@ -245,24 +254,18 @@ export function makeRunWithScratch(
   return { run, checkout };
 }
 
-export function makeDashboardRun(
-  overrides: Partial<DashboardWorkflowRun> = {}
-): DashboardWorkflowRun {
+export function makeDashboardRun(overrides: Partial<ListedWorkflowRun> = {}): ListedWorkflowRun {
   return {
     ...makePausedRun(),
     codebase_name: 'Archon',
     item_key: null,
     item_title: null,
+    start_origin: null,
     platform_type: 'cli',
     worker_platform_id: null,
     parent_platform_id: null,
     active_nodes: [],
-    current_step_name: null,
-    total_steps: null,
-    current_step_status: null,
-    agents_completed: null,
-    agents_failed: null,
-    agents_total: null,
+    queued_nodes: [],
     ...overrides,
   };
 }

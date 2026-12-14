@@ -1,15 +1,5 @@
-import { describe, it, expect, mock, spyOn, afterEach, beforeEach } from 'bun:test';
-import type { MergedConfig } from '@archon/core';
-import { registerBuiltinProviders, registerCommunityProviders } from '@archon/providers/in-process';
-import {
-  clearRegistry,
-  getRegistration,
-  providerRegistry,
-  registerProvider,
-  setDeprecationReporter,
-} from '@archon/providers';
+import { describe, it, expect, mock, spyOn } from 'bun:test';
 import { checkInstalledProviders, checkProviderDiagnostics } from './doctor-providers';
-import { checkProviderDeprecation } from './doctor-config';
 import { doctorCommand } from './doctor';
 
 describe('provider diagnostics', () => {
@@ -26,25 +16,6 @@ describe('provider diagnostics', () => {
     expect(await doctorCommand([async () => check])).toBe(1);
   });
 
-  it('only deprecated bundled providers warns and names the add command', async () => {
-    const { registerOpencodeProvider } = await import('@archon/providers/community/opencode');
-    const { providerRegistry } = await import('@archon/providers');
-    registerOpencodeProvider();
-    const opencode = providerRegistry.get('opencode');
-    if (!opencode) throw new Error('OpenCode did not register');
-    const check = await checkInstalledProviders(
-      { get: () => undefined, list: () => [opencode] },
-      async () => ({ versions: new Map(), notices: [] })
-    );
-    expect(check).toEqual({
-      label: 'Installed providers',
-      status: 'warn',
-      message:
-        'No providers installed. Run: archon provider add <claude|codex|pi>\n    ' +
-        'Adding a provider connects Archon to your agent CLI or SDK; it does not install that CLI.',
-    });
-  });
-
   it('maps provider statuses, preserves remedies, and forwards its configured defaults', async () => {
     const diagnose = mock(async (_request: unknown) => ({
       checks: [
@@ -55,9 +26,22 @@ describe('provider diagnostics', () => {
       ],
     }));
     const config = { assistants: { claude: {}, codex: {}, custom: { model: 'chosen' } } };
-    const checks = await checkProviderDiagnostics('custom', { diagnose }, async () => config);
+    const checks = await checkProviderDiagnostics('custom', {
+      provider: { diagnose },
+      load: async () => config,
+    });
     expect(diagnose).toHaveBeenCalledWith({
       assistantConfig: { model: 'chosen' },
+      signal: expect.any(AbortSignal),
+    });
+    await checkProviderDiagnostics('custom', {
+      provider: { diagnose },
+      load: async () => config,
+      models: ['tier-model'],
+    });
+    expect(diagnose).toHaveBeenLastCalledWith({
+      assistantConfig: { model: 'chosen' },
+      model: 'tier-model',
       signal: expect.any(AbortSignal),
     });
     expect(checks.map(check => check.status)).toEqual(['pass', 'fail', 'warn', 'skip']);
@@ -76,139 +60,72 @@ describe('provider diagnostics', () => {
   });
 
   it('an unavailable diagnostic hook skips, while a hook failure fails with its evidence', async () => {
-    expect((await checkProviderDiagnostics('custom', {}))[0].status).toBe('skip');
-    const checks = await checkProviderDiagnostics(
-      'custom',
-      {
+    expect((await checkProviderDiagnostics('custom', { provider: {} }))[0].status).toBe('skip');
+    const checks = await checkProviderDiagnostics('custom', {
+      provider: {
         diagnose: async () => {
           throw new Error('plugin failed');
         },
       },
-      async () => ({ assistants: { claude: {}, codex: {} } })
-    );
+      load: async () => ({ assistants: { claude: {}, codex: {} } }),
+    });
     expect(checks).toEqual([
       { label: 'custom diagnostics', status: 'fail', message: 'plugin failed' },
     ]);
   });
 });
 
-describe('bundled deprecated providers', () => {
-  const diagnose = mock(async () => ({
-    checks: [
-      {
-        id: 'runtime',
-        label: 'Runtime',
-        status: 'fail' as const,
-        message: 'old executable not found on PATH',
-      },
-    ],
-  }));
-  const reportDeprecation = mock((_provider: string, _notice: string) => undefined);
-
-  beforeEach(() => {
-    clearRegistry();
-    registerBuiltinProviders();
-    registerCommunityProviders();
-    const copilot = getRegistration('copilot');
-    registerProvider({
-      ...copilot,
-      id: 'old',
-      factory: () => Object.assign(copilot.factory(), { diagnose }),
-    });
-    setDeprecationReporter(reportDeprecation);
-    diagnose.mockClear();
-    reportDeprecation.mockClear();
-  });
-
-  afterEach(() => {
-    clearRegistry();
-  });
-
-  it('a fresh install neither diagnoses one nor reports its notice', async () => {
-    const checks = await checkProviderDiagnostics('old', undefined, async () => ({
-      assistant: 'claude',
-      assistants: { claude: {}, codex: {}, old: {} },
-    }));
-    expect(checks).toEqual([]);
-    expect(diagnose).not.toHaveBeenCalled();
-    expect(reportDeprecation).not.toHaveBeenCalled();
-  });
-
-  it.each(['old', 'copilot'])(
-    'a config that fails to load selects no deprecated provider (%s)',
-    async id => {
-      const checks = await checkProviderDiagnostics(id, undefined, async () => {
-        throw new Error('config.yaml: bad indentation');
-      });
-      expect(checks).toEqual([]);
-      expect(diagnose).not.toHaveBeenCalled();
-    }
-  );
-
-  const selections: {
-    selection: string;
-    config: Pick<MergedConfig, 'assistant' | 'assistants'>;
-  }[] = [
-    {
-      selection: 'selected as the default assistant',
-      config: { assistant: 'old', assistants: { claude: {}, codex: {} } },
-    },
-    {
-      selection: 'configured under assistants',
-      config: {
-        assistant: 'claude',
-        assistants: { claude: {}, codex: {}, old: { model: 'chosen' } },
-      },
-    },
-  ];
-  it.each(selections)(
-    'a provider $selection still reports its missing runtime',
-    async ({ config }) => {
-      const checks = await checkProviderDiagnostics('old', undefined, async () => config);
-      expect(checks).toEqual([
-        { label: 'old: Runtime', status: 'fail', message: 'old executable not found on PATH' },
-      ]);
-      // Provider support shows the notice; a diagnostic is not a run and must not repeat it.
-      expect(reportDeprecation).not.toHaveBeenCalled();
-    }
-  );
-
-  it('the selected one shows its notice as readable text in Provider support', async () => {
-    const check = await checkProviderDeprecation('/repo', async () => ({ assistant: 'opencode' }));
-    expect(check).toEqual({
-      label: 'Provider support',
-      status: 'warn',
-      message: getRegistration('opencode').deprecationNotice ?? '',
-    });
-    expect(check.message).toStartWith('OpenCode is deprecated');
-  });
-
-  it('the installed line names only installed providers', async () => {
-    const check = await checkInstalledProviders(providerRegistry, async () => ({
-      versions: new Map(),
-      notices: [],
-    }));
-    expect(check.status).toBe('pass');
-    expect(check.message).toContain('claude');
-    expect(check.message).not.toMatch(/opencode|copilot|old/);
-  });
-});
-
 it('a diagnostic deadline fails with the caller evidence', async () => {
   const abort = new AbortController();
   abort.abort(new Error('diagnostic deadline'));
-  const checks = await checkProviderDiagnostics(
-    'custom',
-    {
+  const checks = await checkProviderDiagnostics('custom', {
+    provider: {
       diagnose: async ({ signal }) => {
         signal.throwIfAborted();
         return { checks: [] };
       },
     },
-    async () => ({ assistants: { claude: {}, codex: {} } }),
-    abort.signal
-  );
+    load: async () => ({ assistants: { claude: {}, codex: {} } }),
+    signal: abort.signal,
+  });
   expect(checks).toEqual([
     { label: 'custom diagnostics', status: 'fail', message: 'diagnostic deadline' },
   ]);
+});
+
+it('rows name what selection could not read only when no model resolved', async () => {
+  const diagnose = async (request: { model?: string }) => ({
+    checks: [
+      {
+        id: 'credentials',
+        label: 'credentials',
+        status: request.model ? ('ok' as const) : ('fail' as const),
+        message: request.model ? 'usable' : 'requires a model',
+        ...(request.model ? {} : { remedy: 'set a model' }),
+      },
+    ],
+  });
+  const load = async () => ({ assistants: { claude: {}, codex: {} } });
+  const unresolved = ['broken.yaml did not load', 'stored AI settings cannot be used'];
+  expect(
+    await checkProviderDiagnostics('pi', { provider: { diagnose }, load, unresolved })
+  ).toEqual([
+    {
+      label:
+        'pi (model not resolved: broken.yaml did not load; stored AI settings cannot be used): credentials',
+      status: 'fail',
+      message: 'requires a model Remedy: set a model',
+    },
+  ]);
+  expect(
+    await checkProviderDiagnostics('pi', {
+      provider: { diagnose },
+      load,
+      unresolved,
+      models: ['x'],
+    })
+  ).toEqual([{ label: 'pi (x): credentials', status: 'pass', message: 'usable' }]);
+  expect((await checkProviderDiagnostics('pi', { provider: { diagnose }, load }))[0].label).toBe(
+    'pi: credentials'
+  );
 });

@@ -21,22 +21,24 @@ function form(over: Partial<AssistantConfigForm> = {}): AssistantConfigForm {
 
 describe('buildAssistantUpdate', () => {
   test('omits an unselected default while saving provider model settings', () => {
-    expect(buildAssistantUpdate(form({ assistant: '', models: { codex: 'gpt' } }))).toEqual({
-      assistants: { codex: { model: 'gpt' } },
-    });
+    expect(buildAssistantUpdate(form({ assistant: '', models: { codex: 'gpt' } }), form())).toEqual(
+      {
+        assistants: { codex: { model: 'gpt' } },
+      }
+    );
   });
 
   test('passes the default assistant through', () => {
-    expect(buildAssistantUpdate(form({ assistant: 'codex' })).assistant).toBe('codex');
+    expect(buildAssistantUpdate(form({ assistant: 'codex' }), form()).assistant).toBe('codex');
   });
 
   test('omits a provider whose model is blank (never writes {model: ""})', () => {
-    const body = buildAssistantUpdate(form({ models: { claude: '', pi: '   ' } }));
+    const body = buildAssistantUpdate(form({ models: { claude: '', pi: '   ' } }), form());
     expect(body.assistants).toBeUndefined();
   });
 
   test('trims the model before writing it', () => {
-    const body = buildAssistantUpdate(form({ models: { claude: '  sonnet  ' } }));
+    const body = buildAssistantUpdate(form({ models: { claude: '  sonnet  ' } }), form());
     expect(body.assistants).toEqual({ claude: { model: 'sonnet' } });
   });
 
@@ -47,7 +49,8 @@ describe('buildAssistantUpdate', () => {
         models: { codex: 'gpt-5.6-sol' },
         modelReasoningEffort: 'high',
         webSearchMode: 'live',
-      })
+      }),
+      form()
     );
     expect(body.assistants).toEqual({
       codex: { model: 'gpt-5.6-sol', modelReasoningEffort: 'high', webSearchMode: 'live' },
@@ -56,20 +59,30 @@ describe('buildAssistantUpdate', () => {
 
   test('codex enums attach even when its model is blank (effort-only edit)', () => {
     const body = buildAssistantUpdate(
-      form({ models: { codex: '' }, modelReasoningEffort: 'medium' })
+      form({ models: { codex: '' }, modelReasoningEffort: 'medium' }),
+      form()
     );
     expect(body.assistants).toEqual({ codex: { modelReasoningEffort: 'medium' } });
   });
 
+  test('codex sends null for a field the form cleared, so the save removes it', () => {
+    const stored = form({ modelReasoningEffort: 'high', webSearchMode: 'live' });
+    const body = buildAssistantUpdate(form({ models: { codex: 'gpt' } }), stored);
+    expect(body.assistants).toEqual({
+      codex: { model: 'gpt', modelReasoningEffort: null, webSearchMode: null },
+    });
+  });
+
   test('reasoning/web-search are NOT attached to non-codex providers', () => {
     const body = buildAssistantUpdate(
-      form({ models: { claude: 'opus' }, modelReasoningEffort: 'high', webSearchMode: 'live' })
+      form({ models: { claude: 'opus' }, modelReasoningEffort: 'high', webSearchMode: 'live' }),
+      form()
     );
     expect(body.assistants).toEqual({ claude: { model: 'opus' } });
   });
 
   test('everything blank → just the assistant, no assistants key', () => {
-    const body = buildAssistantUpdate(form({ models: { claude: '', codex: '' } }));
+    const body = buildAssistantUpdate(form({ models: { claude: '', codex: '' } }), form());
     expect(body).toEqual({ assistant: 'claude' });
   });
 });
@@ -101,7 +114,7 @@ describe('buildTiersUpdate', () => {
     expect(body.tiers.large).toBeNull();
   });
 
-  test('always sends all three tiers (set + null)', () => {
+  test('sends all three tiers (set + null) by default', () => {
     const body = buildTiersUpdate(tierForm({ small: { provider: 'claude', model: 'haiku' } }));
     expect(body.tiers.small).toEqual({ provider: 'claude', model: 'haiku' });
     expect(body.tiers.medium).toBeNull();
@@ -152,12 +165,6 @@ describe('buildAliasesUpdate / seedAliasRows', () => {
       []
     );
     expect(Object.keys(body.aliases)).toEqual([]);
-  });
-
-  test('a complete row without the @ prefix is rejected with the server message', () => {
-    expect(() =>
-      buildAliasesUpdate([{ name: 'fast', provider: 'claude', model: 'haiku', effort: '' }], [])
-    ).toThrow("Alias name 'fast' must start with '@' (e.g. '@fast').");
   });
 
   test('seedAliasRows sorts by name and fills effort with empty string', () => {

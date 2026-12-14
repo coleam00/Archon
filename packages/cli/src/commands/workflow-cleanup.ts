@@ -15,7 +15,7 @@ import {
   type RunFilesReport,
 } from '@archon/core/services/cleanup/run-files';
 import { loadRetentionDays } from '@archon/core/config/retention-config';
-import { loadOpenedStoreKind, type OpenedStoreKind } from '@archon/core/config/store-selection';
+import { loadOpenedStoreKind } from '@archon/core/config/store-selection';
 import {
   runRetentionPass,
   type RetentionKeptReason,
@@ -23,6 +23,7 @@ import {
   type RetentionUnlocatedReason,
 } from '@archon/core/services/cleanup/run-retention';
 import { getArchonConfigPath, getFileStoreRoot } from '@archon/paths/archon-paths';
+import type { ArchonStoreKind } from '@archon/paths';
 import { getLog } from './workflow-shared';
 
 /**
@@ -116,7 +117,7 @@ export async function workflowCleanupCommand(
  * Another store history on this ARCHON_HOME. Switching stores keeps the old one, and its
  * runs have no row in the open store, so their files would read as orphans here.
  */
-async function otherStoreHistory(kind: OpenedStoreKind): Promise<string | undefined> {
+async function otherStoreHistory(kind: ArchonStoreKind): Promise<string | undefined> {
   // Loaded here so a file-store install does not load the database adapters to list files.
   const { getSqliteDbPath } = await import('@archon/core/db/connection');
   const sqlitePath = getSqliteDbPath();
@@ -149,7 +150,7 @@ function reportUnlisted(linked: OrphanRunFiles['linked'], failed: OrphanRunFiles
  */
 export async function workflowOrphanCleanupCommand(
   host: { deps: { store: Pick<IWorkflowStore, 'getWorkflowRun'> } },
-  options: { yes: boolean; storeKind?: OpenedStoreKind }
+  options: { yes: boolean; storeKind?: ArchonStoreKind }
 ): Promise<number> {
   const { orphans, linked, deferred, failed } = await findOrphanRunFiles(host.deps.store);
   const unchecked = reportUnlisted(linked, failed);

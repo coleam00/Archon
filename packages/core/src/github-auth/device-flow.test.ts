@@ -1,5 +1,6 @@
 // @archon-test-isolated
 import { describe, test, expect, beforeEach, afterEach } from 'bun:test';
+import { redactCredentialValues } from '@archon/paths/credential-redaction';
 import {
   startDeviceFlow,
   pollDeviceFlow,
@@ -126,6 +127,19 @@ describe('device-flow', () => {
       expect(r).toMatchObject({ status: 'authorized', token: { access_token: 'ghu_x' } });
     });
 
+    test('masks the authorized tokens in every later redaction', async () => {
+      enqueue({
+        access_token: 'user-access-token-1234',
+        refresh_token: 'user-refresh-token-5678',
+        token_type: 'bearer',
+        scope: '',
+      });
+      await pollDeviceFlowOnce('Iv1.client', 'dc');
+      expect(redactCredentialValues('user-access-token-1234 user-refresh-token-5678')).toBe(
+        '[REDACTED] [REDACTED]'
+      );
+    });
+
     test('returns error with the raw code for terminal states', async () => {
       enqueue({ error: 'expired_token' });
       const r = await pollDeviceFlowOnce('Iv1.client', 'dc');
@@ -147,6 +161,19 @@ describe('device-flow', () => {
       expect(t.access_token).toBe('ghu_new');
       expect(t.refresh_token).toBe('ghr_new');
       expect(calls[0]?.body).toContain('grant_type=refresh_token');
+    });
+
+    test('masks the refreshed tokens in every later redaction', async () => {
+      enqueue({
+        access_token: 'refreshed-access-token-1234',
+        refresh_token: 'refreshed-refresh-token-5678',
+        token_type: 'bearer',
+        scope: '',
+      });
+      await refreshUserToken('Iv1.client', 'ghr_old');
+      expect(
+        redactCredentialValues('refreshed-access-token-1234 refreshed-refresh-token-5678')
+      ).toBe('[REDACTED] [REDACTED]');
     });
 
     test('throws DeviceFlowError on error body', async () => {
@@ -173,5 +200,35 @@ describe('device-flow', () => {
       enqueue({}, { ok: false, status: 401 });
       await expect(fetchGithubUser('ghu_x')).rejects.toBeInstanceOf(DeviceFlowError);
     });
+  });
+
+  test('with GITHUB_URL set, every request goes to that Enterprise Server', async () => {
+    const previous = process.env.GITHUB_URL;
+    process.env.GITHUB_URL = 'https://github.example.com:8443';
+    try {
+      enqueue({
+        device_code: 'dc',
+        user_code: 'ABCD-1234',
+        verification_uri: 'https://github.example.com:8443/login/device',
+        expires_in: 900,
+        interval: 5,
+      });
+      enqueue({ access_token: 'ghu_x', token_type: 'bearer', scope: '' });
+      enqueue({ access_token: 'ghu_y', token_type: 'bearer', scope: '' });
+      enqueue({ id: 1, login: 'octo', name: null, email: null });
+      await startDeviceFlow('Iv1.client');
+      await pollDeviceFlowOnce('Iv1.client', 'dc');
+      await refreshUserToken('Iv1.client', 'ghr_x');
+      await fetchGithubUser('ghu_x');
+      expect(calls.map(call => call.url)).toEqual([
+        'https://github.example.com:8443/login/device/code',
+        'https://github.example.com:8443/login/oauth/access_token',
+        'https://github.example.com:8443/login/oauth/access_token',
+        'https://github.example.com:8443/api/v3/user',
+      ]);
+    } finally {
+      if (previous === undefined) delete process.env.GITHUB_URL;
+      else process.env.GITHUB_URL = previous;
+    }
   });
 });

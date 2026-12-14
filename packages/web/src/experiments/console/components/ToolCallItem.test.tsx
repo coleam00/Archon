@@ -23,6 +23,23 @@ describe('ToolCallItem disclosure', () => {
 });
 
 describe('ToolCallItem variants', () => {
+  test.each(['chat', 'log'] as const)(
+    '%s shows a provider refusal instead of an ordinary failure',
+    variant => {
+      const html = renderToStaticMarkup(
+        <StreamContextProvider value={{ runStartedAt: '2026-10-02T09:59:00.000Z' }}>
+          <ToolCallItem
+            call={{ name: 'Bash', input: {}, status: 'failed', refused: true }}
+            timestamp="2026-10-02T10:00:00.000Z"
+            variant={variant}
+          />
+        </StreamContextProvider>
+      );
+      expect(html).toContain('refused');
+      expect(html).not.toContain('failed');
+    }
+  );
+
   const call: InlineToolCall = {
     name: 'Bash',
     input: { command: 'cd "C:/ws/task-1" && git status', description: 'Check the tree' },

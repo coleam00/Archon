@@ -1,6 +1,6 @@
 import { findPreparedStrictSchemaIssues, isObjectSchemaNode } from '@archon/provider-contract';
 import type { PreparedStrictSchemaIssue } from '@archon/provider-contract';
-import { isExecNode, isOutputFormatEnforced, isWaitNode } from '../schemas';
+import { isOutputFormatEnforced, isWaitNode } from '../schemas';
 import { workflowNodeOutputFormatError } from '../loader/contracts';
 import { compileOutputSchema } from '../structured-output';
 import type { NodeValidation, ResourceValidation } from './context';
@@ -11,7 +11,7 @@ import type { NodeValidation, ResourceValidation } from './context';
  */
 export function validateOutputFormat(
   validation: ResourceValidation,
-  { node, provider, capabilities }: NodeValidation
+  { node, invocation, capabilities }: NodeValidation
 ): void {
   const { issues } = validation;
   // --- Declared contract belongs to a producer, and compiles (#2453) ---
@@ -49,21 +49,18 @@ export function validateOutputFormat(
   // After preparation, a bare object or incomplete 'required' coverage is rejected
   // by a provider that enforces OpenAI strict mode (Codex) at the first turn
   // with HTTP 400 invalid_json_schema. Report it at validation time so `archon
-  // validate workflows` catches it before a live run burns setup costs. The
-  // set of provider-invoking kinds is the same one the launch preflight uses:
-  // every node kind that both enforces output_format
-  // (isOutputFormatEnforced) AND sends the schema to a provider (agent and
-  // loop; not exec/bash/script, and not a wait's engine-injected schema).
-  const strictSchemaIssues =
-    !isExecNode(node) && !isWaitNode(node) && capabilities?.requiresAllPropertiesRequired
-      ? findPreparedStrictSchemaIssues(outputSchema)
-      : [];
+  // validate workflows` catches it before a live run burns setup costs. Only a
+  // node that reaches a provider has capabilities here, from the walk the launch
+  // preflight uses, so exec and wait nodes are never checked.
+  const strictSchemaIssues = capabilities?.requiresAllPropertiesRequired
+    ? findPreparedStrictSchemaIssues(outputSchema)
+    : [];
   for (const issue of strictSchemaIssues) {
     issues.push({
       level: 'error',
       nodeId: node.id,
       field: 'output_format',
-      ...strictSchemaIssueText(node.id, provider, issue),
+      ...strictSchemaIssueText(node.id, invocation?.provider, issue),
     });
   }
 

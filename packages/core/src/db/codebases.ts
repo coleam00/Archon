@@ -260,15 +260,6 @@ export async function findCodebaseByPathPrefix(cwdPath: string): Promise<Codebas
   return best?.row ?? null;
 }
 
-export async function findCodebaseByName(name: string): Promise<Codebase | null> {
-  const result = await pool.query<Codebase>(
-    'SELECT * FROM remote_agent_codebases WHERE name = $1 ORDER BY created_at DESC LIMIT 1',
-    [name]
-  );
-  const row = result.rows[0];
-  return row ? validateCodebase(row) : null;
-}
-
 /**
  * Error thrown when an UPDATE matched no codebase row (row deleted between
  * fetch and update). Lets callers distinguish "row gone" from operational
@@ -370,9 +361,10 @@ const CODEBASE_IDENTITY_LOCK = JSON.stringify(['codebase-rename']);
  * Refuse changes to managed locations rather than splitting existing state
  * and future runs across different roots.
  *
- * Names are not UNIQUE in the schema, but `findCodebaseByName` resolves them
- * for `--project` and `/update-project`, so a name another project already uses
- * is refused, compared by `toLowerCase()` as registration does. A project may
+ * Names are not UNIQUE in the schema, and `resolveProjectReference` refuses a
+ * name two projects share rather than guess, so a name another project already
+ * uses is refused here, compared by `toLowerCase()` as registration does. That
+ * keeps every name a user can type resolvable. A project may
  * still change the case of its own name. The check reads every name inside the
  * transaction, after the PostgreSQL identity lock that registrations share, so
  * a concurrent rename or registration cannot claim the name between the check
@@ -436,10 +428,12 @@ export async function listCodebases(): Promise<readonly Codebase[]> {
   return (await listCodebaseClaims()).map(validateCodebase);
 }
 
-export async function deleteCodebase(
-  id: string,
-  options: { requireWorktreeCleanup?: boolean } = {}
-): Promise<void> {
+/**
+ * Delete a project row. Refuses while any container or worktree environment of it is
+ * active: their cleanup (deleteProject) comes first, so no checkout is left with nothing
+ * pointing at it.
+ */
+export async function deleteCodebase(id: string): Promise<void> {
   getLog().debug({ codebaseId: id }, 'db.codebase_delete_cascade_started');
   await getDatabase().withTransaction(async query => {
     // PostgreSQL FK inserts take a key-share lock on the parent. FOR UPDATE
@@ -458,16 +452,14 @@ export async function deleteCodebase(
     if (containers.rows.length > 0) {
       throw new ActiveContainerEnvironmentsError(containers.rows.map(env => env.id));
     }
-    if (options.requireWorktreeCleanup) {
-      const worktrees = await query<{ id: string }>(
-        `SELECT id FROM remote_agent_isolation_environments
-         WHERE codebase_id = $1 AND provider = 'worktree' AND status = 'active'
-         ORDER BY id`,
-        [id]
-      );
-      if (worktrees.rows.length > 0) {
-        throw new ActiveWorktreeEnvironmentsError(worktrees.rows.map(env => env.id));
-      }
+    const worktrees = await query<{ id: string }>(
+      `SELECT id FROM remote_agent_isolation_environments
+       WHERE codebase_id = $1 AND provider = 'worktree' AND status = 'active'
+       ORDER BY id`,
+      [id]
+    );
+    if (worktrees.rows.length > 0) {
+      throw new ActiveWorktreeEnvironmentsError(worktrees.rows.map(env => env.id));
     }
     await query('UPDATE remote_agent_sessions SET codebase_id = NULL WHERE codebase_id = $1', [id]);
     await query('UPDATE remote_agent_conversations SET codebase_id = NULL WHERE codebase_id = $1', [

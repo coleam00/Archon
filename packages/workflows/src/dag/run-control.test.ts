@@ -122,3 +122,18 @@ describe('shouldContinueStreamingForStatus', () => {
     expect(shouldContinueStreamingForStatus('paused')).toBe(true);
   });
 });
+
+describe('runAcceptsWork', () => {
+  it.each([
+    ['running', undefined, true],
+    ['paused', 'finish_through_parent_pause', true],
+    ['paused', undefined, false],
+    ['cancelled', 'finish_through_parent_pause', false],
+    ['failed', 'finish_through_parent_pause', false],
+    ['completed', 'finish_through_parent_pause', false],
+    [null, 'finish_through_parent_pause', false],
+  ] as const)('%s with policy %s accepts work: %s', async (status, policy, accepts) => {
+    const { runAcceptsWork } = await import('./run-control');
+    expect(runAcceptsWork(status, policy)).toBe(accepts);
+  });
+});

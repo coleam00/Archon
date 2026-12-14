@@ -197,27 +197,6 @@ describe('captureWorkflowSource', () => {
     expect((await loadWorkflowSource(capture!.anchor.root)).origin).toBe(source);
   });
 
-  test('a fresh capture after an edit sees the new bytes', async () => {
-    const { source, runArtifacts } = await createSandbox();
-    await writeFile(join(source, '.archon', 'commands', 'review.md'), 'v1');
-    const first = await captureWorkflowSource({
-      sourceRoot: source,
-      captureRoot: captureRootIn(runArtifacts, 'run-1'),
-    });
-    await writeFile(join(source, '.archon', 'commands', 'review.md'), 'v2');
-    const second = await captureWorkflowSource({
-      sourceRoot: source,
-      captureRoot: captureRootIn(runArtifacts, 'run-2'),
-    });
-
-    expect(
-      await readFile(join(first!.anchor.root, 'project/.archon/commands/review.md'), 'utf-8')
-    ).toBe('v1');
-    expect(
-      await readFile(join(second!.anchor.root, 'project/.archon/commands/review.md'), 'utf-8')
-    ).toBe('v2');
-  });
-
   test('dereferences symlinks so nothing in the capture points back out', async () => {
     const { root, source, runArtifacts } = await createSandbox();
     const outside = join(root, 'outside.md');
@@ -377,10 +356,9 @@ describe('the bundled scope is hoisted out of the per-capture path', () => {
    * The bundled bytes are read once per process and written into every capture from
    * memory, which is only safe while a later capture still sees an edit to the trees they
    * were read from. In a source build those trees are the checkout's own
-   * `.archon/workflows` and `.archon/commands`, and a running Archon writes there itself:
-   * `PUT`/`DELETE /api/workflows/:name` land under `<cwd>/.archon/workflows`, which for a
-   * maintainer running Archon from source IS the checkout. Serving a memoized catalogue
-   * there would be a wrong answer, not a slow one.
+   * `.archon/workflows` and `.archon/commands`, which a maintainer running Archon from
+   * source edits while it runs. Serving a memoized catalogue there would be a wrong answer,
+   * not a slow one.
    *
    * The mocked bundled root is this file's shared empty tree, so the file this writes into
    * it is removed again before the test returns.
@@ -498,28 +476,6 @@ describe('the bundled scope is hoisted out of the per-capture path', () => {
 });
 
 describe('resolving against a capture instead of the target', () => {
-  test('a command resolves from the source even though the target lacks it', async () => {
-    const { source, target, runArtifacts } = await createSandbox();
-    await writeFile(join(source, '.archon', 'commands', 'review.md'), 'from authoring');
-    const capture = await captureWorkflowSource({
-      sourceRoot: source,
-      captureRoot: captureRootIn(runArtifacts),
-    });
-
-    // Without a source root the target is searched, and the target never had it.
-    const fromTarget = await loadCommandPrompt(deps, target, 'review');
-    expect(fromTarget.success).toBe(false);
-
-    const fromCapture = await loadCommandPrompt(
-      deps,
-      target,
-      'review',
-      undefined,
-      capturedSourceRoots(capture!.anchor)
-    );
-    expect(fromCapture).toEqual({ success: true, content: 'from authoring' });
-  });
-
   test('a packaged command resolves from the source under its owner identity', async () => {
     const { source, target, runArtifacts } = await createSandbox();
     await writeFile(

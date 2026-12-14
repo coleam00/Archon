@@ -1,6 +1,11 @@
 import { z } from 'zod';
 import { repoRefSchema } from './identity';
-import { forgeResponseSchema, pluginIdentitySchema, pluginMetadataSchema } from './operations';
+import {
+  bodyStoredSchema,
+  forgeResponseSchema,
+  pluginIdentitySchema,
+  pluginMetadataSchema,
+} from './operations';
 
 export const cliForgeMetadataRequestSchema = z.object({
   operationId: z.string().min(1),
@@ -66,6 +71,9 @@ export const cliForgeResponseSchema = z.discriminatedUnion('ok', [
   success.extend({
     ...credential,
     itemRecord: cliForgeItemRecordSchema.optional(),
+    // For an applied body write: whether the forge stored the requested body or rewrote it.
+    // `bodyDigest` in the result is always the stored body's.
+    bodyStored: bodyStoredSchema.optional(),
     result: z.union([
       success.shape.result,
       z.object({ op: z.literal('metadata'), value: pluginMetadataSchema }),

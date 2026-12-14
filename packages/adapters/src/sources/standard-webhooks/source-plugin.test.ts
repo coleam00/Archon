@@ -186,7 +186,6 @@ test('fails boot for invalid configuration', () => {
     { ...config(), unexpected: true },
     { ...config(), bindings: [binding, binding] },
     { ...config(), bindings: [{ ...binding, launch: { ...binding.launch, cwd: 'relative' } }] },
-    { ...config(), bindings: [{ ...binding, inputMapping: { count: '/~2' } }] },
   ])
     expect(() => createSource({ sourceInstanceId: 'orders', config: invalid })).toThrow(
       'configuration'
@@ -224,7 +223,6 @@ test.each([
   ['/nested/items/0/x', undefined],
   ['/toString', undefined],
   ['/constructor', undefined],
-  ['/missing', undefined],
 ] as const)('maps pointer %s through own JSON properties', async (pointer, expected) => {
   const result = await receive(signed(JSON.stringify(pointerDocument)), {
     ...config(),

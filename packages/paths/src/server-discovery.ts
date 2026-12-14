@@ -23,6 +23,7 @@ import {
 import { join } from 'node:path';
 import { getArchonHome } from './home-paths';
 import { isPidProvablyGone } from './process-owner';
+import { isMissingPathError } from './missing-path';
 
 const STORE_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
@@ -43,7 +44,7 @@ function readFileIfPresent(path: string): string | null {
   try {
     return readFileSync(path, 'utf8');
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
+    if (isMissingPathError(error)) return null;
     throw error;
   }
 }
@@ -167,7 +168,7 @@ function liveServerRecords(archonHome: string, prune: boolean): ServerRecord[] {
   try {
     names = readdirSync(dir);
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
+    if (isMissingPathError(error)) return [];
     throw error;
   }
   const live: ServerRecord[] = [];

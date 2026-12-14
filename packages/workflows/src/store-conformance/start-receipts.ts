@@ -5,9 +5,10 @@ import {
 } from '../workflow-notice';
 import { resourceStartFixtures } from '../resource-start-conformance';
 import { SourceReceiptDigestConflictError } from '../resource-start-store';
-import type {
-  ResourceStartBindingIntent,
-  SourceReceiptAcceptance,
+import {
+  RUN_ENDED_SOURCE_ACTOR,
+  type ResourceStartBindingIntent,
+  type SourceReceiptAcceptance,
 } from '../schemas/resource-start';
 import { beforeEach, describe, expect, test } from 'bun:test';
 import type { IWorkflowStore } from '../store';
@@ -90,6 +91,7 @@ export function describeStartReceiptConformance(getHarness: () => WorkflowStoreH
       ).toEqual({
         kind: 'run',
         id: prepared.run.id,
+        holds: 'slot',
       });
     });
     /** Prepare `count` starts of one binding onto its workflow's declared resource. */
@@ -520,6 +522,40 @@ export function describeStartReceiptConformance(getHarness: () => WorkflowStoreH
         { status: 'complete', disposition: { status: 'queued', requestId: prepared.run.id } },
       ]);
     });
+    test("a retry's receipt names the receipt it retries, and a rejected preparation's typed refusal reads back", async () => {
+      const refused = acceptance();
+      await store.acceptStartReceipt(refused);
+      const identity = {
+        receiptId: refused.receipt.id,
+        bindingId: binding.bindingId,
+        ownerId: 'o',
+      };
+      expect(await store.claimStartBindingPreparation(identity)).toBe(true);
+      const fileSetting = {
+        setting: 'policy',
+        path: '/p/docs/policy.md',
+        origin: 'project',
+      } as const;
+      expect(
+        await store.failStartBindingPreparation({
+          ...identity,
+          retryable: false,
+          error: 'launch_preparation_failed',
+          refusal: 'file_setting_missing',
+          fileSetting,
+        })
+      ).toBe(true);
+      expect((await store.getStartReceipt(refused.receipt.id))?.bindings).toMatchObject([
+        { status: 'rejected', refusal: { reason: 'file_setting_missing', fileSetting } },
+      ]);
+      const retry = {
+        ...acceptance(),
+        receipt: { ...acceptance().receipt, deliveryId: 'retry', retries: refused.receipt.id },
+      };
+      await store.acceptStartReceipt(retry);
+      expect((await store.getStartReceipt(retry.receipt.id))?.retries).toBe(refused.receipt.id);
+      expect((await store.getStartReceipt(refused.receipt.id))?.retries).toBeNull();
+    });
     test('a forge refusal is stored with the failure and read back on the receipt', async () => {
       const store = harness.store,
         refused = acceptance(),
@@ -613,5 +649,43 @@ export function describeStartReceiptConformance(getHarness: () => WorkflowStoreH
         ]);
       });
     }
+
+    test('a listed run names the binding that started it and the cause its receipt records', async () => {
+      const fired = acceptance();
+      fired.receipt.sourceInstanceId = 'cron-nightly';
+      const ended = acceptance();
+      ended.receipt.deliveryId = 'ended';
+      ended.receipt.sourceActor = { source: RUN_ENDED_SOURCE_ACTOR, id: 'run-before' };
+      await store.acceptStartReceipt(fired);
+      await store.acceptStartReceipt(ended);
+      const started = async (receiptId: string): Promise<string> =>
+        (
+          await store.createWorkflowRun({
+            workflow_name: 'conformance',
+            user_message: '',
+            metadata: { resource_start: { receiptId, bindingId: binding.bindingId } },
+          })
+        ).id;
+      const byFire = await started(fired.receipt.id);
+      const byEnd = await started(ended.receipt.id);
+      // A receipt that is gone still leaves the binding the run's metadata names.
+      const lost = await started(crypto.randomUUID());
+      const byHand = (
+        await store.createWorkflowRun({ workflow_name: 'conformance', user_message: 'Fix it' })
+      ).id;
+
+      const listed = (await store.listWorkflowRuns()).runs;
+      const originOf = (id: string) => listed.find(run => run.id === id)?.start_origin;
+      expect(originOf(byFire)).toEqual({
+        bindingId: binding.bindingId,
+        cause: { kind: 'receipt', receiptId: fired.receipt.id, sourceInstanceId: 'cron-nightly' },
+      });
+      expect(originOf(byEnd)).toEqual({
+        bindingId: binding.bindingId,
+        cause: { kind: 'run_ended', runId: 'run-before', sourceInstanceId: 'source' },
+      });
+      expect(originOf(lost)).toEqual({ bindingId: binding.bindingId, cause: null });
+      expect(originOf(byHand)).toBeNull();
+    });
   });
 }

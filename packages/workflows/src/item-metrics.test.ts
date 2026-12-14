@@ -1,9 +1,9 @@
 import { describe, expect, test } from 'bun:test';
-import type { ItemRead, ItemRun } from './item-read';
+import type { WindowItem, WindowItemRun } from './item-read';
 import { evaluateItemMetrics } from './item-metrics';
 import type { ItemMetricDefinition } from './schemas/item-metric';
 
-function run(workflow: string, startedAt: string, outcome: string | null = null): ItemRun {
+function run(workflow: string, startedAt: string, outcome: string | null = null): WindowItemRun {
   return {
     id: `${workflow}-${startedAt}`,
     workflow,
@@ -27,18 +27,19 @@ function run(workflow: string, startedAt: string, outcome: string | null = null)
   };
 }
 
-function read(key: string, runs: ItemRun[], mergedAt: string | null): ItemRead {
+function read(key: string, runs: WindowItemRun[], mergedAt: string | null): WindowItem {
   return {
     item: { id: key, projectKey: 'acme/web', key },
     standing: { runId: runs.at(-1)?.id ?? null, state: 'resting', pack: null },
     runs,
     queued: [],
     skipped: [],
-    hold: null,
+    holds: [],
     runLimit: null,
     startLimits: [],
     waits: [],
     held: [],
+    preparing: [],
     questions: [],
     answers: [],
     links: [],

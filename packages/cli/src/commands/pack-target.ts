@@ -10,7 +10,7 @@ import {
 import { defaultTriggerHost } from '@archon/core/workflows/trigger-host';
 import { sameForgeLogin } from '@archon/forge';
 import { findRepoRoot } from '@archon/git';
-import { getArchonHome } from '@archon/paths';
+import { getHomeBindingsPath } from '@archon/paths/archon-paths';
 import { cliRunAsUser } from '../utils/cli-run-as';
 import { createCliWorkflowHost } from '../utils/workflow-host';
 
@@ -40,11 +40,20 @@ export interface PackBindingsOptions {
    */
   labellers?: string;
   force?: boolean;
+  /**
+   * `--apply`: after writing, bring the triggers directory, `--out` and the installed timers
+   * in step with the bindings this pack produces for `--repo` (see `pack-apply`).
+   */
+  apply?: boolean;
+  /** `--schedule`, with `--apply` only: also install the timers the pack added. */
+  schedule?: boolean;
+  /** `--dry-run`, with `--apply` only: print the plan and write nothing. */
+  dryRun?: boolean;
   json?: boolean;
 }
 
 export const USAGE =
-  'Usage: archon pack bindings <pack> --repo <host>/<owner>/<name> [--host <host-id>] [--run-as <user-id>] [--cwd <checkout>] [--out <dir>] [--config <file>] [--workflow-source <dir>] [--only <id,...>] [--labellers <login,...>] [--force]';
+  'Usage: archon pack bindings <pack> --repo <host>/<owner>/<name> [--host <host-id>] [--run-as <user-id>] [--cwd <checkout>] [--out <dir>] [--config <file>] [--workflow-source <dir>] [--only <id,...>] [--labellers <login,...>] [--force] [--apply [--schedule] [--dry-run]]';
 
 export interface Target {
   packKey: string;
@@ -164,10 +173,11 @@ export async function targetFrom(
     choose('cwd', await currentCheckout(repo), 'the checkout of --repo you are in');
   const outDir =
     absolute(options.out) ??
-    choose(
-      'out',
-      join(getArchonHome(), 'bindings', ...repo.path.split('/')),
-      'under the Archon home'
+    choose('out', join(getHomeBindingsPath(), ...repo.path.split('/')), 'under the Archon home');
+  // Choosing your user can create it, and a dry run writes nothing.
+  if (options.runAs === undefined && options.dryRun)
+    throw new Error(
+      '--dry-run writes nothing, and choosing your user for --run-as can create it. Pass --run-as <user-id>: `archon trigger whoami` prints yours.'
     );
   const runAsUserId =
     options.runAs ??

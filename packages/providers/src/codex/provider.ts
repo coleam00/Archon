@@ -3,17 +3,18 @@
  * `toolFreeStructuredOutputModels`), driven over the `codex app-server`
  * JSON-RPC protocol so a failed turn reports a typed `codexErrorInfo`.
  */
-import { z } from 'zod';
 import { createHash, randomUUID } from 'node:crypto';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { GetAccountResponse } from './protocol/v2/GetAccountResponse';
+import { accountResponseSchema, nativeAccountStatus } from './native-account-status';
 import type { JsonValue } from './protocol/serde_json/JsonValue';
+import { codexModelCatalog, readCodexModels } from './model-list';
 import type {
   CredentialStatus,
   ProviderDiagnostics,
   ProviderLifecycleEvent,
+  ProviderModelCatalog,
 } from '@archon/provider-contract';
 import {
   collectCredentialValues,
@@ -31,19 +32,20 @@ import {
 import { sessionPreview } from '@archon/provider-contract';
 import { failureResult } from '../shared/failure';
 import { diagnoseBinary } from '../shared/binary-diagnostics';
-import { readCodexSetupEnv, formatCodexSetupDeprecation } from './setup-env';
 import { parseCodexConfig, type CodexProviderDefaults } from './config';
 import { buildCodexNativeTools } from './native-tools';
 import { CODEX_CAPABILITIES } from './capabilities';
 import { CODEX_CREDENTIAL_ENV } from './credential-env';
 import { type CodexBinary, resolveCodexBinaryWithSource } from './binary-resolver';
-import { BUNDLED_VERSION, createLogger } from '@archon/paths';
+import { createLogger } from '@archon/paths';
 import { closeOpenToolCalls } from '../shared/tool-calls';
+import { settlesWithin } from '../shared/settles-within';
 import {
   AppServerConnection,
   ConnectionClosedError,
   JsonRpcError,
-  settlesWithin,
+  errorEvidence,
+  withAppServer,
   type Spawner,
   type ProcessGroupOwner,
 } from './app-server';
@@ -69,16 +71,6 @@ function getLog(): ReturnType<typeof createLogger> {
   if (!cachedLog) cachedLog = createLogger('provider.codex');
   return cachedLog;
 }
-
-/**
- * The `account/read` fields the login check decides on. The account's own fields (type,
- * plan, email) are left unvalidated, so a Codex that adds an account type, a plan or a
- * field still reads as logged in.
- */
-const accountResponseSchema = z.object({
-  account: z.object({}).nullable(),
-  requiresOpenaiAuth: z.boolean(),
-}) satisfies z.ZodType<Pick<GetAccountResponse, 'requiresOpenaiAuth'>>;
 
 const TOOL_SESSION_MARKER = 'archon-codex-tools';
 const codexSessionId = {
@@ -165,6 +157,8 @@ function appServerArgs(
   nodePlugins: readonly string[] | undefined,
   modelCatalogPath?: string
 ) {
+  // Codex 0.175 deprecated `-c`, but `codex app-server` skips its legacy-key check
+  // (openai/codex#65357), and two of these three keys have no dedicated flag.
   return [
     // An Archon-supplied login stays out of the user's CODEX_HOME; without one Codex
     // uses the user's own login there.
@@ -176,6 +170,22 @@ function appServerArgs(
     // TOML basic strings take JSON string escapes, so a Windows path survives.
     ...(modelCatalogPath ? ['-c', `model_catalog_json=${JSON.stringify(modelCatalogPath)}`] : []),
   ];
+}
+
+/**
+ * A promise that rejects with `signal`'s abort reason; `release` stops listening. Create it
+ * only once an await will race it, so its rejection is always observed.
+ */
+function abortRace(signal: AbortSignal): { aborted: Promise<never>; release: () => void } {
+  let onAbort: () => void = () => undefined;
+  const aborted = new Promise<never>((_resolve, reject) => {
+    onAbort = (): void => {
+      const reason: unknown = signal.reason;
+      reject(reason instanceof Error ? reason : new Error(String(reason)));
+    };
+    signal.addEventListener('abort', onAbort, { once: true });
+  });
+  return { aborted, release: () => signal.removeEventListener('abort', onAbort) };
 }
 
 /** A turn's result as `sendQuery` reports it, with the thread id as Archon's session id. */
@@ -251,22 +261,12 @@ export class CodexProvider implements IAgentProvider {
     request: Parameters<NonNullable<IAgentProvider['diagnose']>>[0]
   ): Promise<ProviderDiagnostics> {
     const config = parseCodexConfig(request.assistantConfig ?? {});
-    const diagnostics = await diagnoseBinary(
+    return diagnoseBinary(
       'codex-binary',
       'Codex binary',
       () => resolveCodexBinaryWithSource(config.codexBinaryPath),
       request.signal
     );
-    const { deprecated } = readCodexSetupEnv(process.env);
-    diagnostics.checks.push({
-      id: 'codex-setup-env',
-      label: 'Codex setup environment',
-      status: deprecated.length ? 'warn' : 'ok',
-      message: deprecated.length
-        ? formatCodexSetupDeprecation(deprecated)
-        : 'No deprecated Codex setup variables',
-    });
-    return diagnostics;
   }
 
   /**
@@ -285,44 +285,31 @@ export class CodexProvider implements IAgentProvider {
   ): Promise<CredentialStatus> {
     const { signal } = request;
     const { env, resolveBinary } = codexLaunch(request.assistantConfig, request.env);
-    let onAbort: (() => void) | undefined;
+    let race: ReturnType<typeof abortRace> | undefined;
     try {
       signal.throwIfAborted();
       if (codexLogin(env)) return { state: 'usable', source: 'native' };
-      // Created only once a process is due: every await below races it, so its rejection
-      // is always observed. One subscription spans both processes and their cleanup.
-      const aborted = new Promise<never>((_resolve, reject) => {
-        onAbort = (): void => {
-          const reason: unknown = signal.reason;
-          reject(reason instanceof Error ? reason : new Error(String(reason)));
-        };
-        signal.addEventListener('abort', onAbort, { once: true });
-      });
+      race = abortRace(signal);
+      const { aborted } = race;
       const binary = await Promise.race([aborted, resolveBinary()]);
-      const status = await this.readNativeAccount(binary, env, signal, aborted);
+      const status = await this.readNativeAccount(binary, env, false, signal, aborted);
       if (status.state !== 'unusable') return status;
-      // Concurrent Codex processes can refresh the same native login. The losing process
-      // retains its rejected token even after the winner saves a working one. A new process
-      // reloads that login; it must still pass the refresh check within the caller's deadline.
-      const rechecked = await this.readNativeAccount(binary, env, signal, aborted);
+      const refreshed = await this.readNativeAccount(binary, env, true, signal, aborted);
+      if (refreshed.state !== 'unusable') return refreshed;
+      const rechecked = await this.readNativeAccount(binary, env, false, signal, aborted);
       getLog().info({ state: rechecked.state }, 'codex.native_login_rechecked');
       return rechecked;
     } catch (error) {
-      const reason: unknown = signal.aborted ? signal.reason : error;
       return {
         state: 'check_failed',
         source: 'native',
         evidence: redactCredentialValues(
-          reason instanceof ConnectionClosedError
-            ? reason.evidence
-            : reason instanceof Error
-              ? reason.message
-              : String(reason),
+          errorEvidence(signal.aborted ? signal.reason : error),
           collectCredentialValues(env)
         ),
       };
     } finally {
-      if (onAbort) signal.removeEventListener('abort', onAbort);
+      race?.release();
     }
   }
 
@@ -330,66 +317,91 @@ export class CodexProvider implements IAgentProvider {
   private async readNativeAccount(
     binary: CodexBinary,
     env: Record<string, string>,
+    refreshToken: boolean,
     signal: AbortSignal,
     aborted: Promise<never>
   ): Promise<CredentialStatus> {
-    signal.throwIfAborted();
-    const connection = AppServerConnection.start(binary, [], env, this.spawner, {
-      processGroupOwner: this.processGroupOwner,
+    return this.withAppServer(binary, env, undefined, signal, aborted, async connection => {
+      const account = accountResponseSchema.safeParse(
+        await Promise.race([aborted, connection.request('account/read', { refreshToken })])
+      ).data;
+      // account/read answers null both for no login and for a stored login that cannot be
+      // refreshed. Codex's auth manager tells them apart from whichever store
+      // `cli_auth_credentials_store` selects. Asked only here, so a Codex that fails it
+      // cannot turn a usable login into a failed check.
+      const authStatus =
+        account?.account === null && account.requiresOpenaiAuth
+          ? await Promise.race([
+              aborted,
+              connection.request('getAuthStatus', { includeToken: false, refreshToken: false }),
+            ])
+          : undefined;
+      return nativeAccountStatus(account, authStatus);
     });
-    let response: unknown;
-    const errors: string[] = [];
+  }
+
+  /** {@link withAppServer} with this provider's process settings. */
+  private withAppServer<T>(
+    binary: CodexBinary,
+    env: Record<string, string>,
+    login: CodexLogin | undefined,
+    signal: AbortSignal,
+    aborted: Promise<never>,
+    use: (connection: AppServerConnection) => Promise<T>
+  ): Promise<T> {
+    return withAppServer(
+      {
+        binary,
+        args: appServerArgs(login, undefined),
+        env,
+        login,
+        spawner: this.spawner,
+        processGroupOwner: this.processGroupOwner,
+        shutdownGraceMs: this.shutdownGraceMs,
+        signal,
+        aborted,
+      },
+      use
+    );
+  }
+
+  /**
+   * The models the app-server offers the login a turn would use: the delivered user
+   * credential or install key, logged in as a turn logs in, else the user's own Codex login.
+   */
+  async listModels(
+    request: Parameters<IAgentProvider['listModels']>[0]
+  ): Promise<ProviderModelCatalog> {
+    const { signal } = request;
+    const { env, resolveBinary } = codexLaunch(
+      request.assistantConfig,
+      request.env,
+      request.userCredentialEnvKeys
+    );
+    let race: ReturnType<typeof abortRace> | undefined;
     try {
-      await Promise.race([
-        aborted,
-        connection.request('initialize', {
-          clientInfo: { name: 'archon', title: 'Archon', version: BUNDLED_VERSION },
-          capabilities: null,
-        }),
-      ]);
-      connection.notify('initialized');
-      response = await Promise.race([
-        aborted,
-        // Ask for a refresh so a revoked sign-in reads as no account. A turn never sends
-        // account/read, so this refresh is the check's own.
-        connection.request('account/read', { refreshToken: true }),
-      ]);
-    } catch (error) {
-      errors.push(
-        error instanceof ConnectionClosedError
-          ? error.evidence
-          : error instanceof Error
-            ? error.message
-            : String(error)
+      signal.throwIfAborted();
+      const login = codexLogin(env);
+      race = abortRace(signal);
+      const { aborted } = race;
+      const binary = await Promise.race([aborted, resolveBinary()]);
+      return codexModelCatalog(
+        await this.withAppServer(binary, env, login, signal, aborted, connection =>
+          readCodexModels(connection, login, aborted)
+        )
       );
-    }
-    // Cleanup keeps observing the process after cancellation; the credential decision
-    // must still end at the caller's deadline.
-    const end = await Promise.race([aborted, connection.shutdown(this.shutdownGraceMs)]);
-    signal.throwIfAborted();
-    if (end.kind !== 'exited' || end.code !== 0 || end.signal !== null) {
-      throw connection.closedError(end, errors);
-    }
-    if (errors.length) throw new Error(errors.join('\n'));
-    const validated = accountResponseSchema.safeParse(response);
-    if (!validated.success) {
+    } catch (error) {
       return {
-        state: 'check_failed',
-        source: 'native',
-        evidence: 'Codex account/read returned an invalid protocol response.',
+        state: 'failed',
+        reason:
+          redactCredentialValues(
+            errorEvidence(signal.aborted ? signal.reason : error),
+            collectCredentialValues(env)
+          ) || 'Codex model lookup failed',
       };
+    } finally {
+      race?.release();
     }
-    const { account, requiresOpenaiAuth } = validated.data;
-    if (account !== null) return { state: 'usable', source: 'native' };
-    // A model provider configured in Codex that needs no OpenAI login authenticates on its
-    // own terms, which account/read does not report.
-    if (!requiresOpenaiAuth) return { state: 'not_checked', source: 'native' };
-    return {
-      state: 'unusable',
-      source: 'native',
-      evidence:
-        'Codex reports no usable login: it is not signed in, or its sign-in could not be refreshed. Run `codex login`.',
-    };
   }
 
   getCapabilities(): ProviderCapabilities {

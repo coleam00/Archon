@@ -22,9 +22,13 @@ describe('resource start resource names', () => {
 import { z } from 'zod';
 import {
   ADMISSION_CHECKOUT_GUARD_METADATA_KEY,
+  AdmissionMetadataError,
   preparedWorkflowLaunchSchema,
   readAdmissionCheckoutGuard,
+  type RunStartOrigin,
 } from './schemas/resource-start';
+import { startCauseText, startOriginText } from './schemas/start-origin-text';
+import { START_PROVIDERS_METADATA_KEY, readStartProviders } from './schemas/prepared-launch';
 import { jsonValueSchema } from './output-ref';
 
 describe('prepared checkout guard declaration', () => {
@@ -56,6 +60,23 @@ describe('prepared checkout guard declaration', () => {
       else expect(readAdmissionCheckoutGuard(prepared)).toBe(value ?? true);
     });
   }
+  test('reads the providers a start records; none when it records none', () => {
+    const withProviders = (value: unknown) =>
+      preparedWorkflowLaunchSchema.parse({
+        ...launch,
+        run: {
+          ...launch.run,
+          metadata: {
+            ...launch.run.metadata,
+            ...(value === undefined ? {} : { [START_PROVIDERS_METADATA_KEY]: value }),
+          },
+        },
+      });
+    expect(readStartProviders(withProviders(undefined))).toEqual([]);
+    expect(readStartProviders(withProviders(['claude', 'codex']))).toEqual(['claude', 'codex']);
+    for (const malformed of ['claude', [''], [1], null])
+      expect(() => readStartProviders(withProviders(malformed))).toThrow(AdmissionMetadataError);
+  });
   test('upgrades shipped v1 and v2 launches without rewriting their metadata', () => {
     for (const stored of [
       launch,
@@ -225,10 +246,11 @@ describe('persisted records a newer binary may have written', () => {
       execution: { cwd: '/project', conversationId: 'conversation', isolation },
     });
     expect(preparedWorkflowLaunchSchema.safeParse(launch({ kind: 'in-place' })).success).toBe(true);
-    expect(
-      preparedWorkflowLaunchSchema.safeParse(launch({ kind: 'in-place', branch: 'feature' }))
-        .success
-    ).toBe(false);
+    for (const worktreeOnly of [{ branch: 'feature' }, { landing: 'feat/order' }])
+      expect(
+        preparedWorkflowLaunchSchema.safeParse(launch({ kind: 'in-place', ...worktreeOnly }))
+          .success
+      ).toBe(false);
   });
 });
 
@@ -276,6 +298,41 @@ describe('item mapping', () => {
     expect(linked.error?.issues.map(issue => issue.message)).toEqual([
       "A linked start is on a holder item, so it cannot read the item's answers; read them in the started stage",
     ]);
+  });
+
+  test('a run-failed file reads what a failed run has, and on holds exactly one form', async () => {
+    const { triggerConfigSchema } = await import('./schemas/resource-start');
+    const file = (on: unknown) =>
+      triggerConfigSchema.safeParse({
+        version: 1,
+        sourceInstanceId: 'source',
+        binding: {
+          bindingId: 'b',
+          bindingRevision: null,
+          hostId: 'h',
+          runAsUserId: 'u',
+          resource: 'r',
+          overlap: 'queue',
+          launch: { cwd: '/repo', workflowName: 'w', inputs: {}, isolation: { kind: 'default' } },
+        },
+        on,
+      });
+    const inputs = {
+      plan: { input: 'plan' },
+      issue: { item: 'key' },
+      decided: { item: 'answers' },
+    };
+    const runFailed = { workflowName: 'build', inputs, checkout: 'ended-run' };
+    expect(file({ runFailed }).success).toBe(true);
+    // A failed run has no result to read.
+    expect(
+      file({ runFailed: { workflowName: 'build', inputs: { plan: { result: '/p' } } } }).success
+    ).toBe(false);
+    expect(
+      file({ runFailed, runEnded: { workflowName: 'build', outcome: 'done' } }).error?.issues.map(
+        issue => issue.message
+      )
+    ).toEqual(['on has exactly one of runEnded, runFailed or asksSettled']);
   });
 
   test('a trigger file reads a linked entry only beside linked.items', async () => {
@@ -417,5 +474,43 @@ describe('a binding file cannot choose its starts’ config', () => {
         binding: { ...file.binding, startOverrides: { config: { path: '/cfg.yaml' } } },
       }).success
     ).toBe(false);
+  });
+});
+
+describe('why a binding started a run, in words', () => {
+  const run = '1a2b3c4d-5e6f-7a8b-9c0d-1e2f3a4b5c6d';
+
+  test('every cause kind is worded, with the run cut to 8 characters', () => {
+    const cases: [RunStartOrigin['cause'], string][] = [
+      [null, 'binding b'],
+      [
+        { kind: 'run_ended', runId: run, sourceInstanceId: 'b' },
+        'binding b · after run 1a2b3c4d ended',
+      ],
+      [
+        { kind: 'run_failed', runId: run, sourceInstanceId: 'b' },
+        'binding b · after run 1a2b3c4d failed',
+      ],
+      [{ kind: 'asks_settled', runId: run }, 'binding b · after the asks of run 1a2b3c4d settled'],
+      [{ kind: 'run_fired', runId: run, node: null }, 'binding b · fired by run 1a2b3c4d'],
+      [
+        { kind: 'run_fired', runId: run, node: 'plan.fire' },
+        'binding b · fired by run 1a2b3c4d (plan.fire)',
+      ],
+      [
+        { kind: 'receipt', receiptId: 'r', sourceInstanceId: 'cron-nightly' },
+        'binding b · trigger cron-nightly',
+      ],
+      // A trigger named like its binding (pack-generated files) is not repeated.
+      [{ kind: 'receipt', receiptId: 'r', sourceInstanceId: 'b' }, 'binding b'],
+    ];
+    for (const [cause, text] of cases)
+      expect(startOriginText({ bindingId: 'b', cause })).toBe(text);
+  });
+
+  test('a cause alone carries no binding', () => {
+    expect(startCauseText({ kind: 'run_ended', runId: run, sourceInstanceId: 'b' })).toBe(
+      'after run 1a2b3c4d ended'
+    );
   });
 });

@@ -23,7 +23,7 @@ import { captureWorkflowSource, capturedSourceRoots } from '../workflow-source';
 import { WorkflowSourceUnavailableError } from '../workflow-source';
 import * as sourceLoader from '../workflow-source/load';
 import { pendingWorkflowWaitDeadline, type DagNode, type WorkflowRun } from '../schemas';
-import { WorkflowNotResumableError, deadlineWaitCursor } from '../store';
+import { ResumeOutcomeUnknownError, WorkflowNotResumableError, deadlineWaitCursor } from '../store';
 import { composeInstanceIdentity } from '../fan-out-identity';
 import type { WorkflowDeps } from '../deps';
 import type { IWorkflowStore } from '../store';
@@ -184,6 +184,33 @@ describe('a failure whose outcome is unknown', () => {
     ] as DagNode[];
   const timedWait = { id: 'delay', kind: 'wait', wait: { duration_ms: 60_000 } } as DagNode;
 
+  // No spy marks the failure: its stored record fails the record check, so the pass cannot read
+  // what the node did and the node's own failure ends the run over that unknown outcome.
+  it('ends the run when a failed node record cannot be read', async () => {
+    const { store, runId } = await run(
+      'unknown-unreadable',
+      [{ id: 'write', kind: 'exec', runtime: 'sh', script: 'exit 1' } as DagNode],
+      {
+        prepare: store => {
+          const persist = store.persistWorkflowEvent.bind(store);
+          spyOn(store, 'persistWorkflowEvent').mockImplementation(event =>
+            persist(
+              event.event_type === 'node_failed' && event.step_name === 'write'
+                ? { ...event, data: { node: { id: 'write' } } }
+                : event
+            )
+          );
+        },
+      }
+    );
+    await expectEnded(store, runId);
+    const run_ = await store.getWorkflowRun(runId);
+    if (run_ === null) throw new Error('run vanished');
+    expect(await unknownOutcomeRule.readLiveUnknownOutcomes(store, run_)).toEqual([
+      { path: 'write', recordUnreadable: true },
+    ]);
+  });
+
   it('is not retried under on_error: all, and ends the run with its stop reason', async () => {
     spy = failingWithOutcomeUnknown(['write']);
     const { store, runId } = await run('unknown-retry', [
@@ -274,7 +301,7 @@ describe('a failure whose outcome is unknown', () => {
       event_type: 'node_failed',
       data: { failure_kind: 'outcome_unknown' },
     });
-    expect(await claimWait(store, paused)).toBeInstanceOf(WorkflowNotResumableError);
+    expect(await claimWait(store, paused)).toBeInstanceOf(ResumeOutcomeUnknownError);
   });
 
   it('refuses the automatic claim of a parallel wait, before the run fails and after', async () => {
@@ -298,9 +325,10 @@ describe('a failure whose outcome is unknown', () => {
       },
     });
     expect(claims).toHaveLength(1);
-    expect(claims[0]).toBeInstanceOf(WorkflowNotResumableError);
+    expect(claims[0]).toBeInstanceOf(ResumeOutcomeUnknownError);
     await expectEnded(store, runId);
     if (paused === undefined) throw new Error('the wait never paused the run');
+    // Once failed, the run is refused for its status.
     expect(await claimWait(store, paused)).toBeInstanceOf(WorkflowNotResumableError);
     expect((await store.getWorkflowRun(runId))?.status).toBe('failed');
   });
@@ -391,6 +419,7 @@ describe('a failure whose outcome is unknown', () => {
           }
         ),
         checkCredential: async () => ({ state: 'not_checked' as const, source: 'native' as const }),
+        listModels: async () => ({ state: 'unsupported' as const }),
         getType: () => 'claude',
         getCapabilities: mockClaudeCapabilities,
       });
@@ -450,7 +479,7 @@ describe('a failure whose outcome is unknown', () => {
               id: 'refine',
               kind: 'loop_group',
               loop_group: {
-                until: 'DONE',
+                until_bash: 'false',
                 max_iterations: 2,
                 nodes: [write, { id: 'check', kind: 'exec', runtime: 'bun', script: 'check' }],
               },
@@ -851,7 +880,7 @@ describe('a failure whose outcome is unknown', () => {
           id: 'refine',
           kind: 'loop_group',
           loop_group: {
-            until: 'DONE',
+            until_bash: 'false',
             max_iterations: 3,
             nodes: [
               { id: 'write', kind: 'exec', runtime: 'sh', script: 'exit 1', ...write },
@@ -909,7 +938,7 @@ describe('a failure whose outcome is unknown', () => {
             id: 'refine',
             kind: 'loop_group',
             loop_group: {
-              until: 'DONE',
+              until_bash: 'false',
               max_iterations: 3,
               nodes: [
                 { id: 'write', kind: 'exec', runtime: 'sh', script: 'exit 1' },
@@ -947,7 +976,7 @@ describe('a failure whose outcome is unknown', () => {
           id: 'refine',
           kind: 'loop_group',
           loop_group: {
-            until: 'DONE',
+            until_bash: 'false',
             max_iterations: 3,
             nodes: [
               {
@@ -1010,7 +1039,7 @@ describe('a failure whose outcome is unknown', () => {
           id: 'refine',
           kind: 'loop_group',
           loop_group: {
-            until: 'DONE',
+            until_bash: 'false',
             max_iterations: 2,
             nodes: [
               {
@@ -1071,7 +1100,7 @@ describe('a failure whose outcome is unknown', () => {
         id: 'prep',
         kind: 'loop_group',
         loop_group: {
-          until: 'DONE',
+          until_bash: 'false',
           max_iterations: 1,
           nodes: [{ id: 'step', kind: 'exec', runtime: 'sh', script: 'exit 1' }],
         },

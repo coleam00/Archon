@@ -5,7 +5,7 @@
  * with BUNDLED_IS_BINARY=true, which conflicts with other test files.
  */
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 
 import { describe, test, expect, mock, beforeEach, afterAll, spyOn } from 'bun:test';
 import { createMockLogger } from '../test/mocks/logger';
@@ -13,17 +13,26 @@ import { ClassifiedProviderError } from '../shared/failure';
 
 const mockLogger = createMockLogger();
 
-// Mock @archon/paths with BUNDLED_IS_BINARY = true (binary mode)
+// The real home resolution, captured before the mock replaces the module.
+const { getArchonHome } = await import('@archon/paths');
+
+// Mock @archon/paths with BUNDLED_IS_BINARY = true (binary mode). The home resolves for real
+// against the env each test sets, so the vendor tier is tested through getArchonHome.
 mock.module('@archon/paths', () => ({
   createLogger: mock(() => mockLogger),
   BUNDLED_IS_BINARY: true,
-  getArchonHome: mock(() => '/tmp/test-archon-home'),
+  getArchonHome,
 }));
 
 import * as resolver from './binary-resolver';
 
 const CODEX_BINARY_NAME = process.platform === 'win32' ? 'codex.exe' : 'codex';
-const VENDOR_BINARY_PATH = join('/tmp/test-archon-home', 'vendor', 'codex', CODEX_BINARY_NAME);
+const VENDOR_BINARY_PATH = join(
+  resolve('/tmp/test-archon-home'),
+  'vendor',
+  'codex',
+  CODEX_BINARY_NAME
+);
 const FIRST_AUTODETECT_PATH =
   process.platform === 'win32'
     ? process.env.APPDATA
@@ -42,13 +51,15 @@ async function rejectionMessage(promise: Promise<unknown>): Promise<string> {
 
 describe('resolveCodexBinaryPath (binary mode)', () => {
   const originalEnv = process.env.CODEX_BIN_PATH;
+  const originalHome = process.env.ARCHON_HOME;
   let pathKindSpy: ReturnType<typeof spyOn> | undefined;
 
   beforeEach(() => {
     delete process.env.CODEX_BIN_PATH;
+    process.env.ARCHON_HOME = '/tmp/test-archon-home';
+    process.env.ARCHON_INSTALL_HOME = '';
     pathKindSpy?.mockRestore();
     pathKindSpy = undefined;
-    mockLogger.info.mockClear();
   });
 
   afterAll(() => {
@@ -57,71 +68,33 @@ describe('resolveCodexBinaryPath (binary mode)', () => {
     } else {
       delete process.env.CODEX_BIN_PATH;
     }
+    process.env.ARCHON_HOME = originalHome;
+    process.env.ARCHON_INSTALL_HOME = '';
     pathKindSpy?.mockRestore();
   });
 
-  test('throws when CODEX_BIN_PATH is set but file does not exist', async () => {
-    process.env.CODEX_BIN_PATH = '/nonexistent/codex';
-    pathKindSpy = spyOn(resolver, 'pathKind').mockReturnValue('missing');
-
-    expect(await rejectionMessage(resolver.resolveCodexBinaryPath())).toBe(
-      'CODEX_BIN_PATH is set to "/nonexistent/codex" but the file does not exist.\n' +
-        'Please verify the path points to the Codex CLI binary.'
-    );
-  });
-
+  // Pin precedence, expansion and refusal are the shared resolver's, covered in
+  // claude/binary-resolver.test.ts. These cases cover what Codex adds: its pin
+  // labels, its binary name, the vendor tier and its autodetect probes.
   test.each([
-    [
-      'CODEX_BIN_PATH',
-      'CODEX_BIN_PATH',
-      'Please verify the path points to the Codex CLI binary.',
-      true,
-    ],
-    [
-      'assistants.codex.codexBinaryPath',
-      'codexBinaryPath',
-      'Please verify the path in .archon/config.yaml points to the Codex CLI binary.',
-      false,
-    ],
+    ['CODEX_BIN_PATH', true],
+    ['assistants.codex.codexBinaryPath', false],
   ] as const)(
-    'names the vendor binary before autodetect when %s is stale without using it',
-    async (sourceLabel, removableSetting, instruction, usesEnv) => {
+    'a stale %s is refused, naming the vendor binary before autodetect',
+    async (sourceLabel, usesEnv) => {
       const stalePath = '/stale/codex';
       if (usesEnv) process.env.CODEX_BIN_PATH = stalePath;
       pathKindSpy = spyOn(resolver, 'pathKind').mockImplementation((path: string) =>
         path === VENDOR_BINARY_PATH || path === FIRST_AUTODETECT_PATH ? 'file' : 'missing'
       );
 
-      const configuredPath = usesEnv ? undefined : stalePath;
-      expect(await rejectionMessage(resolver.resolveCodexBinaryPath(configuredPath))).toBe(
-        `${sourceLabel} is set to "${stalePath}" but the file does not exist.\n` +
-          `${instruction}\n\n` +
-          `A Codex binary was found at ${VENDOR_BINARY_PATH}.\n` +
-          `Update ${sourceLabel} to that path, or remove ${removableSetting} to let Archon detect it.`
+      const message = await rejectionMessage(
+        resolver.resolveCodexBinaryPath(usesEnv ? undefined : stalePath)
       );
-      expect(pathKindSpy).toHaveBeenCalledWith(VENDOR_BINARY_PATH);
-      expect(mockLogger.info).not.toHaveBeenCalledWith(
-        expect.objectContaining({ binaryPath: VENDOR_BINARY_PATH }),
-        'codex.binary_resolved'
-      );
+      expect(message).toContain(sourceLabel);
+      expect(message).toContain(`A Codex binary was found at ${VENDOR_BINARY_PATH}.`);
     }
   );
-
-  test('uses config codexBinaryPath when file exists', async () => {
-    pathKindSpy = spyOn(resolver, 'pathKind').mockReturnValue('file');
-
-    const result = await resolver.resolveCodexBinaryPath('/custom/codex/path');
-    expect(result).toBe('/custom/codex/path');
-  });
-
-  test('throws when config codexBinaryPath file does not exist', async () => {
-    pathKindSpy = spyOn(resolver, 'pathKind').mockReturnValue('missing');
-
-    expect(await rejectionMessage(resolver.resolveCodexBinaryPath('/nonexistent/codex'))).toBe(
-      'assistants.codex.codexBinaryPath is set to "/nonexistent/codex" but the file does not exist.\n' +
-        'Please verify the path in .archon/config.yaml points to the Codex CLI binary.'
-    );
-  });
 
   test('skips directory candidates when diagnosing a stale pin', async () => {
     const stalePath = '/stale/config/codex';
@@ -136,21 +109,7 @@ describe('resolveCodexBinaryPath (binary mode)', () => {
     );
   });
 
-  test('expands a CODEX_BIN_PATH directory to its contained executable', async () => {
-    const directory = '/opt/codex-package';
-    const expected = join(directory, CODEX_BINARY_NAME);
-    process.env.CODEX_BIN_PATH = directory;
-    pathKindSpy = spyOn(resolver, 'pathKind').mockImplementation((path: string) => {
-      if (path === directory) return 'directory';
-      if (path === expected) return 'file';
-      return 'missing';
-    });
-
-    const result = await resolver.resolveCodexBinaryPath();
-    expect(result).toBe(expected);
-  });
-
-  test('expands a config codexBinaryPath directory to its contained executable', async () => {
+  test('expands a configured directory to the contained Codex executable', async () => {
     const directory = '/opt/codex-package';
     const expected = join(directory, CODEX_BINARY_NAME);
     pathKindSpy = spyOn(resolver, 'pathKind').mockImplementation((path: string) => {
@@ -159,104 +118,49 @@ describe('resolveCodexBinaryPath (binary mode)', () => {
       return 'missing';
     });
 
-    const result = await resolver.resolveCodexBinaryPath(directory);
-    expect(result).toBe(expected);
-  });
-
-  test('rejects a CODEX_BIN_PATH directory without the executable', async () => {
-    const directory = '/opt/empty-codex-package';
-    process.env.CODEX_BIN_PATH = directory;
-    pathKindSpy = spyOn(resolver, 'pathKind').mockImplementation((path: string) =>
-      path === directory ? 'directory' : 'missing'
-    );
-
-    expect(await rejectionMessage(resolver.resolveCodexBinaryPath())).toBe(
-      `CODEX_BIN_PATH is set to "${directory}", which is a directory, but it does not contain ${CODEX_BINARY_NAME}.\n` +
-        'Please point this setting at the Codex CLI binary itself.'
-    );
-  });
-
-  test('rejects a config codexBinaryPath directory without the executable', async () => {
-    const directory = '/opt/empty-codex-package';
-    pathKindSpy = spyOn(resolver, 'pathKind').mockImplementation((path: string) =>
-      path === directory ? 'directory' : 'missing'
-    );
-
-    expect(await rejectionMessage(resolver.resolveCodexBinaryPath(directory))).toBe(
-      `assistants.codex.codexBinaryPath is set to "${directory}", which is a directory, but it does not contain ${CODEX_BINARY_NAME}.\n` +
-        'Please point this setting at the Codex CLI binary itself.'
-    );
-  });
-
-  test('env var takes precedence over config path', async () => {
-    process.env.CODEX_BIN_PATH = '/env/codex';
-    pathKindSpy = spyOn(resolver, 'pathKind').mockReturnValue('file');
-
-    const result = await resolver.resolveCodexBinaryPath('/config/codex');
-    expect(result).toBe('/env/codex');
-  });
-
-  test('autodetects npm global install at ~/.npm-global/bin/codex (POSIX)', async () => {
-    if (process.platform === 'win32') return; // POSIX-only probe
-    const expected = `${homedir()}/.npm-global/bin/codex`;
-    pathKindSpy = spyOn(resolver, 'pathKind').mockImplementation((path: string) =>
-      path === expected ? 'file' : 'missing'
-    );
-
-    const result = await resolver.resolveCodexBinaryPath();
-    expect(result).toBe(expected);
-    expect(mockLogger.info).toHaveBeenCalledWith(
-      { binaryPath: expected, source: 'autodetect' },
-      'codex.binary_resolved'
-    );
-  });
-
-  test('autodetects homebrew install on Apple Silicon', async () => {
-    if (process.platform !== 'darwin' || process.arch !== 'arm64') {
-      // `/opt/homebrew/bin/codex` is only probed on darwin-arm64; on other
-      // hosts this test has nothing to assert (the probe list excludes it).
-      return;
-    }
-    pathKindSpy = spyOn(resolver, 'pathKind').mockImplementation((path: string) =>
-      path === '/opt/homebrew/bin/codex' ? 'file' : 'missing'
-    );
-
-    const result = await resolver.resolveCodexBinaryPath();
-    expect(result).toBe('/opt/homebrew/bin/codex');
-    expect(mockLogger.info).toHaveBeenCalledWith(
-      { binaryPath: '/opt/homebrew/bin/codex', source: 'autodetect' },
-      'codex.binary_resolved'
-    );
-  });
-
-  test('autodetects system install at /usr/local/bin/codex', async () => {
-    if (process.platform === 'win32') {
-      // /usr/local/bin is not probed on Windows.
-      return;
-    }
-    pathKindSpy = spyOn(resolver, 'pathKind').mockImplementation((path: string) =>
-      path === '/usr/local/bin/codex' ? 'file' : 'missing'
-    );
-
-    const result = await resolver.resolveCodexBinaryPath();
-    expect(result).toBe('/usr/local/bin/codex');
-  });
-
-  test('vendor directory takes precedence over autodetect', async () => {
-    // Both vendor and npm-global would match; vendor must win (lower tier #).
-    pathKindSpy = spyOn(resolver, 'pathKind').mockImplementation((path: string) => {
-      const normalized = path.replace(/\\/g, '/');
-      return normalized.includes('vendor/codex') || normalized.includes('.npm-global')
-        ? 'file'
-        : 'missing';
+    expect(await resolver.resolveCodexBinaryWithSource(directory)).toEqual({
+      path: expected,
+      source: 'config',
     });
+  });
 
-    const result = await resolver.resolveCodexBinaryPath();
-    expect(result!.replace(/\\/g, '/')).toContain('/vendor/codex/');
-    expect(mockLogger.info).toHaveBeenCalledWith(
-      expect.objectContaining({ source: 'vendor' }),
-      'codex.binary_resolved'
+  const autodetected = [
+    `${homedir()}/.npm-global/bin/codex`,
+    '/usr/local/bin/codex',
+    // Only probed on darwin-arm64.
+    ...(process.platform === 'darwin' && process.arch === 'arm64'
+      ? ['/opt/homebrew/bin/codex']
+      : []),
+  ];
+  test.skipIf(process.platform === 'win32').each(autodetected)('autodetects %s', async path => {
+    pathKindSpy = spyOn(resolver, 'pathKind').mockImplementation((candidate: string) =>
+      candidate === path ? 'file' : 'missing'
     );
+    expect(await resolver.resolveCodexBinaryWithSource()).toEqual({ path, source: 'autodetect' });
+  });
+
+  test('the vendor directory wins over autodetect', async () => {
+    pathKindSpy = spyOn(resolver, 'pathKind').mockImplementation((path: string) =>
+      path === VENDOR_BINARY_PATH || path === FIRST_AUTODETECT_PATH ? 'file' : 'missing'
+    );
+    expect(await resolver.resolveCodexBinaryWithSource()).toEqual({
+      path: VENDOR_BINARY_PATH,
+      source: 'vendor',
+    });
+  });
+
+  // A Codex provider process serving an agent node has ARCHON_HOME blank and the install's
+  // home carried in ARCHON_INSTALL_HOME: its vendor binary must still resolve there.
+  test("finds the vendor binary under the install's home carried for an agent node", async () => {
+    process.env.ARCHON_HOME = '';
+    process.env.ARCHON_INSTALL_HOME = '/tmp/test-archon-home';
+    pathKindSpy = spyOn(resolver, 'pathKind').mockImplementation((path: string) =>
+      path === VENDOR_BINARY_PATH ? 'file' : 'missing'
+    );
+    expect(await resolver.resolveCodexBinaryWithSource()).toEqual({
+      path: VENDOR_BINARY_PATH,
+      source: 'vendor',
+    });
   });
 
   test('throws with install instructions when binary not found anywhere', async () => {

@@ -107,7 +107,7 @@ describe('dry-run stub scaffolding and sparse defaults (#2624)', () => {
         {
           id: 'group',
           loop_group: {
-            until: 'TODO',
+            until_bash: 'true',
             max_iterations: 2,
             nodes: [
               { id: 'draft', prompt: 'draft' },
@@ -432,6 +432,95 @@ describe('dry-run stub scaffolding and sparse defaults (#2624)', () => {
     });
   });
 
+  test.each([
+    ['nullable object (#6953)', { type: ['object', 'null'] }, {}],
+    ['nullable string', { type: ['string', 'null'] }, 'TODO'],
+    ['nullable integer', { type: ['integer', 'null'] }, 0],
+    ['nullable number', { type: ['number', 'null'] }, 0],
+    ['nullable boolean', { type: ['boolean', 'null'] }, false],
+    ['nullable array', { type: ['array', 'null'] }, []],
+    ['null listed first', { type: ['null', 'object'] }, {}],
+    ['null only', { type: ['null'] }, null],
+    ['enum before the type union', { type: ['object', 'null'], enum: [null] }, null],
+    [
+      'nullable object with required properties',
+      {
+        type: ['object', 'null'],
+        properties: { verdict: { type: 'string' } },
+        required: ['verdict'],
+      },
+      { verdict: 'TODO' },
+    ],
+    [
+      'nullable object whose required property the object placeholder cannot satisfy',
+      {
+        type: ['object', 'null'],
+        properties: { verdict: { type: 'string', maxLength: 3 } },
+        required: ['verdict'],
+      },
+      null,
+    ],
+    // Two or more non-null types are out of scope for #6953 and keep the base stub.
+    ['several non-null types', { type: ['object', 'string', 'null'] }, 'TODO'],
+    [
+      'nullable values nested in an object',
+      {
+        type: 'object',
+        properties: {
+          inner: {
+            type: ['object', 'null'],
+            properties: { x: { type: ['integer', 'null'] } },
+            required: ['x'],
+          },
+        },
+        required: ['inner'],
+      },
+      { inner: { x: 0 } },
+    ],
+    [
+      'nullable object as array items',
+      { type: 'array', minItems: 1, items: { type: ['object', 'null'] } },
+      [{}],
+    ],
+  ])('stubs a type union: %s', (_label, approved, expected) => {
+    const workflow = makeTestWorkflow({
+      name: 'nullable-stub',
+      nodes: [
+        {
+          id: 'read',
+          bash: 'echo unused',
+          output_format: {
+            type: 'object',
+            properties: { approved },
+            required: ['approved'],
+          },
+        },
+      ],
+    });
+    expect(createDryRunStubScaffold(workflow)).toEqual({ read: { approved: expected } });
+  });
+
+  test('several non-null types keep the base stub under a parent if/then', () => {
+    // An object here would break the parent's if/then; the base stub 'TODO' does not.
+    const workflow = makeTestWorkflow({
+      name: 'conditional-union',
+      nodes: [
+        {
+          id: 'read',
+          bash: 'echo unused',
+          output_format: {
+            type: 'object',
+            properties: { approved: { type: ['object', 'string', 'null'] } },
+            required: ['approved'],
+            if: { properties: { approved: { type: 'object' } } },
+            then: { properties: { approved: { required: ['verdict'] } } },
+          },
+        },
+      ],
+    });
+    expect(createDryRunStubScaffold(workflow)).toEqual({ read: { approved: 'TODO' } });
+  });
+
   test('rejects a composed placeholder that fails the original schema', () => {
     const workflow = makeTestWorkflow({
       name: 'invalid-composed-placeholder',
@@ -482,7 +571,7 @@ describe('dry-run stub scaffolding and sparse defaults (#2624)', () => {
 
   test('owns prototype-named keys and coalesces compatible loop-body keys', async () => {
     const body = () => ({
-      until: 'TODO',
+      until_bash: 'true',
       max_iterations: 1,
       nodes: [{ id: 'shared', prompt: 'work' }],
     });
@@ -559,7 +648,7 @@ describe('dry-run stub scaffolding and sparse defaults (#2624)', () => {
 
   test('rejects only genuinely incompatible nodes sharing one raw stub key', () => {
     const body = (only: string) => ({
-      until: 'TODO',
+      until_bash: 'true',
       max_iterations: 1,
       nodes: [
         {
@@ -733,7 +822,6 @@ describe('dry-run stub scaffolding and sparse defaults (#2624)', () => {
     const workflow = makeTestWorkflow({
       name: 'default-loop-stubs',
       nodes: [
-        { id: 'signal', loop: { prompt: 'work', until: 'DONE', max_iterations: 2 } },
         {
           id: 'field',
           loop: { prompt: 'work', until_field: 'done', max_iterations: 2 },
@@ -742,7 +830,6 @@ describe('dry-run stub scaffolding and sparse defaults (#2624)', () => {
             properties: { done: { type: 'boolean' } },
             required: ['done'],
           },
-          depends_on: ['signal'],
         },
         { id: 'code', bash: 'printf live', depends_on: ['field'] },
       ],
@@ -755,11 +842,8 @@ describe('dry-run stub scaffolding and sparse defaults (#2624)', () => {
       execCode: true,
     });
 
-    expect(scaffold).toEqual({ signal: 'DONE', field: { done: true }, code: 'TODO' });
+    expect(scaffold).toEqual({ field: { done: true }, code: 'TODO' });
     expect(result.outcome).toBe('completed');
-    expect(result.trace.find(entry => entry.nodeId === 'signal')?.reason).toContain(
-      'completion signal'
-    );
     expect(result.trace.find(entry => entry.nodeId === 'field')?.reason).toContain(
       "'done' is true"
     );
@@ -780,7 +864,7 @@ describe('dry-run stub scaffolding and sparse defaults (#2624)', () => {
             {
               id: 'result',
               ...(kind === 'loop'
-                ? { loop: { prompt: 'Result', until: 'DONE', max_iterations: 1 } }
+                ? { loop: { prompt: 'Result', until_bash: 'true', max_iterations: 1 } }
                 : kind === 'exec'
                   ? { bash: 'echo unused' }
                   : { prompt: 'Result' }),
@@ -802,7 +886,7 @@ describe('dry-run stub scaffolding and sparse defaults (#2624)', () => {
         expect(result.trace[0]?.output).toBe('DONE');
         expect(result.summary).toBe('DONE');
         if (kind === 'loop') {
-          expect(result.trace[0]?.reason).toContain('completion signal');
+          expect(result.trace[0]?.reason).toContain('assumed complete');
         }
       }
     }

@@ -19,7 +19,7 @@ export interface ChatConnection {
 export class ChatPluginPlatform implements IPlatformAdapter {
   readonly capabilities: IPlatformAdapter['capabilities'];
   readonly sendResultFooter?: IPlatformAdapter['sendResultFooter'];
-  readonly formatWorkflowCommand?: IPlatformAdapter['formatWorkflowCommand'];
+  readonly formatWorkflowChatCommand?: IPlatformAdapter['formatWorkflowChatCommand'];
 
   constructor(
     private readonly descriptor: ChatPluginDescriptor,
@@ -28,7 +28,6 @@ export class ChatPluginPlatform implements IPlatformAdapter {
   ) {
     this.capabilities = {
       messagePersistence: 'core',
-      defaultWorkflowDispatch: descriptor.capabilities.defaultWorkflowDispatch,
       ...(descriptor.capabilities.canDetachProject ? { canDetachProject: true } : {}),
     };
     if (descriptor.capabilities.resultFooter) {
@@ -36,8 +35,9 @@ export class ChatPluginPlatform implements IPlatformAdapter {
         connection.request(chat => chat.resultFooter({ conversationId, ...info }));
     }
     if (descriptor.workflowCommand) {
+      // The plugin's prefix spells its chat command; a run operation keeps the CLI spelling.
       const { prefix } = descriptor.workflowCommand;
-      this.formatWorkflowCommand = (command): string => prefix + command;
+      this.formatWorkflowChatCommand = (command): string => prefix + command;
     }
   }
 

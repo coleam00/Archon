@@ -70,3 +70,20 @@ export function unplacedHeldStarts(
       : []
   );
 }
+
+/**
+ * A start on the item from a trigger's binding that a process is preparing (`preparing`),
+ * owned by `ownerId` since `claimedAt`. Nothing else prepares it until that process finishes.
+ * If that process stopped, `archon trigger recover-preparation <receiptId> <bindingId>
+ * --owner <ownerId> --yes` returns it to pending; attention lists it as `preparation_lost`
+ * only when this process can prove the preparer gone.
+ */
+export const itemPreparingStartSchema = z.object({
+  receiptId: z.string(),
+  bindingId: z.string(),
+  hostId: z.string().nullable(),
+  workflow: z.string().nullable(),
+  ownerId: z.string(),
+  claimedAt: z.string(),
+});
+export type ItemPreparingStart = z.infer<typeof itemPreparingStartSchema>;

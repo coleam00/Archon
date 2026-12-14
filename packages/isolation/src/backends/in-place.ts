@@ -2,9 +2,9 @@
  * In-place isolation backend for folder projects.
  *
  * Formalizes the pre-seam behavior: a folder project runs directly at its root
- * on the host, with no worktree and no tracked environment row. Introduced by
- * the kind-routed seam (Phase A) as the default folder backend; the container
- * backend (Phase B) is the opt-in alternative selected by `resolveFolderBackend`.
+ * on the host, with no worktree and no tracked environment row. It is the default
+ * folder backend; the container backend is the opt-in alternative selected by
+ * `resolveFolderBackend`.
  */
 
 import type { BackendPrepareRequest, IIsolationBackend, PreparedEnv } from '../types';

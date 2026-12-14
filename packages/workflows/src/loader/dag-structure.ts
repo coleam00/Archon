@@ -1,3 +1,4 @@
+import { RESUME_EXPORT_MARKER } from '../dag/resume-lineage';
 import type {
   AgentNode,
   DagNode,
@@ -136,8 +137,10 @@ function indexNodeIds(
     if (enclosingNodes?.has(node.id)) {
       return `Node id '${node.id}' shadows a node id in the enclosing DAG`;
     }
-    if (node.id.includes(COMPOSE_FAN_OUT_STEP_MARKER)) {
-      return `Node id '${node.id}' contains reserved engine namespace '${COMPOSE_FAN_OUT_STEP_MARKER}'`;
+    for (const marker of [COMPOSE_FAN_OUT_STEP_MARKER, RESUME_EXPORT_MARKER]) {
+      if (node.id.includes(marker)) {
+        return `Node id '${node.id}' contains reserved engine namespace '${marker}'`;
+      }
     }
     nodesById.set(node.id, node);
   }

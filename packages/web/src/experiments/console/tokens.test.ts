@@ -1,8 +1,7 @@
 import { expect, test } from 'bun:test';
-import { dirname } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { readFileSync } from 'node:fs';
 import { compile } from 'tailwindcss';
+import { compileConsoleStylesheet } from './console-stylesheet.test-helpers';
 
 test('console tokens preserve inherited line height, shared radii and decimal dimensions', async () => {
   const source = readFileSync(new URL('../../index.css', import.meta.url), 'utf8');
@@ -50,18 +49,7 @@ test('console tokens preserve inherited line height, shared radii and decimal di
 });
 
 test('the real console stylesheet resolves body and heading tracking tokens', async () => {
-  const source = readFileSync(new URL('../../index.css', import.meta.url), 'utf8');
-  const consoleCss = readFileSync(new URL('./theme.css', import.meta.url), 'utf8');
-  const compiler = await compile(`${source}\n${consoleCss}`, {
-    async loadStylesheet(id) {
-      if (id.startsWith('https://')) return { path: id, content: '', base: '' };
-      const path = fileURLToPath(
-        import.meta.resolve(id === 'tailwindcss' ? 'tailwindcss/index.css' : id)
-      );
-      return { path, content: readFileSync(path, 'utf8'), base: dirname(path) };
-    },
-  });
-  const css = compiler.build([]);
+  const css = (await compileConsoleStylesheet()).build([]);
   const variables = new Map(
     [...css.matchAll(/(--[\w-]+):\s*([^;]+);/g)].map(([, name, value]) => [name, value.trim()])
   );

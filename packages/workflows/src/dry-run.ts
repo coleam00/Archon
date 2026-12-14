@@ -1,13 +1,14 @@
 /** Workflow DAG simulation with caller-supplied outputs and opt-in trusted code execution. */
 import { formatSkipCause } from './skip-cause';
 import { createLogger, getArchonTempPath } from '@archon/paths';
+import { isRecord } from '@archon/paths/record';
 import { validateStructuredOutput } from './structured-output';
 import { randomUUID } from 'node:crypto';
 import { rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { readComposedBindings } from './compiled-command';
 import { declaredOutcome, outcomeFromValue } from './completed-outcome';
-import { parseWholeExecutionCheckoutRef } from './output-ref';
+import { parseWholeExecutionCheckoutRef, type JsonValue } from './output-ref';
 import { resolveWorkflowModelScope, assistantModelDefaults } from './node-model-resolution';
 import type { ResolvedAiProfile } from './model-validation';
 import type { WorkflowConfig } from './deps';
@@ -35,7 +36,6 @@ import {
 import {
   assertDisjointStubs,
   dryRunIterationStubsSchema,
-  isRecord,
   type DryRunIterationStubs,
   type DryRunStubs,
 } from './dry-run/stubs';
@@ -145,7 +145,7 @@ interface DryRunOptions {
    * `result_of` input previews as `null` and an unsupplied `history_of` input as `[]`: the
    * values an item with no such run gives.
    */
-  inputs?: Record<string, string>;
+  inputs?: Record<string, JsonValue>;
   /**
    * Where exec-code nodes execute. Undefined means `cwd` — the direct
    * `--dry-run --exec-code` path. `workflow test` supplies an isolated scratch
@@ -214,6 +214,12 @@ function createDryRunContext(
     ),
     assistantModels,
     ...(options.aiProfile ? { aiProfile: options.aiProfile } : {}),
+    sessionScope: {
+      nodes: options.workflow.nodes,
+      entry: new Map(),
+      handles: new Map(),
+      bodyCursors: undefined,
+    },
   };
 }
 
@@ -367,6 +373,10 @@ function formatDryRunTraceEntry(entry: DryRunTraceEntry): string[] {
   if (entry.state === 'skipped' && entry.diagnostic)
     lines.push(`  diagnostic: ${entry.diagnostic}`);
   if (entry.resolution) lines.push(...formatDryRunResolution(entry.resolution));
+  if (entry.session) {
+    const dropped = entry.session.dropped ? ` (dropped ${entry.session.dropped.join(', ')})` : '';
+    lines.push(`  session: continues ${entry.session.continues}${dropped}`);
+  }
   if (entry.resolvedText) lines.push(`  resolved: ${entry.resolvedText}`);
   if (entry.attentionAsk) lines.push(`  ask: ${JSON.stringify(entry.attentionAsk)}`);
   if (entry.output !== undefined) lines.push(`  output: ${entry.output}`);

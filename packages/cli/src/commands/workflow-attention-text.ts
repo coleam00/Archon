@@ -11,18 +11,20 @@ import {
   isHeldByRun,
   type AttentionQueueItem,
   type AttentionQueueItemWithoutRun,
-  type AttentionQueueScope,
   type RunAttentionQueueItem,
 } from '@archon/workflows/attention-queue';
-import { attentionItemWithoutRunLines, offerLines } from '@archon/workflows/attention-text';
+import { type AttentionQueueScope } from '@archon/workflows/attention-query';
+import { attentionItemWithoutRunLines, stalledLines } from '@archon/workflows/attention-text';
 import type { AttentionStreamLine } from '@archon/workflows/attention-watch';
-import { CLI_WORKFLOW_SURFACE, spellWorkflowCommand } from '@archon/workflows/deps';
+import { formatAge } from '@archon/paths/duration';
 import {
-  legacyOccurrenceStep,
-  type AttentionAnswerer,
-} from '@archon/workflows/schemas/workflow-run';
+  CLI_WORKFLOW_SURFACE,
+  spellWorkflowCommand,
+  spellRunCommand,
+} from '@archon/workflows/deps';
+import { pauseAnswerLines, queueItemPause } from '@archon/workflows/pause-answer';
+import type { AttentionAnswerer } from '@archon/workflows/schemas/workflow-run';
 import type { WorkflowNotice } from '@archon/workflows/workflow-notice';
-import { formatAge } from './workflow-shared';
 
 /**
  * How much of a paused run's item its text carries. The list and the watch print a `brief`:
@@ -48,62 +50,36 @@ function firstLine(message: string): string {
 const question = (message: string, detail: AttentionItemDetail): string =>
   detail === 'full' ? message : firstLine(message);
 
-/** A question a paused run holds, which the run's answer commands answer. */
-type RunAsk = Extract<RunAttentionQueueItem, { kind: 'attention' }>;
-
-/** The command that answers `ask` in its form, pinned to the occurrence the reader saw. */
-function answerCommand(ask: RunAsk): string {
-  const { id, occurrence } = ask.run;
-  const pin = `--occurrence ${occurrence}`;
-  switch (ask.form) {
-    case 'message':
-      return command(`answer ${id} ${pin} --text <your answer>`);
-    case 'approval':
-      return command(`respond ${id} approve|reject ${pin} [text]`);
-    case 'select':
-      return (
-        command(`respond ${id} <option> ${pin} [text]`) +
-        (ask.other === true ? " ('other' needs text)" : '')
-      );
-    case 'multi_select':
-      return command(`answer ${id} ${pin} --choose <option> [--choose <option>]… [--text <text>]`);
-  }
+/**
+ * A pause a run holds: what is asked, and every way to answer it by its ref, which names
+ * the occurrence the reader saw.
+ */
+function pauseLines(
+  item: Extract<RunAttentionQueueItem, { kind: 'attention' | 'awaiting_response' }>,
+  detail: AttentionItemDetail
+): string[] {
+  const where = item.kind === 'awaiting_response' ? `gate '${item.run.node}'` : item.run.node;
+  return [
+    `${where}: ${question(item.message, detail)}`,
+    ...pauseAnswerLines(CLI_WORKFLOW_SURFACE, queueItemPause(item)),
+    ...(detail === 'brief' ? [`full question: ${command(`attention ${item.run.id}`)}`] : []),
+  ];
 }
 
-/** An attention wait: what is asked, recommended and offered, and how to answer it. */
-function askLines(ask: RunAsk, detail: AttentionItemDetail): string[] {
-  const { id, node, occurrence } = ask.run;
-  const lines = [`${node}: ${question(ask.message, detail)}`];
-  // A wait paused before answers existed takes none; it resumes.
-  if (legacyOccurrenceStep(occurrence) !== undefined)
-    return [...lines, `when it is done, resume: ${command(`resume ${id}`)}`];
-  lines.push(...offerLines(ask));
-  if (ask.recommendation !== undefined)
-    lines.push(
-      `accept the recommendation: ${command(`respond ${id} --recommended --occurrence ${occurrence} [--text <why>]`)}`
-    );
-  lines.push(`answer: ${answerCommand(ask)}`);
-  if (detail === 'brief') lines.push(`full question: ${command(`attention ${id}`)}`);
-  return lines;
-}
-
-/** What an item a paused run holds says under its heading line. */
+/** What an item a run holds says under its heading line. */
 function itemBody(item: RunAttentionQueueItem, detail: AttentionItemDetail): string[] {
   const { run } = item;
   switch (item.kind) {
     case 'attention':
-      return askLines(item, detail);
     case 'awaiting_response':
-      return [
-        `gate '${item.run.node}': ${question(item.message, detail)}`,
-        `answer: ${command(`approve ${run.id} --occurrence ${item.run.occurrence} [comment]`)}, or reject or respond <decision> the same way`,
-        ...(detail === 'brief' ? [`full question: ${command(`attention ${run.id}`)}`] : []),
-      ];
+      return pauseLines(item, detail);
     case 'usage_limit':
       return [
         `${item.run.node}: ${limitName(item)} reached; tries again by itself at ${item.resetAt}`,
-        `retry sooner: ${command(`resume ${run.id}`)}, or stop it: ${command(`abandon ${run.id}`)}`,
+        `retry sooner: ${command(`resume ${run.id}`)}, or stop it: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'abandon', run.id)}`,
       ];
+    case 'stalled':
+      return stalledLines(item);
     case 'unreadable':
       return [
         `needs a look: ${item.detail}`,
@@ -115,32 +91,40 @@ function itemBody(item: RunAttentionQueueItem, detail: AttentionItemDetail): str
       if (item.start !== undefined)
         return [
           `admitted but not started, and no process runs it${holding}`,
-          `start it: archon trigger execute ${item.start.requestId} --host ${item.start.hostId}, or end it: ${command(`abandon ${run.id}`)}`,
+          `start it: archon trigger execute ${item.start.requestId} --host ${item.start.hostId}, or end it: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'abandon', run.id)}`,
+        ];
+      // A pending sub-run never started, so there is nothing to resume.
+      if (item.observedStatus === 'pending')
+        return [
+          `never started, and the process that made it is gone${holding}`,
+          `end it: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'abandon', run.id)}`,
         ];
       return [
         `${item.observedStatus} but its owner is gone${holding}`,
-        `continue it: ${command(`resume ${run.id}`)}, or end it: ${command(`abandon ${run.id}`)}`,
+        `continue it: ${command(`resume ${run.id}`)}, or end it: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'abandon', run.id)}`,
       ];
     }
   }
 }
 
+/** When the run that holds `item` paused or stalled, as its heading says it. */
+function heldSince(item: RunAttentionQueueItem): string {
+  if (item.kind === 'owner_lost') return 'owner gone';
+  if (item.pausedAt === null) return 'pause time not recorded';
+  const age = `${formatAge(item.pausedAt)} ago`;
+  return item.kind === 'stalled' ? `stalled, noticed ${age}` : `paused ${age}`;
+}
+
 /**
- * The line that heads an item: the paused run that holds it, or, for an item no run
+ * The line that heads an item: the run that holds it, or, for an item no run
  * holds, its ref as an open ask with the item it belongs to and when it opened.
  */
 function headingLine(item: AttentionQueueItem): string {
-  const project =
-    item.kind === 'no_waker' ? 'this install' : (item.project?.name ?? '(no project)');
+  const install = item.kind === 'no_waker' || item.kind === 'unread_trigger_files';
+  const project = install ? 'this install' : (item.project?.name ?? '(no project)');
   const mark = item.priority ? '  priority' : '';
   if (isHeldByRun(item)) {
-    const paused =
-      item.kind === 'owner_lost'
-        ? 'owner gone'
-        : item.pausedAt === null
-          ? 'pause time not recorded'
-          : `paused ${formatAge(item.pausedAt)} ago`;
-    return `  ${item.run.id}  ${item.run.workflow}  ${project}  ${paused}${mark}`;
+    return `  ${item.run.id}  ${item.run.workflow}  ${project}  ${heldSince(item)}${mark}`;
   }
   const key = item.item === undefined ? '' : `  item ${item.item.key}`;
   const [what, event] = withoutRunHeading[item.kind];
@@ -149,9 +133,11 @@ function headingLine(item: AttentionQueueItem): string {
       ? item.lastPass === null
         ? 'no wake pass recorded'
         : `last wake pass ${formatAge(item.lastPass)} ago`
-      : item.pausedAt === null
-        ? `${event} time not recorded`
-        : `${event} ${formatAge(item.pausedAt)} ago`;
+      : item.kind === 'unread_trigger_files'
+        ? 'open until each file is fixed or removed'
+        : item.pausedAt === null
+          ? `${event} time not recorded`
+          : `${event} ${formatAge(item.pausedAt)} ago`;
   return `  ${item.ref}  ${what}  ${project}${key}  ${at}${mark}`;
 }
 
@@ -160,11 +146,15 @@ const withoutRunHeading: Record<AttentionQueueItemWithoutRun['kind'], [string, s
   attention: ['open ask', 'opened'],
   overdue_wait: ['overdue wait', 'opened'],
   stopped: ['stopped', 'ended'],
+  run_failed: ['run failed', 'ended'],
   refused_start: ['refused start', 'refused'],
   preparation_lost: ['preparer gone', 'claimed'],
   unreadable_start: ['unreadable start', 'queued'],
+  usage_limited_start: ['start held for a usage limit', 'queued'],
   // Its time is the last wake pass, not when it opened.
   no_waker: ['no waker', 'opened'],
+  // It records no time: nothing records when a file stopped reading.
+  unread_trigger_files: ['unread trigger files', 'opened'],
 };
 
 /** An item's heading line, then what its run is part of and its labels. */
@@ -240,7 +230,7 @@ function usageLimitLines(group: LimitGroup): string[] {
     lines.push(
       ...headLines(item).map(line => `  ${line}`),
       `      ${item.run.node}: tries again by itself at ${item.resetAt}`,
-      `      retry sooner: ${command(`resume ${item.run.id}`)}, or stop it: ${command(`abandon ${item.run.id}`)}`
+      `      retry sooner: ${command(`resume ${item.run.id}`)}, or stop it: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'abandon', item.run.id)}`
     );
   return lines;
 }
@@ -296,7 +286,10 @@ function closedText(line: Extract<AttentionStreamLine, { type: 'resolved' }>): s
     case 'answered':
       return `was answered${line.answeredVia === null ? '' : ` via ${line.answeredVia}`}${answererText(line.answeredBy)}${line.answeredFromRun === null ? '' : ` from run ${line.answeredFromRun.runId} (node ${line.answeredFromRun.nodePath})`}.`;
     case 'withdrawn':
-      return 'no longer needs attention.';
+      // A run can hold another item still: a second stall, or the owner that was lost.
+      return line.runId === undefined
+        ? 'no longer needs attention.'
+        : 'had an attention item close without an answer.';
     case 'replaced':
       return `was replaced by the asks of run ${line.replacedByRunId}.`;
     case 'no_longer_listed':
@@ -330,7 +323,7 @@ export function attentionStreamText(
       const held = line.item == null ? '' : ` It still holds item ${line.item}.`;
       return [
         `Run ${line.runId} is ${line.observedStatus} but its owner is gone.${runContextText(line)}${held} ` +
-          `Show more with ${command(`get ${line.runId}`)}, continue it with ${command(`resume ${line.runId}`)}, or abandon it with ${command(`abandon ${line.runId}`)}.`,
+          `Show more with ${command(`get ${line.runId}`)}, continue it with ${command(`resume ${line.runId}`)}, or abandon it with ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'abandon', line.runId)}.`,
       ];
     }
     case 'ready':

@@ -314,7 +314,6 @@ describe('new capture functions are fire-and-forget no-throw', () => {
   test('no-match decisions have a separate anonymous event from ordinary chat', async () => {
     const events = await captureTelemetry(() => {
       captureChatTurn({ outcome: 'completed' });
-      captureWorkflowNoMatch('native_tool');
       captureWorkflowNoMatch('cli');
     });
     expect(eventProperties(events, 'chat_turn_handled')).toMatchObject({ outcome: 'completed' });
@@ -322,19 +321,13 @@ describe('new capture functions are fire-and-forget no-throw', () => {
       $process_person_profile: false,
       $ip: '',
       schema_version: TELEMETRY_SCHEMA_VERSION,
-      transport: 'native_tool',
+      transport: 'cli',
     });
-    expect(
-      events
-        .filter(event => event.event === 'workflow_no_match')
-        .map(event => event.properties.transport)
-    ).toEqual(['native_tool', 'cli']);
   });
 
-  test('no-match reporting respects telemetry opt-out on both transports', async () => {
+  test('no-match reporting respects telemetry opt-out', async () => {
     const events = await captureTelemetry(() => {
       process.env.DO_NOT_TRACK = '1';
-      captureWorkflowNoMatch('native_tool');
       captureWorkflowNoMatch('cli');
     });
     expect(events).toEqual([]);
@@ -361,7 +354,7 @@ describe('new capture functions are fire-and-forget no-throw', () => {
         webAuthEnabled: true,
         githubAuthMode: 'app',
         chatPluginIds: ['slack', 'community-chat'],
-        // multiUser and the remaining adapter booleans intentionally omitted —
+        // multiUser intentionally omitted —
         // absent fields must be omitted from the wire, not sent as undefined.
       });
     });
@@ -376,8 +369,6 @@ describe('new capture functions are fire-and-forget no-throw', () => {
     expect(JSON.stringify(props)).not.toContain('community-chat');
     // Omitted fields must not appear on the wire at all
     expect('multi_user' in props).toBe(false);
-    expect('adapter_telegram' in props).toBe(false);
-    expect('adapter_discord' in props).toBe(false);
     // Privacy invariants ride on every event
     expect(props.$process_person_profile).toBe(false);
     expect(props.$ip).toBe('');

@@ -4,7 +4,8 @@
  *  - The DECLARATION is `<pack>/.pack/pack.yaml`, a top-level `inputs:` block in the
  *    workflow input-spec shape plus a `type`, and optionally a `section` and `file: true`. (The same file's `bindings:` block holds the
  *    trigger bindings the pack recommends; see `schemas/pack-bindings.ts`. Its `forge:` block
- *    names the forge capabilities the pack calls; see `run-forge-access.ts`.) It lives in a dot folder because neither
+ *    names the forge capabilities the pack calls; see `run-forge-access.ts`. Its `groups:` list
+ *    names the folders that hold workflow folders one level down; see `workflow-discovery/pack-layout.ts`.) It lives in a dot folder because neither
  *    workflow loader reads one at a pack root: the flat loader would parse a `.yaml` beside
  *    the workflow folders as a workflow of its own, and the packaged loader skips dot
  *    folders as it does `.shared/`. A source capture copies the pack tree whole, so a
@@ -33,7 +34,8 @@ import type { z } from 'zod';
 import { isAbsolute, join, relative, sep } from 'path';
 import { inputEnvKeyCollision } from './loader/workflow-fields';
 import { parsePackBindings } from './pack-bindings';
-import { PACK_DECLARATION_PATH } from './packaged-workflow';
+import { isValidWorkflowFolderSegment, PACK_DECLARATION_PATH } from './packaged-workflow';
+import { FIXTURES_DIR } from './fixture-layout';
 import type { JsonValue } from './output-ref';
 import { INPUT_NAME_PATTERN } from './schemas/node-bindings';
 import type { ResolvedWorkflow } from './schemas';
@@ -50,6 +52,7 @@ import {
   type WorkflowPackMember,
 } from './schemas/pack-settings';
 import { defaultRunInputs } from './workflow-inputs';
+import { workflowNoticeDataSchema } from './workflow-notice';
 import { packSettingsKey, splitInstalledPackKey } from './pack-key';
 import { createLogger } from '@archon/paths';
 
@@ -141,13 +144,15 @@ function failIn(label: string): Fail {
 /**
  * The mapping under each of a file's allowed top-level keys; a key that is absent or empty
  * is left out. Any other top-level key fails: an unknown key is a typo, not a no-op.
+ * A key in `scalars` is allowed too and returned as written, for its caller to check.
  */
-function topLevelMappings<K extends string>(
+function topLevelMappings<K extends string, S extends string = never>(
   text: string,
   keys: readonly K[],
-  fail: Fail
-): Partial<Record<K, Record<string, unknown>>> {
-  const allowed = keys.map(key => `'${key}:'`).join(', ');
+  fail: Fail,
+  scalars: readonly S[] = []
+): Partial<Record<K, Record<string, unknown>>> & Partial<Record<S, unknown>> {
+  const allowed = [...keys, ...scalars].map(key => `'${key}:'`).join(', ');
   let raw: unknown;
   try {
     raw = parseYamlText(text);
@@ -156,7 +161,7 @@ function topLevelMappings<K extends string>(
   }
   if (raw === null || raw === undefined) return {};
   if (!isPlainObject(raw)) return fail(`must be a mapping with ${allowed}`);
-  const unknown = Object.keys(raw).find(k => !keys.some(key => key === k));
+  const unknown = Object.keys(raw).find(k => ![...keys, ...scalars].some(key => key === k));
   if (unknown !== undefined)
     return fail(`unknown key '${unknown}'; this file holds only ${allowed}`);
   const mappings: Partial<Record<K, Record<string, unknown>>> = {};
@@ -166,7 +171,11 @@ function topLevelMappings<K extends string>(
     if (!isPlainObject(inner)) return fail(`'${key}' must be a mapping`);
     mappings[key] = inner;
   }
-  return mappings;
+  const values: Partial<Record<S, unknown>> = {};
+  for (const key of scalars) {
+    if (raw[key] !== undefined && raw[key] !== null) values[key] = raw[key];
+  }
+  return { ...mappings, ...values };
 }
 
 /** One validated setting declaration; its default already checked against its type. */
@@ -229,6 +238,13 @@ export interface PackDeclaration {
   readonly settings?: Record<string, PackSettingSpec>;
   readonly bindings?: Record<string, PackBinding>;
   readonly forge?: PackForgeNeeds;
+  readonly deprecated?: string;
+  /**
+   * The pack's group folders: each holds workflow folders one level down
+   * (`flows/<workflow>/`). The pack layout (`pack-layout.ts`) reads them; like `warnings`,
+   * they stay off `WorkflowPack`, which runs carry.
+   */
+  readonly groups?: readonly string[];
   /**
    * Keys of a setting this Archon ignored, one message each. Discovery adds them to each
    * pack workflow's parse warnings; they stay off `WorkflowPack`, which runs carry.
@@ -239,7 +255,9 @@ export interface PackDeclaration {
 /**
  * Parse a pack declaration: a top-level `inputs:` map of settings, a top-level
  * `bindings:` map of the trigger bindings the pack recommends, and a top-level `forge:`
- * block of the forge capabilities its workflows call. Each setting name follows
+ * block of the forge capabilities its workflows call, a top-level `deprecated:` message
+ * that every top-level run of the pack gives as a notice, and a top-level `groups:` list of
+ * the folders that hold workflow folders one level down. Each setting name follows
  * the input-name grammar, each spec the setting schema, and each default its own type.
  * Two names folding to one `INPUTS_*` key are refused here, where all are visible.
  *
@@ -248,7 +266,10 @@ export interface PackDeclaration {
  */
 export function parsePackDeclaration(text: string, label: string): PackDeclaration {
   const fail = failIn(label);
-  const declared = topLevelMappings(text, ['inputs', 'bindings', 'forge'], fail);
+  const declared = topLevelMappings(text, ['inputs', 'bindings', 'forge'], fail, [
+    'deprecated',
+    'groups',
+  ]);
   const settings: Record<string, PackSettingSpec> = {};
   const warnings: string[] = [];
   for (const [name, rawSpec] of Object.entries(declared.inputs ?? {})) {
@@ -261,12 +282,40 @@ export function parsePackDeclaration(text: string, label: string): PackDeclarati
   if (collision !== null) fail(collision);
   const bindings = parsePackBindings(declared.bindings ?? {}, fail);
   const forge = declared.forge === undefined ? undefined : parseForgeNeeds(declared.forge, fail);
+  const deprecated =
+    declared.deprecated === undefined ? undefined : parseDeprecated(declared.deprecated, fail);
+  const groups = declared.groups === undefined ? undefined : parseGroups(declared.groups, fail);
   return {
     ...(Object.keys(settings).length > 0 ? { settings } : {}),
     ...(Object.keys(bindings).length > 0 ? { bindings } : {}),
     ...(forge ? { forge } : {}),
+    ...(deprecated !== undefined ? { deprecated } : {}),
+    ...(groups !== undefined ? { groups } : {}),
     ...(warnings.length > 0 ? { warnings } : {}),
   };
+}
+
+/**
+ * A group is a folder at the pack root, named as a workflow folder is. `fixtures` holds
+ * dry-run stub data and is never read for workflows, so it cannot be a group.
+ */
+function parseGroups(raw: unknown, fail: Fail): readonly string[] {
+  if (!Array.isArray(raw)) return fail(`'groups' must be a list of folder names`);
+  const groups: string[] = [];
+  for (const group of raw) {
+    if (typeof group !== 'string' || !isValidWorkflowFolderSegment(group) || group === FIXTURES_DIR)
+      return fail(`'groups' entry ${JSON.stringify(group)} is not a folder at the pack root`);
+    if (groups.includes(group)) return fail(`'groups' lists '${group}' twice`);
+    groups.push(group);
+  }
+  return groups;
+}
+
+/** A run gives the pack's deprecation message as a notice, so it is held to a notice's text. */
+function parseDeprecated(raw: unknown, fail: Fail): string {
+  const parsed = workflowNoticeDataSchema.shape.text.safeParse(raw);
+  if (parsed.success) return parsed.data;
+  return fail(`'deprecated' is invalid: ${parsed.error.issues[0]?.message ?? 'unknown error'}`);
 }
 
 function parseForgeNeeds(raw: Record<string, unknown>, fail: Fail): PackForgeNeeds {
@@ -381,31 +430,6 @@ export async function readProjectPackSettings(
   pack: WorkflowPack
 ): Promise<Record<string, string>> {
   return readProjectValues(cwd, pack, pack.settings ?? {});
-}
-
-/** One declared setting, with the value the project sets for it when it sets one. */
-export interface PackSettingEntry {
-  readonly name: string;
-  readonly spec: PackSettingSpec;
-  /** The project's value; absent when the project leaves the setting to its default. */
-  readonly value?: string;
-}
-
-/**
- * A pack's settings in the order the pack declares them, each with its declaration
- * (description, default, section, file marker) and the project's value. This is the read
- * a host lists settings from.
- *
- * @throws PackSettingsError on an invalid project file, as {@link readProjectPackSettings}.
- */
-export async function readPackSettingEntries(
-  cwd: string,
-  pack: WorkflowPack
-): Promise<PackSettingEntry[]> {
-  const values = await readProjectPackSettings(cwd, pack);
-  return Object.entries(pack.settings ?? {}).map(([name, spec]) =>
-    Object.hasOwn(values, name) ? { name, spec, value: values[name] } : { name, spec }
-  );
 }
 
 /**

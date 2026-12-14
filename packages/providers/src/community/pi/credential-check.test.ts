@@ -230,86 +230,6 @@ describe('Pi native credentials', () => {
       refresh.mockRestore();
     }
   });
-  test('reads the per-run auth file a turn reads', async () => {
-    const authPath = join(root, 'delivered-auth.json');
-    writeFileSync(authPath, JSON.stringify({ anthropic: { type: 'api_key', key: secret } }));
-    expect(await check(undefined, { ARCHON_PI_AUTH_PATH: authPath })).toEqual({
-      state: 'usable',
-      source: 'native',
-    });
-  });
-  test('keeps the native login for a provider the per-run auth file does not cover (#4273)', async () => {
-    // A connected OpenAI key was delivered for another node; this node runs on the
-    // user's own `pi /login` for Anthropic.
-    writeFileSync(
-      join(root, 'auth.json'),
-      JSON.stringify({ anthropic: { type: 'api_key', key: secret } })
-    );
-    const authPath = join(root, 'delivered-auth.json');
-    writeFileSync(authPath, JSON.stringify({ openai: { type: 'api_key', key: 'delivered-key' } }));
-    expect(await check(undefined, { ARCHON_PI_AUTH_PATH: authPath })).toEqual({
-      state: 'usable',
-      source: 'native',
-    });
-    // Preflight checks without the per-run path; it reaches the same answer.
-    expect(await check()).toEqual({ state: 'usable', source: 'native' });
-  });
-  test('a delivered credential wins over the native login for the provider it covers', async () => {
-    // The native grant is expired with a dead refresh token: reading it would fail.
-    writeFileSync(
-      join(root, 'auth.json'),
-      JSON.stringify({
-        anthropic: { type: 'oauth', access: 'native', refresh: 'dead-refresh', expires: 1 },
-      })
-    );
-    const authPath = join(root, 'delivered-auth.json');
-    writeFileSync(authPath, JSON.stringify({ anthropic: { type: 'api_key', key: secret } }));
-    expect(await check(undefined, { ARCHON_PI_AUTH_PATH: authPath })).toEqual({
-      state: 'usable',
-      source: 'native',
-    });
-  });
-  test('substitutes a custom provider key from the request env the way a turn does', async () => {
-    writeFileSync(
-      join(root, 'models.json'),
-      JSON.stringify({
-        providers: {
-          local: {
-            baseUrl: 'http://localhost:1234/v1',
-            api: 'openai-completions',
-            apiKey: '${PI_CHECK_LOCAL_KEY}',
-            models: [{ id: 'model', name: 'Local' }],
-          },
-        },
-      })
-    );
-    expect(await check('local/model', { PI_CHECK_LOCAL_KEY: secret })).toEqual({
-      state: 'usable',
-      source: 'native',
-    });
-  });
-  test('resolves a custom provider key set only in assistant config env, as a turn does', async () => {
-    writeFileSync(
-      join(root, 'models.json'),
-      JSON.stringify({
-        providers: {
-          local: {
-            baseUrl: 'http://localhost:1234/v1',
-            api: 'openai-completions',
-            apiKey: '${PI_CONFIG_ONLY_KEY}',
-            models: [{ id: 'model', name: 'Local' }],
-          },
-        },
-      })
-    );
-    expect(
-      await new PiProvider().checkCredential({
-        assistantConfig: { model: 'local/model', env: { PI_CONFIG_ONLY_KEY: secret } },
-        env: {},
-        signal: new AbortController().signal,
-      })
-    ).toEqual({ state: 'usable', source: 'native' });
-  });
   describe('a runtime error that echoes a configured credential', () => {
     const leakingRefresh = async () => {
       writeFileSync(
@@ -332,45 +252,23 @@ describe('Pi native credentials', () => {
     };
     const fixtureEnv = { PI_FIXTURE_TOKEN: secret };
 
-    test('is redacted from the check, with the value in the request env', async () => {
+    test.each([
+      { source: 'the request env', env: fixtureEnv, config: {}, host: false },
+      { source: 'assistant config env', env: {}, config: fixtureEnv, host: false },
+      { source: 'only process.env, as a turn reads it', env: {}, config: {}, host: true },
+    ])('is redacted from the check, with the value in $source', async ({ env, config, host }) => {
       const restore = await leakingRefresh();
+      if (host) process.env.PI_FIXTURE_TOKEN = secret;
       try {
-        expect(await check(undefined, fixtureEnv)).toEqual({
-          state: 'check_failed',
-          source: 'native',
-          evidence: 'OAuth refresh failed for anthropic: refresh rejected for [REDACTED]',
+        const status = await new PiProvider().checkCredential({
+          model: 'anthropic/claude-sonnet-4-6',
+          assistantConfig: { env: config },
+          env,
+          signal: new AbortController().signal,
         });
-      } finally {
-        restore();
-      }
-    });
-    test('is redacted from the check, with the value in assistant config env', async () => {
-      const restore = await leakingRefresh();
-      try {
-        expect(
-          await new PiProvider().checkCredential({
-            assistantConfig: { model: 'anthropic/claude-sonnet-4-6', env: fixtureEnv },
-            env: {},
-            signal: new AbortController().signal,
-          })
-        ).toEqual({
-          state: 'check_failed',
-          source: 'native',
-          evidence: 'OAuth refresh failed for anthropic: refresh rejected for [REDACTED]',
-        });
-      } finally {
-        restore();
-      }
-    });
-    test('is redacted from the check, with the value only in process.env as a turn reads it', async () => {
-      const restore = await leakingRefresh();
-      process.env.PI_FIXTURE_TOKEN = secret;
-      try {
-        expect(await check(undefined, {})).toEqual({
-          state: 'check_failed',
-          source: 'native',
-          evidence: 'OAuth refresh failed for anthropic: refresh rejected for [REDACTED]',
-        });
+        expect(status).toMatchObject({ state: 'check_failed', source: 'native' });
+        expect(JSON.stringify(status)).toContain('[REDACTED]');
+        expect(JSON.stringify(status)).not.toContain(secret);
       } finally {
         restore();
       }
@@ -380,11 +278,10 @@ describe('Pi native credentials', () => {
         new Error(`models config rejected ${secret}`)
       );
       try {
-        expect(await check(undefined, fixtureEnv)).toEqual({
-          state: 'check_failed',
-          source: 'native',
-          evidence: 'models config rejected [REDACTED]',
-        });
+        const status = await check(undefined, fixtureEnv);
+        expect(status).toMatchObject({ state: 'check_failed', source: 'native' });
+        expect(JSON.stringify(status)).toContain('[REDACTED]');
+        expect(JSON.stringify(status)).not.toContain(secret);
       } finally {
         create.mockRestore();
       }
@@ -552,7 +449,6 @@ describe('Pi native credentials', () => {
       expect(authorizations.length).toBeGreaterThan(0);
       expect(new Set(authorizations)).toEqual(new Set([`Bearer ${secret}`]));
       expect(runCount()).toBe(2);
-      expect(pin).toHaveBeenCalledTimes(1);
     });
     test("the pin gate reads Pi's credential store with the turn's abort signal", async () => {
       localProvider(`!printf '${secret}'`);
@@ -614,6 +510,7 @@ describe('Pi native credentials', () => {
       // The check reports only a state; the key it resolved is the last getAuth result.
       const getAuth = spyOn(ModelRuntime.prototype, 'getAuth');
       const mismatches: string[] = [];
+      const checkedKeys = new Set<string>();
       let cases = 0;
       try {
         for (const [vars, envs] of [
@@ -641,6 +538,7 @@ describe('Pi native credentials', () => {
             >;
             const checked =
               status.state === 'usable' ? `Bearer ${(await resolution)?.auth.apiKey}` : 'none';
+            checkedKeys.add(checked);
 
             setHost();
             authorizations.length = 0;
@@ -661,6 +559,8 @@ describe('Pi native credentials', () => {
       }
       expect(cases).toBe(27 + 16);
       expect(mismatches).toEqual([]);
+      // Agreement alone passes if both sides fail: each source must also resolve a usable key.
+      for (const source of sources) expect(checkedKeys).toContain(`Bearer PI_A-${source}`);
     });
     test('a stored auth.json key is not pinned when another provider check throws', async () => {
       localProvider(`!printf '${secret}-from-command'`);

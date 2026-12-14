@@ -4,7 +4,7 @@ import { generateKeyPairSync } from 'node:crypto';
 import { join } from 'path';
 import { mkdtempSync, writeFileSync } from 'fs';
 import { removeTempTree } from '@archon/paths/test-utils';
-import { checkGitHubApp, checkSlack, checkTelegram } from './doctor-platforms';
+import { checkGitHubApp, checkSlack } from './doctor-platforms';
 import { doctorCommand } from './doctor';
 
 describe('checkGitHubApp', () => {
@@ -148,50 +148,5 @@ describe('checkSlack', () => {
     const result = await checkSlack({ SLACK_BOT_TOKEN: 'xoxb-x' });
     expect(result.status).toBe('skip');
     expect(result.message).toContain('ECONNREFUSED');
-  });
-});
-
-describe('checkTelegram', () => {
-  let fetchSpy: ReturnType<typeof spyOn<typeof globalThis, 'fetch'>>;
-
-  beforeEach(() => {
-    fetchSpy = spyOn(globalThis, 'fetch');
-  });
-
-  afterEach(() => {
-    fetchSpy.mockRestore();
-  });
-
-  it('returns skip when TELEGRAM_BOT_TOKEN not set', async () => {
-    const result = await checkTelegram({});
-    expect(result.status).toBe('skip');
-    expect(result.message).toContain('TELEGRAM_BOT_TOKEN');
-    expect(fetchSpy).not.toHaveBeenCalled();
-  });
-
-  it('returns pass when getMe responds ok', async () => {
-    fetchSpy.mockResolvedValue(
-      new Response(JSON.stringify({ ok: true }), { status: 200 }) as unknown as Response
-    );
-    const result = await checkTelegram({ TELEGRAM_BOT_TOKEN: '123:abc' });
-    expect(result.status).toBe('pass');
-  });
-
-  it('returns fail when getMe responds ok=false', async () => {
-    fetchSpy.mockResolvedValue(
-      new Response(JSON.stringify({ ok: false, description: 'Unauthorized' }), {
-        status: 401,
-      }) as unknown as Response
-    );
-    const result = await checkTelegram({ TELEGRAM_BOT_TOKEN: '123:abc' });
-    expect(result.status).toBe('fail');
-    expect(result.message).toContain('Unauthorized');
-  });
-
-  it('returns skip on network error (best-effort by design)', async () => {
-    fetchSpy.mockRejectedValue(new Error('ETIMEDOUT'));
-    const result = await checkTelegram({ TELEGRAM_BOT_TOKEN: '123:abc' });
-    expect(result.status).toBe('skip');
-    expect(result.message).toContain('ETIMEDOUT');
   });
 });

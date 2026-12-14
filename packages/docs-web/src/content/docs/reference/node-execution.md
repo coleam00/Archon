@@ -21,7 +21,7 @@ Timing describes the attempt's start and observed duration. Lifecycle describes 
 
 ## Measurements and accounting
 
-A measurement is either a reported value (`source: provider`) or explicitly unavailable. A genuine reported zero is a value; absence never becomes zero. `startNodeExecution` initializes availability from provider capabilities: `unsupported` means the provider declares no support, `not_reported` means support is declared but no value arrived, `unknown` means support is undeclared, and `not_applicable` means no provider call happened: the node has no provider, or the attempt failed before calling it. `finishNodeExecution` retains availability for omitted observations and marks rejected token or non-finite numeric observations `invalid`. An explicit provider `tokensUnknown` signal marks token accounting `incomplete`: at least one paid interval cannot be counted, so retries, resumed loops, and run or fan-out totals stay unavailable while cost continues to accumulate. Ordinary omitted measurements do not invalidate a token total.
+A measurement is either a reported value (`source: provider`) or explicitly unavailable. A genuine reported zero is a value; absence never becomes zero. `startNodeExecution` initializes availability from provider capabilities: `unsupported` means the provider declares no support, `not_reported` means support is declared but no value arrived, `unknown` means support is undeclared, and `not_applicable` means no provider call happened: the node has no provider, or the attempt failed before calling it. `finishNodeExecution` retains availability for omitted observations and marks rejected token observations, a non-finite turn count, and a negative or non-finite cost `invalid`. An explicit provider `tokensUnknown` signal marks token accounting `incomplete`: at least one paid interval cannot be counted, so retries, resumed loops, and run or fan-out totals stay unavailable while cost continues to accumulate. Ordinary omitted measurements do not invalidate a token total.
 
 The [provider capability matrix](/reference/provider-capabilities/) is the per-provider reporting reference. Support does not guarantee a value on every result or complete nested-agent usage. Archon does not estimate cost or infer turns from event counts.
 
@@ -38,8 +38,6 @@ Read cost from `cost_usd`, not from the token counts. Because `input` is gross, 
 Claude reports a session's running total, so Archon subtracts the source session's total from its native session transcript when a node resumes or forks, including across Archon processes. If that persisted state is missing or invalid, the earlier total is unknown and the first result's cost is absent rather than over-counted. Later results can report incremental cost from the newly known baseline, so the node's `cost_usd` can be a partial cost that excludes the first interval. Claude tokens cover the main agent, forked skills, and subagents included in that cost: input (including cache reads and writes), output, cache read, and cache write. Fresh sessions report the full totals; resumes and forks subtract the persisted baseline on all four axes. If the token baseline is missing or incomplete (including older transcripts that stored only output tokens or positive cost with no model totals), or totals are inconsistent, token usage is absent and Archon logs `claude.query_tokens_unknown`. Tokens remain unknown for the rest of that query, even if later results supply usable totals. The node's tokens also remain absent across structured-output reasks and later loop iterations after an unknown interval; cost subtraction continues independently.
 
 Codex reports each thread's usage on that thread, so a Codex node's tokens are its own thread's turn plus each subagent the turn started through Codex's v1 or v2 multi-agent tools, counted from the first usage that subagent's thread reports, even when that arrives before the parent reports the spawn. A subagent from an earlier turn that this turn only messages is not counted. When subagents are still running as the parent turn completes, the node's result arrives then, and a second result carries the usage they report afterwards; the node's tokens sum both. A v2 subagent runs until Codex reports it completed, even when its start reaches Archon before the spawn that names its parent. Codex reports no such end for a v1 subagent, so one runs until a turn on its thread has completed, and again while a later turn runs. A later turn that a v1 `send_input` starts on an idle subagent is not counted when that turn's start reaches Archon after observation has ended, that is once the parent turn has completed and no other subagent holds the node open; while another subagent still runs, it is counted. Codex reports the `sendInput` item completed before it reports whether the input was submitted, so Archon has no signal that the input was delivered and cannot hold the node open for it without guessing that the subagent is live.
-
-OpenCode prices each model step as its own assistant message, so an OpenCode node's cost and tokens sum every assistant message its prompt produced, such as the steps before and after a tool call.
 
 A node record can also carry request-level evidence in `tokens.calls` (persisted as `data.tokens.calls` and `data.spend.tokens.value.calls`): one entry per model request, with its own `input`, `output`, `cacheRead`, `cacheWrite` and, when the provider exposes them, `provider`, `model` and `responseId`. Price context-tier rates from these entries, not from the node totals. Only Pi reports requests today. An absent `calls` means no request breakdown is available; it is never reconstructed from the totals. `callsPartial: true` means some usage in the totals has no entry in `calls`, so the entries do not add up to the totals; it can appear without `calls`. Pi sets it when a prompt made side calls to warm the cache or compact the context, because those stay in the totals without an identifiable request. A merged total such as a loop's sets it when any contribution lacked a breakdown, and a reader sets it when a persisted `calls` list cannot be read; the reader keeps the totals and logs `workflow.node_record_calls_invalid_ignored`. Run metadata, telemetry and a parent node's `diagnostics.childUsage` (`child_usage`) carry counters only. To price a child run's requests, read the child run's own node records, found by `childRunId`.
 
@@ -378,6 +376,7 @@ Presence is relative to the containing object: a required child of an optional p
 | `lifecycle.providerFailure.retryAfterMs` | `integer` | optional | `lifecycle.status = "failed"` |
 | `lifecycle.providerFailure.resetAt` | `string` | optional | `lifecycle.status = "failed"` |
 | `lifecycle.providerFailure.evidence` | `string` | required | `lifecycle.status = "failed"` |
+| `lifecycle.failureProvider` | `string` | optional | `lifecycle.status = "failed"` |
 | `lifecycle.exitCode` | `number` | optional | `lifecycle.status = "failed"` |
 | `lifecycle` | `object` | required | `lifecycle.status = "skipped"` |
 | `lifecycle.status` | `"skipped"` | required | `lifecycle.status = "skipped"` |
@@ -446,6 +445,9 @@ Presence is relative to the containing object: a required child of an optional p
 | `diagnostics.sessionSourceNodeId` | `string` | optional | — |
 | `diagnostics.sessionForkRequested` | `boolean` | optional | — |
 | `diagnostics.sessionForked` | `boolean` | optional | — |
+| `diagnostics.sessionForkedNodeId` | `string` | optional | — |
+| `diagnostics.sessionDroppedBranches` | `array<string>` | optional | — |
+| `diagnostics.sessionDroppedBranches[]` | `string` | item | — |
 | `diagnostics.backgroundTasksIncomplete` | `array<string>` | optional | — |
 | `diagnostics.backgroundTasksIncomplete[]` | `string` | item | — |
 | `diagnostics.childRunId` | `string` | optional | — |
@@ -798,6 +800,7 @@ Presence is relative to the containing object: a required child of an optional p
 | `lifecycle.providerFailure.retryAfterMs` | `integer` | optional | `lifecycle.status = "failed"` |
 | `lifecycle.providerFailure.resetAt` | `string` | optional | `lifecycle.status = "failed"` |
 | `lifecycle.providerFailure.evidence` | `string` | required | `lifecycle.status = "failed"` |
+| `lifecycle.failureProvider` | `string` | optional | `lifecycle.status = "failed"` |
 | `lifecycle.exitCode` | `number` | optional | `lifecycle.status = "failed"` |
 | `lifecycle` | `object` | required | `lifecycle.status = "skipped"` |
 | `lifecycle.status` | `"skipped"` | required | `lifecycle.status = "skipped"` |
@@ -1275,6 +1278,7 @@ Presence is relative to the containing object: a required child of an optional p
 | `provider_failure.retryAfterMs` | `integer` | optional | — |
 | `provider_failure.resetAt` | `string` | optional | — |
 | `provider_failure.evidence` | `string` | required | — |
+| `failure_provider` | `string` | optional | — |
 | `reason` | `"prior_success" \| "when_condition" \| "when_condition_parse_error" \| "trigger_rule" \| "timeout"` | optional | `reason alternative 1` |
 | `reason` | `"stale_dependency"` | optional | `reason alternative 2` |
 | `cause` | `object` | optional | `cause.kind = "condition"` |
@@ -1327,12 +1331,20 @@ Presence is relative to the containing object: a required child of an optional p
 | `invalidating_deps[]` | `string` | item | — |
 | `aggregate` | `boolean` | optional | — |
 | `iteration` | `number` | optional | — |
+| `nodeId` | `string` | optional | — |
+| `retry_class` | `string` | optional | — |
+| `retry_attempt` | `number` | optional | — |
+| `max_retries` | `number` | optional | — |
+| `delay_ms` | `number` | optional | — |
 | `output_type` | `string` | optional | — |
 | `status` | `string` | optional | — |
 | `maxIterations` | `number` | optional | — |
 | `session_source_node_id` | `string` | optional | — |
 | `session_fork_requested` | `boolean` | optional | — |
 | `session_forked` | `boolean` | optional | — |
+| `session_forked_node_id` | `string` | optional | — |
+| `session_dropped_branches` | `array<string>` | optional | — |
+| `session_dropped_branches[]` | `string` | item | — |
 | `background_tasks_incomplete` | `array<string>` | optional | — |
 | `background_tasks_incomplete[]` | `string` | item | — |
 | `child_run_id` | `string` | optional | — |

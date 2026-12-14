@@ -1,5 +1,5 @@
 import type { ProviderFailureClass } from '@archon/provider-contract';
-import { failureClassOfThrown } from '../shared/failure';
+import { classOfHttpStatus, failureClassOfThrown } from '../shared/failure';
 import { ConnectionClosedError } from './app-server';
 import type { CodexErrorInfo } from './protocol/v2/CodexErrorInfo';
 import type { RateLimitSnapshot } from './protocol/v2/RateLimitSnapshot';
@@ -29,6 +29,10 @@ type ObjectVariantKey = ObjectVariant extends infer V
 export const CLASS_BY_VARIANT = {
   unauthorized: 'auth',
   usageLimitExceeded: 'quota_exhausted',
+  // An OpenAI API key, project or organization spend cap is reached; an operator must raise it.
+  apiKeySpendLimitExceeded: 'quota_exhausted',
+  projectSpendLimitExceeded: 'quota_exhausted',
+  organizationSpendLimitExceeded: 'quota_exhausted',
   rateLimitExceeded: 'rate_limited',
   serverOverloaded: 'overloaded',
   internalServerError: 'transient',
@@ -65,13 +69,15 @@ const HTTP_VARIANTS: ReadonlySet<string> = new Set<ObjectVariantKey>([
   'responseTooManyFailedAttempts',
 ]);
 
-function classOfHttpStatus(status: unknown): ProviderFailureClass {
-  if (status === 401 || status === 403) return 'auth';
-  if (status === 429) return 'rate_limited';
-  // No status means the connection itself failed.
-  if (status === null || status === undefined) return 'transient';
-  if (typeof status === 'number' && status >= 500) return 'transient';
-  return 'unknown';
+/**
+ * Codex sends an explicit `null` status when no HTTP response arrived: the connection or
+ * the stream itself failed, which is `transient`. Any status goes through the shared table,
+ * so a status means the same class for every provider. A missing or non-numeric field is
+ * a shape the generated type does not describe, and stays `unknown`.
+ */
+function classOfHttpVariantStatus(status: unknown): ProviderFailureClass {
+  if (status === null) return 'transient';
+  return typeof status === 'number' ? classOfHttpStatus(status) : 'unknown';
 }
 
 export interface TurnFailureClass {
@@ -91,14 +97,14 @@ export function classifyTurnError(
 ): TurnFailureClass {
   if (typeof info === 'string') {
     const failureClass = isStringVariant(info) ? CLASS_BY_VARIANT[info] : 'unknown';
-    if (failureClass !== 'quota_exhausted') return { failureClass };
+    if (info !== 'usageLimitExceeded') return { failureClass };
     const resetAt = exhaustedWindowReset(rateLimits);
     return resetAt ? { failureClass, resetAt } : { failureClass };
   }
   if (typeof info === 'object' && info !== null) {
     const [variant] = Object.keys(info);
     if (variant && HTTP_VARIANTS.has(variant)) {
-      return { failureClass: classOfHttpStatus(httpStatusOf(info, variant)) };
+      return { failureClass: classOfHttpVariantStatus(httpStatusOf(info, variant)) };
     }
   }
   return { failureClass: 'unknown' };
@@ -127,7 +133,9 @@ export function describeErrorInfo(info: unknown): string | undefined {
 /**
  * `usageLimitExceeded` carries no reset time; the rate-limit snapshot does, per window.
  * The reset is the latest one among the windows that are full. With no full window the
- * reset is unknown and the engine's fallback delay applies.
+ * reset is unknown, and the run fails for the operator to resume. Only `usageLimitExceeded`
+ * reads it: these are ChatGPT usage windows, and they say nothing about when an API key,
+ * project or organization spend cap reopens, so a spend-limit stop carries no reset.
  */
 function exhaustedWindowReset(rateLimits: RateLimitSnapshot | undefined): string | undefined {
   const resets = [rateLimits?.primary, rateLimits?.secondary].flatMap(window =>

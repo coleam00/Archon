@@ -253,6 +253,14 @@ export type KindedPackBinding =
   | { kind: 'fire'; binding: PackFireBinding };
 export type PackBindingKind = KindedPackBinding['kind'];
 
+/**
+ * The outcomes a run-ended binding starts on, in declared order: one trigger file, one graph
+ * arrow and one self-start check each.
+ */
+export function runEndedOutcomes({ outcome }: PackRunEndedBinding['run_ended']): string[] {
+  return typeof outcome === 'string' ? [outcome] : outcome;
+}
+
 /** The one place a binding's kind is read off its shape. */
 export function kindedPackBinding(binding: PackBinding): KindedPackBinding {
   if ('schedule' in binding) return { kind: 'timer', binding };

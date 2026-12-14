@@ -30,6 +30,7 @@ describe('executeDagWorkflow -- break at settled (no hang on subprocess exit)', 
     mockGetAgentProviderDag.mockImplementation(() => ({
       sendQuery: mockSendQueryDag,
       checkCredential: async () => ({ state: 'not_checked' as const, source: 'native' as const }),
+      listModels: async () => ({ state: 'unsupported' as const }),
       getType: () => 'claude',
       getCapabilities: mockClaudeCapabilities,
     }));
@@ -44,6 +45,7 @@ describe('executeDagWorkflow -- break at settled (no hang on subprocess exit)', 
     mockGetAgentProviderDag.mockImplementation(() => ({
       sendQuery: mockSendQueryDag,
       checkCredential: async () => ({ state: 'not_checked' as const, source: 'native' as const }),
+      listModels: async () => ({ state: 'unsupported' as const }),
       getType: () => 'claude',
       getCapabilities: mockClaudeCapabilities,
     }));
@@ -83,7 +85,7 @@ describe('executeDagWorkflow -- break at settled (no hang on subprocess exit)', 
   it('loop node completes at settled — does not block on a subprocess that never exits', async () => {
     // Generator settles then hangs forever
     mockSendQueryDag.mockImplementation(async function* () {
-      yield { type: 'agent_message_chunk', text: 'All done. COMPLETE' };
+      yield { type: 'agent_message_chunk', text: 'All done.' };
       yield { type: 'result', sessionId: 'sess-loop-break' };
       yield { type: 'settled' };
       await new Promise<void>(() => {});
@@ -107,8 +109,8 @@ describe('executeDagWorkflow -- break at settled (no hang on subprocess exit)', 
               kind: 'loop',
               loop: {
                 fresh_context: false,
-                prompt: 'Do the thing. Say COMPLETE when done.',
-                until: 'COMPLETE',
+                prompt: 'Do the thing.',
+                until_bash: 'true',
                 max_iterations: 3,
               },
             },

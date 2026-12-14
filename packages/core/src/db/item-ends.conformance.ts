@@ -24,6 +24,7 @@ import { getLog as workflowRunLog } from './workflow-run-shared';
 import {
   ask,
   completeWithAsks,
+  deleteByAge,
   itemDeps,
   openRefs,
   operator,
@@ -287,8 +288,7 @@ export function describeSqlItemEndConformance(makeHarness: () => Promise<Harness
 
       // Run cleanup deletes the latest run: the older stop is now the item's last, and stays
       // out of attention, and the end still reads.
-      const { deleteWorkflowRun } = await import('./workflow-run-writes');
-      await deleteWorkflowRun(latest);
+      await deleteByAge(harness, latest);
       expect(await stoppedRefs(harness)).toEqual([]);
       expect(await holding(harness)).toEqual(recorded);
     } finally {
@@ -587,11 +587,29 @@ export function describeSqlItemEndConformance(makeHarness: () => Promise<Harness
       const failed = await startOnItem(harness);
       await harness.store.failWorkflowRun(failed, 'boom');
       await recordItemEnd(harness.store, end, operator, 'cli');
-      const { deleteWorkflowRun } = await import('./workflow-run-writes');
-      await deleteWorkflowRun(failed);
+      await deleteByAge(harness, failed);
       expect(await holding(harness)).not.toBeNull();
       const next = await startOnItem(harness);
       await harness.store.failWorkflowRun(next, 'boom again');
+      expect(await holding(harness)).toBeNull();
+    } finally {
+      await harness.close();
+    }
+  });
+
+  test('a step the end already saw stops it holding while that step is paused', async () => {
+    const harness = await makeHarness();
+    try {
+      const step = await startOnItem(harness);
+      await harness.store.failWorkflowRun(step, 'boom');
+      await recordItemEnd(harness.store, end, operator, 'cli');
+      expect(await holding(harness)).not.toBeNull();
+      // The run keeps the execution claim the end recorded, so only its live status opens
+      // the item; no run the end did not see is there to open it instead.
+      await harness.db.query(
+        "UPDATE remote_agent_workflow_runs SET status = 'paused' WHERE id = $1",
+        [step]
+      );
       expect(await holding(harness)).toBeNull();
     } finally {
       await harness.close();
@@ -653,14 +671,13 @@ export function describeSqlItemEndConformance(makeHarness: () => Promise<Harness
     try {
       // The rule reads the runs that exist: with the opening run gone, the item is as the
       // operator left it.
-      const { deleteWorkflowRun } = await import('./workflow-run-writes');
       const first = await startOnItem(harness);
       await harness.store.failWorkflowRun(first, 'boom');
       const recorded = await recordItemEnd(harness.store, end, operator, 'cli');
       const reopening = await startOnItem(harness);
       await harness.store.failWorkflowRun(reopening, 'boom again');
       expect(await holding(harness)).toBeNull();
-      await deleteWorkflowRun(reopening);
+      await deleteByAge(harness, reopening);
       expect(await holding(harness)).toEqual(recorded);
     } finally {
       await harness.close();
@@ -693,6 +710,14 @@ export function describeSqlItemEndConformance(makeHarness: () => Promise<Harness
       await harness.store.failWorkflowRun(pending, 'parent failed');
       expect(await refusedBy()).toEqual({ kind: 'run', runId: child, status: 'running' });
       await harness.store.completeWorkflowRun(child, { duration_ms: 1 });
+      const paused = await startOnItem(harness);
+      await harness.store.pauseWorkflowRun(paused, {
+        nodeId: 'review',
+        message: 'Choose',
+        type: 'approval',
+      });
+      expect(await refusedBy()).toEqual({ kind: 'run', runId: paused, status: 'paused' });
+      await harness.store.cancelWorkflowRun(paused);
 
       // A start on another item holds the resource, so the start on this item queues.
       const { start } = starts(harness);

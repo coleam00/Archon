@@ -30,6 +30,12 @@ function agentAttempt(observations: {
   return executionMetadata(finishNodeExecution(start, { status: 'completed' }, observations));
 }
 
+/** A record carrying a provider cost as stored, bypassing the writer's own validation. */
+function recordedCostAttempt(value: number): NodeExecutionMetadata {
+  const attempt = agentAttempt({});
+  return { ...attempt, spend: { ...attempt.spend, costUsd: { source: 'provider', value } } };
+}
+
 function unsupportedCostAttempt(): NodeExecutionMetadata {
   const attempt = agentAttempt({});
   return {
@@ -76,12 +82,14 @@ describe('admitRunBudgetAttempt', () => {
 });
 
 describe('settleRunBudgetAttempt', () => {
-  it('charges a finite reported cost and nothing for exec attempts', () => {
+  it('charges a valid reported cost and nothing for exec attempts', () => {
     const ledger = createRunBudgetLedger({ max_spend_usd: 1 }, emptyRunBudgetUsage());
     expect(settleRunBudgetAttempt(ledger, 'agent', 'a', agentAttempt({ costUsd: 0.25 }))).toBe(
       undefined
     );
     expect(settleRunBudgetAttempt(ledger, 'exec', 'b', undefined)).toBeUndefined();
+    // A reported zero is a known cost: no refusal, no unavailable marker.
+    expect(settleRunBudgetAttempt(ledger, 'agent', 'c', recordedCostAttempt(0))).toBeUndefined();
     expect(ledger.usage).toEqual({ workUnits: 0, spendUsd: 0.25 });
   });
 
@@ -102,11 +110,20 @@ describe('settleRunBudgetAttempt', () => {
     expect(ledger.usage).toEqual({ workUnits: 0, spendUsd: 0 });
   });
 
+  it('records an invalid provider cost as unavailable and a zero cost as known', () => {
+    expect(agentAttempt({ costUsd: -0.5 }).spend.costUsd).toEqual({
+      source: 'unavailable',
+      reason: 'invalid',
+    });
+    expect(agentAttempt({ costUsd: 0 }).spend.costUsd).toEqual({ source: 'provider', value: 0 });
+  });
+
   it.each([
     ['unreported', agentAttempt({}), 'unknown'],
     ['unsupported', unsupportedCostAttempt(), 'unsupported'],
     ['partial', agentAttempt({ costUsd: 0.2, costPartial: true }), 'partial'],
-    ['negative', agentAttempt({ costUsd: -1 }), 'invalid'],
+    ['negative', recordedCostAttempt(-1), 'invalid'],
+    ['non-finite', recordedCostAttempt(Number.NaN), 'invalid'],
     ['missing execution', undefined, 'unknown'],
   ] as const)('treats a %s cost as unknown, never as zero', (_label, execution, cause) => {
     const spendLimited = createRunBudgetLedger({ max_spend_usd: 5 }, emptyRunBudgetUsage());

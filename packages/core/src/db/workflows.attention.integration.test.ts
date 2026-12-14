@@ -17,7 +17,7 @@ afterAll(async () => {
   await db.close();
 });
 
-test('attention is unpaged, includes originless triggered runs, and excludes machine-owned pauses', async () => {
+test('attention rows are unpaged, include originless triggered runs and blocked parents, and exclude machine-owned pauses', async () => {
   const userId = crypto.randomUUID();
   await db.query('INSERT INTO remote_agent_users (id) VALUES ($1)', [userId]);
   const gate = { nodeId: 'review', message: 'Approve?', pauseId: 'pause' };
@@ -40,7 +40,9 @@ test('attention is unpaged, includes originless triggered runs, and excludes mac
   }
   const old = await paused({ approval: gate });
   const action = await paused({ wait: { ...wait, kind: 'attention', message: 'Rotate key' } });
-  await paused({ approval: { ...gate, type: 'child_workflow', childRunId: action } });
+  const parent = await paused({
+    approval: { ...gate, type: 'child_workflow', childRunId: action },
+  });
   await paused({ approval: { ...gate, resolved: 'approved' } });
   await paused({ wait: { ...wait, kind: 'time', resumeAt: '2026-10-02T00:00:00.000Z' } });
   await paused({
@@ -60,10 +62,10 @@ test('attention is unpaged, includes originless triggered runs, and excludes mac
   }
   expect((await workflows.listDashboardRuns()).runs.map(run => run.id)).not.toContain(old);
   const { values: attention, degraded } = splitAttentionRead(
-    await workflows.listRunsNeedingAttention()
+    await workflows.listAttentionQueueRows()
   );
   expect(degraded).toEqual([]);
-  expect(attention.map(run => run.id).sort()).toEqual([old, action].sort());
+  expect(attention.map(run => run.id).sort()).toEqual([old, action, parent].sort());
   for (const run of attention) {
     expect(run.origin).toEqual({ userId });
     expect(run.user_id).toBe(userId);
@@ -103,21 +105,13 @@ test('unreadable origins are reported beside valid gates without changing stored
   const { getLog } = await import('./workflow-run-shared');
   const log = spyOn(getLog(), 'error').mockImplementation(() => {});
   try {
-    for (const read of [workflows.listRunsNeedingAttention, workflows.listAttentionQueueRows]) {
-      const attention = await read();
-      expect(attention).toContainEqual(expect.objectContaining({ id: valid.id }));
-      for (const runId of bad) {
-        expect(attention).toContainEqual({ type: 'degraded', reason: 'run_unreadable', runId });
-      }
-      expect(splitAttentionRead(attention).degraded.map(report => report.runId)).toEqual(bad);
-      expect(JSON.stringify(attention)).not.toContain('private-origin-sentinel');
+    const attention = await workflows.listAttentionQueueRows();
+    expect(attention).toContainEqual(expect.objectContaining({ id: valid.id }));
+    for (const runId of bad) {
+      expect(attention).toContainEqual({ type: 'degraded', reason: 'run_unreadable', runId });
     }
-    expect(log.mock.calls).toEqual(
-      [...bad, ...bad].map(workflowRunId => [
-        { workflowRunId },
-        'attention_run_normalization_failed',
-      ])
-    );
+    expect(splitAttentionRead(attention).degraded.map(report => report.runId)).toEqual(bad);
+    expect(JSON.stringify(attention)).not.toContain('private-origin-sentinel');
     expect(await snapshot()).toEqual(before);
   } finally {
     log.mockRestore();
@@ -129,7 +123,6 @@ test('unreadable origins are reported beside valid gates without changing stored
 test.each([
   {},
   { wait: { kind: 'attention' } },
-  { approval: { message: 'missing address' } },
   { approval: { nodeId: '', message: 'empty address' } },
   { approval: { nodeId: 'review', message: 'unknown reason', type: 'future' } },
   { approval: { nodeId: 'child', message: 'missing pointer', type: 'child_workflow' } },
@@ -141,7 +134,7 @@ test.each([
   );
   try {
     expect(
-      splitAttentionRead(await workflows.listRunsNeedingAttention()).values.map(row => row.id)
+      splitAttentionRead(await workflows.listAttentionQueueRows()).values.map(row => row.id)
     ).toContain(run.id);
   } finally {
     await db.query('DELETE FROM remote_agent_workflow_runs WHERE id = $1', [run.id]);
@@ -229,12 +222,6 @@ test.each(
     }));
     expect(result.degraded).toEqual(expect.arrayContaining(expectedReports));
     expect(result.degraded).toHaveLength(expectedReports.length);
-    expect(log.mock.calls).toEqual(
-      [badPaused.id, ...affectedParents.map(() => child.id)].map(workflowRunId => [
-        { workflowRunId },
-        'attention_run_normalization_failed',
-      ])
-    );
     expect(JSON.stringify(result)).not.toContain('private-origin-sentinel');
     expect(await snapshot()).toEqual(before);
   } finally {

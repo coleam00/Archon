@@ -8,16 +8,30 @@
 import { cwdEnvStrip } from '@archon/paths/strip-cwd-env-boot';
 import { providerRegistry } from '@archon/providers';
 import { doctorLog, type CheckResult } from './doctor-check';
-import { checkConfigFiles, checkCwdEnvIsolation, checkProviderDeprecation } from './doctor-config';
-import { checkInstalledProviders, checkProviderDiagnostics } from './doctor-providers';
+import {
+  checkChatConfig,
+  checkConfigFiles,
+  checkCwdEnvIsolation,
+  checkForgeConfig,
+} from './doctor-config';
+import {
+  checkInstalledProviders,
+  checkProviderDiagnostics,
+  unusedProviderDiagnostics,
+} from './doctor-providers';
 import { checkAssistantLogin } from './doctor-assistant-login';
 import { checkDatabase } from './doctor-database';
 import { checkFolderProject } from './doctor-folder-project';
 import { checkConnectedProviders } from './doctor-connected-providers';
-import { checkWorkspaceWritable, checkBundledDefaults, checkTelemetry } from './doctor-install';
+import {
+  checkBundledDefaults,
+  checkInstallKind,
+  checkTelemetry,
+  checkWorkspaceWritable,
+} from './doctor-install';
 import { checkArchonSkill } from './doctor-skill';
-import { checkGitHubApp, checkSlack, checkTelegram } from './doctor-platforms';
-import { checkWorkflows } from './doctor-workflow-providers';
+import { checkGitHubApp, checkSlack } from './doctor-platforms';
+import { checkWorkflows, diagnosisFor } from './doctor-workflow-providers';
 
 type CheckOutcome = Promise<CheckResult | CheckResult[]>;
 
@@ -25,23 +39,33 @@ async function runDefaultChecks(env: NodeJS.ProcessEnv): Promise<CheckOutcome[]>
   const workflows = await checkWorkflows();
   return [
     checkConfigFiles(),
+    checkForgeConfig(env),
+    checkChatConfig(env),
     Promise.resolve(checkCwdEnvIsolation(cwdEnvStrip)),
     Promise.resolve(workflows.files),
     Promise.resolve(workflows.providers),
+    Promise.resolve(workflows.scriptRuntimes),
     checkInstalledProviders(undefined, undefined, workflows.allowEmptyProviderInventory),
-    ...providerRegistry.list().map(provider => checkProviderDiagnostics(provider.id)),
+    // When doctor cannot tell everything that is selected, every provider is diagnosed;
+    // diagnosisFor says with which models.
+    ...providerRegistry
+      .list()
+      .map(({ id }) =>
+        workflows.selection.unresolved.length > 0 || workflows.selection.models.has(id)
+          ? checkProviderDiagnostics(id, diagnosisFor(workflows.selection, id))
+          : Promise.resolve(unusedProviderDiagnostics(id))
+      ),
     checkGitHubApp(env),
-    checkAssistantLogin(env),
-    checkProviderDeprecation(),
+    checkAssistantLogin(env, workflows.selection),
     checkDatabase(),
     checkFolderProject(),
     checkConnectedProviders(env),
+    checkInstallKind(),
     checkWorkspaceWritable(),
     checkBundledDefaults(),
     checkArchonSkill(),
     checkTelemetry(),
     checkSlack(env),
-    checkTelegram(env),
   ];
 }
 

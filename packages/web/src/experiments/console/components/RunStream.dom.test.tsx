@@ -7,7 +7,12 @@ import { afterEach, expect, test } from 'bun:test';
 import { act } from 'react';
 import { installDom, type Mounted } from '../factory/test-dom.test-helpers';
 import type { ProviderEventRecord } from '../lib/provider-events';
-import { buildRunLog, type LogFilter, type RunLogInput } from '../lib/run-log';
+import {
+  buildRunLog,
+  pairProviderToolCalls,
+  type LogFilter,
+  type RunLogInput,
+} from '../lib/run-log';
 import type { NodeTransitionEvent } from '../primitives/event';
 import type { Message } from '../primitives/message';
 
@@ -154,6 +159,43 @@ test('a log row opens onto the full recorded command', async () => {
   expect(container.textContent).not.toContain(command);
   await act(async () => container.querySelector('button')?.click());
   expect(container.textContent).toContain(command);
+});
+
+test('a run-record refusal shows its tool and discloses the provider reason', async () => {
+  const record = {
+    runId: 'r1',
+    stepName: 'implement',
+    attemptId: 'a1',
+    observedAt: '2026-10-02T10:00:01.000Z',
+  };
+  const events: ProviderEventRecord[] = [
+    { ...record, seq: 0, event: { type: 'tool_call', toolCallId: 'denied-id', name: 'Bash' } },
+    {
+      ...record,
+      seq: 1,
+      event: {
+        type: 'tool_call_update',
+        toolCallId: 'denied-id',
+        status: 'failed',
+        refused: true,
+        output: 'Provider policy denied this call',
+      },
+    },
+  ];
+  const paired = pairProviderToolCalls(new Map([['implement', events]]));
+  const tool = paired[0];
+  if (tool === undefined) throw new Error('missing paired tool');
+  mounted = await mount(
+    <StreamContextProvider value={{ runStartedAt: record.observedAt }}>
+      <ToolCallItem call={tool.call} timestamp={tool.timestamp} variant="log" />
+    </StreamContextProvider>
+  );
+  const container = mounted.container;
+  expect(container.textContent).toContain('Bash');
+  expect(container.textContent).toContain('refused');
+  expect(container.textContent).not.toContain('Provider policy denied this call');
+  await act(async () => container.querySelector('button')?.click());
+  expect(container.textContent).toContain('Provider policy denied this call');
 });
 
 /** A message as an engine stored it before it marked its sends. */

@@ -78,7 +78,14 @@ export interface WorkflowWaitCompletion {
   answer?: AttentionAnswer;
 }
 
-export type WorkflowWaitPause = { kind: 'started'; stepName: string } | { kind: 'continued' };
+/**
+ * How a wait pause reaches the event feed. `nodeEvent` is the node's own state row, for a
+ * node whose re-entry reads it (a `children` wait's `node_suspended`): it commits in the
+ * pause's transaction, so a resume never finds the pause without it.
+ */
+export type WorkflowWaitPause =
+  | { kind: 'started'; stepName: string; nodeEvent?: NodeStateEventInput }
+  | { kind: 'continued' };
 
 /**
  * The audit row of a new wait pause, written in the pause's transaction by every store.
@@ -99,7 +106,9 @@ export function waitStartedEvent(
       kind: wait.kind,
       ...(wait.kind === 'attention'
         ? { labels: wait.labels ?? {}, ...attentionAskRecord(wait) }
-        : { resume_at: wait.resumeAt }),
+        : wait.kind === 'children'
+          ? { child_run_ids: wait.childRunIds }
+          : { resume_at: wait.resumeAt }),
       ...(wait.kind === 'event' ? { event: wait.event } : {}),
     },
   };
@@ -327,3 +336,17 @@ export type WorkflowCancellationEventDetails = {
     }
   | { step_name: string; reason: string; cancel_reason: 'halt_node' }
 );
+
+/** How a cancellation writes, besides its event details. */
+export interface WorkflowCancellationOptions {
+  /**
+   * Cancel only a run still pending, so a caller that has not claimed the run never cancels one
+   * another process claimed meanwhile; a mismatch writes nothing.
+   */
+  pendingOnly?: true;
+  /**
+   * The `cancel:` node's completion. The store commits it only when it writes `cancelled_by_node`,
+   * before the terminal event so the terminal record shows the node finished, and hands it back.
+   */
+  nodeEvent?: NodeStateEventInput;
+}

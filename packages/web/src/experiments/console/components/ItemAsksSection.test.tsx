@@ -46,7 +46,7 @@ const ask = (ref: string, question: string): ItemAsk => ({
 const first = ask('ask:a1', 'Keep the flag?');
 const second = ask('ask:a2', 'Rename the column?');
 
-/** Holds what the runs page holds: the listed asks and the ones answered here. */
+/** Holds what the item's row holds: its open asks and the ones answered here. */
 function Harness({
   listed,
   refusals = {},
@@ -58,11 +58,12 @@ function Harness({
   return (
     <MemoryRouter>
       <ItemAsksSection
-        asks={listed}
+        groupKey={item.id}
+        item={item}
+        asks={listed.filter(open => !answered.some(record => record.ask.ref === open.ref))}
         answered={answered}
         answerRefusals={refusals}
         itemIds={new Set(listed.map(open => open.item?.id ?? ''))}
-        showProject={false}
         onAnswered={record => {
           setAnswered(prev => [...prev, record]);
         }}
@@ -108,7 +109,6 @@ test('two asks on an item show their question, context, options with cost, and t
       'Nothing needs it gone.',
     ])
       expect(text).toContain(expected);
-    expect(view.container.querySelectorAll('[data-item-asks]')).toHaveLength(1);
     const labels = buttons(view.container).map(button => button.textContent);
     expect(labels).toEqual(['keep (recommended)', 'drop', 'keep (recommended)', 'drop']);
   } finally {

@@ -25,7 +25,7 @@ import {
 import { workflowRunStatusSchema } from '@archon/workflows/schemas/run-status';
 import { z } from 'zod';
 import type { IDatabase } from './adapters/types';
-import { toHydratedTimestamp } from './timestamps';
+import { toIsoTimestamp } from './timestamps';
 
 type Query = IDatabase['query'];
 interface RevisionRow {
@@ -50,7 +50,7 @@ function hydrateLease(row: Pick<RevisionRow, LeaseColumns>): unknown {
   const lease: StateLease = {
     runId: row.lease_run_id,
     nodePath: row.lease_node_path ?? '',
-    takenAt: toHydratedTimestamp(row.lease_taken_at ?? '').toISOString(),
+    takenAt: toIsoTimestamp(row.lease_taken_at ?? ''),
   };
   const status = row.lease_holder_status;
   return viewStateLease(lease, status === null ? null : workflowRunStatusSchema.parse(status));
@@ -88,7 +88,7 @@ function hydrate(row: RevisionRow): StateRevision {
     operation: JSON.parse(row.operation) as unknown,
     writer: hydrateWriter(row),
     lease: hydrateLease(row),
-    createdAt: toHydratedTimestamp(row.created_at).toISOString(),
+    createdAt: toIsoTimestamp(row.created_at),
   });
 }
 /**
@@ -270,7 +270,7 @@ export function createSqlStateDocumentStore(
         stateDocumentSummarySchema.parse({
           name: row.name,
           revision: row.revision,
-          updatedAt: toHydratedTimestamp(row.created_at).toISOString(),
+          updatedAt: toIsoTimestamp(row.created_at),
           writer: hydrateWriter(row),
           lease: hydrateLease(row),
           deleted: Boolean(row.deleted),

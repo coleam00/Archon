@@ -216,7 +216,7 @@ export function registerNamedForkTests(fixture: ReturnType<typeof setupAddressab
   it('checkpoints a plain loop source and forks it for a named consumer', async () => {
     mockSendQueryDag.mockImplementation(async function* (prompt, _cwd, resumeSessionId) {
       if (resumeSessionId === undefined) {
-        yield { type: 'agent_message_chunk', text: '<promise>DONE</promise>' };
+        yield { type: 'agent_message_chunk', text: 'DONE' };
         yield { type: 'result', sessionId: 'loop-session' };
         return;
       }
@@ -228,7 +228,7 @@ export function registerNamedForkTests(fixture: ReturnType<typeof setupAddressab
       {
         id: 'loop-source',
         kind: 'loop',
-        loop: { prompt: 'iterate', until: 'DONE', max_iterations: 1, fresh_context: false },
+        loop: { prompt: 'iterate', until_bash: 'true', max_iterations: 1, fresh_context: false },
       },
       {
         id: 'consumer',
@@ -440,7 +440,7 @@ export function registerNamedForkTests(fixture: ReturnType<typeof setupAddressab
     expect(store.failWorkflowRun.mock.calls.length).toBeGreaterThan(0);
   });
 
-  it('fails before provider execution on runtime mismatch or missing fork capability', async () => {
+  it('refuses at run start a reused source recorded on another provider, and a provider that cannot fork', async () => {
     mockSendQueryDag.mockImplementation(async function* () {
       yield { type: 'agent_message_chunk', text: 'must not run' };
       yield { type: 'result', sessionId: 'unexpected' };
@@ -466,29 +466,31 @@ export function registerNamedForkTests(fixture: ReturnType<typeof setupAddressab
       },
     ];
 
-    const mismatchStore = await fixture.runAddressableWorkflow(
-      nodes,
-      createMockStore(),
-      priorCompleted,
-      [priorSession]
+    // The reused source forks the session it recorded, so its provider is known at start.
+    await expect(
+      fixture.runAddressableWorkflow(nodes, createMockStore(), priorCompleted, [priorSession])
+    ).rejects.toThrow(
+      "Node 'consumer' cannot resume 'source': source provider 'pi' does not match resolved provider 'claude'."
     );
     expect(mockSendQueryDag).not.toHaveBeenCalled();
-    expect(mismatchStore.failWorkflowRun).toHaveBeenCalled();
-
     expect(mockGetAgentProviderDag).not.toHaveBeenCalled();
-    const capabilityStore = await fixture.runAddressableWorkflow(
-      nodes,
-      createMockStore(),
-      priorCompleted,
-      [{ ...priorSession, provider: 'claude' }],
-      withProviderCapabilities(mockProviderRegistry, 'claude', {
-        ...mockClaudeCapabilities(),
-        sessionFork: false,
-      })
+    // A provider that cannot fork is known before any node runs, so run start refuses it.
+    await expect(
+      fixture.runAddressableWorkflow(
+        nodes,
+        createMockStore(),
+        priorCompleted,
+        [{ ...priorSession, provider: 'claude' }],
+        withProviderCapabilities(mockProviderRegistry, 'claude', {
+          ...mockClaudeCapabilities(),
+          sessionFork: false,
+        })
+      )
+    ).rejects.toThrow(
+      "Node 'consumer' cannot resume 'source': resolved provider 'claude' does not support immutable session forks."
     );
     expect(mockGetAgentProviderDag).not.toHaveBeenCalled();
     expect(mockSendQueryDag).not.toHaveBeenCalled();
-    expect(capabilityStore.failWorkflowRun).toHaveBeenCalled();
   });
 
   it('fails a required source before completion when its session checkpoint cannot be saved', async () => {
@@ -532,7 +534,7 @@ export function registerNamedForkTests(fixture: ReturnType<typeof setupAddressab
 export function registerSessionCheckpointTests(fixture: ReturnType<typeof setupAddressableTests>) {
   it('fails a required loop source before completion when its session checkpoint cannot be saved', async () => {
     mockSendQueryDag.mockImplementation(async function* (): ReturnType<typeof mockSendQueryDag> {
-      yield { type: 'agent_message_chunk', text: '<promise>DONE</promise>' };
+      yield { type: 'agent_message_chunk', text: 'DONE' };
       yield { type: 'result', sessionId: 'loop-session' };
     });
     const store = createMockStore();
@@ -545,7 +547,7 @@ export function registerSessionCheckpointTests(fixture: ReturnType<typeof setupA
         {
           id: 'loop-source',
           kind: 'loop',
-          loop: { prompt: 'iterate', until: 'DONE', max_iterations: 1, fresh_context: false },
+          loop: { prompt: 'iterate', until_bash: 'true', max_iterations: 1, fresh_context: false },
         },
         {
           id: 'consumer',

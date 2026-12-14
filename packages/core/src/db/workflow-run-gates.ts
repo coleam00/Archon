@@ -34,7 +34,8 @@ import { reportRunTerminal } from './workflow-terminal-telemetry';
  * 'paused' AND metadata.approval.resolved is JSON null or absent, which `jsonText`
  * reads as SQL NULL, so `IS NULL` matches exactly "not yet resolved". This is the
  * compare-and-swap guard resolveApprovalGate uses to serialize concurrent
- * approve/reject.
+ * approve/reject. `assertAnswerAdmissible` judges the same gate in TypeScript before
+ * any write; `workflows.resume-cas.integration.test.ts` runs both on the same gates.
  */
 function unresolvedGateClause(expectedNodeParamIndex?: number): string {
   const dialect = getDialect();
@@ -227,8 +228,7 @@ export async function pauseWorkflowRun(
        WHERE id = $1 AND status = 'running'`,
         [
           id,
-          // Caller-supplied run-level metadata (e.g. `pending_writeback`) rides the SAME
-          // atomic write so there is no window where the run is paused without it (M3).
+          // Caller-supplied run-level metadata rides the SAME atomic write.
           JSON.stringify({
             ...mutableRunMetadata(extraMetadata),
             [PAUSE_CAUSE_METADATA_KEY]: pauseCauseOfApproval(approvalContext),

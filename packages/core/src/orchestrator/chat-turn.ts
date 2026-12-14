@@ -20,7 +20,7 @@ import type { getAgentProvider } from '../services/provider-admission';
 import type { WorkflowCommandSurface } from '@archon/workflows/deps';
 import { getLog } from './agent-log';
 import * as messageDb from '../db/messages';
-import { filterToolIndicators, shiftReplyChunk, type ReplyChunk } from './batch-reply';
+import { joinReplyBlocks, shiftReplyChunk, type ReplyChunk } from './batch-reply';
 
 // ─── Constants ───────────────────────────────────────────────────────────────
 
@@ -333,11 +333,25 @@ async function reportUnansweredToolFailure(input: ChatTurnInput): Promise<void> 
 
 // ─── Streaming Mode ─────────────────────────────────────────────────────────
 
+/**
+ * Whether a tool update leaves the turn unanswered. A refusal for a call this turn never
+ * started is an observation, not a failure: the provider declined a background command
+ * after the answer, and the answer still stands.
+ */
+function updateFailsTheTurn(
+  update: Extract<MessageChunk, { type: 'tool_call_update' }>,
+  startedToolCalls: ReadonlySet<string>
+): boolean {
+  if (update.refused === true && !startedToolCalls.has(update.toolCallId)) return false;
+  return update.status === 'failed' || update.status === 'cancelled';
+}
+
 async function streamReply(input: ChatTurnInput) {
   const { turn, platform, conversationId } = input;
   const allMessages: string[] = [];
   let newSessionId: string | undefined;
   let toolFailed = false;
+  const startedToolCalls = new Set<string>();
   const stream = stoppableChunks(input);
 
   for await (const msg of stream.chunks) {
@@ -348,6 +362,7 @@ async function streamReply(input: ChatTurnInput) {
         await platform.sendMessage(conversationId, msg.text);
         break;
       case 'tool_call': {
+        startedToolCalls.add(msg.toolCallId);
         const toolMessage = formatToolCall(msg.name, msg.rawInput, msg.title);
         await platform.sendMessage(conversationId, toolMessage, {
           category: 'tool_call_formatted',
@@ -356,7 +371,7 @@ async function streamReply(input: ChatTurnInput) {
         break;
       }
       case 'tool_call_update': {
-        toolFailed ||= msg.status === 'failed' || msg.status === 'cancelled';
+        toolFailed ||= updateFailsTheTurn(msg, startedToolCalls);
         await platform.sendStructuredEvent?.(conversationId, msg);
         break;
       }
@@ -383,7 +398,7 @@ async function streamReply(input: ChatTurnInput) {
 }
 
 /**
- * Stream mode: send text chunks immediately for real-time UX (web, Telegram stream).
+ * Stream mode: send text chunks immediately for real-time UX (web, stream-mode chat plugins).
  */
 export async function handleStreamMode(input: ChatTurnInput): Promise<void> {
   const { session, conversationId } = input;
@@ -429,6 +444,7 @@ async function collectBatchChunks(input: ChatTurnInput) {
   let totalChunksTruncated = false;
   let newSessionId: string | undefined;
   let toolFailed = false;
+  const startedToolCalls = new Set<string>();
   const stream = stoppableChunks(input);
 
   for await (const msg of stream.chunks) {
@@ -441,13 +457,14 @@ async function collectBatchChunks(input: ChatTurnInput) {
         break;
       case 'tool_call':
         {
+          startedToolCalls.add(msg.toolCallId);
           const toolMessage = formatToolCall(msg.name, msg.rawInput, msg.title);
           allChunks.push({ type: 'tool', content: toolMessage });
           getLog().debug({ toolName: msg.name }, 'tool_call');
         }
         break;
       case 'tool_call_update':
-        toolFailed ||= msg.status === 'failed' || msg.status === 'cancelled';
+        toolFailed ||= updateFailsTheTurn(msg, startedToolCalls);
         break;
       case 'warning':
         // A warning surfaces as it arrives, not batched into the reply.
@@ -483,8 +500,8 @@ async function collectBatchChunks(input: ChatTurnInput) {
 }
 
 /**
- * Batch mode: accumulate chunks and filter tool indicators, falling back to the originals.
- * Used by Slack, GitHub, Discord (batch), and CLI.
+ * Batch mode: accumulate the message chunks and send them as one reply.
+ * Used by Slack, GitHub, batch-mode chat plugins, and CLI.
  */
 export async function handleBatchMode(input: ChatTurnInput): Promise<void> {
   const batch = await collectBatchChunks(input);
@@ -520,8 +537,8 @@ export async function handleBatchMode(input: ChatTurnInput): Promise<void> {
     'batch_mode_chunks_received'
   );
 
-  // Filter tool indicators and build final message
-  const finalMessage = filterToolIndicators(assistantMessages);
+  // Tool calls never reach assistantMessages: they arrive as their own events.
+  const finalMessage = joinReplyBlocks(assistantMessages);
 
   if (stopped) {
     if (finalMessage) await platform.sendMessage(conversationId, finalMessage);

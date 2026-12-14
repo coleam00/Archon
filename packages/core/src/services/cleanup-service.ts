@@ -10,12 +10,14 @@ import type { WorktreeStatusBreakdown } from '@archon/isolation';
 import { isBranchMerged, isPatchEquivalent, toBranchName, toRepoPath } from '@archon/git';
 import type { RepoPath, BranchName } from '@archon/git';
 import type { PrLookup } from '@archon/isolation';
+import { holderLogFields } from '@archon/isolation/types';
 import {
   getRegisteredPlatformPolicies,
   retainsWorkspace,
   unknownPlatformReason,
 } from '../platforms/registry';
 import * as isolationEnvDb from '../db/isolation-environments';
+import { readCheckoutHolders } from '../db/isolation-env-users';
 import * as conversationDb from '../db/conversations';
 import * as sessionDb from '../db/sessions';
 import { SessionNotFoundError } from '../db/sessions';
@@ -23,15 +25,8 @@ import { ConversationNotFoundError } from '../types';
 import { getLog } from './cleanup/log';
 import { resolveRepoGitContext } from './cleanup/merge-verdict';
 import { statusDiagnostic } from './cleanup/status-diagnostic';
-import {
-  checkRemoval,
-  getUseBlocker,
-  sweepRemoteTips,
-  useBlockerLogFields,
-} from './cleanup/run-lock';
+import { sweepRemoteTips } from './cleanup/run-lock';
 import { removeEnvironment } from './cleanup/remove-environment';
-import { reapContainerEnvironments, type ContainerCleanupReport } from './cleanup/containers';
-import { recordCleanupRemoval, type CleanupOperationResult } from './cleanup/merged-sweep';
 import { sweepScheduledEnvironment, type CleanupReport } from './cleanup/scheduled-sweep';
 import { cleanupIntervalHours, readPositiveIntegerEnv } from './cleanup/cleanup-interval';
 
@@ -44,13 +39,6 @@ export { STALE_THRESHOLD_DAYS, SESSION_RETENTION_DAYS };
 
 // Module-level variable for scheduler
 let cleanupIntervalId: NodeJS.Timeout | null = null;
-
-/** Reap orphaned container environments older than `daysStale`; see reapContainerEnvironments. */
-export function cleanupContainerEnvironments(
-  daysStale = STALE_THRESHOLD_DAYS
-): Promise<ContainerCleanupReport> {
-  return reapContainerEnvironments(daysStale);
-}
 
 /**
  * Called when a platform conversation is closed (e.g., GitHub issue/PR closed)
@@ -113,18 +101,19 @@ export async function onConversationClosed(
   // read before the null-out below: a top-level run attaches to its env ONLY
   // through this conversation's reference, so clearing first would erase the
   // pin and let the env be removed under a running or paused run.
-  const inUse = await getUseBlocker(envId);
-  if (inUse) {
-    getLog().info({ envId, ...useBlockerLogFields(inUse) }, 'env_has_live_run');
+  const { holder } = await readCheckoutHolders(envId);
+  if (holder) {
+    getLog().info({ envId, ...holderLogFields(holder) }, 'env_has_live_run');
     return;
   }
 
   const result = await removeEnvironment(env, {
-    force: false,
     deleteRemoteBranch: options?.merged,
   });
-  if (result.skippedReason && result.skippedReason !== 'already destroyed') {
-    throw new Error(`Conversation cleanup retained environment ${envId}: ${result.skippedReason}`);
+  const { outcome } = result;
+  // Already destroyed is the end state this cleanup wants; anything else kept the checkout.
+  if (outcome.kind !== 'removed' && outcome.reason !== 'already destroyed') {
+    throw new Error(`Conversation cleanup retained environment ${envId}: ${outcome.reason}`);
   }
 
   // Clear this conversation's reference (best-effort - conversation may be deleted).
@@ -330,60 +319,6 @@ async function inspectWorktreeMerge(
     errors.push(`Patch equivalence: ${reason}`);
   }
   return errors.length > 0 ? { status: 'failed', errors } : { status: 'unmerged' };
-}
-
-/**
- * Clean up stale worktrees for a codebase
- * Respects uncommitted changes and live workflow runs
- */
-export async function cleanupStaleWorktrees(
-  codebaseId: string,
-  mainRepoPath: string
-): Promise<CleanupOperationResult> {
-  const result: CleanupOperationResult = {
-    errors: [],
-    removed: [],
-    skipped: [],
-    warnings: [],
-    releasedFailedRuns: [],
-  };
-  const repoPath = toRepoPath(mainRepoPath);
-  const remoteTips = sweepRemoteTips();
-  getRegisteredPlatformPolicies();
-  const environments = (await isolationEnvDb.listByCodebaseWithAge(codebaseId)).filter(
-    env => env.provider === 'worktree'
-  );
-
-  for (const env of environments) {
-    const reason = unknownPlatformReason(env.created_by_platform);
-    if (reason) {
-      result.skipped.push({ branchName: env.branch_name, reason });
-      continue;
-    }
-    if (retainsWorkspace(env.created_by_platform)) continue;
-
-    // Check if stale
-    if (env.days_since_activity < STALE_THRESHOLD_DAYS) continue;
-
-    try {
-      const check = await checkRemoval(env, repoPath, {
-        kind: 'stale',
-        staleDays: STALE_THRESHOLD_DAYS,
-        remoteTips,
-      });
-      if (check.blocker) {
-        result.skipped.push({ branchName: env.branch_name, reason: check.blocker.display });
-        continue;
-      }
-      const removeResult = await removeEnvironment(env);
-      recordCleanupRemoval(result, env.branch_name, removeResult, check.released);
-    } catch (error) {
-      const err = error as Error;
-      result.errors.push({ branchName: env.branch_name, error: err.message });
-    }
-  }
-
-  return result;
 }
 
 /**

@@ -56,11 +56,11 @@ export const providerCapabilitiesSchema = z.object({
   renamedTools: z.record(z.string(), z.string()).readonly().optional(),
   /**
    * Structured-output guarantee tier for `output_format`:
-   *  - `'enforced'`    — SDK/backend grammar-constrains decoding (Claude, Codex,
-   *    OpenCode). The request path is native; Archon still validates post-parse
+   *  - `'enforced'`    — SDK/backend grammar-constrains decoding (Claude, Codex).
+   *    The request path is native; Archon still validates post-parse
    *    as a net for the refusal / `max_tokens`-truncation edges.
-   *  - `'best-effort'` — prompt-augmentation + repair + post-parse validate (Pi,
-   *    Copilot). No backend grammar.
+   *  - `'best-effort'` — prompt-augmentation + repair + post-parse validate (Pi).
+   *    No backend grammar.
    *  - `false`         — the provider cannot produce structured output at all.
    * Whether a miss is corrected is a separate fact: `structuredOutputCorrection`.
    */
@@ -71,7 +71,7 @@ export const providerCapabilitiesSchema = z.object({
    * the provider corrects itself (Claude's SDK retries internally) or the first miss
    * fails the node.
    *  - `'fresh-session'` — the correction runs in a throwaway session with the original
-   *    prompt plus the errors; the invalid turn never enters the node's thread (Pi, Copilot).
+   *    prompt plus the errors; the invalid turn never enters the node's thread (Pi).
    *  - `'same-session'`  — the correction continues the session the failed answer ended
    *    in with only the errors, so the agent's work in that session is kept (Codex).
    */

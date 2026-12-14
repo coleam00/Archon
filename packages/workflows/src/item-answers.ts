@@ -1,12 +1,12 @@
 /**
  * The answers an item read lists, built from what the store recorded: an answer to a
  * question or gate from its run event, and the answers and settlements of the item's asks.
- * `itemAnswerSchema` in `item-read.ts` owns the shape.
+ * `itemAnswerSchema` here owns the shape.
  */
 import { z } from 'zod';
 import { askItemRef } from './attention-item-refs';
-import type { ItemAnswer } from './item-read';
 import { chosenAskOption, type StoredItemAsk } from './schemas/item-ask';
+import { itemRulingSchema } from './schemas/item-ruling';
 import { recordSurfaceSchema } from './schemas/record-surface';
 import {
   attentionAnswererSchema,
@@ -14,6 +14,81 @@ import {
   attentionAnswerSchema,
 } from './schemas/workflow-run';
 import type { WorkflowEventRow } from './schemas/workflow-event';
+
+/**
+ * Where an answer was recorded. A field the event row does not carry is null, so an older
+ * row still reads as an answer with its run, node and time.
+ */
+const answerFields = {
+  runId: z.string(),
+  node: z.string().nullable(),
+  occurrence: z.string().nullable(),
+  at: z.string(),
+  via: recordSurfaceSchema.nullable(),
+};
+
+/**
+ * One recorded answer: `attention` answers a question (`wait_answered`), `gate` resolves an
+ * approval gate (`approval_received`), `ruling` is a decision recorded on the item with no
+ * question asked (`ItemRuling`), which no run holds. `text` on a gate is its comment, or a
+ * rejection's reason. A withdrawn ruling stays, with `withdrawn` set. `ask` answers or
+ * withdraws an ask a completed run left, and `asks_settled` records that the last open ask
+ * of that run's set closed, with how many were answered and withdrawn: `answered: 0` means
+ * nothing was. Both read from the item's ask rows, not from run events, so they stay on the
+ * item after the run that left the asks is deleted; `runId` names that run, `node` and
+ * `occurrence` are null. A set that a newer one replaced before it closed never settles. A
+ * set with an ask row that cannot be read does not settle in the read either; `degraded`
+ * names its run.
+ */
+export const itemAnswerSchema = z.discriminatedUnion('kind', [
+  z.object({
+    kind: z.literal('attention'),
+    ...answerFields,
+    answer: attentionAnswerSchema.nullable(),
+    by: attentionAnswererSchema.nullable(),
+    /** Reported from the answering run's environment and not verified. */
+    fromRun: attentionAnsweringRunSchema.nullable(),
+  }),
+  z.object({
+    kind: z.literal('gate'),
+    ...answerFields,
+    decision: z.string().nullable(),
+    text: z.string().nullable(),
+  }),
+  itemRulingSchema,
+  z.object({
+    kind: z.literal('ask'),
+    ...answerFields,
+    /** The ask's ref, as the queue listed it. */
+    ref: z.string(),
+    /** What was asked. */
+    question: z.string(),
+    /** Null for a withdrawal. */
+    answer: attentionAnswerSchema.nullable(),
+    /** The option the answer chose and what it does; null when none is recorded. */
+    chosen: z.object({ id: z.string(), does: z.string() }).nullable(),
+    withdrawn: z.boolean(),
+    by: attentionAnswererSchema.nullable(),
+    /** Reported from the answering run's environment and not verified. */
+    fromRun: attentionAnsweringRunSchema.nullable(),
+  }),
+  z.object({
+    kind: z.literal('asks_settled'),
+    ...answerFields,
+    answered: z.number().int().nonnegative(),
+    withdrawn: z.number().int().nonnegative(),
+  }),
+]);
+export type ItemAnswer = z.infer<typeof itemAnswerSchema>;
+
+/** Every answer kind, checked against `ItemAnswer` so a new kind cannot be left out. */
+export const itemAnswerKindSchema = z.enum({
+  attention: 'attention',
+  gate: 'gate',
+  ruling: 'ruling',
+  ask: 'ask',
+  asks_settled: 'asks_settled',
+} satisfies { [Kind in ItemAnswer['kind']]: Kind });
 
 function field<T>(schema: z.ZodType<T>, value: unknown): T | null {
   const parsed = schema.safeParse(value);

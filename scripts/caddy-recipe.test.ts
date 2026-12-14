@@ -116,7 +116,7 @@ test.skipIf(!caddyBinary || !composeAvailable)(
         });
         expect(adapted).toContainEqual(
           expect.objectContaining({
-            match: [{ not: [{ path: ['/internal/*', '/webhooks/*', '/api/health'] }] }],
+            match: [{ not: [{ path: ['/webhooks/*', '/api/health'] }] }],
             handle: authentication,
           })
         );

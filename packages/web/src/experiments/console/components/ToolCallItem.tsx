@@ -23,6 +23,9 @@ interface ToolCallItemProps {
 /** A call slower than this is marked in the log. */
 export const SLOW_CALL_MS = 5000;
 
+/** A refusal the turn never started has no tool name; the row says so instead of inventing one. */
+const NO_START_LABEL = 'no start recorded';
+
 /** The chat row's preview: the first two arguments as `key="value"`, each string cut at 48. */
 function argsSummary(input: InlineToolCall['input']): string {
   if (typeof input !== 'object' || input === null || Array.isArray(input)) {
@@ -119,8 +122,6 @@ function ChatToolCallRow({ call, timestamp }: ToolCallItemProps): ReactElement {
       </time>
       <span
         className="shrink-0 rounded-sm border px-1.75 py-0.5 font-mono text-console-10 font-bold uppercase tracking-widest"
-        // Inline because the console scope's wildcard border-color rule
-        // repaints Tailwind border utilities (see theme.css).
         style={{
           color: 'var(--brand-violet)',
           background: 'color-mix(in oklch, var(--brand-violet), transparent 86%)',
@@ -131,7 +132,7 @@ function ChatToolCallRow({ call, timestamp }: ToolCallItemProps): ReactElement {
       </span>
       <span className="flex min-w-0 flex-1 items-baseline gap-2.5">
         <span className="shrink-0 font-mono text-console-13 font-bold text-text-primary">
-          {call.title ?? call.name}
+          {call.title ?? call.name ?? NO_START_LABEL}
         </span>
         {summary.length > 0 ? (
           <span className="min-w-0 truncate font-mono text-console-12 text-text-tertiary">
@@ -191,7 +192,7 @@ function CallOutcome({ call }: Pick<ToolCallItemProps, 'call'>): ReactElement | 
   if (call.status === 'failed' || call.status === 'cancelled') {
     return (
       <span className="shrink-0 font-mono text-console-12 text-error">
-        {call.status}
+        {call.refused === true ? 'refused' : call.status}
         {call.exitCode !== undefined ? ` (exit ${call.exitCode.toString()})` : ''}
       </span>
     );
@@ -225,7 +226,7 @@ function LogToolCallRow({
   const paths = fullPaths ? [] : knownPaths;
   const display = (text: string): ShortenedPart[] =>
     shortenText(fullPaths ? text : stripWorktreeCd(text, knownPaths).command, paths);
-  const lead = display(description ?? call.title ?? call.name);
+  const lead = display(description ?? call.title ?? call.name ?? NO_START_LABEL);
   const leadText = shownText(lead);
   const shown = command !== null ? display(command) : argParts(call.input, paths);
   const shownLine = shownText(shown);
@@ -243,7 +244,7 @@ function LogToolCallRow({
       >
         <span className="flex min-w-0 flex-1 flex-col">
           <span className="flex min-w-0 items-baseline gap-2">
-            {leadText !== call.name ? (
+            {call.name !== undefined && leadText !== call.name ? (
               <span className="max-w-48 shrink-0 truncate font-mono text-console-11 text-text-tertiary">
                 {call.name}
               </span>

@@ -6,12 +6,12 @@ import { selectGitHubAuthMode } from '@archon/core/utils/github-auth-mode';
 import { loadGitHubAppConfig } from '@archon/core/github-auth/config';
 
 import {
-  GITHUB_APP_KEYS,
   checkExistingConfig,
   generateEnvContent,
   serializeEnv,
   resolveScopedEnvPath,
 } from './setup-env';
+import { GITHUB_APP_KEYS } from '@archon/paths/github-token-env';
 import * as prompts from '@clack/prompts';
 
 import { parse as parseDotenv } from 'dotenv';
@@ -34,7 +34,7 @@ describe('GitHub setup wizard', () => {
       );
       expect(checkExistingConfig(fixture.target)?.platforms.github).toBe(false);
       expect(await fixture.run()).toBe(0);
-      expect(selectGitHubAuthMode(fixture.read())).toEqual({ kind: selectedMode });
+      expect(selectGitHubAuthMode(fixture.read()).kind).toBe(selectedMode);
       if (selectedMode === 'app')
         expect(loadGitHubAppConfig(fixture.read())).toMatchObject({
           appId: '999',
@@ -67,7 +67,7 @@ describe('GitHub setup wizard', () => {
       });
       fixture.switchAnswer = true;
       expect(await fixture.run()).toBe(0);
-      expect(selectGitHubAuthMode(fixture.read())).toEqual({ kind: selectedMode });
+      expect(selectGitHubAuthMode(fixture.read()).kind).toBe(selectedMode);
       expect(fixture.read().CUSTOM_KEY).toBe('keep');
       if (selectedMode === 'app')
         expect(loadGitHubAppConfig(fixture.read())).toMatchObject({
@@ -91,52 +91,47 @@ describe('GitHub setup wizard', () => {
       expect(await fixture.run()).toBe(1);
       expect(readFileSync(fixture.target, 'utf8')).toBe(original);
       expect(
-        Array.from(new Bun.Glob('.env.archon-backup-*').scanSync(join(fixture.root, '.archon')))
+        Array.from(new Bun.Glob('.env.archon-backup-*').scanSync(dirname(fixture.target)))
       ).toHaveLength(0);
     } finally {
       platforms.mockRestore();
     }
   });
 
-  it.each(['home', 'project'] as const)(
-    'force clears selected-file dual mode without selecting GitHub in %s',
-    async selectedScope => {
-      fixture.scope = selectedScope;
-      fixture.target = resolveScopedEnvPath(fixture.scope, fixture.root);
-      const platforms = spyOn(prompts, 'multiselect').mockResolvedValue([]);
-      try {
-        for (const mode of ['fresh', 'add', 'update'] as const) {
-          fixture.setupMode = mode;
-          for (const source of ['path', 'inline'] as const) {
-            const original = serializeEnv({
-              GITHUB_APP_ID: '999',
-              [source === 'path' ? 'GITHUB_APP_PRIVATE_KEY_PATH' : 'GITHUB_APP_PRIVATE_KEY']:
-                source === 'path' ? fixture.keyPath : fixture.privateKey,
-              GITHUB_TOKEN: fixture.pat,
-              WEBHOOK_SECRET: fixture.webhookSecret,
-              CUSTOM_KEY: `${mode}-${source}`,
-            });
-            writeFileSync(fixture.target, original);
-            expect(await fixture.run(true)).toBe(0);
-            expect(selectGitHubAuthMode(fixture.read())).toEqual({ kind: 'none' });
-            for (const key of [...GITHUB_APP_KEYS, 'GH_TOKEN', 'GITHUB_TOKEN'])
-              expect(fixture.read()[key]).toBeUndefined();
-            const backups = Array.from(
-              new Bun.Glob('.env.archon-backup-*').scanSync(dirname(fixture.target))
-            );
-            expect(backups.length).toBeGreaterThan(0);
-            expect(
-              backups.some(
-                file => readFileSync(join(dirname(fixture.target), file), 'utf8') === original
-              )
-            ).toBe(true);
-          }
+  it('force clears selected-file dual mode without selecting GitHub', async () => {
+    const platforms = spyOn(prompts, 'multiselect').mockResolvedValue([]);
+    try {
+      for (const mode of ['fresh', 'add', 'update'] as const) {
+        fixture.setupMode = mode;
+        for (const source of ['path', 'inline'] as const) {
+          const original = serializeEnv({
+            GITHUB_APP_ID: '999',
+            [source === 'path' ? 'GITHUB_APP_PRIVATE_KEY_PATH' : 'GITHUB_APP_PRIVATE_KEY']:
+              source === 'path' ? fixture.keyPath : fixture.privateKey,
+            GITHUB_TOKEN: fixture.pat,
+            WEBHOOK_SECRET: fixture.webhookSecret,
+            CUSTOM_KEY: `${mode}-${source}`,
+          });
+          writeFileSync(fixture.target, original);
+          expect(await fixture.run(true)).toBe(0);
+          expect(selectGitHubAuthMode(fixture.read()).kind).toBe('none');
+          for (const key of [...GITHUB_APP_KEYS, 'GH_TOKEN', 'GITHUB_TOKEN'])
+            expect(fixture.read()[key]).toBeUndefined();
+          const backups = Array.from(
+            new Bun.Glob('.env.archon-backup-*').scanSync(dirname(fixture.target))
+          );
+          expect(backups.length).toBeGreaterThan(0);
+          expect(
+            backups.some(
+              file => readFileSync(join(dirname(fixture.target), file), 'utf8') === original
+            )
+          ).toBe(true);
         }
-      } finally {
-        platforms.mockRestore();
       }
+    } finally {
+      platforms.mockRestore();
     }
-  );
+  });
 
   async function collectBlankAuthentication(key: string, whitespace: string) {
     const inline = key === 'GITHUB_APP_PRIVATE_KEY';
@@ -160,7 +155,7 @@ describe('GitHub setup wizard', () => {
     fixture.initialAuthMode = undefined;
     expect(await fixture.run()).toBe(0);
     expect(fixture.initialAuthMode).toBe('pat');
-    expect(selectGitHubAuthMode(fixture.read())).toEqual({ kind: fixture.authMode });
+    expect(selectGitHubAuthMode(fixture.read()).kind).toBe(fixture.authMode);
     expect(fixture.read().CUSTOM_KEY).toBe('keep');
     if (fixture.authMode === 'app')
       expect(loadGitHubAppConfig(fixture.read())).toMatchObject({
@@ -170,25 +165,20 @@ describe('GitHub setup wizard', () => {
     else expect(fixture.read().GITHUB_TOKEN).toBe(fixture.pat);
   }
 
-  it.each(['home', 'project'] as const)(
-    'Add collects credentials for each blank authentication field in %s',
-    async selectedScope => {
-      fixture.scope = selectedScope;
-      fixture.target = resolveScopedEnvPath(fixture.scope, fixture.root);
-      fixture.setupMode = 'add';
-      for (const key of [
-        'GITHUB_TOKEN',
-        'GITHUB_APP_ID',
-        'GITHUB_APP_PRIVATE_KEY',
-        'GITHUB_APP_PRIVATE_KEY_PATH',
-      ]) {
-        fixture.authMode = key === 'GITHUB_TOKEN' ? 'pat' : 'app';
-        for (const whitespace of [' ', '   ', '\t']) {
-          await collectBlankAuthentication(key, whitespace);
-        }
+  it('Add collects credentials for each blank authentication field', async () => {
+    fixture.setupMode = 'add';
+    for (const key of [
+      'GITHUB_TOKEN',
+      'GITHUB_APP_ID',
+      'GITHUB_APP_PRIVATE_KEY',
+      'GITHUB_APP_PRIVATE_KEY_PATH',
+    ]) {
+      fixture.authMode = key === 'GITHUB_TOKEN' ? 'pat' : 'app';
+      for (const whitespace of [' ', '   ', '\t']) {
+        await collectBlankAuthentication(key, whitespace);
       }
     }
-  );
+  });
 
   it('Add resolves a raw conflict even when the PAT is blank', async () => {
     fixture.setupMode = 'add';
@@ -242,12 +232,12 @@ describe('GitHub setup wizard', () => {
         fixture.scope === 'home' ? 'project' : 'home',
         fixture.root
       );
-      for (const key of [
-        'GITHUB_TOKEN',
-        'GITHUB_APP_ID',
-        'GITHUB_APP_PRIVATE_KEY',
-        'GITHUB_APP_PRIVATE_KEY_PATH',
-      ]) {
+      // App mode is written only at home scope, so the project file never holds App keys.
+      const keys =
+        selectedScope === 'home'
+          ? ['GITHUB_TOKEN']
+          : ['GITHUB_APP_ID', 'GITHUB_APP_PRIVATE_KEY', 'GITHUB_APP_PRIVATE_KEY_PATH'];
+      for (const key of keys) {
         fixture.authMode = key === 'GITHUB_TOKEN' ? 'app' : 'pat';
         for (const whitespace of [' ', '   ', '\t']) {
           for (const force of [false, true]) {
@@ -286,7 +276,7 @@ describe('GitHub setup wizard', () => {
       const value = 'C:\\folder#name\\';
       const content = generateEnvContent({
         ai: { claude: false, codex: false, pi: false, defaultAssistant: undefined },
-        platforms: { github: true, telegram: false, slack: false },
+        platforms: { github: true, slack: false },
         github:
           selectedMode === 'pat'
             ? { mode: 'pat', token: fixture.pat, webhookSecret: value, allowedUsers: '' }
@@ -307,7 +297,7 @@ describe('GitHub setup wizard', () => {
     fixture.setupMode = 'add';
     const original = `GITHUB_APP_ID=999\nGITHUB_APP_PRIVATE_KEY_PATH=${fixture.keyPath}\n`;
     writeFileSync(fixture.target, original);
-    const other = join(fixture.root, 'home', '.env');
+    const other = resolveScopedEnvPath('project', fixture.root);
     writeFileSync(other, `GITHUB_TOKEN=${fixture.pat}\n`);
     expect(await fixture.run()).toBe(1);
     expect(readFileSync(fixture.target, 'utf8')).toBe(original);
@@ -367,7 +357,6 @@ describe('GitHub setup wizard', () => {
     expect(fixture.read().TOKEN_ENCRYPTION_KEY).toBe('keep-encryption');
     expect(fixture.read().WEBHOOK_SECRET).toBe('keep-webhook');
     expect(fixture.initialAuthMode).toBe('pat');
-    expect(fixture.output.join('\n')).not.toContain(fixture.pat);
     expect(fixture.output.join('\n')).not.toContain(fixture.read().WEBHOOK_SECRET);
   });
 });

@@ -21,17 +21,6 @@ import {
   type AbandonWorkflowResult,
 } from './teardown';
 
-/**
- * A live owner answered, but abandon could not stop it. The run is unchanged.
- * Surfaces show the message as is; it states the reason and what the operator can do.
- */
-export class AbandonOwnerNotStoppedError extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = 'AbandonOwnerNotStoppedError';
-  }
-}
-
 /** Report each removed worktree with the branch that keeps its committed work. */
 export function describeReleasedWorktrees(released: readonly ReleasedWorktree[] = []): string[] {
   return released.map(
@@ -44,7 +33,27 @@ export function describeReleasedWorktrees(released: readonly ReleasedWorktree[] 
   );
 }
 
-export class AbandonRefusedError extends Error {}
+/**
+ * Why abandon left a run unchanged.
+ *
+ * `not_running`: the run is completed, or cancelled with no owned worktree left to release,
+ *   or its state changed while abandon was recording.
+ * `not_stopped`: a live owner answered, or its endpoint could not be asked, and abandon
+ *   could not stop it.
+ *
+ * The message states the reason and what the operator can do; surfaces show it as is.
+ */
+export type AbandonRefusal = 'not_running' | 'not_stopped';
+
+export class AbandonRefusedError extends Error {
+  constructor(
+    readonly reason: AbandonRefusal,
+    message: string
+  ) {
+    super(message);
+    this.name = 'AbandonRefusedError';
+  }
+}
 
 export function assertAbandonable(run: WorkflowRun): void {
   if (
@@ -52,6 +61,7 @@ export function assertAbandonable(run: WorkflowRun): void {
     (run.status === 'cancelled' && !readOwnedWorktree(run.metadata))
   ) {
     throw new AbandonRefusedError(
+      'not_running',
       `Cannot abandon run with status '${run.status}'. Only running, paused, or failed runs can be abandoned.`
     );
   }
@@ -91,7 +101,7 @@ export async function abandonWorkflow(
   await ctx.assertMayAct(run, actor, 'abandon');
   assertAbandonable(run);
   const owner = await stopLiveOwner(ctx, run);
-  if (owner.kind === 'not_stopped') throw new AbandonOwnerNotStoppedError(owner.message);
+  if (owner.kind === 'not_stopped') throw new AbandonRefusedError('not_stopped', owner.message);
   const result = await recordAbandonment(
     ctx,
     run,
@@ -138,6 +148,7 @@ async function recordAbandonment(
   const result = await cancelRunAndCleanup(ctx, run, stopWarnings);
   if (!result.cancelled)
     throw new AbandonRefusedError(
+      'not_running',
       `Run ${run.id} changed before abandonment; no worktree was released. Inspect its current status.`
     );
   return result;

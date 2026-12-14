@@ -195,10 +195,9 @@ async function readMarkdownDirectory(
 
   // `readdir` returns entries in filesystem order, which differs between
   // machines and can differ between calls on one machine. Every consumer of
-  // this walk inherits that order, and `GET /api/commands` renders it to an
-  // operator. Order is defined once here, at the only owner, rather than at
-  // each call site. The comparison is on code units, not `localeCompare`,
-  // so the result does not vary with the host locale.
+  // this walk inherits that order. Order is defined once here, at the only
+  // owner, rather than at each call site. The comparison is on code units,
+  // not `localeCompare`, so the result does not vary with the host locale.
   entries.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
 
   return entries;

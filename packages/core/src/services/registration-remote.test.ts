@@ -1,13 +1,15 @@
 import { afterEach, expect, test } from 'bun:test';
 import { execFileSync } from 'node:child_process';
-import { chmod, mkdir, mkdtemp, symlink, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, rename, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { getProjectSourcePath } from '@archon/paths';
 import { trackTempRoots } from '@archon/paths/test-utils';
+import { remoteIdentity } from './project-registration-identity';
 import {
   assertCheckoutRemote,
   assertSavedCheckoutRemote,
+  isCheckoutMissing,
   resolveSavedCheckout,
 } from './registration-remote';
 
@@ -178,3 +180,52 @@ test('accepts requested and already-expanded URLs with one-pass checkout-local r
     else process.env.GIT_CONFIG_NOSYSTEM = previousNoSystem;
   }
 });
+
+test.each([
+  ['https://github.com/acme/app', 'ssh://git@github.com:22/Acme/App.git'],
+  ['https://github.com/acme/app', 'https://me@corp.example:synthetic-secret@github.com/acme/app'],
+  ['https://ghe.example/acme/app', 'git@ghe.example:acme/app.git'],
+  ['https://ghe.example/acme/app', 'https://ghe.example:443/acme/app.git?x=1'],
+  ['https://ghe.example/acme/app', 'https://ghe.example/acme/app.git#x'],
+  ['ssh://git@[::1]/acme/app', 'git@[::1]:acme/app.git'],
+  ['s3://bucket/app', 's3://key:synthetic-secret@bucket/app.git'],
+])('%s and %s are one project', async (a, b) => {
+  expect(await remoteIdentity(b)).toBe(await remoteIdentity(a));
+});
+
+test.each([
+  ['https://ghe.example/acme/app', 'ssh://git@ghe.example:2222/acme/app'],
+  ['ssh://git@ghe.example:2222/acme/app', 'ssh://git@ghe.example:2223/acme/app'],
+  ['ssh://git@ghe.example/acme/app#staging.git', 'ssh://git@ghe.example/acme/app#prod.git'],
+  ['https://u:a#synthetic-secret@ghe.example/acme/app', 'https://u:b#x@ghe.example/acme/app'],
+])('%s and %s are separate projects', async (a, b) => {
+  const identity = await remoteIdentity(a);
+  expect(identity).not.toBe(await remoteIdentity(b));
+  expect(identity).not.toContain('synthetic-secret');
+});
+
+test('a checkout is missing only when its path is not found', async () => {
+  const { root, source } = await fixture();
+  expect(await isCheckoutMissing(source)).toBe(false);
+  expect(await isCheckoutMissing(join(root, 'removed'))).toBe(true);
+
+  // An unmounted volume, whether its mount point stays as an empty directory or goes:
+  // indistinguishable from a deletion, so missing too, and the refusal says to mount it.
+  const mountPoint = join(root, 'volume');
+  const checkout = join(mountPoint, 'repo');
+  await mkdir(checkout, { recursive: true });
+  await rename(mountPoint, join(root, 'unmounted'));
+  expect(await isCheckoutMissing(checkout)).toBe(true);
+  await mkdir(mountPoint);
+  expect(await isCheckoutMissing(checkout)).toBe(true);
+});
+
+// A path beneath a regular file gives ENOTDIR here; Windows answers ENOENT, as for any missing path.
+test.skipIf(process.platform === 'win32')(
+  'a checkout that cannot be inspected is not reported missing',
+  async () => {
+    const { root } = await fixture();
+    await writeFile(join(root, 'file'), '');
+    expect(await isCheckoutMissing(join(root, 'file', 'repo'))).toBe(false);
+  }
+);

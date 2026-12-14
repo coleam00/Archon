@@ -25,6 +25,8 @@ export {
   findWorktreeByBranch,
   isWorktreePath,
   removeWorktree,
+  worktreeRemovalBlocker,
+  type WorktreeRemovalBlocker,
   unlockWorktree,
   readWorktreeLock,
   refreshWorktreeIndex,
@@ -47,6 +49,7 @@ export type {
 // Branch operations
 export {
   getDefaultBranch,
+  landingBranchRef,
   getUniqueCommitCount,
   getCurrentBranch,
   getCurrentBranchStrict,
@@ -55,12 +58,19 @@ export {
   countCommitsNotReachedBy,
   hasUncommittedChanges,
   hasUncommittedChangesStrict,
+  readIndexHiding,
   isBranchMerged,
   isPatchEquivalent,
   isAncestorOf,
   isRevCoveredBy,
   getLastCommitDate,
 } from './branch';
+export {
+  readUncommittedWork,
+  recordUntrackedCopies,
+} from './copy-record';
+export type { IndexHiding } from './branch';
+export type { UncommittedWork } from './copy-record';
 
 export { GITHUB_COM_HOST, parseGitHubHost, readGitHubHost, resolveGitHubHost } from './github-host';
 export type { GitHubHost } from './github-host';
@@ -68,6 +78,7 @@ export type { GitHubHost } from './github-host';
 // Repository operations
 export {
   findRepoRoot,
+  chooseRemote,
   getDefaultRemote,
   listChildRepos,
   syncWorkspace,
@@ -75,17 +86,24 @@ export {
   cloneRepository,
   validateCloneUrl,
   syncRepository,
-  addSafeDirectory,
 } from './repo';
-export type { CloneCredentials, CloneRepositoryOptions } from './repo';
+export { addSafeDirectory, removeSafeDirectory } from './safe-directory';
+export type { CloneCredentials, CloneRepositoryOptions, RemoteChoice } from './repo';
 export { trustRegisteredPath } from './registration-trust';
 
 export {
-  inspectRemoteBranches,
+  inspectRemoteBranch,
+  inspectRemoteDefaultBranch,
   validateBranchName,
   ConfiguredBaseBranchNotFoundError,
   InvalidBaseBranchError,
 } from './remote-branches';
-export type { RemoteBranchTarget, RemoteBranches } from './remote-branches';
+export type {
+  RemoteBranchPresence,
+  RemoteBranchTarget,
+  RemoteDefaultBranch,
+  RemoteReadOptions,
+  RemoteUnavailable,
+} from './remote-branches';
 
 export { githubTokenCredentials } from './credentials';

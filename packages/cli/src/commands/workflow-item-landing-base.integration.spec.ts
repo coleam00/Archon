@@ -5,7 +5,7 @@
  * git, every command in process. Apart from the other item commands because each start cuts
  * a real worktree.
  */
-import { afterAll, beforeAll, expect, mock, spyOn, test } from 'bun:test';
+import { afterAll, beforeAll, expect, spyOn, test } from 'bun:test';
 import { Database } from 'bun:sqlite';
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -20,22 +20,12 @@ import { workflowLandingCommand } from './workflow-landing';
 import { workflowLinkCommand } from './workflow-link';
 import { workflowRunCommand } from './workflow-run-owned';
 
-mock.module('@archon/core/services/title-generator', () => ({
-  generateAndSetTitle: async (): Promise<void> => undefined,
-}));
-
 const scopeSpy = spyOn(workflowScope, 'readChatProjectScope').mockReturnValue(undefined);
 // A suite run inside a workflow node inherits its run identity; the commands must not act
-// as that node's caller. Forge credentials from the operator's shell must not reach the
-// host either: a GitHub App id without its key fails host setup.
+// as that node's caller.
 const callerEnv: NodeJS.ProcessEnv = {
   WORKFLOW_ID: '',
   ARCHON_NODE_EXECUTION: '',
-  GITHUB_TOKEN: '',
-  GH_TOKEN: '',
-  GITHUB_APP_ID: '',
-  GITHUB_APP_PRIVATE_KEY: '',
-  GITHUB_APP_PRIVATE_KEY_PATH: '',
 };
 const savedEnv = Object.fromEntries(Object.keys(callerEnv).map(key => [key, process.env[key]]));
 

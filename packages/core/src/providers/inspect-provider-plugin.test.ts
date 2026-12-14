@@ -1,7 +1,5 @@
 // @archon-test-isolated
 import { describe, expect, spyOn, test } from 'bun:test';
-import * as childProcess from 'node:child_process';
-import { once } from 'node:events';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -42,31 +40,23 @@ describe.skipIf(process.platform === 'win32')('provider inspection cleanup', () 
     expect(String(error)).not.toContain('cleanup failed');
   }
 
-  test('preserves the initialize error after stdin EOF and child exit before cleanup', async () => {
+  test('stops the plugin while it is still running, after the handshake closed', async () => {
     const executable = fixture();
-    const nativeSpawn = childProcess.spawn;
-    const realStop = pluginProcess.terminateTree;
-    let exited: Promise<unknown> | undefined;
-    const spawn = spyOn(childProcess, 'spawn').mockImplementation(
-      new Proxy(nativeSpawn, {
-        apply(target, _receiver, args: Parameters<typeof nativeSpawn>) {
-          const child = target(...args);
-          exited = once(child, 'exit');
-          return child;
-        },
-      })
+    const realStop = pluginProcess.stopOwnedGroup;
+    const stop = spyOn(pluginProcess, 'stopOwnedGroup').mockImplementation(
+      async (child, spawnedAt) => {
+        // A running leader keeps its group id ours; an exited one may have handed it on.
+        await new Promise(resolve => setTimeout(resolve, 200));
+        expect(child.exitCode).toBeNull();
+        expect(child.signalCode).toBeNull();
+        await realStop(child, spawnedAt);
+      }
     );
-    const stop = spyOn(pluginProcess, 'terminateTree').mockImplementation(async (pid, signal) => {
-      expect(exited).toBeDefined();
-      expect(await exited).toEqual([0, null]);
-      await realStop(pid, signal);
-    });
     try {
       await expectInspection(executable);
       expect(stop).toHaveBeenCalledTimes(1);
     } finally {
       stop.mockRestore();
-      spawn.mockRestore();
     }
   });
 

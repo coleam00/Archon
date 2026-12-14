@@ -2,8 +2,9 @@
 import { describe, test, expect, beforeEach } from 'bun:test';
 import { GitFailure } from '@archon/git';
 import type * as Isolation from '@archon/isolation';
-import { cleanupStaleWorktrees, runScheduledCleanup } from '../cleanup-service';
-import { cleanupMergedWorktrees, type CleanupOperationResult } from './merged-sweep';
+import { runScheduledCleanup } from '../cleanup-service';
+import { cleanupMergedWorktrees } from './merged-sweep';
+import type { CleanupOperationResult } from './reports';
 import { NO_MERGE_REMOTE_REASON } from './merge-verdict';
 import {
   NO_PR,
@@ -26,9 +27,8 @@ import {
   mockGetPrState,
   mockGetPrsForCommit,
   mockExecFileAsync,
-  mockGetLiveRunOwningEnv,
+  mockLiveRunOwner,
   mockGetById,
-  mockListByCodebaseWithAge,
   mockLoadRepoConfig,
   mockLogger,
   mergedSweepFinds,
@@ -44,7 +44,7 @@ describe('cleanupMergedWorktrees', () => {
     mergedSweepFinds(...['before', 'broken', 'after'].map(name => worktreeEnv(name)));
     mockGetPrState.mockResolvedValue(prAt('MERGED'));
     // Only `broken` has an owner: a failed run whose settled read fails.
-    mockGetLiveRunOwningEnv.mockImplementation(async (envId, release) => {
+    mockLiveRunOwner.mockImplementation(async (envId, release) => {
       if (envId !== 'env-broken') return null;
       if (release) throw new Error('settled owner query failed');
       return { id: 'failed-run', status: 'failed' };
@@ -57,45 +57,42 @@ describe('cleanupMergedWorktrees', () => {
     expect(result.releasedFailedRuns).toEqual([]);
   });
 
-  test.each(
-    (['merged', 'stale'] as const).flatMap(sweep =>
-      (['throw', 'worktreeRemoved', 'directoryClean'] as const).map(failure => ({ sweep, failure }))
-    )
-  )('$sweep cleanup records $failure as an error and continues', async ({ sweep, failure }) => {
-    const envs = ['broken', 'later'].map(branch =>
-      makeEnvironmentWithAge({
-        ...worktreeEnv(branch),
-        created_by_platform: 'slack',
-        days_since_activity: 30,
-      })
-    );
-    mergedSweepFinds(...envs);
-    mockListByCodebaseWithAge.mockResolvedValue(envs);
-    mockGetPrState.mockResolvedValue(prAt('MERGED'));
-    if (failure === 'throw') mockDestroy.mockRejectedValueOnce(new Error('removal refused'));
-    else
-      mockDestroy.mockResolvedValueOnce({
-        worktreeRemoved: true,
-        directoryClean: true,
-        branchDeleted: null,
-        remoteBranchDeleted: null,
-        warnings: [],
-        [failure]: false,
-      });
-    const cleanup = sweep === 'merged' ? sweepMerged : cleanupStaleWorktrees;
-    const result = await cleanup('codebase-1', '/workspace/repo');
-    expect(result.removed).toEqual(['later']);
-    expect(result.skipped).toEqual([]);
-    expect(result.errors).toEqual([
-      {
-        branchName: 'broken',
-        error:
-          failure === 'throw'
-            ? 'removal refused'
-            : 'filesystem removal incomplete; environment remains active',
-      },
-    ]);
-  });
+  test.each(['throw', 'worktreeRemoved', 'directoryClean'] as const)(
+    'merged cleanup records %s as an error and continues',
+    async failure => {
+      const envs = ['broken', 'later'].map(branch =>
+        makeEnvironmentWithAge({
+          ...worktreeEnv(branch),
+          created_by_platform: 'slack',
+          days_since_activity: 30,
+        })
+      );
+      mergedSweepFinds(...envs);
+      mockGetPrState.mockResolvedValue(prAt('MERGED'));
+      if (failure === 'throw') mockDestroy.mockRejectedValueOnce(new Error('removal refused'));
+      else
+        mockDestroy.mockResolvedValueOnce({
+          worktreeRemoved: true,
+          directoryClean: true,
+          branchDeleted: null,
+          remoteBranchDeleted: null,
+          warnings: [],
+          [failure]: false,
+        });
+      const result = await sweepMerged('codebase-1', '/workspace/repo');
+      expect(result.removed).toEqual(['later']);
+      expect(result.skipped).toEqual([]);
+      expect(result.errors).toEqual([
+        {
+          branchName: 'broken',
+          error:
+            failure === 'throw'
+              ? 'removal refused'
+              : 'filesystem removal incomplete; environment remains active',
+        },
+      ]);
+    }
+  );
 
   test.each(['ancestry', 'patch', 'closed'] as const)(
     '%s evidence authorizes removal when every tip is covered',
@@ -223,7 +220,7 @@ describe('cleanupMergedWorktrees', () => {
   test('skips merged branches with a live owning run', async () => {
     mergedSweepFinds(worktreeEnv('live-run-branch'));
     mockGetPrState.mockResolvedValue(prAt('MERGED'));
-    mockGetLiveRunOwningEnv.mockResolvedValue({ id: 'run-abc12345-6789', status: 'running' });
+    mockLiveRunOwner.mockResolvedValue({ id: 'run-abc12345-6789', status: 'running' });
 
     const result = await sweepMerged('codebase-1', '/workspace/repo');
 
@@ -470,6 +467,9 @@ describe('cleanupMergedWorktrees', () => {
     expect(mockCheckoutExists).toHaveBeenCalledWith('/workspace/gone');
     expect(outcome).toEqual({
       kind: 'repository-gone',
+      released: false,
+      reason: '/workspace/gone does not exist; its environments were not checked',
+      release: { operation: 'cleanupMerged', input: { releaseGone: true } },
       environments: [
         { branchName: 'probe/x', workingPath: '/workspace/repo/worktrees/probe/x' },
         { branchName: 'probe/y', workingPath: '/workspace/repo/worktrees/probe/y' },
@@ -477,8 +477,21 @@ describe('cleanupMergedWorktrees', () => {
     });
     expect(mockLoadRepoConfig).not.toHaveBeenCalled();
     expect(mockGetDefaultBranch).not.toHaveBeenCalled();
-    expect(mockGetLiveRunOwningEnv).not.toHaveBeenCalled();
+    expect(mockLiveRunOwner).not.toHaveBeenCalled();
     expect(mockDestroy).not.toHaveBeenCalled();
+  });
+
+  test('releaseGone leaves a checkout that exists to the merged sweep', async () => {
+    mergedSweepFinds(worktreeEnv('merged-branch'));
+    mockGetPrState.mockResolvedValue(prAt('MERGED'));
+
+    const outcome = await cleanupMergedWorktrees('codebase-1', '/workspace/repo', {
+      releaseGone: true,
+    });
+
+    expect(outcome.kind).toBe('swept');
+    if (outcome.kind !== 'swept') return;
+    expect(outcome.result.removed).toEqual(['merged-branch']);
   });
 
   test('an unreadable checkout fails the sweep', async () => {

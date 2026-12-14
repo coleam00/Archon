@@ -1,8 +1,9 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { createServer } from 'node:http';
-import { parseOpenAiAuthorizationInput } from './openai-oauth';
 import {
   credentialString,
+  OAUTH_MIN_VALIDITY_MS,
+  authorizationCodeFromPaste,
   subscriptionTokenRequest,
   SubscriptionOAuthError,
   type OAuthLoginCallbacks,
@@ -12,7 +13,8 @@ import {
 import type { OAuthCredentials } from './delivery';
 
 const CLIENT_ID = '9d1c250a-e61b-44d9-88ed-5944d1962f5e';
-const REDIRECT_URI = 'http://localhost:53692/callback';
+/** Registered with Anthropic: the browser redirect names this port, so it cannot move. */
+const CALLBACK_PORT = 53692;
 const COPY_CODE_REDIRECT_URI = 'https://platform.claude.com/oauth/code/callback';
 const SCOPE =
   'org:create_api_key user:profile user:inference user:sessions:claude_code user:mcp_servers user:file_upload';
@@ -47,17 +49,21 @@ async function tokenRequest(
       'Anthropic token response missing access_token/refresh_token/expires_in.'
     );
   }
-  // Pi stores expiry five minutes early; existing blobs use the same epoch-ms clock.
+  // Pi's stored format for this vendor: expiry five minutes early (storedExpiry 'early').
   return {
     ...previous,
     type: 'oauth',
     access,
     refresh,
-    expires: Date.now() + expiresIn * 1000 - 300_000,
+    expires: Date.now() + expiresIn * 1000 - OAUTH_MIN_VALIDITY_MS,
   };
 }
 
-async function login(callbacks: OAuthLoginCallbacks): Promise<SubscriptionOAuthCredentials> {
+async function login(
+  callbacks: OAuthLoginCallbacks,
+  callbackPort: number
+): Promise<SubscriptionOAuthCredentials> {
+  const callbackUri = `http://localhost:${String(callbackPort)}/callback`;
   const signal = callbacks.signal ?? new AbortController().signal;
   signal.throwIfAborted();
   const method =
@@ -71,7 +77,7 @@ async function login(callbacks: OAuthLoginCallbacks): Promise<SubscriptionOAuthC
     throw new SubscriptionOAuthError('Unsupported Anthropic login method.');
   const verifier = randomBytes(32).toString('base64url');
   const challenge = createHash('sha256').update(verifier).digest('base64url');
-  const redirectUri = method === 'browser' ? REDIRECT_URI : COPY_CODE_REDIRECT_URI;
+  const redirectUri = method === 'browser' ? callbackUri : COPY_CODE_REDIRECT_URI;
   const url = new URL('https://claude.ai/oauth/authorize');
   url.search = new URLSearchParams({
     code: 'true',
@@ -96,7 +102,7 @@ async function login(callbacks: OAuthLoginCallbacks): Promise<SubscriptionOAuthC
   const server =
     method === 'browser'
       ? createServer((request, response) => {
-          const callback = new URL(request.url ?? '/', REDIRECT_URI);
+          const callback = new URL(request.url ?? '/', callbackUri);
           let status = 400;
           let message = 'Invalid OAuth callback.';
           if (request.method !== 'GET' || callback.pathname !== '/callback') status = 404;
@@ -130,7 +136,7 @@ async function login(callbacks: OAuthLoginCallbacks): Promise<SubscriptionOAuthC
           );
           resolve();
         });
-        server.listen(53692, process.env.PI_OAUTH_CALLBACK_HOST || '127.0.0.1', resolve);
+        server.listen(callbackPort, process.env.PI_OAUTH_CALLBACK_HOST || '127.0.0.1', resolve);
       });
     signal.addEventListener('abort', onAbort, { once: true });
     if (signal.aborted) onAbort();
@@ -139,13 +145,9 @@ async function login(callbacks: OAuthLoginCallbacks): Promise<SubscriptionOAuthC
       instructions:
         'Complete login in your browser, then paste the code or final redirect URL if needed.',
     });
-    const manual = callbacks.onManualCodeInput().then(input => {
-      const parsed = parseOpenAiAuthorizationInput(input);
-      if (parsed.state && parsed.state !== verifier)
-        throw new SubscriptionOAuthError('OAuth state mismatch.');
-      if (!parsed.code) throw new SubscriptionOAuthError('Missing authorization code.');
-      return parsed.code;
-    });
+    const manual = callbacks
+      .onManualCodeInput()
+      .then(input => authorizationCodeFromPaste(input, verifier));
     const code = await Promise.race([codePromise, manual]);
     return await tokenRequest(
       {
@@ -168,13 +170,22 @@ async function login(callbacks: OAuthLoginCallbacks): Promise<SubscriptionOAuthC
   }
 }
 
-export const anthropicOAuthProvider: OAuthProviderInterface = {
-  usesCallbackServer: true,
-  login,
-  refreshToken: (credentials, options) =>
-    tokenRequest(
-      { grant_type: 'refresh_token', refresh_token: credentialString(credentials, 'refresh') },
-      options?.signal,
-      credentials
-    ),
-};
+/**
+ * The Anthropic login, with its browser callback on `callbackPort`. Only a test passes
+ * another port: two test processes cannot both bind the registered one.
+ */
+export function createAnthropicOAuthProvider(callbackPort = CALLBACK_PORT): OAuthProviderInterface {
+  return {
+    usesCallbackServer: true,
+    storedExpiry: 'early',
+    login: callbacks => login(callbacks, callbackPort),
+    refreshToken: (credentials, options) =>
+      tokenRequest(
+        { grant_type: 'refresh_token', refresh_token: credentialString(credentials, 'refresh') },
+        options?.signal,
+        credentials
+      ),
+  };
+}
+
+export const anthropicOAuthProvider = createAnthropicOAuthProvider();

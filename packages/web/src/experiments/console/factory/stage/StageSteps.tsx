@@ -1,9 +1,6 @@
 import { useMemo, type ReactElement } from 'react';
 import { WorkflowGraphCanvas } from '../../components/RunGraphPanel';
-import type {
-  WorkflowGraphNodeWithStatus,
-  WorkflowNodeKind,
-} from '../../primitives/workflow-graph';
+import type { WorkflowGraphNodeWithStatus } from '../../primitives/workflow-graph';
 import type { PackGraph } from '../../skills/items';
 import { useCardList } from '../FactoryCards';
 import { GraphSkeleton } from '../GraphSkeleton';
@@ -95,19 +92,6 @@ function RunningNow({
   );
 }
 
-const KINDS: readonly WorkflowNodeKind[] = [
-  'prompt',
-  'command',
-  'bash',
-  'script',
-  'approval',
-  'wait',
-  'loop',
-  'cancel',
-];
-const kindOf = (kind: string): WorkflowNodeKind =>
-  KINDS.find(known => known === kind) ?? (kind === 'loop_group' ? 'loop' : 'prompt');
-
 /** One graph stage's workflow drawn as the console's workflow graph, the running step lit. */
 function WorkflowGraph({
   view,
@@ -134,7 +118,7 @@ function WorkflowGraph({
     return (stage?.nodes ?? []).map(node => ({
       id: node.id,
       dependsOn: node.dependsOn,
-      kind: kindOf(node.kind),
+      kind: node.kind,
       status: lit.has(node.id) ? 'running' : 'pending',
     }));
   }, [stage, litKey]);

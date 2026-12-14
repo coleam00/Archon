@@ -9,6 +9,8 @@
 import type { DynamicToolCallParams } from '../codex/protocol/v2/DynamicToolCallParams';
 import type { DynamicToolCallResponse } from '../codex/protocol/v2/DynamicToolCallResponse';
 import type { GetAccountResponse } from '../codex/protocol/v2/GetAccountResponse';
+import type { AuthMode } from '../codex/protocol/AuthMode';
+import type { GetAuthStatusResponse } from '../codex/protocol/GetAuthStatusResponse';
 import { EventEmitter } from 'events';
 import { PassThrough } from 'stream';
 import type { ChildProcessWithoutNullStreams } from 'child_process';
@@ -19,8 +21,13 @@ import type { InitializeResponse } from '../codex/protocol/InitializeResponse';
 import type { ServerNotification } from '../codex/protocol/ServerNotification';
 import type { CodexErrorInfo } from '../codex/protocol/v2/CodexErrorInfo';
 import type { ConfigReadResponse } from '../codex/protocol/v2/ConfigReadResponse';
-import type { ListMcpServerStatusResponse } from '../codex/protocol/v2/ListMcpServerStatusResponse';
-import type { McpServerStatus } from '../codex/protocol/v2/McpServerStatus';
+import {
+  fakeModel,
+  mcpServerStatus,
+  pageOf,
+  type FakeModel,
+  type ServerStatus,
+} from './codex-app-server-lists';
 import type { PluginInstalledResponse } from '../codex/protocol/v2/PluginInstalledResponse';
 import type { PluginReadResponse } from '../codex/protocol/v2/PluginReadResponse';
 import type { PluginSummary } from '../codex/protocol/v2/PluginSummary';
@@ -53,6 +60,11 @@ export interface FakeTurnScript {
   /** `requiresOpenaiAuth` in the default `account/read` answer (default true). */
   requiresOpenaiAuth?: boolean;
   accountResponse?: unknown;
+  /** The stored login `getAuthStatus` reports; `null` is none. The default `'chatgpt'` lets
+   * an `account: null` script drive the refresh path. */
+  authMethod?: AuthMode | null;
+  /** Replaces the whole `getAuthStatus` answer. */
+  authStatusResponse?: unknown;
   /** Never answer `initialize`, as a Codex that hangs on startup would not. */
   ignoreInitialize?: boolean;
   /** Answer `account/read` only when the test calls `answer`; never calling it ignores the read. */
@@ -90,11 +102,9 @@ export interface FakeTurnScript {
   installedPlugins?: Record<string, string[]>;
   /** `mcpServerStatus/list` pages for the thread, in order (default: one empty page). */
   mcpStatusPages?: ServerStatus[][];
+  /** `model/list` pages, in order (default: one empty page). */
+  modelPages?: FakeModel[][];
 }
-
-/** The `mcpServerStatus/list` fields a test sets; the rest are filled in. */
-export type ServerStatus = Pick<McpServerStatus, 'name' | 'pluginId' | 'runtimeStatus'> &
-  Partial<Pick<McpServerStatus, 'toolsError'>>;
 
 export interface FakeRequest {
   method: string;
@@ -246,6 +256,12 @@ export function createFakeAppServer(script: () => FakeTurnScript = () => ({})): 
       if (turn.deferAccountRead) turn.deferAccountRead(answer);
       else answer();
     };
+    const readAuthStatus = (id: number): void => {
+      const authMethod = turn.authMethod === undefined ? 'chatgpt' : turn.authMethod;
+      const requiresOpenaiAuth = turn.requiresOpenaiAuth ?? true;
+      const answer: GetAuthStatusResponse = { authMethod, authToken: null, requiresOpenaiAuth };
+      send({ id, result: 'authStatusResponse' in turn ? turn.authStatusResponse : answer });
+    };
     const loginAccount = (id: number, params: unknown): void => {
       const login = params as LoginAccountParams;
       // The real binary's answer (codex-cli 0.162) to external tokens without the capability.
@@ -302,6 +318,9 @@ export function createFakeAppServer(script: () => FakeTurnScript = () => ({})): 
         case 'account/read':
           readAccount(id);
           break;
+        case 'getAuthStatus':
+          readAuthStatus(id);
+          break;
         case 'account/login/start':
           loginAccount(id, params);
           break;
@@ -317,13 +336,12 @@ export function createFakeAppServer(script: () => FakeTurnScript = () => ({})): 
           send({ id, result: pluginReadResponse(pluginName, servers) });
           break;
         }
-        case 'mcpServerStatus/list': {
-          const pages = turn.mcpStatusPages ?? [[]];
-          const { cursor } = params as { cursor?: string | null };
-          const index = cursor ? Number(cursor) : 0;
-          send({ id, result: mcpStatusResponse(pages, index) });
+        case 'mcpServerStatus/list':
+          send({ id, result: pageOf(turn.mcpStatusPages, params, mcpServerStatus) });
           break;
-        }
+        case 'model/list':
+          send({ id, result: pageOf(turn.modelPages, params, fakeModel) });
+          break;
         default:
           // What Codex answers for a method it does not serve. The fake serves only what
           // the provider sends, so a new request fails the test until it is scripted here.
@@ -398,6 +416,7 @@ function threadOf(id: string): Thread {
     extra: null,
     canAcceptDirectInput: null,
     daybreakEnabled: null,
+    daybreakProgramPropagationEnrolled: null,
     forkedFromId: null,
     parentThreadId: null,
     attachedToThreadId: null,
@@ -555,24 +574,6 @@ function pluginReadResponse(name: string, mcpServers: string[]): PluginReadRespo
       mcpServers,
       scheduledTasks: null,
     },
-  };
-}
-
-function mcpStatusResponse(pages: ServerStatus[][], index: number): ListMcpServerStatusResponse {
-  return {
-    data: (pages[index] ?? []).map(server => ({
-      ...server,
-      httpOrigin: null,
-      serverInfo: null,
-      serverCapabilities: null,
-      tools: {},
-      toolListMeta: null,
-      toolsError: server.toolsError ?? null,
-      resources: [],
-      resourceTemplates: [],
-      authStatus: 'unsupported',
-    })),
-    nextCursor: index + 1 < pages.length ? String(index + 1) : null,
   };
 }
 

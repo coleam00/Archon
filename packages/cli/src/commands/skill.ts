@@ -25,6 +25,7 @@ import {
   type WorkflowPackReceipt,
   workflowPackManifestSchema,
 } from '@archon/plugin-manifest';
+import { projectSkillSearchRoots } from '@archon/paths/skills';
 import { packTreePath, scanReceipts } from '@archon/plugin-manifest/store';
 import { brokenReceiptNote, stagingName } from './plugin-common';
 import { withPluginMutationLock } from './plugin-mutation-lock';
@@ -60,12 +61,7 @@ function writeSkillFiles(skillRoot: string, files: Record<string, string>): void
  */
 export async function copyArchonSkill(targetPath: string): Promise<void> {
   const { BUNDLED_SKILL_FILES } = await import('../bundled-skill');
-  const skillsRoots = [
-    join(targetPath, '.claude', 'skills'),
-    join(targetPath, '.agents', 'skills'),
-  ];
-
-  for (const skillsRoot of skillsRoots) {
+  for (const skillsRoot of projectSkillSearchRoots(targetPath)) {
     for (const retired of RETIRED_ARCHON_SKILL_NAMES) {
       rmSync(join(skillsRoot, retired), { recursive: true, force: true });
     }
@@ -91,10 +87,7 @@ export async function skillInstallCommand(targetPath: string): Promise<number> {
   try {
     const { BUNDLED_SKILL_FILES } = await import('../bundled-skill');
     const fileCount = Object.keys(BUNDLED_SKILL_FILES).length;
-    const installTargets = [
-      join(absoluteTarget, '.claude', 'skills'),
-      join(absoluteTarget, '.agents', 'skills'),
-    ];
+    const installTargets = projectSkillSearchRoots(absoluteTarget);
     console.log(
       `Adding Archon skill (archon-cli, ${fileCount} files per destination) into ${installTargets.join(' and ')}`
     );
@@ -281,10 +274,7 @@ async function installPackSkill(
     return 1;
   }
 
-  const destinations = [
-    join(absoluteTarget, '.claude', 'skills', skill.name),
-    join(absoluteTarget, '.agents', 'skills', skill.name),
-  ];
+  const destinations = projectSkillSearchRoots(absoluteTarget).map(root => join(root, skill.name));
   // The receipts above know only what is installed now. A folder already in the
   // project may belong to a pack since removed, or to a skill since renamed, so the
   // folder's own marker decides; both are checked before either is replaced.

@@ -11,6 +11,7 @@ import { CHAT_PLUGIN_PROTOCOL } from './descriptor';
 import baseline from './fixtures/archon-chat-1-baseline.schema.json';
 import { descriptor } from './fixtures/descriptor';
 import type { ChatRunEvent } from './run-events';
+import { runActionResultSchema } from './run-actions';
 import { serveChat } from './serve';
 import type { ChatResultFooter, ChatSend } from './wire';
 
@@ -57,6 +58,7 @@ const runEvents: ChatRunEvent[] = [
     message: 'Choose',
     decisions: [{ id: 'ship', label: 'Ship it' }],
     pauseId: 'pause',
+    ref: 'run:pause',
     authoredOutcome: 'succeeded',
   },
   {
@@ -78,6 +80,7 @@ const notices: ChatAttentionNoticeRequest[] = [
       workflowName: 'nightly',
       nodeId: 'review',
       pauseId: 'pause',
+      ref: 'run:pause',
       gateType: 'approval',
       message: 'Review',
       decisions: [{ id: 'approve', label: 'Approve' }],
@@ -91,6 +94,7 @@ const notices: ChatAttentionNoticeRequest[] = [
       workflowName: 'nightly',
       nodeId: 'hold',
       pauseId: 'pause',
+      ref: 'run:pause',
       message: 'Pick',
       form: 'select',
       options: [{ id: 'a', label: 'A' }],
@@ -122,6 +126,29 @@ test('the samples are baseline-shaped and cover every variant', () => {
   expect(notices.map(({ notice }): string => notice.type)).toEqual(
     baseline.$defs.ChatAttentionNotice.oneOf.map(variant => variant.properties.type.const)
   );
+});
+
+test("a continuation refusal is additive: a baseline plugin parses the host's result, and a current plugin parses a baseline host's", () => {
+  const refused = {
+    kind: 'answered',
+    resumed: false,
+    refusal: { kind: 'item_held', message: "Item 'issue-7' is held by run holder." },
+  };
+  expect(baselineDef('RunActionResult').safeParse(refused).success).toBe(true);
+  expect(runActionResultSchema.parse({ kind: 'answered', resumed: false })).toEqual({
+    kind: 'answered',
+    resumed: false,
+  });
+});
+
+test('the current parser keeps a refusal of a kind it does not know on every result that continues', () => {
+  const refusal = { kind: 'a_kind_from_a_newer_host', message: 'why' };
+  const results = [
+    { kind: 'answered', resumed: false, refusal },
+    { kind: 'resumed', resumed: false, refusal },
+  ];
+  for (const result of results)
+    expect(runActionResultSchema.parse(result) as unknown).toEqual(result);
 });
 
 test('the baseline is the current protocol', () => {

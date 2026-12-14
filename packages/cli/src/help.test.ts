@@ -5,10 +5,14 @@ import { join } from 'node:path';
 import { cliForgeJsonSchemas } from '@archon/forge';
 import { forgeRequestSchema } from '@archon/forge/operations';
 import { convertOutputSchema } from '@archon/workflows/output-types/schema-to-ts';
-import { formatSpecLine, helpEntries, renderHelp, renderHelpFor } from './help';
+import { formatSpecLine, helpEntries, helpOptionGroups, renderHelp, renderHelpFor } from './help';
 import { forgeRequestHelp } from './help-table/forge-request';
-import { cliArgOptions } from './args';
-import { orderedFlags } from './help-table/options';
+import { cliArgOptions, GLOBAL_FLAGS, inputFlag } from './args';
+import type { OperationDeclaration } from '@archon/core/operations/operation';
+import { operatorDeclarations } from '@archon/core/operations/operator-declarations';
+import { modeOf } from './accepted-flags';
+import { rejectFlags } from './dispatch-guards';
+import { flagNameOf, flagsIn, orderedFlags } from './help-table/options';
 import { attachmentCommands } from './attachment-commands';
 
 const CLI_ENTRY = join(import.meta.dir, 'cli.ts');
@@ -17,19 +21,17 @@ function indentType(type: string): string {
   return type.replace(/^/gm, '  ');
 }
 
-/** The `--data` template of the request example in a forge operation's scoped help. */
-function exampleTemplate(help: string, subcommand: string): string {
+/** The `--data` templates of the request examples in a forge operation's scoped help. */
+function exampleTemplates(help: string, subcommand: string): string[] {
   const prefix = `  archon forge ${subcommand} --data '`;
-  const line = help.split('\n').find(l => l.startsWith(prefix));
-  expect(line, `no request example in forge ${subcommand} --help`).toBeDefined();
-  return (line ?? '').slice(prefix.length, -1);
+  const lines = help.split('\n').filter(l => l.startsWith(prefix));
+  expect(lines.length, `no request example in forge ${subcommand} --help`).toBeGreaterThan(0);
+  return lines.map(line => line.slice(prefix.length, -1));
 }
 
-/** The template as a tree, each bare `<...>` placeholder read as the string it shows. */
-function exampleData(help: string, subcommand: string): unknown {
-  return JSON.parse(
-    exampleTemplate(help, subcommand).replace(/<[^<>"]+>/g, token => JSON.stringify(token))
-  );
+/** A template as a tree, each bare `<...>` placeholder read as the string it shows. */
+function templateData(template: string): unknown {
+  return JSON.parse(template.replace(/<[^<>"]+>/g, token => JSON.stringify(token)));
 }
 
 /**
@@ -43,8 +45,8 @@ function exampleData(help: string, subcommand: string): unknown {
  * `scopedFlags` entry drops its line from this slice; deleting the whole block
  * suppresses the section and fails the marker assertion below.
  */
-function scopedHelpOptions(argv: string[]): string {
-  const output = renderHelpFor(argv);
+function scopedHelpOptions(argv: string[], values: Record<string, unknown> = {}): string {
+  const output = renderHelpFor(argv, values);
   const marker = '\nOptions:\n';
   const start = output.indexOf(marker);
   expect(start, `no Options block in 'archon ${argv.join(' ')} --help'`).toBeGreaterThanOrEqual(0);
@@ -69,14 +71,163 @@ it('renders every scopedFlags entry in its own scoped --help Options block', () 
 
 it('advertises only flags the strict parser accepts', () => {
   for (const { spec } of orderedFlags) {
-    const name = spec.slice(2).split(/[ ,<]/)[0];
-    expect(cliArgOptions[name], `${spec} is missing from cliArgOptions`).toBeDefined();
+    const name = flagNameOf(spec);
+    expect(Object.hasOwn(cliArgOptions, name), `${spec} is missing from cliArgOptions`).toBe(true);
   }
+});
+
+describe('help shows only flags the command accepts', () => {
+  /**
+   * The argv positionals a help spec advertises: the literal words it starts with, each
+   * `a|b` or `<a|b>` alternative its own invocation, after `base` when the spec is relative
+   * to its entry.
+   */
+  const invocationsOf = (spec: string, base: readonly string[]): string[][] => {
+    let invocations = [[...base]];
+    for (const token of spec.split(/\s+/)) {
+      const words = token
+        .replace(/,$/, '')
+        .replace(/^<(.*\|.*)>$/, '$1')
+        .split('|');
+      if (!words.every(word => /^[a-z][a-z0-9.-]*$/.test(word))) break;
+      invocations = invocations.flatMap(invocation => words.map(word => [...invocation, word]));
+    }
+    return invocations;
+  };
+
+  /** The refusal the dispatch guard gives `archon <positionals>` with these flags, if any. */
+  const refusal = (positionals: readonly string[], flags: readonly string[]): string | undefined =>
+    rejectFlags(positionals, Object.fromEntries(flags.map(flag => [flag, true])));
+
+  it('every owner of a listed flag accepts it, and a flag no command owns is global', () => {
+    const globals: readonly string[] = GLOBAL_FLAGS;
+    for (const { spec, owners = [] } of orderedFlags)
+      for (const name of flagsIn(spec)) {
+        if (owners.length === 0) expect(globals, spec).toContain(name);
+        for (const { command, subcommand } of owners) {
+          const positionals = [command, ...(subcommand?.split(' ') ?? [])];
+          expect(refusal(positionals, [name]), spec).toBeUndefined();
+        }
+      }
+  });
+
+  it('every entry is a declared command, and each invocation its synopsis and scoped help show accepts the flags it shows', () => {
+    for (const entry of helpEntries) {
+      const base = [entry.command, ...(entry.subcommand?.split(' ') ?? [])];
+      expect(modeOf(base, {}), base.join(' ')).toBeDefined();
+      for (const flag of [{ spec: entry.spec }, ...(entry.scopedFlags ?? [])]) {
+        // A synopsis names its command; a scoped spec is relative to its entry. The flags one
+        // spec shows go in one argv, so they select the mode as dispatch would.
+        const relativeTo = flag.spec.startsWith(`${entry.command} `) ? [] : base;
+        for (const positionals of invocationsOf(flag.spec, relativeTo))
+          expect(
+            refusal(positionals, flagsIn(flag.spec)),
+            `${positionals.join(' ')}: ${flag.spec}`
+          ).toBeUndefined();
+      }
+    }
+  });
+
+  const globals: readonly string[] = GLOBAL_FLAGS;
+  /** The non-global flags each Options block of `archon <argv> --help` shows, by its title. */
+  const optionBlocks = (
+    argv: readonly string[],
+    values: Record<string, unknown> = {}
+  ): Map<string, string[]> =>
+    new Map(
+      helpOptionGroups(argv, values).map(({ title, flags }) => [
+        title,
+        flags
+          .flatMap(({ spec }) => flagsIn(spec))
+          .filter(flag => !globals.includes(flag))
+          .sort(),
+      ])
+    );
+  const acceptedOf = (argv: readonly string[], values: Record<string, unknown>): string[] =>
+    [...(modeOf(argv, values)?.flags ?? [])].filter(flag => !globals.includes(flag));
+
+  /**
+   * The flags that select an operation: its mode flag, its selecting input flag, or
+   * `--data-file`, which selects every operation that has no mode flag; and the title of its
+   * block in the overview, when the command has another mode.
+   */
+  const selectionOf = (
+    cli: OperationDeclaration['cli']
+  ): { title: string | undefined; selector: Record<string, unknown> } => {
+    if (cli.modeFlag !== undefined)
+      return {
+        title: `Options with --${cli.modeFlag.flag}:`,
+        selector: { [cli.modeFlag.flag]: true },
+      };
+    if (cli.selectedBy === undefined) return { title: undefined, selector: { 'data-file': 'x' } };
+    const flag = inputFlag(cli.selectedBy);
+    return { title: `Options with --${flag} or --data-file:`, selector: { [flag]: 'x' } };
+  };
+
+  it("an operation's help lists exactly the flags its mode accepts, and the overview gives it its own block", () => {
+    for (const { cli } of Object.values<OperationDeclaration>(operatorDeclarations)) {
+      const argv = [...cli.command];
+      const { title, selector } = selectionOf(cli);
+      expect(modeOf(argv, selector)?.kind, argv.join(' ')).toBe('operation');
+      const accepted = acceptedOf(argv, selector).sort();
+      expect([...optionBlocks(argv, selector).values()], argv.join(' ')).toEqual([accepted]);
+      // Bare, each mode is its own block: the command mode first, then the operation.
+      const overview = optionBlocks(argv);
+      if (title === undefined) expect([...overview.values()]).toEqual([accepted]);
+      else {
+        expect(overview.get(title), argv.join(' ')).toEqual(accepted);
+        const commandMode = acceptedOf(argv, {});
+        for (const flag of overview.get('Options:') ?? []) expect(commandMode).toContain(flag);
+      }
+    }
+  });
+
+  it('help with a mode selected, by a flag or a positional, shows only flags that mode accepts', () => {
+    for (const entry of helpEntries) {
+      const base = [entry.command, ...(entry.subcommand?.split(' ') ?? [])];
+      const shown = new Set([...optionBlocks(base).values()].flat());
+      const selectors: [string[], Record<string, unknown>][] = [
+        [[...base, 'scratch'], {}],
+        ...[...shown].map((flag): [string[], Record<string, unknown>] => [base, { [flag]: 'x' }]),
+      ];
+      for (const [argv, values] of selectors) {
+        if (modeOf(argv, values) === undefined || rejectFlags(argv, values) !== undefined) continue;
+        const accepted = acceptedOf(argv, values);
+        for (const flag of [...optionBlocks(argv, values).values()].flat())
+          expect(accepted, `${argv.join(' ')} ${JSON.stringify(values)}`).toContain(flag);
+      }
+    }
+  });
+
+  it('attention --watch is its own mode: its help omits the list flags it refuses', () => {
+    const argv = ['workflow', 'attention'];
+    const overview = [...optionBlocks(argv).values()].flat();
+    const watch = { watch: true };
+    const refused = overview.filter(flag => !acceptedOf(argv, watch).includes(flag));
+    expect(refused).toEqual(expect.arrayContaining(['sort', 'count-by', 'since']));
+    for (const flag of refused) expect(rejectFlags(argv, { ...watch, [flag]: 'x' })).toBeDefined();
+    const shown = [...optionBlocks(argv, watch).values()].flat();
+    for (const flag of refused) expect(shown).not.toContain(flag);
+  });
+
+  it('reads `<a|b>` alternatives in a synopsis as one invocation each', () => {
+    expect(invocationsOf('trigger schedule <install|remove|status> --config <file>', [])).toEqual([
+      ['trigger', 'schedule', 'install'],
+      ['trigger', 'schedule', 'remove'],
+      ['trigger', 'schedule', 'status'],
+    ]);
+  });
 });
 
 it('keeps run source and isolation flags consistent with the parser', () => {
   const options = scopedHelpOptions(['workflow', 'run']).split('\n');
-  for (const name of ['project', 'workflow-source', 'no-worktree', 'folder', 'container']) {
+  for (const name of [
+    'project',
+    'workflow-source',
+    'no-worktree',
+    'folder',
+    'container',
+  ] as const) {
     const parserOption = cliArgOptions[name];
     expect(parserOption).toBeDefined();
     const lines = options.filter(line => line.trimStart().startsWith(`--${name} `));
@@ -153,7 +304,7 @@ describe('CLI help output', () => {
     expect(scoped).not.toContain('--dry-run');
   });
 
-  for (const sub of ['approve', 'reject', 'cleanup', 'reset-sessions', 'event']) {
+  for (const sub of ['cleanup', 'reset-sessions', 'event']) {
     it(`renders a non-empty Commands block for workflow ${sub} --help`, () => {
       const scoped = renderHelp('workflow', sub);
       expect(scoped).toContain(`workflow ${sub}`);
@@ -162,33 +313,50 @@ describe('CLI help output', () => {
     });
   }
 
-  it('renders --detach in workflow approve --help without leaking other subcommands', () => {
-    const scoped = renderHelp('workflow', 'approve');
-    expect(scoped).toContain('--detach');
-    // --reason belongs to reject, not approve.
-    expect(scoped).not.toContain('--reason');
-    // --follow belongs to logs, not approve.
-    expect(scoped).not.toContain('--follow');
+  it('names no approve, reject or respond: a pause is decided only by answer --ref', () => {
+    const workflowHelp = renderHelp('workflow');
+    for (const verb of ['approve', 'reject', 'respond'])
+      expect(workflowHelp).not.toContain(`workflow ${verb}`);
+    expect(workflowHelp).not.toContain('<run-id> --occurrence <id>          In place of --ref');
+    expect(renderHelp('workflow', 'answer')).toContain('workflow answer --ref <ref>');
   });
 
   type Schema = Record<string, unknown>;
 
-  /** The alternative whose `const` properties the example names, such as a subject's `kind`. */
+  /** Whether an example value shows `constant`, as itself or in a choice placeholder. */
+  function showsConst(value: unknown, constant: unknown): boolean {
+    if (value === constant) return true;
+    const choice = typeof value === 'string' ? /^<[^<>:]+: ([^<>]+)>$/.exec(value) : null;
+    return choice?.[1]?.split('|').includes(String(constant)) ?? false;
+  }
+
+  /**
+   * The alternative whose required properties the example has and whose `const` properties
+   * it names, such as a subject's `kind`.
+   */
   function chosenAlternative(alternatives: Schema[], value: unknown): Schema {
     const chosen = alternatives.find(alternative => {
       const properties = alternative.properties as Record<string, Schema> | undefined;
       if (typeof value !== 'object' || value === null) return properties === undefined;
+      const required = (alternative.required as string[] | undefined) ?? [];
+      if (!required.every(key => key in value)) return false;
       return Object.entries(properties ?? {}).every(
-        ([key, child]) => !('const' in child) || (value as Schema)[key] === child.const
+        ([key, child]) => !('const' in child) || showsConst((value as Schema)[key], child.const)
       );
     });
     expect(chosen, `no alternative matches ${JSON.stringify(value)}`).toBeDefined();
     return chosen ?? {};
   }
 
-  /** Every value of an example but a `const` is a placeholder; none can be copied as real. */
+  /**
+   * Every value of an example but a `const` is a placeholder, so none can be copied as real.
+   * Every list shows one item.
+   */
   function expectPlaceholders(schema: Schema, value: unknown): void {
-    if ('const' in schema) return void expect(value).toBe(schema.const);
+    if ('const' in schema)
+      return void expect(showsConst(value, schema.const), `${String(value)} shows no const`).toBe(
+        true
+      );
     const alternatives = (schema.anyOf ?? schema.oneOf) as Schema[] | undefined;
     if (alternatives) return expectPlaceholders(chosenAlternative(alternatives, value), value);
     if (schema.type === 'object') {
@@ -198,6 +366,7 @@ describe('CLI help output', () => {
       return;
     }
     if (schema.type === 'array') {
+      expect(value as unknown[], 'a list in a template shows one item').toHaveLength(1);
       for (const item of value as unknown[]) expectPlaceholders(schema.items as Schema, item);
       return;
     }
@@ -214,8 +383,10 @@ describe('CLI help output', () => {
         expect(scoped).toContain(
           `Request (--data):\n${indentType(convertOutputSchema(request).type)}`
         );
-        expectPlaceholders(request as Schema, exampleData(scoped, subcommand));
-        expect(() => JSON.parse(exampleTemplate(scoped, subcommand))).toThrow();
+        for (const template of exampleTemplates(scoped, subcommand)) {
+          expectPlaceholders(request as Schema, templateData(template));
+          expect(() => JSON.parse(template)).toThrow();
+        }
       });
     }
   }
@@ -235,6 +406,7 @@ describe('CLI help output', () => {
     },
     'workitem.edit-body': { ...ref, body: '"New body"' },
     'workitem.label.add': {
+      'subject.kind': '"pr"',
       'subject.ref.repo.host': '"forge.example"',
       'subject.ref.repo.path': '"a/b"',
       'subject.ref.number': '4',
@@ -243,8 +415,9 @@ describe('CLI help output', () => {
   };
   for (const [op, values] of Object.entries(filled)) {
     it(`fills the forge ${op} template into a request the host accepts`, () => {
-      const template = exampleTemplate(renderHelpFor(['forge', op]), op);
-      const tree = exampleData(renderHelpFor(['forge', op]), op);
+      const [template = '', ...others] = exampleTemplates(renderHelpFor(['forge', op]), op);
+      expect(others).toEqual([]);
+      const tree = templateData(template);
       // Walk the tree for each placeholder's path, then write that path's value in its place.
       const paths: string[] = [];
       const walk = (value: unknown, path: string): void => {
@@ -270,11 +443,15 @@ describe('CLI help output', () => {
     expect(scoped).toMatch(/readonly ref: \{\n\s+readonly repo: \{/);
     expect(scoped).toContain('readonly number: number;');
     expect(scoped).toContain('readonly head: string;');
-    expect(exampleData(renderHelpFor(['forge', 'pr.merge']), 'pr.merge')).toEqual({
-      ref: { repo: { host: '<host>', path: '<path>' }, number: '<number: integer>' },
-      method: '<method: merge|squash>',
-      conditions: { head: '<head>' },
-    });
+    expect(
+      exampleTemplates(renderHelpFor(['forge', 'pr.merge']), 'pr.merge').map(templateData)
+    ).toEqual([
+      {
+        ref: { repo: { host: '<host>', path: '<path>' }, number: '<number: integer>' },
+        method: '<method: merge|squash>',
+        conditions: { head: '<head>' },
+      },
+    ]);
   });
 
   it('states a field added to a request schema in both the type and the example', () => {
@@ -292,7 +469,7 @@ describe('CLI help output', () => {
     expect(forgeRequestHelp('op', base)).toEqual({
       type: '{\n  readonly ref: number;\n  readonly note?: string;\n}',
       notes: [],
-      example: `archon forge op --data '{"ref":<ref: integer>}'`,
+      examples: [`archon forge op --data '{"ref":<ref: integer>}'`],
     });
     const help = forgeRequestHelp('op', {
       ...added,
@@ -300,7 +477,155 @@ describe('CLI help output', () => {
     });
     expect(help.type).toContain('readonly pinned: string;');
     expect(help.notes).toEqual(['pinned: Pinned value']);
-    expect(help.example).toBe(`archon forge op --data '{"ref":<ref: integer>,"pinned":<pinned>}'`);
+    expect(help.examples).toEqual([
+      `archon forge op --data '{"ref":<ref: integer>,"pinned":<pinned>}'`,
+    ]);
+  });
+
+  const at = { type: 'object', properties: { id: { type: 'integer' } }, required: ['id'] };
+  const owner = (kind: string, idType: string) => ({
+    type: 'object',
+    properties: { kind: { const: kind }, id: { type: idType } },
+    required: ['kind', 'id'],
+  });
+  const sampleRequest = {
+    type: 'object',
+    properties: {
+      target: {
+        anyOf: [
+          { type: 'object', properties: { mode: { const: 'a' }, at }, required: ['mode', 'at'] },
+          { type: 'object', properties: { mode: { const: 'b' }, at }, required: ['mode', 'at'] },
+        ],
+      },
+      source: {
+        anyOf: [
+          {
+            type: 'object',
+            properties: { mode: { const: 'one' }, id: { type: 'integer' } },
+            required: ['mode', 'id'],
+          },
+          { type: 'object', properties: { mode: { const: 'all' } }, required: ['mode'] },
+        ],
+      },
+      owner: { anyOf: [owner('login', 'string'), owner('account', 'integer')] },
+      tags: { type: 'array', items: { type: 'string' } },
+      steps: { type: 'array', items: { type: 'string' }, minItems: 1 },
+      ids: { type: 'array', items: { type: 'string' }, minItems: 0 },
+      label: { anyOf: [{ type: 'string' }, { type: 'null' }] },
+    },
+    required: ['target', 'source', 'owner', 'tags', 'steps', 'ids', 'label'],
+  };
+
+  it('prints one template per combination of field alternatives, merging only alternatives that differ in nothing but a fixed value, and none for null', () => {
+    const target = '"target":{"mode":<mode: a|b>,"at":{"id":<id: integer>}}';
+    const one = '"source":{"mode":"one","id":<id: integer>}';
+    const all = '"source":{"mode":"all"}';
+    const login = '"owner":{"kind":"login","id":<id>}';
+    const account = '"owner":{"kind":"account","id":<id: integer>}';
+    const rest = '"tags":[<tags>],"steps":[<steps>],"ids":[<ids>],"label":<label>';
+    expect(forgeRequestHelp('op', sampleRequest).examples).toEqual([
+      `archon forge op --data '{${target},${one},${login},${rest}}'`,
+      `archon forge op --data '{${target},${one},${account},${rest}}'`,
+      `archon forge op --data '{${target},${all},${login},${rest}}'`,
+      `archon forge op --data '{${target},${all},${account},${rest}}'`,
+    ]);
+  });
+
+  it('notes each list that may be empty, including one with an explicit minItems of 0', () => {
+    expect(forgeRequestHelp('op', sampleRequest).notes).toEqual([
+      'tags: May be empty.',
+      'ids: May be empty.',
+    ]);
+  });
+
+  it('prints one template per alternative when the alternatives differ in two fixed values', () => {
+    const pair = (kind: string, mode: string) => ({
+      type: 'object',
+      properties: { kind: { const: kind }, mode: { const: mode }, id: { type: 'integer' } },
+      required: ['kind', 'mode', 'id'],
+    });
+    expect(forgeRequestHelp('op', { anyOf: [pair('a', 'x'), pair('b', 'y')] }).examples).toEqual([
+      `archon forge op --data '{"kind":"a","mode":"x","id":<id: integer>}'`,
+      `archon forge op --data '{"kind":"b","mode":"y","id":<id: integer>}'`,
+    ]);
+  });
+
+  it('prints a template once when two alternatives give the same one', () => {
+    const code = {
+      anyOf: [
+        { type: 'string', pattern: '^a' },
+        { type: 'string', maxLength: 3 },
+      ],
+    };
+    const help = forgeRequestHelp('op', {
+      type: 'object',
+      properties: { code },
+      required: ['code'],
+    });
+    expect(help.examples).toEqual([`archon forge op --data '{"code":<code>}'`]);
+  });
+
+  it('gives no may-be-empty note to a list inside a list, which shares the path of the outer list', () => {
+    const grid = {
+      type: 'array',
+      minItems: 1,
+      items: { type: 'array', items: { type: 'string' } },
+    };
+    const help = forgeRequestHelp('op', {
+      type: 'object',
+      properties: { grid },
+      required: ['grid'],
+    });
+    expect(help.notes).toEqual([]);
+  });
+
+  it('prints the subject kind as a choice in forge workitem.label.add --help', () => {
+    const templates = exampleTemplates(
+      renderHelpFor(['forge', 'workitem.label.add']),
+      'workitem.label.add'
+    );
+    expect(templates).toHaveLength(1);
+    expect(templates[0]).toContain('"subject":{"kind":<kind: issue|pr>,"ref":');
+    expect(templates[0]).not.toContain('"kind":"issue"');
+  });
+
+  it('prints one template for each selector of forge pr.view and checks.commit and each target of check, without relying on their order', () => {
+    const repo = { host: '<host>', path: '<path>' };
+    const expected: Record<string, unknown[]> = {
+      'pr.view': [
+        { selector: { kind: 'number', ref: { repo, number: '<number: integer>' } } },
+        { selector: { kind: 'head', repo, headRepo: repo, head: '<head>' } },
+      ],
+      'checks.commit': [
+        { repo, at: { kind: 'revision', revision: '<revision>' } },
+        { repo, at: { kind: 'default_branch' } },
+        { repo, at: { kind: 'branch', name: '<name>' } },
+      ],
+      check: [
+        { operations: ['<operations>'], host: '<host>' },
+        { operations: ['<operations>'], remote: '<remote>' },
+        { operations: ['<operations>'], repo },
+      ],
+    };
+    for (const [op, wanted] of Object.entries(expected)) {
+      const templates = exampleTemplates(renderHelpFor(['forge', op]), op).map(templateData);
+      expect(templates).toHaveLength(wanted.length);
+      expect(templates).toEqual(expect.arrayContaining(wanted));
+    }
+  });
+
+  it('says which forge request lists may be empty, keeping the field description, and not checks.rerun units, which need at least one', () => {
+    const create = cliForgeJsonSchemas().operations.find(({ op }) => op === 'workitem.create');
+    const { labels } = (create?.request as { properties: Record<string, Schema> }).properties;
+    expect(renderHelpFor(['forge', 'pr.review.submit'])).toContain('\n  comments: May be empty.\n');
+    expect(renderHelpFor(['forge', 'check'])).toContain('\n  operations: May be empty.\n');
+    expect(renderHelpFor(['forge', 'workitem.labels.set'])).toContain(
+      '\n  labels: May be empty.\n'
+    );
+    expect(renderHelpFor(['forge', 'workitem.create'])).toContain(
+      `\n  labels: ${String(labels.description)} May be empty.\n`
+    );
+    expect(renderHelpFor(['forge', 'checks.rerun'])).not.toMatch(/^ {2}units: .*May be empty\.$/m);
   });
 
   it('says in forge workitem.create --help that the marker is chosen per item', () => {
@@ -328,6 +653,11 @@ Commands:
                              Read and audit durable project or install JSON documents
   metrics [name]             Aggregate metric records by name, window and instrument
   home status                Show what the home holds per project and what the next retention pass frees
+  home backup --to <dir>     Back up the database and the operator files to a new directory under <dir>, while the install runs
+  home backups --from <dir>  List the backups in <dir>: when, by which install and version, and what each holds
+  home restore --backup <path> Put a backup back, with the server and every waker stopped; what it replaces is kept under restores/
+  home backup-schedule install|remove|status
+                             Manage the OS timer that backs up the install to a directory and keeps its newest backups there
   tracker sync               Bring every tracked project's item tracker up to date in one pass (no server needed)
   tracker release <project>  Let go of a project's tracker pass held by a process this host cannot prove gone
   forge resolve              Resolve an explicit remote through optional forge plugins
@@ -336,14 +666,20 @@ Commands:
   project list               List registered projects (id, kind, name, key, path)
   project add [path]         Register a project (this checkout, or path) before its first run; --folder for a non-git directory
   project config <id|name>   Show a project's merged config with secrets removed (env key names only)
-  trigger <fire|drain|list|inspect|withdraw|recover-preparation|schedule>
+  project set --project <id|name> Set a project's base branch (--base-branch), or follow the remote default (--clear-base-branch)
+  project remove --project <id|name> Remove a project and its worktrees; refused (exit 2) while work holds its checkouts
+  trigger <fire|retry|drain|list|inspect|withdraw|recover-preparation|schedule>
                              Start configured workflows and inspect durable resource admission
-  hold <set|lift>            Hold all new runs on this install, or lift the hold and start what it kept;
-                             running runs continue
+  hold <set|allow|lift|list> Hold new runs on the install, a --project or an --item, allow one through a broader
+                             hold, or lift either and start what it kept; running runs continue
+  capacity list              Show each resource's limit and its source, holders and queue (--resource <name> for one)
+  capacity set --resource <name> --limit <n>
+                             Set how many runs a resource admits at once in the install config, then drain, so queued
+                             starts that now fit start; lowering it ends no running run
   pack graph <pack>          Show a pack's stages, their outcomes and the run-ended arrows between them,
                              each active in this install or declared and inactive (--json for the read)
   pack bindings <pack>       Write a pack's recommended trigger bindings as files for one repository;
-                             registers and schedules nothing. Needs --repo; prints each default it uses
+                             with --apply, also bring its triggers, files and timers in step with the pack. Needs --repo; prints each default it uses
   chat <message>             Send a message to the orchestrator
   setup [--scope <home|project>] Interactive setup wizard for credentials and config
   workflow list [name] [--full] [--json]
@@ -359,28 +695,30 @@ Commands:
   workflow wait <run-id> | --item <key>
                              Block until the run ends or needs attention
                              With --item: until any live run on the item does; names the run
-  workflow attention [<run-id>|ask:<id>]
-                             List, count or stream the attention queue, or read the item one run or ask stands for
+  workflow attention [<run-id>] List, count or stream the attention queue, or read the item one run stands for
                              (defaults to the current project)
-  workflow attention label <run-id> --occurrence <id>
-                             Set or remove labels on the attention wait a run is paused at
-  workflow pause <run-id>    Request a pause before a running run's next node; a run with no node left completes
+  workflow pause --run <run-id> | --project <project> --item <key>
+                             Request a pause before a running run's next node; a run with no node left completes
                              Once paused it keeps its slot and item; resume it with 'workflow resume'
+                             With --item: the item's running run; refuses when several are
+                             A refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }
   workflow resume <run-id>   Resume a failed, paused or killed run from completed nodes
   workflow wake [--watch] [--json] Wake due continuations across this install
-  workflow signal <full-run-id> Signal and wake an event wait; use --occurrence for an exact match
-  workflow cancel <run-id> | --item <key>
-                             Stop a running workflow (stops an owning process first), or a queued one before it starts
+  workflow signal --ref <ref> Signal the event wait a ref names, as workflow get and status show it
+  workflow cancel --run <run-id> | --project <project> --item <key>
+                             Stop a pending or running run (stops an owning process first; a queued one before it starts)
                              With --item: the item's pending or running run; refuses when several are
-  workflow abandon <run-id> | --item <key>
-                             Mark a run cancelled, stopping a live owner first
+                             A refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }
+  workflow abandon --run <run-id> | --project <project> --item <key>
+                             Mark a run cancelled, stopping a live owner first, and release its worktrees
                              With --item: the item's pending, running or paused run; refuses when several are
+                             A refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }
   workflow end-turn <run-id> Record a request to end stalled tools or reported work
-  workflow respond <run-id> <decision> [text]
-                             Resolve a paused gate with any of its declared decisions
-                             ('approve'/'reject' are sugar for the dedicated commands)
-  workflow answer <run-id> --occurrence <id>
-                             Answer a paused attention wait in its declared form
+  workflow answer --ref <ref> Answer a paused gate or attention wait, or an ask, by its ref
+  workflow withdraw --ref <ref> Withdraw an ask, or the open waits (wait:<run-id>), a completed run left;
+                             it closes unanswered
+  workflow label --ref <ref> Set or remove labels on the attention wait a ref names; only a paused run's
+                             wait: attention takes labels
   workflow reset-sessions <workflow-name>
                              Delete persisted sessions for a workflow (omits --scope only with --yes; [--node <id>] [--json])
   workflow rule --item <key> -- <text>
@@ -433,8 +771,9 @@ Commands:
                              script imports, for an editor or tsc over a pack's scripts
   script preload             Write the preload file that provides the archon:script module, to run or
                              test a workflow script outside a run: bun --preload <file> script.ts
-  isolation list             List all active worktrees/environments
-  isolation cleanup [days]   Remove eligible worktrees by inactivity, containers by creation age (default: 7 days)
+  isolation list [--json]    List all active worktrees/environments
+  isolation cleanup --days <n> [--json]
+                             Remove eligible worktrees inactive for n+ days, and containers created n+ days ago
   isolation cleanup --merged [--json] Remove merged worktrees, and ended runs' worktrees whose commits are all on the remote
   isolation cleanup schedule install|remove|status
                              Manage the OS timer that runs the merged cleanup
@@ -449,6 +788,8 @@ Commands:
   plugin copy <id>           Copy an installed workflow pack into this project's .archon/workflows/
   plugin list                Show installed plugins with tag and commit
   doctor                     Verify installed provider diagnostics, DB, and adapters
+  update                     Update a source, quick-installer or Homebrew install: hold new starts, wait for live runs,
+                             back up, move to the new code, check, and lift only the hold it set; Docker is told what to run
   auth github                Connect your GitHub identity via device flow (multi-user installs)
   ai key set <provider>      Connect an AI provider API key (multi-user installs; key read from prompt/stdin)
   ai login <provider>        Connect a Claude, ChatGPT/Codex, or Copilot subscription
@@ -463,6 +804,8 @@ Commands:
   ai capacity [--json]       Show provider attempts holding concurrency.providers capacity
   ai capacity release <id>   Release a held attempt whose owner process you verified is gone
   ai default <p> [<model>]   Set the default assistant (+ chat model) [--scope user|install]
+                             A --scope user default covers chat and, for claude and codex, the tiers nobody has set, unless --config sets an assistant.
+                             A workflow node uses the install or repo default when it, its workflow and --config give no provider.
   telemetry status           Show anonymous telemetry state (enabled, reason, ID, host)
   telemetry reset            Rotate the anonymous install UUID
   telemetry no-match         Record an agent decision that no workflow fits
@@ -472,7 +815,8 @@ Commands:
   help                       Show this help message
 
 Options:
-  --chat-project-id <id>     Confine chat workflow commands to a registered project ID
+  --chat-project-id <id>     Confine chat workflow commands to a registered project ID; refused by the operator
+                             operations (attention --ref, answer --ref, withdraw, label, signal, cancel, pause), whose scope is their input
   --cwd <path>               Override working directory (default: current directory)
   --project <id|name>        Bind to a registered repository (see project list). Definitions come from the base branch
                              with --cwd's uncommitted changes on top; isolated execution uses the registered checkout.
@@ -480,7 +824,8 @@ Options:
                              Cannot combine with ${RUN_PROJECT_CONFLICT_FLAGS.map(flag => `--${flag}`).join(', ')}.
   --branch, -b <name>        Create worktree for branch (or reuse existing)
   --from, --from-branch <name> Create new branch from specific start point
-  --base-branch <name>       Initial repository registration only; omit to follow the remote default. Use --base for a run override.
+  --base-branch <name>       Initial repository registration, or 'project set' on a registered project; omit at registration
+                             to follow the remote default. Use --base for a run override.
   --base <branch>            Per-dispatch base override for epic slices (worktree cut-from + PR target)
   --workflow-source <path>   Read the workflow, its commands and scripts from this checkout root as it is
                              (<path>/.archon/workflows), instead of the base branch with --cwd's uncommitted changes on top
@@ -512,21 +857,18 @@ Options:
   --spawn                    Open setup wizard in a new terminal window (for setup command)
   --quiet, -q                Log warnings and errors only (the default except for serve)
   --verbose, -v              Show debug-level logs (on stderr; on stdout for serve)
-  --json                     Output machine-readable JSON (list/status/get/artifacts/wait/attention/runs/approve/reject/respond/answer/cancel/pause/abandon/resume, project list/add/config)
+  --json                     Output machine-readable JSON (list/status/get/artifacts/wait/attention/runs/answer/cancel/pause/abandon/resume, project list/add/config)
   --events                   For verbose JSON status/get: output raw event rows instead of node summaries
-  --occurrence <id>          For 'workflow approve/reject/respond/answer/attention label': refuse the write unless the run is still
-                             paused at this occurrence (the 'occurrence' that 'workflow wait --json' reports; required by answer
-                             and attention label)
-  --as <name>                For 'workflow approve/reject/respond/answer/rule/end/link/pause': the name the answerer declares for itself,
-                             recorded with an attention wait's answer, a ruling, an end, a link or a pause as a claim (never checked; refused at a gate)
-  --detach                   Run 'workflow run'/'approve'/'reject'/'respond'/'resume' in a detached background child (resume returns after acceptance, before completion)
-  --no-wait                  For 'workflow run': refuse instead of waiting, naming the resource when the workflow's
-                             resource is full, or the holding run when another run of the workflow on the same --item
-                             is not terminal (with or without a resource:), or who set the install hold while it is set
+  --as <name>                For 'workflow answer/rule/end/link': the name the answerer declares for itself,
+                             recorded with an attention wait's answer, a ruling, an end or a link as a claim (never checked; refused at a gate)
+  --detach                   Run 'workflow run'/'resume' in a detached background child (resume returns after acceptance, before completion)
+  --no-wait                  For 'workflow run': refuse instead of waiting, naming the holding run when another run
+                             holds the checkout or another run of the workflow on the same --item is not terminal,
+                             the resource when the workflow's resource is full, or the holds that keep the start
   --lost                     For 'workflow status': show only active runs reported unreachable: their recorded owner on this host does not answer
   --all                      For 'workflow status/runs': list across all projects (ignore cwd scope)
   --status <status>          For 'workflow runs': filter to one status (running, completed, failed, ...)
-  --item <key>               The item a 'workflow run' or 'trigger fire' start belongs to; for 'workflow runs': read the item's runs, open questions and answers; for 'workflow rule': the item the ruling is on; for 'workflow end': the item to end; for 'workflow merged': the item whose change merged; for 'workflow landing': the item whose landing branch is recorded; for 'workflow change': the item whose change is recorded; for 'workflow title': the item the title is set on; for 'workflow priority': the item to give priority or clear it on; for 'workflow link': the item the link is from; for 'workflow wait/cancel/abandon': the item whose runs to wait on or act on
+  --item <key>               The item a 'workflow run' or 'trigger fire' start belongs to; for 'workflow runs': read the item's runs, open questions and answers; for 'workflow rule': the item the ruling is on; for 'workflow end': the item to end; for 'workflow merged': the item whose change merged; for 'workflow landing': the item whose landing branch is recorded; for 'workflow change': the item whose change is recorded; for 'workflow title': the item the title is set on; for 'workflow priority': the item to give priority or clear it on; for 'workflow link': the item the link is from; for 'workflow wait': the item whose runs to wait on
   --no-item                  For 'trigger fire': start the run on no item instead of inheriting the firing run's item
   --priority                 For 'trigger fire': give the start's item priority once, when the fire is accepted
   --open                     For 'workflow runs': the open-work inbox — failed runs nothing has adopted or superseded; items whose end holds are left out
@@ -539,6 +881,7 @@ Options:
                              conversation and no persist_session scope
   --port <port>              Override server port for 'serve' (default: 3090)
   --download-only            Download server and web UI without starting the server
+  --no-wake                  For 'serve': continue no paused runs and record no waker pass; another waker continues them
   --force                    For 'setup': overwrite existing values instead of merging
                              For 'complete': remove even when safety checks block it
 
@@ -558,13 +901,15 @@ Examples:
   archon project list --json
   archon project add --json
   archon project config <id|name> --json
+  archon project set --project <id|name> --clear-base-branch
+  archon project remove --project <id|name> --json
   archon workflow logs <run-id> --follow
   archon workflow logs <run-id> --follow --format text
   archon workflow wait <run-id> --json
-  archon workflow pause <run-id>
+  archon workflow pause --run <run-id>
   archon workflow resume <run-id>
-  archon workflow cancel <run-id>
-  archon workflow cancel --item issue-42
+  archon workflow cancel --run <run-id>
+  archon workflow cancel --project my-app --item issue-42
   archon workflow runs --open
   archon workflow run archon-review --adopt <run-id> "Review the changes"
   archon forge <operation> --help    # that operation's request fields and an example
@@ -589,20 +934,6 @@ Examples:
 
   it('archon --help matches the supported global index byte-for-byte', () => {
     expect(`${renderHelp()}\n`).toBe(EXPECTED_GLOBAL_HELP);
-  });
-
-  it.each([
-    ['plugin', '<owner/repo[/path][@tag]>'],
-    ['skill', '[path]'],
-  ])('retains scoped help for the %s alias without advertising it globally', (command, args) => {
-    const result = spawnSync(process.execPath, [CLI_ENTRY, command, 'install', '--help'], {
-      encoding: 'utf8',
-      env: { ...process.env, ARCHON_TELEMETRY_DISABLED: '1' },
-    });
-    expect(result.status).toBe(0);
-    expect(result.stdout).toContain(`${command} install ${args}`);
-    expect(result.stdout).toContain(`Deprecated alias for archon ${command} add`);
-    expect(renderHelp()).not.toContain(`${command} install`);
   });
 
   it('archon help <cmd> [<subcmd>] matches archon <cmd> [<subcmd>] --help', () => {
@@ -635,7 +966,7 @@ Examples:
 it('workflow run help distinguishes initial registration from the dispatch override', () => {
   const text = scopedHelpOptions(['workflow', 'run']);
   expect(text).toContain('--base-branch <name>');
-  expect(text).toContain('Initial repository registration only');
+  expect(text).toContain('Initial repository registration');
   expect(text).toContain('--base <branch>');
 });
 
@@ -646,18 +977,25 @@ it('provider and plugin add help exposes the supported commands and plugin examp
   expect(plugin).toContain('archon plugin add coleam00/Archon/plugins/forge-github');
 });
 
-it('every supported attachment verb has scoped help, with aliases scoped only', () => {
+it('every supported attachment verb has scoped and global help', () => {
   const global = renderHelp();
   for (const [command, verbs] of Object.entries(attachmentCommands)) {
     for (const [verb, entry] of Object.entries(verbs)) {
       const spec = `${command} ${verb} ${entry.args}`.trimEnd();
       expect(renderHelp(command, verb)).toContain(spec);
-      if ('scopedOnly' in entry) {
-        expect(global).not.toContain(spec);
-      } else {
-        expect(global).toContain(spec);
-      }
+      expect(global).toContain(spec);
     }
+  }
+});
+
+it('no help advertises the removed plugin and skill install verbs', () => {
+  for (const help of [
+    renderHelp(),
+    renderHelp('plugin', 'install'),
+    renderHelp('skill', 'install'),
+  ]) {
+    expect(help).not.toContain('plugin install');
+    expect(help).not.toContain('skill install');
   }
 });
 

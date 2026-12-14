@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 
-import { parseClaudeConfig, parseClaudeConfigStrict, type ClaudeProviderDefaults } from './config';
+import { parseClaudeConfig, type ClaudeProviderDefaults } from './config';
 
 // Exclude the opaque provider-config index signature, requiring every declared field.
 type CompleteClaudeConfig = {
@@ -10,14 +10,13 @@ type CompleteClaudeConfig = {
 };
 
 describe('Claude config contract', () => {
-  test('strict and runtime parsers preserve every canonical Claude setting', () => {
+  test('the runtime parser preserves every canonical Claude setting', () => {
     const config = {
       model: 'sonnet',
       settingSources: ['project', 'user'],
       claudeBinaryPath: '/configured/claude',
     } satisfies CompleteClaudeConfig;
 
-    expect(parseClaudeConfigStrict(config)).toEqual(config);
     expect(parseClaudeConfig(config)).toEqual(config);
   });
 });

@@ -1,14 +1,9 @@
 /**
  * The chat-adapter step of `archon setup`: choosing platforms and collecting
- * Telegram and Slack credentials and the bot display name.
+ * Slack credentials and the bot display name.
  */
-import { confirm, isCancel, log, multiselect, note, password, text } from '@clack/prompts';
-import {
-  cancelSetup,
-  type SetupConfig,
-  type SlackConfig,
-  type TelegramConfig,
-} from './setup-shared';
+import { confirm, isCancel, multiselect, note, password, text } from '@clack/prompts';
+import { cancelSetup, type SetupConfig, type SlackConfig } from './setup-shared';
 import { createPlatformSelection, SETUP_PLATFORMS } from './setup-platform-selection';
 
 /**
@@ -25,65 +20,6 @@ export async function collectPlatforms(): Promise<SetupConfig['platforms']> {
   if (isCancel(platforms)) cancelSetup();
 
   return createPlatformSelection(platform => platforms.includes(platform));
-}
-
-/**
- * Collect Telegram credentials
- */
-export async function collectTelegramConfig(): Promise<TelegramConfig> {
-  note(
-    'SECURITY: Telegram bots are public by default — anyone can DM your bot.\n' +
-      'Set TELEGRAM_ALLOWED_USER_IDS to restrict access to your user ID only.\n\n' +
-      'To find your user ID:\n' +
-      '1. Open Telegram and search for @userinfobot\n' +
-      '2. Send any message — it replies with your user ID (a number)',
-    'Telegram Security'
-  );
-
-  note(
-    'Telegram Bot Setup\n\n' +
-      'Step 1: Create your bot\n' +
-      '1. Open Telegram and search for @BotFather\n' +
-      '2. Send /newbot\n' +
-      '3. Choose a display name (e.g., "My Archon Bot")\n' +
-      '4. Choose a username (must end in "bot")\n' +
-      '5. Copy the token BotFather gives you',
-    'Telegram Setup'
-  );
-
-  const botToken = await password({
-    message: 'Enter your Telegram Bot Token:',
-    validate: value => {
-      if (!value?.includes(':')) {
-        return 'Please enter a valid bot token (format: 123456:ABC...)';
-      }
-      return undefined;
-    },
-  });
-
-  if (isCancel(botToken)) cancelSetup();
-
-  // Do NOT set required: true — clack's text() blocks the enter key when
-  // required is true and the value is empty, which traps the user. Validate
-  // post-hoc with a warning instead.
-  const allowedUserIds = await text({
-    message: 'Enter allowed Telegram user IDs (comma-separated):',
-    placeholder: '123456789,987654321',
-  });
-
-  if (isCancel(allowedUserIds)) cancelSetup();
-
-  if (!allowedUserIds?.trim()) {
-    log.warning(
-      'No allowlist set — your Telegram bot will accept messages from ANYONE.\n' +
-        'Add TELEGRAM_ALLOWED_USER_IDS to ~/.archon/.env after setup to restrict access.'
-    );
-  }
-
-  return {
-    botToken,
-    allowedUserIds: allowedUserIds || '',
-  };
 }
 
 /**

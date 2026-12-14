@@ -17,6 +17,7 @@ import {
 } from './executor/test-utils';
 import { beforeEach, describe, expect, it, mock } from 'bun:test';
 import { join } from 'path';
+import { expandWorkflowIncludes } from './include-expander';
 import type { WorkflowDeps } from './deps';
 import type { ExecuteWorkflowOptions } from './executor';
 import { prepareRunAiConfiguration } from './run-preflight';
@@ -183,6 +184,57 @@ describe('recorded launch AI configuration', () => {
     expect(mockExecuteDagWorkflow).not.toHaveBeenCalled();
   });
 
+  it.each([false, true])(
+    "an adoption that restores another run takes that run's AI configuration with its layer (restores: %p)",
+    async restores => {
+      const deps = makeDeps();
+      deps.sealRunConfig = () => ({
+        version: 1,
+        source: { kind: 'cli', label: 'replay' },
+        ciphertext: 'sealed',
+        keys: ['assistant'],
+      });
+      const workflow = makeWorkflow();
+      deps.loadConfig = configWith({ assistant: 'codex', assistants: { claude: {}, codex: {} } });
+      const donorConfig = await prepareRunAiConfiguration(deps, workflow, '/tmp');
+      deps.loadConfig = configWith({ assistant: 'claude', assistants: { claude: {}, codex: {} } });
+      const stageConfig = await prepareRunAiConfiguration(deps, workflow, '/tmp');
+      const donor = makeRun({
+        id: 'donor',
+        status: 'completed',
+        output_root: join(WS, 'workspaces', 'acme', 'widget'),
+        metadata: { ai_configuration: donorConfig.aiConfigurationSnapshot },
+      });
+      const stage = makeRun({
+        id: 'stage',
+        status: 'failed',
+        metadata: { ai_configuration: stageConfig.aiConfigurationSnapshot },
+      });
+      deps.store.getWorkflowRun = mock(async id =>
+        id === 'donor' ? donor : id === 'stage' ? stage : makeRun({ status: 'completed' })
+      );
+      const started = startWorkflow({
+        deps,
+        workflow,
+        options: {
+          adoptedFromRunId: 'donor',
+          // The stage's own layer, which set its assistant.
+          runConfig: { layer: { assistant: 'claude' }, source: { kind: 'cli', label: 'replay' } },
+          ...(restores ? { aiConfigurationRunId: 'stage' } : {}),
+          preparedAiConfiguration: stageConfig,
+        },
+      });
+      if (restores) {
+        expect((await started).success).toBe(true);
+        expect(dagCall()?.workflowProvider).toBe('claude');
+      } else {
+        // Without it, the layer is an override of the donor's AI configuration.
+        await expect(started).rejects.toThrow('Cannot override AI configuration');
+        expect(mockExecuteDagWorkflow).not.toHaveBeenCalled();
+      }
+    }
+  );
+
   it('records fresh policy and never backfills a legacy continuation', async () => {
     const updateRun = mock<IWorkflowStore['updateWorkflowRun']>(async () => {});
     const createRun = mock<IWorkflowStore['createWorkflowRun']>(async () => makeRun());
@@ -319,23 +371,6 @@ describe('per-user AI prefs', () => {
     expect(getUserAiPrefs).not.toHaveBeenCalled();
   });
 
-  it.each([
-    [
-      'a throwing prefs lookup',
-      async () => {
-        throw new Error('db down');
-      },
-    ],
-    // An alias without the '@' prefix makes buildAiProfile throw.
-    [
-      'structurally invalid prefs',
-      async () => ({ aliases: { fast: { provider: 'claude', model: 'haiku' } } }),
-    ],
-  ])('%s degrades to config-only and the run still starts', async (_label, prefs) => {
-    await withPrefs(mock(prefs));
-    expect(dagCall()?.workflowProvider).toBe('claude');
-  });
-
   it("per-user default provider rebases tier defaults for the run's profile", async () => {
     // No tiers configured anywhere → built-in tier defaults follow the user's provider.
     await withPrefs(mock(async () => ({ defaultProvider: 'codex' })));
@@ -443,13 +478,13 @@ describe('run-scoped model bindings (#2481)', () => {
         model_bindings: { overrides, effective: { defaultProvider: 'claude', aliases } },
       },
     });
-  const opencodeEffort = {
-    provider: 'opencode',
-    model: 'anthropic/claude-sonnet-4-6',
+  const unsupportedEffort = {
+    provider: 'no-effort',
+    model: 'claude-sonnet-4-6',
     effort: 'ultra',
   };
   const retiredThinking = {
-    provider: 'copilot',
+    provider: 'codex',
     model: 'gpt-5.6',
     thinking: { type: 'enabled', budgetTokens: 1_000 },
   };
@@ -459,14 +494,14 @@ describe('run-scoped model bindings (#2481)', () => {
     [
       'persisted effort is ineffective',
       bindingsRun(
-        { tiers: { large: opencodeEffort } },
+        { tiers: { large: unsupportedEffort } },
         {
           small: { provider: 'claude', model: 'haiku' },
           medium: { provider: 'claude', model: 'sonnet' },
-          large: opencodeEffort,
+          large: unsupportedEffort,
         }
       ),
-      /cannot apply effort to provider 'opencode'/,
+      /cannot apply effort to provider 'no-effort'/,
     ],
     [
       'a persisted alias key is invalid',
@@ -524,6 +559,38 @@ describe('run-scoped model bindings (#2481)', () => {
     });
     const warning = sentMessages(platform).find(message => message.includes('sets provider'));
     expect(warning).toContain("model '@cx' resolves to provider 'codex'");
+  });
+
+  it('warns at workflow level for a conflict declared there, after composition moved it onto nodes', async () => {
+    const { workflows } = expandWorkflowIncludes(
+      new Map([
+        [
+          'test-workflow',
+          {
+            name: 'test-workflow',
+            description: 'Test',
+            provider: 'claude',
+            model: '@cx',
+            nodes: [{ id: 'node1', kind: 'agent', source: { kind: 'inline', prompt: 'Do' } }],
+          },
+        ],
+      ])
+    );
+    const workflow = workflows.get('test-workflow');
+    if (!workflow) throw new Error('expected the expanded workflow');
+    expect(workflow.provider).toBeUndefined();
+    const platform = makePlatform();
+
+    await startWorkflow({
+      platform,
+      workflow,
+      options: {
+        modelOverrideLayer: { kind: 'raw', overrides: { aliases: { '@cx': 'codex/gpt-5.6-sol' } } },
+      },
+    });
+
+    const warning = sentMessages(platform).find(message => message.includes('sets provider'));
+    expect(warning).toContain("Workflow 'test-workflow' sets provider 'claude'");
   });
 
   it('keeps concurrent profiles isolated and leaves no residue', async () => {
@@ -584,12 +651,6 @@ describe('run-scoped config layer (#2482)', () => {
         defaultProvider: 'codex',
         tiers: { large: { provider: 'codex', model: 'gpt-5.5' } },
       })),
-      isPerUserProviderKeysEnabled: () => true,
-      getUserProviderEnv: mock(async () => ({
-        env: { PROTECTED_TOKEN: 'credential-wins' },
-        files: [],
-        protectedValues: ['credential-wins'],
-      })),
     };
 
     await startWorkflow({
@@ -603,7 +664,7 @@ describe('run-scoped config layer (#2482)', () => {
           layer: {
             assistant: 'pi',
             tiers: { large: { provider: 'pi', model: 'minimax/MiniMax-M3' } },
-            envVars: { SHARED: 'run', PROTECTED_TOKEN: 'must-not-win' },
+            envVars: { SHARED: 'run' },
           },
         },
         modelOverrideLayer: overrideLarge('openai/gpt-5.6'),
@@ -619,9 +680,7 @@ describe('run-scoped config layer (#2482)', () => {
         REPO_ONLY: 'kept',
         DB_ONLY: 'kept',
         SHARED: 'run',
-        PROTECTED_TOKEN: 'credential-wins',
       },
-      protectedEnvKeys: ['PROTECTED_TOKEN'],
     });
     expect(createRun.mock.calls[0]?.[0].metadata).toMatchObject({
       run_config: sealedMetadata,

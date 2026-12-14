@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'bun:test';
 import { mergeTokenUsage, tokenUsageSchema } from '@archon/provider-contract';
-import { runUsageMismatch, incrementalCallUsage } from './usage';
+import { runUsageMismatch, incrementalCallUsage, sumReportedCost } from './usage';
 
 // Each case is the shape of a historical aggregation defect, or a difference the
 // comparison must not report, so a comparison that passes on anything fails here.
@@ -104,5 +104,13 @@ describe('incremental request evidence', () => {
         }
       )
     ).toEqual({ calls: [two], callsPartial: true });
+  });
+});
+
+describe('sumReportedCost', () => {
+  it('skips an invalid cost and keeps a zero one', () => {
+    expect(sumReportedCost([{ costUsd: -0.5 }, { costUsd: 1 }])).toBe(1);
+    expect(sumReportedCost([{ costUsd: -0.5 }, { costUsd: Number.NaN }])).toBeUndefined();
+    expect(sumReportedCost([{ costUsd: 0 }])).toBe(0);
   });
 });

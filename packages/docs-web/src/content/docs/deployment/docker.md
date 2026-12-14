@@ -142,7 +142,7 @@ CLAUDE_CODE_OAUTH_TOKEN=sk-ant-oat01-xxxxx
 # ARCHON_CODEX_ACCOUNT_ID=6a6a7ba6-...
 ```
 
-`.env.example` sets `CLAUDE_USE_GLOBAL_AUTH=true`. That flag only satisfies the server's startup check: it tells Archon to rely on a `claude /login` session, and a fresh container has none. Set a token or key. When one is set, Archon uses it whatever the flag says. See [AI Assistants](/getting-started/ai-assistants/) for every provider.
+With no token or key set, Claude falls back to a `claude /login` session, and a fresh container has none. Set a token or key. See [AI Assistants](/getting-started/ai-assistants/) for every provider.
 
 ### Server, domain and database
 
@@ -161,7 +161,7 @@ For the PostgreSQL container, use the service name as the host:
 DATABASE_URL=postgresql://postgres:postgres@postgres:5432/remote_coding_agent
 ```
 
-Platform tokens (`TELEGRAM_BOT_TOKEN`, `SLACK_BOT_TOKEN`, `GH_TOKEN`, `WEBHOOK_SECRET` and so on) are covered in each adapter's page under [Adapters](/adapters/). For a GitHub webhook, the payload URL is `https://archon.example.com/webhooks/github`; see [GitHub](/adapters/github/).
+Platform tokens (`SLACK_BOT_TOKEN`, `GH_TOKEN`, `WEBHOOK_SECRET` and so on) are covered in each adapter's page under [Adapters](/adapters/). For a GitHub webhook, the payload URL is `https://archon.example.com/webhooks/github`; see [GitHub](/adapters/github/).
 
 ## Profiles
 
@@ -188,7 +188,9 @@ A Web UI on a public domain needs a login. Choose one of these:
 - **Caddy basic auth:** the browser's own login prompt, with no extra container.
 - **Form login sidecar:** a styled login page and a session cookie, served by the `auth-service` container.
 
-Use one Caddy option at a time, not both. Caddy always leaves `/webhooks/*` and `/api/health` open, and webhooks verify their own signatures. Caddy answers `/internal/*` with a 404 and never forwards it.
+Use one Caddy option at a time, not both. Caddy always leaves `/webhooks/*` and `/api/health` open, and webhooks verify their own signatures.
+
+A Caddy login protects only requests that pass through Caddy. The base Compose file publishes the app port on every interface, so before you start the stack with either Caddy option, replace that mapping with the loopback-only one in [Upstream and route contract](/deployment/reverse-proxy/#upstream-and-route-contract). Otherwise clients can reach the app port directly and skip the login.
 
 ### Caddy basic auth
 
@@ -280,7 +282,7 @@ On every start the entrypoint fixes ownership of both paths, touching only files
 
 - `ARCHON_HOME` has no effect inside the container, which always uses `/.archon`. Use `ARCHON_DATA` to choose where that lives on the host.
 - A bind-mounted home starts with an empty `~/.gitconfig`, because Docker copies image content into new named volumes but never into bind mounts. The entrypoint still adds the `safe.directory` entries Archon needs. Set your Git identity with `git config --global` inside the container.
-- `safe.directory` entries added at runtime stay in the home volume, even after the checkout is gone. Archon never removes them, because concurrent setup may rely on the same entry. See [Git directory trust](/reference/security/#git-directory-trust).
+- Archon adds a `safe.directory` entry at runtime only for a path Git would refuse on ownership, and removes a worktree's entry when it destroys the worktree. Entries for clones, and entries from earlier versions, stay in the home volume after the checkout is gone. See [Git directory trust](/reference/security/#git-directory-trust).
 - To keep Pi's data on the data volume, set `PI_CODING_AGENT_DIR=/.archon/pi` before the container starts.
 - To wipe the home volume: `docker compose down && docker volume rm archon_archon_user_home`.
 
@@ -303,8 +305,8 @@ docker compose exec -u appuser -e HOME=/home/appuser app gh auth login
 ```
 
 - With `GH_TOKEN` set and GitHub App mode off, every start resets Git's `https://github.com` credential helper to one that uses `GH_TOKEN`. A helper written by `gh auth login` applies only without `GH_TOKEN`.
-- In [GitHub App mode](/adapters/github-app-setup/) (`GITHUB_APP_ID`, a private key and `WEBHOOK_SECRET` set, `GITHUB_TOKEN` unset), startup removes only the PAT helper that the entrypoint wrote earlier. An incomplete App configuration leaves it in place. Other helpers are yours and stay.
-- The entrypoint reads these variables from the container environment, not from `/.archon/.env`. Keep `GITHUB_APP_ID`, `GITHUB_APP_PRIVATE_KEY` or `GITHUB_APP_PRIVATE_KEY_PATH`, `WEBHOOK_SECRET`, `GITHUB_TOKEN` and `GH_TOKEN` in the compose `.env`. If they are only in `/.archon/.env`, the server runs in App mode while clones keep using the old PAT.
+- In [GitHub App mode](/adapters/github-app-setup/) (`GITHUB_APP_ID` and a private key set, `GH_TOKEN` and `GITHUB_TOKEN` unset; `WEBHOOK_SECRET` is not needed), startup removes only the PAT helper that the entrypoint wrote earlier. An incomplete App configuration leaves it in place. Other helpers are yours and stay.
+- The entrypoint reads these variables from the container environment, not from `/.archon/.env`. Keep `GITHUB_APP_ID`, `GITHUB_APP_PRIVATE_KEY` or `GITHUB_APP_PRIVATE_KEY_PATH`, `WEBHOOK_SECRET`, `GITHUB_TOKEN` and `GH_TOKEN` in the compose `.env`. If they are only in `/.archon/.env`, the entrypoint does not see App mode and keeps the PAT helper it wrote on an earlier start.
 - Delete an empty `GH_TOKEN=` line to use the container's `gh` login. The forge refuses an empty `GH_TOKEN` when `GITHUB_TOKEN` is unset, rather than fall back to the stored login.
 
 ## Plugins
@@ -386,9 +388,9 @@ Use the same profiles you deployed with. The app applies schema changes on start
 
 ## Troubleshooting
 
-### App exits with `no_ai_credentials`
+### Startup logs `agent_credential_not_checked`
 
-The server found no Claude credential and no Codex credential. Set `CLAUDE_CODE_OAUTH_TOKEN`, `CLAUDE_API_KEY`, or `ARCHON_CODEX_ID_TOKEN` with `ARCHON_CODEX_ACCESS_TOKEN`. See [AI credentials](#ai-credentials).
+The server sees no key or token in its env for that agent. It still starts; the warning's `checked` field lists the env names the agent reads. The agent may still authenticate through its own login, which the server does not check at startup: the four `ARCHON_CODEX_*` values become a Codex login when the container starts, so Codex warns here and still runs. A run whose agent cannot authenticate is refused before it starts. To check an agent's login, use **Check** on its card in **Settings**. See [AI credentials](#ai-credentials).
 
 ### Caddy fails with "not a directory"
 

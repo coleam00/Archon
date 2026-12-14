@@ -250,12 +250,19 @@ async function readFeedLog(root: string, id: string): ReturnType<typeof readLog>
   return live.lines.length ? live : readLog(root, id, true);
 }
 /**
- * Event rows a deleted run's archived log holds: every committed line's events, as the
- * feed delivers them. Retractions only hide events from a live run's history.
+ * Reads a run's log, live or archived, once, and returns the run its last line records
+ * with the number of event rows the log holds: every committed line's events, as the feed
+ * delivers them. Retractions hide events only from the run's history (`readRunState`).
  */
-export async function countArchivedRunEvents(root: string, id: string): Promise<number> {
-  const { lines } = await readLog(root, id, true);
-  return lines.reduce((sum, line) => sum + line.events.length, 0);
+export async function readRunEventCount(
+  root: string,
+  id: string,
+  archived = false
+): Promise<{ run: WorkflowRun; events: number } | null> {
+  const { lines } = await readLog(root, id, archived);
+  const last = lines.at(-1);
+  if (!last) return null;
+  return { run: last.run, events: lines.reduce((sum, line) => sum + line.events.length, 0) };
 }
 async function archiveRunLog(root: string, id: string): Promise<void> {
   const source = runPath(root, id);

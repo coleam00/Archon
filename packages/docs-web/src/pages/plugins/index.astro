@@ -5,14 +5,41 @@ import { getPluginIndex } from '../../data/plugins';
 const plugins = await getPluginIndex();
 ---
 <StarlightPage frontmatter={{ title: 'Plugins', description: 'Discover Archon plugins published on GitHub.' }}>
-  <p>Plugins published by their GitHub owners, discovered from the <code>archon-plugin</code> topic at build time. Listings refresh daily.</p>
+  <p>Plugins published by their GitHub owners, discovered from the <code>archon-plugin</code> topic at build time. Listings refresh daily. Stars and last push are read from GitHub during the build and belong to the plugin's repository.</p>
   <p>Listing validates the manifest and does not execute or review plugin code. Inspect the source before installing. You can install any public plugin even if it is not listed here.</p>
   <p><a href="/guides/publishing-plugins/">Publish a plugin</a> · <a href="/reference/cli/#plugin">Plugin commands</a></p>
-  {plugins.length === 0 && <p>No plugins are currently listed.</p>}
-  {plugins.map(plugin => (
-    <article>
-      <h2><a href={`/plugins/${plugin.id}/`}>{plugin.manifest.name}</a></h2>
-      <PluginMetadata plugin={plugin} />
-    </article>
-  ))}
+  {plugins.length === 0 ? <p>No plugins are currently listed.</p> : (
+    <label>Sort by <select id="plugin-sort">
+      <option value="name">Name</option>
+      <option value="stars">Stars</option>
+      <option value="pushed">Last push</option>
+    </select></label>
+  )}
+  <div id="plugin-list">
+    {plugins.map(plugin => (
+      <article data-stars={plugin.stars} data-pushed={plugin.pushedAt}>
+        <h2><a href={`/plugins/${plugin.id}/`}>{plugin.manifest.name}</a></h2>
+        <PluginMetadata plugin={plugin} />
+      </article>
+    ))}
+  </div>
+  <script>
+    // The build renders the catalog in name order (discoverPlugins owns it), so Name restores the
+    // rendered order. Stars and Last push sort a copy of it by the article's data attributes; the
+    // sort is stable, so ties keep name order.
+    const select = document.querySelector<HTMLSelectElement>('#plugin-sort');
+    const list = document.querySelector<HTMLElement>('#plugin-list');
+    if (select && list) {
+      const rendered = Array.from(list.querySelectorAll<HTMLElement>(':scope > article'));
+      const by: Record<string, (a: HTMLElement, b: HTMLElement) => number> = {
+        stars: (a, b) => Number(b.dataset.stars) - Number(a.dataset.stars),
+        // ISO 8601 UTC timestamps order correctly as strings.
+        pushed: (a, b) => (b.dataset.pushed ?? '').localeCompare(a.dataset.pushed ?? ''),
+      };
+      select.addEventListener('change', () => {
+        const compare = by[select.value];
+        list.append(...(compare ? [...rendered].sort(compare) : rendered));
+      });
+    }
+  </script>
 </StarlightPage>

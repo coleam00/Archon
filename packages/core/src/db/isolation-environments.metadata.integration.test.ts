@@ -17,20 +17,25 @@
  * ./connection with a real adapter, conflicting with isolation-environments.test.ts's
  * fake.
  */
-import { describe, test, expect, mock } from 'bun:test';
-import { sameWorktreeRegistration } from '@archon/isolation/types';
+import { afterAll, describe, test, expect, mock } from 'bun:test';
+import {
+  sameWorktreeRegistration,
+  WorktreeRegistrationChangedError,
+} from '@archon/isolation/types';
 import { toBranchName } from '@archon/git';
+import { getLogLevel, setLogLevel, setLogSink } from '@archon/paths';
 
-mock.module('@archon/paths', () => ({
-  createLogger: () => ({
-    info() {},
-    warn() {},
-    error() {},
-    debug() {},
-    trace() {},
-    fatal() {},
-  }),
-}));
+// The real logger, serialized as it would be written, so a test sees exactly what reaches
+// the log (an Error's message and stack included). Warnings are enabled before the store's
+// child logger exists, whatever LOG_LEVEL the run inherited.
+const logLines: string[] = [];
+const inheritedLogLevel = getLogLevel();
+setLogLevel('info');
+setLogSink(line => logLines.push(line));
+afterAll(() => {
+  setLogSink(undefined);
+  setLogLevel(inheritedLogLevel);
+});
 
 const { SqliteAdapter, sqliteDialect } = await import('./adapters/sqlite');
 const db = new SqliteAdapter(':memory:');
@@ -42,8 +47,23 @@ mock.module('./connection', () => ({
   getDatabaseType: () => 'sqlite',
 }));
 
-const { create, getById, listByCodebase, updateMetadata, findLatestByCodebaseAndWorkingPath } =
-  await import('./isolation-environments');
+const {
+  create,
+  getById,
+  listByCodebase,
+  updateMetadata,
+  findLatestByCodebaseAndWorkingPath,
+  withCheckoutRemoval,
+} = await import('./isolation-environments');
+const { resolveRegisteredWorktree } = await import('../operations/workflow-adoption');
+
+async function storedMetadata(id: string): Promise<unknown> {
+  const raw = await db.query<{ metadata: unknown }>(
+    'SELECT metadata FROM remote_agent_isolation_environments WHERE id = $1',
+    [id]
+  );
+  return raw.rows[0]?.metadata;
+}
 
 // isolation_environments.codebase_id is NOT NULL with an enforced FK — seed a parent.
 await db.query(
@@ -109,13 +129,88 @@ describe('isolation-environments metadata — real SQLite round trip', () => {
     });
     // Simulate a corrupt column (external tampering / a bad write).
     await db.query('UPDATE remote_agent_isolation_environments SET metadata = $1 WHERE id = $2', [
-      '{not valid json',
+      // Bun's parse error quotes the unexpected token, so a logged SyntaxError would carry it.
+      '{"key": leakmarker}',
       created.id,
     ]);
+    logLines.length = 0;
 
     const fetched = await getById(created.id);
     expect(fetched?.metadata).toEqual({});
+    const warnings = logLines.map(line => JSON.parse(line) as Record<string, unknown>);
+    expect(warnings).toContainEqual(
+      expect.objectContaining({ envId: created.id, msg: 'db.metadata_not_object' })
+    );
+    expect(logLines.join('')).not.toContain('leakmarker');
   });
+
+  test.each(['null', '[1]', '7'])(
+    'stored JSON %s that is not an object reads as {}, unrewritten, and cleanup still retires it',
+    async stored => {
+      const created = await create({
+        codebase_id: 'cb-1',
+        workflow_type: 'task',
+        workflow_id: `wf-not-object-${stored}`,
+        provider: 'worktree',
+        working_path: `/tmp/ops-client-not-object-${stored}`,
+        branch_name: '' as never,
+        metadata: {},
+      });
+      await db.query('UPDATE remote_agent_isolation_environments SET metadata = $1 WHERE id = $2', [
+        stored,
+        created.id,
+      ]);
+
+      const observed = await getById(created.id);
+      expect(observed?.metadata).toEqual({});
+      expect(await storedMetadata(created.id)).toBe(stored);
+
+      // A cleanup that observed this row recognises it as unchanged and retires it.
+      if (!observed) throw new Error('row missing');
+      const removed = mock(async (markDestroyed: () => Promise<void>) => {
+        await markDestroyed();
+      });
+      await withCheckoutRemoval(observed, {}, removed);
+      expect(removed).toHaveBeenCalledTimes(1);
+      expect((await getById(created.id))?.status).toBe('destroyed');
+    }
+  );
+
+  // A tokenless registration is fenced by its whole stored snapshot, so a change between
+  // two values that both read as {} is still a change.
+  test.each([
+    ['null', '{"replaced":true}'],
+    ['{}', '[1]'],
+    ['[1]', '7'],
+  ])(
+    'a cleanup that observed metadata %s refuses the row once it holds %s',
+    async (before, after) => {
+      const created = await create({
+        codebase_id: 'cb-1',
+        workflow_type: 'task',
+        workflow_id: `wf-replaced-${before}-${after}`,
+        provider: 'worktree',
+        working_path: `/tmp/ops-client-replaced-${before}-${after}`,
+        branch_name: '' as never,
+        metadata: {},
+      });
+      const setStored = (value: string) =>
+        db.query('UPDATE remote_agent_isolation_environments SET metadata = $1 WHERE id = $2', [
+          value,
+          created.id,
+        ]);
+      await setStored(before);
+      const observed = await getById(created.id);
+      if (!observed) throw new Error('row missing');
+      await setStored(after);
+
+      const removed = mock(async () => {});
+      await expect(withCheckoutRemoval(observed, {}, removed)).rejects.toBeInstanceOf(
+        WorktreeRegistrationChangedError
+      );
+      expect(removed).not.toHaveBeenCalled();
+    }
+  );
 
   test('updateMetadata merge round-trips through the string column and reads back as an object', async () => {
     const created = await create({
@@ -242,3 +337,105 @@ for (const [name, persisted, selected] of legacyMetadataCases) {
     }
   });
 }
+
+// Adoption's comparison and the store's write fences share one definition of unchanged
+// metadata for a registration read through the store: the stored value as parsed JSON, SQL
+// NULL as JSON null. A copy whose metadata lost the stored value proves nothing.
+const storedRegistrationCases: [string | null, string | null, boolean][] = [
+  ['null', 'null', true],
+  ['[1]', '[1]', true],
+  ['7', '7', true],
+  ['{}', '{}', true],
+  ['{}', '{ }', true],
+  ['[1]', '[ 1.0 ]', true],
+  [null, 'null', true],
+  ['null', null, true],
+  ['[1]', '7', false],
+  ['{}', '[1]', false],
+  ['null', '{}', false],
+  [null, '{}', false],
+];
+
+for (const [before, after, unchanged] of storedRegistrationCases) {
+  const label = `${before ?? 'SQL NULL'} -> ${after ?? 'SQL NULL'}`;
+  // One row per check, so a write by one check does not change what the next one sees.
+  async function observeThenStore(check: string) {
+    const created = await create({
+      codebase_id: 'cb-1',
+      workflow_type: 'task',
+      workflow_id: `stored-${label}-${check}`,
+      working_path: `/tmp/stored-${label}-${check}`,
+      branch_name: toBranchName('legacy'),
+    });
+    const setStored = (value: string | null) =>
+      db.query('UPDATE remote_agent_isolation_environments SET metadata = $1 WHERE id = $2', [
+        value,
+        created.id,
+      ]);
+    await setStored(before);
+    const observed = (await getById(created.id))!;
+    await setStored(after);
+    return { id: created.id, observed, current: (await getById(created.id))! };
+  }
+
+  test(`adoption and both write fences agree on metadata ${label}`, async () => {
+    const adoption = await observeThenStore('adoption');
+    expect(sameWorktreeRegistration(adoption.current, adoption.observed)).toBe(unchanged);
+    // A spread copy of the row shares its metadata object, so it is the same observation.
+    expect(sameWorktreeRegistration(adoption.current, { ...adoption.observed })).toBe(unchanged);
+    if (!unchanged) {
+      await expect(
+        resolveRegisteredWorktree(
+          { getById },
+          { kind: 'reuse-worktree', environment: adoption.observed }
+        )
+      ).rejects.toThrow('changed during adoption');
+    }
+
+    const adoptionWrite = await observeThenStore('write');
+    const written = updateMetadata(adoptionWrite.id, { adopted: true }, adoptionWrite.observed);
+    if (unchanged) await expect(written).resolves.toBeUndefined();
+    else await expect(written).rejects.toThrow('changed during adoption');
+
+    const removal = await observeThenStore('removal');
+    const removed = mock(async (markDestroyed: () => Promise<void>) => {
+      await markDestroyed();
+    });
+    const cleanup = withCheckoutRemoval(removal.observed, {}, removed);
+    if (unchanged) {
+      await cleanup;
+      expect((await getById(removal.id))?.status).toBe('destroyed');
+    } else {
+      await expect(cleanup).rejects.toBeInstanceOf(WorktreeRegistrationChangedError);
+      expect(removed).not.toHaveBeenCalled();
+    }
+  });
+}
+
+test('an observation copied without its stored value is refused by both write fences', async () => {
+  const created = await create({
+    codebase_id: 'cb-1',
+    workflow_type: 'task',
+    workflow_id: 'stored-copied',
+    working_path: '/tmp/stored-copied',
+    branch_name: toBranchName('legacy'),
+  });
+  // Stored as {}, so a fence that fell back to the public {} would match it.
+  await db.query('UPDATE remote_agent_isolation_environments SET metadata = $1 WHERE id = $2', [
+    '{}',
+    created.id,
+  ]);
+  const current = (await getById(created.id))!;
+  const copied = { ...current, metadata: { ...current.metadata } };
+
+  expect(sameWorktreeRegistration(current, copied)).toBe(false);
+  await expect(updateMetadata(created.id, { adopted: true }, copied)).rejects.toThrow(
+    'changed during adoption'
+  );
+  const removed = mock(async () => {});
+  await expect(withCheckoutRemoval(copied, {}, removed)).rejects.toBeInstanceOf(
+    WorktreeRegistrationChangedError
+  );
+  expect(removed).not.toHaveBeenCalled();
+  expect((await getById(created.id))?.status).toBe('active');
+});

@@ -1,17 +1,23 @@
-import { observeExecutionSpend } from '../../../node-execution';
+import { finishNodeExecution } from '../../../node-execution';
 import { isWorkflowExecutionInterruption } from '../../../execution-interruption';
-import { finalizeLoopFromSignal } from '../../loop-completion';
-import { requireProvider, modelCallUsageSchema } from '@archon/provider-contract';
+import { exhaustLoop, signaledCompletion } from '../../loop-completion';
+import { requireProvider, modelCallUsageSchema, reportedCostUsd } from '@archon/provider-contract';
 import {
-  serializeDeferredNodeUsage,
-  serializeNodeOutput,
+  persistedOutputContract,
   type NodeExecutionResult,
 } from '../../../node-record-serialization';
+import { declaredOutputPathsFromSchema } from '../../../output-ref';
+import type { NodeStateEventInput } from '../../../store';
 import {
   nodeExecutionMetadataSchema,
   type NodeExecutionRecord,
 } from '../../../schemas/node-execution';
-import { NodeEventWriteError, persistNodeEvent, recordNodeState } from '../../../node-event-write';
+import {
+  NodeEventWriteError,
+  persistNodeEvent,
+  recordDerivedNodeState,
+  recordNodeState,
+} from '../../../node-event-write';
 import type { SendQueryOptions, ProviderCapabilities, TokenUsage } from '@archon/provider-contract';
 import type {
   ApprovalContext,
@@ -28,11 +34,10 @@ import {
   resolveIncludeOutputAliases,
   type LoopWithCompiledCommand,
 } from '../../../compiled-command';
-import { describeUnmetCompletion } from '../../../executor-shared';
 import { safeSendMessage } from '../../../platform-messages';
 import { type TierName } from '../../../model-validation';
 import { getLog } from '../../log';
-import { incrementalLoopUsage, sumTokenUsage } from '../../usage';
+import { sumTokenUsage } from '../../usage';
 import { loadNodeCommandPrompt } from '../../node-source';
 import {
   aiNodeEnvironment,
@@ -46,6 +51,7 @@ import { attemptSpend } from '../../../run-budget';
 import {
   failLoopNode,
   loopSpend,
+  preserveInterruptedLoopUsage,
   type LoopResume,
   type LoopRun,
   type LoopState,
@@ -121,7 +127,8 @@ function readSignaledCostUsd(
   context: { workflowRunId: string; nodeId: string }
 ): number | undefined {
   if (raw === undefined || raw === null) return undefined;
-  if (typeof raw === 'number' && Number.isFinite(raw) && raw >= 0) return raw;
+  const cost = reportedCostUsd(raw);
+  if (cost !== undefined) return cost;
   getLog().warn({ ...context, costUsd: raw }, 'dag_loop.signaled_cost_invalid_ignored');
   return undefined;
 }
@@ -230,6 +237,7 @@ export async function executeLoopNode(
     resume,
     retryConfig: getEffectiveNodeRetryConfig(node),
     checkpointSession,
+    activity: { at: 0 },
   };
   for (let i = resume.startIteration; i <= resume.iterationLimit; i++) {
     const result = await runSettledLoopIteration(run, state, i);
@@ -377,29 +385,16 @@ async function resolveCommandPromptTemplate(
 
 /** A loop that ran out of iterations unmet: it fails, or completes under `on_exhausted: complete`. */
 async function endAtIterationLimit(run: LoopRun, state: LoopState): Promise<NodeExecutionResult> {
-  const { ctx, node, resume } = run;
-  const { startIteration, iterationLimit } = resume;
-  // A bare approve past the cap resumes beyond iterationLimit and runs nothing.
-  const iterations = Math.max(iterationLimit, startIteration - 1);
-  if (node.loop.on_exhausted === 'complete') {
-    getLog().info(
-      { nodeId: node.id, maxIterations: iterationLimit },
-      'loop_node.max_iterations_reached_completed'
-    );
-    return completeLoop(run, state, iterations, iterationLimit);
+  const verdict = await exhaustLoop(run.ctx, run.node, run.resume);
+  if (verdict.kind === 'complete') {
+    return completeLoop(run, state, verdict.iterations, verdict.exhaustedAt);
   }
-  const errorMsg = `Loop node '${node.id}' exceeded max iterations (${String(iterationLimit)}) ${describeUnmetCompletion(node.loop)}`;
-  getLog().warn(
-    { nodeId: node.id, maxIterations: iterationLimit, signal: node.loop.until },
-    'loop_node.max_iterations_reached'
-  );
-  await safeSendMessage(ctx.platform, ctx.conversationId, errorMsg, run.msgContext);
-  return failLoopNode(ctx, node.id, state, errorMsg, {
+  return failLoopNode(run.ctx, run.node.id, state, verdict.message, {
     failureKind: 'max_iterations',
     output: state.lastOutput,
     ...loopSpend(state),
-    loopIterations: iterations,
-    data: { maxIterations: iterationLimit },
+    loopIterations: verdict.iterations,
+    data: { maxIterations: verdict.maxIterations },
   });
 }
 
@@ -432,47 +427,6 @@ async function runSettledLoopIteration(
       run.msgContext
     );
     return failed;
-  }
-}
-
-async function preserveInterruptedLoopUsage(run: LoopRun, state: LoopState): Promise<void> {
-  const { ctx } = run;
-  try {
-    const cumulative = {
-      ...state.execution,
-      spend: observeExecutionSpend(state.execution.spend, {
-        ...loopSpend(state),
-        costPartial: !state.costKnown,
-      }),
-    };
-    const baseline =
-      run.resume.gate === undefined
-        ? undefined
-        : observeExecutionSpend(state.execution.spend, {
-            tokens: run.resume.tokens,
-            costUsd: run.resume.costUsd,
-            costPartial: !run.resume.priorCostKnown,
-          });
-    const incremental = incrementalLoopUsage(serializeNodeOutput(cumulative), baseline);
-    await persistNodeEvent(
-      ctx.deps.store,
-      serializeDeferredNodeUsage(
-        {
-          ...state.execution,
-          spend: observeExecutionSpend(cumulative.spend, {
-            ...incremental,
-            tokensUnknown: state.tokensUnknown,
-            costPartial: !state.costKnown,
-          }),
-        },
-        baseline
-      )
-    );
-  } catch (usageError) {
-    getLog().error(
-      { err: usageError, workflowRunId: ctx.workflowRun.id, nodeId: run.node.id },
-      'loop_node.interrupted_usage_write_failed'
-    );
   }
 }
 
@@ -573,12 +527,10 @@ function readLoopResume(
 }
 
 /**
- * Finalize-on-approve (#2074): a gate that paused on a completion-bearing iteration,
- * resumed WITHOUT feedback, completes the node from the persisted output instead of
- * re-running the (expensive) iteration. Feedback (loop_feedback_given) OR a
- * non-completing gate returns undefined and falls through to a normal resumed iteration.
- * Runs BEFORE prompt-source resolution: a bare approve never needs the prompt, so a
- * command file deleted while the run sat paused cannot fail the finalize.
+ * Finalize-on-approve (#2074): completes the captured execution from the signaled output
+ * without starting another attempt. Runs BEFORE prompt-source resolution: a bare approve
+ * never needs the prompt, so a command file deleted while the run sat paused cannot fail
+ * the finalize.
  */
 async function finalizeOnBareApprove(
   ctx: RunLayersContext,
@@ -591,34 +543,63 @@ async function finalizeOnBareApprove(
     checkpointSession: SessionCheckpoint | undefined;
   }
 ): Promise<NodeExecutionResult | undefined> {
-  const { resume, sessionId } = approval;
-  const gate = resume.gate;
-  if (gate?.completionSignaled !== true || resume.feedbackGiven) return undefined;
-  const finalizeOutput = gate.signaledOutput ?? '';
-  // The signaled iteration's structured payload (#2637) — attached below so this
-  // route matches natural completion's NodeOutput exactly. null/absent
-  // (pre-#2637 gates) → text-only, as before.
-  const finalizeStructured = gate.signaledStructuredOutput ?? null;
-  if (sessionId !== undefined) {
-    await approval.checkpointSession?.(sessionId);
-  }
-  return finalizeLoopFromSignal(
-    ctx.deps,
-    ctx.platform,
-    ctx.conversationId,
-    ctx.workflowRun,
+  const { resume, sessionId, savedExecution } = approval;
+  const signaled = await signaledCompletion(
+    ctx,
     node,
-    approval.stepName,
-    'Loop node',
-    finalizeOutput,
-    {
-      ...(resume.costUsd !== undefined ? { costUsd: resume.costUsd } : {}),
-      costPartial: !resume.priorCostKnown,
-      ...(resume.tokens !== undefined ? { tokens: resume.tokens } : {}),
-    },
-    finalizeStructured ?? undefined,
-    ctx.logDir,
-    approval.savedExecution,
-    sessionId
+    resume.gate,
+    resume.feedbackGiven,
+    async () => {
+      if (sessionId !== undefined) await approval.checkpointSession?.(sessionId);
+    }
   );
+  if (signaled === undefined) return undefined;
+  const { output: text, structuredOutput } = signaled;
+  const usage = {
+    ...(resume.costUsd !== undefined ? { costUsd: resume.costUsd } : {}),
+    ...(!resume.priorCostKnown ? { costPartial: true } : {}),
+    ...(resume.tokens !== undefined ? { tokens: resume.tokens } : {}),
+  };
+  const declaredOutputPaths = declaredOutputPathsFromSchema(node.output_format);
+  if (savedExecution !== undefined) {
+    return recordNodeState(
+      { store: ctx.deps.store, logDir: ctx.logDir },
+      finishNodeExecution(
+        savedExecution,
+        { status: 'completed' },
+        {
+          output: { text, structured: structuredOutput, declaredOutputPaths },
+          ...usage,
+          sessionId,
+          // Approval does no execution work. Keep the duration observed before pause.
+          durationMs: savedExecution.timing.durationMs,
+        }
+      )
+    );
+  }
+  // Older paused loop gates may lack execution identity and observed start time.
+  // Preserve their completion without inventing historical execution metadata.
+  const event: NodeStateEventInput = {
+    workflow_run_id: ctx.workflowRun.id,
+    event_type: 'node_completed',
+    step_name: approval.stepName,
+    data: {
+      node_output: text,
+      ...(structuredOutput !== undefined ? { structured_output: structuredOutput } : {}),
+      ...(declaredOutputPaths !== undefined ? persistedOutputContract(declaredOutputPaths) : {}),
+      ...(usage.costUsd !== undefined ? { cost_usd: usage.costUsd } : {}),
+      ...(usage.costPartial ? { cost_partial: true } : {}),
+      ...(usage.tokens !== undefined ? { tokens: usage.tokens } : {}),
+    },
+  };
+  await persistNodeEvent(ctx.deps.store, event);
+  await recordDerivedNodeState({ logDir: ctx.logDir }, node, event);
+  return {
+    state: 'completed',
+    output: text,
+    ...(structuredOutput !== undefined ? { structuredOutput } : {}),
+    ...(declaredOutputPaths !== undefined ? { declaredOutputPaths } : {}),
+    ...usage,
+    ...(sessionId !== undefined ? { sessionId } : {}),
+  };
 }

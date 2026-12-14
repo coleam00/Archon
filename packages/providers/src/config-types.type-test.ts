@@ -2,17 +2,9 @@ import type { SETTING_SOURCES } from '@archon/paths/skills';
 import type { NodeConfig } from '@archon/provider-contract';
 import type { z } from 'zod';
 import type { AssertNever, PiExtensionPosture } from '@archon/provider-contract';
-import type {
-  ClaudeProviderDefaults,
-  CodexProviderDefaults,
-  CopilotProviderDefaults,
-  OpencodeProviderDefaults,
-  PiProviderDefaults,
-} from './types';
+import type { ClaudeProviderDefaults, CodexProviderDefaults, PiProviderDefaults } from './types';
 import type { configSchemas as claudeSchemas } from './claude/config';
 import type { configSchemas as codexSchemas } from './codex/config';
-import type { configSchemas as copilotSchemas } from './community/copilot/config';
-import type { configSchema as opencodeSchema } from './community/opencode/config';
 import type { configSchemas as piSchemas } from './community/pi/config';
 
 /** `never` when both types have the same keys and accept each other's values. */
@@ -28,12 +20,6 @@ export type ClaudeDefaultsMatchSchema = AssertNever<
 >;
 export type CodexDefaultsMatchSchema = AssertNever<
   Mismatch<CodexProviderDefaults, z.output<typeof codexSchemas.install>>
->;
-export type CopilotDefaultsMatchSchema = AssertNever<
-  Mismatch<CopilotProviderDefaults, z.output<typeof copilotSchemas.install>>
->;
-export type OpencodeDefaultsMatchSchema = AssertNever<
-  Mismatch<OpencodeProviderDefaults, z.output<typeof opencodeSchema>>
 >;
 export type PiDefaultsMatchSchema = AssertNever<
   Mismatch<PiProviderDefaults, z.output<typeof piSchemas.install>>

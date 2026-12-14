@@ -30,6 +30,7 @@ import { getDatabase, getDatabaseType, getDialect, pool } from './connection';
 import { actColumns, actRead, type ActColumns } from './item-act';
 import { queuedItemStarts, stepRun } from './item-step';
 import type { TransactionQuery } from './resource-slots';
+import { liveRunCondition } from './workflow-run-reads';
 import { getLog } from './workflow-run-shared';
 
 interface EndRow extends ActColumns {
@@ -50,8 +51,6 @@ function endRead(row: EndRow): ItemEnd | ItemEndDegraded {
   return { type: 'degraded', reason: 'end_unreadable', endId: row.id };
 }
 
-const LIVE = "('pending', 'running', 'paused')";
-
 /** The execution claim in run `alias`'s metadata, as text. */
 function claim(alias: string): string {
   return getDialect().jsonText(`${alias}.metadata`, EXECUTION_CLAIM_METADATA_KEY);
@@ -63,7 +62,7 @@ function claim(alias: string): string {
  * order `listStoppedItemRuns` reads them.
  */
 function runTree(itemId: string, through?: string): string {
-  const tie = getDatabaseType() === 'sqlite' ? 'rowid' : 'id';
+  const tie = getDialect().rowOrderTieBreaker;
   const notAfter =
     through === undefined
       ? ''
@@ -102,7 +101,7 @@ function holdsOverRuns(): string {
     AND NOT EXISTS (
       ${runTree('e.item_id')}
       SELECT 1 FROM remote_agent_workflow_runs n JOIN tree t ON t.id = n.id
-      WHERE n.status IN ${LIVE}
+      WHERE ${liveRunCondition('n')}
     )`;
 }
 
@@ -115,7 +114,7 @@ async function blockerOf(query: TransactionQuery, itemId: string): Promise<ItemE
   const run = await query<{ id: string; status: string }>(
     `${runTree('$1')}
      SELECT CAST(r.id AS TEXT) AS id, r.status FROM remote_agent_workflow_runs r
-     JOIN tree t ON t.id = r.id WHERE r.status IN ${LIVE} ORDER BY r.started_at LIMIT 1`,
+     JOIN tree t ON t.id = r.id WHERE ${liveRunCondition('r')} ORDER BY r.started_at LIMIT 1`,
     [itemId]
   );
   const live = run.rows[0];

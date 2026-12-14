@@ -7,6 +7,8 @@ const { manifest } = plugin;
 <p>{manifest.description}</p>
 <dl>
   <dt>Source</dt><dd><a href={plugin.sourceUrl}>{plugin.id}</a></dd>
+  <dt>Repository stars</dt><dd>{plugin.stars}</dd>
+  <dt>Repository last push</dt><dd><time datetime={plugin.pushedAt}>{plugin.pushedAt.slice(0, 10)}</time></dd>
   <dt>Kind</dt><dd>{manifest.kind}</dd>
   <dt>Latest tag</dt><dd>{plugin.latestTag ?? 'No tags published'}</dd>
   <dt>Archived</dt><dd>{plugin.archived ? 'Yes' : 'No'}</dd>
