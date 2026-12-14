@@ -24,7 +24,11 @@ import { updateGlobalConfig } from '../config/config-loader';
 import { ConfigParseError, InvalidConfigError } from '../config/config-validation';
 import { inputInvalidRefusalSchema, operationOver, refusalSet } from './operation';
 import { operatorDeclarations } from './operator-declarations';
-import { queuedStartDrainFailureSchema, type QueuedStartDrainDeps } from './queued-start-drain';
+import {
+  queuedStartDrainFailureSchema,
+  undrainedHosts,
+  type QueuedStartDrainDeps,
+} from './queued-start-drain';
 import { notPermittedRefusalSchema } from './run-authorization';
 
 /**
@@ -116,7 +120,8 @@ export const setCapacityInputSchema = z.strictObject({
  * none was set), the hosts the set drained and the drains that failed, and the slot read
  * after the drain. A failed host is in `failures`, never in `drainedHosts`. A start still in
  * `slot.queued` waits for room, for a retry of its host's failed drain, or, when its host is in
- * neither list, for that host's own drain. `slot` is null for a resource no start has used yet.
+ * neither list, for that host's own drain: `undrainedHosts` lists those hosts. `slot` is null
+ * for a resource no start has used yet, and `undrainedHosts` is then empty.
  */
 export const setCapacityResultSchema = z.object({
   resource: z.string(),
@@ -125,6 +130,7 @@ export const setCapacityResultSchema = z.object({
   drainedHosts: z.array(z.string()),
   failures: z.array(queuedStartDrainFailureSchema),
   slot: resourceSlotInspectionSchema.nullable(),
+  undrainedHosts: z.array(z.string()),
 });
 
 /** Set how many runs a resource admits at once, in the install config, then drain. */
@@ -151,6 +157,7 @@ const capacitySet = operation(operatorDeclarations.capacitySet, {
         drainedHosts: drained.hostIds,
         failures: drained.failures,
         slot: slot ?? null,
+        undrainedHosts: undrainedHosts(slot?.queued.map(start => start.hostId) ?? [], drained),
       },
     };
   },

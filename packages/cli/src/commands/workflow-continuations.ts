@@ -26,7 +26,8 @@ import { pausedEventWait } from '@archon/workflows/schemas/run-wait';
 import { describeOutcome, successful } from './continuation-text';
 import { engineFingerprint } from '../utils/engine-fingerprint';
 import { writeStdout } from '../utils/stdout';
-import { drainFailureReasons, drainInstallHosts } from '../utils/install-hosts';
+import { drainFailureReasons } from '@archon/core/operations/queued-start-drain';
+import { drainInstallHosts } from '../utils/install-hosts';
 
 import { startRetentionLoop } from './wake-retention';
 import {

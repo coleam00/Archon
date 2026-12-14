@@ -10959,6 +10959,7 @@ export interface components {
           workflowName: string | null;
         }[];
       } | null;
+      undrainedHosts: string[];
     };
     SetCapacityBody: {
       resource: string;
@@ -11612,6 +11613,7 @@ export interface components {
         hostId?: string;
         error: string;
       }[];
+      undrainedHosts: string[];
     };
     AllowHoldBody: {
       project: string;
@@ -11780,6 +11782,7 @@ export interface components {
             hostId?: string;
             error: string;
           }[];
+          undrainedHosts: string[];
         }
       | {
           /** @enum {string} */
@@ -11915,6 +11918,7 @@ export interface components {
             hostId?: string;
             error: string;
           }[];
+          undrainedHosts: string[];
         };
     LiftHoldBody: {
       project?: string;

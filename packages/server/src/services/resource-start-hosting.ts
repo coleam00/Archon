@@ -14,8 +14,10 @@ import {
 } from '@archon/core/workflows/resource-start-host';
 import type { StartedExecutor } from '@archon/core/workflows/start-executor';
 import { createLogger } from '@archon/paths';
-import { redactCredentialText } from '@archon/paths/credential-redaction';
-import type { QueuedStartDrain } from '@archon/core/operations/queued-start-drain';
+import {
+  queuedStartDrainOf,
+  type QueuedStartDrain,
+} from '@archon/core/operations/queued-start-drain';
 import { HeadlessPlatform } from '@archon/core/workflows/headless-platform';
 
 const log = createLogger('resource-start-hosting');
@@ -34,8 +36,8 @@ export interface ServerResourceStartHost {
    */
   requestDrain(): Promise<ResourceStartDrainOutcome>;
   /**
-   * `requestDrain`, as a capacity change reports it: this host, and its failure redacted for
-   * whoever reads it. The failures behind it are in the log.
+   * `requestDrain`, as a capacity change reports it: this host, and its failure explained by
+   * the same reasons the CLI prints (`queuedStartDrainOf`). The failures behind it are in the log.
    */
   drain(): Promise<QueuedStartDrain>;
 }
@@ -123,9 +125,10 @@ export function createServerResourceStartHost(
     requestDrain,
     async drain(): Promise<QueuedStartDrain> {
       const { error } = await requestDrain();
-      if (error === undefined) return { hostIds: [hostId], failures: [] };
-      const reason = error instanceof Error ? error.message : String(error);
-      return { hostIds: [], failures: [{ hostId, error: redactCredentialText(reason) }] };
+      return queuedStartDrainOf({
+        hostIds: [hostId],
+        failures: error === undefined ? [] : [{ hostId, error }],
+      });
     },
   };
 }

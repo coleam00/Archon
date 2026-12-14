@@ -34,7 +34,11 @@ import {
   type RefusedOutcome,
 } from './operation';
 import { operatorDeclarations } from './operator-declarations';
-import { queuedStartDrainFailureSchema, type QueuedStartDrainDeps } from './queued-start-drain';
+import {
+  queuedStartDrainFailureSchema,
+  undrainedHosts,
+  type QueuedStartDrainDeps,
+} from './queued-start-drain';
 import { notPermittedRefusalSchema, requireStartActor, type RunActor } from './run-authorization';
 import {
   projectAmbiguousRefusal,
@@ -211,20 +215,28 @@ export function openedBy(
 
 /**
  * What a lift or allow left and started: `stillHeld` and `waitingHosts` as `openedBy` reads
- * them at the write, then the hosts the drain after it drained and the drains that failed.
+ * them at the write, then the hosts the drain after it drained, the drains that failed, and
+ * `undrainedHosts`: the `waitingHosts` that drain did not cover, which wait for their own
+ * host's drain.
  */
 const opened = {
   stillHeld: z.array(heldStartSchema),
   waitingHosts: z.array(z.string()),
   drainedHosts: z.array(z.string()),
   failures: z.array(queuedStartDrainFailureSchema),
+  undrainedHosts: z.array(z.string()),
 };
 
 /** Read what the write opened against `before`, then drain what it let start. */
 async function startOpened(deps: HoldDeps, before: readonly HeldStart[]) {
   const left = openedBy(before, await deps.holds.store.listHeldStarts());
   const drained = await deps.drainQueuedStarts();
-  return { ...left, drainedHosts: drained.hostIds, failures: drained.failures };
+  return {
+    ...left,
+    drainedHosts: drained.hostIds,
+    failures: drained.failures,
+    undrainedHosts: undrainedHosts(left.waitingHosts, drained),
+  };
 }
 
 export const setHoldInputSchema = z

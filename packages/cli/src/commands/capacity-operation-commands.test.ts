@@ -95,6 +95,7 @@ test('a raise on a full resource starts its queued start before the command retu
     drainedHosts: [HOST],
     failures: [],
     slot: { limit: 2, source: 'install_config', queued: [] },
+    undrainedHosts: [],
   });
   expect(status).toBe(0);
   expect(queuedStarts()).toEqual([{ requestId: waiting.launch.run.id, hostId: HOST }]);

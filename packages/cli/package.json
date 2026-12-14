@@ -203,7 +203,6 @@
       "src/utils/cli-program-arguments.test.ts",
       "src/utils/run-job-escape.test.ts",
       "src/utils/tracker-exit.test.ts",
-      "src/utils/install-hosts.test.ts",
       "src/utils/github-release.test.ts"
     ],
     [

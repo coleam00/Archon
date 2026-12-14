@@ -314,15 +314,17 @@ describe('server resource-start host', () => {
         ...sqlHost.deps,
         store: {
           ...sqlHost.deps.store,
-          listQueuedResourceStartsForHost: async () => {
-            throw new Error('the queue did not read');
-          },
+          // A damaged receipt is collected into the pass's ResourceStartDrainError, whose own
+          // message is only a count: the report gives the reason inside it, as the CLI does.
+          listPendingStartBindings: async () => [
+            { document: 'receipt-1', error: new Error('receipt receipt-1 does not parse') },
+          ],
         },
       },
     });
     expect(await broken.drain()).toEqual({
       hostIds: [],
-      failures: [{ hostId: HOST_ID, error: 'the queue did not read' }],
+      failures: [{ hostId: HOST_ID, error: 'receipt receipt-1 does not parse' }],
     });
   });
   test('a version-1 queued launch delivers output and metadata to its real conversation', async () => {

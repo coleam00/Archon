@@ -20,6 +20,7 @@ test('a lift says drained only of the hosts whose drain ran, and names the retry
       waitingHosts: ['ran', 'failed', 'other'],
       drainedHosts: ['ran'],
       failures: [{ hostId: 'failed', error: 'the executor did not start' }],
+      undrainedHosts: ['other'],
     },
     store
   );
@@ -28,6 +29,6 @@ test('a lift says drained only of the hosts whose drain ran, and names the retry
   expect(lines.filter(line => line.includes('Drained'))).toHaveLength(1);
   expect(text).toContain('archon trigger drain --host failed');
   expect(text).toContain('the executor did not start');
-  // A waiting host neither drained nor failed is another machine's.
+  // An undrained host is another machine's.
   expect(lines.find(line => line.includes('other'))).toContain('no trigger file here names');
 });
