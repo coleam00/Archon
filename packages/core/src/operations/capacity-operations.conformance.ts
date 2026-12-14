@@ -157,6 +157,7 @@ export function capacityConformance(host: ConformanceHost): void {
             holders: expect.arrayContaining([held, first, second].map(holder)),
             queued: [],
           },
+          undrainedHosts: [],
         },
       });
       expect(await statusOf(held)).toBe('running');
@@ -189,6 +190,7 @@ export function capacityConformance(host: ConformanceHost): void {
             holders: expect.arrayContaining(held.map(holder)),
             queued: [queued(waiting)],
           },
+          undrainedHosts: [],
         },
       });
       for (const runId of held) expect(await statusOf(runId)).toBe('running');

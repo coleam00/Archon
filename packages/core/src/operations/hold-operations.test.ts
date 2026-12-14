@@ -144,6 +144,7 @@ describe('a lift drains the queued starts after the write', () => {
         waitingHosts: [],
         drainedHosts: ['h1'],
         failures: [{ hostId: 'h2', error: 'the queue did not read' }],
+        undrainedHosts: [],
       },
     });
     expect(fake.calls).toEqual(['lift', 'drain']);

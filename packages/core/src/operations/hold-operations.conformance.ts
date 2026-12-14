@@ -120,6 +120,7 @@ export function holdConformance(host: ConformanceHost): void {
           waitingHosts: expect.any(Array),
           drainedHosts: [host.hostId],
           failures: [],
+          undrainedHosts: expect.not.arrayContaining([host.hostId]),
         },
       });
       expect(await call('hold-lift', {})).toEqual(refused('nothing_to_lift'));
@@ -176,6 +177,7 @@ export function holdConformance(host: ConformanceHost): void {
           waitingHosts: expect.arrayContaining([hostId]),
           drainedHosts: [host.hostId],
           failures: [],
+          undrainedHosts: expect.not.arrayContaining([host.hostId]),
         },
       });
       expect(await host.store.holdsKeeping({ projectKey: key, itemKey: 'hold-item' })).toEqual([]);
@@ -203,6 +205,7 @@ export function holdConformance(host: ConformanceHost): void {
           waitingHosts: expect.any(Array),
           drainedHosts: [host.hostId],
           failures: [],
+          undrainedHosts: expect.not.arrayContaining([host.hostId]),
         },
       });
       expect(await host.store.holdsKeeping({ projectKey: key })).toEqual([]);
@@ -230,6 +233,7 @@ export function holdConformance(host: ConformanceHost): void {
           waitingHosts: expect.not.arrayContaining([hostId]),
           drainedHosts: [host.hostId],
           failures: [],
+          undrainedHosts: expect.not.arrayContaining([host.hostId]),
         },
       });
 
@@ -249,6 +253,7 @@ export function holdConformance(host: ConformanceHost): void {
           waitingHosts: expect.any(Array),
           drainedHosts: [host.hostId],
           failures: [],
+          undrainedHosts: expect.not.arrayContaining([host.hostId]),
         },
       });
       expect(await call('hold-allow', { project: 'conformance', item: 'a' })).toMatchObject({
@@ -272,6 +277,7 @@ export function holdConformance(host: ConformanceHost): void {
           waitingHosts: expect.any(Array),
           drainedHosts: [host.hostId],
           failures: [],
+          undrainedHosts: expect.not.arrayContaining([host.hostId]),
         },
       });
 
@@ -286,6 +292,7 @@ export function holdConformance(host: ConformanceHost): void {
           waitingHosts: expect.arrayContaining([hostId]),
           drainedHosts: [host.hostId],
           failures: [],
+          undrainedHosts: expect.not.arrayContaining([host.hostId]),
         },
       });
     });
@@ -338,6 +345,7 @@ export function holdConformance(host: ConformanceHost): void {
           waitingHosts: expect.arrayContaining([host.hostId]),
           drainedHosts: [host.hostId],
           failures: [],
+          undrainedHosts: expect.not.arrayContaining([host.hostId]),
         },
       });
       // The lift's drain admitted it: it holds the second slot.

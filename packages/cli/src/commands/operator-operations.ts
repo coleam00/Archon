@@ -15,7 +15,11 @@ import {
 } from '@archon/core/operations/attention-queue';
 import { deleteProject } from '@archon/core/operations/project-delete';
 import { FileStoreUnsupportedError } from '@archon/workflows/file-store';
-import type { QueuedStartDrain } from '@archon/core/operations/queued-start-drain';
+import {
+  drainFailureReasons,
+  queuedStartDrainOf,
+  type QueuedStartDrain,
+} from '@archon/core/operations/queued-start-drain';
 import type { RunOperationDeps } from '@archon/core/operations/run-operations';
 import { homeBackupInstall, type HomeBackupDeps } from '@archon/core/operations/home-backup';
 import {
@@ -43,7 +47,6 @@ import type { WorkflowHost } from '@archon/core/workflows/host-store';
 import type { IWorkflowStore } from '@archon/workflows/store';
 import { cliActor } from '../utils/calling-node';
 import { readDataFile } from '../utils/data-file';
-import { drainFailureReasons } from '../utils/install-hosts';
 import { startWrittenStarts } from '../utils/workflow-host';
 import { writeJsonLine } from '../utils/stdout';
 import { inputFlag } from '../args';
@@ -313,12 +316,11 @@ async function refuseOnFileStore(): Promise<never> {
  * start reads the trusted forge env, so the drain builds its own executing host.
  */
 async function drainInstallStarts(forgeTrustedEnv: NodeJS.ProcessEnv): Promise<QueuedStartDrain> {
-  const [{ createCliWorkflowHost }, { spawnAdmitted }, { drainInstallHosts, queuedStartDrainOf }] =
-    await Promise.all([
-      import('../utils/workflow-host'),
-      import('../utils/spawn-admitted'),
-      import('../utils/install-hosts'),
-    ]);
+  const [{ createCliWorkflowHost }, { spawnAdmitted }, { drainInstallHosts }] = await Promise.all([
+    import('../utils/workflow-host'),
+    import('../utils/spawn-admitted'),
+    import('../utils/install-hosts'),
+  ]);
   const host = await createCliWorkflowHost({ forgeTrustedEnv });
   return queuedStartDrainOf(
     await drainInstallHosts(host, {
