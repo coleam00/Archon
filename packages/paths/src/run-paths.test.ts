@@ -1,6 +1,9 @@
 import { describe, test, expect, beforeEach } from 'bun:test';
 import { homedir } from 'os';
 import { join, resolve, sep } from 'path';
+
+// Resolved like getArchonHome resolves it, so the expectations hold on Windows too.
+const CUSTOM_HOME = resolve('/custom/archon');
 import { createHash } from 'node:crypto';
 import { getProjectRoot, getProjectStoragePaths, getStoragePathsForRoot } from './project-paths';
 import {
@@ -21,11 +24,11 @@ describe('run-paths', () => {
     beforeEach(() => {
       delete process.env.WORKSPACE_PATH;
       delete process.env.ARCHON_DOCKER;
-      process.env.ARCHON_HOME = '/custom/archon';
+      process.env.ARCHON_HOME = CUSTOM_HOME;
     });
 
     test('keeps a trusted persisted root when the codebase was renamed', () => {
-      const root = join('/custom/archon', 'workspaces', 'acme', 'original');
+      const root = join(CUSTOM_HOME, 'workspaces', 'acme', 'original');
       expect(
         resolveRunStorageRoot(
           { output_root: root },
@@ -40,7 +43,7 @@ describe('run-paths', () => {
           { output_root: '/previous/archon/home/workspaces/_local/workspace' },
           { kind: 'repo', name: 'workspace', default_cwd: '/home/u/workspace' }
         )
-      ).toBe(join('/custom/archon', 'workspaces', '_local', 'workspace'));
+      ).toBe(join(CUSTOM_HOME, 'workspaces', '_local', 'workspace'));
     });
 
     test('rejects an untrusted root when no codebase can re-derive it', () => {
@@ -52,12 +55,12 @@ describe('run-paths', () => {
     beforeEach(() => {
       delete process.env.WORKSPACE_PATH;
       delete process.env.ARCHON_DOCKER;
-      process.env.ARCHON_HOME = '/custom/archon';
+      process.env.ARCHON_HOME = CUSTOM_HOME;
     });
 
     test('composes artifacts/runs/<id> under a project root', () => {
       expect(getRunArtifactsDirForRoot(getProjectRoot('acme', 'widget'), 'run-1')).toBe(
-        join('/custom/archon', 'workspaces', 'acme', 'widget', 'artifacts', 'runs', 'run-1')
+        join(CUSTOM_HOME, 'workspaces', 'acme', 'widget', 'artifacts', 'runs', 'run-1')
       );
     });
 
@@ -65,7 +68,7 @@ describe('run-paths', () => {
       const root = getProjectStoragePaths({ kind: 'cwd', cwd: '/home/u/scratch' }).root;
       expect(getRunArtifactsDirForRoot(root, 'run-1')).toBe(
         join(
-          '/custom/archon',
+          CUSTOM_HOME,
           'workspaces',
           '@cwd',
           `scratch-${cwdDigest('/home/u/scratch')}`,
@@ -81,11 +84,11 @@ describe('run-paths', () => {
     beforeEach(() => {
       delete process.env.WORKSPACE_PATH;
       delete process.env.ARCHON_DOCKER;
-      process.env.ARCHON_HOME = '/custom/archon';
+      process.env.ARCHON_HOME = CUSTOM_HOME;
     });
 
     test('composes a transcript path from a persisted project root', () => {
-      const root = join('/custom/archon', 'workspaces', 'acme', 'widget');
+      const root = join(CUSTOM_HOME, 'workspaces', 'acme', 'widget');
       expect(getRunLogPathForRoot(root, 'run-1')).toBe(join(root, 'logs', 'run-1.jsonl'));
     });
   });
@@ -94,11 +97,11 @@ describe('run-paths', () => {
     beforeEach(() => {
       delete process.env.WORKSPACE_PATH;
       delete process.env.ARCHON_DOCKER;
-      process.env.ARCHON_HOME = '/custom/archon';
+      process.env.ARCHON_HOME = CUSTOM_HOME;
     });
 
     test('composes a run source path beside, not inside, the run artifacts', () => {
-      const root = join('/custom/archon', 'workspaces', 'acme', 'widget');
+      const root = join(CUSTOM_HOME, 'workspaces', 'acme', 'widget');
       const source = getRunWorkflowSourceDirForRoot(root, 'run-1');
       expect(source).toBe(join(root, 'workflow-source', 'runs', 'run-1'));
       // The failure this guards: a capture placed under `$ARTIFACTS_DIR` is handed to

@@ -187,7 +187,7 @@ async function handOffToInstalledEngine(
   engine: LoadedEngine
 ): Promise<void> {
   const log = createLogger('cli.run-end-drain');
-  const [{ installHosts }, { startTriggerExecutor }, { DETACHED_RUN_OWNER_ENV }, { mkdir }] =
+  const [{ installHosts }, { startTriggerExecutor }, { detachedChildEnv }, { mkdir }] =
     await Promise.all([
       import('./install-hosts'),
       import('./run-job-escape'),
@@ -204,8 +204,7 @@ async function handOffToInstalledEngine(
         {
           args: ['trigger', 'drain', '--host', hostId],
           cwd: getArchonHome(),
-          // The drain owns no run; empty, not deleted, so `.env` loading cannot restore it.
-          env: { ...process.env, ARCHON_HOME: getArchonHome(), [DETACHED_RUN_OWNER_ENV]: '' },
+          env: detachedChildEnv(false),
           log: join(logDirectory, `run-end-drain-${runId}.log`),
         },
         engine.programArguments

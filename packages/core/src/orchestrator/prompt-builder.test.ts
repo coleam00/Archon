@@ -10,7 +10,7 @@ import {
   formatProjectSection,
   type LaunchChannel,
 } from './prompt-builder';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import type { Codebase, Conversation } from '../types';
 import type { WorkflowDefinition } from '@archon/workflows/schemas/workflow';
 
@@ -309,16 +309,16 @@ describe('workspaces root in the prompt', () => {
   test.each([
     {
       install: 'custom ARCHON_HOME',
-      env: { ARCHON_HOME: join('/srv', 'archon-data') },
-      root: join('/srv', 'archon-data', 'workspaces'),
+      env: { ARCHON_HOME: resolve('/srv', 'archon-data') },
+      root: join(resolve('/srv', 'archon-data'), 'workspaces'),
     },
     { install: 'Docker', env: { ARCHON_DOCKER: 'true' }, root: join('/.archon', 'workspaces') },
     {
       // A Windows home such as C:\Users\Jane Doe puts a space in the root, so the
       // clone destination must stay one shell word.
       install: 'ARCHON_HOME with a space',
-      env: { ARCHON_HOME: join('/srv', 'archon data') },
-      root: join('/srv', 'archon data', 'workspaces'),
+      env: { ARCHON_HOME: resolve('/srv', 'archon data') },
+      root: join(resolve('/srv', 'archon data'), 'workspaces'),
     },
   ])('$install: every prompt names the runtime root', async ({ env, root }) => {
     for (const key of envKeys) delete process.env[key];
