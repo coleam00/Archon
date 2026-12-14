@@ -31,7 +31,7 @@ import {
   createScratchWorkflowStore,
 } from '../test-support/workflow-store';
 import { stateCommand } from './state';
-import { workflowAttentionCommand, workflowAttentionLabelCommand } from './workflow-attention';
+import { workflowAttentionCommand } from './workflow-attention';
 import { workflowNoticeCommand } from './workflow-notice';
 import { emitWorkflowNotice, WORKFLOW_NOTICE_LIMITS } from '@archon/workflows/workflow-notice';
 import * as workflowCommands from './workflow';
@@ -217,35 +217,12 @@ test('the queue scopes by project the way archon state names it, across a rename
       .sort()
   ).toEqual([current, unregistered].sort());
 
-  const labeled = await captured(() =>
-    workflowAttentionLabelCommand(
-      host,
-      unregistered,
-      `pause-${unregistered}`,
-      ['class=ci-other'],
-      ['ci'],
-      true,
-      scratchDir
-    )
-  );
-  expect(labeled).toEqual({
-    code: 0,
-    json: {
-      ok: true,
-      action: 'attention_label',
-      runId: unregistered,
-      occurrence: `pause-${unregistered}`,
-      revision: 2,
-      labels: { class: 'ci-other' },
-    },
-  });
-  const stale = await captured(() =>
-    workflowAttentionLabelCommand(host, unregistered, 'pause-old', ['a=b'], [], true, scratchDir)
-  );
-  expect(stale.code).toBe(1);
-  expect(stale.json).toMatchObject({
-    ok: false,
-    error: expect.stringContaining(`awaiting occurrence 'pause-${unregistered}'`),
+  // A relabel after the wait opened: the open count shows it, the count by events does not.
+  await store.labelAttentionWait(unregistered, {
+    pauseId: `pause-${unregistered}`,
+    set: { class: 'ci-other' },
+    unset: ['ci'],
+    via: 'cli',
   });
 
   const counts = await captured(() =>
@@ -320,10 +297,6 @@ test('the queue scopes by project the way archon state names it, across a rename
     workflowAttentionCommand(host, subdir, prefix, { json: true, labels: [] })
   );
   expect(byPrefix).toMatchObject({ code: 0, json: { ok: true, runId: current } });
-  const labeledByPrefix = await captured(() =>
-    workflowAttentionLabelCommand(host, prefix, `pause-${current}`, ['seen=yes'], [], true, subdir)
-  );
-  expect(labeledByPrefix).toMatchObject({ code: 0, json: { ok: true, runId: current } });
 });
 
 /** The JSON lines a long-running command writes until `stopWhen` holds, then SIGTERM. */

@@ -24,8 +24,10 @@ const echo = operationOver<object>()(
       input: {
         value: { kind: 'string', value: '<value>', description: 'The value to echo' },
         times: { kind: 'integer', value: '<n>', description: 'How many times to echo it' },
+        tag: { kind: 'pairs', value: '<k=v>', description: 'A tag to echo; repeatable' },
       },
-      usage: 'Usage: archon test echo --value <value> [--times <n>] | --data-file <path|->',
+      usage:
+        'Usage: archon test echo --value <value> [--times <n>] [--tag <k=v>]... | --data-file <path|->',
     },
     http: {
       method: 'post',
@@ -36,13 +38,20 @@ const echo = operationOver<object>()(
     },
   },
   {
-    input: z.strictObject({ value: z.string().min(1), times: z.number().int().min(1).optional() }),
-    result: z.object({ value: z.string() }),
+    input: z.strictObject({
+      value: z.string().min(1),
+      times: z.number().int().min(1).optional(),
+      tag: z.record(z.string(), z.string()).optional(),
+    }),
+    result: z.object({ value: z.string(), tag: z.record(z.string(), z.string()).optional() }),
     refusals: { set: echoRefusals, codes: ['echo_refused'] },
-    run: async (_deps, { value, times = 1 }) =>
+    run: async (_deps, { value, times = 1, tag }) =>
       value === 'no'
         ? echoRefusals.refuse({ code: 'echo_refused', message: `The echo refuses '${value}'.` })
-        : { ok: true, result: { value: value.repeat(times) } },
+        : {
+            ok: true,
+            result: { value: value.repeat(times), ...(tag === undefined ? {} : { tag }) },
+          },
   }
 );
 
