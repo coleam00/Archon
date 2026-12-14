@@ -139,7 +139,6 @@ export const COMMAND_FLAGS: Readonly<Record<string, Flags>> = {
   'validate workflows': ['workflow-source'],
   version: [],
   workflow: [],
-  'workflow abandon': [CHAT, 'item', 'all-runs'],
   'workflow artifacts': [CHAT],
   'workflow attention': [
     CHAT,

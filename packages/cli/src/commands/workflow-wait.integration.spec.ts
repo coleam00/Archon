@@ -23,7 +23,6 @@ import { probeRunOwner, requestRunLiveOwnerStop } from '@archon/core/services/ru
 import { requestDetachedRunStop } from '@archon/core/services/run-owner-stop';
 import { signalWorkflowWait } from '@archon/core/db/workflows';
 import { captureCommand, captureWorkflowCommand } from '../test-support/command';
-import { workflowAbandonCommand } from './workflow-control';
 import { operatorOperationCommand } from './operator-operations';
 import { workflowContinuationCommand } from './workflow-continuations';
 import { detachedRunLogPath } from './workflow-detach';
@@ -599,7 +598,9 @@ describe('archon workflow wait against a detached run', () => {
     expect(readRunStatus(fixture.archonHome, runId)).toBe('running');
 
     await control(fixture, async host => {
-      expect(await workflowAbandonCommand(host, runId)).toBe(0);
+      expect(
+        await operatorOperationCommand(host, 'run_abandon', { run: runId }, false, process.env)
+      ).toBe(0);
     });
     expect(readRunStatus(fixture.archonHome, runId)).toBe('cancelled');
     activeRunIds.delete(runId);

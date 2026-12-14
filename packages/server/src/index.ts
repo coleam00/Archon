@@ -177,7 +177,7 @@ export async function startServer(opts: ServerOptions = {}): Promise<void> {
   // Per AGENTS.md "Do not guess lifecycle ownership":
   // surface ambiguous state to users and provide a one-click action instead.
   // Users transition a stuck `running` row via the per-row Cancel/Abandon
-  // buttons in the Web UI dashboard, or `archon workflow abandon <run-id>`.
+  // buttons in the Web UI dashboard, or `archon workflow abandon --run <run-id>`.
   // (`archon workflow cleanup` is a separate command that deletes OLD terminal
   // rows for disk hygiene — it does not handle stuck `running` rows.)
   // See #1216.

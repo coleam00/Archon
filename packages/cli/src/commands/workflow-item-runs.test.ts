@@ -1,6 +1,5 @@
 /**
- * `--item <key>` on wait and abandon: which runs the verb acts on, and the refusals that keep
- * the engine from choosing between runs.
+ * `--item <key>` on wait: which runs it waits on, and the refusals when the item names none.
  */
 import {
   mockWaitForRunAttention,
@@ -12,7 +11,7 @@ import {
 import { describe, it, expect, beforeEach, afterEach, spyOn, mock } from 'bun:test';
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
-import { workflowAbandonItemCommand, workflowWaitItemCommand } from './workflow-item-runs';
+import { workflowWaitItemCommand } from './workflow-item-runs';
 
 type ItemRunRow =
   | Pick<WorkflowRun, 'id' | 'workflow_name' | 'status' | 'started_at'>
@@ -29,10 +28,7 @@ const run = (id: string, status: WorkflowRun['status']): ItemRunRow => ({
   started_at: new Date('2026-11-16T10:00:00.000Z'),
 });
 
-function itemHost(runs: ItemRunRow[]): {
-  host: WorkflowHost;
-  abandonWorkflow: ReturnType<typeof mock>;
-} {
+function itemHost(runs: ItemRunRow[]): { host: WorkflowHost } {
   const host = createTestWorkflowHost();
   host.deps.store.getItemRuns = async () =>
     ({
@@ -40,18 +36,10 @@ function itemHost(runs: ItemRunRow[]): {
       runs,
       descendantIds: [],
     }) as unknown as Awaited<ReturnType<WorkflowHost['deps']['store']['getItemRuns']>>;
-  const abandonWorkflow = mock(async (id: string) => ({
-    run: { id, workflow_name: 'implement' },
-    cascadeFailures: 0,
-    blockedParentRunId: null,
-    owner: { kind: 'stopped', pid: 7 },
-  }));
-  host.operations.abandonWorkflow =
-    abandonWorkflow as unknown as typeof host.operations.abandonWorkflow;
-  return { host, abandonWorkflow };
+  return { host };
 }
 
-describe('wait and abandon --item', () => {
+describe('wait --item', () => {
   let consoleSpy: ReturnType<typeof spyOn>;
   let stderrSpy: ReturnType<typeof spyOn>;
   let stdoutSpy: ReturnType<typeof spyOn>;
@@ -76,66 +64,15 @@ describe('wait and abandon --item', () => {
     (codebaseDb.findCodebaseByDefaultCwd as ReturnType<typeof mock>).mockResolvedValue(null);
   });
 
-  it('abandon refuses and lists the runs when several are live, and --all-runs acts on each in start order', async () => {
-    const { host, abandonWorkflow } = itemHost([run('a', 'running'), run('b', 'paused')]);
-
-    expect(await workflowAbandonItemCommand(host, 'issue-42', '/test/path', { json: true })).toBe(
-      1
-    );
-    expect(abandonWorkflow).not.toHaveBeenCalled();
-    expect(JSON.parse(firstJsonPayload(stdoutSpy))).toMatchObject({
-      ok: false,
-      action: 'abandon',
-      reason: 'several_runs',
-      runs: [{ id: 'a' }, { id: 'b' }],
-    });
-
-    abandonWorkflow.mockImplementationOnce(async () => {
-      throw new Error('owner did not stop');
-    });
-    expect(
-      await workflowAbandonItemCommand(host, 'issue-42', '/test/path', {
-        json: true,
-        allRuns: true,
-      })
-    ).toBe(1);
-    expect(abandonWorkflow.mock.calls.map(call => call[0])).toEqual(['a', 'b']);
-  });
-
-  it('abandon acts on the live run, not on a failed one', async () => {
-    const { host, abandonWorkflow } = itemHost([run('broke', 'failed'), run('gate', 'paused')]);
-
-    expect(await workflowAbandonItemCommand(host, 'issue-42', '/test/path')).toBe(0);
-
-    expect(abandonWorkflow.mock.calls.map(call => call[0])).toEqual(['gate']);
-    expect(consoleSpy).toHaveBeenCalledWith('Abandoned workflow run: gate');
-  });
-
-  it('refuses with no_run when no run on the item is in a state the verb applies to', async () => {
-    const { host, abandonWorkflow } = itemHost([run('done', 'completed')]);
-
-    expect(await workflowAbandonItemCommand(host, 'issue-42', '/test/path', { json: true })).toBe(
-      1
-    );
-
-    expect(abandonWorkflow).not.toHaveBeenCalled();
-    expect(JSON.parse(firstJsonPayload(stdoutSpy))).toMatchObject({
-      reason: 'no_run',
-      runs: [{ id: 'done', status: 'completed' }],
-    });
-  });
-
   it('refuses the whole item when one of its runs cannot be read', async () => {
-    const { host, abandonWorkflow } = itemHost([
+    const { host } = itemHost([
       run('live', 'running'),
       { type: 'degraded', reason: 'run_unreadable', runId: 'lost' },
     ]);
 
-    expect(await workflowAbandonItemCommand(host, 'issue-42', '/test/path', { json: true })).toBe(
-      1
-    );
+    expect(await workflowWaitItemCommand(host, 'issue-42', '/test/path', { json: true })).toBe(1);
 
-    expect(abandonWorkflow).not.toHaveBeenCalled();
+    expect(mockWaitForRunAttention).not.toHaveBeenCalled();
     expect(JSON.parse(firstJsonPayload(stdoutSpy))).toMatchObject({ reason: 'unreadable' });
   });
 

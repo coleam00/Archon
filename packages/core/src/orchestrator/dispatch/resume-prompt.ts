@@ -3,6 +3,7 @@ import {
   spellWorkflowChatCommand,
   spellWorkflowCommand,
   type WorkflowCommandSurface,
+  spellRunCommand,
 } from '@archon/workflows/deps';
 
 const FAILED_RUN_PROMPT_PREVIEW_MAX = 160;
@@ -60,7 +61,7 @@ export function buildFailedRunResumePrompt(
     '',
     `**2. Discard the ${stateLabel} run, then start fresh with your current message:**`,
     '```',
-    spellWorkflowCommand(surface, `abandon ${resumableRun.id}`),
+    spellRunCommand(surface, 'abandon', resumableRun.id),
     '```',
     'then re-run your command:',
     '```',

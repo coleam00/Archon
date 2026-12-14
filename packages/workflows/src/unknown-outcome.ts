@@ -31,7 +31,7 @@ import {
 } from './store';
 import type { ResumeClaimCursor } from './store/continuation-cursors';
 import { readNodeRow } from './node-record-reader';
-import { spellWorkflowCommand, type WorkflowCommandSurface } from './deps';
+import { spellWorkflowCommand, type WorkflowCommandSurface, spellRunCommand } from './deps';
 import { foldRunNodeStates, type TerminalRecordEvent } from './terminal-record';
 
 const NODE_STATE_TYPES: ReadonlySet<string> = new Set(NODE_STATE_EVENT_TYPES);
@@ -135,7 +135,7 @@ export function unknownOutcomeStopMessage(
     `Workflow '${workflowName}' stopped: ${cause}, so nothing continues the run by itself.${rerun} ` +
     `Check what ${them} did, then resume it ` +
     `(${spellWorkflowCommand(surface, `resume ${runId}`)}) or abandon it ` +
-    `(${spellWorkflowCommand(surface, `abandon ${runId}`)}).`
+    `(${spellRunCommand(surface, 'abandon', runId)}).`
   );
 }
 
