@@ -351,7 +351,7 @@ test('legacy relative registration fails with recovery guidance', async () => {
       ['workflow', 'run', 'probe'],
       ['workflow', 'run', 'probe', '--no-worktree'],
       ['workflow', 'run', 'probe', '--detach'],
-      ['isolation', 'cleanup', '7'],
+      ['isolation', 'cleanup', '--days', '7'],
     ]) {
       const legacy = await run(args);
       expect(legacy.status, legacy.output).not.toBe(0);

@@ -124,7 +124,11 @@ async function initRepo(path: string): Promise<void> {
 }
 
 /** Insert a run that uses `path`, as a run reusing the checkout would. */
-async function seedRunAt(path: string | null, status: string): Promise<string> {
+async function seedRunAt(
+  path: string | null,
+  status: string,
+  project: string | null = codebaseId
+): Promise<string> {
   const id = randomUUID();
   await db.query(
     `INSERT INTO remote_agent_conversations (id, platform_type, platform_conversation_id)
@@ -135,7 +139,7 @@ async function seedRunAt(path: string | null, status: string): Promise<string> {
     `INSERT INTO remote_agent_workflow_runs
        (id, conversation_id, workflow_name, user_message, status, metadata, codebase_id, working_path)
      VALUES ($1, $1, 'test-wf', 'test', $2, '{}', $3, $4)`,
-    [id, status, codebaseId, path]
+    [id, status, project, path]
   );
   return id;
 }
@@ -2614,8 +2618,9 @@ describe('a checkout someone holds is never removed', () => {
       '../../operations/project-delete'
     );
     const { clone, restore } = await asManagedClone();
-    // Host paths: `repo-sibling` shares the clone's prefix but is not inside it.
-    const sibling = await seedRunAt(`${clone}-sibling`, 'running');
+    // Host paths: `repo-sibling` shares the clone's prefix but is not inside it. The sibling's
+    // run belongs to no project: any live run of the project itself holds it, wherever it works.
+    const sibling = await seedRunAt(`${clone}-sibling`, 'running', null);
     await mkdir(join(clone, 'src'));
     const inside = await seedRunAt(join(clone, 'src'), 'running');
     try {
