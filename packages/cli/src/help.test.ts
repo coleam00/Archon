@@ -718,7 +718,7 @@ Commands:
                              With --item: the item's pending, running or paused run; refuses when several are
                              A refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }
   workflow end-turn <run-id> Record a request to end stalled tools or reported work
-  workflow answer --ref <ref> Answer a paused gate or attention wait, or an ask, by its ref
+  workflow answer --ref <ref> Answer a paused attention wait, or an ask, by its ref
   workflow withdraw --ref <ref> Withdraw an ask, or the open waits (wait:<run-id>), a completed run left;
                              it closes unanswered
   workflow label --ref <ref> Set or remove labels on the attention wait a ref names; only a paused run's
@@ -860,7 +860,6 @@ Options:
                              Reached child workflows need authored stubs unless fan-out items resolve to [].
   --exec-code                Execute trusted unstubbed bash/script bodies and loop until_bash probes locally during --dry-run, even with --default-stubs.
                              Explicit stubs suppress bodies, not probes; default is no code execution.
-  --pause-at-gates           Stop a dry-run at approval gates instead of auto-approving
   --providers <ids>          Add comma-separated maintained providers, skipping the setup provider question
   --spawn                    Open setup wizard in a new terminal window (for setup command)
   --quiet, -q                Log warnings and errors only (the default except for serve)
@@ -868,7 +867,7 @@ Options:
   --json                     Output machine-readable JSON (list/status/get/artifacts/wait/attention/runs/answer/cancel/pause/abandon/resume, project list/add/config)
   --events                   For verbose JSON status/get: output raw event rows instead of node summaries
   --as <name>                For 'workflow answer/rule/end/link': the name the answerer declares for itself,
-                             recorded with an attention wait's answer, a ruling, an end or a link as a claim (never checked; refused at a gate)
+                             recorded with an attention wait's answer, a ruling, an end or a link as a claim (never checked)
   --detach                   Run 'workflow run' in a detached background child
   --no-wait                  For 'workflow run': refuse instead of waiting, naming the holding run when another run
                              holds the checkout or another run of the workflow on the same --item is not terminal,

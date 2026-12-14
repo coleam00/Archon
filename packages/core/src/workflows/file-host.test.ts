@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { pauseAtAttention } from '../test/pause-at-attention';
 import { drainResourceStartHost, ResourceStartDrainError } from './resource-start-host';
 import type { PreparedWorkflowLaunch } from '@archon/workflows/schemas/resource-start';
 import { afterEach, expect, expectTypeOf, mock, spyOn, test } from 'bun:test';
@@ -218,7 +219,7 @@ test.each(['failed', 'paused'] as const)(
     });
     await store.claimPendingWorkflowRun(run.id);
     if (status === 'failed') await store.failWorkflowRun(run.id, 'boom');
-    else await store.pauseWorkflowRun(run.id, { nodeId: 'gate', pauseId: 'pause', message: 'Go?' });
+    else await pauseAtAttention(store, run.id);
     await host.records.isolation.withCheckoutRemoval(env, { force: true }, markDestroyed =>
       markDestroyed()
     );

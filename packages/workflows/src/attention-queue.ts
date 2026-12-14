@@ -14,6 +14,7 @@ import {
   type AttentionRead,
 } from './schemas/attention-degraded';
 import {
+  isRemovedPauseReason,
   queuedRunAttention,
   runAttention,
   type QueuedRunAttention,
@@ -476,7 +477,12 @@ export type AttentionItemRefRead = (
   run?: WorkflowRun;
 };
 
-/** Read the item `ref` names: an item no run holds, or else the item of the run it names. */
+/**
+ * Read the item `ref` names: an item no run holds, or else the item of the run it names. A
+ * run an older version paused at a removed pause shape (`isRemovedPauseReason`) is one item
+ * whatever pause its ref names: an old `legacy:` or gate ref reads that item, with its reason
+ * and `abandon`, never as moved. Every operation that takes a ref reads it here.
+ */
 export async function readAttentionQueueItemByRef(
   source: AttentionQueueSource,
   ref: string
@@ -492,7 +498,9 @@ export async function readAttentionQueueItemByRef(
   const read = await readRunAndItems(source, runId);
   if (read === undefined) return { kind: 'unknown' };
   const { run, items } = read;
-  const named = items.find(item => item.ref === ref);
+  const named =
+    items.find(item => item.ref === ref) ??
+    items.find(item => item.kind === 'unreadable' && isRemovedPauseReason(item.reason));
   if (named !== undefined) return { kind: 'found', item: named, run };
   const [other] = items;
   return other === undefined ? { kind: 'none', run } : { kind: 'moved', item: other, run };

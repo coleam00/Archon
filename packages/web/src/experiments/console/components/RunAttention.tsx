@@ -1,7 +1,5 @@
 import type { ReactElement } from 'react';
-import { ApprovalContext } from './ApprovalContext';
-import { ApprovalPanel } from './ApprovalPanel';
-import { AttentionAnswerPanel, isLegacyAttention } from './AttentionAnswerPanel';
+import { AttentionAnswerPanel } from './AttentionAnswerPanel';
 import { OperatorPauseHint } from './OperatorPauseHint';
 import { OwnerObservationHint } from './OwnerObservationHint';
 import { ToolCallAttentionSection } from './ToolCallAttentionSection';
@@ -15,29 +13,10 @@ import { useStuckRun } from '../lib/use-stuck-run';
 type RunWait = NonNullable<Run['wait']>;
 type AttentionWait = Extract<NonNullable<Run['attention']>, { kind: 'attention' }>;
 
-function AttentionActionButtons({
-  attention,
-  actions,
-}: {
-  attention: AttentionWait;
-  actions: RunActions;
-}): ReactElement {
+function AttentionActionButtons({ actions }: { actions: RunActions }): ReactElement {
   const { busy, error, notice, resumeRefused, call } = actions;
   return (
     <span className="flex flex-wrap items-center gap-2">
-      {isLegacyAttention(attention) && resumeRefused?.closed !== true ? (
-        <button
-          type="button"
-          onClick={event => {
-            event.stopPropagation();
-            void call('resume');
-          }}
-          disabled={busy !== null}
-          className="rounded bg-warning/15 px-2 py-1 font-semibold text-warning hover:bg-warning/25 disabled:opacity-50"
-        >
-          {busy === 'resume' ? 'Resuming…' : 'Resume'}
-        </button>
-      ) : null}
       <button
         type="button"
         onClick={event => {
@@ -70,7 +49,7 @@ function AttentionRows({
       <span className="font-mono text-text-tertiary">answer</span>
       <span className="flex flex-col gap-1">
         <AttentionAnswerPanel run={run} attention={attention} />
-        <AttentionActionButtons attention={attention} actions={actions} />
+        <AttentionActionButtons actions={actions} />
       </span>
     </>
   );
@@ -126,58 +105,23 @@ function WaitPanel({
   );
 }
 
-/**
- * Resolved gate awaiting auto-resume — the run is still 'paused' in the DB for the
- * second or so between approve/reject and the executor flipping it to running. Shows
- * a hint instead of stale gate buttons.
- */
-function GateResolvedHint({
-  gateResolved,
+/** Paused-run surface: the wait the run sits at. */
+function PausedRunSection({
+  run,
+  actions,
 }: {
-  gateResolved: NonNullable<Run['gateResolved']>;
-}): ReactElement {
-  return (
-    <div className="mt-2 flex items-center gap-2 rounded border border-border bg-surface-hover/40 px-3 py-2 text-console-12 text-text-secondary">
-      <span aria-hidden className="inline-block animate-pulse leading-none">
-        ▸
-      </span>
-      <span>
-        {gateResolved === 'approved'
-          ? 'Approved — resuming…'
-          : 'Rejected — running on-reject rework…'}
-      </span>
-    </div>
-  );
-}
-
-/** Paused-run surfaces: the wait cursor, the approval gate, or the resolved-gate hint. */
-function PausedRunSection({ run, actions }: { run: Run; actions: RunActions }): ReactElement {
-  const paused = run.status === 'paused';
-  return (
-    <>
-      {paused && run.wait != null ? (
-        <WaitPanel run={run} wait={run.wait} actions={actions} />
-      ) : null}
-      {/* The context block shows the actual question the agent asked (pulled from the
-          last text event), because the approval node's own `message` is usually just a
-          pointer ("answer the questions above"). */}
-      {run.attention?.kind === 'awaiting_response' ? (
-        <>
-          <ApprovalContext run={run} />
-          <ApprovalPanel run={run} />
-        </>
-      ) : null}
-      {paused && run.gateResolved != null ? (
-        <GateResolvedHint gateResolved={run.gateResolved} />
-      ) : null}
-    </>
-  );
+  run: Run;
+  actions: RunActions;
+}): ReactElement | null {
+  return run.status === 'paused' && run.wait != null ? (
+    <WaitPanel run={run} wait={run.wait} actions={actions} />
+  ) : null;
 }
 
 /**
  * What an active run needs from its operator, in either run view and whatever "Show
  * details" says: why it is not live, an operator pause, an overdue tool call, and a paused
- * run's wait or gate. Each part renders nothing when it does not apply.
+ * run's wait. Each part renders nothing when it does not apply.
  */
 export function RunAttention({ run }: { run: Run }): ReactElement {
   const attentionActions = useRunActions(run);

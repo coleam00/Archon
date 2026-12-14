@@ -43,9 +43,7 @@ export async function executeAgentNode(
   iteration?: number,
   checkpointSession?: SessionCheckpoint,
   listings?: InvocationListings,
-  sessionStart: SessionStart = { intent: 'ordinary' },
-  /** `$REJECTION_REASON` for an approval gate's rework prompt; undefined elsewhere. */
-  rejectionReason?: string
+  sessionStart: SessionStart = { intent: 'ordinary' }
 ): Promise<NodeExecutionResult> {
   const { deps, platform, conversationId, workflowRun, logDir } = ctx;
   const nodeStartTime = Date.now();
@@ -120,7 +118,6 @@ export async function executeAgentNode(
 
   const prompt = loadAgentPrompt(ctx, node, stepName, commandPrompt, {
     listings,
-    rejectionReason,
   });
   if (!prompt.ok) {
     // The provider is bound but was never called, so the attempt records no spend rather

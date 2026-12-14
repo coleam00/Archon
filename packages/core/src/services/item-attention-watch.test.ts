@@ -84,10 +84,19 @@ describe('waitForItemAttention', () => {
     ]);
   });
 
-  test('a run already paused at a gate at call time is reported at once', async () => {
+  test('a run already paused at an attention wait at call time is reported at once', async () => {
     putRun('gated', {
       status: 'paused',
-      metadata: { approval: { nodeId: 'review', message: 'Approve the plan.' } },
+      metadata: {
+        wait: {
+          owner: 'node',
+          nodeId: 'review',
+          kind: 'attention',
+          pauseId: 'review-1',
+          waitingSince: '2026-11-16T10:00:00.000Z',
+          message: 'Approve the plan.',
+        },
+      },
     });
     putRun('busy');
 
@@ -96,7 +105,7 @@ describe('waitForItemAttention', () => {
     expect(results[0]?.runId).toBe('gated');
     expect(results[0]?.result).toMatchObject({
       kind: 'attention',
-      attention: { kind: 'awaiting_response', respondTo: { runId: 'gated', nodeId: 'review' } },
+      attention: { kind: 'attention', runId: 'gated', nodeId: 'review' },
     });
   });
 
@@ -107,7 +116,16 @@ describe('waitForItemAttention', () => {
     const late = putRun('late');
     await Bun.sleep(20);
     late.status = 'paused';
-    late.metadata = { approval: { nodeId: 'gate', message: 'Go?' } };
+    late.metadata = {
+      wait: {
+        owner: 'node',
+        nodeId: 'gate',
+        kind: 'attention',
+        pauseId: 'gate-1',
+        waitingSince: '2026-11-16T10:00:00.000Z',
+        message: 'Go?',
+      },
+    };
 
     const results = await waiting;
     expect(results.map(r => r.runId)).toEqual(['late']);
@@ -121,7 +139,16 @@ describe('waitForItemAttention', () => {
     old.status = 'running';
     await Bun.sleep(20);
     old.status = 'paused';
-    old.metadata = { approval: { nodeId: 'gate', message: 'Go?' } };
+    old.metadata = {
+      wait: {
+        owner: 'node',
+        nodeId: 'gate',
+        kind: 'attention',
+        pauseId: 'gate-1',
+        waitingSince: '2026-11-16T10:00:00.000Z',
+        message: 'Go?',
+      },
+    };
 
     const results = await waiting;
     expect(results.map(r => [r.runId, r.result.kind])).toEqual([['old', 'attention']]);

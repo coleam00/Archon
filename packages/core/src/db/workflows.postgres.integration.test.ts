@@ -33,7 +33,6 @@ mock.module('@archon/paths', () => ({
     fatal() {},
   }),
   // Named imports of ./workflows; unused by the paths under test.
-  captureApprovalResolved: () => undefined,
   isTelemetryDisabled: () => true,
   captureWorkflowTerminal: () => undefined,
 }));
@@ -211,32 +210,6 @@ describe.skipIf(!baseUrl)('workflow runs — real Postgres behavior', () => {
     return rows[0].metadata;
   }
 
-  test.each(['resolve', 'cancel'] as const)(
-    '%s checks the expected occurrence atomically',
-    async mode => {
-      const approval = { nodeId: 'later', pauseId: 'current', message: 'Choose', type: 'approval' };
-      const id = await seed('paused', { approval });
-      const resolve = (expectedNodeId: string | { nodeId: string; pauseId: string }) =>
-        mode === 'resolve'
-          ? workflows.resolveApprovalGate(
-              id,
-              { approval: { ...approval, resolved: 'approved' } },
-              [],
-              expectedNodeId
-            )
-          : workflows.resolveAndCancelApprovalGate(id, [], { step_name: 'later' }, expectedNodeId);
-      expect(await resolve('earlier')).toEqual({ resolved: false });
-      expect((await workflows.getWorkflowRun(id))?.metadata.approval).toEqual(approval);
-      expect((await workflows.getWorkflowRun(id))?.status).toBe('paused');
-      expect(await resolve('later')).toEqual({ resolved: false });
-      expect(await resolve({ nodeId: 'later', pauseId: 'old' })).toEqual({ resolved: false });
-      expect(await resolve({ nodeId: 'later', pauseId: 'current' })).toEqual({ resolved: true });
-      expect((await workflows.getWorkflowRun(id))?.status).toBe(
-        mode === 'resolve' ? 'paused' : 'cancelled'
-      );
-    }
-  );
-
   test('resuming an interrupted run removes its stop reason and error keys', async () => {
     const id = await seed('failed', {
       error: 'Process terminated (SIGINT)',
@@ -261,35 +234,6 @@ describe.skipIf(!baseUrl)('workflow runs — real Postgres behavior', () => {
 
     expect(Object.keys(await storedMetadata(id))).not.toContain('writeback_apply_claimed');
     expect(await workflows.claimWriteback(id)).toEqual({ claimed: true });
-  });
-
-  test('concurrent gate pauses keep one owner', async () => {
-    const id = await seed('running', { unrelated: 'keep' });
-    const first = { nodeId: 'first', type: 'approval' as const, message: 'Review first' };
-    const second = { ...first, nodeId: 'second', message: 'Review second' };
-    const results = await Promise.allSettled([
-      ...[first, second].map(context =>
-        workflows.pauseWorkflowRun(id, context, undefined, {
-          workflow_run_id: id,
-          step_name: context.nodeId,
-          event_type: 'node_suspended',
-          data: { suspend_point: 'approval' },
-        })
-      ),
-    ]);
-    expect(results.filter(result => result.status === 'fulfilled')).toHaveLength(1);
-    expect(results.filter(result => result.status === 'rejected')).toHaveLength(1);
-    const active = results[0].status === 'fulfilled' ? first : second;
-    expect((await workflows.getWorkflowRun(id))!.metadata.approval).toEqual(active);
-    const suspended = await db.query<{ step_name: string }>(
-      "SELECT step_name FROM remote_agent_workflow_events WHERE workflow_run_id = $1 AND event_type = 'node_suspended'",
-      [id]
-    );
-    expect(suspended.rows.map(row => row.step_name)).toEqual([active.nodeId]);
-    expect((await storedMetadata(id)).unrelated).toBe('keep');
-    expect(
-      await workflows.resolveApprovalGate(id, { approval: { ...active, resolved: 'approved' } }, [])
-    ).toEqual({ resolved: true });
   });
 
   test('unknown continuation prefixes produce typed refusals for both modes', async () => {

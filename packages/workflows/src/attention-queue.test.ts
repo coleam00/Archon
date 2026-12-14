@@ -127,8 +127,8 @@ describe('the ref of an event wait', () => {
     expect(eventWaitRef(paused({ ...eventWait, pauseId: 'pause-1' }))).toBe('run-1:pause-1');
   });
 
-  test('names a wait from before pause identities by its step', () => {
-    expect(eventWaitRef(paused(eventWait))).toBe('run-1:legacy:checks');
+  test('gives no ref to a wait an older version recorded without a pause identity', () => {
+    expect(eventWaitRef(paused(eventWait))).toBeUndefined();
   });
 
   test('is undefined for a run not paused, or paused at another kind of wait', () => {

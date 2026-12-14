@@ -84,8 +84,8 @@ export const attentionRefusalSchema = z.discriminatedUnion('code', [
   /** Only an event wait takes a signal. */
   z.object({ code: z.literal('not_event_wait'), message: z.string() }),
   /**
-   * Only an open `wait: attention` pause a run holds takes labels: not a gate, an ask a
-   * completed run left, or a pause from before pause identities.
+   * Only an open `wait: attention` pause a run holds takes labels, not an ask a completed
+   * run left.
    */
   z.object({ code: z.literal('not_labelable'), message: z.string() }),
   /** The ask was answered differently; that answer stands. */
@@ -321,9 +321,9 @@ const closeFields = {
 
 /**
  * An answer's result, by what it answered. `ask`: an ask a completed run left, with what
- * its close did. `run`: the pause a run holds, named by `runId`, with `cancelled` (a gate
- * rejected with no rework path) and `continues` (a continuation host continues it). When
- * neither holds, nothing continues the run until the operator does: `resumeCommand` is the
+ * its close did. `run`: the pause a run holds, named by `runId`, with `continues` (a
+ * continuation host continues it). When it does not, nothing continues the run until the
+ * operator does: `resumeCommand` is the
  * CLI command that does, which every surface prints as it is. `item` is the item answered,
  * as it was read.
  */
@@ -338,16 +338,10 @@ export const answerAttentionItemResultSchema = z.discriminatedUnion('answered', 
     ref: refSchema,
     answered: z.literal('run'),
     action: z.literal('answer'),
-    item: z.discriminatedUnion('kind', [
-      attentionQueueItemVariants.attention,
-      attentionQueueItemVariants.awaiting_response,
-    ]),
+    item: attentionQueueItemVariants.attention,
     runId: z.string(),
     continues: z.boolean(),
-    cancelled: z.boolean(),
     resumeCommand: z.string().optional(),
-    /** What the cancellation of a rejected gate could not clean up, when anything. */
-    cleanupWarnings: z.array(z.string()).optional(),
   }),
 ]);
 export type AnswerAttentionItemResult = z.infer<typeof answerAttentionItemResultSchema>;
@@ -358,11 +352,6 @@ function answerRequest(input: AnswerAttentionItemInput): AttentionAnswerRequest 
     ? { recommended: true, ...text }
     : { choose: input.choose ?? [], ...text };
 }
-
-const GATE_REFUSALS = {
-  gate_has_no_recommendation: 'A gate has no recommendation. Choose one decision.',
-  gate_takes_one_decision: 'A gate takes exactly one decision.',
-} as const;
 
 const ANSWER_REFUSALS = [
   'unknown_ref',
@@ -406,11 +395,7 @@ async function answerOutcome(
           item: result.item,
           runId: result.item.run.id,
           continues: result.continues,
-          cancelled: result.cancelled,
-          ...(result.cleanupWarnings !== undefined
-            ? { cleanupWarnings: result.cleanupWarnings }
-            : {}),
-          ...(result.continues || result.cancelled
+          ...(result.continues
             ? {}
             : {
                 resumeCommand: spellRunCommand(CLI_WORKFLOW_SURFACE, 'resume', result.item.run.id),
@@ -430,12 +415,10 @@ async function answerOutcome(
     case 'run_deleted':
       return runDeleted(ref);
     case 'refused':
-      return result.reason === 'already_answered'
-        ? refuse({
-            code: 'already_answered',
-            message: `Item '${ref}' was already answered differently; that answer stands.`,
-          })
-        : refuse({ code: 'answer_invalid', message: GATE_REFUSALS[result.reason] });
+      return refuse({
+        code: 'already_answered',
+        message: `Item '${ref}' was already answered differently; that answer stands.`,
+      });
   }
 }
 
@@ -452,7 +435,7 @@ const answer = operation(operatorDeclarations.answer, {
         await answerAttentionItem(deps, input.ref, answerRequest(input), actor, via)
       );
     } catch (error) {
-      // Covers RecommendationRefusedError and a gate decision the gate does not declare.
+      // Covers RecommendationRefusedError and an option the wait does not declare.
       if (error instanceof AttentionAnswerInvalidError)
         return refuse({ code: 'answer_invalid', message: error.message });
       throw error;
@@ -547,9 +530,7 @@ export const labelAttentionItemResultSchema = z.object({
 });
 
 const NOT_LABELABLE = {
-  gate: 'is a gate; only attention waits carry labels.',
   ask: "is an ask a completed run left; only a paused run's attention wait carries labels.",
-  no_pause_identity: 'paused before pause identities existed; it takes no labels.',
 } as const;
 
 /** Set and remove labels on the attention wait a ref names. */

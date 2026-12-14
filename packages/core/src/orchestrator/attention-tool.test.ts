@@ -93,8 +93,16 @@ const apiAsk = pausedRun(
   API,
   ask('pause-api', '2026-06-01T10:00:00.000Z')
 );
-const webGate = pausedRun('00000000-0000-4000-8000-000000000011', WEB, {
-  approval: { nodeId: 'review', pauseId: 'pause-gate', message: 'Ship it?' },
+const webReview = pausedRun('00000000-0000-4000-8000-000000000011', WEB, {
+  wait: {
+    owner: 'node',
+    nodeId: 'review',
+    kind: 'attention',
+    waitingSince: '2026-06-03T10:00:00.000Z',
+    message: 'Ship it?',
+    pauseId: 'pause-gate',
+    form: 'approval',
+  },
 });
 
 function harness(
@@ -151,14 +159,10 @@ function harness(
     throw new Error('the tool reads no result of an answer');
   });
   answerWorkflow.mockImplementation((async () => ({})) as never);
-  const respondToWorkflow = mock<WorkflowOperations['respondToWorkflow']>(
-    (async () => ({})) as never
-  );
   const ctx: AttentionToolContext = {
     actor,
     operations: {
       answerWorkflow,
-      respondToWorkflow,
       // The real rule, with no admin: an operator, or the user who started the run.
       assertRunActionAllowed: async (run, by, action) => {
         if (!authorizeRunAction(by, run.user_id, undefined))
@@ -176,7 +180,6 @@ function harness(
   return {
     tool: buildAttentionTool(ctx),
     answerWorkflow,
-    respondToWorkflow,
     answerItemAsk,
     store: queue.store,
   };
@@ -238,7 +241,7 @@ describe('attention tool', () => {
   });
 
   test('a chat without a project lists every project, oldest first, as the queue describes each item', async () => {
-    const { tool } = harness([webAsk, apiAsk, webGate]);
+    const { tool } = harness([webAsk, apiAsk, webReview]);
     const items = listed(await tool.handler({ action: 'list' }));
 
     expect(items.map(item => heldRunOf(item)?.id)).toEqual([
@@ -256,8 +259,9 @@ describe('attention tool', () => {
       project: { codebaseId: API.id, name: API.name },
     });
     expect(items[2]).toMatchObject({
-      kind: 'awaiting_response',
+      kind: 'attention',
       run: { occurrence: 'pause-gate' },
+      form: 'approval',
     });
     // Each item carries the reference an answer names it by.
     expect(items.map(item => item.ref)).toEqual([
@@ -355,13 +359,13 @@ describe('attention tool', () => {
         '00000000-0000-4000-8000-000000000014',
         { recommended: true },
         operator,
-        { via: 'attention_tool', expectedGate: { nodeId: 'ask', pauseId: 'pause-web' } },
+        { via: 'attention_tool', expectedPause: { nodeId: 'ask', pauseId: 'pause-web' } },
       ],
       [
         '00000000-0000-4000-8000-000000000010',
         { choose: ['return'], text: 'needs a test' },
         operator,
-        { via: 'attention_tool', expectedGate: { nodeId: 'ask', pauseId: 'pause-api' } },
+        { via: 'attention_tool', expectedPause: { nodeId: 'ask', pauseId: 'pause-api' } },
       ],
     ]);
     // The result repeats the question, so the user sees what the answer went to.
@@ -443,33 +447,6 @@ describe('attention tool', () => {
     expect(item).toMatchObject({ revision: 2, labels: { class: 'ci' } });
   });
 
-  test('a gate item is answered with one declared decision', async () => {
-    const { tool, respondToWorkflow, answerWorkflow } = harness([webGate]);
-    const refused = await tool.handler({
-      action: 'answer',
-      item: '00000000-0000-4000-8000-000000000011:pause-gate',
-      recommended: true,
-    });
-    expect(refused).toContain('no recommendation');
-
-    await tool.handler({
-      action: 'answer',
-      item: '00000000-0000-4000-8000-000000000011:pause-gate',
-      choose: '["approve"]',
-      text: 'ship it',
-    });
-    expect(respondToWorkflow.mock.calls).toEqual([
-      [
-        '00000000-0000-4000-8000-000000000011',
-        'approve',
-        'ship it',
-        operator,
-        { via: 'attention_tool', expectedGate: { nodeId: 'review', pauseId: 'pause-gate' } },
-      ],
-    ]);
-    expect(answerWorkflow).not.toHaveBeenCalled();
-  });
-
   // An item no run holds and no run left has nobody whose rule could let anyone answer it.
   test('an item no run holds or left is counted, not listed, and takes no answer', async () => {
     const withoutRun: AttentionQueueItemWithoutRun = {
@@ -484,9 +461,7 @@ describe('attention tool', () => {
       form: 'approval',
       options: [{ id: 'approve' }, { id: 'reject' }],
     };
-    const { tool, answerWorkflow, respondToWorkflow } = harness([webAsk], null, operator, [
-      withoutRun,
-    ]);
+    const { tool, answerWorkflow } = harness([webAsk], null, operator, [withoutRun]);
     const out = await tool.handler({ action: 'list' });
 
     expect(listed(out).map(item => item.ref)).toEqual([
@@ -498,11 +473,10 @@ describe('attention tool', () => {
       await tool.handler({ action: 'answer', item: 'ask:1', choose: '["approve"]' })
     ).toContain("nothing matches item 'ask:1'");
     expect(answerWorkflow).not.toHaveBeenCalled();
-    expect(respondToWorkflow).not.toHaveBeenCalled();
   });
 
   test('a failed observing run shows to whoever may act on it, and says how to clear it', async () => {
-    const mine = { ...webGate, user_id: 'user-1' };
+    const mine = { ...webReview, user_id: 'user-1' };
     const failed: AttentionQueueItemWithoutRun = {
       kind: 'run_failed',
       ref: `run-failed:${mine.id}`,
@@ -527,7 +501,7 @@ describe('attention tool', () => {
   });
 
   test("a stopped item's end command names the item's checkout and quotes its key", async () => {
-    const mine = { ...webGate, user_id: 'user-1' };
+    const mine = { ...webReview, user_id: 'user-1' };
     const stopped: AttentionQueueItemWithoutRun = {
       kind: 'stopped',
       ref: `stopped:${mine.id}`,
@@ -554,7 +528,7 @@ describe('attention tool', () => {
 
   // The install's due continuations are each a run's: an actor sees only their own.
   test('due continuations no waker resumes show an actor their own runs and the commands, and take no answer', async () => {
-    const mine = { ...webGate, user_id: 'user-1' };
+    const mine = { ...webReview, user_id: 'user-1' };
     const theirs = { ...apiAsk, user_id: 'user-2' };
     const wakeWith = ['archon workflow wake schedule install', 'archon serve'];
     const noWaker: AttentionQueueItemWithoutRun = {
@@ -573,7 +547,7 @@ describe('attention tool', () => {
       lastPass: null,
       wakeWith,
     };
-    const { tool, answerWorkflow, respondToWorkflow } = harness(
+    const { tool, answerWorkflow } = harness(
       [mine, theirs],
       null,
       { kind: 'user', userId: 'user-1' },
@@ -592,7 +566,6 @@ describe('attention tool', () => {
     // The refusal reads the item whole, as every read does; only the list narrows it.
     expect(answered).toContain('archon workflow wake schedule install');
     expect(answerWorkflow).not.toHaveBeenCalled();
-    expect(respondToWorkflow).not.toHaveBeenCalled();
 
     // Someone with no due run of their own is not offered the item in the list; by its ref
     // it still reads, and takes no answer.

@@ -6,18 +6,7 @@ import { join } from 'node:path';
 import { DEFAULT_TEST_TIMEOUT_MS, removeTempTree } from '@archon/paths/test-utils';
 import { chatRunEventSchema, type ConnectedChat, type ChatRunEvent } from '@archon/chat-contract';
 import { serializeRunUsage } from '@archon/workflows/schemas/run-usage';
-import {
-  gateAttention,
-  isApprovalContext,
-  terminalWorkflowRunStatusSchema,
-  type WorkflowRun,
-} from '@archon/workflows/schemas/workflow-run';
-import * as owner from '@archon/workflows/pause-answer';
-import {
-  OWNER_SENTINEL,
-  PAUSED_RUN_FIXTURES,
-  pauseAnswerProblems,
-} from '@archon/workflows/test-utils';
+import { terminalWorkflowRunStatusSchema } from '@archon/workflows/schemas/workflow-run';
 import { closeDatabase, getDatabase, resetDatabase } from '@archon/core/db/connection';
 import { createWorkflowRun } from '@archon/core/db/workflows';
 import { failWorkflowRun } from '@archon/core/db/workflow-run-transitions';
@@ -32,10 +21,7 @@ import {
   serializeNodeEmitter,
   serializeNodeStateRecord,
 } from '@archon/workflows/node-record-serialization';
-import {
-  getWorkflowEventEmitter,
-  type WorkflowEmitterEvent,
-} from '@archon/workflows/event-emitter';
+import { getWorkflowEventEmitter } from '@archon/workflows/event-emitter';
 import { ChatSupervisor } from './supervisor';
 import { subscribeChatRunEvents, projectRunEvent } from './run-events';
 import { descriptor } from './fixtures/descriptor';
@@ -131,16 +117,12 @@ test.each([false, true])(
           transcriptPath: '/private/path',
         });
         emitter.emit({ type: 'node_started', runId: run.id, nodeId: 'node', nodeName: 'Node' });
-        // An older binary may write the legacy outcome on a running row; a pause shows none.
-        await getDatabase().query(
-          `UPDATE remote_agent_workflow_runs SET outcome = 'succeeded' WHERE id = $1`,
-          [run.id]
-        );
         emitter.emit({
-          type: 'approval_pending',
+          type: 'node_completed',
           runId: run.id,
-          nodeId: 'gate',
-          message: 'Choose',
+          nodeId: 'node',
+          nodeName: 'Node',
+          duration: 5,
         });
         emitter.unregisterRun(run.id);
         await getDatabase().query(
@@ -167,8 +149,7 @@ test.each([false, true])(
         triggerMessageId: 'message-1',
       });
       expect(second[0]).not.toHaveProperty('triggerMessageId');
-      expect(first[2]).toMatchObject({ type: 'approval_pending' });
-      expect(first[2]).not.toHaveProperty('authoredOutcome');
+      expect(first[2]).toMatchObject({ type: 'node_state', state: 'completed' });
       expect(first[3]).toEqual({
         type: 'terminal',
         runId: runs[0]!.id,
@@ -528,38 +509,3 @@ test('suspended and prior-success nodes retain the Slack rendering states', () =
     })
   ).toMatchObject({ type: 'node_state', state: 'completed' });
 });
-
-/** The event the engine emits when `run`'s gate paused, as `pauseGateRespectingExternalTransition` builds it. */
-function pendingEvent(run: WorkflowRun): WorkflowEmitterEvent {
-  const approval = run.metadata.approval;
-  if (!isApprovalContext(approval)) throw new Error(`fixture ${run.id} has no gate`);
-  const gate = gateAttention(run.id, approval);
-  return {
-    type: 'approval_pending',
-    runId: run.id,
-    nodeId: approval.nodeId,
-    message: approval.message,
-    pauseId: approval.pauseId,
-    ...(gate?.kind === 'awaiting_response' ? { gate } : {}),
-  };
-}
-
-const GATE_FIXTURES = PAUSED_RUN_FIXTURES.filter(({ run }) => run.metadata.wait === undefined);
-
-const projectedAnswers = (run: WorkflowRun): string => {
-  const projected = projectRunEvent(pendingEvent(run));
-  return projected?.type === 'approval_pending' ? (projected.answerLines ?? []).join('\n') : '';
-};
-
-test.each(GATE_FIXTURES.map(fixture => [fixture.name, fixture] as const))(
-  'an approval projection for a %s says exactly its answers, by its ref',
-  (_name, fixture) => {
-    expect(pauseAnswerProblems(projectedAnswers(fixture.run), fixture)).toEqual([]);
-    const lines = spyOn(owner, 'pauseAnswerLines').mockReturnValue([OWNER_SENTINEL]);
-    try {
-      expect(projectedAnswers(fixture.run)).toBe(OWNER_SENTINEL);
-    } finally {
-      lines.mockRestore();
-    }
-  }
-);

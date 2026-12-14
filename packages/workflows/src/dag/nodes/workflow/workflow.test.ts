@@ -260,7 +260,6 @@ describe('executeDagWorkflow -- workflow: node', () => {
         kind: 'children',
         childRunIds: ['live-child'],
       });
-      expect(store.pauseWorkflowRun).not.toHaveBeenCalled();
       expect(store.completeWorkflowRun).not.toHaveBeenCalled();
       expect(store.failWorkflowRun).not.toHaveBeenCalled();
       expect(eventsOf(store).some(event => event.event_type === 'node_failed')).toBe(false);
@@ -298,7 +297,6 @@ describe('executeDagWorkflow -- workflow: node', () => {
       );
 
       expect(runChildWorkflow).not.toHaveBeenCalled();
-      expect(store.pauseWorkflowRun).not.toHaveBeenCalled();
       expect(store.pauseWorkflowRunForWait).not.toHaveBeenCalled();
       expect(store.completeWorkflowRun).not.toHaveBeenCalled();
       expect(eventsOf(store)).toContainEqual({

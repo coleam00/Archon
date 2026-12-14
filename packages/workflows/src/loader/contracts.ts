@@ -325,7 +325,6 @@ function validateOutcomeFieldSchema(
 const RUN_BUDGET_SUPPORTS_KIND: Record<(DagNode | IncludeDirective)['kind'], boolean> = {
   agent: true,
   exec: true,
-  gate: true,
   halt: true,
   wait: true,
   include: true,

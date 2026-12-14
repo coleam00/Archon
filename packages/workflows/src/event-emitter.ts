@@ -1,4 +1,3 @@
-import type { ApprovalContext, RunAttention } from './schemas/workflow-run';
 import type {
   ComposedNodeOrigin,
   NodeExecutionMetadata,
@@ -170,19 +169,6 @@ export type ProviderEventEmitterEvent = {
   stepName: string;
 } & ProviderEventEnvelope;
 
-interface ApprovalPendingEvent {
-  type: 'approval_pending';
-  runId: string;
-  nodeId: string;
-  message: string;
-  pauseId?: ApprovalContext['pauseId'];
-  /**
-   * The gate's answer when the pause takes one. Absent for a parent paused on its sub-runs,
-   * which is answered on each child, never on the parent.
-   */
-  gate?: Extract<RunAttention, { kind: 'awaiting_response' }>;
-}
-
 interface WorkflowCancelledEvent {
   type: 'workflow_cancelled';
   runId: string;
@@ -226,7 +212,6 @@ export type WorkflowEmitterEvent =
   | NodeSkippedPriorSuccessEvent
   | WorkflowArtifactEvent
   | ProviderEventEmitterEvent
-  | ApprovalPendingEvent
   | WorkflowCancelledEvent
   | ContainerLifecycleEvent;
 

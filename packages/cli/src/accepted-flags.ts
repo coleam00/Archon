@@ -40,7 +40,6 @@ const WORKFLOW_RUN_FLAGS = [
   'stubs-init',
   'default-stubs',
   'exec-code',
-  'pause-at-gates',
   'input',
   'input-file',
   'model',

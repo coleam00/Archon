@@ -104,13 +104,11 @@ export interface TrackerComment {
   body: string;
 }
 
-/** The attentions a question comment is posted for: a gate, or an attention wait. */
-export type QuestionAttention = Extract<RunAttention, { kind: 'awaiting_response' | 'attention' }>;
+/** The attention a question comment is posted for: an attention wait. */
+export type QuestionAttention = Extract<RunAttention, { kind: 'attention' }>;
 
 export function questionKey(attention: QuestionAttention): string {
-  const nodeId =
-    attention.kind === 'awaiting_response' ? attention.respondTo.nodeId : attention.nodeId;
-  return `question:${nodeId}:${attention.occurrence}`;
+  return `question:${attention.nodeId}:${attention.occurrence}`;
 }
 
 /** A paused run's question: its message, its options and the command that answers it. */

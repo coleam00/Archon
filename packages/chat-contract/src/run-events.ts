@@ -38,20 +38,6 @@ export const chatRunEventSchema = z.discriminatedUnion('type', [
     failureKind: chatFailureKindSchema.optional(),
   }),
   z.object({
-    type: z.literal('approval_pending'),
-    runId: id,
-    nodeId: id,
-    message: z.string(),
-    decisions: z.array(chatApprovalDecisionSchema),
-    pauseId: id.optional(),
-    /** The ref the `answer` run action decides the gate by; absent when the gate is unreadable. */
-    ref: id.optional(),
-    /** How to answer the gate from the CLI, one command line each; display only. */
-    answerLines: z.array(z.string()).optional(),
-    /** Kept for archon-chat/1; a paused run has no outcome, so the host never sets it. */
-    authoredOutcome: chatAuthoredOutcomeSchema.optional(),
-  }),
-  z.object({
     type: z.literal('terminal'),
     runId: id,
     status: z.enum(['completed', 'failed', 'cancelled']),

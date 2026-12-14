@@ -224,9 +224,7 @@ export interface RunLayersContext extends RunInputs, RunDerived {
    * layer runs sequentially. Set per layer; never inherited.
    */
   guardedLayerSnapshots?: Set<string>;
-  bodyGateOwner?: { nodeId: string; bodyGateId: string; iteration: number };
   unfinishedInvocations?: DagResumeSnapshot['unfinishedInvocations'];
-  loopUsageBaselines?: DagResumeSnapshot['loopUsageBaselines'];
   /** Each workflow path dispatches once per segment; prior events are the fixed accounting baseline. */
   reportedChildUsage?: DagResumeSnapshot['reportedChildUsage'];
   unattributedChildUsagePaths?: DagResumeSnapshot['unattributedChildUsagePaths'];
@@ -296,21 +294,10 @@ export interface RunLayersContext extends RunInputs, RunDerived {
   fanOutPath: readonly FanOutFrame[];
   /**
    * One {@link LoopBodyScope} per enclosing loop_group iteration, outermost first; empty
-   * outside a loop_group body. Every body node template resolves its `$LOOP_PREV.*` and
-   * `$LOOP_USER_INPUT` references against these, in the same pass as its other references.
+   * outside a loop_group body. Every body node template resolves its `$LOOP_PREV.*`
+   * references against these, in the same pass as its other references.
    */
   loopBodyScopes: readonly LoopBodyScope[];
-  /**
-   * Per-iteration `$LOOP_USER_INPUT` free-text for loop_group body `exec:` nodes, delivered
-   * into the subprocess as an env var (#2115, #2725). `script:` nodes never splice this into
-   * source (unsafe for TS/Python) and rely on this env var exclusively. `bash:` nodes get it
-   * as a second channel alongside the loop scope's shell-quoted splice of the literal
-   * `$LOOP_USER_INPUT` token — this env var is what covers an indirect
-   * read (`${LOOP_USER_INPUT}`, `printenv`, `env`) that splice can't reach. Only non-empty on
-   * the first resumed iteration of an interactive group; undefined for the top-level DAG
-   * (top-level exec nodes have no loop user input).
-   */
-  bodyLoopUserInput?: string;
 }
 
 /**

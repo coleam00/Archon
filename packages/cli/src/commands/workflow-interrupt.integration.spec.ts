@@ -541,14 +541,12 @@ describe.skipIf(process.platform === 'win32')('a run stopped in its first node',
       readRun(fixture, 'first-parent')?.status === 'paused' ? true : undefined
     );
     // The parent waits on its sub-run, so it must name the command that moves the sub-run.
-    // `approve` is refused for a sub-run that is still marked running.
     // The resumed parent runs in a detached owner, which writes what it says to its own log.
     const ownerLog = join(fixture.archonHome, 'logs', `detached-run-${parent.id}.log`);
-    const said = await waitFor('the resumed parent to name the sub-run command', () => {
+    await waitFor('the resumed parent to name the sub-run command', () => {
       const text = existsSync(ownerLog) ? readFileSync(ownerLog, 'utf8') : '';
       return text.includes(`resume --run ${child.id}`) ? text : undefined;
     });
-    expect(said).not.toContain(`approve ${child.id}`);
 
     resume(fixture, child.id);
     await waitFor('the parent to complete', () =>

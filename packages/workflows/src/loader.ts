@@ -17,7 +17,6 @@ import {
 } from './loader/contracts';
 import {
   collectConditionalJoinWarnings,
-  collectLegacyPauseWarnings,
   collectUnknownWorkflowKeys,
 } from './loader/parse-warnings';
 import {
@@ -186,6 +185,15 @@ function parseWorkflowDocument(
     return reject(`Invalid workflow name '${header.name}': ${WORKFLOW_NAME_RULE}`);
   }
 
+  if (raw.interactive !== undefined) {
+    return reject(
+      `Workflow '${header.name}': workflow-level 'interactive:' was removed in 0.20. Remove the ` +
+        'line: any workflow can start in the foreground, in the background or from a trigger. ' +
+        "To ask for an answer, add a 'wait: { attention: <message>, form: approval }' node; a " +
+        'pause waits in the attention queue until it is answered.'
+    );
+  }
+
   const schemaError = resolveNamedSchemas(header.nodes, pack);
   if (schemaError !== null) {
     // A surface that refuses the workflow (a definition validated through the API has
@@ -200,8 +208,6 @@ function parseWorkflowDocument(
   if (graphError !== null) return reject(graphError);
 
   collectConditionalJoinWarnings(dagNodes, parseWarnings);
-  collectLegacyPauseWarnings(dagNodes, header.nodes, parseWarnings);
-  warnInteractiveDeprecated(raw, header.name, filename, parseWarnings);
 
   const fields = parseWorkflowFields(raw, header.name, dagNodes, filename, parseWarnings);
   if (typeof fields === 'string') return reject(fields);
@@ -221,21 +227,6 @@ function parseWorkflowDocument(
     error: null,
     warnings: parseWarnings,
   };
-}
-
-function warnInteractiveDeprecated(
-  raw: Record<string, unknown>,
-  workflowName: string,
-  filename: string,
-  parseWarnings: string[]
-): void {
-  if (raw.interactive === undefined) return;
-  const message =
-    `Workflow '${workflowName}': workflow-level 'interactive:' is deprecated and has no effect. ` +
-    'Any workflow can start in the foreground, in the background or from a trigger; a ' +
-    'pause waits in the attention queue until it is answered. Remove the line.';
-  parseWarnings.push(message);
-  getLog().debug({ filename, warning: message }, 'workflow_interactive_deprecated');
 }
 
 /** The workflow-level fields, each already validated, before they are assembled. */

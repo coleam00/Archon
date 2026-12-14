@@ -235,7 +235,7 @@ test('an empty list kept after a failed refresh does not read as nothing needing
 });
 
 test.each(['all', 'web'])(
-  'in the %s runs view, a paused question and gate are answered on their own cards, and no banner is drawn',
+  'in the %s runs view, a paused question and approval are answered on their own cards, and no banner is drawn',
   async scope => {
     const run = toRun({
       id: 'question',
@@ -271,15 +271,26 @@ test.each(['all', 'web'])(
       codebase_id: 'web',
       status: 'paused',
       started_at: '2026-12-01T00:00:00.000Z',
-      metadata: { approval: { nodeId: 'approve', message: 'Ship it?', pauseId: 'g1' } },
+      metadata: {
+        wait: {
+          owner: 'node',
+          nodeId: 'ship',
+          kind: 'attention',
+          waitingSince: '2026-12-01T00:00:00.000Z',
+          message: 'Ship it?',
+          pauseId: 'g1',
+          form: 'approval',
+        },
+      },
       attention: {
-        kind: 'awaiting_response',
+        kind: 'attention',
         runId: 'gate',
-        respondTo: { runId: 'gate', nodeId: 'approve' },
+        nodeId: 'ship',
         message: 'Ship it?',
         occurrence: 'g1',
         ref: 'gate:g1',
-        decisions: [{ id: 'approve' }, { id: 'reject' }],
+        form: 'approval',
+        options: [{ id: 'approve' }, { id: 'reject' }],
       },
     });
     const feed = {
@@ -328,6 +339,6 @@ test.each(['all', 'web'])(
     const gateCard = project.querySelector('[data-run-id="gate"]');
     expect(
       [...(gateCard?.querySelectorAll('button') ?? [])].map(b => b.textContent)
-    ).toContainEqual(expect.stringContaining('Continue'));
+    ).toContainEqual(expect.stringContaining('approve'));
   }
 );

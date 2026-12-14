@@ -1,21 +1,17 @@
 import { splitAttentionRead } from '../schemas/attention-degraded';
 import { beforeEach, describe, expect, test } from 'bun:test';
 import {
-  currentExecutionOwner,
   executionClaim,
   WorkflowNotResumableError,
   continuablePauseCursor,
   deadlineWaitCursor,
-  WorkflowRunPauseConflictError,
   type IWorkflowStore,
 } from '../store';
 import {
-  approvalContextSchema,
   continuablePause,
   pausedAttentionWait,
   pendingWorkflowWaitDeadline,
   workflowWaitContextSchema,
-  type ApprovalContext,
   type WorkflowWaitContext,
   type WorkflowRun,
 } from '../schemas/workflow-run';
@@ -24,7 +20,8 @@ import { CONTINUATION_GIVEN_UP_METADATA_KEY } from '../schemas/continuation-give
 import { heldRunOf, listAttentionQueue } from '../attention-queue';
 import type { WorkflowStoreHarness } from '../store-conformance';
 import {
-  approval,
+  blockOnChildren,
+  pauseAtAttention,
   wait,
   attentionWait,
   answeredAttention,
@@ -36,7 +33,6 @@ import {
   running,
   types,
   rejection,
-  gateEvents,
 } from './fixtures';
 
 export function describePausesAndWaitsConformance(getHarness: () => WorkflowStoreHarness): void {
@@ -54,19 +50,6 @@ export function describePausesAndWaitsConformance(getHarness: () => WorkflowStor
         '["outer",[]]': { owner: { sessionId: 'A', provider: 'codex' } },
         '["outer.inner",[{"groupId":"outer","iteration":2}]]': bodySessionCursors,
       };
-      const gateRun = await running(store);
-      await store.pauseWorkflowRun(gateRun.id, {
-        ...approval,
-        bodySessionCursors,
-        bodySessionCursorAncestry,
-      });
-      const storedGate = await store.getWorkflowRun(gateRun.id);
-      expect(
-        approvalContextSchema.parse(storedGate?.metadata?.approval).bodySessionCursors
-      ).toEqual(bodySessionCursors);
-      expect(
-        approvalContextSchema.parse(storedGate?.metadata?.approval).bodySessionCursorAncestry
-      ).toEqual(bodySessionCursorAncestry);
       const waitRun = await running(store);
       await store.pauseWorkflowRunForWait(
         waitRun.id,
@@ -92,44 +75,8 @@ export function describePausesAndWaitsConformance(getHarness: () => WorkflowStor
       expect(storedWait.bodySessionCursorAncestry).toEqual(bodySessionCursorAncestry);
     });
 
-    test('pause requires running, replaces the whole approval and commits suspension once', async () => {
-      const run = await running(store, { metadata: { keep: true } });
-      await store.pauseWorkflowRun(run.id, { ...approval, resolved: 'rejected' });
-      expect(await rejection(store.pauseWorkflowRun(run.id, approval))).toBeInstanceOf(
-        WorkflowRunPauseConflictError
-      );
-      const resumed = await store.resumeWorkflowRun(run.id);
-      const results = await Promise.allSettled(
-        Array.from({ length: 8 }, () =>
-          store.pauseWorkflowRun(
-            run.id,
-            approval,
-            { extra: true },
-            {
-              workflow_run_id: run.id,
-              event_type: 'node_suspended',
-              step_name: 'review',
-              data: {},
-            }
-          )
-        )
-      );
-      expect(results.filter(result => result.status === 'fulfilled')).toHaveLength(1);
-      for (const result of results)
-        if (result.status === 'rejected')
-          expect(result.reason).toBeInstanceOf(WorkflowRunPauseConflictError);
-      expect((await store.getWorkflowRun(run.id))?.metadata).toEqual({
-        execution_claim: executionClaim(resumed.metadata),
-        execution_owner: currentExecutionOwner(),
-        keep: true,
-        extra: true,
-        approval,
-        [PAUSE_CAUSE_METADATA_KEY]: 'gate',
-      });
-      expect(await types(store, run.id)).toEqual(['workflow_unpaused', 'node_suspended']);
-    });
     test('a children wait pauses blocked on sub-runs with its node row, waits on no clock, and ends at admission', async () => {
-      const run = await running(store, { metadata: { approval } });
+      const run = await running(store);
       const children: WorkflowWaitContext = {
         owner: 'node',
         nodeId: 'sub',
@@ -152,7 +99,6 @@ export function describePausesAndWaitsConformance(getHarness: () => WorkflowStor
       const paused = await store.getWorkflowRun(run.id);
       if (!paused) throw new Error('Expected the paused run');
       expect(paused.status).toBe('paused');
-      expect(paused.metadata.approval).toBeUndefined();
       expect(paused.metadata.wait).toEqual(children);
       expect(paused.metadata[PAUSE_CAUSE_METADATA_KEY]).toBe('child');
       const events = await store.listWorkflowEvents(run.id);
@@ -186,13 +132,12 @@ export function describePausesAndWaitsConformance(getHarness: () => WorkflowStor
       expect(await store.listWorkflowEvents(run.id)).toEqual(events);
     });
 
-    test.each(['create', 'update', 'complete', 'resolve'] as const)(
+    test.each(['create', 'update', 'complete'] as const)(
       '%s validates waits in generic metadata before changing rows or events',
       async operation => {
         const run = await running(store);
         if (operation === 'update')
           await store.pauseWorkflowRunForWait(run.id, wait, { kind: 'started', stepName: 'wait' });
-        if (operation === 'resolve') await store.pauseWorkflowRun(run.id, approval);
         const id = operation === 'create' ? crypto.randomUUID() : run.id;
         const write = (value: unknown): Promise<unknown> => {
           const metadata = { wait: value, extra: true };
@@ -203,8 +148,6 @@ export function describePausesAndWaitsConformance(getHarness: () => WorkflowStor
               return store.updateWorkflowRun(id, { metadata });
             case 'complete':
               return store.completeWorkflowRun(id, { duration_ms: 1 }, metadata);
-            case 'resolve':
-              return store.resolveApprovalGate(id, metadata, gateEvents(0));
           }
         };
         const before = await store.getWorkflowRun(id);
@@ -221,12 +164,6 @@ export function describePausesAndWaitsConformance(getHarness: () => WorkflowStor
         expect((await store.getWorkflowRun(id))?.metadata).toMatchObject({ wait, extra: true });
       }
     );
-
-    test('approval pauses discard caller-supplied wait metadata', async () => {
-      const run = await running(store);
-      await store.pauseWorkflowRun(run.id, approval, { wait: { ...wait, futureField: true } });
-      expect((await store.getWorkflowRun(run.id))?.metadata.wait).toBeUndefined();
-    });
 
     test('future wait fields preserve attention actions, continuations and event signals', async () => {
       const run = await running(store);
@@ -412,6 +349,7 @@ export function describePausesAndWaitsConformance(getHarness: () => WorkflowStor
         nodeId: 'gate',
         kind: 'event',
         event: 'ready',
+        pauseId: 'ready-1',
         waitingSince: new Date().toISOString(),
         resumeAt: new Date(Date.now() + 86_400_000).toISOString(),
       };
@@ -424,9 +362,9 @@ export function describePausesAndWaitsConformance(getHarness: () => WorkflowStor
       expect(
         await store.signalWorkflowWait(signaled.id, { ...event, event: 'other' }, { n: -1 })
       ).toEqual({ signaled: false });
-      expect(
-        await store.signalWorkflowWait(signaled.id, { ...event, pauseId: 'not-legacy' })
-      ).toEqual({ signaled: false });
+      expect(await store.signalWorkflowWait(signaled.id, { ...event, pauseId: 'other' })).toEqual({
+        signaled: false,
+      });
       const results = await eight(index =>
         store.signalWorkflowWait(signaled.id, event, { n: index })
       );
@@ -519,16 +457,20 @@ export function describePausesAndWaitsConformance(getHarness: () => WorkflowStor
       expect(due).toContain(unreadable.id);
       expect(due).not.toContain(gone.id);
     });
-    test('an answered gate is due once, at its exact occurrence, and an open one never is', async () => {
+    test('an answered attention wait is due once, at its exact occurrence, and an open one never is', async () => {
       const due = async (): Promise<string[]> =>
         (await store.listDueWorkflowContinuations(new Date(), 10)).map(run => run.id);
-      const answer = (id: string, gate: ApprovalContext): Promise<{ resolved: boolean }> =>
-        store.resolveApprovalGate(id, { approval: { ...gate, resolved: 'approved' } }, []);
-      const cursor = { kind: 'answered' as const, nodeId: approval.nodeId, pauseId: 'first' };
+      const cursor = {
+        kind: 'answered' as const,
+        nodeId: attentionWait.nodeId,
+        pauseId: attentionWait.pauseId ?? '',
+      };
       const run = await running(store);
-      await store.pauseWorkflowRun(run.id, approval);
+      await pauseAtAttention(store, run.id);
       expect(await due()).not.toContain(run.id);
-      expect(await answer(run.id, approval)).toEqual({ resolved: true });
+      expect(await store.answerAttentionWait(run.id, attentionAnswer('use-main'))).toEqual({
+        answered: true,
+      });
       expect(await due()).toContain(run.id);
 
       const retryAt = new Date(Date.now() + 3_600_000).toISOString();
@@ -548,59 +490,75 @@ export function describePausesAndWaitsConformance(getHarness: () => WorkflowStor
       expect(await rejection(store.resumeWorkflowRun(run.id, cursor))).toBeInstanceOf(
         WorkflowNotResumableError
       );
-
-      // A wait replaces the answered gate, so the run is due only when its wait is.
-      await store.pauseWorkflowRunForWait(run.id, wait, { kind: 'started', stepName: 'wait' });
-      expect((await store.getWorkflowRun(run.id))?.metadata).not.toHaveProperty('approval');
-      expect(
-        (
-          await store.listDueWorkflowContinuations(new Date(Date.parse(wait.resumeAt) - 1000), 10)
-        ).map(due => due.id)
-      ).not.toContain(run.id);
     });
-    test('answered gates the host cannot continue are never due', async () => {
-      const cases: [ApprovalContext, Record<string, unknown>][] = [
-        [{ ...approval, type: 'child_workflow', childRunId: 'child' }, {}],
-        [{ ...approval, type: 'fan_out', childRunIds: ['child'], unspawnedItems: 0 }, {}],
-        [{ ...approval, type: 'writeback', nodeId: '__writeback__' }, {}],
-        [{ nodeId: approval.nodeId, message: approval.message, type: 'approval' }, {}],
-        [approval, { isolation: 'container' }],
-      ];
-      const ids: string[] = [];
-      for (const [gate, metadata] of cases) {
-        const run = await running(store, { metadata });
-        await store.pauseWorkflowRun(run.id, gate);
-        expect(
-          await store.resolveApprovalGate(
-            run.id,
-            { approval: { ...gate, resolved: 'approved' } },
-            []
-          )
-        ).toEqual({
-          resolved: true,
-        });
-        ids.push(run.id);
-      }
-      const due = (await store.listDueWorkflowContinuations(new Date(), 10)).map(run => run.id);
-      for (const id of ids) expect(due).not.toContain(id);
-    });
-    test('answered gates are listed after every timed continuation', async () => {
-      // This gate's run was resumed from a quota schedule first; the triggered schedule it
-      // keeps must not sort it among the timed rows.
+    test('a pause an older version recorded is never due, and listing attention leaves it unchanged', async () => {
+      // An answered approval gate and an event wait from before pause ids: shapes 0.20 no
+      // longer reads. Nothing continues them; attention reports them for the operator.
       const gate = await running(store);
-      await failWithSchedule(store, gate.id);
-      await store.resumeWorkflowRun(gate.id, {
+      await store.updateWorkflowRun(gate.id, {
+        status: 'paused',
+        metadata: {
+          approval: {
+            nodeId: 'review',
+            message: 'Approve?',
+            pauseId: 'first',
+            resolved: 'approved',
+          },
+        },
+      });
+      const event = await running(store);
+      await store.pauseWorkflowRunForWait(
+        event.id,
+        {
+          owner: 'node',
+          nodeId: 'ready',
+          kind: 'event',
+          event: 'ready',
+          waitingSince: '2026-01-01T00:00:00.000Z',
+          resumeAt: '2026-01-02T00:00:00.000Z',
+        },
+        { kind: 'started', stepName: 'ready' }
+      );
+      const before = await Promise.all([gate.id, event.id].map(id => store.getWorkflowRun(id)));
+      const due = (
+        await store.listDueWorkflowContinuations(new Date('2100-01-01T00:00:00.000Z'), 50)
+      ).map(run => run.id);
+      expect(due).not.toContain(gate.id);
+      expect(due).not.toContain(event.id);
+
+      const listed = new Map(
+        splitAttentionRead(
+          await listAttentionQueue({ store, branchOf: async () => null })
+        ).values.flatMap(item => {
+          const run = heldRunOf(item);
+          return run === undefined ? [] : [[run.id, item] as const];
+        })
+      );
+      expect(listed.get(gate.id)).toMatchObject({
+        kind: 'unreadable',
+        reason: 'removed_approval_gate',
+      });
+      expect(listed.get(event.id)).toMatchObject({
+        kind: 'unreadable',
+        reason: 'wait_without_pause_id',
+      });
+      expect(await Promise.all([gate.id, event.id].map(id => store.getWorkflowRun(id)))).toEqual(
+        before
+      );
+    });
+    test('answered attention waits are listed after every timed continuation', async () => {
+      // This run was resumed from a quota schedule first; the triggered schedule it keeps
+      // must not sort it among the timed rows.
+      const asked = await running(store);
+      await failWithSchedule(store, asked.id);
+      await store.resumeWorkflowRun(asked.id, {
         kind: 'quota',
         attempt: schedule.attempt,
         resumeAt: schedule.resumeAt,
       });
-      await store.pauseWorkflowRun(gate.id, approval);
-      await store.resolveApprovalGate(
-        gate.id,
-        { approval: { ...approval, resolved: 'rejected' } },
-        []
-      );
-      // Due later than that stale schedule, so only the gate rule puts it first.
+      await pauseAtAttention(store, asked.id);
+      await store.answerAttentionWait(asked.id, attentionAnswer('use-dev'));
+      // Due later than that stale schedule, so only the answered-pause rule puts it first.
       const timedAt = new Date(Date.parse(schedule.resumeAt) + 60_000).toISOString();
       const timed = await running(store);
       await store.pauseWorkflowRunForWait(
@@ -611,13 +569,19 @@ export function describePausesAndWaitsConformance(getHarness: () => WorkflowStor
       const now = new Date(Date.parse(timedAt) + 1000);
       expect((await store.listDueWorkflowContinuations(now, 10)).map(run => run.id)).toEqual([
         timed.id,
-        gate.id,
+        asked.id,
       ]);
     });
     test('a pause is due and gives back its slot exactly when the host continues it', async () => {
-      const gate = (
-        extra: Partial<Pick<ApprovalContext, 'type' | 'childRunId' | 'nodeId' | 'resolved'>>
-      ): ApprovalContext => ({ ...approval, ...extra });
+      const eventWait: WorkflowWaitContext = {
+        owner: 'node',
+        nodeId: 'ready',
+        kind: 'event',
+        event: 'ready',
+        pauseId: 'ready-1',
+        waitingSince: '2026-01-01T00:00:00.000Z',
+        resumeAt: '2026-01-02T00:00:00.000Z',
+      };
       const shapes: {
         name: string;
         metadata?: Record<string, unknown>;
@@ -629,40 +593,22 @@ export function describePausesAndWaitsConformance(getHarness: () => WorkflowStor
             store.pauseWorkflowRunForWait(id, wait, { kind: 'started', stepName: 'wait' }),
         },
         {
-          name: 'gate with a pauseId',
-          pause: id => store.pauseWorkflowRun(id, gate({ resolved: 'approved' })),
+          name: 'event wait',
+          pause: id =>
+            store.pauseWorkflowRunForWait(id, eventWait, { kind: 'started', stepName: 'ready' }),
         },
         {
-          name: 'child_workflow gate',
+          name: 'event wait from before pause identities',
           pause: id =>
-            store.pauseWorkflowRun(
+            store.pauseWorkflowRunForWait(
               id,
-              gate({ type: 'child_workflow', childRunId: 'child', resolved: 'approved' })
+              { ...eventWait, pauseId: undefined },
+              { kind: 'started', stepName: 'ready' }
             ),
         },
         {
-          name: 'fan_out gate',
-          pause: id =>
-            store.pauseWorkflowRun(id, {
-              ...approval,
-              type: 'fan_out',
-              childRunIds: ['child'],
-              unspawnedItems: 0,
-              resolved: 'approved',
-            }),
-        },
-        {
-          name: 'writeback gate',
-          pause: id =>
-            store.pauseWorkflowRun(
-              id,
-              gate({ type: 'writeback', nodeId: '__writeback__', resolved: 'approved' })
-            ),
-        },
-        {
-          name: 'container gate',
-          metadata: { isolation: 'container' },
-          pause: id => store.pauseWorkflowRun(id, gate({ resolved: 'approved' })),
+          name: 'children wait',
+          pause: id => blockOnChildren(store, id, ['child']),
         },
         {
           name: 'attention wait',
@@ -691,12 +637,13 @@ export function describePausesAndWaitsConformance(getHarness: () => WorkflowStor
             }),
         },
       ];
+      const now = new Date(Date.parse(wait.resumeAt) + 1000);
       for (const shape of shapes) {
         const run = await running(store, { metadata: shape.metadata ?? {} });
         await shape.pause(run.id);
         const stored = await store.getWorkflowRun(run.id);
         if (!stored) throw new Error(`missing run for ${shape.name}`);
-        const listed = (await store.listDueWorkflowContinuations(new Date(), 50)).some(
+        const listed = (await store.listDueWorkflowContinuations(now, 50)).some(
           due => due.id === run.id
         );
         // A pause gives back its slot exactly when the host continues it by itself; a
@@ -719,16 +666,8 @@ export function describePausesAndWaitsConformance(getHarness: () => WorkflowStor
       const later = new Date(Date.now() + 3_600_000).toISOString();
       const cause = async (id: string): Promise<unknown> =>
         (await store.getWorkflowRun(id))?.metadata[PAUSE_CAUSE_METADATA_KEY];
-      const gated = await running(store);
-      await store.pauseWorkflowRun(gated.id, approval);
-      expect(await cause(gated.id)).toBe('gate');
       const parent = await running(store);
-      await store.pauseWorkflowRun(parent.id, {
-        type: 'child_workflow',
-        nodeId: 'sub',
-        message: 'child',
-        childRunId: 'child-1',
-      });
+      await blockOnChildren(store, parent.id, ['child-1']);
       expect(await cause(parent.id)).toBe('child');
       const waiting = await running(store);
       await store.pauseWorkflowRunForWait(

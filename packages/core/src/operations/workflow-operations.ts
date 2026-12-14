@@ -11,15 +11,12 @@ import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import type { IWorkflowStore } from '@archon/workflows/store';
 import type { RunActor, RunAction } from './run-authorization';
 import { createOperationContext, type WorkflowOperationsDeps } from './workflow/context';
-import type { GateAnswerOrigin } from './workflow/answer-admission';
+import type { AnswerOrigin } from './workflow/answer-admission';
 import {
   answerWorkflow,
   type AttentionAnswerOperationResult,
   type AttentionAnswerRequest,
 } from './workflow/answer';
-import type { ApprovalOperationResult } from './workflow/approve';
-import type { RejectionOperationResult } from './workflow/reject';
-import { respondToWorkflow } from './workflow/respond';
 import {
   abandonResumableRunsForConversation,
   abandonWorkflow,
@@ -39,10 +36,10 @@ export type { WorkflowOperationsDeps } from './workflow/context';
 export {
   assertAnswerAdmissible,
   ChildRunRedirectError,
-  expectedGateForOccurrence,
-  StaleGateAnswerError,
+  expectedPauseForOccurrence,
+  StalePauseAnswerError,
   workflowOperationErrorMessage,
-  type GateAnswerOrigin,
+  type AnswerOrigin,
 } from './workflow/answer-admission';
 export {
   assertAnswerable,
@@ -52,8 +49,6 @@ export {
   type AttentionAnswerRequest,
   RecommendationRefusedError,
 } from './workflow/answer';
-export type { ApprovalOperationResult } from './workflow/approve';
-export type { RejectionOperationResult } from './workflow/reject';
 export {
   abandonOwnerFacts,
   abandonOwnerSchema,
@@ -97,19 +92,11 @@ export interface WorkflowOperations {
     conversationId: string,
     actor: RunActor
   ) => Promise<AbandonConversationRunsResult>;
-  /** Decide a gate with one of its decisions; the attention answer's gate path calls it. */
-  respondToWorkflow: (
-    runId: string,
-    decision: string,
-    text: string | undefined,
-    actor: RunActor,
-    origin: GateAnswerOrigin
-  ) => Promise<ApprovalOperationResult | RejectionOperationResult>;
   answerWorkflow: (
     runId: string,
     request: AttentionAnswerRequest,
     actor: RunActor,
-    origin: GateAnswerOrigin
+    origin: AnswerOrigin
   ) => Promise<AttentionAnswerOperationResult>;
   resetWorkflowNodeSessions: (
     filter: Parameters<IWorkflowStore['deleteWorkflowNodeSessions']>[0]
@@ -130,8 +117,6 @@ export function createWorkflowOperations(deps: WorkflowOperationsDeps): Workflow
     pauseWorkflow: (runId, actor, via) => pauseWorkflow(ctx, runId, actor, via),
     abandonResumableRunsForConversation: (conversationId, actor) =>
       abandonResumableRunsForConversation(ctx, conversationId, actor),
-    respondToWorkflow: (runId, decision, text, actor, origin) =>
-      respondToWorkflow(ctx, runId, decision, text, actor, origin),
     answerWorkflow: (runId, request, actor, origin) =>
       answerWorkflow(ctx, runId, request, actor, origin),
     resetWorkflowNodeSessions: filter => resetWorkflowNodeSessions(ctx, filter),

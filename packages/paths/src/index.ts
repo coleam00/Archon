@@ -130,7 +130,6 @@ export {
   captureArchonActive,
   captureChatTurn,
   captureWorkflowNoMatch,
-  captureApprovalResolved,
   captureCodebaseRegistered,
   captureWorkflowTerminal,
 } from './telemetry';

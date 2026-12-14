@@ -11,7 +11,6 @@ import { compareAge } from './attention-query';
 import { spellWorkflowCommand, type WorkflowCommandSurface } from './deps';
 import type { FanOutPosition, RunAttentionQueueItem } from './attention-queue';
 import { projectRefForRun } from './project-ref';
-import { waitOccurrence } from './schemas/pause-occurrence';
 import {
   attentionLabels,
   attentionRevision,
@@ -36,7 +35,8 @@ export function eventWaitRef(
   run: Pick<WorkflowRun, 'id' | 'status' | 'metadata'>
 ): string | undefined {
   const wait = pausedEventWait(run);
-  return wait === undefined ? undefined : runItemRef(run.id, waitOccurrence(wait));
+  // A wait an older version recorded without a pause identity has no ref: it takes only abandon.
+  return wait?.pauseId === undefined ? undefined : runItemRef(run.id, wait.pauseId);
 }
 
 /** The command that signals the event wait `ref` names, as `surface` spells it. */
@@ -163,15 +163,6 @@ function pausedRunItem(
         ...(attention.recommendation !== undefined
           ? { recommendation: attention.recommendation }
           : {}),
-      };
-    case 'awaiting_response':
-      return {
-        kind: 'awaiting_response',
-        ref: attention.ref,
-        ...base,
-        run: { ...held, node: attention.respondTo.nodeId, occurrence: attention.occurrence },
-        message: attention.message,
-        decisions: attention.decisions,
       };
     case 'usage_limit':
       return {

@@ -1,7 +1,7 @@
 /**
  * Paused runs for the tests that check every surface renders a pause's answer through
- * `pause-answer`: one of each pause an operator answers (a top-level gate, a sub-run gate,
- * a fan-out child gate, an interactive-loop gate, and an attention wait), each with the
+ * `pause-answer`: attention waits at the top level, in a sub-run and in a fan-out child,
+ * of each form an operator answers, each with the
  * answers it accepts written out by hand, and the check that a rendered text prints exactly
  * those answers by the pause's ref and no other answer form.
  */
@@ -40,8 +40,8 @@ function pausedRun(id: string, overrides: Partial<WorkflowRun>): WorkflowRun {
 const PARENT_RUN_ID = '0b5f7a2e-0000-4000-8000-000000000001';
 
 /**
- * A paused run, the ref that answers its pause, and every answer it accepts: a gate's
- * decision ids, a wait's option ids, and `--recommended` when it recommends one. Written
+ * A paused run, the ref that answers its pause, and every answer it accepts: the wait's
+ * option ids, and `--recommended` when it recommends one. Written
  * out here rather than read from the owner, so a surface is checked against the pause.
  */
 export interface PausedRunFixture {
@@ -54,66 +54,58 @@ export interface PausedRunFixture {
 const TOP = '1a2b3c4d-0000-4000-8000-00000000000a';
 const SUB = '2b3c4d5e-0000-4000-8000-00000000000b';
 const FAN = '3c4d5e6f-0000-4000-8000-00000000000c';
-const LOOP = '4d5e6f70-0000-4000-8000-00000000000d';
 const WAIT = '5e6f7081-0000-4000-8000-00000000000e';
+
+/** An attention wait at `nodeId` with occurrence `pauseId`. */
+function attentionAt(nodeId: string, pauseId: string, message: string, form: object) {
+  return {
+    owner: 'node',
+    nodeId,
+    kind: 'attention',
+    waitingSince: '2026-12-01T10:05:00.000Z',
+    message,
+    pauseId,
+    ...form,
+  };
+}
 
 /** One paused run of each kind of pause that takes an answer. */
 export const PAUSED_RUN_FIXTURES: readonly PausedRunFixture[] = [
   {
-    name: 'top-level gate with authored decisions',
+    name: 'top-level approval wait with authored options',
     run: pausedRun(TOP, {
       metadata: {
-        approval: {
-          nodeId: 'review',
-          pauseId: 'p-top',
-          message: 'Ship the change?',
-          type: 'approval',
-          decisionsAuthored: true,
-          decisions: [{ id: 'ship', label: 'Ship it' }, { id: 'hold' }],
-        },
+        wait: attentionAt('review', 'p-top', 'Ship the change?', {
+          form: 'select',
+          options: [{ id: 'ship', label: 'Ship it' }, { id: 'hold' }],
+        }),
       },
     }),
     ref: `${TOP}:p-top`,
     answers: ['ship', 'hold'],
   },
   {
-    name: 'sub-run gate',
+    name: 'sub-run approval wait',
     run: pausedRun(SUB, {
       parent_run_id: PARENT_RUN_ID,
       metadata: {
-        approval: { nodeId: 'check', pauseId: 'p-sub', message: 'Looks right?', type: 'approval' },
+        wait: attentionAt('check', 'p-sub', 'Looks right?', { form: 'approval' }),
       },
     }),
     ref: `${SUB}:p-sub`,
     answers: ['approve', 'reject'],
   },
   {
-    name: 'fan-out child gate',
+    name: 'fan-out child approval wait',
     run: pausedRun(FAN, {
       parent_run_id: PARENT_RUN_ID,
       metadata: {
         [SUBRUN_METADATA_KEYS.parentNodeId]: 'each',
         [SUBRUN_METADATA_KEYS.childIndex]: 1,
-        approval: { nodeId: 'check', pauseId: 'p-fan', message: 'Item ok?', type: 'approval' },
+        wait: attentionAt('check', 'p-fan', 'Item ok?', { form: 'approval' }),
       },
     }),
     ref: `${FAN}:p-fan`,
-    answers: ['approve', 'reject'],
-  },
-  {
-    name: 'interactive-loop gate',
-    run: pausedRun(LOOP, {
-      metadata: {
-        approval: {
-          nodeId: 'refine',
-          pauseId: 'p-loop',
-          message: 'Iteration 2 done. Feedback?',
-          type: 'interactive_loop',
-          iteration: 2,
-        },
-      },
-    }),
-    ref: `${LOOP}:p-loop`,
     answers: ['approve', 'reject'],
   },
   {

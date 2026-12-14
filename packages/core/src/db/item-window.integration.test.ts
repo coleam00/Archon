@@ -74,7 +74,16 @@ test("a grandchild run's open question places its item as waiting on the board's
   const grandchild = await run({ parent_run_id: child });
   await set(own, 'completed');
   await set(child, 'completed');
-  await set(grandchild, 'paused', { approval: { nodeId: 'review', message: 'Approve?' } });
+  await set(grandchild, 'paused', {
+    wait: {
+      owner: 'node',
+      nodeId: 'review',
+      kind: 'attention',
+      pauseId: 'review-1',
+      waitingSince: '2026-01-01T00:00:00.000Z',
+      message: 'Approve?',
+    },
+  });
 
   const item = await store.getItem(String((await getWorkflowRun(own))?.item_id));
   const projectKey = String(item?.projectKey);

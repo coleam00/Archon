@@ -273,15 +273,12 @@ function toArtifact(raw: RawWorkflowEvent, base: EventBase): ArtifactEvent {
   };
 }
 
-// The server writes two rows around a human gate: `approval_requested` (carries
-// the prompt in `message`) and `approval_received` (carries the outcome in
-// `decision` + `comment`/`reason`). The prompt does NOT ride the received row;
-// these two are emitted as separate events and a future renderer would pair them
-// by nodeId. (Today nothing renders `approval` events in the run stream — paused
-// gates are driven from `run.approval` metadata — so this is correctness of
-// classification, not display.) The old code checked `approval_pending`/
-// `approval_resolved` and read a `resolution` key, none of which the server ever
-// writes, so approvals fell through to the raw-JSON fallback.
+// Versions before 0.20 wrote two rows around an approval gate, which 0.20 removed:
+// `approval_requested` (carries the prompt in `message`) and `approval_received`
+// (carries the outcome in `decision` + `comment`/`reason`). They stay in the stored
+// history of older runs, so they are still classified. The prompt does NOT ride the
+// received row; a renderer would pair the two by nodeId. (Nothing renders `approval`
+// events in the run stream, so this is correctness of classification, not display.)
 function toApprovalRequest(raw: RawWorkflowEvent, base: EventBase): ApprovalEvent {
   return { ...base, kind: 'approval', prompt: readString(raw.data, 'message'), resolution: null };
 }

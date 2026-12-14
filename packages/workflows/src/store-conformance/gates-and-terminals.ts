@@ -13,19 +13,16 @@ import { childOutcomeFromRun } from '../dag/child-run';
 import type { WorkflowStoreHarness } from '../store-conformance';
 import {
   CONFORMANCE_CONVERSATION_ID,
-  approval,
-  eight,
   create,
+  pauseAtAttention,
   running,
   types,
   rejection,
-  gateEvents,
 } from './fixtures';
 import { describeExecutionFailureConformance } from './failure';
-import { assertWorkflowGateRace } from './races';
 
 export function describeGatesAndTerminalsConformance(getHarness: () => WorkflowStoreHarness): void {
-  describe('gates and terminal writes', () => {
+  describe('terminal writes', () => {
     let harness: WorkflowStoreHarness;
     let store: IWorkflowStore;
     beforeEach(() => {
@@ -77,59 +74,6 @@ export function describeGatesAndTerminalsConformance(getHarness: () => WorkflowS
       if (!read) throw new Error('child run not found');
       expect(childOutcomeFromRun(read).structuredOutput).toStrictEqual(value);
     });
-    test('gate resolution has one winner and no loser events', async () => {
-      await assertWorkflowGateRace(store);
-    });
-    test.each(['resolve', 'cancel'] as const)('%s refuses another gate occurrence', async mode => {
-      const run = await running(store, { metadata: { approval } });
-      const resolve = (
-        expected: string | { nodeId: string; pauseId: string }
-      ): Promise<{ resolved: boolean }> =>
-        mode === 'resolve'
-          ? store.resolveApprovalGate(
-              run.id,
-              { approval: { ...approval, resolved: 'approved' } },
-              gateEvents(0),
-              expected
-            )
-          : store.resolveAndCancelApprovalGate(
-              run.id,
-              gateEvents(0),
-              { reason: 'rejected' },
-              expected
-            );
-      expect(await resolve({ nodeId: 'review', pauseId: 'first' })).toEqual({ resolved: false });
-      await store.pauseWorkflowRun(run.id, approval);
-      for (const expected of [
-        'review',
-        { nodeId: 'other', pauseId: 'first' },
-        { nodeId: 'review', pauseId: 'stale' },
-      ])
-        expect(await resolve(expected)).toEqual({ resolved: false });
-      expect(await types(store, run.id)).toEqual([]);
-      expect(await resolve({ nodeId: 'review', pauseId: 'first' })).toEqual({ resolved: true });
-      expect(await resolve({ nodeId: 'review', pauseId: 'first' })).toEqual({ resolved: false });
-      expect(await types(store, run.id)).toEqual([
-        'approval_received',
-        'node_completed',
-        ...(mode === 'cancel' ? ['workflow_cancelled'] : []),
-      ]);
-      expect(harness.terminalReports()).toEqual(mode === 'cancel' ? [run.id] : []);
-    });
-    test('reject and cancel has one winner and writes decision before terminal', async () => {
-      const run = await running(store);
-      await store.pauseWorkflowRun(run.id, approval);
-      const results = await eight(index =>
-        store.resolveAndCancelApprovalGate(run.id, gateEvents(index), { step_name: 'review' })
-      );
-      expect(results.filter(result => result.resolved)).toHaveLength(1);
-      expect(await types(store, run.id)).toEqual([
-        'approval_received',
-        'node_completed',
-        'workflow_cancelled',
-      ]);
-      expect(harness.terminalReports()).toEqual([run.id]);
-    });
     test.each(['complete', 'fail', 'cancel', 'fan-out'] as const)(
       '%s writes one terminal record and reports only a winning commit',
       async mode => {
@@ -170,22 +114,18 @@ export function describeGatesAndTerminalsConformance(getHarness: () => WorkflowS
         expect(harness.terminalReports()).toEqual([run.id]);
       }
     );
-    test.each(['complete', 'fail', 'cancel', 'fan-out', 'reject', 'reset'] as const)(
+    test.each(['complete', 'fail', 'cancel', 'fan-out', 'reset'] as const)(
       '%s publishes terminal status together with its event',
       async mode => {
         const run = await running(store, {
           origin: { conversationId: CONFORMANCE_CONVERSATION_ID },
         });
-        if (mode === 'reject' || mode === 'reset') await store.pauseWorkflowRun(run.id, approval);
+        if (mode === 'reset') await pauseAtAttention(store, run.id);
         const writers: Record<typeof mode, () => Promise<unknown>> = {
           complete: () => store.completeWorkflowRun(run.id, { duration_ms: 1 }),
           fail: () => store.failWorkflowRun(run.id, 'failed'),
           cancel: () => store.cancelWorkflowRun(run.id),
           'fan-out': () => store.cancelFanOutRun(run.id, 'fan_out_sibling'),
-          reject: () =>
-            store.resolveAndCancelApprovalGate(run.id, gateEvents(0), {
-              step_name: 'review',
-            }),
           reset: () => store.cancelResumableRunsForConversation(CONFORMANCE_CONVERSATION_ID),
         };
         let settled = false;
@@ -276,9 +216,9 @@ export function describeGatesAndTerminalsConformance(getHarness: () => WorkflowS
       expect(await store.failWorkflowRun(pending.id, 'setup failed')).toEqual({ failed: true });
       expect(await store.cancelWorkflowRun(pending.id)).toEqual({ cancelled: true });
       const paused = await running(store);
-      await store.pauseWorkflowRun(paused.id, approval);
+      await pauseAtAttention(store, paused.id);
       expect(await rejection(store.failWorkflowRun(paused.id, 'bad'))).toBeInstanceOf(Error);
-      expect(await types(store, paused.id)).toEqual([]);
+      expect(await types(store, paused.id)).toEqual(['wait_started']);
       expect(await store.cancelWorkflowRun(paused.id)).toEqual({ cancelled: true });
       const completed = await running(store);
       await store.completeWorkflowRun(completed.id, { duration_ms: 1 });
@@ -336,7 +276,7 @@ export function describeGatesAndTerminalsConformance(getHarness: () => WorkflowS
       });
       expect(await cancelledByNode(run.id)).toBeUndefined();
     });
-    test('an exhausted approval gate, which names its node, records no cancelling node', async () => {
+    test('a reject an older version wrote at an approval gate records no cancelling node', async () => {
       const run = await running(store);
       await store.cancelWorkflowRun(run.id, {
         step_name: 'review',
@@ -468,14 +408,14 @@ export function describeGatesAndTerminalsConformance(getHarness: () => WorkflowS
     test('conversation cancellation includes parent-conversation matches, leaves live and unrelated descendants alone', async () => {
       const origin = { conversationId: CONFORMANCE_CONVERSATION_ID };
       const paused = await running(store, { origin });
-      await store.pauseWorkflowRun(paused.id, approval);
+      await pauseAtAttention(store, paused.id);
       const failed = await create(store, {
         origin: { parentConversationId: CONFORMANCE_CONVERSATION_ID },
       });
       await store.failWorkflowRun(failed.id, 'failed');
       const live = await running(store, { origin });
       const child = await running(store, { parent_run_id: paused.id });
-      await store.pauseWorkflowRun(child.id, approval);
+      await pauseAtAttention(store, child.id);
       const results = await store.cancelResumableRunsForConversation(CONFORMANCE_CONVERSATION_ID);
       expect(results.map(run => run.id).sort()).toEqual([paused.id, failed.id].sort());
       for (const id of [paused.id, failed.id]) {
@@ -494,7 +434,7 @@ export function describeGatesAndTerminalsConformance(getHarness: () => WorkflowS
       const paused = await running(store, {
         origin: { conversationId: CONFORMANCE_CONVERSATION_ID },
       });
-      await store.pauseWorkflowRun(paused.id, approval);
+      await pauseAtAttention(store, paused.id);
       const refusal = new Error('not permitted');
       let seen: string[] = [];
       const outcome = await store

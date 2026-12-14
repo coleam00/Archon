@@ -213,7 +213,7 @@ export const workflowHelp: HelpGroup = {
       command: 'workflow',
       subcommand: 'answer',
       spec: 'workflow answer --ref <ref>',
-      description: 'Answer a paused gate or attention wait, or an ask, by its ref',
+      description: 'Answer a paused attention wait, or an ask, by its ref',
     },
     {
       command: 'workflow',

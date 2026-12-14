@@ -260,11 +260,13 @@ describe('CommandHandler', () => {
                 id: 'parent-stuck',
                 status: 'paused',
                 metadata: {
-                  approval: {
+                  wait: {
+                    owner: 'node',
                     nodeId: 'workflow',
-                    message: 'waiting on sub-run',
-                    type: 'child_workflow',
-                    childRunId: 'child',
+                    kind: 'children',
+                    pauseId: 'workflow-1',
+                    waitingSince: '2026-01-01T00:00:00.000Z',
+                    childRunIds: ['child'],
                   },
                 },
               })

@@ -135,8 +135,8 @@ export async function executeWorkflowNode(
   const childArgs = resolved.args;
 
   // Build the completed result AND write the node_completed event. Unlike
-  // command/prompt/bash/script nodes (which write their own inside their executor)
-  // and unlike approval nodes (written by the approve handler), the workflow node
+  // command/prompt/bash/script nodes (which write their own inside their executor),
+  // the workflow node
   // writes node_completed HERE — and ONLY on true completion, never on the paused
   // branch — so the resume snapshot skips a truly-finished sub-run on resume
   // but re-runs one still blocked on its child.
@@ -349,8 +349,6 @@ function resolveChildArguments(
     ctx.baseBranch,
     ctx.docsDir,
     ctx.issueContext,
-    undefined, // loopUserInput
-    undefined, // rejectionReason
     undefined, // loopPrevOutput
     {
       stateDir: ctx.stateDir,
