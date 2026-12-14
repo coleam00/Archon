@@ -3074,6 +3074,7 @@ declare module 'archon:script' {
         readonly reason: string;
         readonly fix: string;
       }>;
+      readonly cause?: string;
       readonly failed?: {
         readonly error: string | null;
         readonly outcomeUnknown?: ReadonlyArray<string>;
@@ -3158,6 +3159,16 @@ declare module 'archon:script' {
           readonly file: string;
           readonly reason: string;
           readonly fix: string;
+        };
+        readonly route?: {
+          readonly kind: 'redeliver';
+          readonly deliveryId: string;
+        } | {
+          readonly kind: 'resend';
+          readonly messageId: string;
+        } | {
+          readonly kind: 'readd_label';
+          readonly label: string;
         };
         readonly reasonText: string;
         readonly causedBy?: {
@@ -3460,6 +3471,24 @@ declare module 'archon:script' {
         };
       };
     } | null;
+    readonly runConfig: {
+      readonly source: {
+        readonly kind: 'cli' | 'http';
+        readonly label: string;
+      };
+      readonly keys: ReadonlyArray<string>;
+      readonly at: string;
+      readonly via: string;
+      readonly by: {
+        readonly declared: string;
+      } | {
+        readonly userId: string;
+      } | null;
+      readonly fromRun: {
+        readonly runId: string;
+        readonly nodePath: string;
+      } | null;
+    } | null;
     readonly priority: {
       readonly own: boolean;
       readonly inheritedFrom: ReadonlyArray<{
@@ -3526,6 +3555,10 @@ declare module 'archon:script' {
       readonly type: 'degraded';
       readonly reason: 'landing_unresolved';
       readonly message: string;
+    } | {
+      readonly type: 'degraded';
+      readonly reason: 'run_config_unreadable';
+      readonly itemId: string;
     } | {
       readonly type: 'degraded';
       readonly reason: 'end_unreadable';
@@ -4120,6 +4153,7 @@ declare module 'archon:script' {
           readonly reason: string;
           readonly fix: string;
         }>;
+        readonly cause?: string;
         readonly failed?: {
           readonly error: string | null;
           readonly outcomeUnknown?: ReadonlyArray<string>;
@@ -4204,6 +4238,16 @@ declare module 'archon:script' {
             readonly file: string;
             readonly reason: string;
             readonly fix: string;
+          };
+          readonly route?: {
+            readonly kind: 'redeliver';
+            readonly deliveryId: string;
+          } | {
+            readonly kind: 'resend';
+            readonly messageId: string;
+          } | {
+            readonly kind: 'readd_label';
+            readonly label: string;
           };
           readonly reasonText: string;
           readonly causedBy?: {
@@ -4506,6 +4550,24 @@ declare module 'archon:script' {
           };
         };
       } | null;
+      readonly runConfig: {
+        readonly source: {
+          readonly kind: 'cli' | 'http';
+          readonly label: string;
+        };
+        readonly keys: ReadonlyArray<string>;
+        readonly at: string;
+        readonly via: string;
+        readonly by: {
+          readonly declared: string;
+        } | {
+          readonly userId: string;
+        } | null;
+        readonly fromRun: {
+          readonly runId: string;
+          readonly nodePath: string;
+        } | null;
+      } | null;
       readonly priority: {
         readonly own: boolean;
         readonly inheritedFrom: ReadonlyArray<{
@@ -4572,6 +4634,10 @@ declare module 'archon:script' {
         readonly type: 'degraded';
         readonly reason: 'landing_unresolved';
         readonly message: string;
+      } | {
+        readonly type: 'degraded';
+        readonly reason: 'run_config_unreadable';
+        readonly itemId: string;
       } | {
         readonly type: 'degraded';
         readonly reason: 'end_unreadable';

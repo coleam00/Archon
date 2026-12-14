@@ -1,7 +1,6 @@
 import {
   RESUMABLE_WORKFLOW_STATUSES,
   attentionForm,
-  readWorkflowWaitContext,
   pausedAttentionWait,
   readExecutionOwner,
   recordedResumeRefusal,
@@ -14,10 +13,6 @@ import type { DashboardWorkflowRun } from '@archon/workflows/schemas/workflow-ru
 import { supersedesCommand, type IWorkflowStore } from '@archon/workflows/store';
 import { runExecutor } from '@archon/workflows/run-attention-resolution';
 import { unprovenOwnerAdvice } from '../../services/run-owner-endpoint';
-import {
-  signalWorkflowWaitRequestSchema,
-  type SignalWorkflowWaitRequest,
-} from '../../schemas/workflow-run';
 import type { RunActor } from '../run-authorization';
 import { hostname } from 'node:os';
 import { getLog, type OperationContext } from './context';
@@ -26,28 +21,6 @@ import { ResumeRefusedError } from './resume-refusal';
 
 export interface WorkflowStatusData {
   runs: DashboardWorkflowRun[];
-}
-
-/**
- * Signal the event wait `runId` is paused at, by its occurrence. Not signaled when the run is
- * not at that occurrence; `refusal` says why when the reason is not the caller's to guess: an
- * older version paused the run at a removed pause shape, which takes only abandon.
- */
-export async function signalWorkflowWait(
-  ctx: OperationContext,
-  runId: string,
-  request: SignalWorkflowWaitRequest,
-  actor: RunActor
-): Promise<{ signaled: boolean; refusal?: string }> {
-  const run = await ctx.getRunOrThrow(runId, 'operations.workflow_signal_lookup_failed');
-  await ctx.assertMayAct(run, actor, 'signal');
-  const removed = removedPauseRefusal(run);
-  if (removed !== undefined) return { signaled: false, refusal: removed };
-  const wait = readWorkflowWaitContext(run.metadata?.wait);
-  const { event, occurrence, payload } = signalWorkflowWaitRequestSchema.parse(request);
-  if (wait?.kind !== 'event' || wait.event !== event || wait.pauseId !== occurrence)
-    return { signaled: false };
-  return ctx.store.signalWorkflowWait(runId, wait, payload);
 }
 
 /** How many active runs one listing page holds; the dashboard shows one page. */

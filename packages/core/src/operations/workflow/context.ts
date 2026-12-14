@@ -32,12 +32,10 @@ export interface WorkflowOperationsDeps {
     | 'cancelWorkflowRun'
     | 'requestOperatorPause'
     | 'answerAttentionWait'
-    | 'labelAttentionWait'
     | 'cancelResumableRunsForConversation'
     | 'deleteWorkflowNodeSessions'
     | 'listWorkflowRuns'
     | 'findWorkflowRunsByIdPrefix'
-    | 'signalWorkflowWait'
     | 'getCodebase'
   >;
   hostStore: { isolation: IIsolationStore };

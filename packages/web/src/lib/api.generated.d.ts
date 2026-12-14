@@ -1476,68 +1476,7 @@ export interface paths {
     };
     put?: never;
     post?: never;
-    /** Delete a codebase and clean up associated resources */
-    delete: {
-      parameters: {
-        query?: {
-          /** @description `true` removes the project and its checkouts even while a run, a waiting start, or open asks or waits hold a worktree, a run works in the managed clone, or the clone holds another registered project or worktree (removed with it). It skips only those checks: active containers and a worktree Git will not remove still keep the project. Without it such a request is refused with 409 and nothing is removed. */
-          force?: 'true' | 'false';
-        };
-        header?: never;
-        path: {
-          id: string;
-        };
-        cookie?: never;
-      };
-      requestBody?: never;
-      responses: {
-        /** @description Deleted */
-        200: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['DeleteCodebaseResponse'];
-          };
-        };
-        /** @description Invalid force value: only "true" or "false" is accepted */
-        400: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-        /** @description Not found */
-        404: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-        /** @description The project is kept. Refused before anything is removed when: active container environments remain; a run, a waiting start, or open asks or waits hold one of its worktrees, or one of its runs works in the managed clone (retry with force=true to remove them anyway); the managed clone holds another registered project or another project's worktree (force=true removes the clone with them), or a path that check must resolve cannot be read; or a worktree's registration changed, or another process is removing it, when the deletion claims it. Refused after the project's worktrees were removed from disk when the final check before the registration is deleted finds an active container or worktree environment of the project, or a removed worktree's registration changed before it was retired. An error naming active worktree environments always comes after that removal; one naming active containers or a changed worktree registration can come from either point and does not say which. Retrying finishes the removal once the conflict is resolved */
-        409: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-        /** @description Server error */
-        500: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-      };
-    };
+    delete?: never;
     options?: never;
     head?: never;
     /**
@@ -2024,93 +1963,6 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
-  '/api/runs/{runId}/attention/labels': {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    get?: never;
-    put?: never;
-    /** Set or remove labels on the attention wait a run is paused at */
-    post: {
-      parameters: {
-        query?: never;
-        header?: never;
-        path: {
-          runId: string;
-        };
-        cookie?: never;
-      };
-      requestBody?: {
-        content: {
-          'application/json': components['schemas']['LabelAttentionBody'];
-        };
-      };
-      responses: {
-        /** @description Labeled */
-        200: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['LabelAttentionResponse'];
-          };
-        };
-        /** @description Bad request */
-        400: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-        /** @description Run action forbidden */
-        403: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-        /** @description Not found */
-        404: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-        /** @description The write names an occurrence the run is no longer paused at */
-        409: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-        /** @description Server error */
-        500: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-      };
-    };
-    delete?: never;
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
   '/api/attention/item': {
     parameters: {
       query?: never;
@@ -2157,7 +2009,7 @@ export interface paths {
             'application/json': components['schemas']['AttentionRefusalError'];
           };
         };
-        /** @description The item closed, moved, takes no answer, was answered differently, or its asking run was deleted */
+        /** @description The item closed, moved, takes no answer or no labels, was answered differently, or its run was deleted */
         409: {
           headers: {
             [name: string]: unknown;
@@ -2244,7 +2096,7 @@ export interface paths {
             'application/json': components['schemas']['AttentionRefusalError'];
           };
         };
-        /** @description The item closed, moved, takes no answer, was answered differently, or its asking run was deleted */
+        /** @description The item closed, moved, takes no answer or no labels, was answered differently, or its run was deleted */
         409: {
           headers: {
             [name: string]: unknown;
@@ -2338,7 +2190,7 @@ export interface paths {
             'application/json': components['schemas']['AttentionRefusalError'];
           };
         };
-        /** @description The item closed, moved, takes no answer, was answered differently, or its asking run was deleted */
+        /** @description The item closed, moved, takes no answer or no labels, was answered differently, or its run was deleted */
         409: {
           headers: {
             [name: string]: unknown;
@@ -2354,6 +2206,375 @@ export interface paths {
           };
           content: {
             'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description The caller could not be looked up */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/attention/label': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Set or remove labels on the attention wait a ref names */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          'application/json': components['schemas']['LabelAttentionItemBody'];
+        };
+      };
+      responses: {
+        /** @description Done, or nothing changed because it already was */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['LabelAttentionItemResponse'];
+          };
+        };
+        /** @description The request does not fit the item */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['AttentionRefusalError'];
+          };
+        };
+        /** @description The caller may not act for the run behind the item */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['AttentionRefusalError'];
+          };
+        };
+        /** @description Nothing has this ref */
+        404: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['AttentionRefusalError'];
+          };
+        };
+        /** @description The item closed, moved, takes no answer or no labels, was answered differently, or its run was deleted */
+        409: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['AttentionRefusalError'];
+          };
+        };
+        /** @description Server error */
+        500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description The caller could not be looked up */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/waits/signal': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Signal the event wait a ref names, with optional event data */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          'application/json': components['schemas']['SignalEventWaitBody'];
+        };
+      };
+      responses: {
+        /** @description Done, or nothing changed because it already was */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['SignalEventWaitResponse'];
+          };
+        };
+        /** @description The request does not fit the item */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['AttentionRefusalError'];
+          };
+        };
+        /** @description The caller may not act for the run behind the item */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['AttentionRefusalError'];
+          };
+        };
+        /** @description Nothing has this ref */
+        404: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['AttentionRefusalError'];
+          };
+        };
+        /** @description The item closed, moved, takes no answer or no labels, was answered differently, or its run was deleted */
+        409: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['AttentionRefusalError'];
+          };
+        };
+        /** @description Server error */
+        500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description The caller could not be looked up */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/projects/base-branch': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Set a registered project's base branch, or let it follow the remote default */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          'application/json': components['schemas']['SetProjectBaseBranchBody'];
+        };
+      };
+      responses: {
+        /** @description Done, or nothing changed because it already was */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['SetProjectBaseBranchResponse'];
+          };
+        };
+        /** @description The request does not fit: the project name is shared by several projects, or the base branch is refused */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ProjectRefusalError'];
+          };
+        };
+        /** @description Only the operator or an admin may change or remove a project */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ProjectRefusalError'];
+          };
+        };
+        /** @description No registered project has this ID or name */
+        404: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ProjectRefusalError'];
+          };
+        };
+        /** @description Server error */
+        500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description The caller could not be looked up */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/projects/remove': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Remove a project: its worktrees, its registration, and its managed clone */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          'application/json': components['schemas']['RemoveProjectBody'];
+        };
+      };
+      responses: {
+        /** @description Done, or nothing changed because it already was */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['RemoveProjectResponse'];
+          };
+        };
+        /** @description The request does not fit: the project name is shared by several projects, or the base branch is refused */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ProjectRefusalError'];
+          };
+        };
+        /** @description Only the operator or an admin may change or remove a project */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ProjectRefusalError'];
+          };
+        };
+        /** @description No registered project has this ID or name */
+        404: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ProjectRefusalError'];
+          };
+        };
+        /** @description The project is kept: a run, a waiting start, or open asks or waits hold its checkouts, or its managed clone holds another checkout, found before anything was removed; or its environments changed during the removal, found after its worktrees were removed. Retrying finishes the removal once that is resolved */
+        409: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ProjectRefusalError'];
+          };
+        };
+        /** @description Part of the removal was done, or could not be done, and the operator must act: Git refused to remove a worktree, or the managed clone stayed after the registration was deleted. The refusal says what was already removed; or a server error */
+        500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json':
+              | components['schemas']['ProjectRefusalError']
+              | components['schemas']['Error'];
           };
         };
         /** @description The caller could not be looked up */
@@ -2721,6 +2942,91 @@ export interface paths {
           };
           content: {
             'application/json': components['schemas']['RunPauseRefusalError'];
+          };
+        };
+        /** @description Server error */
+        500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description The caller could not be looked up */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/items/config': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Set the run config one item, or every open item of a project, runs on from its next start */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          'application/json': components['schemas']['SetItemConfigBody'];
+        };
+      };
+      responses: {
+        /** @description Done, or nothing changed because it already was */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['SetItemConfigResponse'];
+          };
+        };
+        /** @description The config file does not read as a run config, or the input is not a project, an optional item and an absolute path */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ItemConfigRefusalError'];
+          };
+        };
+        /** @description Only the operator or an admin may change the config items run on */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ItemConfigRefusalError'];
+          };
+        };
+        /** @description No project, or no item in it, matches the target */
+        404: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ItemConfigRefusalError'];
           };
         };
         /** @description Server error */
@@ -3988,88 +4294,6 @@ export interface paths {
           };
           content: {
             'application/json': components['schemas']['ResumeWorkflowRunError'];
-          };
-        };
-        /** @description Server error */
-        500: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-      };
-    };
-    delete?: never;
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
-  '/api/workflows/runs/{runId}/signal': {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    get?: never;
-    put?: never;
-    /** Signal an external event awaited by a paused workflow run, selected by its occurrence */
-    post: {
-      parameters: {
-        query?: never;
-        header?: never;
-        path: {
-          runId: string;
-        };
-        cookie?: never;
-      };
-      requestBody: {
-        content: {
-          'application/json': {
-            event: string;
-            occurrence: string;
-            payload?: unknown;
-          };
-        };
-      };
-      responses: {
-        /** @description Signal accepted; the scheduler will resume the workflow shortly */
-        200: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['WorkflowRunActionResponse'];
-          };
-        };
-        /** @description Run is not waiting on this event */
-        400: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-        /** @description Run action forbidden */
-        403: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-        /** @description Not found */
-        404: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
           };
         };
         /** @description Server error */
@@ -6844,9 +7068,6 @@ export interface components {
     RenameCodebaseBody: {
       name: string;
     };
-    DeleteCodebaseResponse: {
-      success: boolean;
-    };
     CodebaseEnvVarsResponse: {
       keys: string[];
     };
@@ -7321,6 +7542,8 @@ export interface components {
         /** Format: date-time */
         pausedAt: string | null;
       } | null;
+      /** @description The ref of the event wait the run is paused at: what `POST /api/waits/signal` and `archon workflow signal --ref` take. Null when the run is not paused at an event wait. Derived from the run row. */
+      event_wait_ref: string | null;
       /**
        * @description What this server observes about the run's execution owner while its state needs one (running, or paused on a sub-run that runs in its process), by the rule `archon workflow wait` uses for `owner_lost`: `reachable` (an owner answers), `unreachable` (the recorded owner is on this server's host and user and nothing answers; the stored status is unchanged and abandoning the run is the operator's call), `unknown` (this server cannot observe the owner: another host or user, no recorded owner, or no answer in time). Null when the run needs no owner now (an ordinary pause, a pending or ended run). Observed per request; never stored.
        * @enum {string|null}
@@ -8113,6 +8336,7 @@ export interface components {
         reason: string;
         fix: string;
       }[];
+      cause?: string;
       failed?: {
         error: string | null;
         outcomeUnknown?: string[];
@@ -8218,6 +8442,22 @@ export interface components {
           reason: string;
           fix: string;
         };
+        route?:
+          | {
+              /** @enum {string} */
+              kind: 'redeliver';
+              deliveryId: string;
+            }
+          | {
+              /** @enum {string} */
+              kind: 'resend';
+              messageId: string;
+            }
+          | {
+              /** @enum {string} */
+              kind: 'readd_label';
+              label: string;
+            };
         reasonText: string;
         causedBy?: {
           runId: string;
@@ -8438,21 +8678,6 @@ export interface components {
             };
           }[];
         };
-    LabelAttentionResponse: {
-      runId: string;
-      occurrence: string;
-      revision: number;
-      labels: {
-        [key: string]: string;
-      };
-    };
-    LabelAttentionBody: {
-      occurrence: string;
-      set?: {
-        [key: string]: string;
-      };
-      unset?: string[];
-    };
     GetAttentionItemResponse: {
       item: components['schemas']['AttentionQueueItem'];
     };
@@ -8511,6 +8736,16 @@ export interface components {
       | {
           /** @enum {string} */
           code: 'not_withdrawable';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'not_event_wait';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'not_labelable';
           message: string;
         }
       | {
@@ -8603,6 +8838,110 @@ export interface components {
     };
     WithdrawAttentionItemBody: {
       ref: string;
+    };
+    LabelAttentionItemResponse: {
+      ref: string;
+      /** @enum {string} */
+      action: 'label';
+      runId: string;
+      revision: number;
+      labels: {
+        [key: string]: string;
+      };
+    };
+    LabelAttentionItemBody: {
+      ref: string;
+      set?: {
+        [key: string]: string;
+      };
+      unset?: string[];
+    };
+    SignalEventWaitResponse: {
+      ref: string;
+      /** @enum {string} */
+      action: 'signal';
+      runId: string;
+      event: string;
+    };
+    SignalEventWaitBody: {
+      ref: string;
+      data?: unknown;
+    };
+    SetProjectBaseBranchResponse: {
+      project: {
+        id: string;
+        name: string;
+      };
+      baseBranch: string | null;
+    };
+    ProjectRefusalError: {
+      error: string;
+      refusal: components['schemas']['ProjectRefusal'];
+    };
+    ProjectRefusal:
+      | {
+          /** @enum {string} */
+          code: 'not_permitted';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'unknown_project';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'ambiguous_project';
+          message: string;
+          candidates: {
+            id: string;
+            name: string;
+          }[];
+        }
+      | {
+          /** @enum {string} */
+          code: 'base_branch_invalid';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'base_branch_not_found';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code:
+            | 'checkouts_held'
+            | 'clone_holds_other_checkouts'
+            | 'clone_path_unreadable'
+            | 'active_containers'
+            | 'active_worktrees'
+            | 'registration_changed'
+            | 'worktree_cleanup_failed'
+            | 'workspace_retained';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'input_invalid';
+          message: string;
+        };
+    SetProjectBaseBranchBody: {
+      project: string;
+      baseBranch?: string;
+      /** @enum {boolean} */
+      clearBaseBranch?: true;
+    };
+    RemoveProjectResponse: {
+      removed: {
+        id: string;
+        name: string;
+      };
+    };
+    RemoveProjectBody: {
+      project: string;
+      /** @enum {boolean} */
+      force?: true;
     };
     TriggerRetryResponse:
       | {
@@ -8741,6 +9080,22 @@ export interface components {
               reason: string;
               fix: string;
             };
+            route?:
+              | {
+                  /** @enum {string} */
+                  kind: 'redeliver';
+                  deliveryId: string;
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'resend';
+                  messageId: string;
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'readd_label';
+                  label: string;
+                };
           };
           bindingRevision: string | null;
           snapshot: boolean;
@@ -9265,6 +9620,98 @@ export interface components {
           /** @enum {boolean} */
           all?: true;
         };
+    SetItemConfigResponse: {
+      items: {
+        item: {
+          projectKey: string;
+          key: string;
+        };
+        runConfig: {
+          source: {
+            /** @enum {string} */
+            kind: 'cli' | 'http';
+            label: string;
+          };
+          keys: string[];
+          /** Format: date-time */
+          at: string;
+          via: string;
+          by:
+            | {
+                declared: string;
+              }
+            | {
+                userId: string;
+              }
+            | unknown;
+          fromRun: {
+            runId: string;
+            nodePath: string;
+          } | null;
+        };
+        keeps: {
+          runs: {
+            id: string;
+            workflow: string;
+            status: string;
+            startedAt: string;
+          }[];
+          queued: {
+            requestId: string;
+            workflow: string | null;
+          }[];
+          preparing: {
+            receiptId: string;
+            bindingId: string;
+            workflow: string | null;
+          }[];
+        };
+      }[];
+      unread: {
+        key: string;
+      }[];
+    };
+    ItemConfigRefusalError: {
+      error: string;
+      refusal: components['schemas']['ItemConfigRefusal'];
+    };
+    ItemConfigRefusal:
+      | {
+          /** @enum {string} */
+          code: 'not_permitted';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'config_invalid';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'unknown_project';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'project_ambiguous';
+          message: string;
+          candidates: string[];
+        }
+      | {
+          /** @enum {string} */
+          code: 'unknown_item';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'input_invalid';
+          message: string;
+        };
+    SetItemConfigBody: {
+      project: string;
+      item?: string;
+      config: string;
+    };
     ListCapacityResponse: {
       resources: {
         resource: string;
@@ -10339,6 +10786,29 @@ export interface components {
               };
             };
       } | null;
+      runConfig: {
+        source: {
+          /** @enum {string} */
+          kind: 'cli' | 'http';
+          label: string;
+        };
+        keys: string[];
+        /** Format: date-time */
+        at: string;
+        via: string;
+        by:
+          | {
+              declared: string;
+            }
+          | {
+              userId: string;
+            }
+          | unknown;
+        fromRun: {
+          runId: string;
+          nodePath: string;
+        } | null;
+      } | null;
       priority: {
         own: boolean;
         inheritedFrom: {
@@ -10428,6 +10898,13 @@ export interface components {
             /** @enum {string} */
             reason: 'landing_unresolved';
             message: string;
+          }
+        | {
+            /** @enum {string} */
+            type: 'degraded';
+            /** @enum {string} */
+            reason: 'run_config_unreadable';
+            itemId: string;
           }
         | {
             /** @enum {string} */
@@ -11160,6 +11637,29 @@ export interface components {
               };
             };
       } | null;
+      runConfig: {
+        source: {
+          /** @enum {string} */
+          kind: 'cli' | 'http';
+          label: string;
+        };
+        keys: string[];
+        /** Format: date-time */
+        at: string;
+        via: string;
+        by:
+          | {
+              declared: string;
+            }
+          | {
+              userId: string;
+            }
+          | unknown;
+        fromRun: {
+          runId: string;
+          nodePath: string;
+        } | null;
+      } | null;
       priority: {
         own: boolean;
         inheritedFrom: {
@@ -11249,6 +11749,13 @@ export interface components {
             /** @enum {string} */
             reason: 'landing_unresolved';
             message: string;
+          }
+        | {
+            /** @enum {string} */
+            type: 'degraded';
+            /** @enum {string} */
+            reason: 'run_config_unreadable';
+            itemId: string;
           }
         | {
             /** @enum {string} */
@@ -11841,6 +12348,8 @@ export interface components {
         /** Format: date-time */
         pausedAt: string | null;
       } | null;
+      /** @description The ref of the event wait the run is paused at: what `POST /api/waits/signal` and `archon workflow signal --ref` take. Null when the run is not paused at an event wait. Derived from the run row. */
+      event_wait_ref: string | null;
     };
     /** @enum {string|null} */
     WorkflowRunOutcome: 'succeeded' | 'failed' | null;

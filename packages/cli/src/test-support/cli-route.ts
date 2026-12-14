@@ -66,9 +66,11 @@ export const route = {
   retry: workflowRoute(runUnknownWorkflowSubcommand),
   // `capacity list` and `capacity set` are operations only.
   capacity: workflowRoute(runUnknownWorkflowSubcommand),
+  // `workflow config` is an operation only.
+  config: workflowRoute(runUnknownWorkflowSubcommand),
   link: workflowRoute(runWorkflowLink),
   landing: workflowRoute(runWorkflowLanding),
-  wake: (ctx: CliRouteContext) => runWorkflowContinuation(ctx, 'wake'),
+  wake: (ctx: CliRouteContext) => runWorkflowContinuation(ctx),
 } satisfies Record<string, CliRoute>;
 
 // The CLI publishes the command a workflow's scripts call it back with when it starts. Here it

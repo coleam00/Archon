@@ -42,7 +42,6 @@ const commandArgOptions = {
   watch: { type: 'boolean' },
   // `workflow wake --sources <file>`: the sources file for this process; the wake job passes it.
   sources: { type: 'string' },
-  event: { type: 'string' },
   interval: { type: 'string' },
   // `home backup-schedule install --keep <n>`: how many of its backups the schedule keeps.
   keep: { type: 'string' },
@@ -62,10 +61,8 @@ const commandArgOptions = {
   recommended: { type: 'boolean' },
   // `workflow answer|rule|end|link|pause --as <name>`: the name the answerer declares.
   as: { type: 'string' },
-  // Repeatable attention-queue filters and label writes: `--label k=v`, `--set k=v`, `--unset k`.
+  // Repeatable attention-queue filter: `--label k=v`.
   label: { type: 'string', multiple: true },
-  set: { type: 'string', multiple: true },
-  unset: { type: 'string', multiple: true },
   sort: { type: 'string' },
   'count-by': { type: 'string' },
   // `workflow attention --watch --protocol`: the full sync protocol, for programs.
@@ -225,6 +222,7 @@ const FLAG_OPTIONS: Record<CliFlagKind, CliArgOption> = {
   string: { type: 'string' },
   boolean: { type: 'boolean' },
   strings: { type: 'string', multiple: true },
+  pairs: { type: 'string', multiple: true },
   // Parsed as text; the command reads a number from it (`readInput`).
   integer: { type: 'string' },
 };

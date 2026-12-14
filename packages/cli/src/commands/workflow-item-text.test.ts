@@ -186,6 +186,14 @@ const read: ItemRead = {
     branch: 'feat/order',
     from: { kind: 'part_of', item: { id: 'wo-row', projectKey: 'acme/web', key: 'WO-12' } },
   },
+  runConfig: {
+    source: { kind: 'cli', label: 'models.yaml' },
+    keys: ['aliases.reviewer'],
+    at: '2026-12-14T10:58:57.685Z',
+    via: 'cli',
+    by: { declared: 'factory operator' },
+    fromRun: null,
+  },
   priority: {
     own: false,
     inheritedFrom: [{ id: 'wo-row', projectKey: 'acme/web', key: 'WO-12' }],
@@ -290,6 +298,9 @@ test('an item read prints its runs, open questions and answers', () => {
   const text = lines.join('\n');
   expect(text).toContain('Merged 2026-11-01T11:00Z: https://github.com/acme/web/pull/12');
   expect(text).toContain('Lands on: feat/order (part_of WO-12)');
+  expect(text).toContain(
+    'Run config: models.yaml (aliases.reviewer), set 2026-12-14T10:58Z via cli by factory operator (self-declared)'
+  );
   expect(text).toContain('Priority: part_of WO-12');
   const endLine = lines.find(line => line.includes('Done by hand elsewhere.'));
   expect(endLine).toContain('2026-11-01T12:00Z');

@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
+import { pluginNameSchema } from '@archon/paths/plugin-command';
 import {
   checkChangedEventSchema,
   checksStateSchema,
@@ -189,10 +190,8 @@ export type ForgeAccessRefusalKind = (typeof forgeAccessRefusalKinds)[number];
 export function isForgeAccessRefusalKind(kind: string): kind is ForgeAccessRefusalKind {
   return (forgeAccessRefusalKinds as readonly string[]).includes(kind);
 }
-/** A forge plugin's name; discovery reads it from an `archon-forge-<name>` executable. */
-export const forgePluginNameSchema = z.string().regex(/^[a-z0-9-]+$/);
 export const pluginIdentitySchema = z.object({
-  name: forgePluginNameSchema,
+  name: pluginNameSchema,
   version: z.string().min(1),
 });
 /** The most base64 characters a plugin's `display.icon` holds. */

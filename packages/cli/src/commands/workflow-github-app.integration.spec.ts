@@ -43,7 +43,7 @@ import {
 } from '../test-support/detached-owner';
 import { DETACHED_RUN_OWNER_ENV } from '../utils/detached-run-control';
 import { prepareWorkflowRoute } from '../routes/workflow';
-import { runWorkflowContinuation } from '../routes/workflow-continuation';
+import { operatorCliOperations, runOperation } from '../routes/operator-operations';
 import type { CliRouteContext } from '../routes/context';
 import { workflowRunCommand } from './workflow-run-owned';
 
@@ -804,14 +804,13 @@ test('cold signal preflights configuration before mutation, then admits with bot
   const f = await fixture({ wait: 'event', push: 'live' });
   const paused = await pausedRun(f);
   const { pauseId } = (JSON.parse(paused.metadata) as { wait: { pauseId: string } }).wait;
-  const signal = () =>
-    runWorkflowContinuation(
-      routeContext(f, ['workflow', 'signal', paused.id], {
-        event: 'ready',
-        occurrence: pauseId,
-        json: true,
-      }),
-      'signal'
+  const signal = async () =>
+    runOperation(
+      await prepareWorkflowRoute(
+        routeContext(f, ['workflow', 'signal'], { ref: `${paused.id}:${pauseId}`, json: true })
+      ),
+      operatorCliOperations,
+      'wait-signal'
     );
   await cliOk(f, async () => {
     process.env.GITHUB_APP_PRIVATE_KEY = 'invalid';

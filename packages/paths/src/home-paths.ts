@@ -87,6 +87,9 @@ export function getWSLDistroName(): string | undefined {
  * Get the Archon home directory
  * - Docker: /.archon
  * - Local: ARCHON_HOME, else ARCHON_INSTALL_HOME (see agentArchonHomeEnv), else ~/.archon
+ *
+ * Always absolute: a relative ARCHON_HOME is resolved against this process's cwd, so the
+ * value keeps its meaning when it is handed to a child that runs in another cwd.
  */
 export function getArchonHome(env: NodeJS.ProcessEnv = process.env): string {
   if (isDocker(env)) {
@@ -102,11 +105,11 @@ export function getArchonHome(env: NodeJS.ProcessEnv = process.env): string {
           'Unset ARCHON_HOME or provide a valid path.'
       );
     }
-    return expandTilde(envHome);
+    return resolve(expandTilde(envHome));
   }
 
   // An agent node's env: ARCHON_HOME blank, the install's home carried here.
-  if (env.ARCHON_INSTALL_HOME) return expandTilde(env.ARCHON_INSTALL_HOME);
+  if (env.ARCHON_INSTALL_HOME) return resolve(expandTilde(env.ARCHON_INSTALL_HOME));
 
   return join(homedir(), '.archon');
 }
@@ -119,10 +122,9 @@ export function getArchonHome(env: NodeJS.ProcessEnv = process.env): string {
  * and the provider process (whose env is the agent's), still reach the install, and a
  * scratch home the agent exports still wins. `''` rather than an absent key: request env
  * only overlays the provider's env, and a Bun child's `.env` would restore a deleted key.
- * Resolved, so a relative home keeps its meaning in the agent's cwd.
  */
 export function agentArchonHomeEnv(env: NodeJS.ProcessEnv = process.env): AgentHomeEnv {
-  return { ARCHON_HOME: '', ARCHON_INSTALL_HOME: resolve(getArchonHome(env)) };
+  return { ARCHON_HOME: '', ARCHON_INSTALL_HOME: getArchonHome(env) };
 }
 
 /** The keys {@link agentArchonHomeEnv} sets. */

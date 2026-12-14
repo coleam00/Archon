@@ -59,6 +59,7 @@ import { registerProviderKeyRoutes } from './api.provider-keys';
 import { registerProviderRoutes } from './api.providers';
 import { registerAttentionStreamRoute, registerRunAttentionRoutes } from './api.run-attention';
 import { registerOperatorOperationRoutes } from './api.operator-operations';
+import { deleteProject } from '@archon/core/operations/project-delete';
 import type { QueuedStartDrain } from '@archon/core/operations/queued-start-drain';
 import { registerRunCleanupRoutes, registerRunControlRoutes } from './api.run-control';
 import { registerUserAiPrefsRoutes } from './api.user-ai-prefs';
@@ -175,9 +176,10 @@ export function registerApiRoutes(
   const hostStore = createWorkflowHostStore();
   const queueSource = attentionQueueSource(workflowStore, hostStore.isolation);
   const attentionItems = { queue: queueSource, operations };
-  registerRunAttentionRoutes(app, attentionItems, operations);
+  registerRunAttentionRoutes(app, attentionItems);
   registerOperatorOperationRoutes(app, {
     ...attentionItems,
+    projects: { codebases: codebaseDb, users: hostStore.users, deleteProject },
     // A retry's start is prepared by its host's drain, as an answer's starts are: on this
     // server's trigger host at its next continuation tick, or by another host's drain.
     ...triggerRetryDeps({ deps: createWorkflowDeps(), records: createWorkflowHostStore() }),
@@ -185,6 +187,10 @@ export function registerApiRoutes(
     drainQueuedStarts,
     capacity: {
       store: createWorkflowStore(),
+      roleOf: async (userId: string) => (await getUserById(userId))?.role,
+    },
+    itemConfig: {
+      store: workflowStore,
       roleOf: async (userId: string) => (await getUserById(userId))?.role,
     },
     install: homeBackupInstall(appVersion, async userId => (await getUserById(userId))?.role),

@@ -200,6 +200,7 @@ export const workflowWaitContextSchema = z.union([
 ]);
 export type WorkflowWaitContext = z.infer<typeof workflowWaitContextSchema>;
 export type WorkflowAttentionWaitContext = Extract<WorkflowWaitContext, { kind: 'attention' }>;
+export type WorkflowEventWaitContext = Extract<WorkflowWaitContext, { kind: 'event' }>;
 export type WorkflowUsageLimitWaitContext = Extract<WorkflowWaitContext, { kind: 'quota' }>;
 export type WorkflowChildrenWaitContext = Extract<WorkflowWaitContext, { kind: 'children' }>;
 /** Every wait but a children wait: the waits a `wait:` node holds and consumes. */
@@ -239,6 +240,15 @@ export function pausedAttentionWait(
   if (run.status !== 'paused' || pauseContextsAreHistory(run)) return undefined;
   const wait = readWorkflowWaitContext(run.metadata.wait);
   return wait?.kind === 'attention' ? wait : undefined;
+}
+
+/** The event wait a paused run sits at, signaled or not, if it sits at one. */
+export function pausedEventWait(
+  run: Pick<WorkflowRun, 'status' | 'metadata'>
+): WorkflowEventWaitContext | undefined {
+  if (run.status !== 'paused' || pauseContextsAreHistory(run)) return undefined;
+  const wait = readWorkflowWaitContext(run.metadata.wait);
+  return wait?.kind === 'event' ? wait : undefined;
 }
 
 /** The usage-limit wait a paused run sits at, if it sits at one. */

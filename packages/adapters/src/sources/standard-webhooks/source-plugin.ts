@@ -161,6 +161,8 @@ const createStandardWebhooksSource: WebhookSourcePluginFactory = ({
         acceptance: {
           receipt,
           evaluatedBindings,
+          // The sender resends the message under its id, which maps it again.
+          route: { kind: 'resend', messageId: request.headers['webhook-id'] },
           ...(first
             ? { outcome: 'matched', bindings: [first, ...rest] }
             : { outcome: 'unmatched', bindings: [] }),

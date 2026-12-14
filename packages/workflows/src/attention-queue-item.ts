@@ -199,6 +199,11 @@ const stoppedItemSchema = z
      * run's end on to each file once it reads and takes it off this list.
      */
     handOffIncomplete: z.array(triggerFileReportSchema).optional(),
+    /**
+     * Why the stop needs someone, in words and without its run (`stopCause`): set exactly when
+     * `limit`, `refused` or `handOffIncomplete` is. Match on those fields, never on this text.
+     */
+    cause: z.string().optional(),
     /** Set when the run failed. */
     failed: failedRunSchema.optional(),
     /** Set when the run was cancelled or abandoned, which decides nothing about the item. */
@@ -250,14 +255,16 @@ const refusedStartItemSchema = z
       itemKey: z.string(),
       ...bindingRefusalSchema.shape,
       /**
-       * `reason` in words (`refusalText`), so a reader need not know the codes; the code
-       * itself for one this binary does not know. Match on `reason`, never on this text.
+       * Why it was refused, in words (`refusalReasonText`): the binding's own reason, else the
+       * file setting's, else `reason` in words, or the code itself for one this binary does
+       * not know. Match on `reason`, never on this text.
        */
       reasonText: z.string(),
       causedBy: refusalCauseSchema.optional(),
       /**
        * `archon trigger retry` can start it again: it recorded the start it would have made
-       * (`refusedStartRetryable`). False for a start refused while its inputs were mapped.
+       * (`refusedStartRetryable`). False for a start refused while its inputs were mapped;
+       * for one its source refused while mapping its event, `route` names what starts it.
        */
       retryable: z.boolean(),
     }),

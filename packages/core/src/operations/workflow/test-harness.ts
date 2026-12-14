@@ -125,7 +125,6 @@ export const mockPersistWorkflowEvent = mock<
 >(async () => undefined);
 export const store: WorkflowOperationsDeps['store'] = {
   persistWorkflowEvent: mockPersistWorkflowEvent,
-  signalWorkflowWait: mock(async () => ({ signaled: true })),
   getCodebase: async () => null,
   getWorkflowRun: mockGetWorkflowRun,
   listWorkflowRuns: mockListWorkflowRuns,
@@ -139,9 +138,6 @@ export const store: WorkflowOperationsDeps['store'] = {
   getRunAncestry: mockGetRunAncestry,
   answerAttentionWait: async () => {
     throw new Error('Unexpected answerAttentionWait');
-  },
-  labelAttentionWait: async () => {
-    throw new Error('Unexpected labelAttentionWait');
   },
   deleteWorkflowNodeSessions: mockDeleteWorkflowNodeSessions,
 };

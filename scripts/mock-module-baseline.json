@@ -1808,7 +1808,8 @@
       "validateBranchName",
       "validateCloneUrl",
       "verifyWorktreeOwnership",
-      "worktreeExists"
+      "worktreeExists",
+      "worktreeRemovalBlocker"
     ],
     "packages/isolation/src/index.ts": [
       "ContainerBackend",

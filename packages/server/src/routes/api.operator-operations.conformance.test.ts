@@ -28,6 +28,8 @@ const REFUSAL_STATUS = {
   item_moved: 409,
   takes_no_answer: 409,
   not_withdrawable: 409,
+  not_event_wait: 400,
+  not_labelable: 409,
   already_answered: 409,
   answer_invalid: 400,
   input_invalid: 400,
@@ -50,12 +52,24 @@ const REFUSAL_STATUS = {
   owner_unreachable: 409,
   not_stopped: 409,
   some_refused: 409,
+  ambiguous_project: 400,
+  base_branch_invalid: 400,
+  base_branch_not_found: 400,
+  checkouts_held: 409,
+  clone_holds_other_checkouts: 409,
+  clone_path_unreadable: 409,
+  active_containers: 409,
+  active_worktrees: 409,
+  registration_changed: 409,
+  worktree_cleanup_failed: 500,
+  workspace_retained: 500,
   store_not_copyable: 409,
   store_absent: 409,
   copy_failed: 409,
   destination_inside_home: 400,
   destination_missing: 404,
   config_refused: 409,
+  config_invalid: 400,
   backup_missing: 404,
   backup_unreadable: 400,
   backup_incomplete: 409,
@@ -280,5 +294,6 @@ runOperatorConformance(
     operatorDeps = deps;
     return httpSurface(operatorOperations, operatorApp(deps), REFUSAL_STATUS);
   },
-  [isolationCallers, callerOnTheRequest]
+  [isolationCallers, callerOnTheRequest],
+  { signsIn: true }
 );

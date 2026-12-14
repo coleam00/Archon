@@ -8,12 +8,14 @@ import {
   resolveRunStorageRoot,
 } from '@archon/paths/archon-paths';
 import { compareAge } from './attention-query';
+import { spellWorkflowCommand, type WorkflowCommandSurface } from './deps';
 import type { FanOutPosition, RunAttentionQueueItem } from './attention-queue';
 import { projectRefForRun } from './project-ref';
 import {
   attentionLabels,
   attentionRevision,
   pausedAttentionWait,
+  pausedEventWait,
   pausedUsageLimitWait,
   SUBRUN_METADATA_KEYS,
   type QueuedRunAttention,
@@ -22,6 +24,25 @@ import {
 } from './schemas/workflow-run';
 import { stalledStreams, type StalledAttention } from './stalled-streams';
 import { runItemRef } from './schemas/run-item-ref';
+
+/**
+ * The ref of the event wait a paused run sits at, as a pause's ref: its run and the wait's
+ * occurrence. Undefined when the run sits at no event wait. It is built here and never
+ * stored: every surface that shows the wait shows this, and `signal` resolves a ref by
+ * comparing it to this.
+ */
+export function eventWaitRef(
+  run: Pick<WorkflowRun, 'id' | 'status' | 'metadata'>
+): string | undefined {
+  const wait = pausedEventWait(run);
+  // A wait an older version recorded without a pause identity has no ref: it takes only abandon.
+  return wait?.pauseId === undefined ? undefined : runItemRef(run.id, wait.pauseId);
+}
+
+/** The command that signals the event wait `ref` names, as `surface` spells it. */
+export function signalWaitCommand(surface: WorkflowCommandSurface, ref: string): string {
+  return spellWorkflowCommand(surface, `signal --ref ${ref}`);
+}
 
 /** The run facts an item needs beyond the row, read by the host. */
 export interface AttentionQueueItemSources {

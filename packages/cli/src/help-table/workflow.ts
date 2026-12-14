@@ -137,16 +137,6 @@ export const workflowHelp: HelpGroup = {
     },
     {
       command: 'workflow',
-      subcommand: 'attention label',
-      spec: 'workflow attention label <run-id> --occurrence <id>',
-      description: 'Set or remove labels on the attention wait a run is paused at',
-      scopedFlags: [
-        { spec: '--set <k=v>', description: 'Set a label; repeatable' },
-        { spec: '--unset <k>', description: 'Remove a label; repeatable' },
-      ],
-    },
-    {
-      command: 'workflow',
       subcommand: 'pause',
       spec: 'workflow pause --run <run-id> | --project <project> --item <key>',
       description:
@@ -195,19 +185,9 @@ export const workflowHelp: HelpGroup = {
     {
       command: 'workflow',
       subcommand: 'signal',
-      spec: 'workflow signal <full-run-id>',
-      description: 'Signal and wake an event wait, selected by its occurrence',
-      scopedFlags: [
-        { spec: '--event <name>', description: 'Required event name' },
-        {
-          spec: '--occurrence <id>',
-          description: 'Required occurrence from metadata.wait.pauseId',
-        },
-        { spec: '--data <JSON>', description: 'Optional signal payload' },
-        { spec: '--json', description: 'Report signal and execution separately' },
-      ],
+      spec: 'workflow signal --ref <ref>',
+      description: 'Signal the event wait a ref names, as workflow get and status show it',
     },
-
     {
       command: 'workflow',
       subcommand: 'cancel',
@@ -240,6 +220,13 @@ export const workflowHelp: HelpGroup = {
       spec: 'workflow withdraw --ref <ref>',
       description:
         'Withdraw an ask, or the open waits (wait:<run-id>), a completed run left;\nit closes unanswered',
+    },
+    {
+      command: 'workflow',
+      subcommand: 'label',
+      spec: 'workflow label --ref <ref>',
+      description:
+        "Set or remove labels on the attention wait a ref names; only a paused run's\nwait: attention takes labels",
     },
     {
       command: 'workflow',
@@ -371,6 +358,13 @@ export const workflowHelp: HelpGroup = {
             "Create the branch on the remote from this commit or branch (<remote>/main for the\nremote's tip) before recording; an existing branch is left as it is",
         },
       ],
+    },
+    {
+      command: 'workflow',
+      subcommand: 'config',
+      spec: 'workflow config --project <project> [--item <key>] --config <absolute path>',
+      description:
+        'Set the run config an item runs on from its next start; without --item, every open item\nof the project. Runs in progress and queued starts keep theirs, and are listed. Admin only\nA refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }',
     },
     {
       command: 'workflow',

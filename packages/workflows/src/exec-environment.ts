@@ -1,5 +1,4 @@
 import type { ExecutionContext } from '@archon/provider-contract';
-import { resolve } from 'node:path';
 import { getArchonHome, type AgentHomeEnv } from '@archon/paths/archon-paths';
 import { archonCliShimPath } from '@archon/paths/cli-command';
 import type { NodeExecutionMetadata } from './schemas/node-execution';
@@ -139,7 +138,7 @@ export function hostCliEnvironment(
   const shimPath = archonCliShimPath({ ...process.env, ...baseEnv });
   return {
     ARCHON_CLI_COMMAND: process.env.ARCHON_CLI_COMMAND ?? '',
-    ARCHON_HOME: resolve(getArchonHome()),
+    ARCHON_HOME: getArchonHome(),
     ...(shimPath ? { [shimPath[0]]: shimPath[1] } : {}),
   };
 }

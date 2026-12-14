@@ -19,10 +19,7 @@ import {
   type CheckoutHandoff,
   type PreparedWorkflowLaunch,
 } from '@archon/workflows/schemas/resource-start';
-import {
-  readWorkflowRunConfigMetadata,
-  WORKFLOW_RUN_CONFIG_METADATA_KEY,
-} from '@archon/workflows/run-config';
+import { readWorkflowRunConfigMetadata } from '@archon/workflows/run-config';
 import { readWorkflowSourceState } from '@archon/workflows/schemas/run-metadata';
 import { refusePendingStart } from '@archon/workflows/start-refusal';
 import { discoverWorkflowsWithConfig } from '@archon/workflows/workflow-discovery';
@@ -325,9 +322,20 @@ const stageRuns = async () =>
 
 test("a queued start whose trigger file changed leaves the queue and starts once, with the new inputs and its item's run config", async () => {
   const setupped = await setup();
-  const config = sealWorkflowRunConfig({ docsPath: 'docs/stage' }, { kind: 'cli', label: 'test' });
-  const { receiptId, release, requestId } = await queueB(setupped, {
-    [WORKFLOW_RUN_CONFIG_METADATA_KEY]: config,
+  const { receiptId, release, requestId } = await queueB(setupped);
+  // The item's config changes while its start waits; the start prepared again reads it.
+  const [{ item_id: itemId }] = (
+    await getDatabase().query<{ item_id: string }>(
+      "SELECT item_id FROM remote_agent_workflow_runs WHERE workflow_name = 'stage-a'"
+    )
+  ).rows;
+  const item = await setupped.store.getItem(itemId);
+  await setupped.store.recordItemRunConfigs({
+    items: [{ projectKey: String(item?.projectKey), key: String(item?.key) }],
+    config: sealWorkflowRunConfig({ docsPath: 'docs/stage' }, { kind: 'cli', label: 'test' }),
+    via: 'cli',
+    by: null,
+    fromRun: null,
   });
 
   await stage(['task']);

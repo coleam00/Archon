@@ -8,10 +8,13 @@
  * own data.
  */
 import { attentionOperationEntries } from './attention-operations';
+import { eventWaitOperationEntries } from './event-wait-operations';
+import { projectOperationEntries } from './project-operations';
 import { capacityOperationEntries } from './capacity-operations';
 import { isolationOperationEntries } from './isolation-operations';
 import { homeBackupOperationEntries } from './home-backup';
 import { homeRestoreOperationEntries } from './home-restore';
+import { itemConfigOperationEntries } from './item-config-operations';
 import type { AnyOperation, TableDeps } from './operation';
 import type { OperatorDeclarations, OperatorOperationName } from './operator-declarations';
 import { triggerOperationEntries } from './trigger-operations';
@@ -33,8 +36,11 @@ function operatorTable<
 
 export const operatorOperations = operatorTable({
   ...attentionOperationEntries,
+  ...eventWaitOperationEntries,
+  ...projectOperationEntries,
   ...triggerOperationEntries,
   ...runOperationEntries,
+  ...itemConfigOperationEntries,
   ...capacityOperationEntries,
   ...isolationOperationEntries,
   ...homeBackupOperationEntries,

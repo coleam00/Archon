@@ -16,11 +16,12 @@ import type { Declarations } from './routes/operator-operations';
 export const RUN_PROJECT_CONFLICT_FLAGS = ['folder', 'base-branch', 'dry-run'] as const;
 
 /**
- * `workflow resume` is the one subcommand that continues an existing run. A continuation
- * keeps its model bindings and needs an execution-capable host.
+ * `workflow resume` and `workflow signal` continue an existing run: a signal continues the
+ * run it recorded on in this process (`continueSignaledWait`). A continuation keeps its
+ * model bindings and needs an execution-capable host.
  */
 export function isContinueSubcommand(subcommand: string | undefined): boolean {
-  return subcommand === 'resume';
+  return subcommand === 'resume' || subcommand === 'signal';
 }
 
 /** What a continuation keeps from the start of the run, for each `workflow run` flag it refuses. */

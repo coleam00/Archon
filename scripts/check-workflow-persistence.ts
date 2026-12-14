@@ -15,7 +15,6 @@ export const WORKFLOW_PERSISTENCE_CONSUMERS = [
   'packages/core/src/operations/workflow/answer-admission.ts',
   'packages/core/src/operations/workflow/cancel.ts',
   'packages/core/src/operations/workflow/context.ts',
-  'packages/core/src/operations/workflow/label.ts',
   'packages/core/src/operations/workflow/run-actions.ts',
   'packages/core/src/operations/workflow/teardown.ts',
   'packages/core/src/operations/workflow-adoption.ts',

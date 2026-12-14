@@ -25,7 +25,7 @@ export const orderedFlags: FlagHelp[] = [
   {
     spec: `--${CHAT_PROJECT_ID_ARG} <id>`,
     description:
-      'Confine chat workflow commands to a registered project ID; refused by the operator\noperations (attention --ref, answer --ref, withdraw, cancel, pause), whose scope is their input',
+      'Confine chat workflow commands to a registered project ID; refused by the operator\noperations (attention --ref, answer --ref, withdraw, label, signal, cancel, pause), whose scope is their input',
     owners: ownersAccepting(CHAT_PROJECT_ID_ARG),
   },
   {
@@ -51,10 +51,11 @@ export const orderedFlags: FlagHelp[] = [
   {
     spec: '--base-branch <name>',
     description:
-      'Initial repository registration only; omit to follow the remote default. Use --base for a run override.',
+      "Initial repository registration, or 'project set' on a registered project; omit at registration\nto follow the remote default. Use --base for a run override.",
     owners: [
       { command: 'workflow', subcommand: 'run' },
       { command: 'project', subcommand: 'add' },
+      { command: 'project', subcommand: 'set' },
     ],
   },
   {
@@ -105,7 +106,8 @@ export const orderedFlags: FlagHelp[] = [
   },
   {
     spec: '--config <path>',
-    description: 'Load a sparse YAML config layer for one fresh workflow run',
+    description:
+      "Load a sparse YAML config layer for a fresh run; on an item, it becomes the item's",
     owners: [{ command: 'workflow', subcommand: 'run' }],
   },
   {
@@ -194,12 +196,6 @@ export const orderedFlags: FlagHelp[] = [
       { command: 'workflow', subcommand: 'status' },
       { command: 'workflow', subcommand: 'get' },
     ],
-  },
-  {
-    spec: '--occurrence <id>',
-    description:
-      "For 'workflow attention label': refuse the write unless the run is still paused at this\noccurrence (the 'occurrence' that 'workflow wait --json' reports)",
-    owners: [{ command: 'workflow', subcommand: 'attention label' }],
   },
   {
     spec: '--as <name>',

@@ -666,6 +666,8 @@ Commands:
   project list               List registered projects (id, kind, name, key, path)
   project add [path]         Register a project (this checkout, or path) before its first run; --folder for a non-git directory
   project config <id|name>   Show a project's merged config with secrets removed (env key names only)
+  project set --project <id|name> Set a project's base branch (--base-branch), or follow the remote default (--clear-base-branch)
+  project remove --project <id|name> Remove a project and its worktrees; refused (exit 2) while work holds its checkouts
   trigger <fire|retry|drain|list|inspect|withdraw|recover-preparation|schedule>
                              Start configured workflows and inspect durable resource admission
   hold <set|allow|lift|list> Hold new runs on the install, a --project or an --item, allow one through a broader
@@ -695,8 +697,6 @@ Commands:
                              With --item: until any live run on the item does; names the run
   workflow attention [<run-id>] List, count or stream the attention queue, or read the item one run stands for
                              (defaults to the current project)
-  workflow attention label <run-id> --occurrence <id>
-                             Set or remove labels on the attention wait a run is paused at
   workflow pause --run <run-id> | --project <project> --item <key>
                              Request a pause before a running run's next node; a run with no node left completes
                              Once paused it keeps its slot and item; resume it with 'workflow resume'
@@ -704,7 +704,7 @@ Commands:
                              A refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }
   workflow resume <run-id>   Resume a failed, paused or killed run from completed nodes
   workflow wake [--watch] [--json] Wake due continuations across this install
-  workflow signal <full-run-id> Signal and wake an event wait, selected by its occurrence
+  workflow signal --ref <ref> Signal the event wait a ref names, as workflow get and status show it
   workflow cancel --run <run-id> | --project <project> --item <key>
                              Stop a pending or running run (stops an owning process first; a queued one before it starts)
                              With --item: the item's pending or running run; refuses when several are
@@ -717,6 +717,8 @@ Commands:
   workflow answer --ref <ref> Answer a paused attention wait, or an ask, by its ref
   workflow withdraw --ref <ref> Withdraw an ask, or the open waits (wait:<run-id>), a completed run left;
                              it closes unanswered
+  workflow label --ref <ref> Set or remove labels on the attention wait a ref names; only a paused run's
+                             wait: attention takes labels
   workflow reset-sessions <workflow-name>
                              Delete persisted sessions for a workflow (omits --scope only with --yes; [--node <id>] [--json])
   workflow rule --item <key> -- <text>
@@ -744,6 +746,10 @@ Commands:
                              Record the branch an item's change lands on. Every fresh run on the item, and on
                              an item part_of it that records none, is cut from it and proposes against it.
                              Recording again replaces it. With --from, first create the branch on the remote
+  workflow config --project <project> [--item <key>] --config <absolute path>
+                             Set the run config an item runs on from its next start; without --item, every open item
+                             of the project. Runs in progress and queued starts keep theirs, and are listed. Admin only
+                             A refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }
   workflow change --item <key> --change <ref>
                              Record the change proposed for an item, such as its pull request URL. A run's end on
                              the item records a merge the forge reports for it, however it was merged.
@@ -814,7 +820,7 @@ Commands:
 
 Options:
   --chat-project-id <id>     Confine chat workflow commands to a registered project ID; refused by the operator
-                             operations (attention --ref, answer --ref, withdraw, cancel, pause), whose scope is their input
+                             operations (attention --ref, answer --ref, withdraw, label, signal, cancel, pause), whose scope is their input
   --cwd <path>               Override working directory (default: current directory)
   --project <id|name>        Bind to a registered repository (see project list). Definitions come from the base branch
                              with --cwd's uncommitted changes on top; isolated execution uses the registered checkout.
@@ -822,7 +828,8 @@ Options:
                              Cannot combine with ${RUN_PROJECT_CONFLICT_FLAGS.map(flag => `--${flag}`).join(', ')}.
   --branch, -b <name>        Create worktree for branch (or reuse existing)
   --from, --from-branch <name> Create new branch from specific start point
-  --base-branch <name>       Initial repository registration only; omit to follow the remote default. Use --base for a run override.
+  --base-branch <name>       Initial repository registration, or 'project set' on a registered project; omit at registration
+                             to follow the remote default. Use --base for a run override.
   --base <branch>            Per-dispatch base override for epic slices (worktree cut-from + PR target)
   --workflow-source <path>   Read the workflow, its commands and scripts from this checkout root as it is
                              (<path>/.archon/workflows), instead of the base branch with --cwd's uncommitted changes on top
@@ -833,7 +840,7 @@ Options:
   --input <name>=<value>     Supply a declared workflow input; for 'trigger fire': set one event input as text; repeat per input
   --input-file <name>=<path> Supply a declared workflow input from a file's contents; repeat per input
   --model <name>=<spec>      Rebind small/medium/large or @alias for one run; repeat per binding
-  --config <path>            Load a sparse YAML config layer for one fresh workflow run
+  --config <path>            Load a sparse YAML config layer for a fresh run; on an item, it becomes the item's
   --config-from-run <run-id> Start a fresh run with the run config another run was started with
   --adopt <run-id>           Start a new run adopting a terminal run's worktree/branch + artifacts ($ADOPTED_RUN_DIR)
   --supersedes <run-id>      Record this fresh run as replacing the prior run's open item; with a workflow name, no lane inheritance,
@@ -855,8 +862,6 @@ Options:
   --verbose, -v              Show debug-level logs (on stderr; on stdout for serve)
   --json                     Output machine-readable JSON (list/status/get/artifacts/wait/attention/runs/answer/cancel/pause/abandon/resume, project list/add/config)
   --events                   For verbose JSON status/get: output raw event rows instead of node summaries
-  --occurrence <id>          For 'workflow attention label': refuse the write unless the run is still paused at this
-                             occurrence (the 'occurrence' that 'workflow wait --json' reports)
   --as <name>                For 'workflow answer/rule/end/link': the name the answerer declares for itself,
                              recorded with an attention wait's answer, a ruling, an end or a link as a claim (never checked)
   --detach                   Run 'workflow run'/'resume' in a detached background child (resume returns after acceptance, before completion)
@@ -899,6 +904,8 @@ Examples:
   archon project list --json
   archon project add --json
   archon project config <id|name> --json
+  archon project set --project <id|name> --clear-base-branch
+  archon project remove --project <id|name> --json
   archon workflow logs <run-id> --follow
   archon workflow logs <run-id> --follow --format text
   archon workflow wait <run-id> --json
@@ -962,7 +969,7 @@ Examples:
 it('workflow run help distinguishes initial registration from the dispatch override', () => {
   const text = scopedHelpOptions(['workflow', 'run']);
   expect(text).toContain('--base-branch <name>');
-  expect(text).toContain('Initial repository registration only');
+  expect(text).toContain('Initial repository registration');
   expect(text).toContain('--base <branch>');
 });
 

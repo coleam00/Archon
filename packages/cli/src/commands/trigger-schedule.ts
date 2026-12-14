@@ -57,7 +57,7 @@ function timerTarget(config: TriggerConfig): NativeScheduleTarget {
       JSON.stringify([archonHomeIdentity(), config.sourceInstanceId, config.binding.bindingId])
     )
     .digest('hex');
-  // The job records the home as spelled, as every other process on the install reads it.
+  // The job records the resolved home, as every other process on the install reads it.
   return { id, archonHome: getArchonHome() };
 }
 

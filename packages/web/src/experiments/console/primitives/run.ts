@@ -486,29 +486,22 @@ export interface TextEntry extends EntryFacts {
   lines: string[];
 }
 
-/** A stopped item: its card says why and links the run; the server's text holds the commands. */
+/** A stopped item: its card draws the server's text and links the run that stopped it. */
 export interface StoppedEntry extends EntryFacts {
   kind: 'stopped';
-  stop: Pick<
-    StoppedItem,
-    | 'stoppedIn'
-    | 'summary'
-    | 'checkout'
-    | 'limit'
-    | 'refused'
-    | 'handOffIncomplete'
-    | 'failed'
-    | 'cancelled'
-  >;
+  lines: string[];
+  stoppedIn: Pick<StoppedItem['stoppedIn'], 'runId' | 'workflow'>;
 }
 
 /**
- * A failed run that stopped no item, one that observes its item or one on no item: its card says
- * why and offers resume and abandon.
+ * A failed run that stopped no item, one that observes its item or one on no item: its card
+ * draws the server's text, links the run and offers resume and abandon.
  */
 export interface RunFailedEntry extends EntryFacts {
   kind: 'run_failed';
-  failure: Pick<RunFailedItem, 'failedIn' | 'failed' | 'restart' | 'resumable'>;
+  lines: string[];
+  failedIn: RunFailedItem['failedIn'];
+  resumable: RunFailedItem['resumable'];
 }
 
 export type AttentionEntry = StalledEntry | StoppedEntry | RunFailedEntry | TextEntry;
@@ -529,7 +522,7 @@ export interface RunsAttention {
 }
 
 /**
- * The listed entries (`AttentionEntry`), with the server's text for each but a stall and a stop. An entry
+ * The listed entries (`AttentionEntry`), with the server's text for each but a stall. An entry
  * drawn from text the server did not send breaks the response's contract, so it throws rather
  * than vanish from the page.
  */
@@ -544,30 +537,16 @@ export function toAttentionEntries(
       const { run, quietSince, calls } = item;
       return { ...entry, kind: item.kind, stall: { run, quietSince, calls } };
     }
-    if (item.kind === 'stopped') {
-      const { stoppedIn, summary, checkout, limit, refused, handOffIncomplete, failed, cancelled } =
-        item;
-      return {
-        ...entry,
-        kind: item.kind,
-        stop: {
-          stoppedIn,
-          summary,
-          checkout,
-          limit,
-          refused,
-          handOffIncomplete,
-          failed,
-          cancelled,
-        },
-      };
-    }
-    if (item.kind === 'run_failed') {
-      const { failedIn, failed, restart, resumable } = item;
-      return { ...entry, kind: item.kind, failure: { failedIn, failed, restart, resumable } };
-    }
     const text = lines[ref];
     if (text === undefined) throw new Error(`Attention endpoint listed ${ref} without its text`);
+    if (item.kind === 'stopped') {
+      const { runId, workflow } = item.stoppedIn;
+      return { ...entry, kind: item.kind, lines: text, stoppedIn: { runId, workflow } };
+    }
+    if (item.kind === 'run_failed') {
+      const { failedIn, resumable } = item;
+      return { ...entry, kind: item.kind, lines: text, failedIn, resumable };
+    }
     return { ...entry, kind: item.kind, lines: text };
   });
 }

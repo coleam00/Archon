@@ -9,7 +9,6 @@
 import type { RecordSurface } from '@archon/workflows/schemas/record-surface';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import type { IWorkflowStore } from '@archon/workflows/store';
-import type { SignalWorkflowWaitRequest } from '../schemas/workflow-run';
 import type { RunActor, RunAction } from './run-authorization';
 import { createOperationContext, type WorkflowOperationsDeps } from './workflow/context';
 import type { AnswerOrigin } from './workflow/answer-admission';
@@ -18,11 +17,6 @@ import {
   type AttentionAnswerOperationResult,
   type AttentionAnswerRequest,
 } from './workflow/answer';
-import {
-  labelAttentionWait,
-  type AttentionLabelRequest,
-  type AttentionLabelResult,
-} from './workflow/label';
 import {
   abandonResumableRunsForConversation,
   abandonWorkflow,
@@ -35,7 +29,6 @@ import {
   getWorkflowStatus,
   resetWorkflowNodeSessions,
   resumeWorkflow,
-  signalWorkflowWait,
   type WorkflowStatusData,
 } from './workflow/run-actions';
 
@@ -56,11 +49,6 @@ export {
   type AttentionAnswerRequest,
   RecommendationRefusedError,
 } from './workflow/answer';
-export {
-  assertLabelable,
-  type AttentionLabelRequest,
-  type AttentionLabelResult,
-} from './workflow/label';
 export {
   abandonOwnerFacts,
   abandonOwnerSchema,
@@ -84,11 +72,6 @@ export interface WorkflowOperations {
   assertRunActionAllowed: (run: WorkflowRun, actor: RunActor, action: RunAction) => Promise<void>;
   listWorkflowRuns: IWorkflowStore['listWorkflowRuns'];
   findWorkflowRunsByIdPrefix: IWorkflowStore['findWorkflowRunsByIdPrefix'];
-  signalWorkflowWait: (
-    runId: string,
-    request: SignalWorkflowWaitRequest,
-    actor: RunActor
-  ) => Promise<{ signaled: boolean; refusal?: string }>;
   /** Active runs; `every` drops the dashboard bound for a read whose answer must be complete. */
   getWorkflowStatus: (options?: {
     codebaseId?: string;
@@ -115,12 +98,6 @@ export interface WorkflowOperations {
     actor: RunActor,
     origin: AnswerOrigin
   ) => Promise<AttentionAnswerOperationResult>;
-  labelAttentionWait: (
-    runId: string,
-    request: AttentionLabelRequest,
-    actor: RunActor,
-    via: RecordSurface
-  ) => Promise<AttentionLabelResult>;
   resetWorkflowNodeSessions: (
     filter: Parameters<IWorkflowStore['deleteWorkflowNodeSessions']>[0]
   ) => Promise<{ deleted: number }>;
@@ -134,7 +111,6 @@ export function createWorkflowOperations(deps: WorkflowOperationsDeps): Workflow
       deps.store.findWorkflowRunsByIdPrefix(prefix, codebaseId),
     getWorkflowStatus: options => getWorkflowStatus(ctx, options),
     assertRunActionAllowed: ctx.assertMayAct,
-    signalWorkflowWait: (runId, request, actor) => signalWorkflowWait(ctx, runId, request, actor),
     resumeWorkflow: (runId, actor) => resumeWorkflow(ctx, runId, actor),
     abandonWorkflow: (runId, actor) => abandonWorkflow(ctx, runId, actor),
     cancelWorkflow: (runId, actor) => cancelWorkflow(ctx, runId, actor),
@@ -143,8 +119,6 @@ export function createWorkflowOperations(deps: WorkflowOperationsDeps): Workflow
       abandonResumableRunsForConversation(ctx, conversationId, actor),
     answerWorkflow: (runId, request, actor, origin) =>
       answerWorkflow(ctx, runId, request, actor, origin),
-    labelAttentionWait: (runId, request, actor, via) =>
-      labelAttentionWait(ctx, runId, request, actor, via),
     resetWorkflowNodeSessions: filter => resetWorkflowNodeSessions(ctx, filter),
   };
 }

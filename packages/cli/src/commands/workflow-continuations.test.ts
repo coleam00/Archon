@@ -63,7 +63,6 @@ const resume = mock<
   typeof import('@archon/core/workflows/continuation-host').resumeWorkflowContinuation
 >(async () => NOT_ACCEPTED);
 const getRun = mock(async () => makeTestWorkflowRun());
-const signal = mock(async () => ({ signaled: true }));
 const install = mock(async (_config: NativeScheduleConfig) => ({
   path: 'installed',
   log: 'log',
@@ -93,7 +92,6 @@ const getStartReceipt = mock(async (id: string) => ({
 }));
 const host = {
   deps: { store: { getWorkflowRun: getRun, getStartReceipt } },
-  operations: { signalWorkflowWait: signal },
 } as unknown as import('@archon/core/workflows/host-store').WorkflowHost;
 const writeStdout = mock(async (value: string) => {
   output.push(JSON.parse(value));
@@ -183,7 +181,6 @@ beforeEach(() => {
   resume.mockResolvedValue(NOT_ACCEPTED);
   getRun.mockReset();
   writeStdout.mockClear();
-  signal.mockClear();
   install.mockClear();
   remove.mockClear();
   inspect.mockReset();
@@ -199,28 +196,9 @@ beforeEach(() => {
 });
 
 test('empty wake succeeds', async () => {
-  expect(await workflowContinuationCommand(host, 'wake', [], { json: true })).toBe(0);
+  expect(await workflowContinuationCommand(host, [], { json: true })).toBe(0);
   expect(output[0]).toMatchObject({ ok: true, accepted: 0 });
   expect(scan).toHaveBeenCalledTimes(1);
-});
-
-test('invalid payload, extra positionals and stale event never mutate', async () => {
-  const values = { json: true, event: 'ready', occurrence: 'event-occurrence' };
-  expect(await workflowContinuationCommand(host, 'signal', ['id'], { ...values, data: '{' })).toBe(
-    1
-  );
-  expect(await workflowContinuationCommand(host, 'signal', ['id', 'extra'], values)).toBe(1);
-  expect(await workflowContinuationCommand(host, 'signal', ['id'], { ...values, event: '' })).toBe(
-    1
-  );
-  expect(await workflowContinuationCommand(host, 'signal', ['id'], { ...values, event: 123 })).toBe(
-    1
-  );
-  expect(getRun).not.toHaveBeenCalled();
-  getRun.mockResolvedValue(makeTestWorkflowRun({ status: 'paused', metadata: {} }));
-  expect(await workflowContinuationCommand(host, 'signal', ['id'], values)).toBe(1);
-  expect(signal).not.toHaveBeenCalled();
-  expect(resume).not.toHaveBeenCalled();
 });
 
 test('reports refusal, deferral and settlement failures instead of admission-only success', async () => {
@@ -234,7 +212,7 @@ test('reports refusal, deferral and settlement failures instead of admission-onl
       settled: Promise.resolve({ success: false, error: 'bash failed' }),
     },
   ]);
-  expect(await workflowContinuationCommand(host, 'wake', [], { json: true })).toBe(1);
+  expect(await workflowContinuationCommand(host, [], { json: true })).toBe(1);
   expect(output[0]).toMatchObject({
     ok: false,
     accepted: 1,
@@ -272,7 +250,7 @@ test('a handed-off continuation is reported with its observed status, not as com
       }),
     },
   ]);
-  expect(await workflowContinuationCommand(host, 'wake', [], { json: true })).toBe(1);
+  expect(await workflowContinuationCommand(host, [], { json: true })).toBe(1);
   expect(output[0]).toMatchObject({
     ok: false,
     outcomes: [
@@ -295,7 +273,7 @@ test('a continuation ended by its own cancel node is reported as cancelled_by_no
       }),
     },
   ]);
-  expect(await workflowContinuationCommand(host, 'wake', [], { json: true })).toBe(0);
+  expect(await workflowContinuationCommand(host, [], { json: true })).toBe(0);
   expect(output[0]).toMatchObject({
     ok: true,
     outcomes: [
@@ -324,7 +302,7 @@ test('a continuation refused for capacity is reported as what it is and the pass
       message: 'busy',
     },
   ]);
-  expect(await workflowContinuationCommand(host, 'wake', [], { json: true })).toBe(0);
+  expect(await workflowContinuationCommand(host, [], { json: true })).toBe(0);
   expect(output[0]).toMatchObject({
     ok: true,
     accepted: 0,
@@ -345,7 +323,7 @@ test('watch drains accepted segments on shutdown', async () => {
     return [{ runId: 'running', kind: 'accepted', run: makeTestWorkflowRun(), settled }];
   });
   let done = false;
-  const command = workflowContinuationCommand(host, 'wake', [], { json: true, watch: true }).then(
+  const command = workflowContinuationCommand(host, [], { json: true, watch: true }).then(
     result => {
       done = true;
       return result;
@@ -496,7 +474,7 @@ test.each([
     });
     await withoutSleeps(async () => {
       expect(
-        await workflowContinuationCommand(host, 'wake', [], {
+        await workflowContinuationCommand(host, [], {
           json: true,
           watch: true,
         })
@@ -602,7 +580,7 @@ test('a watch following the wake job records its last pass, and status reports a
     await withHome(link, undefined, () =>
       withoutSleeps(async () => {
         expect(
-          await workflowContinuationCommand(host, 'wake', [], {
+          await workflowContinuationCommand(host, [], {
             json: true,
             watch: true,
           })
@@ -628,7 +606,7 @@ test('a watch following the wake job records its last pass, and status reports a
     });
     await withHome(link, undefined, () =>
       withoutSleeps(async () => {
-        await workflowContinuationCommand(host, 'wake', [], {
+        await workflowContinuationCommand(host, [], {
           json: true,
           watch: true,
         });
@@ -706,8 +684,8 @@ test('the wake and cleanup jobs start in the resolved home, whatever its spellin
       expect(await isolationCleanupScheduleCommand(['install'], { json: true })).toBe(0);
     });
     expect(install.mock.calls.map(([config]) => config.workingDirectory)).toEqual([home, home]);
-    // The job still records ARCHON_HOME as spelled.
-    expect(install.mock.calls.map(([config]) => config.archonHome)).toEqual([spelling, spelling]);
+    // The job records the resolved home, as every process on the install reads it.
+    expect(install.mock.calls.map(([config]) => config.archonHome)).toEqual([home, home]);
   } finally {
     await removeTempTree(root);
   }
@@ -817,7 +795,7 @@ test('a watch runs run-file retention at its start and again after each interval
     let watching: Promise<number> | undefined;
     try {
       await withHome(home, undefined, async () => {
-        watching = workflowContinuationCommand(host, 'wake', [], {
+        watching = workflowContinuationCommand(host, [], {
           json: true,
           watch: true,
         });
@@ -862,7 +840,7 @@ test('a watch runs run-file retention at its start and again after each interval
 });
 
 test('a one-shot wake runs no retention pass', async () => {
-  expect(await workflowContinuationCommand(host, 'wake', [], { json: true })).toBe(0);
+  expect(await workflowContinuationCommand(host, [], { json: true })).toBe(0);
   expect(retentionPass).not.toHaveBeenCalled();
 });
 
@@ -875,7 +853,7 @@ test('a watch the job started that fails before its first pass records the failu
     startedByJob(definition);
     await withHome(home, undefined, async () => {
       expect(
-        await workflowContinuationCommand(host, 'wake', [], { json: true, watch: true }, () =>
+        await workflowContinuationCommand(host, [], { json: true, watch: true }, () =>
           Promise.reject(new Error('sources file is not valid JSON'))
         )
       ).toBe(1);
@@ -910,9 +888,7 @@ test.each([
         });
       await withHome(home, undefined, () =>
         withoutSleeps(async () => {
-          expect(await workflowContinuationCommand(host, 'wake', [], { json: true, watch })).toBe(
-            0
-          );
+          expect(await workflowContinuationCommand(host, [], { json: true, watch })).toBe(0);
         })
       );
       expect(await readdir(join(home, 'schedules'))).toEqual([record]);
@@ -977,9 +953,7 @@ test('only a watch the installed definition started writes the job record, namin
         return [];
       });
       return withHome(home, undefined, () =>
-        withoutSleeps(() =>
-          workflowContinuationCommand(host, 'wake', [], { json: true, watch: true })
-        )
+        withoutSleeps(() => workflowContinuationCommand(host, [], { json: true, watch: true }))
       );
     };
     const records = async () => (await readdir(join(home, 'schedules'))).sort();
@@ -1032,7 +1006,7 @@ test('a watch following the wake job stops when its sources file changes, and ex
     await withHome(home, undefined, () =>
       withoutSleeps(async () => {
         expect(
-          await workflowContinuationCommand(host, 'wake', [], {
+          await workflowContinuationCommand(host, [], {
             json: true,
             watch: true,
             sources,
@@ -1065,9 +1039,7 @@ test('watch continues after a failed pass and exits 0 when stopped: the failure 
     return [];
   });
   await withoutSleeps(async () => {
-    expect(await workflowContinuationCommand(host, 'wake', [], { json: true, watch: true })).toBe(
-      0
-    );
+    expect(await workflowContinuationCommand(host, [], { json: true, watch: true })).toBe(0);
     expect(scan).toHaveBeenCalledTimes(2);
     expect(output).toEqual([
       { ok: false, action: 'wake', error: 'database unavailable' },
@@ -1088,9 +1060,7 @@ test('watch exits 75 before its next pass when the installed engine changed', as
     return [];
   });
   await withoutSleeps(async () => {
-    expect(await workflowContinuationCommand(host, 'wake', [], { json: true, watch: true })).toBe(
-      75
-    );
+    expect(await workflowContinuationCommand(host, [], { json: true, watch: true })).toBe(75);
     expect(scan).toHaveBeenCalledTimes(1);
     expect(output.at(-1)).toEqual({
       ok: true,
@@ -1100,132 +1070,6 @@ test('watch exits 75 before its next pass when the installed engine changed', as
       current: 'b',
     });
   });
-});
-
-test('signal passes its occurrence as the local operator and rejects a CAS loser', async () => {
-  const wait = {
-    owner: 'node' as const,
-    nodeId: 'hold',
-    kind: 'event' as const,
-    pauseId: 'event-occurrence',
-    event: 'ready',
-    waitingSince: '2026-08-24T10:00:00.000Z',
-    resumeAt: '2099-08-24T11:00:00.000Z',
-  };
-  getRun.mockResolvedValue(makeTestWorkflowRun({ metadata: { wait } }));
-  signal.mockResolvedValueOnce({ signaled: false });
-  const values = {
-    json: true,
-    event: wait.event,
-    occurrence: wait.pauseId,
-    data: '{"ready":true}',
-  };
-  expect(await workflowContinuationCommand(host, 'signal', ['run'], values)).toBe(1);
-  expect(signal).toHaveBeenCalledWith(
-    'run',
-    { event: wait.event, occurrence: wait.pauseId, payload: { ready: true } },
-    {
-      kind: 'operator',
-    }
-  );
-  expect(resume).not.toHaveBeenCalled();
-  signal.mockResolvedValueOnce({ signaled: true });
-  expect(await workflowContinuationCommand(host, 'signal', ['run'], values)).toBe(0);
-  expect(resume).toHaveBeenCalledWith(
-    host,
-    'run',
-    expect.any(Function),
-    {
-      kind: 'wait',
-      pauseId: wait.pauseId,
-      nodeId: wait.nodeId,
-      resumeAt: wait.resumeAt,
-    },
-    undefined,
-    { deferScratchCleanup: undefined }
-  );
-});
-
-test('signal that resumes a run to its own cancel node exits 0, names the node and gives no retry advice', async () => {
-  const wait = {
-    owner: 'node' as const,
-    nodeId: 'hold',
-    kind: 'event' as const,
-    pauseId: 'event-occurrence',
-    event: 'ready',
-    waitingSince: '2026-08-24T10:00:00.000Z',
-    resumeAt: '2099-08-24T11:00:00.000Z',
-  };
-  const run = makeTestWorkflowRun({ metadata: { wait } });
-  getRun.mockResolvedValue(run);
-  resume.mockResolvedValueOnce({
-    kind: 'accepted',
-    run,
-    settled: Promise.resolve({
-      success: true,
-      workflowRunId: run.id,
-      cancelledByNode: { nodeId: 'stop', reason: 'ready meant stop' },
-    }),
-  });
-  const values = { json: true, event: wait.event, occurrence: wait.pauseId };
-  expect(await workflowContinuationCommand(host, 'signal', [run.id], values)).toBe(0);
-  expect(output[0]).toMatchObject({
-    ok: true,
-    signaled: true,
-    outcomes: [
-      {
-        status: 'cancelled_by_node',
-        cancelledByNode: { nodeId: 'stop', reason: 'ready meant stop' },
-      },
-    ],
-  });
-  expect(output[0]).not.toHaveProperty('hint');
-});
-
-test('a stale occurrence never signals or resumes', async () => {
-  const wait = {
-    owner: 'node' as const,
-    nodeId: 'hold',
-    kind: 'event' as const,
-    pauseId: 'second',
-    event: 'ready',
-    waitingSince: '2026-08-24T10:00:00.000Z',
-    resumeAt: '2099-08-24T11:00:00.000Z',
-  };
-  getRun.mockResolvedValue(makeTestWorkflowRun({ metadata: { wait } }));
-  expect(
-    await workflowContinuationCommand(host, 'signal', ['run'], {
-      json: true,
-      event: wait.event,
-      occurrence: 'first',
-    })
-  ).toBe(1);
-  expect(signal).not.toHaveBeenCalled();
-  expect(resume).not.toHaveBeenCalled();
-});
-
-test('a run an older version paused at a removed gate is refused naming why and abandon', async () => {
-  getRun.mockResolvedValue(
-    makeTestWorkflowRun({
-      id: 'old',
-      status: 'paused',
-      metadata: { approval: { nodeId: 'review', message: 'Ship it?', type: 'approval' } },
-    })
-  );
-  expect(
-    await workflowContinuationCommand(host, 'signal', ['old'], {
-      json: true,
-      event: 'ready',
-      occurrence: 'legacy:review',
-    })
-  ).toBe(1);
-  expect(output[0]).toMatchObject({
-    ok: false,
-    error: expect.stringMatching(
-      /^Run old takes only abandon: .*approval gate.*archon workflow abandon --run old$/
-    ),
-  });
-  expect(signal).not.toHaveBeenCalled();
 });
 
 test('SIGTERM wakes installed idle sleep without firing its timer or scanning again', async () => {
@@ -1246,7 +1090,7 @@ test('SIGTERM wakes installed idle sleep without firing its timer or scanning ag
     return idleTimer;
   });
   let done = false;
-  const command = workflowContinuationCommand(host, 'wake', [], { json: true, watch: true }).then(
+  const command = workflowContinuationCommand(host, [], { json: true, watch: true }).then(
     result => {
       done = true;
       return result;
@@ -1305,7 +1149,7 @@ test.each([false, true])(
         ),
       },
     ]);
-    const command = workflowContinuationCommand(host, 'wake', [], { json: true, watch: true }).then(
+    const command = workflowContinuationCommand(host, [], { json: true, watch: true }).then(
       result => {
         done = true;
         return result;
@@ -1353,7 +1197,7 @@ test('a failed accepted report still drains cleanup and fails the wake', async (
   writeStdout.mockImplementationOnce(async () => {
     throw new Error('stdout closed');
   });
-  expect(await workflowContinuationCommand(host, 'wake', [], { json: true })).toBe(1);
+  expect(await workflowContinuationCommand(host, [], { json: true })).toBe(1);
   expect(cleanup).toHaveBeenCalledTimes(1);
   expect(output).toEqual([{ ok: false, action: 'wake', error: 'stdout closed' }]);
 });
@@ -1418,7 +1262,6 @@ test('watch says what it observes, and starts what an observed wait admitted on 
   expect(
     await workflowContinuationCommand(
       host,
-      'wake',
       [],
       { json: true, watch: true },
       async () => observed.value
@@ -1477,7 +1320,6 @@ test('a host whose drain failed is drained again on the next pass, with no new o
     expect(
       await workflowContinuationCommand(
         host,
-        'wake',
         [],
         { json: true, watch: true },
         async () => observed.value
@@ -1526,7 +1368,6 @@ test('a host whose start is still queued is drained again while its label is obs
     expect(
       await workflowContinuationCommand(
         host,
-        'wake',
         [],
         { json: true, watch: true },
         async () => observed.value
@@ -1568,7 +1409,6 @@ test('watch keeps observing at its interval while a resumed run is still running
     expect(
       await workflowContinuationCommand(
         host,
-        'wake',
         [],
         { json: true, watch: true },
         async () => observed.value
@@ -1614,7 +1454,6 @@ test('an engine update stops observation too, while a resumed run is still runni
     expect(
       await workflowContinuationCommand(
         host,
-        'wake',
         [],
         { json: true, watch: true },
         async () => observed.value
@@ -1696,7 +1535,7 @@ test('a pass drains the install hosts without waiting for a resumed run to finis
     },
   ]);
   try {
-    const pass = workflowContinuationCommand(drainingHost, 'wake', [], { json: true });
+    const pass = workflowContinuationCommand(drainingHost, [], { json: true });
     for (let tries = 0; drained.mock.calls.length === 0 && tries < 100; tries++)
       await Bun.sleep(10);
     // The resumed run has not settled, and the queued work was already tried.
@@ -1784,7 +1623,7 @@ test('after the install env file rotates, the next run the wake job resumes gets
       withoutSleeps(async () => {
         replaceEnv(inherited);
         await loadCliEnv(home);
-        return workflowContinuationCommand(host, 'wake', [], {
+        return workflowContinuationCommand(host, [], {
           json: true,
           watch: true,
         });
@@ -1884,7 +1723,6 @@ test('a resumed run executing when the env file changes runs to its end before t
       withoutSleeps(async () => {
         const code = await workflowContinuationCommand(
           host,
-          'wake',
           [],
           { json: true, watch: true },
           async () => observed.value

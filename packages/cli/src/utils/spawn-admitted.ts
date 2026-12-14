@@ -6,7 +6,7 @@ import type { WorkflowHost } from '@archon/core/workflows/host-store';
 import { HandOffUncertainError, type StartedExecutor } from '@archon/core/workflows/start-executor';
 import { resolveUserGithubIdentityEnv } from '@archon/workflows/run-credential-env';
 import { cliProgramArguments } from './cli-program-arguments';
-import { DETACHED_RUN_OWNER_ENV } from './detached-run-control';
+import { detachedChildEnv } from './detached-run-control';
 import { startTriggerExecutor, TriggerExecutorRelayError } from './run-job-escape';
 
 /**
@@ -58,12 +58,7 @@ export async function spawnAdmitted(
       {
         args: ['trigger', 'execute', requestId, '--host', hostId],
         cwd: request.launch.execution.cwd,
-        env: {
-          ...process.env,
-          ...identityHandoff,
-          ARCHON_HOME: getArchonHome(),
-          [DETACHED_RUN_OWNER_ENV]: '1',
-        },
+        env: { ...detachedChildEnv(true), ...identityHandoff },
         log: join(logDirectory, `trigger-run-${requestId}.log`),
       },
       program

@@ -1,10 +1,10 @@
 /**
- * Reading and answering an attention queue item by its ref: the one path a surface that
- * lists items reads and answers through. Anyone who can reach the install reads every item,
- * as the list shows it. An answer or a withdrawal is first refused for a kind that takes no
- * answer, then held to the permission rule of the run behind the item: for an item a paused
- * run holds, that run's answer operation; for an ask a completed run left, the rule of the
- * run that left it.
+ * Reading, answering and labelling an attention queue item by its ref: the one path a
+ * surface that lists items reads and acts through. Anyone who can reach the install reads
+ * every item, as the list shows it. An answer, a withdrawal or a label write is first refused
+ * for a kind that takes no answer, then held to the permission rule of the run behind the
+ * item: for an item a paused run holds, that run's answer operation; for an ask a completed
+ * run left, the rule of the run that left it.
  */
 import { askIdOfRef, waitRunIdOfRef } from '@archon/workflows/attention-item-refs';
 import {
@@ -13,6 +13,7 @@ import {
   leftByRun,
   readAttentionQueueItemByRef,
   type AskQueueItem,
+  type AttentionItemRefRead,
   type AttentionQueueItem,
   type AttentionQueueItemWithoutRun,
   type AttentionQueueSource,
@@ -22,8 +23,11 @@ import { waitQueueItem, askQueueItem } from '@archon/workflows/queue-items-witho
 import type { ItemAskClosure, StoredItemAsk } from '@archon/workflows/schemas/item-ask';
 import type { SourceReceiptAcceptance } from '@archon/workflows/schemas/resource-start';
 import type { RecordSurface } from '@archon/workflows/schemas/record-surface';
+import type { AttentionLabels } from '@archon/workflows/schemas/wait-node';
 import {
   attentionAnswerProblem,
+  attentionLabels,
+  attentionRevision,
   continuablePause,
   type WorkflowRun,
 } from '@archon/workflows/schemas/workflow-run';
@@ -46,7 +50,12 @@ export interface AttentionItemDeps {
     store: AttentionQueueSource['store'] &
       Pick<
         IWorkflowStore,
-        'getItemAsk' | 'answerItemAsk' | 'withdrawItemAsk' | 'withdrawItemWaits' | 'getStartReceipt'
+        | 'getItemAsk'
+        | 'answerItemAsk'
+        | 'withdrawItemAsk'
+        | 'withdrawItemWaits'
+        | 'getStartReceipt'
+        | 'labelAttentionWait'
       >;
   };
   operations: Pick<WorkflowOperations, 'answerWorkflow' | 'assertRunActionAllowed'>;
@@ -239,7 +248,7 @@ async function runPermission(
   }
 }
 
-/** The answer or withdrawal result of a verdict that refuses. */
+/** The answer, withdrawal or label result of a verdict that refuses. */
 function refusedBy(
   verdict: Exclude<AnswerVerdict, { kind: 'allowed' | 'takes_no_answer' }>
 ): { kind: 'not_permitted'; reason: string } | { kind: 'run_deleted' } {
@@ -301,21 +310,23 @@ async function answerHeldItem(
 }
 
 /** What reading the item a ref names found. */
-export type AttentionItemReadResult =
+export type AttentionItemReadResult = (
   | { kind: 'found'; item: AttentionQueueItem }
   /** Nothing has this ref. */
   | { kind: 'unknown' }
   /** The item is no longer open; `closedAs` says how, for an ask. */
   | { kind: 'none'; closedAs?: ItemAskClosure }
   /** The pause the ref named is over; its run now holds `item`. */
-  | { kind: 'moved'; item: AttentionQueueItem };
+  | { kind: 'moved'; item: AttentionQueueItem }
+) &
+  Pick<AttentionItemRefRead, 'run'>;
 
 /**
  * Read the item `ref` names, as the list shows it: anyone who can reach the install reads
  * every item. A closed ask, no longer listed, is read by id and says how it closed.
  */
 export async function readAttentionItem(
-  deps: AttentionItemDeps,
+  deps: Pick<AttentionItemDeps, 'queue'>,
   ref: string
 ): Promise<AttentionItemReadResult> {
   const read = await readAttentionQueueItemByRef(deps.queue, ref);
@@ -503,4 +514,66 @@ async function withdrawWaits(
   return result.kind === 'refused'
     ? { kind: 'unchanged', item }
     : { kind: 'withdrawn', item, settled: false, startReceipts: [] };
+}
+
+/** What became of a label write on the item a ref names. */
+export type AttentionItemLabelResult =
+  /** Nothing has this ref. */
+  | { kind: 'unknown' }
+  /** The item is no longer open. */
+  | { kind: 'none' }
+  /** The pause the ref named is over; its run now holds `item`. */
+  | { kind: 'moved'; item: AttentionQueueItem }
+  | { kind: 'takes_no_answer'; item: TakesNoAnswerItem }
+  /**
+   * Only an open `wait: attention` pause a run holds takes labels, not an ask a completed
+   * run left.
+   */
+  | { kind: 'not_labelable'; why: 'ask' }
+  /** The actor may not act for the run behind the item; `reason` says whose it is. */
+  | { kind: 'not_permitted'; reason: string }
+  | { kind: 'run_deleted' }
+  /** The labels after the write, and the revision it produced. */
+  | { kind: 'labeled'; runId: string; revision: number; labels: AttentionLabels };
+
+/**
+ * Set and remove labels on the attention wait `ref` names, pinned to the pause the ref was
+ * handed out at. Refusals that hold for anyone come first, then whose run it is. The store
+ * checks again as it commits that the run is still paused, unanswered, at that pause, so a
+ * write that loses a race with an answer or a new pause reads where the item is now.
+ */
+export async function labelAttentionItem(
+  deps: AttentionItemDeps,
+  ref: string,
+  write: { set: AttentionLabels; unset: readonly string[] },
+  actor: RunActor,
+  via: RecordSurface
+): Promise<AttentionItemLabelResult> {
+  const read = await readAttentionQueueItemByRef(deps.queue, ref);
+  if (read.kind !== 'found') return read.kind === 'none' ? { kind: 'none' } : read;
+  const { item } = read;
+  if (takesNoAnswer(item)) return { kind: 'takes_no_answer', item };
+  if (!isHeldByRun(item)) return { kind: 'not_labelable', why: 'ask' };
+  const pauseId = item.run.occurrence;
+  const verdict = await mayAnswer(deps, item, actor);
+  if (verdict.kind === 'takes_no_answer')
+    throw new Error(`Attention item ${item.ref} read as a kind that takes no answer`);
+  if (verdict.kind !== 'allowed') return refusedBy(verdict);
+  const result = await deps.queue.store.labelAttentionWait(item.run.id, {
+    pauseId,
+    set: write.set,
+    unset: write.unset,
+    via,
+  });
+  if (!result.labeled) {
+    // The run left the pause between the read above and the write: say where it is now.
+    const again = await readAttentionQueueItemByRef(deps.queue, ref);
+    return again.kind === 'moved' ? again : { kind: 'none' };
+  }
+  return {
+    kind: 'labeled',
+    runId: item.run.id,
+    revision: attentionRevision(result.wait),
+    labels: attentionLabels(result.wait),
+  };
 }

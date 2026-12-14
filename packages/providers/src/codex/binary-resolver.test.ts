@@ -5,7 +5,7 @@
  * with BUNDLED_IS_BINARY=true, which conflicts with other test files.
  */
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 
 import { describe, test, expect, mock, beforeEach, afterAll, spyOn } from 'bun:test';
 import { createMockLogger } from '../test/mocks/logger';
@@ -27,7 +27,12 @@ mock.module('@archon/paths', () => ({
 import * as resolver from './binary-resolver';
 
 const CODEX_BINARY_NAME = process.platform === 'win32' ? 'codex.exe' : 'codex';
-const VENDOR_BINARY_PATH = join('/tmp/test-archon-home', 'vendor', 'codex', CODEX_BINARY_NAME);
+const VENDOR_BINARY_PATH = join(
+  resolve('/tmp/test-archon-home'),
+  'vendor',
+  'codex',
+  CODEX_BINARY_NAME
+);
 const FIRST_AUTODETECT_PATH =
   process.platform === 'win32'
     ? process.env.APPDATA

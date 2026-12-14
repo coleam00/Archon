@@ -87,6 +87,7 @@ function item(key: string, runs: ItemRead['runs']): ItemRead {
             fromRun: null,
           },
     landing: null,
+    runConfig: null,
     priority: null,
     ended: null,
     workOrder: null,

@@ -25,6 +25,8 @@ import {
   type BindingRefusalReason,
   type CheckoutHeld,
   refusalRecordsStart,
+  type RefusalRoute,
+  refusalRoute,
 } from './schemas/binding-refusal';
 import { describeOperatorPause, operatorPause } from './schemas/operator-pause';
 import type { FileSettingRefusal } from './schemas/pack-settings';
@@ -147,7 +149,7 @@ const REFUSAL_REASONS: Record<BindingRefusalReason, string> = {
   run_configuration_failed: "the item's or the binding's run configuration could not be read",
   launch_preparation_failed: 'preparing its launch failed',
   start_limit: 'it reached its start limit',
-  rejected_by_source: 'its source rejected the event',
+  rejected_by_source: 'the event was rejected before a start was recorded',
 };
 
 /**
@@ -188,6 +190,30 @@ export function retryLine(receiptId: string, bindingId: string | undefined): str
 }
 
 /**
+ * What starts a refused start again when `archon trigger retry` cannot (`refusalRoute`): one
+ * text for attention and the retry's refusal. A source's route names only what works: the
+ * event delivered again, never a fire, which reads no source's binding. The refusal it follows
+ * names what to fix: a binding's mapping, or the project or open waits its wake resolves in.
+ */
+export function refusalRouteLine(route: RefusalRoute): string {
+  // A process reads the sources file once, when it starts.
+  const mapped =
+    "it was refused before a start was recorded, and Archon keeps none of the event's content; fix what the refusal names (a change to the sources file applies once the process that loads it restarts: `archon serve`, or `archon workflow wake --watch` for an observed label), then";
+  switch (route.kind) {
+    case 'redeliver':
+      return `${mapped} redeliver delivery ${route.deliveryId} from the GitHub webhook's Recent Deliveries, which maps it for this binding again`;
+    case 'resend':
+      return `${mapped} resend message ${route.messageId} from its sender, which maps it for this binding again`;
+    case 'readd_label':
+      return `${mapped} remove label '${route.label}' and add it again: each add is its own event`;
+    case 'source':
+      return `${mapped} let its source deliver the event again`;
+    case 'cause':
+      return 'it was refused while its inputs were mapped, so no start was recorded; fix what the refusal names, then start the stage by hand or let its cause happen again (a source delivering the event, a fire, or the run ending again)';
+  }
+}
+
+/**
  * Who held the checkout a start was refused, as it stood then, and how to release it: one text
  * for attention and `trigger inspect`.
  */
@@ -205,9 +231,10 @@ export function checkoutHeldText(held: CheckoutHeld): string {
 
 /**
  * Why a start was refused: what its binding or the setting it is about names, else its code.
- * The binding's own reason beats the code, which says only the stage that failed.
+ * The binding's own reason beats the code, which says only the stage that failed. A refused
+ * start's `reasonText` on the queue item is this text.
  */
-function refusalReasonText({
+export function refusalReasonText({
   reason,
   fileSetting,
   binding,
@@ -256,6 +283,36 @@ const ended = (workflow: string, outcome: string | null): string =>
 
 type StoppedItem = Extract<AttentionQueueItem, { kind: 'stopped' }>;
 
+/** A stop's start refused at its limit, and how many starts the limit has had. */
+function limitText(limit: NonNullable<StoppedItem['limit']>): string {
+  return `its start of ${limit.workflow} was refused at start limit '${limit.name}': ${String(limit.used)} of ${String(limit.starts + limit.granted)} starts used`;
+}
+
+/** That a stop's hand-off may be incomplete, for `files.length` unread trigger files. */
+function handOffIncompleteText(files: readonly TriggerFileReport[]): string {
+  return `its hand-off may be incomplete: ${files.length === 1 ? 'a trigger file that may bind its end does' : `${String(files.length)} trigger files that may bind its end do`} not read`;
+}
+
+/**
+ * Why a stop needs someone, as one clause that does not name its run: its limit, each refused
+ * start and why, and an incomplete hand-off. Undefined when the stop records none of them.
+ * A surface that names the run its own way appends this (`cause` on the stopped queue item).
+ */
+export function stopCause({
+  limit,
+  refused = [],
+  handOffIncomplete = [],
+}: Pick<StoppedItem, 'limit' | 'refused' | 'handOffIncomplete'>): string | undefined {
+  const causes = [
+    ...(limit === undefined ? [] : [limitText(limit)]),
+    ...refused.map(
+      start => `the start of ${start.workflow} was refused: ${refusalReasonText(start)}`
+    ),
+    ...(handOffIncomplete.length === 0 ? [] : [handOffIncompleteText(handOffIncomplete)]),
+  ];
+  return causes.length === 0 ? undefined : causes.join(' and ');
+}
+
 /** Why the item stopped: a limit, refused starts, a cancel, or nothing following its run. */
 function stopCauseLines(item: StoppedItem): string[] {
   const { workflow, outcome } = item.stoppedIn;
@@ -263,7 +320,7 @@ function stopCauseLines(item: StoppedItem): string[] {
   // A limit and refusals before launch can come from one run's end; each keeps its lines.
   if (limit !== undefined)
     return [
-      `${ended(workflow, outcome)}; its start of ${limit.workflow} was refused at start limit '${limit.name}': ${String(limit.used)} of ${String(limit.starts + limit.granted)} starts used`,
+      `${ended(workflow, outcome)}; ${limitText(limit)}`,
       `one more start: an asks-settled binding that grants '${limit.name}', or a start of ${limit.workflow} by hand`,
       // Only a start a run caused is refused onto its stop, so retry accepts every one; a
       // stop recorded before the limit named its receipt has none to name.
@@ -343,7 +400,7 @@ export function handOffIncompleteLines(
 ): string[] {
   if (files.length === 0) return [];
   return [
-    `its hand-off may be incomplete: ${files.length === 1 ? 'a trigger file that may bind its end does' : `${String(files.length)} trigger files that may bind its end do`} not read`,
+    handOffIncompleteText(files),
     ...unreadTriggerFileLines(files),
     `once fixed, hand the run's end on to them: ${retryCommand({ ref: stoppedItemRef(runId) })} (it starts what they bind as they read now, once)`,
   ];
@@ -591,7 +648,7 @@ function refusedStartItemLines(
   lines.push(
     item.start.retryable
       ? retryLine(receiptId, bindingId)
-      : 'archon trigger retry does not apply: it was refused while its inputs were mapped, so no start was recorded; fix what the refusal names, then start the stage by hand or let its cause happen again (a source delivering the event, a fire, or the run ending again)'
+      : `archon trigger retry does not apply: ${refusalRouteLine(refusalRoute(item.start))}`
   );
   // What `listStoredRefusedStarts` clears it on: a step on the item, or this binding
   // starting one there. The causing run's own stop is that run's, and closing it clears nothing.
@@ -618,11 +675,8 @@ export function bindingRefusalText(
     : checkoutHeldText(refusal.checkoutHeld);
 }
 
-/**
- * A stored refusal code as text, for every surface that shows one (`reasonText` on a refused
- * start). A code a newer binary wrote is shown as it is.
- */
-export function refusalText(reason: string): string {
+/** A stored refusal code as text. A code a newer binary wrote is shown as it is. */
+function refusalText(reason: string): string {
   return Object.hasOwn(REFUSAL_REASONS, reason)
     ? REFUSAL_REASONS[reason as BindingRefusalReason]
     : reason;
