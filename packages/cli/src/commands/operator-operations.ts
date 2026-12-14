@@ -4,8 +4,8 @@
  * the operation every surface calls, and prints its result or its typed refusal. This module
  * owns only the transport: flags, the JSON envelope, and the exit code of a refusal, and
  * the host's own part (`OperationHost`): an input default from where it runs, and its work
- * after a write. How a result reads as text is
- * optional per operation; without it, text mode prints the result.
+ * after a write. How a result reads as text is optional per operation; without it, text mode
+ * prints the result.
  */
 import { loadStoreSelection } from '@archon/core/config/store-selection';
 import { createLogger } from '@archon/paths';
@@ -94,7 +94,7 @@ export interface OperationHost<Op extends AnyOperation> {
 }
 
 /** The host's part in whichever operations of `T` have one. */
-export type OperationHostSteps<T extends OperationTable> = {
+export type OperationHosts<T extends OperationTable> = {
   [N in keyof T]?: OperationHost<T[N]>;
 };
 
@@ -261,13 +261,13 @@ export async function runOperationCommand<T extends OperationTable, N extends ke
   json: boolean | undefined,
   env: NodeJS.ProcessEnv = process.env,
   texts: OperationTexts<T> = {},
-  steps: OperationHostSteps<T> = {}
+  hosts: OperationHosts<T> = {}
 ): Promise<number> {
   const operation = table[name];
   return execute(
     operation,
     texts[name],
-    steps[name],
+    hosts[name],
     depsOf(table, deps, name),
     deps.store,
     flags,
@@ -282,7 +282,7 @@ export async function runOperationCommand<T extends OperationTable, N extends ke
  * attention feed, given no `--project` or `--all`, reads the working directory's project,
  * as the attention list does; core takes its scope only from its input.
  */
-function hostSteps(host: WorkflowHost, cwd: string): OperationHostSteps<OperatorOperations> {
+function cliHosts(host: WorkflowHost, cwd: string): OperationHosts<OperatorOperations> {
   return {
     'wait-signal': {
       after: async result => {
@@ -399,6 +399,6 @@ export async function operatorOperationCommand(
     json,
     process.env,
     OPERATOR_TEXT,
-    hostSteps(host, cwd)
+    cliHosts(host, cwd)
   );
 }
