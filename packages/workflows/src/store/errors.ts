@@ -191,14 +191,9 @@ export class PendingClaimRefusedError extends Error {
   }
 }
 
-/**
- * The command that starts run `runId` again from its record: with no workflow name,
- * `workflow run --supersedes` takes the workflow, message, inputs and item from the record.
- * The line holds only the run id, so it pastes unchanged into any shell. Every refusal and
- * advice that names a restart builds it here.
- */
-export const supersedesCommand = (runId: string): string =>
-  `archon workflow run --supersedes ${runId}`;
+/** The command that starts run `runId` again from its record (`archon workflow restart`). */
+const restartRunCommand = (runId: string): string =>
+  spellRunCommand(CLI_WORKFLOW_SURFACE, 'restart', runId);
 
 /**
  * What to do with run `runId` in `status` once its checkout is gone. A `workflow:` sub-run
@@ -212,8 +207,8 @@ export function checkoutGoneAdvice(
   parentRunId: string | null
 ): string {
   if (parentRunId !== null)
-    return `It is a workflow: sub-run, and resuming its parent does not continue it. If the checkout is gone, end the parent with ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'abandon', parentRunId)}, then start it again from its record with: ${supersedesCommand(parentRunId)} (if the parent is a sub-run too, do this with the top run)`;
-  const restart = supersedesCommand(runId);
+    return `It is a workflow: sub-run, and resuming its parent does not continue it. If the checkout is gone, end the parent with ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'abandon', parentRunId)}, then start it again from its record with: ${restartRunCommand(parentRunId)} (if the parent is a sub-run too, do this with the top run)`;
+  const restart = restartRunCommand(runId);
   return status === 'failed'
     ? `If the checkout is gone, start the run again from its record with: ${restart}`
     : `If the checkout is gone, end it with ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'abandon', runId)}, then start it again from its record with: ${restart}`;
@@ -226,7 +221,7 @@ export function checkoutGoneAdvice(
  * and the run keeps `status`. Unlike `PendingClaimRefusedError`, the caller must not fail the
  * run again.
  * The store cannot see whether the checkout's directory survived, so the message says when a
- * retry can work and, for the run's status, what to do otherwise: `--supersedes` takes only
+ * retry can work and, for the run's status, what to do otherwise: a restart takes only
  * an ended run, so a paused or running one is abandoned first, and a sub-run belongs to its
  * parent.
  */
@@ -251,7 +246,7 @@ export class ResumeCheckoutReleasedError extends Error {
         checkoutGoneAdvice(runId, status, parentRunId)
     );
     this.name = 'ResumeCheckoutReleasedError';
-    this.restartCommand = supersedesCommand(parentRunId ?? runId);
+    this.restartCommand = restartRunCommand(parentRunId ?? runId);
   }
 }
 
@@ -334,7 +329,7 @@ export class ResumeCheckoutMissingError extends Error {
         checkoutGoneAdvice(runId, status, parentRunId)
     );
     this.name = 'ResumeCheckoutMissingError';
-    this.restartCommand = supersedesCommand(parentRunId ?? runId);
+    this.restartCommand = restartRunCommand(parentRunId ?? runId);
   }
 }
 

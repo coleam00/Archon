@@ -53,6 +53,7 @@ Chat does not operate runs or worktrees. Check, cancel, resume, abandon or answe
 | Read a run's logs | `archon workflow logs <run-id>` |
 | Cancel a run | [`archon workflow cancel --run <run-id>`](/reference/cli/#workflow-cancel) |
 | Resume a failed, paused or killed run | `archon workflow resume --run <run-id>` |
+| Start a stopped run again from its record | [`archon workflow restart --run <run-id>`](/reference/cli/#workflow-restart) |
 | Discard a run | `archon workflow abandon --run <run-id>` |
 | Answer a gate or attention wait | `archon workflow attention <run-id>` for its ref, then `archon workflow answer --ref <ref> --choose <decision> [--text <text>]` |
 | List or clean up worktrees | `archon isolation list`, `archon isolation cleanup --days <n>`, `archon isolation cleanup --merged` |

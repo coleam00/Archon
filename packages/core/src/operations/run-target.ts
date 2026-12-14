@@ -1,8 +1,9 @@
 /**
  * The target of a run operation: one run by id, or an item with an explicit choice of its one
- * matching run or each of them. Every run entry on the operator table (cancel, abandon, pause
- * and resume now; restart as it joins) takes this input and resolves it here, so the
+ * matching run or each of them. Every run entry on the operator table (cancel, abandon, pause,
+ * resume and restart) takes this input and resolves it here, so the
  * target, its refusals, and which of an item's runs a verb applies to have one owner.
+ * Restart takes the same target without `all` (`runTargetByRunSchema`, `runTargetByItemSchema`).
  *
  * The engine never chooses between runs: an item with no matching run, or several without
  * `all`, is refused with its runs listed.
@@ -183,16 +184,19 @@ export async function readTargetItem(
   return { ok: true, runs: found.runs };
 }
 
+/** Whether a verb applies to `run`, one of the item's `runs`, which it may read beside it. */
+type TargetApplies = (run: WorkflowRun, runs: readonly WorkflowRun[]) => boolean;
+
 /**
  * The runs of `runs` the verb applies to: exactly one, or each one with `all`. None, or
  * several without `all`, is refused with the runs listed.
  */
 function selectTargetRuns(
   runs: readonly WorkflowRun[],
-  applies: (run: WorkflowRun) => boolean,
+  applies: TargetApplies,
   { key, statePhrase, all }: { key: string; statePhrase: string; all?: boolean }
 ): { ok: true; runs: WorkflowRun[] } | Refused<'no_run' | 'several_runs'> {
-  const matching = runs.filter(applies);
+  const matching = runs.filter(run => applies(run, runs));
   if (matching.length === 0)
     return {
       ok: false,
@@ -226,7 +230,7 @@ function selectTargetRuns(
 export async function resolveRunTarget(
   { runTargets }: RunTargetDeps,
   target: RunTarget,
-  verb: { applies: (run: WorkflowRun) => boolean; statePhrase: string }
+  verb: { applies: TargetApplies; statePhrase: string }
 ): Promise<{ ok: true; runs: WorkflowRun[] } | { ok: false; refusal: RunTargetRefusal }> {
   if ('run' in target) {
     const run = await runTargets.store.getWorkflowRun(target.run);

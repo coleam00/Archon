@@ -690,7 +690,7 @@ Commands:
                              List compact workflow descriptions
                              Use <name> --full for one exact description
   workflow run <name> [msg]  Run a workflow with optional message
-                             With no name, --supersedes <run-id> starts that run again from its record
+                             To start a stopped run again from its record, use 'workflow restart'
   workflow status            Show running/paused workflows for this project
   workflow runs              List recent runs (all statuses) for this project
   workflow get <run-id>      Show detail for a single run (any status)
@@ -711,6 +711,12 @@ Commands:
                              With --item: the item's failed or paused run; refuses when several are
                              Returns once the run continues; follow it with 'workflow logs <run-id> --follow'
                              A refusal exits 2; with --json it prints { ok: false, refusal: { code, message, final } }
+  workflow restart --run <run-id> | --project <project> --item <key>
+                             Start a stopped run again from its record, without its completed nodes: its workflow,
+                             message, inputs, definitions, item, base branch and checkout hand-off, recorded as
+                             replacing it; the new run starts in the background
+                             With --item: the item's failed or cancelled run that no later run replaces
+                             A refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }
   workflow wake [--watch] [--json] Wake due continuations across this install
   workflow signal --ref <ref> Signal the event wait a ref names, as workflow get and status show it
   workflow cancel --run <run-id> | --project <project> --item <key>
@@ -851,10 +857,9 @@ Options:
   --config <path>            Load a sparse YAML config layer for a fresh run; on an item, it becomes the item's
   --config-from-run <run-id> Start a fresh run with the run config another run was started with
   --adopt <run-id>           Start a new run adopting a terminal run's worktree/branch + artifacts ($ADOPTED_RUN_DIR)
-  --supersedes <run-id>      Record this fresh run as replacing the prior run's open item; with a workflow name, no lane inheritance,
-                             and when it names the same workflow, the prior run's recorded inputs, each --input replacing the one it names.
-                             With no name, start that run again from its record: project, workflow, source, base, inputs and
-                             checkout hand-off; an explicit --base wins over the recorded base
+  --supersedes <run-id>      Record this fresh run as replacing the prior run's open item, with no lane inheritance;
+                             when it names the same workflow, the prior run's recorded inputs, each --input replacing the one it names.
+                             To start a run again from its record alone, use 'workflow restart'
   --dry-run                  Simulate workflow DAG control flow without creating a run or contacting a provider
   --stubs <path>             YAML node-output map for --dry-run
   --stubs-init <path>        Write a dry-run stub scaffold and exit; omits child workflows.
@@ -919,6 +924,7 @@ Examples:
   archon workflow wait <run-id> --json
   archon workflow pause --run <run-id>
   archon workflow resume --run <run-id>
+  archon workflow restart --run <run-id>
   archon workflow cancel --run <run-id>
   archon workflow cancel --project my-app --item issue-42
   archon workflow runs --open

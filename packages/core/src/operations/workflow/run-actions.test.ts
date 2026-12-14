@@ -195,9 +195,7 @@ describe('resumeWorkflow', () => {
     const refusal = error as InstanceType<typeof ResumeRefusedError>;
     expect(refusal.refusal.kind).toBe('not_resumable');
     // Only the run id: nothing in the line needs quoting in any shell.
-    expect(refusal.message).toEndWith(
-      'Start it again with: archon workflow run --supersedes run-1'
-    );
+    expect(refusal.message).toEndWith('Start it again with: archon workflow restart --run run-1');
     expect(refusal.message).not.toContain('secret-value');
   });
 
@@ -209,9 +207,9 @@ describe('resumeWorkflow', () => {
     expect(top.refusal).toEqual({
       kind: 'not_resumable',
       message: expect.any(String),
-      restartCommand: 'archon workflow run --supersedes run-1',
+      restartCommand: 'archon workflow restart --run run-1',
     });
-    expect(top.message).toEndWith('with: archon workflow run --supersedes run-1');
+    expect(top.message).toEndWith('with: archon workflow restart --run run-1');
 
     // Deleting the parent clears parent_run_id; the spawning node's id stays.
     mockGetWorkflowRun.mockResolvedValueOnce(
@@ -226,7 +224,7 @@ describe('resumeWorkflow', () => {
     )) as InstanceType<typeof ResumeRefusedError>;
     expect(orphan).toBeInstanceOf(ResumeRefusedError);
     expect('restartCommand' in orphan.refusal).toBe(false);
-    expect(orphan.message).not.toContain('--supersedes');
+    expect(orphan.message).not.toContain('restart --run');
   });
 
   test('a run whose files retention removed is refused, naming retention and the restart', async () => {
@@ -244,8 +242,8 @@ describe('resumeWorkflow', () => {
     expect(error.message).toContain('retention');
     expect(error.refusal).toEqual({
       kind: 'not_resumable',
-      message: expect.stringContaining('archon workflow run --supersedes run-1'),
-      restartCommand: 'archon workflow run --supersedes run-1',
+      message: expect.stringContaining('archon workflow restart --run run-1'),
+      restartCommand: 'archon workflow restart --run run-1',
     });
   });
 

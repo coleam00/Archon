@@ -222,7 +222,7 @@ const runFailedItemSchema = z
     checkout: startCheckoutSchema,
     /**
      * Where the run is started again (`restartFrom`): from its record with
-     * `workflow run --supersedes`, or, for a run on a pull request's head, from its binding.
+     * `workflow restart`, or, for a run on a pull request's head, from its binding.
      */
     restart: z.enum(['record', 'binding']),
     /**

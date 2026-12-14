@@ -15,7 +15,6 @@ import {
 import * as archonPaths from '@archon/paths';
 import { createLogger } from '@archon/paths';
 import type { ResumeRequestCursor } from '@archon/workflows/store';
-import type { CheckoutHandoffRunMetadata } from '@archon/workflows/schemas/resource-start';
 import type { JsonValue } from '@archon/workflows/output-ref';
 import type { WorkflowRunConfigInput } from '@archon/workflows/schemas/run-config';
 import {
@@ -182,19 +181,6 @@ export interface WorkflowRunOptions {
    * no-adopter query. Provenance only — NO lane inheritance.
    */
   supersedesRunId?: string;
-  /**
-   * @internal The copy hand-off a nameless `--supersedes` restart keeps from the run it
-   * replaces, recorded on the new run's row as its first start recorded it. A run that
-   * ended on a copy hands on the checkout it was given (`ended-checkout.ts`), so without
-   * it a later hand-off would select the restart's throwaway worktree.
-   */
-  checkoutHandoff?: CheckoutHandoffRunMetadata;
-  /**
-   * @internal The full id of the run a nameless `--supersedes` restart starts again from its
-   * record. A detached launch hands its child only this id, and the child derives the rest
-   * from the same record (see `runRestart`).
-   */
-  restartOf?: string;
 }
 
 export type RunDestination =

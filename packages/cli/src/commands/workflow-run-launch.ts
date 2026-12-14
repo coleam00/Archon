@@ -29,7 +29,6 @@ import {
 import type { PreparedRunAiConfiguration } from '@archon/workflows/run-preflight';
 import { RUN_AI_CONFIGURATION_METADATA_KEY } from '@archon/workflows/run-ai-configuration';
 import { WORKFLOW_RUN_CONFIG_METADATA_KEY } from '@archon/workflows/run-config';
-import { CHECKOUT_HANDOFF_METADATA_KEY } from '@archon/workflows/schemas/resource-start';
 import {
   CONTINUATION_METADATA_KEY,
   runInputsMetadata,
@@ -729,7 +728,6 @@ function createSetupRun(
 ): Promise<WorkflowRun> {
   const { request, admission, conversation, preparedAiConfiguration, continuation } = launch;
   const { declaration } = continuation;
-  const handoff = request.options.checkoutHandoff;
   return request.host.deps.store.createWorkflowRun({
     id: runId,
     workflow_name: admission.workflow.name,
@@ -746,7 +744,6 @@ function createSetupRun(
         : {}),
       ...(admission.resolvedInputs && runInputsMetadata(admission.resolvedInputs)),
       ...(declaration ? { [CONTINUATION_METADATA_KEY]: declaration.stamp } : {}),
-      ...(handoff && { [CHECKOUT_HANDOFF_METADATA_KEY]: handoff }),
       ...observesItemMetadata(admission.workflow),
     },
     ...(declaration ? { adopted_from_run_id: declaration.runId } : {}),

@@ -787,7 +787,7 @@ describe('stopped items over HTTP', () => {
         expect(lines[item.ref]).toEqual(attentionItemWithoutRunLines(item));
       }
       expect(lines['stopped:run-failed']).toContainEqual(
-        expect.stringContaining('archon workflow run --supersedes run-failed')
+        expect.stringContaining('archon workflow restart --run run-failed')
       );
       expect(lines['stopped:run-refused']).toContainEqual(
         expect.stringContaining('archon trigger retry --receipt receipt-1')

@@ -455,7 +455,7 @@ function failedLines(
     ];
   return [
     failed,
-    `start it again from its record, which closes this: ${command(`run --supersedes ${runId}`)}`,
+    `start it again from its record, which closes this: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'restart', runId)}`,
     `or with other inputs: ${command(`run ${shellWord(workflow)} --supersedes ${runId} --input <name>=<value>`)}`,
     show,
     readItem,
@@ -481,7 +481,7 @@ export function runFailedLines({
       ? 'it ran on no item, so nothing else shows this failure'
       : 'no stop on the item shows this failure, and no other step on it clears it',
     restart === 'record'
-      ? `to clear this, start it again from its record: ${command(`run --supersedes ${runId}`)}`
+      ? `to clear this, start it again from its record: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'restart', runId)}`
       : "to clear this, start it again with a new event its binding matches: it ran on a pull request's head, which a restart from its record cannot read",
     resumable
       ? `or resume it: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'resume', runId)}, or ${abandon}`

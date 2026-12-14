@@ -53,7 +53,7 @@ import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import { assertResumeCheckoutExists, DETACHED_LAUNCH_METADATA_KEY } from '@archon/workflows/store';
 import { loadWorkflows } from './workflow-list';
 import { admitFromSource, withSourceContext } from './workflow-run-source-check';
-import { replaysRestartedRun, resolveLaunchRunConfig } from './workflow-run-config';
+import { resolveLaunchRunConfig } from './workflow-run-config';
 import { assertInheritedWorkflowCodebase, type WorkflowRunOptions } from './workflow-shared';
 import {
   assertNoWorktreeOptionsForFolder,
@@ -153,10 +153,7 @@ export interface OwnedRunAdmission extends RunSelection {
    */
   readonly suppliedInputs: Record<string, JsonValue> | undefined;
   resolvedInputs: Record<string, JsonValue> | undefined;
-  /**
-   * The run whose recorded AI configuration this launch takes. A restart replaying its own
-   * record takes that run's, on either lane; else an adoption takes the adopted run's.
-   */
+  /** The run whose recorded AI configuration this launch takes: an adoption's adopted run. */
   aiConfigurationRun: WorkflowRun | undefined;
 }
 
@@ -591,35 +588,8 @@ export async function admitRunExecution(
     wantsIsolation,
     suppliedInputs,
     resolvedInputs,
-    aiConfigurationRun: await replayedRun(request, selection.modelOverrides),
+    aiConfigurationRun: undefined,
   };
-}
-
-/**
- * The run a restart replays when it takes that run's whole recorded config: the layer
- * (`configFromRun`, set by `applyRestartLane`) and the AI configuration it ran on, whatever
- * checkout the restart adopts. An explicit --config or --model is a fresh choice instead.
- */
-async function replayedRun(
-  { host, options }: OwnedRunRequest,
-  modelOverrides: RunModelOverrides | undefined
-): Promise<WorkflowRun | undefined> {
-  const { restartOf } = options;
-  if (restartOf === undefined || !replaysRestartedRun(options) || modelOverrides) return undefined;
-  const run = await host.deps.store.getWorkflowRun(restartOf);
-  if (!run) throw new Error(`Run ${restartOf} is gone; nothing to restart from.`);
-  return run;
-}
-
-/**
- * Whether the launch restores the AI configuration of the run it replays. That run's own
- * config layer is then part of what it restores, not an override of it.
- */
-export function restoresReplayedRun(
-  { options }: OwnedRunRequest,
-  { aiConfigurationRun }: OwnedRunAdmission
-): boolean {
-  return aiConfigurationRun !== undefined && aiConfigurationRun.id === options.restartOf;
 }
 
 /**
@@ -757,9 +727,7 @@ async function prepareCredentialPreflight(
     configRoot: preparedSourceConfigRoot(admission.preparedSource, configCwd),
     codebaseId,
     aiConfigurationRun: preCreatedRun ?? admission.aiConfigurationRun,
-    ...(preCreatedRun || restoresReplayedRun(request, admission)
-      ? { inheritAiConfiguration: true }
-      : {}),
+    ...(preCreatedRun ? { inheritAiConfiguration: true } : {}),
     userId: preCreatedRun ? (preCreatedRun.user_id ?? undefined) : cliUserIdOf(admission.cliUser),
     ...(admission.isContinuation && continuationRun
       ? { continuationRun }

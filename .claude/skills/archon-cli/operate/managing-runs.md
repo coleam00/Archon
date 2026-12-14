@@ -1,6 +1,6 @@
 ---
 name: archon-cli-manage-run
-description: Inspect, control, and resolve Archon workflow runs: list/get/status, answer by ref, pause, cancel vs abandon, resume, and the items runs belong to. Read when a run is paused, failed, or the user asks about one.
+description: Inspect, control, and resolve Archon workflow runs: list/get/status, answer by ref, pause, cancel vs abandon, resume, restart, and the items runs belong to. Read when a run is paused, failed, or the user asks about one.
 ---
 
 # Managing runs
@@ -76,14 +76,15 @@ For reusable alternate setups, prefer a config layer instead of long flag lists
 | Stop a running run (its live owner first), or a queued one before it starts | `archon workflow cancel --run <run-id>` (or `--project <p> --item <key>`) |
 | Mark paused/failed/orphaned run cancelled | `archon workflow abandon --run <run-id>` (or `--project <p> --item <key> [--all]`) |
 | Resume a failed, paused or killed `running` run from completed nodes | `archon workflow resume --run <run-id>` (or `--project <p> --item <key>`) |
+| Start a stopped run again from its record, as a new run that replaces it | `archon workflow restart --run <run-id>` (or `--project <p> --item <key>`) |
 | End an item: nothing more happens on it | `archon workflow end --item <key> -- "<reason>"` |
 | Put an item's queued starts ahead of ordinary ones | `archon workflow priority --item <key>` (`--clear` removes it) |
 | Record a merge of an item's change that Archon did not see | `archon workflow merged --item <key> --change <ref> --at <ISO>` |
 | Stop new runs starting on the install, a project or an item | `archon hold set [--project <p>] [--item <key>] --reason "<why>"`; `archon hold lift` starts what it kept |
 
-`--item <key>` on `wait`, and `--project <p> --item <key>` on `cancel`, `abandon`, `pause`
-and `resume`, refuse when several runs match; `--all` acts on all of them. These four take
-`--run` with the run's full id, from any directory; a short id from `workflow runs` is
+`--item <key>` on `wait`, and `--project <p> --item <key>` on `cancel`, `abandon`, `pause`,
+`resume` and `restart`, refuse when several runs match; `--all` acts on all of them
+(`restart` has no `--all`). These five take `--run` with the run's full id, from any directory; a short id from `workflow runs` is
 refused, so read the id from `workflow runs --json`. Their refusals exit 2 with
 `{ ok: false, refusal: { code, message } }`; branch on `code`. The CLI reference
 (https://archon.diy/reference/cli/) has every flag.
@@ -223,6 +224,30 @@ the run: answer it (`awaiting_answer`), restart it from its record with the
 a live owner (`live_owner`), an owner that cannot be asked (`owner_unreachable`), a
 claim another process won (`already_continuing`), a busy resource, held item or
 checkout (`holderRunId` names the holder), a full run limit, or a hold (`held`).
+
+## Restart a stopped run
+
+`archon workflow restart --run <run-id>` starts an ended top-level run again from its
+record, as a new run without its completed nodes: the same workflow, message, inputs,
+definitions source, item, base branch, run config, AI configuration and checkout
+hand-off. Use it where resume cannot continue: a run that failed before its checkout
+was prepared, a cancelled or abandoned run, a run whose worktree is gone. It is the
+`restartCommand` a resume or abandon refusal carries. `--project <p> --item <key>`
+restarts the item's stopped run: a failed or cancelled run no later run of the item
+continues or replaces. The stopped run keeps its status; the new run is recorded as
+replacing it, so the item moves on to it.
+
+The new run always starts in a background process, in a fresh worktree of the
+project's registered checkout (never the directory you typed the command in), and is
+admitted like any start: capacity, holds and checkout. `--json` prints `{ ok: true,
+runs: [{ runId, workflowName, receiptId, newRunId, start }] }`; follow `newRunId` with
+`workflow wait` or `workflow logs --follow`. `newRunId` is null while the start waits
+to be prepared: check it with `archon trigger inspect <receiptId>`. A refusal exits `2`:
+`not_terminal` (resume or abandon it first), `sub_run` (restart its parent), `pr_head`
+(only a new event its binding matches starts it again), `source_missing`,
+`project_missing`, `no_start_user`, or `refused` when admission or preparation refused
+the start, with its `reason`; fix the cause and restart again. To change inputs or the
+workflow, use `archon workflow run <name> --supersedes <run-id>` instead.
 
 ## A run an older version paused at a removed pause
 

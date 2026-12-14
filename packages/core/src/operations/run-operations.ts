@@ -3,7 +3,8 @@
  * (`./run-target`). Each is the implementation of its declaration in
  * `./operator-declarations`, and maps the outcome of the one engine operation that carries
  * its lifecycle rules; none restates them. Resume also continues the run it admitted through
- * the surface's `continueRun`. The operator table (`./operator-operations`) holds them, and
+ * the surface's `continueRun`, and restart (`./run-restart-operation`) writes a start the
+ * surface starts. The operator table (`./operator-operations`) holds them, and
  * every surface reaches them through it.
  */
 import { CLI_WORKFLOW_SURFACE, spellRunCommand } from '@archon/workflows/deps';
@@ -15,6 +16,7 @@ import {
 import { isLiveRunStatus, type WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import { z } from 'zod';
 import { inputInvalidRefusalSchema, operationOver, refusalSet } from './operation';
+import { runRestartEntries } from './run-restart-operation';
 import { operatorDeclarations } from './operator-declarations';
 import {
   notPermittedRefusal,
@@ -60,7 +62,7 @@ export type RunOperationDeps = RunTargetDeps & {
    *
    * Each surface fills it with the executor it has: the CLI with a detached owner process, a
    * server with its own host and chat adapter. The operation owns admission and refusals; this
-   * only continues what it admitted. Restarting a stopped run is meant to reuse it.
+   * only continues what it admitted.
    */
   continueRun(run: WorkflowRun, actor: RunActor): Promise<RunContinuation>;
 };
@@ -716,4 +718,10 @@ const run_resume = operation(operatorDeclarations.run_resume, {
 });
 
 /** The run operations; each is an entry on the operator table. */
-export const runOperationEntries = { run_cancel, run_abandon, run_pause, run_resume } as const;
+export const runOperationEntries = {
+  run_cancel,
+  run_abandon,
+  run_pause,
+  run_resume,
+  ...runRestartEntries,
+} as const;

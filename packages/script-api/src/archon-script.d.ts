@@ -2570,6 +2570,9 @@ declare module 'archon:script' {
         readonly runId: string;
         readonly node: string | null;
       } | {
+        readonly kind: 'restart';
+        readonly runId: string;
+      } | {
         readonly kind: 'receipt';
         readonly receiptId: string;
         readonly sourceInstanceId: string;
@@ -3680,6 +3683,9 @@ declare module 'archon:script' {
           readonly kind: 'run_fired';
           readonly runId: string;
           readonly node: string | null;
+        } | {
+          readonly kind: 'restart';
+          readonly runId: string;
         } | {
           readonly kind: 'receipt';
           readonly receiptId: string;

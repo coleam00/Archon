@@ -486,22 +486,32 @@ export interface TextEntry extends EntryFacts {
   lines: string[];
 }
 
-/** A stopped item: its card draws the server's text and links the run that stopped it. */
+/**
+ * A stopped item: its card draws the server's text, links the run that stopped it, and offers
+ * its restart where the text does (`restartable`).
+ */
 export interface StoppedEntry extends EntryFacts {
   kind: 'stopped';
   lines: string[];
   stoppedIn: Pick<StoppedItem['stoppedIn'], 'runId' | 'workflow'>;
+  /**
+   * The run failed with a known outcome, the stop whose text names `archon workflow restart`
+   * (`failedLines`); an unknown outcome is resumed or abandoned instead.
+   */
+  restartable: boolean;
 }
 
 /**
  * A failed run that stopped no item, one that observes its item or one on no item: its card
- * draws the server's text, links the run and offers resume and abandon.
+ * draws the server's text, links the run and offers resume, restart from its record and
+ * abandon, as the entry allows.
  */
 export interface RunFailedEntry extends EntryFacts {
   kind: 'run_failed';
   lines: string[];
   failedIn: RunFailedItem['failedIn'];
   resumable: RunFailedItem['resumable'];
+  restart: RunFailedItem['restart'];
 }
 
 export type AttentionEntry = StalledEntry | StoppedEntry | RunFailedEntry | TextEntry;
@@ -541,11 +551,18 @@ export function toAttentionEntries(
     if (text === undefined) throw new Error(`Attention endpoint listed ${ref} without its text`);
     if (item.kind === 'stopped') {
       const { runId, workflow } = item.stoppedIn;
-      return { ...entry, kind: item.kind, lines: text, stoppedIn: { runId, workflow } };
+      const restartable = item.failed !== undefined && item.failed.outcomeUnknown === undefined;
+      return {
+        ...entry,
+        kind: item.kind,
+        lines: text,
+        stoppedIn: { runId, workflow },
+        restartable,
+      };
     }
     if (item.kind === 'run_failed') {
-      const { failedIn, resumable } = item;
-      return { ...entry, kind: item.kind, lines: text, failedIn, resumable };
+      const { failedIn, resumable, restart } = item;
+      return { ...entry, kind: item.kind, lines: text, failedIn, resumable, restart };
     }
     return { ...entry, kind: item.kind, lines: text };
   });

@@ -36,6 +36,7 @@ import { projectConformance } from './project-operations.conformance';
 import type { OperatorDeps, OperatorOperationName } from './operator-operations';
 import { runOperationsConformance } from './run-operations.conformance';
 import { runResumeConformance } from './run-resume.conformance';
+import { runRestartConformance } from './run-restart.conformance';
 
 /** What a surface answered: the operation's result, or its refusal. */
 export type SurfaceOutcome = { ok: true; result: unknown } | { ok: false; refusal: Refusal };
@@ -90,6 +91,7 @@ const FIXTURES: readonly ((host: ConformanceHost) => void)[] = [
   triggerConformance,
   runOperationsConformance,
   runResumeConformance,
+  runRestartConformance,
   capacityConformance,
   isolationConformance,
   itemConfigConformance,
@@ -187,6 +189,9 @@ export function runOperatorConformance(
           },
         })
       );
+      // Loading config, which a restart's preparation does, needs the platforms registered.
+      const { setPlatformPolicies } = await import('../platforms/registry');
+      setPlatformPolicies([{ id: 'conformance', workspaceRetention: 'retain' }]);
       // A backup copies the App key file the env names; the scratch install names none.
       process.env.GITHUB_APP_PRIVATE_KEY_PATH = '';
       // Loaded only now, so the database they open is the scratch home's.
@@ -201,7 +206,10 @@ export function runOperatorConformance(
       const { createCodebase } = await import('../db/codebases');
       const { deleteProject } = await import('./project-delete');
       const { createSqlWorkflowHost } = await import('../workflows/sql-host');
-      const { drainResourceStartHost } = await import('../workflows/resource-start-host');
+      const { drainResourceStartHost, startReceiptBindings } = await import(
+        '../workflows/resource-start-host'
+      );
+      const { runRestartDeps } = await import('./run-restart-operation');
       const store = createWorkflowStore();
       const records = createWorkflowHostStore();
       const workflowHost = createSqlWorkflowHost();
@@ -215,6 +223,21 @@ export function runOperatorConformance(
         // No surface starts what a retry writes here; its host's drain would.
         ...triggerRetryDeps({ deps: { ...createWorkflowDeps(), store }, records }),
         runTargets: { store, codebases: records.codebases },
+        // A restart's start is prepared and admitted on the conformance host before the
+        // operation reads it back, as the CLI does; an admitted run is left pending, as nothing
+        // executes it. A refused preparation is on its receipt, which the operation reports.
+        ...runRestartDeps(
+          { deps: { ...createWorkflowDeps(), store }, records },
+          {
+            hostId: CONFORMANCE_HOST_ID,
+            started: async written =>
+              startReceiptBindings(
+                { ...workflowHost, hostId: CONFORMANCE_HOST_ID, startAdmitted: async () => null },
+                new Set(written.map(({ receipt }) => receipt.id))
+                // Thrown as well as recorded; the operation reports it from the receipt.
+              ).catch(() => undefined),
+          }
+        ),
         // The store's real claim of the run, so a lost claim is a real conflict; nothing
         // executes the run afterwards. A running run resumes only under a live-owner lease,
         // which nothing here opens, so the fixtures resume failed and paused runs.

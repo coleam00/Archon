@@ -1,6 +1,6 @@
 /**
  * How the run operations (`workflow cancel`, `workflow abandon`, `workflow pause`,
- * `workflow resume`) read as CLI text: each run they acted on, and a refusal that lists the runs
+ * `workflow resume`, `workflow restart`) read as CLI text: each run they acted on, and a refusal that lists the runs
  * to choose from. The command itself is the operator table's (`./operator-operations`).
  */
 import type {
@@ -14,6 +14,10 @@ import type {
   RunResumeRefusal,
   runOperationEntries,
 } from '@archon/core/operations/run-operations';
+import type {
+  RunRestarted,
+  RunRestartRefusal,
+} from '@archon/core/operations/run-restart-operation';
 import type { TargetRun } from '@archon/core/operations/run-target';
 import {
   describeAbandonOwner,
@@ -106,7 +110,12 @@ function pauseRequestedLines(run: RunPauseRequested): string[] {
  * lines of each run it did act on.
  */
 function refusalText(
-  refusal: RunCancelRefusal | RunAbandonRefusal | RunPauseRefusal | RunResumeRefusal,
+  refusal:
+    | RunCancelRefusal
+    | RunAbandonRefusal
+    | RunPauseRefusal
+    | RunResumeRefusal
+    | RunRestartRefusal,
   acted: string[][]
 ): string {
   const lines = [`Error: ${refusal.message}`];
@@ -122,6 +131,21 @@ function resumedLines(run: RunResumed): string[] {
     `Resuming workflow run: ${run.runId} (was ${run.from})`,
     `Workflow: ${run.workflowName}`,
     `Follow it: archon workflow logs ${run.runId} --follow`,
+  ];
+}
+
+/** A restart starts a new run, detached; it says which, and how to follow it. */
+function restartedLines(run: RunRestarted): string[] {
+  if (run.newRunId === null)
+    return [
+      `Restart of workflow run ${run.runId} recorded; its start waits for its host to prepare it.`,
+      `Workflow: ${run.workflowName}`,
+      `Inspect it: archon trigger inspect ${run.receiptId}`,
+    ];
+  return [
+    `Restarted workflow run ${run.runId} as ${run.newRunId}`,
+    `Workflow: ${run.workflowName}`,
+    `Follow it: archon workflow logs ${run.newRunId} --follow`,
   ];
 }
 
@@ -162,5 +186,9 @@ export const RUN_OPERATION_TEXT: {
         refusal,
         refusal.code === 'some_refused' ? refusal.resumed.map(resumedLines) : []
       ),
+  },
+  run_restart: {
+    text: async result => result.runs.map(run => restartedLines(run).join('\n')).join('\n\n'),
+    refusal: refusal => refusalText(refusal, []),
   },
 };

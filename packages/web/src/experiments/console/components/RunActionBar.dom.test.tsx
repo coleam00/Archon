@@ -72,7 +72,7 @@ test('a resume refused for a held checkout says so where it was clicked and link
 
 test('a final resume refusal shows the reason and offers Resume no more', async () => {
   const error = 'The worktree of run failed-run was removed.';
-  const restartCommand = 'archon workflow run --supersedes failed-run';
+  const restartCommand = 'archon workflow restart --run failed-run';
   answer = () =>
     Response.json(
       {
