@@ -128,6 +128,7 @@
     "./dag-resume-snapshot": "./src/dag-resume-snapshot.ts",
     "./store-conformance": "./src/store-conformance.ts",
     "./file-store": "./src/file-store/index.ts",
+    "./file-store/test-utils": "./src/file-store/test-utils.ts",
     "./provider-event-reader": "./src/provider-event-reader.ts",
     "./state-document-store": "./src/state-document-store.ts",
     "./state-document-conformance": "./src/state-document-conformance.ts"

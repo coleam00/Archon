@@ -18,6 +18,7 @@ import { attentionConformance } from './attention-operations.conformance';
 import { eventWaitConformance } from './event-wait-operations.conformance';
 import { triggerConformance } from './trigger-operations.conformance';
 import { capacityConformance } from './capacity-operations.conformance';
+import { isolationConformance } from './isolation-operations.conformance';
 import { homeBackupConformance } from './home-backup.conformance';
 import {
   depsOf,
@@ -66,6 +67,7 @@ const FIXTURES: readonly ((host: ConformanceHost) => void)[] = [
   triggerConformance,
   runOperationsConformance,
   capacityConformance,
+  isolationConformance,
   homeBackupConformance,
 ];
 
