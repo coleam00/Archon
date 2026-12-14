@@ -206,6 +206,14 @@ test('a mode flag wins over --data-file, which alone selects the other operation
   });
 });
 
+test('a --data-file key in its flag spelling is refused naming the input key it means', async () => {
+  const { status, printed } = await tally('--data-file', '<file>', '{"at-most":2}');
+  expect(status).toBe(2);
+  const refusal = printed.refusal as { code: string; message: string };
+  expect(refusal.code).toBe('input_invalid');
+  expect(refusal.message).toContain('"atMost", not "at-most"');
+});
+
 test("a flag only the command's other operation reads is refused with the usage", async () => {
   const mixed = await tally('--every', '--at-most', '3');
   expect(mixed.status).toBe(1);
