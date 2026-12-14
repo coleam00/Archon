@@ -20,6 +20,7 @@ import {
   type ItemStopped,
   type StoppedLimit,
   type StoppedRefusal,
+  type TriggerFileReport,
 } from '@archon/workflows/schemas/run-metadata';
 import { RUN_FAILED_METADATA_KEY, runFailureListed } from '@archon/workflows/schemas/item-role';
 import type { RefusalCause } from '@archon/workflows/schemas/binding-refusal';
@@ -413,6 +414,33 @@ export async function dropRetriedRefusal(
       entry => entry.receiptId !== retried.receiptId || entry.bindingId !== retried.bindingId
     );
     return itemStoppedMetadata(summary, { ...rest, ...(kept.length > 0 ? { refused: kept } : {}) });
+  });
+}
+
+/**
+ * Rewrite which trigger files the stop of `runId` lists as owed a hand-off of its end
+ * (`handOffIncomplete`): the files in `handedOn` leave it, and `unread` join it with their
+ * current report, replacing an entry for the same file. A run that recorded no stop gets one
+ * only when a file joins, as its completion would have; the key goes once it lists none.
+ */
+export async function changeHandOffIncomplete(
+  query: Query,
+  runId: string,
+  handedOn: ReadonlySet<string>,
+  unread: readonly TriggerFileReport[] = []
+): Promise<void> {
+  const joining = new Set(unread.map(entry => entry.file));
+  await changeRunStop(query, runId, stop => {
+    const { summary, handOffIncomplete = [], ...rest } = stop ?? { summary: null };
+    const listed = [
+      ...handOffIncomplete.filter(entry => !handedOn.has(entry.file) && !joining.has(entry.file)),
+      ...unread,
+    ];
+    if (stop === undefined && listed.length === 0) return undefined;
+    return itemStoppedMetadata(summary, {
+      ...rest,
+      ...(listed.length > 0 ? { handOffIncomplete: listed } : {}),
+    });
   });
 }
 

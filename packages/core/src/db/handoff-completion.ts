@@ -5,13 +5,14 @@
  * uses, and takes each file it handed on off the run's stop, in one transaction.
  *
  * Once per run and file: the run's row is locked first, and a file its stop no longer lists
- * was handed on by another retry, which this one replays.
+ * was handed on by another retry, which this one replays. So is a file whose every delivery
+ * is already recorded: a settlement read it once fixed (one by a binary that did not yet take
+ * it off the stop).
  */
 import type { HandOffCompleted, HandOffCompletion } from '@archon/workflows/resource-start-store';
-import { itemStoppedMetadata } from '@archon/workflows/schemas/run-metadata';
 import type { SourceReceiptAcceptance } from '@archon/workflows/schemas/resource-start';
 import { getDatabase } from './connection';
-import { changeRunStop, lockRunStop, recordRefusedHandoffStops } from './item-stops';
+import { changeHandOffIncomplete, lockRunStop, recordRefusedHandoffStops } from './item-stops';
 import { insertLinkedStarts } from './linked-starts';
 import type { TransactionQuery as Query } from './resource-slots';
 import { insertCausedStarts } from './start-receipt-writes';
@@ -22,11 +23,13 @@ export async function completeHandOff(input: HandOffCompletion): Promise<HandOff
     const listed = new Set((locked?.stop?.handOffIncomplete ?? []).map(entry => entry.file));
     const completed: HandOffCompleted = { handedOn: [], replayed: [] };
     for (const { file, receipts, linked } of input.files) {
-      if (!listed.has(file)) {
+      const fresh = listed.has(file) ? await unrecorded(query, receipts) : [];
+      // Not listed: another retry handed it on. Every delivery recorded: a settlement did.
+      if (!listed.has(file) || (receipts.length > 0 && fresh.length === 0)) {
         completed.replayed.push(file);
         continue;
       }
-      const written = await insertCausedStarts(query, await unrecorded(query, receipts));
+      const written = await insertCausedStarts(query, fresh);
       written.push(...(await insertLinkedStarts(query, linked)));
       completed.handedOn.push({ file, written });
     }
@@ -35,17 +38,11 @@ export async function completeHandOff(input: HandOffCompletion): Promise<HandOff
       query,
       completed.handedOn.flatMap(({ written }) => written)
     );
-    const handedOn = new Set(completed.handedOn.map(({ file }) => file));
-    if (handedOn.size > 0)
-      await changeRunStop(query, input.runId, stop => {
-        if (stop === undefined) return undefined;
-        const { summary, handOffIncomplete = [], ...rest } = stop;
-        const kept = handOffIncomplete.filter(entry => !handedOn.has(entry.file));
-        return itemStoppedMetadata(summary, {
-          ...rest,
-          ...(kept.length > 0 ? { handOffIncomplete: kept } : {}),
-        });
-      });
+    await changeHandOffIncomplete(
+      query,
+      input.runId,
+      new Set(input.files.map(({ file }) => file).filter(file => listed.has(file)))
+    );
     return completed;
   });
 }

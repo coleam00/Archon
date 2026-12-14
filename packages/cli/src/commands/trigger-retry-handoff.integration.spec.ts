@@ -8,7 +8,7 @@ import { describe, expect, test } from 'bun:test';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { trackTempRoots } from '@archon/paths/test-utils';
-import { readSubrunMetadata } from '@archon/workflows/schemas/run-metadata';
+import { readItemStopped, readSubrunMetadata } from '@archon/workflows/schemas/run-metadata';
 import { route } from '../test-support/cli-route';
 import {
   completedRuns,
@@ -46,6 +46,10 @@ async function retry(fixture: Fixture, runId: string) {
     ...['trigger', 'retry', '--ref', `stopped:${runId}`, '--json'],
   ]);
   return { exitCode: done.exitCode, body: JSON.parse(done.stdout) as Record<string, unknown> };
+}
+
+function stopOf(run: { metadata: string } | undefined) {
+  return readItemStopped(JSON.parse(run?.metadata ?? '{}') as Record<string, unknown>);
 }
 
 function inputsOf(run: { metadata: string } | undefined) {
@@ -121,7 +125,7 @@ describe('a hand-off a trigger file that did not read left incomplete', () => {
     );
     expect(receipts).toEqual([{ delivery_id: runId }]);
     // The stop no longer lists the file.
-    expect(JSON.parse(runs[0]?.metadata ?? '{}').item_stopped?.handOffIncomplete).toBeUndefined();
+    expect(stopOf(runs[0])?.handOffIncomplete).toBeUndefined();
 
     // Once per run and file: a second retry starts nothing.
     expect(await retry(fixture, runId)).toMatchObject({
@@ -166,7 +170,7 @@ describe('a hand-off a trigger file that did not read left incomplete', () => {
     });
   });
 
-  test('a file fixed while the asks are open waits for their settlement, which starts it once', async () => {
+  test('a file fixed while the asks are open waits for their settlement, which hands the set on to it once', async () => {
     const fixture = await makeFixture(track, 'handoff-open');
     breakFile(fixture, 'build-after-answers');
     await fixture.cli(route.run, [
@@ -184,19 +188,81 @@ describe('a hand-off a trigger file that did not read left incomplete', () => {
       },
     });
 
-    // The settlement reads the fixed file and starts the stage; the retry then finds that
-    // delivery recorded, starts nothing more, and completes the hand-off.
+    // The settlement reads the fixed file, starts the stage, and takes the file off the stop:
+    // it was the file's hand-off, so a retry has nothing left to do.
     await answerAll(fixture);
     await fixture.settle();
-    completedRuns(fixture, 2);
+    const runs = completedRuns(fixture, 2);
+    expect(stopOf(runs[0])?.handOffIncomplete).toBeUndefined();
     expect(await retry(fixture, runId)).toMatchObject({
-      exitCode: 0,
-      body: { ok: true, files: [{ status: 'handed_on', starts: [] }] },
+      exitCode: 2,
+      body: { ok: false, refusal: { code: 'not_incomplete' } },
     });
-    await fixture.settle();
-    completedRuns(fixture, 2);
     expect(
       fixture.rows<{ n: number }>('SELECT COUNT(*) AS n FROM remote_agent_start_receipts')
     ).toEqual([{ n: 1 }]);
+  });
+
+  test('a file that read at completion but not when the asks settled is handed the set once fixed', async () => {
+    const fixture = await makeFixture(track, 'handoff-settle-unread');
+    fixture.bind('build-after-answers', ASKS_SETTLED, { workflowName: 'build-answers' });
+    await fixture.cli(route.run, [
+      ...['workflow', 'run', 'ask-plan', '--no-worktree', '--item', 'issue-1'],
+      ...['--input', 'issue=Fix the login page'],
+    ]);
+    const file = breakFile(fixture, 'build-after-answers');
+    await answerAll(fixture);
+    await fixture.settle();
+    const [asking] = completedRuns(fixture, 1);
+    const runId = asking?.id ?? '';
+    // The settlement records the file it could not read on the asking run's stop.
+    expect(stopOf(asking)?.handOffIncomplete).toEqual([
+      { file, reason: expect.any(String), fix: expect.any(String) },
+    ]);
+
+    fixture.bind('build-after-answers', ASKS_SETTLED, { workflowName: 'build-answers' });
+    expect(await retry(fixture, runId)).toMatchObject({
+      exitCode: 0,
+      body: { ok: true, files: [{ file, status: 'handed_on', starts: [{ outcome: 'matched' }] }] },
+    });
+    await fixture.settle();
+    const runs = completedRuns(fixture, 2);
+    expect(runs.map(run => run.workflow_name)).toEqual(['ask-plan', 'build-answers']);
+    expect(inputsOf(runs[1])).toMatchObject({ issue: 'Fix the login page' });
+    expect(await retry(fixture, runId)).toMatchObject({
+      exitCode: 2,
+      body: { ok: false, refusal: { code: 'not_incomplete' } },
+    });
+  });
+
+  test('a binding the retry refuses is an ordinary refused start on the stop', async () => {
+    const fixture = await makeFixture(track, 'handoff-refused');
+    const file = breakFile(fixture, 'build-after-plan');
+    await fixture.cli(route.run, runOn('stage-a', 'issue-1', 'p1', 'i1'));
+    await fixture.settle();
+    const runId = completedRuns(fixture, 1)[0]?.id ?? '';
+
+    // Fixed with a binding whose input names a result field stage A does not return.
+    fixture.bind('build-after-plan', {
+      runEnded: { ...RUN_ENDED.runEnded, inputs: { plan: { result: '/missing' } } },
+    });
+    expect(await retry(fixture, runId)).toMatchObject({
+      exitCode: 0,
+      body: {
+        ok: true,
+        files: [
+          {
+            file,
+            status: 'handed_on',
+            starts: [{ outcome: 'unmatched', reason: expect.stringContaining('missing') }],
+          },
+        ],
+      },
+    });
+    const stop = stopOf(completedRuns(fixture, 1)[0]);
+    expect(stop?.handOffIncomplete).toBeUndefined();
+    expect(stop?.refused).toEqual([
+      expect.objectContaining({ bindingId: 'build-after-plan', reason: 'inputs_unmapped' }),
+    ]);
   });
 });

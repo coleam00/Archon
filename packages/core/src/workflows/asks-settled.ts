@@ -36,11 +36,14 @@ import type { ResolvedWorkflow } from '@archon/workflows/schemas/workflow';
 import { OTHER_ATTENTION_OPTION } from '@archon/workflows/schemas/wait-node';
 import { readAsksResult, readSubrunMetadata } from '@archon/workflows/schemas/run-metadata';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
+import type { TriggerFileReport } from '@archon/workflows/schemas/run-metadata';
+import type { StartsOnSettle } from '../db/item-asks';
 import { discoverBindingWorkflows, type BindingDefinitionsDeps } from './definition-source';
 import {
   bindingProjectKey,
   bindingReceipt,
   mappedInputs,
+  mayBindEnd,
   readAsksSettledBindings,
   rebuiltStart,
   type AsksSettledBinding,
@@ -80,37 +83,46 @@ export type AsksSettledReceipts = (
 ) => SourceReceiptAcceptance[];
 
 /**
- * Before a close: what its settlement would start. Every close reads its bindings, not only
+ * Before a close: what its settlement would hand on. Every close reads its bindings, not only
  * the one that looks last from outside, because a concurrent close can make this one the
  * last and only the transaction can tell. A project that does not resolve
  * refuses only a close that settles its set, naming why; any other close goes ahead.
- * Undefined when nothing could be started.
+ * A file that does not read starts nothing; one that may bind the asking workflow's set is
+ * returned in `unread`, for the settling write to record on the asking run's stop.
+ * Undefined when there is nothing to hand on.
  */
 export function createAsksSettledStarts(
   dependencies: AsksSettledStartsDependencies
-): (askId: string) => Promise<AsksSettledReceipts | undefined> {
+): (askId: string) => Promise<StartsOnSettle | undefined> {
   return async askId => {
-    let candidates: AsksSettledBinding[];
-    let itemKey: string;
+    let receipts: AsksSettledReceipts | undefined;
+    let read: string[];
+    let unread: TriggerFileReport[];
     try {
       const ask = await dependencies.getItemAsk(askId);
       if (!ask) return undefined;
-      // A file that does not read starts nothing; `trigger check` and attention report it.
-      const named = (
-        await readAsksSettledBindings(dependencies.triggersDirectory())
-      ).bindings.filter(candidate => candidate.asksSettled.workflowName === ask.workflowName);
-      if (named.length === 0) return undefined;
-      const item = await dependencies.getItem(ask.itemId);
-      if (!item) throw new Error(`Ask '${askId}' names item '${ask.itemId}', which is missing`);
-      itemKey = item.key;
-      candidates = await inItemProject(named, item.projectKey, dependencies);
+      const files = await readAsksSettledBindings(dependencies.triggersDirectory());
+      read = files.bindings.map(binding => binding.file);
+      unread = files.unread
+        .filter(file => mayBindEnd(file, ask.workflowName))
+        .map(({ file, reason, fix }) => ({ file, reason, fix }));
+      const named = files.bindings.filter(
+        candidate => candidate.asksSettled.workflowName === ask.workflowName
+      );
+      if (named.length > 0) {
+        const item = await dependencies.getItem(ask.itemId);
+        if (!item) throw new Error(`Ask '${askId}' names item '${ask.itemId}', which is missing`);
+        const candidates = await inItemProject(named, item.projectKey, dependencies);
+        if (candidates.length > 0)
+          receipts = settledReceipts(candidates, item.key, dependencies.now?.() ?? new Date());
+      }
     } catch (error) {
       return () => {
         throw error;
       };
     }
-    if (candidates.length === 0) return undefined;
-    return settledReceipts(candidates, itemKey, dependencies.now?.() ?? new Date());
+    if (receipts === undefined && read.length === 0 && unread.length === 0) return undefined;
+    return (rows, run, item) => ({ receipts: receipts?.(rows, run, item) ?? [], read, unread });
   };
 }
 

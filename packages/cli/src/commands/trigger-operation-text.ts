@@ -50,7 +50,7 @@ function handOffText(result: Extract<TriggerRetryResult, { ref: string }>): stri
             ]),
           ];
         case 'replay':
-          return [`  ${file.file}: already handed on by another retry; nothing was started again`];
+          return [`  ${file.file}: already handed on; nothing was started again`];
         case 'still_unread':
           return [`  ${file.file}: still does not read: ${file.reason}`, `    fix: ${file.fix}`];
         case 'waits_for_asks':

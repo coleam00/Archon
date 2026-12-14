@@ -207,7 +207,8 @@ const receiptRetryResultSchema = z.object({
 /**
  * What a hand-off retry did with each file the stop listed: `handed_on` with the starts it
  * made, each as its receipt reads once the surface started it, a refused binding with its
- * reason; `replay` when another retry handed it on first; or why it was not handed on.
+ * reason; `replay` when it was already handed on (by another retry, or by the settlement of
+ * the run's asks); or why it was not handed on.
  */
 const handOffRetryResultSchema = z.object({
   ref: z.string(),

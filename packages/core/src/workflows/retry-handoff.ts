@@ -1,11 +1,12 @@
 /**
  * `archon trigger retry --ref stopped:<run-id>`: finish the hand-off a completed run's end
- * owes the trigger files that did not read when it completed (`handOffIncomplete` on its
- * stop). The hand-off never happened for those files, so the retry does it now, with each
- * file as it reads now: the run's end, or the asks it left once they settled, evaluated by
- * the evaluation the completion and the settlement use (`runEndStarts`, `settledReceipts`),
- * over those files only. A file that read at completion already had its chance and is not
- * read again. A binding added to a listed file since may start, as the hand-off would today.
+ * owes the trigger files that did not read when it completed, or when its asks settled
+ * (`handOffIncomplete` on its stop). The hand-off never happened for those files, so the
+ * retry does it now, with each file as it reads now: the run's end, or the asks it left once
+ * they settled, evaluated by the evaluation the completion and the settlement use
+ * (`runEndStarts`, `settledReceipts`), over those files only. A file that read then already
+ * had its chance and is not read again. A binding added to a listed file since may start, as
+ * the hand-off would today.
  *
  * Keyed per run and file: the store takes each file it hands on off the stop under the run's
  * row lock (`completeHandOff`), so a repeated or concurrent retry is a replay, and each
@@ -40,10 +41,10 @@ import {
 
 /**
  * What became of one file the stop listed. `handed_on`: its bindings were evaluated, with
- * the receipts written for it (none when it binds nothing of this run). `replay`: another
- * retry handed it on first. `still_unread`: it still does not read, why and its fix.
- * `waits_for_asks`: an asks-settled file whose asks are still open; their settlement reads
- * it then.
+ * the receipts written for it (none when it binds nothing of this run). `replay`: it was
+ * already handed on, by another retry or by the settlement of the run's asks.
+ * `still_unread`: it still does not read, why and its fix. `waits_for_asks`: an asks-settled
+ * file whose asks are still open; their settlement hands the set on to it.
  */
 export type HandOffFile =
   | { file: string; status: 'handed_on'; written: SourceReceiptAcceptance[] }
@@ -193,7 +194,7 @@ async function runEndOf(host: Host, run: WorkflowRun): Promise<RunEnd | { refuse
 /**
  * What an asks-settled file starts on the asks `run` left: nothing while one is open, or when
  * the set closed without settling (replaced by a newer set); otherwise what the settlement
- * would have started. A binding that takes the asking run's checkout finds none recorded,
+ * would have started. A binding that takes the asking run's checkout may find none recorded,
  * since the file did not read at completion, so it is read now (`checkoutNow`).
  */
 async function settledStarts(
