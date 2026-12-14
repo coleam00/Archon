@@ -57,8 +57,8 @@ const REFUSAL_STATUS = {
 
 /**
  * The caller of an HTTP request is who its identity names, resolved by the route, never the
- * operator: a cancel by someone who neither started the run nor is an admin is refused by the
- * engine's own check, and the one who started it may cancel it.
+ * operator: a cancel or abandon by someone who neither started the run nor is an admin is
+ * refused by the engine's own check, and the one who started it may cancel or abandon it.
  */
 function callerOnTheRequest(host: ConformanceHost): void {
   /** A pending run that `owner` started, on `item` when given. */
@@ -74,13 +74,14 @@ function callerOnTheRequest(host: ConformanceHost): void {
     });
     return run.id;
   }
-  async function cancelAs(caller: string, body: object): Promise<Response> {
-    return operatorApp(host.deps).request('/api/workflows/runs/cancel', {
+  async function postAs(verb: 'cancel' | 'abandon', caller: string, body: object) {
+    return operatorApp(host.deps).request(`/api/workflows/runs/${verb}`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', [DEFAULT_WEB_AUTH_HEADER]: caller },
       body: JSON.stringify(body),
     });
   }
+  const cancelAs = (caller: string, body: object) => postAs('cancel', caller, body);
   const statusOf = async (runId: string) => (await host.store.getWorkflowRun(runId))?.status;
 
   test('a cancel names its caller on the request: a non-owner is refused 403 not_permitted, the starter is not', async () => {
@@ -107,6 +108,19 @@ function callerOnTheRequest(host: ConformanceHost): void {
 
     const cancelled = await cancelAs('starter', item);
     expect(cancelled.status).toBe(200);
+    expect(await statusOf(runId)).toBe('cancelled');
+  });
+
+  test('an abandon names its caller on the request: a non-owner is refused 403 not_permitted, the starter is not', async () => {
+    const runId = await runOf('starter');
+
+    const refused = await postAs('abandon', 'someone-else', { run: runId });
+    expect(refused.status).toBe(403);
+    expect(await refused.json()).toMatchObject({ refusal: { code: 'not_permitted' } });
+    expect(await statusOf(runId)).toBe('pending');
+
+    const abandoned = await postAs('abandon', 'starter', { run: runId });
+    expect(abandoned.status).toBe(200);
     expect(await statusOf(runId)).toBe('cancelled');
   });
 

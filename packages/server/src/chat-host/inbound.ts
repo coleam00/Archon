@@ -29,7 +29,7 @@ import {
 } from '@archon/core/workflows/sql-host';
 import { createWorkflowStore } from '@archon/core/workflows/store-adapter';
 import type { RunActor } from '@archon/core/operations/run-authorization';
-import { spellWorkflowCommand, type IWorkflowPlatform } from '@archon/workflows/deps';
+import { type IWorkflowPlatform, spellRunCommand } from '@archon/workflows/deps';
 import { createLogger } from '@archon/paths';
 import type { RunTriggers } from './run-triggers';
 import { checkedResumeCursor, type ResumeRequestCursor } from '@archon/workflows/store';
@@ -241,7 +241,7 @@ export function registerChatInbound(
         message: error.message,
         ...(error.reason === 'no_owner_answered' && action.action === 'cancel'
           ? {
-              abandonHint: `Use ${spellWorkflowCommand(platform, `abandon ${action.runId}`)} only after confirming the owner is gone.`,
+              abandonHint: `Use ${spellRunCommand(platform, 'abandon', action.runId)} only after confirming the owner is gone.`,
             }
           : {}),
       };
