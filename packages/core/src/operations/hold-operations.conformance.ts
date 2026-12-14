@@ -1,9 +1,8 @@
 /**
  * The hold operations' conformance fixtures: every surface (core called directly, the CLI,
  * HTTP) runs them through its own transport, from `runOperatorConformance`, and must return
- * the same result, or the same refusal, for the same input. Every surface acts as the
- * operator, so `not_permitted` is proven where a caller can be someone else: the server's
- * route test.
+ * the same result, or the same refusal, for the same input. Who may write a hold is the
+ * table's to check, from its declaration (`operator-permissions.conformance`).
  */
 import { join } from 'node:path';
 import { afterEach, describe, expect, test } from 'bun:test';

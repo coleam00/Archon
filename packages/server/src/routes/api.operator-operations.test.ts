@@ -78,7 +78,7 @@ test('an attention read whose store fails answers 500 with its own message', asy
 });
 
 test('the API serves the capacity operations over the drain the server gives it', async () => {
-  const refusal = { code: 'not_permitted', message: 'Not here.' } as const;
+  const refusal = { code: 'config_refused', message: 'Not here.' } as const;
   const set = spyOn(operatorOperations.capacitySet, 'run').mockImplementation(async () => ({
     ok: false,
     refusal,
@@ -95,7 +95,7 @@ test('the API serves the capacity operations over the drain the server gives it'
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ resource: 'checks', limit: 2 }),
     });
-    expect(response.status).toBe(403);
+    expect(response.status).toBe(409);
     expect(set.mock.calls[0]?.[1]).toEqual({ resource: 'checks', limit: 2 });
     expect(set.mock.calls[0]?.[0].drainQueuedStarts).toBe(drainQueuedStarts);
   } finally {

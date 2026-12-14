@@ -22,11 +22,10 @@ import type { IWorkflowStore } from '@archon/workflows/store';
 import { readItemState, type WorkOrderStore } from '@archon/workflows/work-order';
 import { z } from 'zod';
 import { loadWorkflowRunConfigFile, sealWorkflowRunConfig } from '../config/run-config';
-import type { UserRole } from '../schemas/user';
 import { itemAct } from './item-act';
 import { inputInvalidRefusalSchema, operationOver, refusalSet } from './operation';
 import { operatorDeclarations } from './operator-declarations';
-import { authorizeRunAction } from './run-authorization';
+import { notPermittedRefusalSchema } from './run-authorization';
 import {
   projectAmbiguousRefusalSchema,
   resolveTargetProject,
@@ -50,14 +49,12 @@ export type ItemConfigDeps = RunTargetDeps & {
         | 'listQueuedItemStarts'
         | 'listPreparingStarts'
       >;
-    /** The role of a signed-in caller, for the operator-or-admin rule. */
-    roleOf(userId: string): Promise<UserRole | undefined>;
   };
 };
 
 export const itemConfigRefusalSchema = z.discriminatedUnion('code', [
   /** Only the operator or an admin may change the config items run on. */
-  z.object({ code: z.literal('not_permitted'), message: z.string() }),
+  notPermittedRefusalSchema,
   /** The config file does not read or is not a run config. Nothing was written. */
   z.object({ code: z.literal('config_invalid'), message: z.string() }),
   unknownProjectRefusalSchema,
@@ -170,25 +167,10 @@ const itemConfigSet = operation(operatorDeclarations.itemConfigSet, {
   result: setItemConfigResultSchema,
   refusals: {
     set: itemConfigRefusals,
-    codes: [
-      'not_permitted',
-      'config_invalid',
-      'unknown_project',
-      'project_ambiguous',
-      'unknown_item',
-    ],
+    codes: ['config_invalid', 'unknown_project', 'project_ambiguous', 'unknown_item'],
   },
   run: async (deps, input, actor, via) => {
-    const { store, roleOf } = deps.itemConfig;
-    // The config decides which providers and accounts the items' runs spend, so no run's
-    // starter may set it: only the operator or an admin.
-    const role = actor.kind === 'user' ? await roleOf(actor.userId) : undefined;
-    if (!authorizeRunAction(actor, null, role))
-      return refuse({
-        code: 'not_permitted',
-        message:
-          'Only an admin can change the config items run on. An operator can grant admin with `archon user role <user-id> admin`.',
-      });
+    const { store } = deps.itemConfig;
     let sealed;
     try {
       const loaded = await loadWorkflowRunConfigFile(input.config);

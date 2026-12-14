@@ -8,8 +8,6 @@ import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { projectKeyForCodebase } from '@archon/paths/archon-paths';
 import type { ConformanceHost } from './operation.conformance';
-import { invokeOperation } from './operation';
-import { operatorOperations } from './operator-operations';
 
 export function itemConfigConformance(host: ConformanceHost): void {
   describe('item config operation', () => {
@@ -217,25 +215,6 @@ export function itemConfigConformance(host: ConformanceHost): void {
       ).toEqual(refused('unknown_project'));
       const kept = await host.store.getItemRuns(projectKey ?? '', 'cfg-kept');
       expect(await host.store.getItemRunConfig(kept?.item.id ?? '')).toBeNull();
-    });
-
-    test('only the operator or an admin may set it', async () => {
-      const { getDatabase } = await import('../db/connection');
-      await getDatabase().query(
-        "INSERT INTO remote_agent_users (id, role) VALUES ('cfg-member', 'member'), ('cfg-admin', 'admin')"
-      );
-      await runOn('cfg-auth', 'codex.yaml');
-      const config = await claude();
-      const setAs = (userId: string) =>
-        invokeOperation(
-          operatorOperations.itemConfigSet,
-          host.deps,
-          { project: 'conformance', item: 'cfg-auth', config },
-          { kind: 'user', userId },
-          'conformance'
-        );
-      expect(await setAs('cfg-member')).toEqual(refused('not_permitted'));
-      expect(await setAs('cfg-admin')).toMatchObject({ ok: true });
     });
   });
 }

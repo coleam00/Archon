@@ -216,10 +216,37 @@ Roles are read on each action. An operator can grant admin with `archon user rol
 
 Existing users keep their admin role on upgrade. Existing multi-user installs stay unprotected until the operator demotes users with `archon user role <user-id> member`.
 
-### Worktree cleanup
+## Who can use each operator operation
 
-Cleaning up worktrees, by age (`POST /api/isolation/cleanup/stale`) or merged (`POST /api/isolation/cleanup/merged`), reaches every project in the install, so it has no starter: only the local operator or an admin may run it. Anyone else is refused with 403 `not_permitted` before anything is read or removed. The CLI and the cleanup timer that `archon isolation cleanup schedule install` installs act as the operator. Listing worktrees (`GET /api/isolation/environments`) changes nothing and is open.
+Every operator operation declares who may use it, and the operator table checks that one declaration before the operation reads its input, on every surface. The rule is the one above: anyone who reaches the install may read; the local operator may do everything; a signed-in user may act on a run they started, or on anything as an admin; what has no starter, such as a project, a hold, the install's capacity or its backups, needs an admin. Listing backups is admin only too, as it reads any directory on the server's machine. For an operation on a run, the run's own check decides whose run it is.
 
-## Who can change a project
+A caller who may not is refused with `not_permitted` and nothing is read or written: HTTP answers 403, and chat replies with the refusal. A caller whose user record cannot be looked up gets 503 over HTTP. The CLI, and the cleanup timer that `archon isolation cleanup schedule install` installs, act as the operator. Chat's `/remove-project` follows `removeProject`.
 
-A project has no starter, so changing its base branch or removing it follows the column for a run with no recorded starter: only the local operator or an admin may. This holds for [`archon project set`](/reference/cli/#project-set) and [`project remove`](/reference/cli/#project-remove), `POST /api/projects/base-branch` and `POST /api/projects/remove`, and chat's `/remove-project`. Anyone else is refused before the project is read, and nothing changes: HTTP answers 403 with the refusal `not_permitted`, and chat replies with the refusal. A caller whose user record cannot be looked up gets 503 over HTTP.
+| Operation | CLI | Route | Who may use it |
+| --- | --- | --- | --- |
+| `get` | `archon workflow attention` | `GET /api/attention/item` | Anyone who reaches the install |
+| `attentionFeed` | `archon workflow attention` | `POST /api/attention/feed` | Anyone who reaches the install |
+| `answer` | `archon workflow answer` | `POST /api/attention/answer` | The run's starter or an admin |
+| `withdraw` | `archon workflow withdraw` | `POST /api/attention/withdraw` | The run's starter or an admin |
+| `label` | `archon workflow label` | `POST /api/attention/label` | The run's starter or an admin |
+| `wait-signal` | `archon workflow signal` | `POST /api/waits/signal` | The run's starter or an admin |
+| `setBaseBranch` | `archon project set` | `POST /api/projects/base-branch` | Admin only |
+| `removeProject` | `archon project remove` | `POST /api/projects/remove` | Admin only |
+| `environments` | `archon isolation list` | `GET /api/isolation/environments` | Anyone who reaches the install |
+| `cleanupStale` | `archon isolation cleanup` | `POST /api/isolation/cleanup/stale` | Admin only |
+| `cleanupMerged` | `archon isolation cleanup` | `POST /api/isolation/cleanup/merged` | Admin only |
+| `triggerRetry` | `archon trigger retry` | `POST /api/triggers/retry` | Admin only |
+| `run_cancel` | `archon workflow cancel` | `POST /api/workflows/runs/cancel` | The run's starter or an admin |
+| `run_abandon` | `archon workflow abandon` | `POST /api/workflows/runs/abandon` | The run's starter or an admin |
+| `run_pause` | `archon workflow pause` | `POST /api/workflows/runs/pause` | The run's starter or an admin |
+| `run_resume` | `archon workflow resume` | `POST /api/workflows/runs/resume` | The run's starter or an admin |
+| `itemConfigSet` | `archon workflow config` | `POST /api/items/config` | Admin only |
+| `capacityList` | `archon capacity list` | `GET /api/capacity` | Anyone who reaches the install |
+| `capacitySet` | `archon capacity set` | `POST /api/capacity/set` | Admin only |
+| `backup` | `archon home backup` | `POST /api/home/backups` | Admin only |
+| `listBackups` | `archon home backups` | `GET /api/home/backups` | Admin only |
+| `restore` | `archon home restore` | `POST /api/home/restore` | Admin only |
+| `hold-set` | `archon hold set` | `POST /api/holds/set` | Admin only |
+| `hold-allow` | `archon hold allow` | `POST /api/holds/allow` | Admin only |
+| `hold-lift` | `archon hold lift` | `POST /api/holds/lift` | Admin only |
+| `hold-list` | `archon hold list` | `GET /api/holds` | Anyone who reaches the install |

@@ -1,13 +1,14 @@
 /**
- * Who may write a hold, and what a write that removed holds says it left. The conformance
- * suite proves the operations on every surface as the operator; these need a caller who is
- * someone else, and the before and after reads of waiting starts, so they run on fakes.
+ * Who a hold records as its setter, and what a write that removed holds says it left. The
+ * conformance suite proves the operations on every surface as the operator; these need a
+ * caller who is someone else, and the before and after reads of waiting starts, so they run
+ * on fakes.
  */
 import { describe, expect, test } from 'bun:test';
 import type { HeldStart, Hold } from '@archon/workflows/schemas/hold';
 import { holdOperationEntries, openedBy, type HoldDeps } from './hold-operations';
 import { invokeOperation } from './operation';
-import { UserLookupFailedError, type RunActor } from './run-authorization';
+import type { RunActor } from './run-authorization';
 
 const NOW = '2026-12-11T00:00:00.000Z';
 
@@ -51,16 +52,16 @@ describe('openedBy', () => {
   });
 });
 
-describe('who may write a hold', () => {
+describe('who a hold records as its setter', () => {
   const set = holdOperationEntries['hold-set'];
 
-  function deps(role: 'admin' | 'member'): HoldDeps & { written: string[] } {
+  function deps(): HoldDeps & { written: string[]; roleOf: () => Promise<'admin'> } {
     const written: string[] = [];
     return {
       written,
+      roleOf: async () => 'admin',
       holds: {
         codebases: { listCodebases: async () => [] },
-        roleOf: async () => role,
         store: {
           setHold: async ({ setBy }) => {
             written.push(setBy);
@@ -76,29 +77,16 @@ describe('who may write a hold', () => {
     };
   }
 
-  const as = (actor: RunActor, role: 'admin' | 'member' = 'member') => {
-    const fake = deps(role);
+  const as = (actor: RunActor) => {
+    const fake = deps();
     return {
       fake,
       outcome: invokeOperation(set, fake, {}, actor, 'api'),
     };
   };
 
-  test('a user who is not an admin is refused, and nothing is written', async () => {
-    const { fake, outcome } = as({ kind: 'user', userId: 'u1' });
-    expect(await outcome).toMatchObject({ ok: false, refusal: { code: 'not_permitted' } });
-    expect(fake.written).toEqual([]);
-  });
-
-  test('an unidentified caller is refused', async () => {
-    expect(await as({ kind: 'unidentified' }).outcome).toMatchObject({
-      ok: false,
-      refusal: { code: 'not_permitted' },
-    });
-  });
-
   test('an admin sets it, recorded by their user id', async () => {
-    const { fake, outcome } = as({ kind: 'user', userId: 'u1' }, 'admin');
+    const { fake, outcome } = as({ kind: 'user', userId: 'u1' });
     expect(await outcome).toMatchObject({ ok: true, result: { hold: { setBy: 'u1' } } });
     expect(fake.written).toEqual(['u1']);
   });
@@ -111,25 +99,19 @@ describe('who may write a hold', () => {
     expect(await plain.outcome).toMatchObject({ ok: true });
     expect(plain.fake.written).toEqual(['api']);
   });
-
-  test('a caller who cannot be looked up is a failure, not a refusal', async () => {
-    await expect(
-      as({ kind: 'unresolved', error: new Error('database down') }).outcome
-    ).rejects.toBeInstanceOf(UserLookupFailedError);
-  });
 });
 
 describe('a lift drains the queued starts after the write', () => {
   const lift = holdOperationEntries['hold-lift'];
   const install = hold('install');
 
-  function deps(lifted: boolean): HoldDeps & { calls: string[] } {
+  function deps(lifted: boolean): HoldDeps & { calls: string[]; roleOf: () => Promise<undefined> } {
     const calls: string[] = [];
     return {
       calls,
+      roleOf: async () => undefined,
       holds: {
         codebases: { listCodebases: async () => [] },
-        roleOf: async () => undefined,
         store: {
           setHold: async () => {
             throw new Error('not called');

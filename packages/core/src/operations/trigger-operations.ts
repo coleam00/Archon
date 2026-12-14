@@ -22,7 +22,6 @@ import {
 import type { SourceReceiptAcceptance } from '@archon/workflows/schemas/resource-start';
 import type { IWorkflowStore } from '@archon/workflows/store';
 import { z } from 'zod';
-import type { UserRole } from '../schemas/user';
 import type { WorkflowHost } from '../workflows/host-store';
 import { isPreparationStageFailure } from '../workflows/preparation-refusal';
 import { retryRefusedStart, type RetryRefusedStartResult } from '../workflows/retry-start';
@@ -34,7 +33,7 @@ import {
 import { attentionStartSchema, startBindingsOf, type AttentionStart } from './attention-operations';
 import { inputInvalidRefusalSchema, operationOver, refusalSet } from './operation';
 import { operatorDeclarations } from './operator-declarations';
-import { authorizeRunAction, UserLookupFailedError } from './run-authorization';
+import { notPermittedRefusalSchema } from './run-authorization';
 
 /** What `trigger retry` reads and writes. */
 export interface TriggerRetryDeps {
@@ -44,7 +43,6 @@ export interface TriggerRetryDeps {
     /** `retryHandOff`, followed by the surface's start of what it wrote. */
     retryHandOff(runId: string): Promise<RetryHandOffResult>;
     getStartReceipt: IWorkflowStore['getStartReceipt'];
-    getUserRole(userId: string): Promise<UserRole | undefined>;
   };
 }
 
@@ -74,7 +72,6 @@ export function triggerRetryDeps(
         return result;
       },
       getStartReceipt: id => host.deps.store.getStartReceipt(id),
-      getUserRole: async userId => (await host.records.users.getUserById(userId))?.role,
     },
   };
 }
@@ -139,7 +136,7 @@ export const triggerRetryRefusalSchema = z.discriminatedUnion('code', [
   /** The run's recorded workflow cannot be read, so its end cannot be handed on again. */
   z.object({ code: z.literal('end_unreadable'), message: z.string() }),
   /** Only the operator side or an admin may retry a start: a refused start has no starter. */
-  z.object({ code: z.literal('not_permitted'), message: z.string() }),
+  notPermittedRefusalSchema,
   inputInvalidRefusalSchema,
 ]);
 export type TriggerRetryRefusal = z.infer<typeof triggerRetryRefusalSchema>;
@@ -306,20 +303,9 @@ const triggerRetryOperation = operation(operatorDeclarations.triggerRetry, {
       'not_incomplete',
       'not_handed_on',
       'end_unreadable',
-      'not_permitted',
     ],
   },
-  run: async (deps, input, actor) => {
-    if (actor.kind === 'unresolved') throw new UserLookupFailedError(actor.error);
-    const role =
-      actor.kind === 'user' ? await deps.triggerRetry.getUserRole(actor.userId) : undefined;
-    // A refused start has no starter, so the run rule leaves the operator side and an admin.
-    if (!authorizeRunAction(actor, null, role))
-      return refuse({
-        code: 'not_permitted',
-        message:
-          'Only an admin can retry a refused start. An operator can grant admin with `archon user role <user-id> admin`.',
-      });
+  run: async (deps, input) => {
     if ('ref' in input) return retryHandOffOf(deps, input.ref);
     const result = await deps.triggerRetry.retry(input.receipt, input.binding);
     switch (result.kind) {

@@ -39,10 +39,8 @@ import {
   DATABASE_FILE,
   exists,
   FILES_DIR,
-  notPermitted,
   OWNER_ONLY_DIR,
   OWNER_ONLY_FILE,
-  permitted,
   readBackupAt,
   refuse,
   storeRefusal,
@@ -387,12 +385,11 @@ function holder(actor: RunActor): string {
 }
 
 /**
- * Every refusal decided before anything is written: who asks, the store kind, the backup, then
+ * Every refusal decided before anything is written: the store kind, the backup, then
  * whatever may use the store. Nothing opens the store for writes here, so a refused restore
  * leaves the home as it was. `hasStore` is false when the home has no store to hold.
  */
-async function preflight(deps: HomeBackupDeps, backup: string, actor: RunActor) {
-  if (!(await permitted(deps, actor))) return notPermitted();
+async function preflight(deps: HomeBackupDeps, backup: string) {
   const storeRefused = storeRefusal(await deps.install.storeKind());
   if (storeRefused) return storeRefused;
   const restorable = await readRestorable(backup);
@@ -489,7 +486,6 @@ const restore = operationOver<HomeBackupDeps>()(operatorDeclarations.restore, {
   refusals: {
     set: homeBackupRefusals,
     codes: [
-      'not_permitted',
       'store_not_copyable',
       'backup_missing',
       'backup_unreadable',
@@ -504,7 +500,7 @@ const restore = operationOver<HomeBackupDeps>()(operatorDeclarations.restore, {
     ],
   },
   run: async (deps, input, actor) => {
-    const checked = await preflight(deps, input.backup, actor);
+    const checked = await preflight(deps, input.backup);
     if (!checked.ok) return checked;
     const { manifest } = checked;
 

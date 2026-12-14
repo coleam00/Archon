@@ -21,6 +21,7 @@ import {
   type ResumeRefusal,
 } from '@archon/core/operations/workflow-operations';
 import { operatorOperations } from '@archon/core/operations/operator-operations';
+import { invokeOperation } from '@archon/core/operations/operation';
 import { operatorAttentionQueue } from '@archon/core/operations/attention-queue';
 import {
   createSqlWorkflowHost,
@@ -158,7 +159,8 @@ export function registerChatInbound(
     actor: RunActor
   ): Promise<ChatRunActionResponse> => {
     const { ref, choose, recommended, text } = action;
-    const outcome = await operatorOperations.answer.run(
+    const outcome = await invokeOperation(
+      operatorOperations.answer,
       {
         queue: operatorAttentionQueue(createWorkflowStore(), createWorkflowHostStore().isolation),
         operations,

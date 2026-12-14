@@ -37,10 +37,9 @@ import {
 import { z } from 'zod';
 import { loadOpenedStoreKind } from '../config/store-selection';
 import { getSqliteDbPath } from '../db/connection';
-import type { UserRole } from '../schemas/user';
 import { inputInvalidRefusalSchema, operationOver, refusalSet } from './operation';
 import { operatorDeclarations } from './operator-declarations';
-import { authorizeRunAction, type RunActor } from './run-authorization';
+import { notPermittedRefusalSchema } from './run-authorization';
 import { backupSqlite } from './sqlite-backup';
 import { readWakeLastPass, wakeLastPassPath } from '../workflows/wake-last-pass';
 
@@ -50,17 +49,13 @@ export interface HomeBackupDeps {
     /** The engine version a backup records as having taken it. */
     engineVersion: string;
     storeKind(): Promise<ArchonStoreKind>;
-    getUserRole(userId: string): Promise<UserRole | undefined>;
     now(): Date;
   };
 }
 
 /** The install as the server and the CLI hand it to the backup operations. */
-export function homeBackupInstall(
-  engineVersion: string,
-  getUserRole: HomeBackupDeps['install']['getUserRole']
-): HomeBackupDeps['install'] {
-  return { engineVersion, storeKind: loadOpenedStoreKind, getUserRole, now: () => new Date() };
+export function homeBackupInstall(engineVersion: string): HomeBackupDeps['install'] {
+  return { engineVersion, storeKind: loadOpenedStoreKind, now: () => new Date() };
 }
 
 export const BACKUP_PREFIX = 'archon-backup-';
@@ -80,7 +75,7 @@ export const absolutePath = z
 
 export const homeBackupRefusalSchema = z.discriminatedUnion('code', [
   /** Only the operator or an admin may: a backup copies the install's secrets. */
-  z.object({ code: z.literal('not_permitted'), message: z.string() }),
+  notPermittedRefusalSchema,
   /** The store is not one this operation can copy consistently; nothing was written. */
   z.object({
     code: z.literal('store_not_copyable'),
@@ -173,19 +168,6 @@ export const homeBackupRefusals = refusalSet({
 
 export const { refuse } = homeBackupRefusals;
 const operation = operationOver<HomeBackupDeps>();
-
-/** Whether `actor` may back up, list or restore: the operator, or an admin. */
-export async function permitted(deps: HomeBackupDeps, actor: RunActor): Promise<boolean> {
-  const role = actor.kind === 'user' ? await deps.install.getUserRole(actor.userId) : undefined;
-  return authorizeRunAction(actor, null, role);
-}
-
-export function notPermitted() {
-  return refuse({
-    code: 'not_permitted',
-    message: 'Only the operator or an admin may back up, list or restore the install.',
-  });
-}
 
 /**
  * One item a backup wrote under `files/`: a file with its size, or a directory. A backup holds
@@ -561,18 +543,9 @@ const backup = operation(operatorDeclarations.backup, {
   result: backupHomeResultSchema,
   refusals: {
     set: homeBackupRefusals,
-    codes: [
-      'not_permitted',
-      'store_not_copyable',
-      'store_absent',
-      'destination_inside_home',
-      'copy_failed',
-    ],
+    codes: ['store_not_copyable', 'store_absent', 'destination_inside_home', 'copy_failed'],
   },
-  run: async (deps, input, actor) => {
-    if (!(await permitted(deps, actor))) return notPermitted();
-    return takeBackup(deps, input);
-  },
+  run: async (deps, input) => takeBackup(deps, input),
 });
 
 export const listBackupsInputSchema = z.strictObject({ from: absolutePath });
@@ -721,9 +694,8 @@ async function readBackups(from: string): Promise<ListBackupsResult> {
 const listBackups = operation(operatorDeclarations.listBackups, {
   input: listBackupsInputSchema,
   result: listBackupsResultSchema,
-  refusals: { set: homeBackupRefusals, codes: ['not_permitted', 'destination_missing'] },
-  run: async (deps, { from }, actor) => {
-    if (!(await permitted(deps, actor))) return notPermitted();
+  refusals: { set: homeBackupRefusals, codes: ['destination_missing'] },
+  run: async (_deps, { from }) => {
     try {
       return { ok: true, result: await readBackups(from) };
     } catch (error) {

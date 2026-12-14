@@ -46,6 +46,7 @@ import {
   type OperationOutcome,
 } from './operation';
 import { operatorDeclarations } from './operator-declarations';
+import { notPermittedRefusalSchema } from './run-authorization';
 import {
   decodeFeedCursor,
   encodeFeedCursor,
@@ -78,7 +79,7 @@ export const attentionRefusalSchema = z.discriminatedUnion('code', [
    * The caller may not act for the run behind the item: only whoever started it, or an
    * admin, may. Anyone reads the item; this refuses only an act on it.
    */
-  z.object({ code: z.literal('not_permitted'), message: z.string() }),
+  notPermittedRefusalSchema,
   /** The run behind the item was deleted, so nobody may act on it. */
   z.object({ code: z.literal('run_deleted'), message: z.string() }),
   /** The item is no longer open. */

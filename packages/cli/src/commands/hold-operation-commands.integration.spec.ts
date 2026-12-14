@@ -384,11 +384,8 @@ test('an item hold set while a start is prepared refuses it at admission, under 
   const completing = spyOn(host.deps.store, 'completeStartBindingPreparation').mockImplementation(
     async input => {
       const deps = {
-        holds: {
-          store: host.deps.store,
-          codebases: host.records.codebases,
-          roleOf: async () => undefined,
-        },
+        roleOf: async () => undefined,
+        holds: { store: host.deps.store, codebases: host.records.codebases },
         drainQueuedStarts: async () => ({ hostIds: [], failures: [] }),
       };
       const set = await invokeOperation(

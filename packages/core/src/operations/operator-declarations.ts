@@ -1,6 +1,6 @@
 /**
- * What each operator operation is, as plain data: its name, its CLI address (with the help of
- * its input flags) and its HTTP address. The operator table (`./operator-operations`) joins every declaration here to its
+ * What each operator operation is, as plain data: its name, who may use it, its CLI address
+ * (with the help of its input flags) and its HTTP address. The operator table (`./operator-operations`) joins every declaration here to its
  * implementation, and the type of that join checks the declaration against the
  * implementation's input, so the two cannot drift.
  *
@@ -43,6 +43,7 @@ const HOLD_REASON = {
 export const operatorDeclarations = {
   get: {
     name: 'get',
+    permission: 'anyone',
     cli: {
       command: ['workflow', 'attention'],
       input: {
@@ -68,6 +69,7 @@ export const operatorDeclarations = {
   },
   attentionFeed: {
     name: 'attentionFeed',
+    permission: 'anyone',
     cli: {
       command: ['workflow', 'attention'],
       modeFlag: {
@@ -121,6 +123,7 @@ export const operatorDeclarations = {
   },
   answer: {
     name: 'answer',
+    permission: 'runStarter',
     cli: {
       command: ['workflow', 'answer'],
       input: {
@@ -160,6 +163,7 @@ export const operatorDeclarations = {
   },
   withdraw: {
     name: 'withdraw',
+    permission: 'runStarter',
     cli: {
       command: ['workflow', 'withdraw'],
       input: {
@@ -183,6 +187,7 @@ export const operatorDeclarations = {
   },
   label: {
     name: 'label',
+    permission: 'runStarter',
     cli: {
       command: ['workflow', 'label'],
       input: {
@@ -209,6 +214,7 @@ export const operatorDeclarations = {
   },
   'wait-signal': {
     name: 'wait-signal',
+    permission: 'runStarter',
     cli: {
       command: ['workflow', 'signal'],
       input: {
@@ -233,6 +239,8 @@ export const operatorDeclarations = {
   },
   setBaseBranch: {
     name: 'setBaseBranch',
+    // A project has no starter: changing or removing one reaches every run in it.
+    permission: 'admin',
     cli: {
       command: ['project', 'set'],
       input: {
@@ -266,6 +274,7 @@ export const operatorDeclarations = {
   },
   removeProject: {
     name: 'removeProject',
+    permission: 'admin',
     cli: {
       command: ['project', 'remove'],
       input: {
@@ -294,6 +303,7 @@ export const operatorDeclarations = {
   },
   environments: {
     name: 'environments',
+    permission: 'anyone',
     cli: {
       command: ['isolation', 'list'],
       input: {},
@@ -313,6 +323,8 @@ export const operatorDeclarations = {
   },
   cleanupStale: {
     name: 'cleanupStale',
+    // A cleanup reaches every project's worktrees.
+    permission: 'admin',
     cli: {
       command: ['isolation', 'cleanup'],
       input: {
@@ -338,6 +350,7 @@ export const operatorDeclarations = {
   },
   cleanupMerged: {
     name: 'cleanupMerged',
+    permission: 'admin',
     cli: {
       // The installed cleanup timer runs exactly `isolation cleanup --merged`.
       command: ['isolation', 'cleanup'],
@@ -372,6 +385,8 @@ export const operatorDeclarations = {
   },
   triggerRetry: {
     name: 'triggerRetry',
+    // A refused start has no starter.
+    permission: 'admin',
     cli: {
       command: ['trigger', 'retry'],
       input: {
@@ -407,6 +422,7 @@ export const operatorDeclarations = {
   },
   run_cancel: {
     name: 'run_cancel',
+    permission: 'runStarter',
     cli: {
       command: ['workflow', 'cancel'],
       input: {
@@ -444,6 +460,7 @@ export const operatorDeclarations = {
   },
   run_abandon: {
     name: 'run_abandon',
+    permission: 'runStarter',
     cli: {
       command: ['workflow', 'abandon'],
       input: {
@@ -484,6 +501,7 @@ export const operatorDeclarations = {
   },
   run_pause: {
     name: 'run_pause',
+    permission: 'runStarter',
     cli: {
       command: ['workflow', 'pause'],
       input: {
@@ -521,6 +539,7 @@ export const operatorDeclarations = {
   },
   run_resume: {
     name: 'run_resume',
+    permission: 'runStarter',
     cli: {
       command: ['workflow', 'resume'],
       input: {
@@ -560,6 +579,8 @@ export const operatorDeclarations = {
   },
   itemConfigSet: {
     name: 'itemConfigSet',
+    // The config decides which providers and accounts the items' runs spend.
+    permission: 'admin',
     cli: {
       command: ['workflow', 'config'],
       input: {
@@ -594,6 +615,7 @@ export const operatorDeclarations = {
   },
   capacityList: {
     name: 'capacityList',
+    permission: 'anyone',
     cli: {
       command: ['capacity', 'list'],
       input: {
@@ -615,6 +637,8 @@ export const operatorDeclarations = {
   },
   capacitySet: {
     name: 'capacitySet',
+    // An install-wide number reaches every user's runs.
+    permission: 'admin',
     cli: {
       command: ['capacity', 'set'],
       input: {
@@ -638,6 +662,8 @@ export const operatorDeclarations = {
   },
   backup: {
     name: 'backup',
+    // A backup copies the install's secrets; a list reads any directory on the server's machine.
+    permission: 'admin',
     cli: {
       command: ['home', 'backup'],
       input: {
@@ -665,6 +691,7 @@ export const operatorDeclarations = {
   },
   listBackups: {
     name: 'listBackups',
+    permission: 'admin',
     cli: {
       command: ['home', 'backups'],
       input: {
@@ -688,6 +715,7 @@ export const operatorDeclarations = {
   },
   restore: {
     name: 'restore',
+    permission: 'admin',
     cli: {
       command: ['home', 'restore'],
       input: {
@@ -713,6 +741,8 @@ export const operatorDeclarations = {
   },
   'hold-set': {
     name: 'hold-set',
+    // A hold has no starter: it keeps every run in its scope.
+    permission: 'admin',
     cli: {
       command: ['hold', 'set'],
       input: { ...HOLD_TARGET, ...HOLD_REASON },
@@ -730,6 +760,7 @@ export const operatorDeclarations = {
   },
   'hold-allow': {
     name: 'hold-allow',
+    permission: 'admin',
     cli: {
       command: ['hold', 'allow'],
       input: { ...HOLD_TARGET, ...HOLD_REASON },
@@ -747,6 +778,7 @@ export const operatorDeclarations = {
   },
   'hold-lift': {
     name: 'hold-lift',
+    permission: 'admin',
     cli: {
       command: ['hold', 'lift'],
       input: HOLD_TARGET,
@@ -766,6 +798,7 @@ export const operatorDeclarations = {
   },
   'hold-list': {
     name: 'hold-list',
+    permission: 'anyone',
     cli: {
       command: ['hold', 'list'],
       input: {},
