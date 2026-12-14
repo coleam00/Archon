@@ -195,7 +195,7 @@ export const resourceStartIntentSchema = z
 export type ResourceStartIntent = z.infer<typeof resourceStartIntentSchema>;
 
 /** What a queued or skipped start waits behind: a run holding the slot, or a request ahead. */
-const resourceBlockerSchema = z.discriminatedUnion('kind', [
+export const resourceBlockerSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('run'), id: z.string().uuid() }),
   z.object({ kind: z.literal('request'), id: z.string().uuid() }),
 ]);
