@@ -112,7 +112,7 @@ test('a wait paused before forms is a message with no options and no pause ident
     message: 'Pick a base',
     form: 'message',
     options: [],
-    answerLines: ['When it is done, resume: `archon workflow resume run`'],
+    answerLines: ['When it is done, resume: `archon workflow resume --run run`'],
   });
 });
 

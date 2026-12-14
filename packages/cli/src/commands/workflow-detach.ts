@@ -260,6 +260,8 @@ async function confirmDetachedResume(
  * The child is named by run id, never by this process's argv: an item target was resolved
  * here, and the child must not select again. It is spawned in the command's `cwd`, never the
  * run's working path: a container run's working path is a distro path the host cannot spawn in.
+ * The child reads nothing from that directory, and the CLI's project gate skips it, so a
+ * resume works from any directory.
  */
 export function cliContinueRun(cwd: string): RunOperationDeps['continueRun'] {
   return async run => {

@@ -104,8 +104,10 @@ test('the CLI list, the watch, the API route and the chat tool list the same ite
   // run may still be listed for another reason (no host continues it), so check this ref.
   expect(listed().some(open => open.ref === item.ref)).toBe(false);
   // With no continuation host running, resume continues it.
-  const resumed = cli('resume', held.id);
+  const resumed = cli('resume', '--run', held.id);
   expect(resumed.status, resumed.stderr).toBe(0);
+  // Resume returns once its detached owner has claimed the run; wait for that owner to finish.
+  expect(cli('wait', held.id).status).toBe(0);
   expect(JSON.parse(cli('get', held.id, '--json').stdout)).toMatchObject({ status: 'completed' });
   expect(listed()).toEqual([]);
 }, 120_000);
