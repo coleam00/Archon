@@ -1,27 +1,17 @@
+import { operationEntry } from './options';
 import type { HelpGroup } from './types';
 
 export const worktreeHelp: HelpGroup = {
   entries: [
-    {
-      command: 'isolation',
-      subcommand: 'list',
-      spec: 'isolation list [--json]',
-      description: 'List all active worktrees/environments',
-    },
-    {
-      command: 'isolation',
-      subcommand: 'cleanup',
-      spec: 'isolation cleanup --days <n> [--json]',
-      description:
-        'Remove eligible worktrees inactive for n+ days, and containers created n+ days ago',
-    },
-    {
-      command: 'isolation',
-      subcommand: 'cleanup',
-      spec: 'isolation cleanup --merged [--json]',
-      description:
-        "Remove merged worktrees, and ended runs' worktrees whose commits are all on the remote",
-    },
+    operationEntry('environments', 'List all active worktrees/environments'),
+    operationEntry(
+      'cleanupStale',
+      'Remove eligible worktrees inactive for n+ days, and containers created n+ days ago'
+    ),
+    operationEntry(
+      'cleanupMerged',
+      "Remove merged worktrees, and ended runs' worktrees whose commits are all on the remote"
+    ),
     {
       command: 'isolation',
       subcommand: 'cleanup schedule',

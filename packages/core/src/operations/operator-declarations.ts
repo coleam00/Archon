@@ -55,8 +55,6 @@ export const operatorDeclarations = {
         },
       },
       selectedBy: 'ref',
-      usage:
-        'Usage: archon workflow attention --ref <ref> | --data-file <path|-> [--as <name>] [--json]',
       noProjectScope: REF_SCOPE,
     },
     http: {
@@ -105,9 +103,6 @@ export const operatorDeclarations = {
       },
       // A read records nothing, so a declared name would be dropped.
       refusesAs: true,
-      usage:
-        'Usage: archon workflow attention --wait [--after <cursor>] [--timeout <seconds>] [--project <id|name|key> | --all] [--label <k=v>]... [--json]\n' +
-        '       archon workflow attention --wait --data-file <path|-> [--json]',
       noProjectScope:
         "this command: its scope is --project, --all, or the working directory's project.",
     },
@@ -148,9 +143,6 @@ export const operatorDeclarations = {
           description: 'Free text recorded with the answer',
         },
       },
-      usage:
-        'Usage: archon workflow answer --ref <ref> [--choose <id>... | --recommended] [--text <text>] [--as <name>] [--json]\n' +
-        '       archon workflow answer --data-file <path|-> [--as <name>] [--json]',
       noProjectScope: REF_SCOPE,
     },
     http: {
@@ -173,8 +165,6 @@ export const operatorDeclarations = {
           description: 'The ask, or wait:<run-id> for the open waits of a completed run',
         },
       },
-      usage:
-        'Usage: archon workflow withdraw --ref <ref> | --data-file <path|-> [--as <name>] [--json]',
       noProjectScope: REF_SCOPE,
     },
     http: {
@@ -200,8 +190,6 @@ export const operatorDeclarations = {
         unset: { kind: 'strings', value: '<k>', description: 'Remove a label; repeatable' },
       },
       refusesAs: true,
-      usage:
-        'Usage: archon workflow label --ref <ref> [--set <k=v>]... [--unset <k>]... | --data-file <path|-> [--json]',
       noProjectScope: REF_SCOPE,
     },
     http: {
@@ -225,8 +213,6 @@ export const operatorDeclarations = {
             'The event wait to signal, by the ref the run shows for it; to send event data,\npass { ref, data } with --data-file instead',
         },
       },
-      usage:
-        'Usage: archon workflow signal --ref <ref> | --data-file <path|-> [--as <name>] [--json]',
       noProjectScope: REF_SCOPE,
     },
     http: {
@@ -260,9 +246,6 @@ export const operatorDeclarations = {
           description: "Follow the remote's default branch instead of a pinned one",
         },
       },
-      usage:
-        'Usage: archon project set --project <id|name> --base-branch <name> | --clear-base-branch [--json]\n' +
-        '       archon project set --data-file <path|-> [--json]',
     },
     http: {
       method: 'post',
@@ -289,9 +272,6 @@ export const operatorDeclarations = {
             'Remove even while runs or asks hold its checkouts; containers and a worktree\nGit will not remove still keep the project',
         },
       },
-      usage:
-        'Usage: archon project remove --project <id|name> [--force] [--json]\n' +
-        '       archon project remove --data-file <path|-> [--json]',
     },
     http: {
       method: 'post',
@@ -307,7 +287,6 @@ export const operatorDeclarations = {
     cli: {
       command: ['isolation', 'list'],
       input: {},
-      usage: 'Usage: archon isolation list [--json]',
       noProjectScope: INSTALL_SCOPE,
     },
     http: {
@@ -336,7 +315,6 @@ export const operatorDeclarations = {
         },
       },
       selectedBy: 'days',
-      usage: 'Usage: archon isolation cleanup --days <n> | --data-file <path|-> [--json]',
       noProjectScope: INSTALL_SCOPE,
     },
     http: {
@@ -370,8 +348,6 @@ export const operatorDeclarations = {
             "Release the records of a project whose checkout is gone, deleting their directories inside Archon's worktree base",
         },
       },
-      usage:
-        'Usage: archon isolation cleanup --merged [--include-closed] [--release-gone] [--data-file <path|->] [--json]',
       noProjectScope: INSTALL_SCOPE,
     },
     http: {
@@ -407,9 +383,6 @@ export const operatorDeclarations = {
             'In place of --receipt: the stopped item whose hand-off is incomplete, as attention names it',
         },
       },
-      usage:
-        'Usage: archon trigger retry --receipt <receipt-id> [--binding <binding-id>] | --ref <stopped-ref> [--json]\n' +
-        '       archon trigger retry --data-file <path|-> [--json]',
     },
     http: {
       method: 'post',
@@ -446,8 +419,6 @@ export const operatorDeclarations = {
           description: 'With --item: cancel each pending or running run of the item',
         },
       },
-      usage:
-        'Usage: archon workflow cancel --run <run-id> | --project <project> --item <key> [--all] | --data-file <path|-> [--as <name>] [--json]',
       noProjectScope: RUN_TARGET_SCOPE,
     },
     http: {
@@ -486,8 +457,6 @@ export const operatorDeclarations = {
           description: 'With --item: abandon each pending, running or paused run of the item',
         },
       },
-      usage:
-        'Usage: archon workflow abandon --run <run-id> | --project <project> --item <key> [--all] | --data-file <path|-> [--as <name>] [--json]',
       noProjectScope: RUN_TARGET_SCOPE,
     },
     http: {
@@ -525,8 +494,6 @@ export const operatorDeclarations = {
           description: 'With --item: pause each running run of the item',
         },
       },
-      usage:
-        'Usage: archon workflow pause --run <run-id> | --project <project> --item <key> [--all] | --data-file <path|-> [--as <name>] [--json]',
       noProjectScope: RUN_TARGET_SCOPE,
     },
     http: {
@@ -564,8 +531,6 @@ export const operatorDeclarations = {
           description: 'With --item: resume each failed or paused run of the item',
         },
       },
-      usage:
-        'Usage: archon workflow resume --run <run-id> | --project <project> --item <key> [--all] | --data-file <path|-> [--as <name>] [--json]',
       noProjectScope: RUN_TARGET_SCOPE,
     },
     http: {
@@ -600,8 +565,6 @@ export const operatorDeclarations = {
           description: 'The run config file the items run on from their next start',
         },
       },
-      usage:
-        'Usage: archon workflow config --project <project> [--item <key>] --config <absolute path> | --data-file <path|-> [--as <name>] [--json]',
       noProjectScope: RUN_TARGET_SCOPE,
     },
     http: {
@@ -625,7 +588,6 @@ export const operatorDeclarations = {
           description: 'Show only this resource',
         },
       },
-      usage: 'Usage: archon capacity list [--resource <name>] [--json]',
     },
     http: {
       method: 'get',
@@ -649,8 +611,6 @@ export const operatorDeclarations = {
           description: 'How many runs it admits at once, a positive whole number',
         },
       },
-      usage:
-        'Usage: archon capacity set --resource <name> --limit <n> | --data-file <path|-> [--json]',
     },
     http: {
       method: 'post',
@@ -677,9 +637,6 @@ export const operatorDeclarations = {
           description: 'Allow <dir> inside the home, which deleting the home would delete too',
         },
       },
-      usage:
-        'Usage: archon home backup --to <absolute dir> [--inside-home] [--json]\n' +
-        '       archon home backup --data-file <path|-> [--json]',
     },
     http: {
       method: 'post',
@@ -701,9 +658,6 @@ export const operatorDeclarations = {
           description: 'The absolute directory whose backups to list',
         },
       },
-      usage:
-        'Usage: archon home backups --from <absolute dir> [--json]\n' +
-        '       archon home backups --data-file <path|-> [--json]',
     },
     http: {
       method: 'get',
@@ -725,9 +679,6 @@ export const operatorDeclarations = {
           description: 'The absolute path of a backup `archon home backups` lists',
         },
       },
-      usage:
-        'Usage: archon home restore --backup <absolute path> [--json]\n' +
-        '       archon home restore --data-file <path|-> [--json]',
     },
     // A server holds the store open, so over HTTP restore always refuses and names the server.
     // The route exists so an HTTP caller gets that typed refusal, not a missing route.
@@ -746,8 +697,6 @@ export const operatorDeclarations = {
     cli: {
       command: ['hold', 'set'],
       input: { ...HOLD_TARGET, ...HOLD_REASON },
-      usage:
-        'Usage: archon hold set [--project <id|name|key> [--item <key>]] [--reason <text>] | --data-file <path|-> [--as <name>] [--json]',
       noProjectScope: HOLD_SCOPE,
     },
     http: {
@@ -764,8 +713,6 @@ export const operatorDeclarations = {
     cli: {
       command: ['hold', 'allow'],
       input: { ...HOLD_TARGET, ...HOLD_REASON },
-      usage:
-        'Usage: archon hold allow --project <id|name|key> [--item <key>] [--reason <text>] | --data-file <path|-> [--as <name>] [--json]',
       noProjectScope: HOLD_SCOPE,
     },
     http: {
@@ -784,8 +731,6 @@ export const operatorDeclarations = {
       input: HOLD_TARGET,
       // A lift records only what it removed, not who removed it.
       refusesAs: true,
-      usage:
-        'Usage: archon hold lift [--project <id|name|key> [--item <key>]] | --data-file <path|-> [--json]',
       noProjectScope: HOLD_SCOPE,
     },
     http: {
@@ -803,7 +748,6 @@ export const operatorDeclarations = {
       command: ['hold', 'list'],
       input: {},
       refusesAs: true,
-      usage: 'Usage: archon hold list [--json]',
       noProjectScope: HOLD_SCOPE,
     },
     http: {

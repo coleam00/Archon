@@ -26,7 +26,6 @@ const declaration = <const P extends OperationPermission = 'anyone'>(
     cli: {
       command: ['test', 'echo'],
       input: { value: { kind: 'string', value: '<value>', description: 'The value to echo' } },
-      usage: '',
     },
     http: {
       method: 'post',

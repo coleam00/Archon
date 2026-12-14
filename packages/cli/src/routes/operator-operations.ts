@@ -5,12 +5,16 @@
  * project gate, its flag check and its help read only declarations, which are plain data, so
  * routing loads no operation; an operation's implementation loads when it runs.
  */
-import type { CliAddress, OperationDeclaration } from '@archon/core/operations/operation';
+import type {
+  CliAddress,
+  CliInputFlag,
+  OperationDeclaration,
+} from '@archon/core/operations/operation';
 import {
   operatorDeclarations,
   type OperatorDeclarations,
 } from '@archon/core/operations/operator-declarations';
-import { type CliFlag, inputFlag } from '../args';
+import { type CliFlag, declaredFlags, inputFlag } from '../args';
 import { fail } from './context';
 import type { WorkflowRoute } from './workflow';
 
@@ -46,6 +50,61 @@ export const operatorCliOperations: CliOperations<OperatorDeclarations> = {
 
 /** The flags every operation takes besides its input flags: its input as JSON, and the answerer. */
 export const OPERATION_FLAGS = ['data-file', 'as'] as const satisfies readonly CliFlag[];
+type OperationFlag = (typeof OPERATION_FLAGS)[number];
+
+/** The value placeholder of each flag every operation takes. */
+export const OPERATION_FLAG_VALUES: Readonly<Record<OperationFlag, string>> = {
+  'data-file': '<path|->',
+  as: '<name>',
+};
+
+/** The operation flags `cli` takes: without `--as` when it records no declared name (`refusesAs`). */
+function takenOperationFlags(cli: CliAddress): readonly OperationFlag[] {
+  return cli.refusesAs ? OPERATION_FLAGS.filter(flag => flag !== 'as') : OPERATION_FLAGS;
+}
+
+/**
+ * The flags one operation reads besides the global flags: its input flags, in kebab case,
+ * its mode flag, and the operation flags it takes.
+ */
+export function operationFlags(cli: CliAddress): readonly string[] {
+  return [...declaredFlags({ cli }).map(([flag]) => flag), ...takenOperationFlags(cli)];
+}
+
+/** How the input flag of `key` is written with its value placeholder: `--ref <ref>`, or `--all`. */
+export function inputFlagSpec(key: string, input: CliInputFlag): string {
+  return 'value' in input ? `--${inputFlag(key)} ${input.value}` : `--${inputFlag(key)}`;
+}
+
+/**
+ * The command line of `cli`'s operation, as usage and help show it: its command, then the
+ * flags that select it bare (the mode flag, the `selectedBy` flag), then every other flag it
+ * takes in brackets, a repeatable one marked `...`. The list is flat: the declaration does not
+ * say which inputs are required or which go together. The input schema does, and its
+ * `input_invalid` refusal names the valid combination.
+ */
+export function operationSpec(cli: CliAddress): string {
+  const inputs = Object.entries(cli.input).flatMap(([key, input]) =>
+    input === undefined ? [] : [{ key, input }]
+  );
+  const repeatable = (input: CliInputFlag): boolean =>
+    input.kind === 'strings' || input.kind === 'pairs';
+  return [
+    ...cli.command,
+    ...(cli.modeFlag === undefined ? [] : [`--${cli.modeFlag.flag}`]),
+    ...inputs.filter(({ key }) => key === cli.selectedBy).map(f => inputFlagSpec(f.key, f.input)),
+    ...inputs
+      .filter(({ key }) => key !== cli.selectedBy)
+      .map(f => `[${inputFlagSpec(f.key, f.input)}]${repeatable(f.input) ? '...' : ''}`),
+    ...takenOperationFlags(cli).map(flag => `[--${flag} ${OPERATION_FLAG_VALUES[flag]}]`),
+    '[--json]',
+  ].join(' ');
+}
+
+/** The usage line of `cli`'s operation. */
+export function operationUsage(cli: CliAddress): string {
+  return `Usage: archon ${operationSpec(cli)}`;
+}
 
 function onCommand(
   cli: CliAddress,
@@ -110,7 +169,7 @@ export function operationPositionalRefusal(
   positionals: readonly string[]
 ): string | undefined {
   if (positionals[2] !== undefined)
-    return `'${positionals[2]}' does not apply to this command.\n${cli.usage}`;
+    return `'${positionals[2]}' does not apply to this command.\n${operationUsage(cli)}`;
   return undefined;
 }
 

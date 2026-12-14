@@ -1,3 +1,4 @@
+import { operationEntry } from './options';
 import type { HelpGroup } from './types';
 
 export const workflowHelp: HelpGroup = {
@@ -81,6 +82,8 @@ export const workflowHelp: HelpGroup = {
       description:
         'Block until the run ends or needs attention\nWith --item: until any live run on the item does; names the run',
     },
+    // Written here, not derived: the command's list, count and stream modes are not
+    // operations; its operations' flags show in its Options blocks.
     {
       command: 'workflow',
       subcommand: 'attention',
@@ -127,20 +130,14 @@ export const workflowHelp: HelpGroup = {
         },
       ],
     },
-    {
-      command: 'workflow',
-      subcommand: 'pause',
-      spec: 'workflow pause --run <run-id> | --project <project> --item <key>',
-      description:
-        "Request a pause before a running run's next node; a run with no node left completes\nOnce paused it keeps its slot and item; resume it with 'workflow resume'\nWith --item: the item's running run; refuses when several are\nA refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }",
-    },
-    {
-      command: 'workflow',
-      subcommand: 'resume',
-      spec: 'workflow resume --run <run-id> | --project <project> --item <key>',
-      description:
-        "Resume a failed, paused or killed run from completed nodes, in a background owner\nWith --item: the item's failed or paused run; refuses when several are\nReturns once the run continues; follow it with 'workflow logs <run-id> --follow'\nA refusal exits 2; with --json it prints { ok: false, refusal: { code, message, final } }",
-    },
+    operationEntry(
+      'run_pause',
+      "Request a pause before a running run's next node; a run with no node left completes\nOnce paused it keeps its slot and item; resume it with 'workflow resume'\nWith --item: the item's running run; refuses when several are\nA refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }"
+    ),
+    operationEntry(
+      'run_resume',
+      "Resume a failed, paused or killed run from completed nodes, in a background owner\nWith --item: the item's failed or paused run; refuses when several are\nReturns once the run continues; follow it with 'workflow logs <run-id> --follow'\nA refusal exits 2; with --json it prints { ok: false, refusal: { code, message, final } }"
+    ),
     {
       command: 'workflow',
       subcommand: 'wake',
@@ -175,52 +172,33 @@ export const workflowHelp: HelpGroup = {
         },
       ],
     },
-    {
-      command: 'workflow',
-      subcommand: 'signal',
-      spec: 'workflow signal --ref <ref>',
-      description: 'Signal the event wait a ref names, as workflow get and status show it',
-    },
-    {
-      command: 'workflow',
-      subcommand: 'cancel',
-      spec: 'workflow cancel --run <run-id> | --project <project> --item <key>',
-      description:
-        "Stop a pending or running run (stops an owning process first; a queued one before it starts)\nWith --item: the item's pending or running run; refuses when several are\nA refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }",
-    },
-    {
-      command: 'workflow',
-      subcommand: 'abandon',
-      spec: 'workflow abandon --run <run-id> | --project <project> --item <key>',
-      description:
-        "Mark a run cancelled, stopping a live owner first, and release its worktrees\nWith --item: the item's pending, running or paused run; refuses when several are\nA refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }",
-    },
+    operationEntry(
+      'wait-signal',
+      'Signal the event wait a ref names, as workflow get and status show it'
+    ),
+    operationEntry(
+      'run_cancel',
+      "Stop a pending or running run (stops an owning process first; a queued one before it starts)\nWith --item: the item's pending or running run; refuses when several are\nA refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }"
+    ),
+    operationEntry(
+      'run_abandon',
+      "Mark a run cancelled, stopping a live owner first, and release its worktrees\nWith --item: the item's pending, running or paused run; refuses when several are\nA refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }"
+    ),
     {
       command: 'workflow',
       subcommand: 'end-turn',
       spec: 'workflow end-turn <run-id>',
       description: 'Record a request to end stalled tools or reported work',
     },
-    {
-      command: 'workflow',
-      subcommand: 'answer',
-      spec: 'workflow answer --ref <ref>',
-      description: 'Answer a paused attention wait, or an ask, by its ref',
-    },
-    {
-      command: 'workflow',
-      subcommand: 'withdraw',
-      spec: 'workflow withdraw --ref <ref>',
-      description:
-        'Withdraw an ask, or the open waits (wait:<run-id>), a completed run left;\nit closes unanswered',
-    },
-    {
-      command: 'workflow',
-      subcommand: 'label',
-      spec: 'workflow label --ref <ref>',
-      description:
-        "Set or remove labels on the attention wait a ref names; only a paused run's\nwait: attention takes labels",
-    },
+    operationEntry('answer', 'Answer a paused attention wait, or an ask, by its ref'),
+    operationEntry(
+      'withdraw',
+      'Withdraw an ask, or the open waits (wait:<run-id>), a completed run left;\nit closes unanswered'
+    ),
+    operationEntry(
+      'label',
+      "Set or remove labels on the attention wait a ref names; only a paused run's\nwait: attention takes labels"
+    ),
     {
       command: 'workflow',
       subcommand: 'reset-sessions',
@@ -352,13 +330,10 @@ export const workflowHelp: HelpGroup = {
         },
       ],
     },
-    {
-      command: 'workflow',
-      subcommand: 'config',
-      spec: 'workflow config --project <project> [--item <key>] --config <absolute path>',
-      description:
-        'Set the run config an item runs on from its next start; without --item, every open item\nof the project. Runs in progress and queued starts keep theirs, and are listed. Admin only\nA refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }',
-    },
+    operationEntry(
+      'itemConfigSet',
+      'Set the run config an item runs on from its next start; without --item, every open item\nof the project. Runs in progress and queued starts keep theirs, and are listed. Admin only\nA refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }'
+    ),
     {
       command: 'workflow',
       subcommand: 'change',

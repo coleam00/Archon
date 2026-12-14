@@ -33,8 +33,6 @@ const echo = operationOver<object>()(
         times: { kind: 'integer', value: '<n>', description: 'How many times to echo it' },
         tag: { kind: 'pairs', value: '<k=v>', description: 'A tag to echo; repeatable' },
       },
-      usage:
-        'Usage: archon test echo --value <value> [--times <n>] [--tag <k=v>]... | --data-file <path|->',
     },
     http: {
       method: 'post',
@@ -87,7 +85,6 @@ const tally = operationOver<object>()(
       command: ['test', 'tally'],
       input: { atMost: { kind: 'integer', value: '<n>', description: 'The most to tally' } },
       selectedBy: 'atMost',
-      usage: 'Usage: archon test tally --at-most <n> | --data-file <path|->',
     },
     http: tallyHttp('/api/test/tally'),
   },
@@ -107,7 +104,6 @@ const tallyEvery = operationOver<object>()(
       command: ['test', 'tally'],
       modeFlag: { flag: 'every', description: 'Tally every item' },
       input: { includeHidden: { kind: 'boolean', description: 'Count hidden items too' } },
-      usage: 'Usage: archon test tally --every [--include-hidden]',
     },
     http: tallyHttp('/api/test/tally/every'),
   },

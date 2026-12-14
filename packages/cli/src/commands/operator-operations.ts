@@ -22,7 +22,6 @@ import {
   depsOf,
   invokeOperation,
   type AnyOperation,
-  type CliFlagKind,
   type CliInputFlag,
   type DepsOf,
   type InputOf,
@@ -47,6 +46,7 @@ import { drainFailureReasons } from '../utils/install-hosts';
 import { startWrittenStarts } from '../utils/workflow-host';
 import { writeJsonLine } from '../utils/stdout';
 import { inputFlag } from '../args';
+import { inputFlagSpec, operationUsage } from '../routes/operator-operations';
 import { OPERATION_REFUSAL_EXIT } from '../utils/workflow-exit-code';
 import { ATTENTION_OPERATION_TEXT } from './attention-operation-text';
 import { EVENT_WAIT_OPERATION_TEXT } from './event-wait-text';
@@ -141,37 +141,40 @@ function pairsOf(flag: string, values: unknown): Record<string, string> {
 }
 
 /**
- * A flag's value as its input key takes it: an integer flag's text as a number when it reads
- * as one. Text that does not stays text, so the operation's schema refuses it as it would
- * any other input.
+ * A flag's value as its input key takes it: an integer flag's text as a whole number. Text
+ * that is not one is a usage error naming the flag and its unit; whether the number is in
+ * range is the operation's input schema's to say.
  */
-function flagValue(kind: CliFlagKind | undefined, value: unknown): unknown {
-  if (kind !== 'integer' || typeof value !== 'string' || value.trim() === '') return value;
+function flagValue(key: string, input: CliInputFlag, value: unknown): unknown {
+  if (input.kind !== 'integer' || typeof value !== 'string') return value;
   const number = Number(value);
-  return Number.isFinite(number) ? number : value;
+  if (value.trim() === '' || !Number.isSafeInteger(number))
+    throw new UsageError(`${inputFlagSpec(key, input)} takes a whole number, not '${value}'.`);
+  return number;
 }
 
 /**
  * The operation's input: its input flags, each filling the key it is named for, or
- * `--data-file`, never both. Undefined when neither is given. The operation's input schema
- * validates it, not this: an integer flag that is not a number is passed on as given, for the
- * schema to refuse.
+ * `--data-file`, never both. Undefined when neither is given. Beyond the flags' syntax (an
+ * integer flag's whole number, a pairs flag's `key=value`), the operation's input schema
+ * validates it, not this.
  */
 async function readInput(
   input: Readonly<Record<string, CliInputFlag | undefined>>,
   flags: OperationFlags
 ): Promise<unknown> {
   // A key's flag is spelled in kebab case (`includeClosed` is `--include-closed`).
-  const given = Object.keys(input).filter(key => flags[inputFlag(key)] !== undefined);
+  const given = Object.entries(input).flatMap(([key, flag]) => {
+    const value = flags[inputFlag(key)];
+    return flag === undefined || value === undefined ? [] : [{ key, flag, value }];
+  });
   const fromFlags =
     given.length === 0
       ? undefined
       : Object.fromEntries(
-          given.map(key => [
+          given.map(({ key, flag, value }) => [
             key,
-            input[key]?.kind === 'pairs'
-              ? pairsOf(inputFlag(key), flags[inputFlag(key)])
-              : flagValue(input[key]?.kind, flags[inputFlag(key)]),
+            flag.kind === 'pairs' ? pairsOf(inputFlag(key), value) : flagValue(key, flag, value),
           ])
         );
   const dataFile = string(flags['data-file']);
@@ -213,7 +216,8 @@ async function execute<Op extends AnyOperation>(
     // No input is an empty one for an operation whose every input is optional, and a usage
     // error for any other.
     if (raw === undefined) {
-      if (!operation.input.safeParse({}).success) throw new UsageError(operation.cli.usage);
+      if (!operation.input.safeParse({}).success)
+        throw new UsageError(operationUsage(operation.cli));
       raw = {};
     }
   } catch (error) {

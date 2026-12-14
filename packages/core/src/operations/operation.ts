@@ -131,7 +131,10 @@ type InputValue<I, K extends string> = I extends unknown
     : never
   : never;
 
-/** How the CLI reaches an operation. */
+/**
+ * How the CLI reaches an operation. The CLI derives the command's usage line and its help
+ * entry from this address, so neither is written beside it.
+ */
 export interface CliAddress<Input = FlaggedInput> {
   /** The words after `archon` that name the command. */
   command: readonly [string, string];
@@ -161,7 +164,6 @@ export interface CliAddress<Input = FlaggedInput> {
    * operation `selectedBy` or `--data-file` would select. It is never an input key.
    */
   modeFlag?: { flag: string; description: string };
-  usage: string;
   /**
    * What `--chat-project-id` does not apply to, and why, when an operation has more to say
    * than the default: "this command: an operation's scope is its input."

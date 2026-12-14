@@ -12,7 +12,7 @@ import { join } from 'node:path';
 import { trackTempRoots } from '@archon/paths/test-utils';
 import { echoOperations, tallyOperations } from '@archon/core/operations/operation.test-fixture';
 import { inputFlag } from '../args';
-import type { CliOperations } from '../routes/operator-operations';
+import { type CliOperations, operationSpec, operationUsage } from '../routes/operator-operations';
 import { operatorOperations } from '@archon/core/operations/operator-operations';
 import { captureCli, captureCommand } from '../test-support/command';
 import { runOperationCommand, type OperationCommandDeps } from './operator-operations';
@@ -61,17 +61,17 @@ test('a repeatable key=value flag fills a map, split at the first =', async () =
   expect(twice.status).toBe(1);
 });
 
-test('an integer flag carries a number, and text that is not one is refused by the schema', async () => {
+test('an integer flag carries a whole number; other text is a usage error naming the flag', async () => {
   const { status, stdout } = await echo('--value', 'x', '--times', '3', '--json');
   expect(JSON.parse(stdout)).toEqual({ ok: true, value: 'xxx' });
   expect(status).toBe(0);
-  for (const times of ['three', '', '1.5']) {
+  for (const times of ['three', '', '1.5', '1s']) {
     const refused = await echo('--value', 'x', '--times', times, '--json');
-    expect(JSON.parse(refused.stdout)).toMatchObject({
+    expect(JSON.parse(refused.stdout)).toEqual({
       ok: false,
-      refusal: { code: 'input_invalid', message: expect.stringContaining('times') },
+      error: `--times <n> takes a whole number, not '${times}'.`,
     });
-    expect(refused.status).toBe(2);
+    expect(refused.status).toBe(1);
   }
 });
 
@@ -129,7 +129,7 @@ test('a flag it does not read, a positional, or no input at all is a usage error
   const none = await echo('--json');
   expect(JSON.parse(none.stdout)).toEqual({
     ok: false,
-    error: echoOperations.echo.cli.usage,
+    error: operationUsage(echoOperations.echo.cli),
   });
   expect(none.status).toBe(1);
 });
@@ -163,12 +163,22 @@ async function tally(...args: string[]) {
   return { status: run.status, printed: JSON.parse(run.stdout) as Record<string, unknown> };
 }
 
-test('a number flag carries a number, and one that is not is input_invalid', async () => {
+test("an operation's usage is derived from its declaration as one flat flag list", () => {
+  expect(operationSpec(echoOperations.echo.cli)).toBe(
+    'test echo [--value <value>] [--times <n>] [--tag <k=v>]... [--data-file <path|->] [--as <name>] [--json]'
+  );
+  // The flag that selects the operation is bare, ahead of the rest.
+  expect(operationSpec(tallyOperations.tally.cli)).toBe(
+    'test tally --at-most <n> [--data-file <path|->] [--as <name>] [--json]'
+  );
+  // An operation that records no declared name does not offer --as.
+  expect(operationUsage({ ...tallyOperations.tallyEvery.cli, refusesAs: true })).toBe(
+    'Usage: archon test tally --every [--include-hidden] [--data-file <path|->] [--json]'
+  );
+});
+
+test('the flag an operation is selected by runs it', async () => {
   expect(await tally('--at-most', '3')).toEqual({ status: 0, printed: { ok: true, atMost: 3 } });
-  expect(await tally('--at-most', 'x')).toMatchObject({
-    status: 2,
-    printed: { ok: false, refusal: { code: 'input_invalid' } },
-  });
 });
 
 test('a mode flag selects its operation, which runs on no input when all of it is optional', async () => {
