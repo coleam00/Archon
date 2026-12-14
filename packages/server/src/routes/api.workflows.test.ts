@@ -6,6 +6,7 @@ import type { Codebase, ConversationLockManager, User } from '@archon/core';
 import type { WebAdapter } from '../adapters/web';
 import { execFileSync } from 'child_process';
 import { mkdtempSync, realpathSync } from 'fs';
+import * as fs from 'fs';
 import {
   access,
   mkdir,
@@ -22,6 +23,7 @@ import * as archonPaths from '@archon/paths';
 import * as packLayout from '@archon/workflows/pack-layout';
 import { removeTempTree } from '@archon/paths/test-utils';
 import { validationErrorHook } from './openapi-defaults';
+import { getLog } from './api-route-kit';
 import {
   makeTestComposedWorkflow,
   makeTestWorkflow,
@@ -1616,6 +1618,41 @@ async function refusal(response: Response): Promise<[number, string | undefined]
 }
 
 describe('cwd resolution', () => {
+  test('a stat failure other than ENOTDIR remains a server error', async () => {
+    await withProject({}, async (dir, app) => {
+      const denied = Object.assign(new Error('permission denied'), { code: 'EACCES' });
+      const stat = spyOn(fs, 'statSync').mockImplementationOnce(() => {
+        throw denied;
+      });
+      const errorLog = spyOn(getLog(), 'error').mockImplementation(() => undefined);
+      try {
+        const response = await app.request(`/api/workflows?cwd=${encodeURIComponent(dir)}`);
+        expect(stat).toHaveBeenCalledWith(dir, { throwIfNoEntry: false });
+        expect(response.status).toBe(500);
+        expect(errorLog).toHaveBeenCalledTimes(1);
+      } finally {
+        errorLog.mockRestore();
+        stat.mockRestore();
+      }
+    });
+  });
+
+  test('a cwd beneath a regular file is refused without an error log', async () => {
+    await withProject({ 'README.md': '# not a directory\n' }, async (dir, app) => {
+      const cwd = encodeURIComponent(join(dir, 'README.md', 'sub'));
+      const errorLog = spyOn(getLog(), 'error').mockImplementation(() => undefined);
+      try {
+        expect(await refusal(await app.request(`/api/workflows?cwd=${cwd}`))).toEqual([
+          400,
+          'INVALID_CWD',
+        ]);
+        expect(errorLog).not.toHaveBeenCalled();
+      } finally {
+        errorLog.mockRestore();
+      }
+    });
+  });
+
   test('every workflow route refuses a missing cwd, a global save or delete included', async () => {
     const home = await mkdtemp(join(tmpdir(), 'archon-home-'));
     try {
