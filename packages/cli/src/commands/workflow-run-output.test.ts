@@ -660,7 +660,7 @@ describe('workflowRunCommand — progress rendering', () => {
     const { pauseId: _pauseId, form: _form, ...legacyWait } = attentionWait;
     const text = await runPauseFixture({ wait: legacyWait });
     expect(text).toContain('Needs attention');
-    expect(text).toContain('archon workflow resume run-ask');
+    expect(text).toContain('archon workflow resume --run run-ask');
     expect(text).not.toContain('archon workflow approve');
     expect(text).not.toContain('archon workflow answer');
   });
@@ -685,7 +685,7 @@ describe('workflowRunCommand — progress rendering', () => {
       expect(text).not.toContain('Needs attention');
       if (pauseCause === 'operator') {
         expect(text).toContain('Paused by an operator');
-        expect(text).toContain('archon workflow resume run-ask');
+        expect(text).toContain('archon workflow resume --run run-ask');
       } else expect(text).toContain('archon workflow get run-ask');
     }
   );
@@ -693,7 +693,7 @@ describe('workflowRunCommand — progress rendering', () => {
   it('preserves an explicit operator pause even when its row is unavailable', async () => {
     const text = await runPauseFixture(new Error('row must not be read'), true);
     expect(text).toContain('paused by an operator');
-    expect(text).toContain('archon workflow resume run-ask');
+    expect(text).toContain('archon workflow resume --run run-ask');
     expect(mockLogger.warn).not.toHaveBeenCalled();
   });
 

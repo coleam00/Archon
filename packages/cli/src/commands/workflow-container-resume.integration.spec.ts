@@ -22,10 +22,9 @@ import { makeTestResolvedWorkflow } from '@archon/workflows/test-utils';
 import { executionClaim } from '@archon/workflows/store';
 import { captureCommand } from '../test-support/command';
 import { CLIAdapter } from '../adapters/cli-adapter';
-import * as receipts from '../utils/detached-resume-receipt';
 import { workflowRunCommand } from './workflow-run-owned';
 import { operatorOperationCommand } from './operator-operations';
-import { workflowResumeCommand } from './workflow-control';
+import { continueResumedRun } from './workflow-control';
 import * as preflight from './workflow-run-preflight';
 import * as launch from './workflow-run-launch';
 import { OwnedRunLease } from '../utils/owned-run-lease';
@@ -192,14 +191,20 @@ async function prepare(root: string) {
   /** A second host on the same store: what a restarted server or CLI process opens. */
   const restarted = () => createFileWorkflowHost(join(root, 'store'));
   const accepted = mock((_runId: string) => {});
-  watch(spyOn(receipts, 'consumeDetachedResumeReceiptRequest')).mockReturnValue(accepted);
   const command = (run: WorkflowRun) =>
-    workflowRunCommand(host, cwd, 'resume', '', {
-      resume: true,
-      continuationRun: run,
-      folder: true,
-      quiet: true,
-    });
+    workflowRunCommand(
+      host,
+      cwd,
+      'resume',
+      '',
+      {
+        resume: true,
+        continuationRun: run,
+        folder: true,
+        quiet: true,
+      },
+      accepted
+    );
   return {
     accepted,
     releaseImages,
@@ -365,7 +370,7 @@ test.each(['apply', 'discard'] as const)(
       expect(f.discard).not.toHaveBeenCalled();
       expect(f.destroy).not.toHaveBeenCalled();
 
-      expect(await workflowResumeCommand(host, run.id)).toBe(0);
+      await continueResumedRun(host, run.id);
       const done = await host.deps.store.getWorkflowRun(run.id);
       expect(done?.status).toBe('completed');
       expect(done?.metadata.writeback_outcome).toBe(decision === 'apply' ? 'applied' : 'discarded');
@@ -387,13 +392,13 @@ test.each(['apply', 'discard'] as const)(
         operatorOperationCommand(host, 'answer', { ref, choose: [decision] }, false, process.env)
       );
       expect(answered.status).toBe(0);
-      expect(answered.stdout).toContain(`Continue it with archon workflow resume ${run.id}.`);
+      expect(answered.stdout).toContain(`Continue it with archon workflow resume --run ${run.id}.`);
       expect((await host.deps.store.getWorkflowRun(run.id))?.status).toBe('paused');
       expect(f.apply).not.toHaveBeenCalled();
       expect(f.discard).not.toHaveBeenCalled();
       expect(f.destroy).not.toHaveBeenCalled();
 
-      expect(await workflowResumeCommand(host, run.id)).toBe(0);
+      await continueResumedRun(host, run.id);
       const done = await host.deps.store.getWorkflowRun(run.id);
       expect(done?.status).toBe('completed');
       expect(done?.metadata.writeback_outcome).toBe(decision === 'apply' ? 'applied' : 'discarded');
@@ -424,7 +429,7 @@ test('a failed apply after an answered write-back wait fails the run and keeps t
     expect(
       await operatorOperationCommand(host, 'answer', { ref, choose: ['apply'] }, true, process.env)
     ).toBe(0);
-    await expect(workflowResumeCommand(host, run.id)).rejects.toThrow();
+    await expect(continueResumedRun(host, run.id)).rejects.toThrow();
     const failed = await host.deps.store.getWorkflowRun(run.id);
     expect(failed?.status).toBe('failed');
     expect(failed?.metadata.pending_writeback).toEqual({ envId: f.envId });

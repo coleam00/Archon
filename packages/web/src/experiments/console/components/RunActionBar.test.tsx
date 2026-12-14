@@ -84,7 +84,7 @@ test('the Resume action on a waiting card dispatches one resume request and no g
   try {
     click?.();
     await new Promise(resolve => setTimeout(resolve, 0));
-    expect(requests).toEqual([{ path: '/api/workflows/runs/needs-resume/resume', method: 'POST' }]);
+    expect(requests).toEqual([{ path: '/api/workflows/runs/resume', method: 'POST' }]);
   } finally {
     globalThis.fetch = originalFetch;
   }

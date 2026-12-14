@@ -82,7 +82,7 @@ export function pauseAnswerChoices(pause: AnswerablePause): PauseAnswerChoice[] 
       command: answer(`--choose ${decision.id} [--text <text>]`),
     }));
   if (legacyOccurrenceStep(pause.occurrence) !== undefined)
-    return [{ label: 'When it is done, resume', command: `resume ${pause.runId}` }];
+    return [{ label: 'When it is done, resume', command: `resume --run ${pause.runId}` }];
   const recommended: PauseAnswerChoice[] =
     pause.recommendation === undefined
       ? []

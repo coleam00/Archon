@@ -50,7 +50,15 @@ test('a resume refused for a held checkout says so where it was clicked and link
     'The checkout of run failed-run is held by run holder-run-1. Resume it once that run ends.';
   answer = () =>
     Response.json(
-      { error, refusal: { kind: 'checkout_held', holderRunId: 'holder-run-1' } },
+      {
+        error,
+        refusal: {
+          code: 'checkout_held',
+          message: error,
+          final: false,
+          holderRunId: 'holder-run-1',
+        },
+      },
       { status: 409 }
     );
   const container = await clickResume();
@@ -62,9 +70,23 @@ test('a resume refused for a held checkout says so where it was clicked and link
   expect(hasResume(container)).toBe(true);
 });
 
-test('a resume the run can never take shows the reason and offers Resume no more', async () => {
+test('a final resume refusal shows the reason and offers Resume no more', async () => {
   const error = 'The worktree of run failed-run was removed.';
-  answer = () => Response.json({ error, refusal: { kind: 'checkout_released' } }, { status: 409 });
+  const restartCommand = 'archon workflow run --supersedes failed-run';
+  answer = () =>
+    Response.json(
+      {
+        error,
+        refusal: {
+          code: 'checkout_released',
+          message: error,
+          final: true,
+          gone: true,
+          restartCommand,
+        },
+      },
+      { status: 409 }
+    );
   const container = await clickResume();
   expect(container.textContent).toContain(error);
   expect(container.querySelector('a')).toBeNull();
@@ -72,7 +94,8 @@ test('a resume the run can never take shows the reason and offers Resume no more
 });
 
 test('an accepted resume shows what the server started', async () => {
-  answer = () => Response.json({ success: true, message: 'Resuming workflow: deliver' });
+  answer = () =>
+    Response.json({ runs: [{ runId: 'failed-run', workflowName: 'deliver', from: 'failed' }] });
   const container = await clickResume();
   expect(container.querySelector('[role="status"]')?.textContent).toBe(
     'Resuming workflow: deliver'

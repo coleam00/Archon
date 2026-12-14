@@ -8,6 +8,7 @@
 import { createLogger } from '@archon/paths';
 import { attentionQueueSource } from '@archon/core/operations/attention-queue';
 import type { QueuedStartDrain } from '@archon/core/operations/queued-start-drain';
+import type { RunOperationDeps } from '@archon/core/operations/run-operations';
 import { homeBackupInstall, type HomeBackupDeps } from '@archon/core/operations/home-backup';
 import {
   depsOf,
@@ -221,18 +222,25 @@ export async function cliInstallDeps(): Promise<HomeBackupDeps> {
   return { install: homeBackupInstall(await getArchonVersion(), async () => undefined) };
 }
 
-/** Operator operation `name` from the CLI, over the CLI's workflow host. */
+/**
+ * Operator operation `name` from the CLI, over the CLI's workflow host. A resumed run continues
+ * in a detached owner process started in `cwd`, the invocation's working directory.
+ */
 export async function operatorOperationCommand(
   host: WorkflowHost,
   name: OperatorOperationName,
   flags: OperationFlags,
   json: boolean | undefined,
-  forgeTrustedEnv: NodeJS.ProcessEnv
+  forgeTrustedEnv: NodeJS.ProcessEnv,
+  cwd: string = process.cwd()
 ): Promise<number> {
   const deps = {
     queue: attentionQueueSource(host.deps.store, host.records.isolation),
     operations: host.operations,
     runTargets: { store: host.deps.store, codebases: host.records.codebases },
+    // Loaded only when a resume continues a run, so other operations do not load the launch.
+    continueRun: async (...args: Parameters<RunOperationDeps['continueRun']>) =>
+      (await import('./workflow-detach')).cliContinueRun(cwd)(...args),
     drainQueuedStarts: () => drainInstallStarts(forgeTrustedEnv),
     capacity: {
       store: host.deps.store,

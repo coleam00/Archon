@@ -458,10 +458,10 @@ export async function escapeRunJobIfRequested(
   );
 }
 
-/** The workflow subcommands whose `--detach` launches a run owner: `run` and `resume`. */
-const DETACHED_WORKFLOW_ACTIONS: readonly string[] = ['run', 'resume'];
-
-/** Whether `args` launch a detached run owner (`--detach`). */
+/**
+ * Whether `args` launch a detached run owner: `workflow run --detach`, or `workflow resume`,
+ * whose run always continues in one.
+ */
 export function isDetachedLaunch(args: readonly string[]): boolean {
   // Lenient: the strict parse in the relayed process reports a malformed command.
   const { values, positionals } = parseArgs({
@@ -470,12 +470,8 @@ export function isDetachedLaunch(args: readonly string[]): boolean {
     allowPositionals: true,
     strict: false,
   });
-  return (
-    positionals[0] === 'workflow' &&
-    positionals[1] !== undefined &&
-    DETACHED_WORKFLOW_ACTIONS.includes(positionals[1]) &&
-    values.detach === true
-  );
+  if (positionals[0] !== 'workflow') return false;
+  return positionals[1] === 'resume' || (positionals[1] === 'run' && values.detach === true);
 }
 
 interface RelayOutput {

@@ -38,7 +38,7 @@ import type {
   WorkflowRunStatus,
   ExecutionOwnerRecord,
 } from '@archon/workflows/schemas/workflow-run';
-import { CLI_WORKFLOW_SURFACE } from '@archon/workflows/deps';
+import { CLI_WORKFLOW_SURFACE, spellResumeRunCommand } from '@archon/workflows/deps';
 import { pauseAnswerLines } from '@archon/workflows/pause-answer';
 import { writeJsonLine, writeStderr } from '../utils/stdout';
 import { getLog } from './workflow-shared';
@@ -98,7 +98,7 @@ export async function printStatusRun(
   // Only a run reported unreachable has a move to name; `unknown` has none.
   const ownerLine =
     owner === 'unreachable'
-      ? `unreachable — resume: archon workflow resume ${run.id}   abandon: archon workflow abandon ${run.id}`
+      ? `unreachable — resume: ${spellResumeRunCommand(CLI_WORKFLOW_SURFACE, run.id)}   abandon: archon workflow abandon ${run.id}`
       : (owner ?? null);
   if (ownerLine !== null) console.log(`  Owner:  ${ownerLine}`);
   for (const line of runAttentionLines(CLI_WORKFLOW_SURFACE, run)) console.log(`  ${line}`);

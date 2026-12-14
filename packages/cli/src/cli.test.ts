@@ -43,7 +43,7 @@ import { homedir, tmpdir } from 'node:os';
 import { dirname, join, relative } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { sealWorkflowRunConfig } from '@archon/core/config';
-import { isContinueSubcommand, rejectFlags, rejectRunFlagsOnContinue } from './dispatch-guards';
+import { rejectFlags } from './dispatch-guards';
 import { loadCliEnv } from './load-cli-env';
 import { shouldShowUpdateNotice } from './run-cli';
 import { helpEntries } from './help';
@@ -512,30 +512,6 @@ describe('workflow model arguments', () => {
       })
     ).toThrow(/provider/);
   });
-
-  it('rejects run-only flags on every continuation', () => {
-    // Pure pre-dispatch argv guard: a defined message makes main() print to stderr and exit 1.
-    expect(isContinueSubcommand('resume')).toBe(true);
-    for (const [values, flag] of [
-      [{ model: 'large=opus' }, '--model'],
-      [{ input: ['ticket=1'] }, '--input'],
-      [{ 'input-file': ['ticket=ticket.md'] }, '--input-file'],
-      [{ base: 'main' }, '--base'],
-    ] as const) {
-      expect(rejectRunFlagsOnContinue('resume', values)).toContain(
-        `${flag} cannot be used when continuing an existing workflow run`
-      );
-    }
-  });
-
-  it('does not classify fresh runs or queries as continuations', () => {
-    for (const subcommand of ['run', 'list', 'attention', 'answer', undefined]) {
-      expect(isContinueSubcommand(subcommand)).toBe(false);
-      expect(
-        rejectRunFlagsOnContinue(subcommand, { model: 'large=foo', input: ['a=1'], base: 'main' })
-      ).toBeUndefined();
-    }
-  });
 });
 
 describe('workflow answer flag rejection and command discovery', () => {
@@ -909,9 +885,9 @@ describe('flags a command does not read (#7443)', () => {
     expect(rejectFlags(['workflow', 'get', 'r'], { 'workflow-source': 'src' })).toBeDefined();
   });
 
-  it('gives a continuation the run flag refusal that says what the run keeps', () => {
-    expect(rejectFlags(['workflow', 'resume', 'r'], { model: ['large=x'] })).toContain(
-      'The run keeps the model bindings it started with.'
+  it('refuses a run flag on resume with its usage: the run keeps what it started with', () => {
+    expect(rejectFlags(['workflow', 'resume'], { run: 'r', model: ['large=x'] })).toStartWith(
+      '--model does not apply to this command.\nUsage: archon workflow resume --run'
     );
   });
 

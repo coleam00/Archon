@@ -454,7 +454,7 @@ describe('formatPausedGateSection', () => {
     const section = formatPausedGateSection(pausedRun(authoredGate, { isolation: 'container' }));
     expect(section).toContain('answer --ref run-abc:legacy:review --choose accept');
     expect(section).toContain('records the decision but CANNOT continue the run from here');
-    expect(section).toContain('`archon workflow resume run-abc`');
+    expect(section).toContain('`archon workflow resume --run run-abc`');
     expect(section).not.toContain('no separate resume step');
   });
 
@@ -574,7 +574,7 @@ describe('formatPausedGateSection', () => {
 
     expect(section).not.toContain('no separate resume step');
     expect(section).toContain('isolation container');
-    expect(section).toContain('archon workflow resume run-abc');
+    expect(section).toContain('archon workflow resume --run run-abc');
   });
 
   test('does not tell the agent to resolve the gate when it has no route to the verbs', () => {
@@ -675,7 +675,7 @@ describe('formatPausedGateSection', () => {
 
     expect(section).toContain('## Paused, needs attention');
     expect(section).toContain('Re-run the windows check, then resume.');
-    expect(section).toContain('archon workflow resume run-abc');
+    expect(section).toContain('archon workflow resume --run run-abc');
     expect(section).toContain('Abandon it');
     expect(section).not.toContain('Paused Approval Gate');
     expect(section).not.toContain('archon workflow approve');

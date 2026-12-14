@@ -621,7 +621,7 @@ describe('workflowStatusCommand', () => {
     });
     expect(printed).toContain('run-orphan');
     expect(printed).toContain('Owner:  unreachable');
-    expect(printed).toContain('resume: archon workflow resume run-orphan');
+    expect(printed).toContain('resume: archon workflow resume --run run-orphan');
     expect(printed).toContain('abandon: archon workflow abandon run-orphan');
     expect(printed).not.toContain('run-live');
     // The read moved nothing: the row is exactly as the store gave it.
@@ -2245,7 +2245,7 @@ describe('workflowGetCommand', () => {
     expect(consoleSpy).toHaveBeenCalledWith('  Needs attention: Re-run CI, then resume.');
     expect(consoleSpy).toHaveBeenCalledWith('  Occurrence: legacy:rerun-ci');
     expect(consoleSpy).toHaveBeenCalledWith(
-      '  When it is done, resume: `archon workflow resume run-action-human`'
+      '  When it is done, resume: `archon workflow resume --run run-action-human`'
     );
     expect(consoleSpy.mock.calls.flat().join(' ')).not.toContain('Gate:');
   });

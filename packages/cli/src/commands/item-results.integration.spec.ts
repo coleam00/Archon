@@ -100,7 +100,7 @@ test('a resumed run preserves a result_of input that resolved to null at start (
     '--choose',
     'approve',
   ]);
-  await fixture.cli(route.resume, ['workflow', 'resume', String(pausedRun?.id)]);
+  await fixture.cli(route.run, ['workflow', 'run', '--internal-resume-run', String(pausedRun?.id)]);
   const runs = await itemRuns(fixture);
   expect(runs.map(read => [read.workflow, read.status, read.hasResult])).toEqual([
     ['fails-late', 'failed', false],

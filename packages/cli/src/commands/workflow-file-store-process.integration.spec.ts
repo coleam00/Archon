@@ -518,19 +518,17 @@ nodes:
   expect(existsSync(f.trap)).toBe(false);
   expect(existsSync(join(f.home, 'archon.db'))).toBe(false);
 }, 30000);
-test('a refused detached JSON resume prints its refusal and exits 1', async () => {
+test('a refused JSON resume prints its refusal and exits 2', async () => {
   const f = fixture();
   // A folder run registers the project the resume resolves in.
   const started = await cli(f, ['workflow', 'run', 'portable', '--folder', '--no-worktree']);
   expect(started, started.output + started.error).toMatchObject({ code: 0 });
   const id = randomUUID();
-  const result = await cli(f, ['workflow', 'resume', id, '--detach', '--json']);
-  expect(result.code, result.error).toBe(1);
-  expect(JSON.parse(result.output)).toEqual({
+  const result = await cli(f, ['workflow', 'resume', '--run', id, '--json']);
+  expect(result.code, result.error).toBe(2);
+  expect(JSON.parse(result.output)).toMatchObject({
     ok: false,
-    runId: id,
-    action: 'resume',
-    error: `Workflow run not found: ${id}`,
+    refusal: { code: 'unknown_run' },
   });
 }, 30000);
 test('state put --raw reads stdin as text and state get --raw prints the value alone', async () => {

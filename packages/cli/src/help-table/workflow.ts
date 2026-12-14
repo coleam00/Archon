@@ -160,8 +160,9 @@ export const workflowHelp: HelpGroup = {
     {
       command: 'workflow',
       subcommand: 'resume',
-      spec: 'workflow resume <run-id>',
-      description: 'Resume a failed, paused or killed run from completed nodes',
+      spec: 'workflow resume --run <run-id> | --project <project> --item <key>',
+      description:
+        "Resume a failed, paused or killed run from completed nodes, in a background owner\nWith --item: the item's failed or paused run; refuses when several are\nReturns once the run continues; follow it with 'workflow logs <run-id> --follow'\nA refusal exits 2; with --json it prints { ok: false, refusal: { code, message, final } }",
     },
     {
       command: 'workflow',

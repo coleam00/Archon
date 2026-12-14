@@ -28,7 +28,7 @@ import { captureWorkflowCommand } from '../test-support/command';
 import {
   operatorOperationCommand,
   workflowGetCommand,
-  workflowResumeCommand,
+  continueResumedRun,
   workflowRunCommand,
 } from './workflow';
 import { workflowAttentionCommand, type WorkflowAttentionOptions } from './workflow-attention';
@@ -438,7 +438,7 @@ test('a run started and answered by another process reaches the watch from the s
       answeredVia: 'cli',
     });
     // An answer only records; the resume continues the run.
-    expect(await workflowResumeCommand(host, runId)).toBe(0);
+    await continueResumedRun(host, runId);
     const terminal = await watch.next('terminal', ofRun(runId, 'terminal'));
     stdout.take();
     expect(await workflowGetCommand(host, runId, true)).toBe(0);
@@ -539,7 +539,7 @@ test('fan-out questions have independent stream identities and resolve second fi
           reason: 'answered',
         });
         // An answer only records; the resume continues the sub-run.
-        expect(await workflowResumeCommand(host, item.run.id, false, fixture.projectRoot)).toBe(0);
+        await continueResumedRun(host, item.run.id);
       };
       await answer(second, 'defer');
       stdout.take();

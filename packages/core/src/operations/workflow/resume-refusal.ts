@@ -16,10 +16,10 @@ import {
 import { RunLiveOwnerAlreadyOwnedError } from '../../services/run-live-owner';
 
 /**
- * Why a resume left the run unchanged. Each surface projects it with one exhaustive switch,
- * so a new kind fails type-check until every surface handles it. `message` is the reason as
- * an operator reads it; a surface adds only its own framing (a command spelling, an exit
- * code, a status code).
+ * Why a resume left the run unchanged, as the engine decides it. An operator reads it through
+ * the `run_resume` operation, whose one exhaustive projection (`resumeStateRefusal`) gives it
+ * its refusal code and whether it is final; the engine's own paths (wake, chat, dispatch) read
+ * it here. `message` is the reason as an operator reads it.
  *
  * `not_resumable`: the run's status or record cannot continue. `restartCommand` is set when
  *   the refusal is final and the message ends with the command that starts the run again.

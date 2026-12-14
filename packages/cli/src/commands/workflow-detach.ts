@@ -37,7 +37,6 @@ import {
   destinationCorrelationId,
   generatedWorktreeIdentifier,
   getLog,
-  printJsonWriteError,
   resolveRunTranscriptPath,
   withItemHint,
   type RunDestination,
@@ -49,6 +48,8 @@ import {
   DETACHED_RESUME_RECEIPT_FD,
   waitForDetachedResumeReceipt,
 } from '../utils/detached-resume-receipt';
+import type { RunOperationDeps } from '@archon/core/operations/run-operations';
+import type { RunContinuation } from '@archon/core/operations/run-resume-refusal';
 
 const DETACHED_STARTUP_WINDOW_MS = 500;
 const DETACHED_LOG_TAIL_MAX_CHARS = 4_000;
@@ -226,14 +227,17 @@ function openDetachedRunLog(conversationId: string) {
   return { logPath, logFd };
 }
 
-async function confirmDetachedResume(child: ChildProcess, logPath: string | null): Promise<void> {
+async function confirmDetachedResume(
+  child: ChildProcess,
+  logPath: string | null
+): Promise<RunContinuation> {
   const pipe = child.stdio[DETACHED_RESUME_RECEIPT_FD];
   if (!pipe || !('readable' in pipe)) {
     child.unref();
     throw new Error('Detached resume acceptance pipe was not created.');
   }
   try {
-    await waitForDetachedResumeReceipt(child, pipe, (code, signal) =>
+    return await waitForDetachedResumeReceipt(child, pipe, (code, signal) =>
       detachedStartupExitError(code, signal, null)
     );
   } catch (error) {
@@ -246,12 +250,43 @@ async function confirmDetachedResume(child: ChildProcess, logPath: string | null
   }
 }
 
+/**
+ * Continue an admitted resume in a detached owner process, the CLI's `continueRun`: the child
+ * (`workflow run --internal-resume-run <id>`, `continueResumedRun`) owns all state mutation and
+ * execution in its own process group, so killing the shell that launched it cannot strand the
+ * run mid-resume. This resolves with the child's receipt: `ok` once the engine admitted the
+ * run, or the refusal the child met first.
+ *
+ * The child is named by run id, never by this process's argv: an item target was resolved
+ * here, and the child must not select again. It is spawned in the command's `cwd`, never the
+ * run's working path: a container run's working path is a distro path the host cannot spawn in.
+ */
+export function cliContinueRun(cwd: string): RunOperationDeps['continueRun'] {
+  return async run => {
+    const argv = [process.argv[0], process.argv[1], 'workflow', 'run'];
+    const cmd = buildDetachedRunCmd(
+      BUNDLED_IS_BINARY,
+      process.execPath,
+      argv,
+      cwd,
+      ['--internal-resume-run', run.id],
+      process.execArgv
+    );
+    return spawnDetachedOwner(
+      cmd,
+      cwd,
+      run.id,
+      { [DETACHED_LAUNCH_TOKEN_ENV]: '', [DETACHED_RESUME_RECEIPT_ENV]: '1' },
+      confirmDetachedResume
+    );
+  };
+}
+
 export async function spawnDetachedWorkflowRun(
   cwd: string,
   conversationId: string,
   extraArgs: string[],
   runConfigPayload?: string,
-  confirmResume = false,
   launchToken = ''
 ): Promise<string | null> {
   const cmd = buildDetachedRunCmd(
@@ -264,8 +299,42 @@ export async function spawnDetachedWorkflowRun(
       : extraArgs,
     process.execArgv
   );
+  return spawnDetachedOwner(
+    cmd,
+    cwd,
+    conversationId,
+    {
+      [DETACHED_LAUNCH_TOKEN_ENV]: launchToken,
+      [DETACHED_RESUME_RECEIPT_ENV]: '',
+      ...(runConfigPayload
+        ? {
+            // Empty strings preserve meaningful absence: Bun will not fill
+            // these from the target repo's auto-loaded .env.
+            ...resolveDetachedRunEncryptionEnv(),
+          }
+        : {}),
+    },
+    async (child, logPath) => {
+      await waitForDetachedStartup(child, logPath, cmd[0], conversationId);
+      return logPath;
+    }
+  );
+}
 
+/**
+ * Spawn `cmd` as a detached run owner with `env` on top of this process's, its output in a
+ * log of its own, and resolve with what `started` makes of the child once it is spawned. A
+ * receipt pipe is opened when `env` asks the child for one.
+ */
+async function spawnDetachedOwner<T>(
+  cmd: string[],
+  cwd: string,
+  conversationId: string,
+  env: NodeJS.ProcessEnv,
+  started: (child: ChildProcess, logPath: string | null) => Promise<T>
+): Promise<T> {
   const { logPath, logFd } = openDetachedRunLog(conversationId);
+  const receipt = env[DETACHED_RESUME_RECEIPT_ENV] === '1';
 
   try {
     // Node's spawn with `detached: true` puts the child in its own process
@@ -283,21 +352,13 @@ export async function spawnDetachedWorkflowRun(
         // launched from an agent's shell would otherwise inherit its blank ARCHON_HOME.
         ARCHON_HOME: resolve(getArchonHome()),
         [DETACHED_RUN_OWNER_ENV]: '1',
-        [DETACHED_LAUNCH_TOKEN_ENV]: launchToken,
-        [DETACHED_RESUME_RECEIPT_ENV]: confirmResume ? '1' : '',
-        ...(runConfigPayload
-          ? {
-              // Empty strings preserve meaningful absence: Bun will not fill
-              // these from the target repo's auto-loaded .env.
-              ...resolveDetachedRunEncryptionEnv(),
-            }
-          : {}),
+        ...env,
       },
       stdio: [
         'ignore',
         logFd ?? 'ignore',
         logFd ?? 'ignore',
-        ...(confirmResume ? ['pipe' as const] : []),
+        ...(receipt ? ['pipe' as const] : []),
       ],
       detached: true,
       windowsHide: true,
@@ -316,17 +377,12 @@ export async function spawnDetachedWorkflowRun(
     if (child.pid === undefined) {
       throw new Error(`Failed to start detached workflow child (executable: ${cmd[0]})`);
     }
-    if (confirmResume) {
-      await confirmDetachedResume(child, logPath);
-    } else {
-      await waitForDetachedStartup(child, logPath, cmd[0], conversationId);
-    }
+    return await started(child, logPath);
   } finally {
     // The child inherits its own dup of the log fd; close the parent's copy so a
     // synchronous spawn failure (bad execPath, invalid cwd) doesn't leak it.
     closeDetachedRunLog(logFd);
   }
-  return logPath;
 }
 
 /**
@@ -365,85 +421,6 @@ export async function recordDetachedChildStartupFailure(
       'cli.detached_startup_failure_record_failed'
     );
   }
-}
-
-/**
- * The `--detach` front half of `resume`. Validates the run READ-ONLY via `precheck`,
- * then hands the whole command to a detached child that re-invokes the same argv (minus
- * `--detach`/`--json`) and owns ALL state mutation in its own process group — so killing
- * the shell that hosted the parent cannot zombie the run mid-resume. The parent must never
- * call resumeWorkflow itself (mirrors workflowRunCommand's detach shape: the parent does
- * nothing).
- *
- * Spawns with the command's `cwd` (falling back to `process.cwd()`), never the run's
- * working_path: the child re-resolves everything by run-id, and a container run's
- * working_path is a distro path the host cannot spawn into (ENOENT → the detach would
- * silently no-op). Reuses upstream's spawnDetachedWorkflowRun, which rebuilds the child
- * command from process.argv. Success requires engine admission (#2279). Awaiting that
- * boundary keeps a launch failure from arriving after the parent has already printed
- * `{ ok: true }`.
- */
-export async function runDetachedResume(
-  runId: string,
-  json: boolean | undefined,
-  cwd: string | undefined,
-  precheck: () => Promise<WorkflowRun>
-): Promise<number> {
-  try {
-    const run = await precheck();
-    // The caller's --cwd, already resolved by cli.ts — NOT process.cwd(). The
-    // appended --cwd is last-wins on the child's argv, so discarding it here
-    // strands the child in the parent's directory (possibly outside any git
-    // repo) after the parent has already acked success. The run's working_path
-    // is still never a candidate: a container run's working_path is a distro
-    // path the host cannot spawn into, so the child re-resolves by run id.
-    const logPath = await spawnDetachedWorkflowRun(
-      cwd ?? process.cwd(),
-      runId,
-      [],
-      undefined,
-      true
-    );
-    if (json) {
-      // Through writeJsonLine, like every other --json ack: it writes with a
-      // completion callback so a piped consumer can't receive a truncated
-      // document (#2384). console.log does not give that guarantee.
-      await writeJsonLine({
-        ok: true,
-        runId,
-        action: 'resume',
-        detached: true,
-        // The child is spawned WITHOUT --json (buildDetachedRunCmd strips it),
-        // so it takes the inline path and DRIVES THE RUN ONWARD. This is the
-        // opposite of bare `--json`, which withholds continuation on purpose.
-        // Surfaced so an automation knows it does not own continuation here.
-        continues: true,
-        workflowName: run.workflow_name,
-        // null when the log file could not be opened — the child still runs, but
-        // its output is discarded. Same contract as `run --detach`.
-        logPath,
-      });
-      return 0;
-    }
-    console.log(`Started 'resume' for run ${runId} in the background.`);
-    console.log(`Track it with: archon workflow get ${runId}`);
-    if (logPath) {
-      console.log(`Child output: ${logPath}`);
-    } else {
-      // Mirrors `run --detach`: with no log file the child's output is discarded,
-      // so a failure after the startup window leaves no trail to read.
-      console.warn('Warning: could not open a log file — child output will not be captured.');
-    }
-  } catch (error) {
-    // Precheck failures follow each mode's error contract: --json emits the
-    // standard { ok: false } line; human mode throws like the inline path.
-    if (json) {
-      await printJsonWriteError(runId, 'resume', error);
-      return 1;
-    }
-    throw error;
-  }
-  return 0;
 }
 
 /** What a `--detach` launch needs once its pre-flight has passed. */
@@ -497,7 +474,6 @@ export async function launchDetachedRun(launch: DetachedLaunch): Promise<void> {
       destinationCorrelationId(childDestination),
       extraArgs,
       runConfigPayload,
-      false,
       claim.launchToken
     );
   } catch (error) {

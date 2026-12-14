@@ -194,7 +194,7 @@ for (const source of [
       expect(warn.mock.calls[0]).toEqual([
         expect.objectContaining({ runId: run.id, path: join(sourcePath, 'manifest.json') }),
         expect.stringMatching(
-          new RegExp(`archon workflow resume ${run.id}.*archon workflow abandon ${run.id}`)
+          new RegExp(`archon workflow resume --run ${run.id}.*archon workflow abandon ${run.id}`)
         ),
       ]);
     }

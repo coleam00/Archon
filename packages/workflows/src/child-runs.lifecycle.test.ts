@@ -2109,7 +2109,7 @@ nodes:
       .map(call => (call as unknown[])[1] as string)
       .find(message => message.startsWith('⏸ **Blocked on sub-run**'));
     expect(notice).toContain('is still running');
-    expect(notice).toContain(`resume ${child.id}`);
+    expect(notice).toContain(`resume --run ${child.id}`);
   });
 
   it.each([false, true])(

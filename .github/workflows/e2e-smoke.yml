@@ -163,8 +163,9 @@ jobs:
 
           # A container run that changed files pauses at the engine-raised write-back
           # attention wait (apply|discard), with its container stopped and kept.
-          # `answer` records the choice; `resume` carries it out and removes the
-          # container and its volume. Each outcome runs in its own scratch folder.
+          # `answer` records the choice; `resume` hands the run to a background owner
+          # that carries it out and removes the container and its volume, and `wait`
+          # follows it to the end. Each outcome runs in its own scratch folder.
           smoke_outcome() {
             local choice="$1" scratch runs run_id waited occ final marker leaked_c volumes leaked_v
             scratch="$(mktemp -d)"
@@ -190,7 +191,7 @@ jobs:
             occ="$(printf '%s' "$waited" | jq -er '.attention.occurrence')"
 
             bun run cli workflow answer --ref "$run_id:$occ" --choose "$choice" --text "e2e smoke: $choice overlay"
-            bun run cli workflow resume "$run_id"
+            bun run cli workflow resume --run "$run_id"
             final="$(bun run cli workflow wait "$run_id" --json --timeout 300)"
             printf '%s' "$final" | jq -e '.result == "attention" and .attention.kind == "terminal" and .attention.status == "completed"' >/dev/null \
               || { echo "FAIL [$choice]: run did not complete after resume: $final"; exit 1; }

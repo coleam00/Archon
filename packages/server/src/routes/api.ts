@@ -37,6 +37,7 @@ import {
 } from '../services/project-forge';
 import type { ItemTracker } from '@archon/adapters/item-tracker/item-tracker';
 import type { WebPushDestination } from '../services/web-push';
+import { serverContinueRun } from '../services/workflow-resume-service';
 import { createOrchestratorDispatch } from './api-message-dispatch';
 import { identifyOptionalWebUser, requireWebUser, resolveAuthContext } from './api-request-auth';
 import { registerArtifactRoutes } from './api.artifacts';
@@ -182,6 +183,7 @@ export function registerApiRoutes(
     // server's trigger host at its next continuation tick, or by another host's drain.
     ...refusedStartDeps({ deps: createWorkflowDeps(), records: createWorkflowHostStore() }),
     runTargets: { store: workflowStore, codebases: hostStore.codebases },
+    continueRun: serverContinueRun(webAdapter),
     drainQueuedStarts,
     capacity: {
       store: createWorkflowStore(),
@@ -196,7 +198,7 @@ export function registerApiRoutes(
   );
   registerDashboardRunsRoute(app);
   registerConversationProcessingRoute(app, { lockManager });
-  registerRunControlRoutes(app, { operations, webAdapter });
+  registerRunControlRoutes(app, operations);
   registerRunCleanupRoutes(app, operations);
   registerWorkflowRunReadRoutes(app);
   registerMetricsRoute(app, createWorkflowStore());

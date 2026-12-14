@@ -396,6 +396,9 @@ mock.module('./services/workflow-resume-service', () => ({
   workflowResumeTargetForRun: async (): Promise<never> => {
     throw new Error('No resume expected during boot');
   },
+  serverContinueRun: () => async (): Promise<never> => {
+    throw new Error('No resume expected during boot');
+  },
 }));
 const mockAssertWebAuthAtBoot = mock((): void => undefined);
 mock.module('./auth', () => ({

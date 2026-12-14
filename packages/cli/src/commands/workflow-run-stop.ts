@@ -3,6 +3,7 @@
  * its human lines. The run-id and `--item` forms share them, so both handle a run, and a
  * live owner, the same way.
  */
+import { CLI_WORKFLOW_SURFACE, spellResumeRunCommand } from '@archon/workflows/deps';
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
 import {
   describeAbandonOwner,
@@ -53,7 +54,7 @@ export function runTreeCancellationWarnings(
     ...(blockedParentRunId
       ? [
           `Warning: parent run ${blockedParentRunId} was blocked on this sub-run and stays paused.`,
-          `  Resume it so it reads this sub-run's outcome (archon workflow resume ${blockedParentRunId}) or abandon it too.`,
+          `  Resume it so it reads this sub-run's outcome (${spellResumeRunCommand(CLI_WORKFLOW_SURFACE, blockedParentRunId)}) or abandon it too.`,
         ]
       : []),
   ];

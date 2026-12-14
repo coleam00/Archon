@@ -1,3 +1,4 @@
+import { CLI_WORKFLOW_SURFACE, spellResumeRunCommand } from '@archon/workflows/deps';
 import { foregroundCaller } from '../utils/calling-node';
 import type { OwnedRunLease } from '../utils/owned-run-lease';
 import { cliUserIdOf } from '../utils/cli-user';
@@ -398,7 +399,7 @@ function preparationFailedError(workflowName: string, runId: string, err: Error)
   }
   return new Error(
     `Workflow '${workflowName}' failed while preparing its resumed run — ${err.message}\n` +
-      `The run is marked failed; resume it with: archon workflow resume ${runId}`,
+      `The run is marked failed; resume it with: ${spellResumeRunCommand(CLI_WORKFLOW_SURFACE, runId)}`,
     { cause: err }
   );
 }
@@ -480,7 +481,7 @@ async function settleRun(
   // TERMINAL run whose write-back never resolved (e.g. a partial applyChanges threw
   // → run failed with pending_writeback still un-applied). Destroying then would
   // silently discard the changes despite the "reconcile manually" message. A failed
-  // run stays resumable, so `archon workflow resume <id>` re-runs the apply.
+  // run stays resumable, so `archon workflow resume --run <id>` re-runs the apply.
   let unresolvedWriteback = false;
   // Kept until the lookup below proves it may go: a signal mid-lookup must not
   // destroy an overlay that may be the only copy of the changes.

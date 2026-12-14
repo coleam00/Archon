@@ -127,7 +127,7 @@ describe('workflowWaitCommand', () => {
     expect(code).toBe(0);
     const printed = consoleSpy.mock.calls.flat().join(' ');
     expect(printed).toContain('Re-run CI, then resume.');
-    expect(printed).toContain(`archon workflow resume ${FULL_ID}`);
+    expect(printed).toContain(`archon workflow resume --run ${FULL_ID}`);
   });
 
   it('names how to answer a multi_select attention wait at its occurrence', async () => {

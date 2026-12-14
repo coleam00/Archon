@@ -23,7 +23,7 @@ export const REMOVED_WORKFLOW_SUBCOMMANDS: readonly RemovedCommand[] = [
   { name: 'status', instead: [cli('status')] },
   { name: 'get', instead: [cli('get <run-id>')] },
   { name: 'cancel', instead: [cli('cancel --run <run-id>')] },
-  { name: 'resume', instead: [cli('resume <run-id>')] },
+  { name: 'resume', instead: [cli('resume --run <run-id>')] },
   { name: 'abandon', instead: [cli('abandon <run-id>')] },
   ...['approve', 'reject', 'respond'].map(name => ({ name, instead: [ANSWER_BY_REF] })),
 ];

@@ -255,7 +255,7 @@ export function attentionConformance(host: ConformanceHost): void {
           runId,
           continues: false,
           cancelled: false,
-          resumeCommand: `archon workflow resume ${runId}`,
+          resumeCommand: `archon workflow resume --run ${runId}`,
         },
       });
       // The wait records the answer in its form, for the next node to read.

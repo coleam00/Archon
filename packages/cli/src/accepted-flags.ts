@@ -50,6 +50,8 @@ const WORKFLOW_RUN_FLAGS = [
   'internal-detached-run-config',
   'internal-detached-run-id',
   'internal-detached-worktree-identifier',
+  // The run a resume's detached owner continues (`cliContinueRun`, workflow-detach.ts).
+  'internal-resume-run',
 ] as const satisfies Flags;
 
 /** The item writes that name their item by `--item <key>` or `--item-of <run-id>`. */
@@ -172,7 +174,6 @@ export const COMMAND_FLAGS: Readonly<Record<string, Flags>> = {
   'workflow priority': [...ITEM_TARGET, 'clear'],
   'workflow reset-sessions': ['scope', 'node', 'yes'],
   'workflow result': [CHAT, 'project-of'],
-  'workflow resume': [CHAT, 'detach'],
   'workflow rule': [CHAT, 'item', 'withdraw', 'as'],
   'workflow run': WORKFLOW_RUN_FLAGS,
   'workflow runs': [CHAT, 'all', 'status', 'limit', 'open', 'item', 'item-of', 'throughput'],

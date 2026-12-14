@@ -307,7 +307,7 @@ export class ResumeOutcomeUnknownError extends Error {
     super(
       `Run ${runId} is not continued by itself: ${cause}. It stays ${status}.${rerun} ` +
         `Check what ${them} did, then resume it by hand with ` +
-        `archon workflow resume ${runId}, or abandon it with archon workflow abandon ${runId}.`
+        `archon workflow resume --run ${runId}, or abandon it with archon workflow abandon ${runId}.`
     );
     this.name = 'ResumeOutcomeUnknownError';
   }

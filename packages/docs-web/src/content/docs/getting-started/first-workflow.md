@@ -312,7 +312,7 @@ archon workflow answer --ref <ref> --choose approve --text "Keep the flag handli
 
 The ref is `<run-id>:<occurrence>`, and `archon workflow attention` prints the full command for each choice. To stop the run instead, answer `--choose reject --text "Too broad"`. The answer's text reaches the next node as `$approve-plan.output.text`.
 
-The answer is recorded and the command returns; it does not run the next node in your terminal. A running `archon serve` or `archon workflow wake` on the same database continues the run. Without one, continue it yourself with `archon workflow resume <run-id>`.
+The answer is recorded and the command returns; it does not run the next node in your terminal. A running `archon serve` or `archon workflow wake` on the same database continues the run. Without one, continue it yourself with `archon workflow resume --run <run-id>`.
 
 Use `archon workflow get <run-id> --verbose` to check the run and each node's status. A continuation host may still be running the work when you look. Wait for the run to finish before expecting the implementation's commits on `feat/version-flag`.
 

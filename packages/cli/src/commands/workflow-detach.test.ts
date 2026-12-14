@@ -20,20 +20,20 @@ import { buildAiProfile } from '@archon/workflows/model-validation';
 import type { PreparedRunAiConfiguration } from '@archon/workflows/run-preflight';
 import { providerRegistry } from '@archon/providers';
 import { describe, it, expect, beforeEach, afterEach, spyOn, mock, jest } from 'bun:test';
-import { appendFileSync, chmodSync, mkdirSync, mkdtempSync } from 'node:fs';
+import { appendFileSync } from 'node:fs';
 import * as childProcess from 'node:child_process';
 import * as fs from 'node:fs';
 import { PassThrough } from 'node:stream';
-import { DETACHED_RESUME_RECEIPT } from '../utils/detached-resume-receipt';
-import { homedir, tmpdir } from 'node:os';
+import { detachedResumeReceipt } from '../utils/detached-resume-receipt';
+import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { getArchonHome, isDocker } from '@archon/paths';
-import { removeTempTree, trackTempRoots } from '@archon/paths/test-utils';
 import { makeTestWorkflowWithSource } from '@archon/workflows/test-utils';
-import { workflowResumeCommand } from './workflow-control';
 import { workflowRunCommand } from './workflow-run-owned';
+import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import {
   buildDetachedRunCmd,
+  cliContinueRun,
   resolveDetachedRunEncryptionEnv,
   spawnDetachedWorkflowRun,
 } from './workflow-detach';
@@ -1482,187 +1482,73 @@ describe('workflowRunCommand — detached child adopts the pre-created run (#287
   });
 });
 
-describe('workflowResumeCommand — detach', () => {
-  const trackTempRoot = trackTempRoots();
-  let consoleSpy: ReturnType<typeof spyOn>;
-  let warnSpy: ReturnType<typeof spyOn>;
-  let stdoutSpy: ReturnType<typeof spyOn>;
-
-  beforeEach(() => {
-    jest.useFakeTimers();
-    consoleSpy = spyOn(console, 'log').mockImplementation(() => {});
-    warnSpy = spyOn(console, 'warn').mockImplementation(() => {});
-    stdoutSpy = spyOnJsonStdout();
-  });
-
-  afterEach(() => {
-    jest.useRealTimers();
-    consoleSpy.mockRestore();
-    warnSpy.mockRestore();
-    stdoutSpy.mockRestore();
-  });
-
-  // working_path is deliberately a distro-style path: the child must spawn with
-  // the PARENT's cwd (it re-resolves by run-id), because a container run's
-  // working_path is unreachable on the host and would ENOENT the spawn.
-  const pausedRun = {
-    origin: { conversationId: 'conv-123' },
+describe('cliContinueRun', () => {
+  // working_path is deliberately a distro-style path: the child must spawn in the command's
+  // cwd (it resolves the run by id), because a container run's working_path is unreachable
+  // on the host and would ENOENT the spawn.
+  const failedRun = {
     id: 'run-123',
-    status: 'paused',
+    status: 'failed',
     workflow_name: 'assist',
     working_path: '/distro/only/path',
-    conversation_id: 'conv-123',
-    user_message: 'hello',
-    metadata: { approval: { nodeId: 'gate', message: 'Approve?' } },
-    files_retired_at: null,
-  };
+  } as unknown as WorkflowRun;
 
-  it('resume --detach refuses a run with no recorded working path and spawns nothing', async () => {
-    const workflowDb = await import('@archon/core/db/workflows');
-    (workflowDb.getWorkflowRun as ReturnType<typeof mock>).mockResolvedValueOnce({
-      ...pausedRun,
-      status: 'failed',
-      working_path: null,
-    });
-    const child = createDetachedChildFixture();
-    const spawnSpy = spyOn(Bun, 'spawn').mockReturnValue(child.child);
-    try {
-      await expect(
-        workflowResumeCommand(createTestWorkflowHost(), 'run-123', undefined, undefined, true)
-      ).rejects.toThrow('failed before its checkout was prepared');
-      expect(spawnSpy.mock.calls.length).toBe(0);
-    } finally {
-      spawnSpy.mockRestore();
-    }
-  });
-
-  it('resume --detach refuses a run whose worktree is gone and spawns nothing (#4090)', async () => {
-    const workflowDb = await import('@archon/core/db/workflows');
-    (workflowDb.getWorkflowRun as ReturnType<typeof mock>).mockResolvedValueOnce({
-      ...pausedRun,
-      status: 'failed',
-      working_path: join(tmpdir(), 'archon-removed-worktree-4090'),
-    });
-    const child = createDetachedChildFixture();
-    const spawnSpy = spyOn(Bun, 'spawn').mockReturnValue(child.child);
-    try {
-      await expect(
-        workflowResumeCommand(createTestWorkflowHost(), 'run-123', undefined, undefined, true)
-      ).rejects.toThrow('its working path no longer exists');
-      expect(spawnSpy.mock.calls.length).toBe(0);
-    } finally {
-      spawnSpy.mockRestore();
-    }
-  });
-
-  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
-    'resume --detach reports an unreadable worktree as a filesystem error, not as removed (#4090)',
-    async () => {
-      const root = mkdtempSync(join(tmpdir(), 'archon-unreadable-worktree-'));
-      const workingPath = join(root, 'worktree');
-      mkdirSync(workingPath);
-      chmodSync(root, 0o000);
-      const workflowDb = await import('@archon/core/db/workflows');
-      (workflowDb.getWorkflowRun as ReturnType<typeof mock>).mockResolvedValueOnce({
-        ...pausedRun,
-        status: 'failed',
-        working_path: workingPath,
-      });
-      const child = createDetachedChildFixture();
-      const spawnSpy = spyOn(Bun, 'spawn').mockReturnValue(child.child);
-      try {
-        await expect(
-          workflowResumeCommand(createTestWorkflowHost(), 'run-123', undefined, undefined, true)
-        ).rejects.toMatchObject({ code: 'EACCES' });
-        expect(spawnSpy.mock.calls.length).toBe(0);
-      } finally {
-        spawnSpy.mockRestore();
-        chmodSync(root, 0o700);
-        await removeTempTree(root);
-      }
-    }
-  );
-
-  it('resume --detach spawns a detached child (minus --detach) and does NOT execute in the parent', async () => {
-    const workflowDb = await import('@archon/core/db/workflows');
+  it('names the child by run id, never by its own argv, and answers with its receipt', async () => {
     const { executeWorkflow } = await import('@archon/workflows/executor');
-    // resume validates read-only via resumeWorkflowOp, which reads getWorkflowRun;
-    // a failed run is resumable.
-    (workflowDb.getWorkflowRun as ReturnType<typeof mock>).mockResolvedValueOnce({
-      ...pausedRun,
-      status: 'failed',
-      working_path: trackTempRoot(mkdtempSync(join(tmpdir(), 'archon-resume-detach-'))),
-    });
-
     const execBefore = (executeWorkflow as ReturnType<typeof mock>).mock.calls.length;
     const child = new childProcess.ChildProcess();
     const receipt = new PassThrough();
     Object.defineProperty(child, 'stdio', { value: [null, null, null, receipt] });
     Object.defineProperty(child, 'pid', { value: 12345 });
+    spyOn(child, 'unref').mockImplementation(() => child);
     const spawnSpy = spyOn(childProcess, 'spawn').mockReturnValue(child);
     const savedArgv = process.argv;
-    process.argv = ['bun', '/abs/cli.ts', 'workflow', 'resume', 'run-123', '--detach'];
-
-    let spawnCmd: string[] = [];
+    // An item target: the child must not select again.
+    process.argv = ['bun', '/abs/cli.ts', 'workflow', 'resume', '--project', 'p', '--item', 'k'];
+    const refusal = {
+      code: 'item_held',
+      message: 'Run r-9 holds the item.',
+      final: false,
+      holderRunId: 'r-9',
+    } as const;
     try {
-      const commandPromise = workflowResumeCommand(
-        createTestWorkflowHost(),
-        'run-123',
-        undefined,
-        undefined,
-        true
-      );
+      const continued = cliContinueRun('/launch/cwd')(failedRun, { kind: 'operator' });
       for (let attempt = 0; attempt < 200 && spawnSpy.mock.calls.length === 0; attempt++) {
         await Promise.resolve();
       }
-      expect(spawnSpy).toHaveBeenCalledTimes(1);
-      jest.advanceTimersByTime(501);
-      await Promise.resolve();
-      await Promise.resolve();
-      expect(consoleSpy).not.toHaveBeenCalledWith(
-        "Started 'resume' for run run-123 in the background."
-      );
-      receipt.write(DETACHED_RESUME_RECEIPT);
-      await commandPromise;
-      spawnCmd = [...(spawnSpy.mock.calls[0][1] ?? [])];
+      receipt.write(detachedResumeReceipt({ ok: false, refusal }));
+      expect(await continued).toEqual({ ok: false, refusal });
+      const [, args, options] = spawnSpy.mock.calls[0] as [string, string[], { cwd: string }];
+      expect(args).toEqual([
+        '/abs/cli.ts',
+        'workflow',
+        'run',
+        '--cwd',
+        '/launch/cwd',
+        '--internal-resume-run',
+        'run-123',
+      ]);
+      expect(options.cwd).toBe('/launch/cwd');
     } finally {
       process.argv = savedArgv;
       spawnSpy.mockRestore();
       receipt.destroy();
     }
-
-    expect(spawnCmd).not.toContain('--detach');
-    expect(spawnCmd).toContain('resume');
-    expect(spawnCmd).toContain('run-123');
     expect((executeWorkflow as ReturnType<typeof mock>).mock.calls.length).toBe(execBefore);
   });
 
-  it('resume --detach fails fast with the executable when the child fails to spawn', async () => {
-    const workflowDb = await import('@archon/core/db/workflows');
-    (workflowDb.getWorkflowRun as ReturnType<typeof mock>).mockResolvedValueOnce({
-      ...pausedRun,
-      status: 'failed',
-      working_path: trackTempRoot(mkdtempSync(join(tmpdir(), 'archon-resume-detach-'))),
-    });
-
+  it('fails fast with the executable when the child fails to spawn', async () => {
     // Bun's failed spawn: no pid and no receipt pipe; the ENOENT arrives later as an event.
     const child = new childProcess.ChildProcess();
     Object.defineProperty(child, 'stdio', { value: [null, null, null, null] });
     const spawnSpy = spyOn(childProcess, 'spawn').mockReturnValue(child);
-    const savedArgv = process.argv;
-    process.argv = ['bun', '/abs/cli.ts', 'workflow', 'resume', 'run-123', '--detach'];
-
     try {
-      await expect(
-        workflowResumeCommand(createTestWorkflowHost(), 'run-123', undefined, undefined, true)
-      ).rejects.toThrow(/Failed to start detached workflow child \(executable: /);
+      await expect(cliContinueRun('/launch/cwd')(failedRun, { kind: 'operator' })).rejects.toThrow(
+        /Failed to start detached workflow child \(executable: /
+      );
     } finally {
-      process.argv = savedArgv;
       spawnSpy.mockRestore();
     }
-    expect(consoleSpy).not.toHaveBeenCalledWith(
-      "Started 'resume' for run run-123 in the background."
-    );
   });
 });
 

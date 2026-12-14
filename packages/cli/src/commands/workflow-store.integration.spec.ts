@@ -141,7 +141,7 @@ nodes:
     const {
       workflowRunCommand,
       operatorOperationCommand,
-      workflowResumeCommand,
+      continueResumedRun,
       workflowGetCommand,
       workflowRunsCommand,
       workflowStatusCommand,
@@ -205,7 +205,7 @@ nodes:
       decision: 'approve',
       text: 'Ship it',
     });
-    await workflowResumeCommand(host, paused.id, false, project);
+    await continueResumedRun(host, paused.id);
     const completed = await store.getWorkflowRun(paused.id);
     expect(completed?.status).toBe('completed');
     expect((await store.listWorkflowRuns()).total).toBe(1);
@@ -492,17 +492,17 @@ test('workflow run names the cancel node that ended the run and exits 0', async 
   }
 }, 30_000);
 
-test('workflow resume names the cancel node the resumed run reached and exits 0', async () => {
+test('a resumed run names the cancel node it reached and settles without an error', async () => {
   // The first attempt fails and leaves `once` behind, so the resumed attempt passes `go`.
-  const { host, project, runId, log } = await runHalted(
+  const { host, runId, log } = await runHalted(
     '  - id: go\n    bash: "test -f once || { touch once; exit 1; }"\n' + STOP
   );
   try {
     expect((await host.deps.store.getWorkflowRun(runId))?.status).toBe('failed');
     log.mockClear();
-    const { workflowResumeCommand } = await import('./workflow');
-    const resumed = await outcomeOf(workflowResumeCommand(host, runId, false, project));
-    expect(resumed).toBe(0);
+    const { continueResumedRun } = await import('./workflow');
+    const resumed = await outcomeOf(continueResumedRun(host, runId));
+    expect(resumed).toBeUndefined();
     expect((await host.deps.store.getWorkflowRun(runId))?.status).toBe('cancelled');
     expect(seen(log, resumed)).toContain(ENDED);
   } finally {

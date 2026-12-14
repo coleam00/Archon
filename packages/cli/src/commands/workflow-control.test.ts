@@ -21,8 +21,12 @@ import { hostname, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { removeTempTree, trackTempRoots } from '@archon/paths/test-utils';
 import { makeTestWorkflowWithSource } from '@archon/workflows/test-utils';
-import { workflowResumeCommand, workflowAbandonCommand } from './workflow-control';
-import { ResumeCheckoutReleasedError } from '@archon/workflows/store';
+import * as fs from 'node:fs';
+import { continueResumedRun, workflowAbandonCommand } from './workflow-control';
+import {
+  DETACHED_RESUME_RECEIPT_ENV,
+  DETACHED_RESUME_RECEIPT_FD,
+} from '../utils/detached-resume-receipt';
 
 /** Each discovery call's path, and whether it judged an already admitted run. */
 function discoveries(spy: ReturnType<typeof mock>): { cwd: unknown; admitted: boolean }[] {
@@ -170,50 +174,11 @@ describe('write command --json output', () => {
     expect(parsed.ok).toBe(false);
     expect(parsed.error).toContain('Workflow run not found');
   });
-
-  it('resume --json validates resumability without executing (executed:false)', async () => {
-    const workflowDb = await import('@archon/core/db/workflows');
-    const discovery = await import('@archon/workflows/workflow-discovery');
-    (workflowDb.getWorkflowRun as ReturnType<typeof mock>).mockResolvedValueOnce({
-      id: 'run-rs',
-      workflow_name: 'implement',
-      status: 'failed',
-      working_path: CHECKOUT,
-    });
-    const discoverSpy = discovery.discoverWorkflowsWithConfig as ReturnType<typeof mock>;
-    discoverSpy.mockClear();
-
-    const exitCode = await workflowResumeCommand(createTestWorkflowHost(), 'run-rs', true);
-
-    expect(exitCode).toBe(0);
-    const parsed = JSON.parse(firstJsonPayload(stdoutSpy)) as Record<string, unknown>;
-    expect(parsed).toMatchObject({
-      ok: true,
-      runId: 'run-rs',
-      action: 'resume',
-      executed: false,
-      status: 'failed',
-    });
-    expect(discoverSpy).not.toHaveBeenCalled();
-  });
-
-  it('resume --json exits nonzero with {ok:false} on a not-found run', async () => {
-    const workflowDb = await import('@archon/core/db/workflows');
-    (workflowDb.getWorkflowRun as ReturnType<typeof mock>).mockResolvedValueOnce(null);
-
-    const exitCode = await workflowResumeCommand(createTestWorkflowHost(), 'missing', true);
-
-    expect(exitCode).toBe(1);
-    expect(JSON.parse(firstJsonPayload(stdoutSpy))).toMatchObject({
-      ok: false,
-      action: 'resume',
-    });
-  });
 });
 
 describe('control commands on an unknown run', () => {
   it.each([
-    ['resume', workflowResumeCommand],
+    ['resume', continueResumedRun],
     ['abandon', workflowAbandonCommand],
   ] as const)('%s throws when the run is not found', async (_, command) => {
     const workflowDb = await import('@archon/core/db/workflows');
@@ -224,7 +189,7 @@ describe('control commands on an unknown run', () => {
   });
 });
 
-describe('workflowResumeCommand', () => {
+describe('continueResumedRun', () => {
   const trackTempRoot = trackTempRoots();
   let consoleSpy: ReturnType<typeof spyOn>;
 
@@ -245,7 +210,7 @@ describe('workflowResumeCommand', () => {
       status: 'completed',
     });
 
-    await expect(workflowResumeCommand(createTestWorkflowHost(), 'run-1')).rejects.toThrow(
+    await expect(continueResumedRun(createTestWorkflowHost(), 'run-1')).rejects.toThrow(
       "Cannot resume run with status 'completed'"
     );
   });
@@ -261,7 +226,7 @@ describe('workflowResumeCommand', () => {
       metadata: {},
     });
 
-    await expect(workflowResumeCommand(createTestWorkflowHost(), 'run-no-path')).rejects.toThrow(
+    await expect(continueResumedRun(createTestWorkflowHost(), 'run-no-path')).rejects.toThrow(
       'Start it again with: archon workflow run --supersedes run-no-path'
     );
   });
@@ -277,57 +242,41 @@ describe('workflowResumeCommand', () => {
     };
     (workflowDb.getWorkflowRun as ReturnType<typeof mock>).mockResolvedValueOnce(cancelled);
 
-    await expect(workflowResumeCommand(createTestWorkflowHost(), 'run-gone')).rejects.toThrow(
+    await expect(continueResumedRun(createTestWorkflowHost(), 'run-gone')).rejects.toThrow(
       'with: archon workflow run --supersedes run-gone'
     );
-
-    const stdoutSpy = spyOnJsonStdout();
-    try {
-      (workflowDb.getWorkflowRun as ReturnType<typeof mock>).mockResolvedValueOnce(cancelled);
-      expect(await workflowResumeCommand(createTestWorkflowHost(), 'run-gone', true)).toBe(1);
-      expect(JSON.parse(firstJsonPayload(stdoutSpy))).toMatchObject({
-        ok: false,
-        action: 'resume',
-        restartCommand: 'archon workflow run --supersedes run-gone',
-      });
-    } finally {
-      stdoutSpy.mockRestore();
-    }
   });
 
-  it.each([
-    ['a top-level run', null, 'run-top'],
-    ['a sub-run', 'run-parent', 'run-parent'],
-  ] as const)(
-    'resume --json of %s whose checkout was released refuses, carrying the restart its text names',
-    async (_, parent, restarted) => {
-      const workflowDb = await import('@archon/core/db/workflows');
-      const runId = parent === null ? 'run-top' : 'run-child';
-      (workflowDb.getWorkflowRun as ReturnType<typeof mock>).mockResolvedValueOnce({
-        id: runId,
-        workflow_name: 'implement',
-        status: 'failed',
-        working_path: '/tmp/test-worktree',
-        parent_run_id: parent,
-        metadata: {},
+  it('sends its launcher the refusal it meets, typed, before it exits', async () => {
+    const workflowDb = await import('@archon/core/db/workflows');
+    (workflowDb.getWorkflowRun as ReturnType<typeof mock>).mockResolvedValueOnce({
+      id: 'run-gone',
+      workflow_name: 'implement',
+      status: 'cancelled',
+      parent_run_id: null,
+      metadata: {},
+    });
+    const write = spyOn(fs, 'writeFileSync').mockImplementation(() => {});
+    const close = spyOn(fs, 'closeSync').mockImplementation(() => {});
+    process.env[DETACHED_RESUME_RECEIPT_ENV] = '1';
+    try {
+      await expect(continueResumedRun(createTestWorkflowHost(), 'run-gone')).rejects.toThrow();
+      const [fd, line] = write.mock.calls[0] as [number, string];
+      expect(fd).toBe(DETACHED_RESUME_RECEIPT_FD);
+      expect(JSON.parse(line)).toMatchObject({
+        ok: false,
+        refusal: {
+          code: 'not_resumable',
+          final: true,
+          restartCommand: 'archon workflow run --supersedes run-gone',
+        },
       });
-      const host = createTestWorkflowHost();
-      host.deps.store.readCheckoutRefusal = async id =>
-        new ResumeCheckoutReleasedError(id, 'failed', true, parent);
-      const stdoutSpy = spyOnJsonStdout();
-      try {
-        expect(await workflowResumeCommand(host, runId, true)).toBe(1);
-        const json = JSON.parse(firstJsonPayload(stdoutSpy)) as Record<string, unknown>;
-        const command = `archon workflow run --supersedes ${restarted}`;
-        expect(json).toMatchObject({ ok: false, action: 'resume', restartCommand: command });
-        expect(json.error).toContain(command);
-        // A sub-run restarted alone runs outside its parent: it is never offered its own.
-        expect(json.error).not.toContain('--supersedes run-child');
-      } finally {
-        stdoutSpy.mockRestore();
-      }
+    } finally {
+      Reflect.deleteProperty(process.env, DETACHED_RESUME_RECEIPT_ENV);
+      write.mockRestore();
+      close.mockRestore();
     }
-  );
+  });
 
   it('forwards the codebase recorded on the run to the resumed run', async () => {
     const workflowDb = await import('@archon/core/db/workflows');
@@ -348,7 +297,7 @@ describe('workflowResumeCommand', () => {
     });
     const runSpy = spyOn(runOwned, 'workflowRunCommand').mockResolvedValueOnce(undefined);
     try {
-      await workflowResumeCommand(createTestWorkflowHost(), 'run-1');
+      await continueResumedRun(createTestWorkflowHost(), 'run-1');
       expect(runSpy.mock.calls[0]?.[4]).toMatchObject({ resume: true, codebaseId: 'cb-existing' });
     } finally {
       runSpy.mockRestore();
@@ -377,7 +326,7 @@ describe('workflowResumeCommand', () => {
     const discoverSpy = workflowDiscovery.discoverWorkflowsWithConfig as ReturnType<typeof mock>;
     discoverSpy.mockClear();
 
-    await expect(workflowResumeCommand(createTestWorkflowHost(), 'run-err')).rejects.toThrow(
+    await expect(continueResumedRun(createTestWorkflowHost(), 'run-err')).rejects.toThrow(
       "Failed to load codebase 'cb-bad' for workflow run 'run-err'"
     );
 
@@ -403,7 +352,7 @@ describe('workflowResumeCommand', () => {
     discoverSpy.mockClear();
 
     await expect(
-      workflowResumeCommand(createTestWorkflowHost(), 'run-missing-codebase')
+      continueResumedRun(createTestWorkflowHost(), 'run-missing-codebase')
     ).rejects.toThrow("references codebase 'cb-missing', but that codebase no longer exists");
     expect(discoveries(discoverSpy).map(call => call.cwd)).not.toContain(CHECKOUT);
   });
@@ -436,7 +385,7 @@ describe('workflowResumeCommand', () => {
     discoverSpy.mockResolvedValueOnce({ workflows: [], errors: [] });
 
     try {
-      await workflowResumeCommand(createTestWorkflowHost(), 'run-1663');
+      await continueResumedRun(createTestWorkflowHost(), 'run-1663');
     } catch {
       // downstream failure is acceptable — we only need to assert the discovery cwd
     }
@@ -468,7 +417,7 @@ describe('workflowResumeCommand', () => {
     discoverSpy.mockResolvedValueOnce({ workflows: [], errors: [] });
 
     try {
-      await workflowResumeCommand(createTestWorkflowHost(), 'run-no-codebase');
+      await continueResumedRun(createTestWorkflowHost(), 'run-no-codebase');
     } catch {
       // downstream failure is acceptable
     }
@@ -506,7 +455,7 @@ describe('workflowResumeCommand', () => {
     (codebaseDb.findCodebaseByPathPrefix as ReturnType<typeof mock>).mockClear();
     (registerRepository as ReturnType<typeof mock>).mockClear();
     try {
-      await workflowResumeCommand(createTestWorkflowHost(), 'run-2127').catch(() => {
+      await continueResumedRun(createTestWorkflowHost(), 'run-2127').catch(() => {
         // Only the codebase resolution is under test; what runs after it is not.
       });
       expect(exact).toHaveBeenCalledWith('/registered/root');
@@ -533,7 +482,7 @@ describe('workflowResumeCommand', () => {
     const findRepoRoot = git.findRepoRoot as ReturnType<typeof mock>;
     findRepoRoot.mockClear();
 
-    await expect(workflowResumeCommand(createTestWorkflowHost(), 'run-4090')).rejects.toThrow(
+    await expect(continueResumedRun(createTestWorkflowHost(), 'run-4090')).rejects.toThrow(
       'its working path no longer exists'
     );
     expect(findRepoRoot).not.toHaveBeenCalled();

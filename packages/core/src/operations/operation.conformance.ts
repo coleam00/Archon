@@ -173,6 +173,13 @@ export function runOperatorConformance(
         // No surface starts what a retry writes here; its host's drain would.
         ...refusedStartDeps({ deps: { ...createWorkflowDeps(), store }, records }),
         runTargets: { store, codebases: records.codebases },
+        // The store's real claim of the run, so a lost claim is a real conflict; nothing
+        // executes the run afterwards. A running run resumes only under a live-owner lease,
+        // which nothing here opens, so the fixtures resume failed and paused runs.
+        continueRun: async run => {
+          await store.resumeWorkflowRun(run.id);
+          return { ok: true };
+        },
         // A real drain of one host; an admitted start is left pending, as nothing executes it.
         drainQueuedStarts: async () => {
           await drainResourceStartHost({

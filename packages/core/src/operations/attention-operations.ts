@@ -11,7 +11,7 @@ import {
   attentionQueueItemSchema,
   attentionQueueItemVariants,
 } from '@archon/workflows/attention-queue';
-import { CLI_WORKFLOW_SURFACE, spellWorkflowCommand } from '@archon/workflows/deps';
+import { CLI_WORKFLOW_SURFACE, spellResumeRunCommand } from '@archon/workflows/deps';
 import type { StartReceiptInspection } from '@archon/workflows/resource-start-store';
 import {
   sourceReceiptOutcomeSchema,
@@ -396,10 +396,7 @@ async function answerOutcome(
           ...(result.continues || result.cancelled
             ? {}
             : {
-                resumeCommand: spellWorkflowCommand(
-                  CLI_WORKFLOW_SURFACE,
-                  `resume ${result.item.run.id}`
-                ),
+                resumeCommand: spellResumeRunCommand(CLI_WORKFLOW_SURFACE, result.item.run.id),
               }),
         },
       };

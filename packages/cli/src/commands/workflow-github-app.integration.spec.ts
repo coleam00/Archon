@@ -742,7 +742,7 @@ test('cold CLI resume resolves credentials again from captured workflow source',
   if (!failed) throw new Error('Fixture run missing');
   expect(failed.status).toBe('failed');
   writeFileSync(join(f.project, 'allow'), 'ready');
-  const resumed = await cliRoute(f, ['workflow', 'resume', failed.id]);
+  const resumed = await cliRoute(f, ['workflow', 'run', '--internal-resume-run', failed.id]);
   expect(resumed.status, resumed.output).toBe(0);
   expect(markers(f)).toBe('bash\nscript\n');
   expectPushedAsApp(f);
@@ -783,7 +783,7 @@ test('an attention answer by ref, then resume, initializes App auth for the resu
     'ship it',
   ]);
   expect(answered.status, answered.output).toBe(0);
-  const resumed = await cliRoute(f, ['workflow', 'resume', paused.id]);
+  const resumed = await cliRoute(f, ['workflow', 'run', '--internal-resume-run', paused.id]);
   expect(resumed.status, resumed.output).toBe(0);
   expect(row(f)?.status).toBe('completed');
   expect(markers(f)).toBe('bash\nscript\n');
@@ -801,7 +801,7 @@ test('an approval answered by ref, then resumed, gets a source serving its push 
   const ref = `${paused.id}:${approval.pauseId}`;
   const approved = await cliRoute(f, ['workflow', 'answer', '--ref', ref, '--choose', 'approve']);
   expect(approved.status, approved.output).toBe(0);
-  const resumed = await cliRoute(f, ['workflow', 'resume', paused.id]);
+  const resumed = await cliRoute(f, ['workflow', 'run', '--internal-resume-run', paused.id]);
   expect(resumed.status, resumed.output).toBe(0);
   expect(row(f)?.status).toBe('completed');
   expect(markers(f)).toBe('bash\nscript\n');

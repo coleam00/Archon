@@ -1,6 +1,6 @@
 import { formatDuration } from '@archon/paths/duration';
 import type { IWorkflowPlatform } from './deps';
-import { spellCancelRunCommand, spellWorkflowCommand } from './deps';
+import { spellCancelRunCommand, spellResumeRunCommand, spellWorkflowCommand } from './deps';
 import { pauseAnswerLines } from './pause-answer';
 import type { WorkflowRun } from './schemas';
 import { pendingWorkflowWaitDeadline, runAttention, type RunAttention } from './schemas';
@@ -74,7 +74,7 @@ function pausedCheckoutState(
   if (pause !== null) {
     // An operator pause asks nothing; a gate or wait left on the row is history.
     stateLine = `${describeOperatorPause(pause)} (run \`${shortId}\`)`;
-    actionLines = `• Resume it: \`${formatRunCommand(platform, 'resume', shortId)}\`\n`;
+    actionLines = `• Resume it: \`${spellResumeRunCommand(platform, activeWorkflow.id)}\`\n`;
   } else if (attention?.kind === 'attention') {
     stateLine = `paused, needs attention (${duration} since phase began, run \`${shortId}\`)`;
     actionLines = `• Answer it: ${attention.message}\n${bullets(pauseAnswerLines(platform, attention))}`;

@@ -235,7 +235,7 @@ export async function selectRunWorkflow(request: OwnedRunRequest): Promise<RunSe
  * risk — a change to the shared path would silently not reach CLI resume, and that is
  * exactly the shape that produced the mixed-vintage and default-settings bugs.
  *
- * Every resume form (`resume <id>`, a continuation host's wake, parent auto-resume) arrives
+ * Every resume form (`resume --run <id>`, a continuation host's wake, parent auto-resume) arrives
  * with the run it continues already in hand; nothing here selects one.
  */
 async function locateContinuation(request: OwnedRunRequest): Promise<{
@@ -290,7 +290,7 @@ async function claimDetachedRunRow(request: OwnedRunRequest): Promise<WorkflowRu
   if (row.status !== 'pending') {
     throw new Error(
       `Cannot execute run '${row.id}': it is ${row.status}, ` +
-        'not a run awaiting its first execution. Resume it with `archon workflow resume` instead.'
+        'not a run awaiting its first execution. Resume it with `archon workflow resume --run` instead.'
     );
   }
   return row;

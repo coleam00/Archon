@@ -3,7 +3,7 @@
  * mapping parsed argv onto the workflow command module.
  */
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
-import { isContinueSubcommand, unknownWorkflowSubcommand } from '../dispatch-guards';
+import { unknownWorkflowSubcommand } from '../dispatch-guards';
 import type { ItemTarget } from '../commands/item-target';
 import type { WorkflowLinkRequest } from '../commands/workflow-link';
 import { writeJsonLine } from '../utils/stdout';
@@ -81,7 +81,7 @@ export async function prepareWorkflowRoute(ctx: CliRouteContext): Promise<Workfl
   // The host's deps capture GitHub App auth when built, so commands that can
   // execute a workflow initialize it first. A misconfigured App fails here,
   // before any run row exists; query commands stay usable without it.
-  const executesWorkflow = subcommand === 'run' || isContinueSubcommand(subcommand);
+  const executesWorkflow = subcommand === 'run';
   const host = await createCliWorkflowHost(
     executesWorkflow ? { forgeTrustedEnv: ctx.forgeTrustedEnv } : undefined
   );
@@ -262,20 +262,6 @@ export async function runWorkflowRuns(route: WorkflowRoute): Promise<number> {
     verbose: values.verbose as boolean | undefined,
     throughput: values.throughput as boolean | undefined,
   });
-}
-
-export async function runWorkflowResume(route: WorkflowRoute): Promise<number> {
-  const resumeRunId = route.positionals[2];
-  if (!resumeRunId) {
-    return await fail(route.json, 'Usage: archon workflow resume <run-id>');
-  }
-  return await route.commands.workflowResumeCommand(
-    route.host,
-    resumeRunId,
-    route.json,
-    route.effectiveCwd,
-    route.values.detach as boolean | undefined
-  );
 }
 
 export async function runWorkflowPause(route: WorkflowRoute): Promise<number> {

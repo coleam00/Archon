@@ -3,6 +3,7 @@
  * and its refused starts, links, open questions, and answers with rulings, each oldest
  * first. Built from the same `ItemRead` that `--json` prints.
  */
+import { CLI_WORKFLOW_SURFACE, spellResumeRunCommand } from '@archon/workflows/deps';
 import { startCauseText } from '@archon/workflows/schemas/start-origin-text';
 import { describeHolds } from '@archon/workflows/schemas/hold';
 import { waitAboutText } from '@archon/workflows/schemas/item-wait';
@@ -79,7 +80,7 @@ function heldBehindLines(verb: string, held: ItemHeldBehind): string[] {
   ];
   if (held.owner === 'unreachable')
     lines.push(
-      `            Run ${held.runId.slice(0, 8)} has lost its owner. Continue it with archon workflow resume ${held.runId}, or end it with archon workflow abandon ${held.runId}.`
+      `            Run ${held.runId.slice(0, 8)} has lost its owner. Continue it with ${spellResumeRunCommand(CLI_WORKFLOW_SURFACE, held.runId)}, or end it with archon workflow abandon ${held.runId}.`
     );
   return lines;
 }

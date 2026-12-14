@@ -20,7 +20,7 @@ packages/cli/
 │   ├── run-cli.ts          # Argument parsing, project gate, routing, exit codes
 │   ├── commands/
 │   │   ├── workflow.ts     # workflow route module: loads each subcommand's module on first call; reset-sessions/event
-│   │   ├── workflow-control.ts # workflow resume/abandon/cancel/pause (delegate to @archon/core/operations)
+│   │   ├── workflow-control.ts # workflow abandon/pause, and a resumed run's detached owner (delegate to @archon/core/operations)
 │   │   ├── workflow-list.ts # workflow list/test: the commands that discover workflow definitions
 │   │   ├── workflow-query.ts # workflow status/get/runs/logs/wait: run reads, no definition discovery
 │   │   ├── workflow-run-*.ts # workflow run: select, admit, launch, execute
@@ -460,11 +460,11 @@ Worktrees stored at: `~/.archon/workspaces/<owner>/<repo>/worktrees/<branch-slug
 | Code | Meaning |
 |------|---------|
 | 0 | Success, except for the JSON control refusals noted below. |
-| 1 | Error, including a usage error of an attention command and a `resume --detach` refusal. Human-mode diagnostics go to stderr; JSON refusals emit `ok: false` with the reason on stdout. |
-| 2 | A refusal of an attention operation (`answer`, `withdraw`, `attention --ref`), with `refusal.code`. |
+| 1 | Error, including a usage error of an operator-table command. Human-mode diagnostics go to stderr; JSON refusals emit `ok: false` with the reason on stdout. |
+| 2 | A refusal of an operator-table operation (`answer`, `withdraw`, `attention --ref`, `workflow cancel`, `workflow resume`), with `refusal.code`. |
 
-Non-detached JSON `resume`, `abandon`, and `cancel` can return 0 with `ok: false`.
-Check `ok` when consuming those acknowledgments.
+JSON `abandon` can return 0 with `ok: false`.
+Check `ok` when consuming that acknowledgment.
 
 ---
 

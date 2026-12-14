@@ -425,7 +425,7 @@ describe('checkout-in-use message', () => {
       );
       expect(message).toContain('needs attention');
       expect(message).toContain('Restore repository access');
-      expect(message).toContain('archon workflow resume abc12345');
+      expect(message).toContain('archon workflow resume --run abc12345-rest-of-uuid');
       expect(message).toContain('archon workflow abandon abc12345');
       expect(message).toContain('--branch <other>');
       for (const absent of ['user input', 'archon workflow approve', 'archon workflow reject'])
@@ -467,7 +467,7 @@ describe('checkout-in-use message', () => {
       })
     );
     expect(message).toContain('paused by an operator');
-    expect(message).toContain('archon workflow resume abc12345');
+    expect(message).toContain('archon workflow resume --run abc12345-rest-of-uuid');
     expect(message).toContain('archon workflow abandon abc12345');
     for (const absent of ['user input', 'archon workflow approve', 'archon workflow reject'])
       expect(message).not.toContain(absent);

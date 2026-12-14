@@ -5,11 +5,13 @@ import { PassThrough } from 'node:stream';
 import { DETACHED_RUN_FAILED_EXIT_CODE } from './workflow-exit-code';
 import {
   DETACHED_RESUME_CONFIRMATION_MS,
-  DETACHED_RESUME_RECEIPT,
   DETACHED_RESUME_RECEIPT_ENV,
+  detachedResumeReceipt,
   consumeDetachedResumeReceiptRequest,
   waitForDetachedResumeReceipt,
 } from './detached-resume-receipt';
+
+const ACCEPTED = detachedResumeReceipt({ ok: true });
 
 afterEach(() => {
   jest.useRealTimers();
@@ -20,7 +22,7 @@ function fixture(): {
   child: ChildProcess;
   pipe: PassThrough;
   unref: ReturnType<typeof spyOn>;
-  result: Promise<void>;
+  result: ReturnType<typeof waitForDetachedResumeReceipt>;
 } {
   const child = new ChildProcess();
   const pipe = new PassThrough();
@@ -56,19 +58,33 @@ describe('detached resume acceptance', () => {
     jest.advanceTimersByTime(501);
     await Promise.resolve();
     expect(accepted).toBe(false);
-    f.pipe.write(DETACHED_RESUME_RECEIPT.slice(0, 5));
+    f.pipe.write(ACCEPTED.slice(0, 5));
     expect(accepted).toBe(false);
-    f.pipe.write(DETACHED_RESUME_RECEIPT.slice(5));
-    await f.result;
+    f.pipe.write(ACCEPTED.slice(5));
+    expect(await f.result).toEqual({ ok: true });
     expectReleased(f);
     jest.advanceTimersByTime(DETACHED_RESUME_CONFIRMATION_MS);
+    expectReleased(f);
+  });
+
+  it('carries the refusal the child met before acceptance', async () => {
+    const f = fixture();
+    const refusal = {
+      code: 'item_held',
+      message: 'Run r-1 holds the item.',
+      final: false,
+      holderRunId: 'r-1',
+    } as const;
+    f.pipe.write(detachedResumeReceipt({ ok: false, refusal }));
+    f.child.emit('close', 1, null);
+    expect(await f.result).toEqual({ ok: false, refusal });
     expectReleased(f);
   });
 
   it('lets buffered acceptance win over process exit', async () => {
     const f = fixture();
     f.child.emit('exit', 0, null);
-    f.pipe.write(DETACHED_RESUME_RECEIPT);
+    f.pipe.write(ACCEPTED);
     f.child.emit('close', 0, null);
     await f.result;
     expectReleased(f);
@@ -94,16 +110,16 @@ describe('detached resume acceptance', () => {
 
   it('preserves the exit signal after drainage without a complete receipt', async () => {
     const f = fixture();
-    f.pipe.write(DETACHED_RESUME_RECEIPT.slice(0, 5));
+    f.pipe.write(ACCEPTED.slice(0, 5));
     f.child.emit('exit', null, 'SIGTERM');
     f.child.emit('close', null, 'SIGTERM');
     await expect(f.result).rejects.toThrow('signal SIGTERM');
     expectReleased(f);
   });
 
-  it('refuses malformed receipt bytes', async () => {
+  it('refuses a receipt line that is no outcome', async () => {
     const f = fixture();
-    f.pipe.write('no');
+    f.pipe.write('{"ok":false}\n');
     await expect(f.result).rejects.toThrow('Malformed');
     expectReleased(f);
   });
@@ -138,11 +154,11 @@ describe('detached resume acceptance', () => {
       const notify = consumeDetachedResumeReceiptRequest(report);
       expect(process.env[DETACHED_RESUME_RECEIPT_ENV]).toBeUndefined();
       expect(notify).toBeDefined();
-      notify?.('run-1');
-      notify?.('run-1');
+      notify?.({ ok: true });
+      notify?.({ ok: true });
       expect(write).toHaveBeenCalledTimes(1);
       expect(close).toHaveBeenCalledTimes(1);
-      expect(report).toHaveBeenCalledWith('run-1', error);
+      expect(report).toHaveBeenCalledWith(error);
     } finally {
       write.mockRestore();
       close.mockRestore();

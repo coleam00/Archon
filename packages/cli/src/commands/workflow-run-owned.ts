@@ -6,7 +6,6 @@ import {
   DETACHED_RUN_OWNER_ENV,
   DETACHED_LAUNCH_TOKEN_ENV,
 } from '../utils/detached-run-control';
-import { consumeDetachedResumeReceiptRequest } from '../utils/detached-resume-receipt';
 import { getLog, type WorkflowRunOptions } from './workflow-shared';
 import type { ResumeRefusal } from '@archon/core/operations/workflow-operations';
 import { recordDetachedChildStartupFailure } from './workflow-detach';
@@ -152,7 +151,9 @@ export async function workflowRunCommand(
   cwd: string,
   workflowName: string,
   userMessage: string,
-  options: WorkflowRunOptions = {}
+  options: WorkflowRunOptions = {},
+  /** Told the run's id once the engine admits a resumed run (`continueResumedRun`). */
+  notifyResumeAccepted?: (runId: string) => void
 ): Promise<void> {
   // Read the marker once, before any provider or bash subprocess can inherit it: every
   // attempt in this process is the detached owner, and a resumed segment must keep its
@@ -162,10 +163,6 @@ export async function workflowRunCommand(
 
   const launchToken = process.env[DETACHED_LAUNCH_TOKEN_ENV];
   Reflect.deleteProperty(process.env, DETACHED_LAUNCH_TOKEN_ENV);
-
-  const notifyResumeAccepted = consumeDetachedResumeReceiptRequest((runId, error) => {
-    getLog().warn({ err: error, runId }, 'cli.detached_resume_receipt_failed');
-  });
 
   const processClaim = detachedProcessOwner ? claimDetachedRunProcessOwner() : undefined;
   let attempt: WaitResumeAttempt = { cwd, workflowName, userMessage, options };

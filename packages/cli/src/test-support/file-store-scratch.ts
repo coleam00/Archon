@@ -24,7 +24,6 @@ import {
   runWorkflowAbandon,
   runWorkflowCleanup,
   runWorkflowGet,
-  runWorkflowResume,
   runWorkflowRuns,
   type WorkflowRoute,
 } from '../routes/workflow';
@@ -160,7 +159,6 @@ export const routes = {
   run: runWorkflowRun,
   runs: runWorkflowRuns,
   get: runWorkflowGet,
-  resume: runWorkflowResume,
   abandon: runWorkflowAbandon,
   cleanup: runWorkflowCleanup,
   // `workflow answer` is the operator operation's, by ref.

@@ -151,6 +151,6 @@ describe('pauseAnswerChoices', () => {
   });
 
   test('a wait paused before answers existed resumes', () => {
-    expect(commands(wait({ occurrence: 'legacy:pick' }))).toEqual(['resume r']);
+    expect(commands(wait({ occurrence: 'legacy:pick' }))).toEqual(['resume --run r']);
   });
 });

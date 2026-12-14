@@ -23,6 +23,6 @@ export function givenUpAttention(run: WorkflowRun): QueuedRunAttention | undefin
     kind: 'unreadable',
     runId: run.id,
     reason: 'continuation_given_up',
-    detail: `a host stopped resuming it after ${String(givenUp.attempts)} failed reads of its frozen workflow source (${givenUp.path ?? 'path unavailable'}) at ${givenUp.at}. Resume it on a host that can read it with archon workflow resume ${run.id}, or abandon it with archon workflow abandon ${run.id}.`,
+    detail: `a host stopped resuming it after ${String(givenUp.attempts)} failed reads of its frozen workflow source (${givenUp.path ?? 'path unavailable'}) at ${givenUp.at}. Resume it on a host that can read it with archon workflow resume --run ${run.id}, or abandon it with archon workflow abandon ${run.id}.`,
   };
 }
