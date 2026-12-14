@@ -3,9 +3,8 @@
  * operation's JSON input from `--data-file <path|->`, into the operation's input schema, calls
  * the operation every surface calls, and prints its result or its typed refusal. This module
  * owns only the transport: flags, the JSON envelope, and the exit code of a refusal, and
- * the host's own part (`OperationHost`): an input default from where it runs, and its work
- * after a write. How a result reads as text is optional per operation; without it, text mode
- * prints the result.
+ * the host's own part (`OperationHost`): an input default from where it runs. How a result
+ * reads as text is optional per operation; without it, text mode prints the result.
  */
 import { loadStoreSelection } from '@archon/core/config/store-selection';
 import { createLogger } from '@archon/paths';
@@ -78,22 +77,11 @@ export interface OperationText<Op extends AnyOperation> {
 export type OperationTexts<T extends OperationTable> = { [N in keyof T]?: OperationText<T[N]> };
 
 /**
- * What this host does after an operation's write succeeded: the work the write lets start,
- * such as continuing a run, which belongs to the host and not to core. It never changes the
- * operation's outcome. `fields` join the JSON result and `text` follows the result's text.
- */
-export type OperationHostStep<Op extends AnyOperation> = (
-  result: ResultOf<Op>
-) => Promise<{ fields: Record<string, unknown>; text: string }>;
-
-/**
  * This host's part in one operation: `input` fills a default the host knows and core does
- * not, such as the working directory's project, into the parsed input; `after` is its work
- * after the write.
+ * not, such as the working directory's project, into the parsed input.
  */
 export interface OperationHost<Op extends AnyOperation> {
   input?(input: InputOf<Op>): Promise<InputOf<Op>>;
-  after?: OperationHostStep<Op>;
 }
 
 /** The host's part in whichever operations of `T` have one. */
@@ -236,26 +224,24 @@ async function execute<Op extends AnyOperation>(
   const actor = cliActor(string(flags.as), env);
   const outcome = await invokeOperation(operation, deps, raw, actor, 'cli', host?.input);
   if (!outcome.ok) return printRefusal(outcome.refusal, json, text?.refusal);
-  await printResult(outcome.result, await host?.after?.(outcome.result), json, text, store);
+  await printResult(outcome.result, json, text, store);
   return text?.exitCode?.(outcome.result) ?? 0;
 }
 
-/** Print an operation's result, and after it what the host step did, if it ran. */
+/** Print an operation's result. */
 async function printResult<Op extends AnyOperation>(
   result: ResultOf<Op>,
-  after: Awaited<ReturnType<OperationHostStep<Op>>> | undefined,
   json: boolean | undefined,
   text: OperationText<Op> | undefined,
   store: OperationTextStore
 ): Promise<void> {
   if (json) {
-    await writeJsonLine({ ok: true, ...result, ...after?.fields });
+    await writeJsonLine({ ok: true, ...result });
     return;
   }
   console.log(
     text === undefined ? JSON.stringify(result, null, 2) : await text.text(result, store)
   );
-  if (after !== undefined) console.log(after.text);
 }
 
 /**
@@ -286,20 +272,12 @@ export async function runOperationCommand<T extends OperationTable, N extends ke
 }
 
 /**
- * The CLI host's part in the operator operations. A signal recorded on a wait is continued
- * here at once, as a wake pass would, so a CLI-only install needs no waker for it. The
- * attention feed, given no `--project` or `--all`, reads the working directory's project,
- * as the attention list does; core takes its scope only from its input.
+ * The CLI host's part in the operator operations. The attention feed, given no `--project`
+ * or `--all`, reads the working directory's project, as the attention list does; core takes
+ * its scope only from its input.
  */
 function cliHosts(host: WorkflowHost, cwd: string): OperationHosts<OperatorOperations> {
   return {
-    'wait-signal': {
-      after: async result => {
-        const { continueSignaledWait } = await import('./workflow-continuations');
-        const { continuation, text } = await continueSignaledWait(host, result.ref, result.runId);
-        return { fields: { continuation }, text };
-      },
-    },
     attentionFeed: {
       input: async input => {
         if (input.project !== undefined || input.all === true) return input;
@@ -372,6 +350,10 @@ export async function operatorOperationCommand(
     // Loaded only when a resume continues a run, so other operations do not load the launch.
     continueRun: async (...args: Parameters<RunOperationDeps['continueRun']>) =>
       (await import('./workflow-detach')).cliContinueRun(cwd)(...args),
+    // A signalled wait is continued here at once, as a wake pass would, so a CLI-only install
+    // needs no waker for it. Loaded only when a signal lands, like `continueRun`.
+    continueSignaledWait: async (ref: string, runId: string) =>
+      (await import('./workflow-continuations')).continueSignaledWait(host, ref, runId),
     drainQueuedStarts: () => drainInstallStarts(forgeTrustedEnv),
     capacity: { store: host.deps.store },
     holds: { store: host.deps.store, codebases: host.records.codebases },

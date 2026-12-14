@@ -33,14 +33,22 @@ import {
  *   operator's explicit call that the run is dead, so surfaces point there.
  * `not_stopped`: an owner answered but could not be stopped, or its container could not
  *   be confirmed.
+ *
+ * Whether abandon is the operator's next step is decided where the refusal is thrown, as
+ * {@link CancelRefusedError.next}; no surface derives it from the reason.
  */
 export type CancelRefusal = 'not_running' | 'starting' | 'no_owner_answered' | 'not_stopped';
 
-/** Cancel refused; the run is unchanged. The message states why. */
+/**
+ * Cancel refused; the run is unchanged. The message states why. `next` is `'abandon'` when the
+ * message advises abandoning the run once its process is confirmed gone; surfaces offer
+ * abandon exactly then, spelled their own way.
+ */
 export class CancelRefusedError extends Error {
   constructor(
     readonly reason: CancelRefusal,
-    message: string
+    message: string,
+    readonly next?: 'abandon'
   ) {
     super(message);
     this.name = 'CancelRefusedError';
@@ -78,7 +86,8 @@ async function confirmedRunContainer(
       'not_stopped',
       `Cannot confirm the isolation container owned by run ${run.id}. ` +
         'The run was not changed; its container tracking ID is missing, so cancel cannot stop it. ' +
-        'Stop its process and container yourself, confirm both are gone, then abandon the run.'
+        'Stop its process and container yourself, confirm both are gone, then abandon the run.',
+      'abandon'
     );
   }
   const env = await ctx.hostStore.isolation.getById(envId);
@@ -86,7 +95,8 @@ async function confirmedRunContainer(
     throw new CancelRefusedError(
       'not_stopped',
       `Cannot confirm the isolation container owned by run ${run.id}. ` +
-        'The run was not changed; inspect the managed containers before retrying or abandoning it.'
+        'The run was not changed; inspect the managed containers before retrying or abandoning it.',
+      'abandon'
     );
   }
   return envId;
@@ -130,7 +140,8 @@ export async function cancelWorkflow(
 
   const containerEnvId = await confirmedRunContainer(ctx, run);
   const owner = await stopLiveOwner(ctx, run);
-  if (owner.kind === 'not_stopped') throw new CancelRefusedError('not_stopped', owner.message);
+  if (owner.kind === 'not_stopped')
+    throw new CancelRefusedError('not_stopped', owner.message, owner.next);
   if (owner.kind === 'no_owner_answered') return cancelWithoutOwner(ctx, run, owner);
 
   if (containerEnvId) {
@@ -141,7 +152,8 @@ export async function cancelWorkflow(
         'not_stopped',
         'The owner process stopped, but the isolation container could not be confirmed stopped. ' +
           `Run state was not changed. ${(error as Error).message} ` +
-          'Inspect the managed containers, then cancel again, or abandon the run once its container is gone.'
+          'Inspect the managed containers, then cancel again, or abandon the run once its container is gone.',
+        'abandon'
       );
     }
   }
@@ -275,7 +287,8 @@ async function cancelWithoutOwner(
         : []),
       `Cancel has nothing to stop, so run ${run.id} was not changed. ` +
         'If its process is gone, abandon the run to release it.',
-    ].join('\n')
+    ].join('\n'),
+    'abandon'
   );
 }
 

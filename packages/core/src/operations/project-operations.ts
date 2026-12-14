@@ -9,10 +9,7 @@ import { ConfiguredBaseBranchNotFoundError } from '@archon/git';
 import { z } from 'zod';
 import { ProjectRegistrationError } from '../handlers/clone';
 import type { Codebase } from '../schemas/codebase';
-import {
-  ambiguousProjectNameMessage,
-  resolveProjectReference,
-} from '../services/project-reference';
+import { resolveProjectReference } from '../services/project-reference';
 import type { IWorkflowHostStore } from '../workflows/host-store';
 import {
   inputInvalidRefusalSchema,
@@ -24,6 +21,13 @@ import {
 import { operatorDeclarations } from './operator-declarations';
 import { setProjectBaseBranch } from './project-base-branch';
 import { notPermittedRefusalSchema } from './run-authorization';
+import {
+  projectAmbiguousRefusal,
+  projectAmbiguousRefusalSchema,
+  projectTargetRefusalKinds,
+  targetProjectSchema,
+  unknownProjectRefusalSchema,
+} from './run-target';
 import {
   projectRemovalRefusalOf,
   type deleteProject,
@@ -63,19 +67,12 @@ const REMOVAL_KINDS = {
 type RemovalCode = keyof typeof REMOVAL_KINDS;
 const REMOVAL_CODES = Object.keys(REMOVAL_KINDS) as [RemovalCode, ...RemovalCode[]];
 
-const projectSchema = z.object({ id: z.string(), name: z.string() });
-
 export const projectRefusalSchema = z.union([
   /** Only the operator or an admin may change or remove a project. */
   notPermittedRefusalSchema,
   /** No registered project has this ID or name. */
-  z.object({ code: z.literal('unknown_project'), message: z.string() }),
-  /** Several projects share this name; `candidates` are they, to pick one by ID. */
-  z.object({
-    code: z.literal('ambiguous_project'),
-    message: z.string(),
-    candidates: z.array(projectSchema),
-  }),
+  unknownProjectRefusalSchema,
+  projectAmbiguousRefusalSchema,
   /** A folder project has no base branch, or the name is not a valid branch name. */
   z.object({ code: z.literal('base_branch_invalid'), message: z.string() }),
   /** The project's reachable remote does not advertise the branch. */
@@ -91,8 +88,7 @@ export const projectRefusals = refusalSet({
   schema: projectRefusalSchema,
   kinds: {
     not_permitted: 'forbidden',
-    unknown_project: 'unknown',
-    ambiguous_project: 'invalid',
+    ...projectTargetRefusalKinds,
     base_branch_invalid: 'invalid',
     base_branch_not_found: 'invalid',
     ...REMOVAL_KINDS,
@@ -115,7 +111,7 @@ const { refuse } = projectRefusals;
 
 type Found =
   | { ok: true; project: Codebase }
-  | RefusedOutcome<Extract<ProjectRefusal, { code: 'unknown_project' | 'ambiguous_project' }>>;
+  | RefusedOutcome<Extract<ProjectRefusal, { code: 'unknown_project' | 'project_ambiguous' }>>;
 
 /** The registered project `selector` (ID or name) names, by the install-wide rule. */
 async function findProject(
@@ -124,11 +120,7 @@ async function findProject(
 ): Promise<Found> {
   const reference = resolveProjectReference(await codebases.listCodebaseClaims(), selector);
   if (reference.kind === 'ambiguous')
-    return refuse({
-      code: 'ambiguous_project',
-      message: ambiguousProjectNameMessage(selector, reference.candidates),
-      candidates: reference.candidates.map(({ id, name }) => ({ id, name })),
-    });
+    return refuse(projectAmbiguousRefusal(selector, reference.candidates));
   const project =
     reference.kind === 'found' ? await codebases.getCodebase(reference.project.id) : null;
   if (project === null)
@@ -153,7 +145,7 @@ export const setBaseBranchInputSchema = z
   });
 
 export const setBaseBranchResultSchema = z.object({
-  project: projectSchema,
+  project: targetProjectSchema,
   /** The stored base branch; null follows the remote's default branch. */
   baseBranch: z.string().nullable(),
 });
@@ -167,7 +159,7 @@ const setBaseBranch = operation(operatorDeclarations.setBaseBranch, {
   result: setBaseBranchResultSchema,
   refusals: {
     set: projectRefusals,
-    codes: ['unknown_project', 'ambiguous_project', 'base_branch_invalid', 'base_branch_not_found'],
+    codes: ['unknown_project', 'project_ambiguous', 'base_branch_invalid', 'base_branch_not_found'],
   },
   run: async ({ projects }, input) => {
     const found = await findProject(projects.codebases, input.project);
@@ -207,7 +199,7 @@ export const removeProjectInputSchema = z.strictObject({
   force: z.literal(true).optional(),
 });
 
-export const removeProjectResultSchema = z.object({ removed: projectSchema });
+export const removeProjectResultSchema = z.object({ removed: targetProjectSchema });
 
 /** Remove a project through `deleteProject`, the one owner of removal and its refusals. */
 const removeProject = operation(operatorDeclarations.removeProject, {
@@ -215,7 +207,7 @@ const removeProject = operation(operatorDeclarations.removeProject, {
   result: removeProjectResultSchema,
   refusals: {
     set: projectRefusals,
-    codes: ['unknown_project', 'ambiguous_project', ...REMOVAL_CODES],
+    codes: ['unknown_project', 'project_ambiguous', ...REMOVAL_CODES],
   },
   run: async ({ projects }, input) => {
     const found = await findProject(projects.codebases, input.project);

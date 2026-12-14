@@ -2312,7 +2312,7 @@ A refusal exits `2` and writes nothing. Under `--json` it prints
 | `code` | Meaning |
 | --- | --- |
 | `unknown_project`, `unknown_item` | Nothing has the project or item named. |
-| `project_ambiguous` | Several codebases share the name; `candidates` holds their ids. |
+| `project_ambiguous` | Several projects share the name; `candidates` lists each `{ id, name }`, to name one by ID. |
 | `config_invalid` | The file does not read, or is not a run config; the message names the path and the key. |
 | `not_permitted` | Only the operator or an admin may change the config items run on. |
 | `input_invalid` | The input is not a project, an optional item and an absolute path. |
@@ -2645,7 +2645,7 @@ message:
 | `code` | Meaning |
 | --- | --- |
 | `unknown_run`, `unknown_project`, `unknown_item` | Nothing has the run, project or item named. |
-| `project_ambiguous` | Several codebases share the name; `candidates` holds their ids. |
+| `project_ambiguous` | Several projects share the name; `candidates` lists each `{ id, name }`, to name one by ID. |
 | `item_unreadable` | A run of the item does not read; `runIds` names it. Pause each run by `--run`. |
 | `no_run`, `several_runs` | The item has no running run, or several without `--all`; `runs` lists them. |
 | `not_permitted` | Only the user who started the run, or an admin, may pause it. |
@@ -2711,7 +2711,7 @@ work in the way ends.
 | `code` | `final` | Meaning |
 | --- | --- | --- |
 | `unknown_run`, `unknown_project`, `unknown_item` | | Nothing has the run, project or item named. |
-| `project_ambiguous` | | Several codebases share the name; `candidates` holds their ids. |
+| `project_ambiguous` | | Several projects share the name; `candidates` lists each `{ id, name }`, to name one by ID. |
 | `item_unreadable` | | A run of the item does not read; `runIds` names it. Resume each run by `--run`. |
 | `no_run`, `several_runs` | | The item has no failed or paused run, or several without `--all`; `runs` lists them. |
 | `not_permitted` | | Only the user who started the run, or an admin, may resume it. |
@@ -2804,7 +2804,7 @@ surface (this command, the Web UI's Cancel action,
   the owner's Job Object, including descendants whose parent exited.
 - **A running run whose owner does not answer, or cannot be stopped:** cancel fails and
   leaves the run unchanged. When no owner answers, it prints what the run recorded (host, pid, last
-  activity) and points you at `abandon`. A foreground `archon workflow run` or a run
+  activity) and the `abandon` command. A foreground `archon workflow run` or a run
   executing in another Archon server answers but cannot be stopped from here; interrupt
   the foreground command, or cancel the run on the server that executes it.
 
@@ -2834,23 +2834,28 @@ Under `--json` a cancel prints `{ "ok": true, "runs": [...] }`, one entry per ru
 cancelled, in start order: `{ "runId", "workflowName", "stop", "pid"?, "cleanupWarnings",
 "cascadeFailures"?, "blockedParentRunId"? }`. `stop` is `pending` for a run withdrawn before
 it started (no process was stopped), `cooperative` for a run whose executor stops at its next
-status check, and `stopped` for a run whose live owner process `pid` was stopped first.
+status check, and `stopped` for a run whose live owner process `pid` was stopped first; only
+`stopped` carries `pid`, `cascadeFailures` and `blockedParentRunId`.
 
 A refusal exits `2` and leaves each refused run unchanged. Under `--json` it prints
 `{ "ok": false, "refusal": { "code", "message", ... } }`; branch on `code`, never on the
-message:
+message. A `no_owner_answered` or `not_stopped` refusal names its `runId`, and carries
+`"next": "abandon"` when the engine advises abandoning the run once you have confirmed its
+process is gone; the text then prints the `abandon` command. Every surface offers abandon
+exactly when `next` says so: the Web console's Abandon button and a chat platform's abandon
+hint read the same field.
 
 | `code` | Meaning |
 | --- | --- |
 | `unknown_run`, `unknown_project`, `unknown_item` | Nothing has the run, project or item named. |
-| `project_ambiguous` | Several codebases share the name; `candidates` holds their ids. |
+| `project_ambiguous` | Several projects share the name; `candidates` lists each `{ id, name }`, to name one by ID. |
 | `item_unreadable` | A run of the item does not read; `runIds` names it. Cancel each run by `--run`. |
 | `no_run`, `several_runs` | The item has no pending or running run, or several without `--all`; `runs` lists them. |
 | `not_permitted` | Only the user who started the run, or an admin, may cancel it. |
 | `not_running` | The run is not pending or running, or it finished before cancel. |
 | `starting` | A live process is starting the pending run. Cancel it again once it is running. |
-| `no_owner_answered` | No owner answered; the message names the `abandon` command. |
-| `not_stopped` | The owner, or the run's container, could not be stopped or confirmed. |
+| `no_owner_answered` | No owner answered; `next` is `abandon`. |
+| `not_stopped` | The owner, or the run's container, could not be stopped or confirmed. `next` is `abandon` when the container could not be confirmed or the owner's endpoint could not be asked; it is absent when an owner answered that cannot be stopped from here or may still be running, or the stop failed (try again). |
 | `some_refused` | With `--all`: `cancelled` lists the runs cancelled, `refused` each other with its refusal. |
 | `input_invalid` | The input names neither one run nor one item. |
 
@@ -2995,7 +3000,7 @@ message. The codes are cancel's for the same states:
 | `code` | Meaning |
 | --- | --- |
 | `unknown_run`, `unknown_project`, `unknown_item` | Nothing has the run, project or item named. |
-| `project_ambiguous` | Several codebases share the name; `candidates` holds their ids. |
+| `project_ambiguous` | Several projects share the name; `candidates` lists each `{ id, name }`, to name one by ID. |
 | `item_unreadable` | A run of the item does not read; `runIds` names it. Abandon each run by `--run`. |
 | `no_run`, `several_runs` | The item has no pending, running or paused run, or several without `--all`; `runs` lists them. |
 | `not_permitted` | Only the user who started the run, or an admin, may abandon it. |
@@ -3963,7 +3968,7 @@ Both commands match the project by ID, then by exact name. `--data-file <path|->
 | --- | --- |
 | `not_permitted` | The caller may not change projects: only the operator or an admin may ([Who can use each operator operation](/reference/security/#who-can-use-each-operator-operation)). The CLI always acts as the operator, so it sees this code only from the API |
 | `unknown_project` | No registered project has this ID or name |
-| `ambiguous_project` | Several projects share the name; `candidates` lists each `{ id, name }`, to name one by ID |
+| `project_ambiguous` | Several projects share the name; `candidates` lists each `{ id, name }`, to name one by ID |
 | `base_branch_invalid` | A folder project has no base branch, or the name is not a valid branch name |
 | `base_branch_not_found` | The project's reachable remote does not advertise the branch |
 | `checkouts_held` | Nothing removed: a run of the project is not terminal, wherever it works; a waiting start, or open asks or waits, hold one of its worktrees; or a run works in its managed clone. `--force` removes it anyway |
@@ -4335,7 +4340,7 @@ Each is an operator operation: the CLI, `POST /api/holds/set`, `/allow`, `/lift`
 | `--as <name>` | The name a `set` or `allow` records as who set it |
 | `--json` | `{ ok: true, ... }` with the result beside `ok`: `set` gives `{ hold, alreadySet }`; `allow` gives `{ allows, alreadySet, stillHeld, waitingHosts, drainedHosts, failures }`; `lift` gives `{ lifted: "hold", hold, allows, ... }` or `{ lifted: "allow", allows, ... }`, each with `stillHeld`, `waitingHosts`, `drainedHosts` and `failures`; `list` gives `{ holds, allows }` |
 
-A refusal exits 2 and, with `--json`, prints `{ ok: false, refusal: { code, message } }`: `unknown_project` (no registered project matches `--project`), `project_ambiguous` (a name two projects share; name one by id), `allowed`, `held` and `not_held` (below), `nothing_to_lift` (the scope has no hold and no allow), and `input_invalid` (an `--item` without `--project`, an item key over 200 characters, an `allow` without `--project`, or a `--data-file` key it does not take); the text names the usage after an `input_invalid`. `not_permitted` is refused only over HTTP, to a caller who is neither the operator nor an admin. `--chat-project-id` does not apply: a hold's scope is its `--project` and `--item`.
+A refusal exits 2 and, with `--json`, prints `{ ok: false, refusal: { code, message, ... } }`: `unknown_project` (no registered project matches `--project`), `project_ambiguous` (a name two projects share; `candidates` lists each `{ id, name }`, to name one by ID), `allowed`, `held` and `not_held` (below), `nothing_to_lift` (the scope has no hold and no allow), and `input_invalid` (an `--item` without `--project`, an item key over 200 characters, an `allow` without `--project`, or a `--data-file` key it does not take); the text names the usage after an `input_invalid`. `not_permitted` is refused only over HTTP, to a caller who is neither the operator nor an admin. `--chat-project-id` does not apply: a hold's scope is its `--project` and `--item`.
 
 Each hold is `{ id, target, setBy, setAt, reason }`: `target` is `{ scope: "install" }`, `{ scope: "project", projectKey }` or `{ scope: "item", item }`. `setBy` is the name `--as` declares, else `cli`; over HTTP it is the caller's user id, or `api` for the operator. The install hold's `id` is `install`. Setting a hold again keeps the first one and says who set it.
 

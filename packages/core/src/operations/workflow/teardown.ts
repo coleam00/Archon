@@ -157,30 +157,44 @@ export interface AbandonAttemptResult extends AbandonWorkflowResult {
   cancelledDescendants: WorkflowRun[];
 }
 
-export function ownerNotStoppedMessage(
-  runId: string,
-  error: DetachedRunOwnerUnavailableError
-): string {
+/**
+ * A live owner that could not be stopped. `next` is `'abandon'` only where `message` advises
+ * abandoning the run once its process is confirmed gone; one switch writes both, so they agree.
+ */
+export interface OwnerNotStopped {
+  kind: 'not_stopped';
+  message: string;
+  next?: 'abandon';
+}
+
+function ownerNotStopped(runId: string, error: DetachedRunOwnerUnavailableError): OwnerNotStopped {
   switch (error.reason) {
     case 'not_detached':
-      return (
-        `Run ${runId} is executing in another live Archon process that cannot be stopped from here, ` +
-        'because it is not a detached run (a foreground CLI run, or an Archon server). ' +
-        'The run was not changed. Stop it from that process: interrupt the foreground command, ' +
-        'or cancel the run on the server that executes it.'
-      );
+      return {
+        kind: 'not_stopped',
+        message:
+          `Run ${runId} is executing in another live Archon process that cannot be stopped from here, ` +
+          'because it is not a detached run (a foreground CLI run, or an Archon server). ' +
+          'The run was not changed. Stop it from that process: interrupt the foreground command, ' +
+          'or cancel the run on the server that executes it.',
+      };
     case 'unproven':
-      return (
-        `Run ${runId}'s process could not be reached, and it may still be running ` +
-        `(${error.detail}). The run was not changed. ${unprovenOwnerAdvice(runId)}`
-      );
+      return {
+        kind: 'not_stopped',
+        message:
+          `Run ${runId}'s process could not be reached, and it may still be running ` +
+          `(${error.detail}). The run was not changed. ${unprovenOwnerAdvice(runId)}`,
+      };
     case 'unreachable':
     case undefined:
-      return (
-        `Could not ask run ${runId}'s owner endpoint whether an owner is live ` +
-        `(${error.detail}). The run was not changed. Try again; if the endpoint keeps failing, ` +
-        "confirm the run's process is gone before you abandon the run."
-      );
+      return {
+        kind: 'not_stopped',
+        message:
+          `Could not ask run ${runId}'s owner endpoint whether an owner is live ` +
+          `(${error.detail}). The run was not changed. Try again; if the endpoint keeps failing, ` +
+          "confirm the run's process is gone before you abandon the run.",
+        next: 'abandon',
+      };
   }
 }
 
@@ -407,12 +421,12 @@ export async function cancelRunAndCleanup(
  * Stop the run's live owner through the shared stop path, or report that none answered.
  * `not_stopped` means an owner answered but could not be stopped, or the endpoint could
  * not be asked; nothing about the run has changed. Cancel and abandon each translate it
- * into their own error.
+ * into their own error; cancel carries its `next`.
  */
 export async function stopLiveOwner(
   ctx: OperationContext,
   run: WorkflowRun
-): Promise<AbandonOwnerOutcome | { kind: 'not_stopped'; message: string }> {
+): Promise<AbandonOwnerOutcome | OwnerNotStopped> {
   let target: DetachedRunStopTarget;
   try {
     target = await ctx.requestDetachedRunStop(run.id);
@@ -428,7 +442,7 @@ export async function stopLiveOwner(
         thisUid: process.getuid?.(),
       };
     }
-    return { kind: 'not_stopped', message: ownerNotStoppedMessage(run.id, error) };
+    return ownerNotStopped(run.id, error);
   }
   try {
     const warnings = (await target.stop()).warnings;
