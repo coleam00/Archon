@@ -125,7 +125,7 @@ export function createServerResourceStartHost(
       const { error } = await requestDrain();
       if (error === undefined) return { hostIds: [hostId], failures: [] };
       const reason = error instanceof Error ? error.message : String(error);
-      return { hostIds: [hostId], failures: [{ hostId, error: redactCredentialText(reason) }] };
+      return { hostIds: [], failures: [{ hostId, error: redactCredentialText(reason) }] };
     },
   };
 }

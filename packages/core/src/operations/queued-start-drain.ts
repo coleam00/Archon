@@ -15,7 +15,7 @@ export const queuedStartDrainFailureSchema = z.object({
   error: z.string(),
 });
 
-/** What a drain did: the hosts it drained and the drains that failed. */
+/** What a drain did: the hosts whose drain ran, and the drains that failed. A failed host is only in `failures`, so nothing reports it drained. */
 export interface QueuedStartDrain {
   hostIds: string[];
   failures: z.infer<typeof queuedStartDrainFailureSchema>[];

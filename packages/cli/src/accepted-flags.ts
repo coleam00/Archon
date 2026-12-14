@@ -67,7 +67,6 @@ export const COMMAND_FLAGS: Readonly<Record<string, Flags>> = {
   doctor: [],
   forge: ['data', 'data-file'],
   help: [],
-  hold: ['project', 'item', 'reason'],
   home: [],
   // remove and status take no flag of their own; run is the installed job's own argv.
   'home backup-schedule': [],

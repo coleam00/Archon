@@ -78,6 +78,10 @@ const REFUSAL_STATUS = {
   install_held: 409,
   runs_live: 409,
   store_in_use: 409,
+  allowed: 409,
+  held: 409,
+  not_held: 409,
+  nothing_to_lift: 409,
   store_unreadable: 409,
 };
 

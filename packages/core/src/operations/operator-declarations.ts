@@ -20,6 +20,25 @@ const INSTALL_SCOPE = 'this command: it covers every project registered in the i
 /** Why `--chat-project-id` does not apply to an operation on a run target. */
 const RUN_TARGET_SCOPE =
   'a run target: it names its run, or its project, itself, and project scope on run targets comes in a later change.';
+/** Why `--chat-project-id` does not apply to a hold operation. */
+const HOLD_SCOPE = 'a hold: its scope is its --project and --item.';
+
+/** The flags that name a hold's scope; with neither, a set or lift names the install. */
+const HOLD_TARGET = {
+  project: {
+    kind: 'string',
+    value: '<id|name|key>',
+    description: 'The registered project, by codebase id, name or project key',
+  },
+  item: {
+    kind: 'string',
+    value: '<key>',
+    description: 'With --project: the item in it, and the items part_of it',
+  },
+} as const;
+const HOLD_REASON = {
+  reason: { kind: 'string', value: '<text>', description: 'Why, shown wherever the hold is read' },
+} as const;
 
 export const operatorDeclarations = {
   get: {
@@ -598,6 +617,76 @@ export const operatorDeclarations = {
       summary: 'Restore the install from a backup (refused while a server holds the store)',
       names: { input: 'RestoreHomeBody', result: 'RestoreHomeResponse' },
       failure: 'Failed to restore the install',
+    },
+  },
+  'hold-set': {
+    name: 'hold-set',
+    cli: {
+      command: ['hold', 'set'],
+      input: { ...HOLD_TARGET, ...HOLD_REASON },
+      usage:
+        'Usage: archon hold set [--project <id|name|key> [--item <key>]] [--reason <text>] | --data-file <path|-> [--as <name>] [--json]',
+      noProjectScope: HOLD_SCOPE,
+    },
+    http: {
+      method: 'post',
+      path: '/api/holds/set',
+      summary: 'Hold new runs on the install, a project or an item',
+      names: { input: 'SetHoldBody', result: 'SetHoldResponse' },
+      failure: 'Failed to set the hold',
+    },
+  },
+  'hold-allow': {
+    name: 'hold-allow',
+    cli: {
+      command: ['hold', 'allow'],
+      input: { ...HOLD_TARGET, ...HOLD_REASON },
+      usage:
+        'Usage: archon hold allow --project <id|name|key> [--item <key>] [--reason <text>] | --data-file <path|-> [--as <name>] [--json]',
+      noProjectScope: HOLD_SCOPE,
+    },
+    http: {
+      method: 'post',
+      path: '/api/holds/allow',
+      summary: 'Allow a project or an item through every broader hold that keeps it',
+      names: { input: 'AllowHoldBody', result: 'AllowHoldResponse' },
+      failure: 'Failed to allow through the hold',
+    },
+  },
+  'hold-lift': {
+    name: 'hold-lift',
+    cli: {
+      command: ['hold', 'lift'],
+      input: HOLD_TARGET,
+      // A lift records only what it removed, not who removed it.
+      refusesAs: true,
+      usage:
+        'Usage: archon hold lift [--project <id|name|key> [--item <key>]] | --data-file <path|-> [--json]',
+      noProjectScope: HOLD_SCOPE,
+    },
+    http: {
+      method: 'post',
+      path: '/api/holds/lift',
+      summary: 'Lift the hold, or the allows, set on the install, a project or an item',
+      names: { input: 'LiftHoldBody', result: 'LiftHoldResponse' },
+      failure: 'Failed to lift the hold',
+    },
+  },
+  'hold-list': {
+    name: 'hold-list',
+    cli: {
+      command: ['hold', 'list'],
+      input: {},
+      refusesAs: true,
+      usage: 'Usage: archon hold list [--json]',
+      noProjectScope: HOLD_SCOPE,
+    },
+    http: {
+      method: 'get',
+      path: '/api/holds',
+      summary: 'Every hold on the install, a project or an item, and every allow through one',
+      names: { input: 'ListHoldsQuery', result: 'Holds' },
+      failure: 'Failed to read the holds',
     },
   },
 } as const satisfies Readonly<Record<string, OperationDeclaration>>;
