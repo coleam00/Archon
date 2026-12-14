@@ -11,7 +11,7 @@
 import { CHAT_PROJECT_ID_ARG } from '@archon/paths/workflow-scope';
 import { DID_YOU_MEAN, modeOf, workflowSubcommands } from './accepted-flags';
 import type { CliFlag } from './args';
-import type { Declarations } from './routes/operator-operations';
+import { type Declarations, operationUsage } from './routes/operator-operations';
 
 export const RUN_PROJECT_CONFLICT_FLAGS = ['folder', 'base-branch', 'dry-run'] as const;
 
@@ -70,7 +70,8 @@ export function rejectUndeclaredFlag(
   );
   if (stray === undefined) return undefined;
   if (mode.kind === 'operation') {
-    const { noProjectScope, usage } = mode.cli;
+    const { noProjectScope } = mode.cli;
+    const usage = operationUsage(mode.cli);
     if (stray === CHAT_PROJECT_ID_ARG)
       return `--${stray} does not apply to ${noProjectScope ?? "this command: an operation's scope is its input."}\n${usage}`;
     return `--${stray} does not apply to this command.\n${usage}`;

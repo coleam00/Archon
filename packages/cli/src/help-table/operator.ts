@@ -1,4 +1,5 @@
 import { userRoleSchema } from '@archon/core/schemas/user';
+import { operationEntry } from './options';
 import type { HelpGroup } from './types';
 
 export const operatorHelp: HelpGroup = {
@@ -27,66 +28,40 @@ export const operatorHelp: HelpGroup = {
       spec: 'project config <id|name>',
       description: "Show a project's merged config with secrets removed (env key names only)",
     },
-    {
-      command: 'project',
-      subcommand: 'set',
-      spec: 'project set --project <id|name>',
-      description:
-        "Set a project's base branch (--base-branch), or follow the remote default (--clear-base-branch)",
-    },
-    {
-      command: 'project',
-      subcommand: 'remove',
-      spec: 'project remove --project <id|name>',
-      description:
-        'Remove a project and its worktrees; refused (exit 2) while work holds its checkouts',
-    },
+    operationEntry(
+      'setBaseBranch',
+      "Set a project's base branch (--base-branch), or follow the remote default (--clear-base-branch)"
+    ),
+    operationEntry(
+      'removeProject',
+      'Remove a project and its worktrees; refused (exit 2) while work holds its checkouts'
+    ),
     {
       command: 'trigger',
       spec: 'trigger <fire|retry|drain|list|inspect|withdraw|recover-preparation|schedule>',
       description: 'Start configured workflows and inspect durable resource admission',
     },
-    {
-      command: 'hold',
-      subcommand: 'set',
-      spec: 'hold set',
-      description:
-        'Hold new runs on the install, a --project or an --item in it; running runs continue',
-    },
-    {
-      command: 'hold',
-      subcommand: 'allow',
-      spec: 'hold allow',
-      description:
-        'Allow a project, or an --item in it, through every broader hold that keeps it,\nthen drain, so what that opens starts',
-    },
-    {
-      command: 'hold',
-      subcommand: 'lift',
-      spec: 'hold lift',
-      description:
-        'Lift the hold, or the allows, on the install, a --project or an --item in it,\nthen drain, so what it kept starts',
-    },
-    {
-      command: 'hold',
-      subcommand: 'list',
-      spec: 'hold list',
-      description: 'List every hold and every allow through one',
-    },
-    {
-      command: 'capacity',
-      subcommand: 'list',
-      spec: 'capacity list',
-      description:
-        "Show each resource's limit and its source, holders and queue (--resource <name> for one)",
-    },
-    {
-      command: 'capacity',
-      subcommand: 'set',
-      spec: 'capacity set --resource <name> --limit <n>',
-      description:
-        'Set how many runs a resource admits at once in the install config, then drain, so queued\nstarts that now fit start; lowering it ends no running run',
-    },
+    operationEntry(
+      'hold-set',
+      'Hold new runs on the install, a --project or an --item in it; running runs continue'
+    ),
+    operationEntry(
+      'hold-allow',
+      'Allow a project, or an --item in it, through every broader hold that keeps it,\nthen drain, so what that opens starts'
+    ),
+    operationEntry(
+      'hold-lift',
+      'Lift the hold, or the allows, on the install, a --project or an --item in it,\nthen drain, so what it kept starts'
+    ),
+    operationEntry('hold-list', 'List every hold and every allow through one'),
+    operationEntry(
+      'capacityList',
+      "Show each resource's limit and its source, holders and queue (--resource <name> for one)"
+    ),
+    operationEntry(
+      'capacitySet',
+      'Set how many runs a resource admits at once in the install config, then drain, so queued\nstarts that now fit start; lowering it ends no running run'
+    ),
     {
       command: 'pack',
       subcommand: 'graph',
@@ -262,13 +237,10 @@ export const operatorHelp: HelpGroup = {
       spec: 'trigger inspect <receipt-or-request-id>',
       description: 'Show causal receipt, disposition, blockers, and recovery guidance',
     },
-    {
-      command: 'trigger',
-      subcommand: 'retry',
-      spec: 'trigger retry --receipt <receipt-id> [--binding <binding-id>]',
-      description:
-        'Start a refused start again from the start it recorded, once its cause is fixed',
-    },
+    operationEntry(
+      'triggerRetry',
+      'Start a refused start again from the start it recorded, once its cause is fixed'
+    ),
     {
       command: 'trigger',
       subcommand: 'execute',

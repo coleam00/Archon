@@ -1,10 +1,18 @@
 import { CHAT_PROJECT_ID_ARG } from '@archon/paths/workflow-scope';
 import type { CliAddress } from '@archon/core/operations/operation';
+import {
+  operatorDeclarations,
+  type OperatorOperationName,
+} from '@archon/core/operations/operator-declarations';
 import { COMMAND_FLAGS } from '../accepted-flags';
-import { inputFlag } from '../args';
 import { RUN_PROJECT_CONFLICT_FLAGS } from '../dispatch-guards';
-import { OPERATION_FLAGS } from '../routes/operator-operations';
-import type { FlagHelp, FlagOwner } from './types';
+import {
+  inputFlagSpec,
+  OPERATION_FLAG_VALUES,
+  type OPERATION_FLAGS,
+  operationSpec,
+} from '../routes/operator-operations';
+import type { FlagHelp, FlagOwner, HelpEntry } from './types';
 
 /**
  * The commands that read `flag` themselves, as help owners, from the flag declaration. An
@@ -340,28 +348,33 @@ export function inputFlagRows(cli: CliAddress): FlagHelp[] {
       : [{ spec: `--${cli.modeFlag.flag}`, description: cli.modeFlag.description }];
   return [
     ...mode,
-    ...Object.entries(cli.input).flatMap(([key, input]) => {
-      if (input === undefined) return [];
-      const flag = inputFlag(key);
-      return [
-        {
-          spec: 'value' in input ? `--${flag} ${input.value}` : `--${flag}`,
-          description: input.description,
-        },
-      ];
-    }),
+    ...Object.entries(cli.input).flatMap(([key, input]) =>
+      input === undefined
+        ? []
+        : [{ spec: inputFlagSpec(key, input), description: input.description }]
+    ),
   ];
+}
+
+/**
+ * The help entry of an operator operation's command, whose command, subcommand and spec come
+ * from its declaration (`operationSpec`); only the description is written here.
+ */
+export function operationEntry(name: OperatorOperationName, description: string): HelpEntry {
+  const { cli } = operatorDeclarations[name];
+  const [command, subcommand] = cli.command;
+  return { command, subcommand, spec: operationSpec(cli), description };
 }
 
 /** The help rows of the flags every operator operation takes besides its input flags. */
 export const OPERATION_FLAG_ROWS: Readonly<Record<(typeof OPERATION_FLAGS)[number], FlagHelp>> = {
   'data-file': {
-    spec: '--data-file <path|->',
+    spec: `--data-file ${OPERATION_FLAG_VALUES['data-file']}`,
     description:
       'In place of the input flags: the input as JSON keyed by their names, from a file\nor stdin, so its text needs no shell quoting',
   },
   as: {
-    spec: '--as <name>',
+    spec: `--as ${OPERATION_FLAG_VALUES.as}`,
     description: 'The name the answerer declares for itself, recorded as a claim (never checked)',
   },
 };

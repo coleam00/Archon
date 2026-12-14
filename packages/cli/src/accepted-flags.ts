@@ -9,8 +9,8 @@
 import { CHAT_PROJECT_ID_ARG } from '@archon/paths/workflow-scope';
 import type { CliAddress } from '@archon/core/operations/operation';
 import { operatorDeclarations } from '@archon/core/operations/operator-declarations';
-import { type CliFlag, declaredFlags, GLOBAL_FLAGS } from './args';
-import { type Declarations, OPERATION_FLAGS, operationOf } from './routes/operator-operations';
+import { type CliFlag, GLOBAL_FLAGS } from './args';
+import { type Declarations, operationFlags, operationOf } from './routes/operator-operations';
 
 type Flags = readonly CliFlag[];
 
@@ -200,16 +200,6 @@ const FLAG_MODES: Readonly<Record<string, { selectedBy: CliFlag; flags: Flags }>
     flags: [CHAT, 'project', 'all', 'label', 'watch', 'protocol', 'notices', 'after'],
   },
 };
-
-/**
- * The flags one operation reads besides the global flags: its input flags, in kebab case,
- * its mode flag, and the operation flags, without `--as` when it records no declared name
- * (`refusesAs`).
- */
-export function operationFlags(cli: CliAddress): readonly string[] {
-  const taken = cli.refusesAs ? OPERATION_FLAGS.filter(flag => flag !== 'as') : OPERATION_FLAGS;
-  return [...declaredFlags({ cli }).map(([flag]) => flag), ...taken];
-}
 
 /** The `workflow` subcommands a CLI serving these operations dispatches, sorted. */
 export function workflowSubcommands(declarations: Declarations = operatorDeclarations): string[] {

@@ -12,6 +12,7 @@ import { trackTempRoots } from '@archon/paths/test-utils';
 import { attentionOperationEntries } from '@archon/core/operations/attention-operations';
 import { operationNames } from '@archon/core/operations/operation';
 import { operatorOperations } from '@archon/core/operations/operator-operations';
+import { operationUsage } from '../routes/operator-operations';
 import { captureCli } from '../test-support/command';
 
 const track = trackTempRoots();
@@ -126,7 +127,7 @@ test('--chat-project-id on a ref is refused with the text it has always had', as
   expect(status).toBe(1);
   expect((JSON.parse(stdout) as { error: string }).error).toBe(
     '--chat-project-id does not apply to a ref: a ref names one item across the install, and project scope on refs comes in a later change.\n' +
-      'Usage: archon workflow withdraw --ref <ref> | --data-file <path|-> [--as <name>] [--json]'
+      operationUsage(operatorOperations.withdraw.cli)
   );
 });
 
@@ -171,4 +172,23 @@ test("a feed with no --project or --all reads the working directory's project, a
   expect(input).toEqual({ project: project.key });
   expect((await feedCommand(['--all'], timeout)).input).toEqual({ all: true });
   expect((await feedCommand(['--project', 'acme'], timeout)).input).toEqual({ project: 'acme' });
+});
+
+test('a --timeout that is not a whole number is refused as a flag error, before the feed runs', async () => {
+  const home = track(await mkdtemp(join(tmpdir(), 'archon-attention-feed-')));
+  const run = spyOn(operatorOperations.attentionFeed, 'run');
+  try {
+    const { status, stdout } = await captureCli(
+      ['workflow', 'attention', '--wait', '--timeout', '1s', '--all', '--json', '--cwd', home],
+      { ARCHON_HOME: home }
+    );
+    expect(status).toBe(1);
+    expect(JSON.parse(stdout)).toEqual({
+      ok: false,
+      error: "--timeout <seconds> takes a whole number, not '1s'.",
+    });
+    expect(run).not.toHaveBeenCalled();
+  } finally {
+    run.mockRestore();
+  }
 });

@@ -11,6 +11,7 @@ import { operatorDeclarations } from '@archon/core/operations/operator-declarati
 import { attachmentCommands, attachmentUsage, isAttachmentVerb } from '../attachment-commands';
 import { type CliRouteContext, fail, isPathDirectory, printUsageFor } from './context';
 import { loadRoute, markDatabaseRouteLoaded, usesDatabaseStore } from './route-loader';
+import { operationUsage } from './operator-operations';
 import { readInstallUserAiPrefs } from '../utils/install-user-ai-prefs';
 import type { PackBindingsOptions } from '../commands/pack-target';
 import type { NativeScheduleOptions } from '../triggers/native-schedule';
@@ -495,7 +496,10 @@ export async function runIsolation({
         : `Unknown isolation subcommand: ${subcommand}`;
   return await fail(
     json,
-    [problem, environments.cli.usage, cleanupStale.cli.usage, cleanupMerged.cli.usage].join('\n')
+    [
+      problem,
+      ...[environments, cleanupStale, cleanupMerged].map(({ cli }) => operationUsage(cli)),
+    ].join('\n')
   );
 }
 

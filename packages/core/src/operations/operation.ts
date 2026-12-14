@@ -95,11 +95,13 @@ export type CliFlagKind = 'string' | 'boolean' | 'strings' | 'integer' | 'pairs'
 /**
  * One input flag as an operation declares it: the kind its value parses as and the help row
  * the CLI prints for it. A flag that takes a value names its placeholder, such as `<ref>`;
- * a switch has none.
+ * a switch has none. A flag whose key every variant of the input requires is marked
+ * `required`, and only such a flag (`operationOver` checks the mark against the input type),
+ * so usage and help show which flags a call must give without reading the schema.
  */
-export type CliInputFlag<K extends CliFlagKind = CliFlagKind> = K extends 'boolean'
+export type CliInputFlag<K extends CliFlagKind = CliFlagKind> = (K extends 'boolean'
   ? { kind: K; description: string }
-  : { kind: K; value: string; description: string };
+  : { kind: K; value: string; description: string }) & { required?: true };
 
 /** The flag kind that carries a value of type `V`; `never` when no flag can. */
 export type CliFlagOf<V> = V extends boolean
@@ -131,7 +133,23 @@ type InputValue<I, K extends string> = I extends unknown
     : never
   : never;
 
-/** How the CLI reaches an operation. */
+/** Whether every variant of input `I` requires key `K`, so a call must give its flag. */
+type Requires<I, K extends string> = [
+  I extends unknown
+    ? K extends keyof I
+      ? Partial<Pick<I, K>> extends Pick<I, K>
+        ? false
+        : true
+      : false
+    : never,
+] extends [true]
+  ? true
+  : false;
+
+/**
+ * How the CLI reaches an operation. The CLI derives the command's usage line and its help
+ * entry from this address, so neither is written beside it.
+ */
 export interface CliAddress<Input = FlaggedInput> {
   /** The words after `archon` that name the command. */
   command: readonly [string, string];
@@ -161,7 +179,6 @@ export interface CliAddress<Input = FlaggedInput> {
    * operation `selectedBy` or `--data-file` would select. It is never an input key.
    */
   modeFlag?: { flag: string; description: string };
-  usage: string;
   /**
    * What `--chat-project-id` does not apply to, and why, when an operation has more to say
    * than the default: "this command: an operation's scope is its input."
@@ -310,6 +327,14 @@ export function operationOver<Deps>() {
       cli: CliAddress<NoInfer<Input>> & {
         input: {
           readonly [K in Exclude<keyof D['cli']['input'], InputKey<Input>>]: never;
+        } & {
+          // A flag is marked required exactly when every variant of the input requires its key.
+          readonly [K in keyof D['cli']['input'] & InputKey<Input>]?: Requires<
+            Input,
+            K
+          > extends true
+            ? { required: true }
+            : { required?: never };
         };
         // A mode flag carries no input, so it may not be named as an input key.
         modeFlag?: {

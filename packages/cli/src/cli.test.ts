@@ -49,7 +49,11 @@ import { shouldShowUpdateNotice } from './run-cli';
 import { helpEntries } from './help';
 import { operatorOperations } from '@archon/core/operations/operator-operations';
 import { operatorDeclarations } from '@archon/core/operations/operator-declarations';
-import { operationOf, operationPositionalRefusal } from './routes/operator-operations';
+import {
+  operationOf,
+  operationPositionalRefusal,
+  operationUsage,
+} from './routes/operator-operations';
 import { isolationCleanupScheduleConfig } from './commands/isolation-schedule';
 import { ISOLATION_OPERATION_TEXT } from './commands/isolation-operation-text';
 import { selectSetupProviders } from './commands/setup-ai';
@@ -87,7 +91,7 @@ it('trigger retry is the operation on the table, ahead of the trigger subcommand
       ARCHON_HOME: root,
     });
     expect(positional.status).toBe(1);
-    expect(positional.stderr).toContain('archon trigger retry --receipt <receipt-id>');
+    expect(positional.stderr).toContain('archon trigger retry [--receipt <receipt-id>]');
   } finally {
     await removeTempTree(root);
   }
@@ -584,12 +588,13 @@ describe('workflow answer flag rejection and command discovery', () => {
       await removeTempTree(plain);
     }
     // `answer` has no run-id form: it is only the operator operation, refused before any lookup.
+    const usage = operationUsage(operatorDeclarations.answer.cli);
     const refusals: [string[], string][] = [
-      [['answer'], 'Usage: archon workflow answer --ref <ref>'],
-      [['answer', 'run-id'], 'Usage: archon workflow answer --ref <ref>'],
+      [['answer'], usage],
+      [['answer', 'run-id'], usage],
       [
         ['answer', 'run-id', '--occurrence', 'o'],
-        '--occurrence does not apply to this command.\nUsage: archon workflow answer --ref <ref>',
+        `--occurrence does not apply to this command.\n${usage}`,
       ],
     ];
     for (const [args, refusal] of refusals) {
@@ -935,7 +940,7 @@ describe('flags a command does not read (#7443)', () => {
 
   it('refuses a run flag on resume with its usage: the run keeps what it started with', () => {
     expect(rejectFlags(['workflow', 'resume'], { run: 'r', model: ['large=x'] })).toStartWith(
-      '--model does not apply to this command.\nUsage: archon workflow resume --run'
+      '--model does not apply to this command.\nUsage: archon workflow resume [--run'
     );
   });
 
@@ -1154,8 +1159,8 @@ describe('isolation list and cleanup as operator operations', () => {
         });
         expect(result.status).toBe(1);
         const { error } = JSON.parse(result.stdout) as { error: string };
-        expect(error).toContain(operatorDeclarations.cleanupStale.cli.usage);
-        expect(error).toContain(operatorDeclarations.cleanupMerged.cli.usage);
+        expect(error).toContain(operationUsage(operatorDeclarations.cleanupStale.cli));
+        expect(error).toContain(operationUsage(operatorDeclarations.cleanupMerged.cli));
       } finally {
         await removeTempTree(root);
       }
