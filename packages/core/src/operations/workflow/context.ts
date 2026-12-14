@@ -6,6 +6,7 @@ import type { IIsolationStore } from '@archon/isolation';
 import type { UserRole } from '../../schemas/user';
 import {
   authorizeRunAction,
+  resolveRunActorRole,
   RunActionForbiddenError,
   type RunActor,
   type RunAction,
@@ -75,7 +76,7 @@ export function createOperationContext(deps: WorkflowOperationsDeps): OperationC
   }
 
   async function assertMayAct(run: WorkflowRun, actor: RunActor, action: RunAction): Promise<void> {
-    const role = actor.kind === 'user' ? await deps.getUserRole(actor.userId) : undefined;
+    const role = await resolveRunActorRole(actor, deps.getUserRole);
     assertAuthorized(run, actor, action, role);
   }
 

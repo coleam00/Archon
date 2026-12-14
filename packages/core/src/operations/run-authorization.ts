@@ -5,6 +5,7 @@ import type {
 } from '@archon/workflows/schemas/workflow-run';
 import { z } from 'zod';
 import type { UserRole } from '../schemas/user';
+import { toError } from '../utils/error';
 
 /**
  * Who acts on a run. `declared` is the name an operator-side answerer gave for itself
@@ -87,15 +88,28 @@ export function authorizeRunAction(
 /** A signed-in user's role; undefined when they have none. */
 export type RoleOf = (userId: string) => Promise<UserRole | undefined>;
 
+/** Read a known actor's role without mistaking an unavailable lookup for an absent role. */
+export async function resolveRunActorRole(
+  actor: RunActor,
+  roleOf: RoleOf
+): Promise<UserRole | undefined> {
+  const known = requireStartActor(actor);
+  if (known.kind !== 'user') return undefined;
+  try {
+    return await roleOf(known.userId);
+  } catch (error) {
+    throw new UserLookupFailedError(toError(error));
+  }
+}
+
 /**
  * Whether `actor` may act on what has no starter: the rule with no starter leaves the
  * operator and an admin. Not knowing who asks throws `UserLookupFailedError`: a failure to
  * report, never a refusal.
  */
 export async function adminMay(actor: RunActor, roleOf: RoleOf): Promise<boolean> {
-  const known = requireStartActor(actor);
-  const role = known.kind === 'user' ? await roleOf(known.userId) : undefined;
-  return authorizeRunAction(known, null, role);
+  const role = await resolveRunActorRole(actor, roleOf);
+  return authorizeRunAction(actor, null, role);
 }
 
 export class RunActionForbiddenError extends Error {

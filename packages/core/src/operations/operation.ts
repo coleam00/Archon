@@ -12,6 +12,7 @@ import type { RecordSurface } from '@archon/workflows/schemas/record-surface';
 import { z } from 'zod';
 import {
   adminMay,
+  requireStartActor,
   type NotPermittedRefusal,
   type RoleOf,
   type RunActor,
@@ -308,8 +309,11 @@ type Admitter<P extends OperationPermission> = (
 ) => Promise<NotPermittedRefusal | undefined>;
 const admitters: { readonly [P in OperationPermission]: Admitter<P> } = {
   anyone: async () => undefined,
-  // The engine refuses who did not start the run (`assertMayAct`).
-  runStarter: async () => undefined,
+  // The engine decides whether a known caller is permitted; a failed lookup is not a refusal.
+  runStarter: async (_deps, actor) => {
+    requireStartActor(actor);
+    return undefined;
+  },
   // A caller who cannot be looked up throws `UserLookupFailedError`: a failure, not a refusal.
   admin: async (deps, actor, declaration) =>
     (await adminMay(actor, deps.roleOf)) ? undefined : adminOnlyRefusal(declaration),
@@ -478,7 +482,7 @@ export function adminOnlyRefusal(declaration: OperationDeclaration): NotPermitte
  * Run `operation` for `actor`: the one way every surface runs an entry. It checks the
  * declared permission first, so a caller who may not is refused before the input is read;
  * then parses `raw` as the input, lets the surface `prepare` it (fill a default only the
- * surface knows), and runs it. A caller who cannot be looked up on an `admin` entry throws
+ * surface knows), and runs it. A caller who cannot be looked up on a restricted entry throws
  * `UserLookupFailedError`: not knowing who asks is a failure, never a refusal.
  */
 export async function invokeOperation<Op extends AnyOperation>(

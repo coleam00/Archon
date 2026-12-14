@@ -1,6 +1,6 @@
 // @archon-test-isolated
 /** The operator operations over HTTP, read back from the status and body as a client would. */
-import { describe, expect, test } from 'bun:test';
+import { describe, expect, spyOn, test } from 'bun:test';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { toBranchName } from '@archon/git';
@@ -240,6 +240,44 @@ function callerOnTheRequest(host: ConformanceHost): void {
     const cancelled = await cancelAs('starter', { run: runId });
     expect(cancelled.status).toBe(200);
     expect(await statusOf(runId)).toBe('cancelled');
+  });
+
+  test('cancel reports a caller lookup failure as 503 without changing the run', async () => {
+    const runId = await runOf('starter');
+    const users = await import('@archon/core/db/users');
+    const lookup = spyOn(users, 'findOrCreateUserByPlatformIdentity');
+    lookup.mockRejectedValueOnce(new Error('synthetic lookup unavailable'));
+    try {
+      const result = await cancelAs('caller-unavailable', { run: runId });
+      expect(result.status).toBe(503);
+      const body = await result.json();
+      expect(body).not.toHaveProperty('refusal');
+      expect(await statusOf(runId)).toBe('pending');
+    } finally {
+      lookup.mockRestore();
+    }
+  });
+
+  test('cancel reports a role lookup failure as 503 but still refuses an absent role', async () => {
+    const runId = await runOf('starter');
+    const users = await import('@archon/core/db/users');
+    const caller = await users.findOrCreateUserByPlatformIdentity('web', 'caller-role-test');
+    const lookup = spyOn(users, 'getUserById');
+    try {
+      lookup.mockResolvedValueOnce(caller); // The request identifies the caller first.
+      lookup.mockRejectedValueOnce(new Error('synthetic role lookup unavailable'));
+      const failed = await cancelAs('caller-role-test', { run: runId });
+      expect(lookup).toHaveBeenCalledTimes(2);
+      expect(failed.status).toBe(503);
+      expect(await failed.json()).not.toHaveProperty('refusal');
+      lookup.mockResolvedValueOnce(caller).mockResolvedValueOnce(null);
+      const refused = await cancelAs('caller-role-test', { run: runId });
+      expect(refused.status).toBe(403);
+      expect(await refused.json()).toMatchObject({ refusal: { code: 'not_permitted' } });
+      expect(await statusOf(runId)).toBe('pending');
+    } finally {
+      lookup.mockRestore();
+    }
   });
 
   test("a cancel by item acts for the request's caller: a non-owner is refused, the starter is not", async () => {
