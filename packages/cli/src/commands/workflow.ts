@@ -91,11 +91,6 @@ export async function workflowWaitCommand(
 ): ReturnType<QueryModule['workflowWaitCommand']> {
   return (await import('./workflow-query')).workflowWaitCommand(...args);
 }
-export async function workflowAbandonItemCommand(
-  ...args: Parameters<ItemRunsModule['workflowAbandonItemCommand']>
-): ReturnType<ItemRunsModule['workflowAbandonItemCommand']> {
-  return (await import('./workflow-item-runs')).workflowAbandonItemCommand(...args);
-}
 export async function workflowWaitItemCommand(
   ...args: Parameters<ItemRunsModule['workflowWaitItemCommand']>
 ): ReturnType<ItemRunsModule['workflowWaitItemCommand']> {
@@ -170,11 +165,6 @@ export async function operatorOperationCommand(
   ...args: Parameters<OperatorOperationsModule['operatorOperationCommand']>
 ): ReturnType<OperatorOperationsModule['operatorOperationCommand']> {
   return (await import('./operator-operations')).operatorOperationCommand(...args);
-}
-export async function workflowAbandonCommand(
-  ...args: Parameters<ControlModule['workflowAbandonCommand']>
-): ReturnType<ControlModule['workflowAbandonCommand']> {
-  return (await import('./workflow-control')).workflowAbandonCommand(...args);
 }
 export async function workflowPauseCommand(
   ...args: Parameters<ControlModule['workflowPauseCommand']>

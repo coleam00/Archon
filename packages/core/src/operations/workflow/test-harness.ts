@@ -92,7 +92,8 @@ mock.module('@archon/paths', () => ({
 
 export const {
   createWorkflowOperations,
-  AbandonOwnerNotStoppedError,
+  AbandonRefusedError,
+  abandonOwnerFacts,
   CancelRefusedError,
   PauseRefusedError,
   ResumeRefusedError,

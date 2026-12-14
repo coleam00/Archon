@@ -352,9 +352,9 @@ describe('a continuation a host gave up on', () => {
       const [item] = await attentionQueueItemsForRun(source, { ...run, parent_run_id: parent });
       return item && 'detail' in item ? item.detail : '';
     };
-    expect(await goneDetail(null)).toContain('archon workflow abandon parked');
+    expect(await goneDetail(null)).toContain('archon workflow abandon --run parked');
     const child = await goneDetail('parent-run');
-    expect(child).toContain('archon workflow abandon parent-run');
+    expect(child).toContain('archon workflow abandon --run parent-run');
     expect(child).not.toContain('--supersedes parked');
   });
 

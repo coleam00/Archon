@@ -65,7 +65,7 @@ describe('CommandHandler', () => {
         { command: '/workflow get abc', cli: 'archon workflow get <run-id>' },
         { command: '/workflow cancel abc', cli: 'archon workflow cancel --run <run-id>' },
         { command: '/workflow resume abc', cli: 'archon workflow resume <run-id>' },
-        { command: '/workflow abandon abc', cli: 'archon workflow abandon <run-id>' },
+        { command: '/workflow abandon --run abc', cli: 'archon workflow abandon --run <run-id>' },
         { command: '/workflow approve abc ok', cli: 'archon workflow answer --ref <ref>' },
         { command: '/workflow reject abc no', cli: 'archon workflow answer --ref <ref>' },
         { command: '/workflow respond abc ship', cli: 'archon workflow answer --ref <ref>' },

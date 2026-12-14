@@ -17,7 +17,11 @@ import { type AttentionQueueScope } from '@archon/workflows/attention-query';
 import { attentionItemWithoutRunLines, stalledLines } from '@archon/workflows/attention-text';
 import type { AttentionStreamLine } from '@archon/workflows/attention-watch';
 import { formatAge } from '@archon/paths/duration';
-import { CLI_WORKFLOW_SURFACE, spellWorkflowCommand } from '@archon/workflows/deps';
+import {
+  CLI_WORKFLOW_SURFACE,
+  spellWorkflowCommand,
+  spellRunCommand,
+} from '@archon/workflows/deps';
 import { pauseAnswerLines, queueItemPause } from '@archon/workflows/pause-answer';
 import type { AttentionAnswerer } from '@archon/workflows/schemas/workflow-run';
 import type { WorkflowNotice } from '@archon/workflows/workflow-notice';
@@ -72,7 +76,7 @@ function itemBody(item: RunAttentionQueueItem, detail: AttentionItemDetail): str
     case 'usage_limit':
       return [
         `${item.run.node}: ${limitName(item)} reached; tries again by itself at ${item.resetAt}`,
-        `retry sooner: ${command(`resume ${run.id}`)}, or stop it: ${command(`abandon ${run.id}`)}`,
+        `retry sooner: ${command(`resume ${run.id}`)}, or stop it: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'abandon', run.id)}`,
       ];
     case 'stalled':
       return stalledLines(item);
@@ -87,17 +91,17 @@ function itemBody(item: RunAttentionQueueItem, detail: AttentionItemDetail): str
       if (item.start !== undefined)
         return [
           `admitted but not started, and no process runs it${holding}`,
-          `start it: archon trigger execute ${item.start.requestId} --host ${item.start.hostId}, or end it: ${command(`abandon ${run.id}`)}`,
+          `start it: archon trigger execute ${item.start.requestId} --host ${item.start.hostId}, or end it: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'abandon', run.id)}`,
         ];
       // A pending sub-run never started, so there is nothing to resume.
       if (item.observedStatus === 'pending')
         return [
           `never started, and the process that made it is gone${holding}`,
-          `end it: ${command(`abandon ${run.id}`)}`,
+          `end it: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'abandon', run.id)}`,
         ];
       return [
         `${item.observedStatus} but its owner is gone${holding}`,
-        `continue it: ${command(`resume ${run.id}`)}, or end it: ${command(`abandon ${run.id}`)}`,
+        `continue it: ${command(`resume ${run.id}`)}, or end it: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'abandon', run.id)}`,
       ];
     }
   }
@@ -226,7 +230,7 @@ function usageLimitLines(group: LimitGroup): string[] {
     lines.push(
       ...headLines(item).map(line => `  ${line}`),
       `      ${item.run.node}: tries again by itself at ${item.resetAt}`,
-      `      retry sooner: ${command(`resume ${item.run.id}`)}, or stop it: ${command(`abandon ${item.run.id}`)}`
+      `      retry sooner: ${command(`resume ${item.run.id}`)}, or stop it: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'abandon', item.run.id)}`
     );
   return lines;
 }
@@ -319,7 +323,7 @@ export function attentionStreamText(
       const held = line.item == null ? '' : ` It still holds item ${line.item}.`;
       return [
         `Run ${line.runId} is ${line.observedStatus} but its owner is gone.${runContextText(line)}${held} ` +
-          `Show more with ${command(`get ${line.runId}`)}, continue it with ${command(`resume ${line.runId}`)}, or abandon it with ${command(`abandon ${line.runId}`)}.`,
+          `Show more with ${command(`get ${line.runId}`)}, continue it with ${command(`resume ${line.runId}`)}, or abandon it with ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'abandon', line.runId)}.`,
       ];
     }
     case 'ready':

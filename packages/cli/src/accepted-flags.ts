@@ -70,6 +70,10 @@ export const COMMAND_FLAGS: Readonly<Record<string, Flags>> = {
   help: [],
   hold: ['project', 'item', 'reason'],
   home: [],
+  // remove and status take no flag of their own; run is the installed job's own argv.
+  'home backup-schedule': [],
+  'home backup-schedule install': ['to', 'keep', 'interval', 'inside-home'],
+  'home backup-schedule run': ['to', 'keep', 'inside-home', 'schedule-id'],
   isolation: [],
   'isolation cleanup': ['merged', 'include-closed', 'release-gone'],
   // remove and status take no flag of their own; only install reads --interval.
@@ -139,7 +143,6 @@ export const COMMAND_FLAGS: Readonly<Record<string, Flags>> = {
   'validate workflows': ['workflow-source'],
   version: [],
   workflow: [],
-  'workflow abandon': [CHAT, 'item', 'all-runs'],
   'workflow artifacts': [CHAT],
   'workflow attention': [
     CHAT,

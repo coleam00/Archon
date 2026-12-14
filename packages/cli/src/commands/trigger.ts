@@ -61,6 +61,7 @@ import {
   receiptHolds,
   writeFiredReceipt,
 } from './trigger-receipt';
+import { spellRunCommand, CLI_WORKFLOW_SURFACE } from '@archon/workflows/deps';
 
 export { spawnAdmitted } from '../utils/spawn-admitted';
 
@@ -506,7 +507,7 @@ async function triggerInspect(host: WorkflowHost, args: string[]): Promise<void>
               : {}),
             prerequisite:
               'Verify the exact execution owner and its descendants have stopped. Age or an unreachable endpoint is not proof.',
-            abandonCommand: `archon workflow abandon ${runId}`,
+            abandonCommand: spellRunCommand(CLI_WORKFLOW_SURFACE, 'abandon', runId),
           },
         }
       : null,

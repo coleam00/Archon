@@ -27,6 +27,7 @@ import { attentionNotification } from './nodes/wait/wait';
 import { getWorkflowEventEmitter } from '../event-emitter';
 import { safeSendMessage } from '../platform-messages';
 import { getLog } from './log';
+import { spellRunCommand, CLI_WORKFLOW_SURFACE } from '../deps';
 
 /**
  * Emit + persist a container-lifecycle event (fire-and-forget DB write), so the
@@ -341,7 +342,7 @@ async function applyApprovedWriteBack(
         'partly or not applied. Archon will not apply them again. The container and ' +
         `overlay volume (env ${containerCtx.envId}) are preserved: compare the live folder ` +
         'with the overlay, apply any missing writes and deletions by hand, then run ' +
-        `\`archon workflow abandon ${runId}\` to discard the overlay.`
+        `\`${spellRunCommand(CLI_WORKFLOW_SURFACE, 'abandon', runId)}\` to discard the overlay.`
     );
   }
   let applied;

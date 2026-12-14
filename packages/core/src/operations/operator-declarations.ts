@@ -15,6 +15,10 @@ import type { OperationDeclaration } from './operation';
 const REF_SCOPE =
   'a ref: a ref names one item across the install, and project scope on refs comes in a later change.';
 
+/** Why `--chat-project-id` does not apply to an operation on a run target. */
+const RUN_TARGET_SCOPE =
+  'a run target: it names its run, or its project, itself, and project scope on run targets comes in a later change.';
+
 export const operatorDeclarations = {
   get: {
     name: 'get',
@@ -165,8 +169,7 @@ export const operatorDeclarations = {
       },
       usage:
         'Usage: archon workflow cancel --run <run-id> | --project <project> --item <key> [--all] | --data-file <path|-> [--as <name>] [--json]',
-      noProjectScope:
-        'a run target: it names its run, or its project, itself, and project scope on run targets comes in a later change.',
+      noProjectScope: RUN_TARGET_SCOPE,
     },
     http: {
       method: 'post',
@@ -174,6 +177,46 @@ export const operatorDeclarations = {
       summary: 'Cancel a pending or running run, by run id or by item',
       names: { input: 'CancelRunBody', result: 'CancelRunResponse' },
       failure: 'Failed to cancel the run',
+    },
+  },
+  run_abandon: {
+    name: 'run_abandon',
+    cli: {
+      command: ['workflow', 'abandon'],
+      input: {
+        run: {
+          kind: 'string',
+          value: '<run-id>',
+          description:
+            'The run to abandon, by its full id: a pending, running, paused or failed run, or a\ncancelled run whose worktree release is retried',
+        },
+        project: {
+          kind: 'string',
+          value: '<project>',
+          description: 'With --item: the project the item is in, by id, name or key',
+        },
+        item: {
+          kind: 'string',
+          value: '<key>',
+          description:
+            'In place of --run: the item whose pending, running or paused run to abandon',
+        },
+        all: {
+          kind: 'boolean',
+          description: 'With --item: abandon each pending, running or paused run of the item',
+        },
+      },
+      usage:
+        'Usage: archon workflow abandon --run <run-id> | --project <project> --item <key> [--all] | --data-file <path|-> [--as <name>] [--json]',
+      noProjectScope: RUN_TARGET_SCOPE,
+    },
+    http: {
+      method: 'post',
+      path: '/api/workflows/runs/abandon',
+      summary:
+        'Abandon a run: stop a live owner, record it cancelled, and release its worktrees, by run id or by item',
+      names: { input: 'AbandonRunBody', result: 'AbandonRunResponse' },
+      failure: 'Failed to abandon the run',
     },
   },
   capacityList: {
