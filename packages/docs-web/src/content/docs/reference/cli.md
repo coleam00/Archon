@@ -2263,8 +2263,15 @@ it, and the result names each so you can stop it:
 
 - a pending, running or paused run keeps the config it started with, also when it is resumed;
   cancel or abandon it to stop it;
-- a start already queued keeps the launch it was sealed with; `archon trigger withdraw
-  <request-id>` withdraws it, and a new start takes the new config;
+- a start already queued keeps the launch it was sealed with, and runs on the config from
+  before the set. Nothing prepares it again. To run that stage on the new config instead, read
+  its workflow and inputs with `archon trigger inspect <request-id>` (`launch.run.workflow_name`
+  and `launch.run.metadata.inputs`), withdraw it with `archon trigger withdraw <request-id>`,
+  and start it by hand with `archon workflow run <workflow> --project <id|name> --item <key>`
+  and an `--input <name>=<value>` for each input. Nothing starts a withdrawn start again by
+  itself. A stage its binding starts on another run's checkout (`checkout: ended-run` or
+  `asking-run`) starts again by hand only with `--adopt <run-id>`, which runs on the adopted
+  run's AI configuration, not the new config, so such a stage keeps the old models either way;
 - a start a process is preparing now may have read the config from before the set.
 
 Under `--json` a set prints `{ "ok": true, "items": [...], "unread": [...] }`. Each item is

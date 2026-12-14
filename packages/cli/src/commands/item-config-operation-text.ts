@@ -10,6 +10,22 @@ import { runConfigText } from './workflow-item-text';
 
 type ItemConfigEntries = typeof itemConfigOperationEntries;
 
+/**
+ * How to run a queued stage on the new config instead: nothing starts a withdrawn start
+ * again, so the operator starts it by hand from what its stored launch records. A stage on
+ * another run's checkout restarts only by adoption, which keeps that run's models.
+ */
+function queuedOnNewConfig(key: string): string {
+  return [
+    '  To run a queued stage on the new config instead, read its workflow and inputs with',
+    '  `archon trigger inspect <request-id>` (`launch.run.workflow_name`, `launch.run.metadata.inputs`),',
+    '  withdraw it with `archon trigger withdraw <request-id>`, and start it by hand:',
+    `  \`archon workflow run <workflow> --project <id|name> --item ${key} --input <name>=<value>...\`.`,
+    "  Nothing starts a withdrawn start again by itself. A stage that runs on another run's checkout",
+    "  starts again only with `--adopt <run-id>`, which runs on that run's models, not the new config.",
+  ].join('\n');
+}
+
 export const ITEM_CONFIG_OPERATION_TEXT: {
   [Name in keyof ItemConfigEntries]: OperationText<ItemConfigEntries[Name]>;
 } = {
@@ -26,8 +42,9 @@ export const ITEM_CONFIG_OPERATION_TEXT: {
         }
         for (const start of keeps.queued)
           lines.push(
-            `  Start ${start.requestId} (${start.workflow ?? 'unreadable launch'}) is queued with its config sealed; \`archon trigger withdraw ${start.requestId}\` withdraws it, and a new start takes the new config.`
+            `  Start ${start.requestId} (${start.workflow ?? 'unreadable launch'}) is queued and runs on the config it was sealed with.`
           );
+        if (keeps.queued.length > 0) lines.push(queuedOnNewConfig(item.key));
         for (const start of keeps.preparing)
           lines.push(
             `  Start ${start.receiptId} (${start.workflow ?? 'unreadable binding'}) was being prepared and may run on the config from before; \`archon trigger inspect ${start.receiptId}\` shows it.`
