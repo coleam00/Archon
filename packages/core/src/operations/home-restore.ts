@@ -31,7 +31,7 @@ import { closeDatabase, getDatabase, getSqliteDbPath } from '../db/connection';
 import { listLiveRuns, readHeldStarts, type HeldStartsReader } from '../workflows/live-runs';
 import { createWorkflowStore } from '../workflows/store-adapter';
 import { isSqliteStoreOpen } from './sqlite-backup';
-import { wakerAbsence, type WakerVerdict } from '../workflows/wake-last-pass';
+import { CO_WRITER_GRACE_MS, wakerAbsence, type WakerVerdict } from '../workflows/wake-last-pass';
 import {
   absolutePath,
   BACKUP_PREFIX,
@@ -110,7 +110,7 @@ async function readRestorable(backup: string) {
   if (read.kind === 'missing')
     return refuse({
       code: 'backup_missing',
-      message: `There is no backup directory at ${backup}.`,
+      message: `There is no backup directory at ${backup}. Pick one \`archon home backups\` lists.`,
     });
   const unreadable = (reason: string) =>
     refuse({
@@ -134,6 +134,9 @@ async function readRestorable(backup: string) {
   return { ok: true as const, manifest: read.manifest };
 }
 
+/** How long after its last pass a stopped watch or server waker counts as gone, in seconds. */
+const GRACE_SECONDS = String(CO_WRITER_GRACE_MS / 1000);
+
 /** The waker refusal's advice for the record that keeps a waker possible. */
 function wakerAdvice(verdict: Exclude<WakerVerdict, { absent: true }>): string {
   switch (verdict.record) {
@@ -144,7 +147,7 @@ function wakerAdvice(verdict: Exclude<WakerVerdict, { absent: true }>): string {
     case 'once':
       return `A one-shot \`archon workflow wake --once\` has run and may run again. Once no cron or person runs it, delete ${verdict.path}.`;
     case 'watch':
-      return `A \`workflow wake --watch\` or \`archon serve\` may still pass: stop it. It counts as gone two passes after its last pass at ${verdict.lastPass}.`;
+      return `A \`workflow wake --watch\` or \`archon serve\` passed at ${verdict.lastPass}. If one still runs, stop it. A stopped waker counts as gone ${GRACE_SECONDS} seconds after its last pass: run restore again from ${new Date(Date.parse(verdict.lastPass) + CO_WRITER_GRACE_MS).toISOString()} on.`;
     case 'unreadable':
       return `The waker record ${verdict.path} does not read: inspect it, and delete it once no waker runs.`;
   }
@@ -158,7 +161,7 @@ async function processRefusal(now: Date) {
       code: 'server_running',
       pid: server.pid,
       port: server.port,
-      message: `archon serve runs for this home (pid ${String(server.pid)}, port ${String(server.port)}) and holds its store. Stop it, then run restore again.`,
+      message: `archon serve runs for this home (pid ${String(server.pid)}, port ${String(server.port)}) and holds its store. Stop it, wait ${GRACE_SECONDS} seconds for its waker to count as gone, then run restore again.`,
     });
   const verdict = await wakerAbsence(now);
   if (verdict.absent) return undefined;
@@ -412,10 +415,18 @@ async function preflight(deps: HomeBackupDeps, backup: string, actor: RunActor) 
 async function stage(backup: string, work: string, staged: string, inHome: ManifestFile[]) {
   await mkdir(staged, { recursive: true, mode: OWNER_ONLY_DIR });
   try {
-    const copyRefused = await copyDatabase(join(backup, DATABASE_FILE), staged);
-    if (copyRefused) await discard(work);
-    else for (const file of inHome) await stageFile(backup, staged, file);
-    return copyRefused;
+    const database = join(backup, DATABASE_FILE);
+    const copyRefused = await copyDatabase(database, staged);
+    if (copyRefused) {
+      await discard(work);
+      // copyDatabase speaks for a backup, where the copy is of the home's database.
+      return refuse({
+        ...copyRefused.refusal,
+        message: `The backup's database at ${database} does not read or check (${copyRefused.refusal.message}). Nothing in the home changed. Pick another backup \`archon home backups\` lists.`,
+      });
+    }
+    for (const file of inHome) await stageFile(backup, staged, file);
+    return undefined;
   } catch (error) {
     await discard(work);
     throw error;

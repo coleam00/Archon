@@ -209,14 +209,17 @@ archon home restore --backup ~/archon-backups/archon-backup-<time>
 ```
 
 Restore replaces the store, so nothing may be using it. Stop `archon serve`
-and remove the wake job (`archon workflow wake schedule remove`) first. Restore
-refuses, and changes nothing in the home, while:
+and remove the wake job (`archon workflow wake schedule remove`) first, then
+wait 10 seconds: a stopped server or `--watch` waker counts as gone two waker
+passes after its last one. Restore refuses, and changes nothing in the home,
+while:
 
 - a server runs for the home;
 - a waker may still open the store: the installed wake job, a one-shot
   `archon workflow wake --once` that has run (delete its record, which the
-  refusal names, once no cron or person runs it), or a `--watch` that may
-  still pass (it counts as gone two passes after its last one);
+  refusal names, once no cron or person runs it), or a `--watch` or server
+  that may still pass. Its refusal names the time from which a stopped one
+  counts as gone;
 - the install hold is set: an `archon update`, another restore or you hold
   the install, and restore cannot tell whether that process still runs. If
   none does, run `archon hold lift`;

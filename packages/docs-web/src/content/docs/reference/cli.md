@@ -277,9 +277,7 @@ A refusal exits 2 and, with `--json`, prints `{ ok: false, refusal: { code, mess
 Every refusal but `copy_failed` is decided before anything in the home is written, and
 `copy_failed` removes what it staged. The refusals that name something come first: a run the store
 records as live is named even while its process has the store open. The check that no process has
-the store open comes last. When it finds none it closes the store's last connection, which merges
-the write-ahead log into `archon.db` as any last connection does: the data is the same, but after
-a later `copy_failed` the file is rewritten:
+the store open comes last, and it changes neither `archon.db` nor its write-ahead log:
 
 | Code | When |
 |---|---|
@@ -287,8 +285,8 @@ a later `copy_failed` the file is rewritten:
 | `backup_missing` | There is no directory at `--backup` |
 | `backup_unreadable` | The directory is not named `archon-backup-*`, or its manifest does not read; `reason` says which |
 | `backup_incomplete` | The database or a file the manifest lists is not in the backup, or is not the type or size the manifest records; `missing` names them |
-| `copy_failed` | The database copy failed, or `quick_check` did not print `ok` (`verdict` holds what it found) |
-| `server_running` | `archon serve` runs for this home (`pid`, `port`): stop it |
+| `copy_failed` | The backup's database does not copy, or its copy's `quick_check` did not print `ok` (`verdict` holds what it found): pick another backup |
+| `server_running` | `archon serve` runs for this home (`pid`, `port`): stop it, wait 10 seconds for its waker to count as gone, then run restore again |
 | `waker_may_run` | A waker may still open the store; `record` says which record keeps it possible (`job`, `once`, `watch`, `unreadable`) and `path` where it is |
 | `install_held` | The install hold is set (`setBy`, `setAt`) and restore cannot tell whether its setter still runs; once it does not, run `archon hold lift` |
 | `runs_live` | Runs go on in a process that holds the store; `runs` names each, `live` or `waiting` on a hold. Wait for them, or settle a run whose process is gone with `archon workflow abandon` |

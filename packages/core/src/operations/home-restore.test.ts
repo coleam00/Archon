@@ -26,7 +26,7 @@ import { trackTempRoots } from '@archon/paths/test-utils';
 import { createCodebase } from '../db/codebases';
 import { closeDatabase, getSqliteDbPath, resetDatabase } from '../db/connection';
 import { createWorkflowStore } from '../workflows/store-adapter';
-import { recordWakePass } from '../workflows/wake-last-pass';
+import { CO_WRITER_GRACE_MS, recordWakePass, wakerPassPath } from '../workflows/wake-last-pass';
 import type { BackupHomeResult, HomeBackupDeps } from './home-backup';
 import type { RestoreHomeResult } from './home-restore';
 import { invokeOperation } from './operation';
@@ -398,17 +398,29 @@ describe('restore refuses, with nothing in the home changed', () => {
       startedAt: new Date().toISOString(),
       storeId: 'test',
     });
-    expect(await refusedUnchanged(path)).toMatchObject({
-      code: 'server_running',
-      pid: process.pid,
-      port: 3090,
-    });
+    const refusal = await refusedUnchanged(path);
+    expect(refusal).toMatchObject({ code: 'server_running', pid: process.pid, port: 3090 });
+    // Stopping serve leaves its waker record, so the message says to wait out its grace.
+    expect(refusal.message).toContain(`wait ${String(CO_WRITER_GRACE_MS / 1000)} seconds`);
   });
 
   test('while a waker may run', async () => {
     const { path } = await backedUp();
     await recordWakePass('once', true, []);
     expect(await refusedUnchanged(path)).toMatchObject({ code: 'waker_may_run', record: 'once' });
+    await rm(wakerPassPath('once'));
+    // A watch or server waker names when restore can run again once it is stopped.
+    await recordWakePass('watch', true, []);
+    const watch = await refusedUnchanged(path);
+    expect(watch).toMatchObject({ code: 'waker_may_run', record: 'watch' });
+    expect(watch.message).toContain('If one still runs, stop it');
+    expect(watch.message).toMatch(/run restore again from \S+Z on\./);
+  });
+
+  test('when there is no backup at the path, naming where to find one', async () => {
+    const refusal = await refusedUnchanged(join(backups, 'archon-backup-missing'));
+    expect(refusal).toMatchObject({ code: 'backup_missing' });
+    expect(refusal.message).toContain('archon home backups');
   });
 
   test('while the install hold is set', async () => {
@@ -476,10 +488,14 @@ describe('restore refuses, with nothing in the home changed', () => {
     const manifest = JSON.parse(await readFile(manifestPath, 'utf8'));
     manifest.database.bytes = bytes.length;
     await writeFile(manifestPath, JSON.stringify(manifest));
-    expect(await refusedUnchanged(path)).toMatchObject({
+    const refusal = await refusedUnchanged(path);
+    expect(refusal).toMatchObject({
       code: 'copy_failed',
       verdict: expect.stringContaining('non-INT value in t.x'),
     });
+    expect(refusal.message).toContain(`The backup's database at ${damaged}`);
+    expect(refusal.message).toContain('Nothing in the home changed');
+    expect(refusal.message).toContain('archon home backups');
   });
 
   test('when the backup is incomplete or its manifest does not read', async () => {
