@@ -689,9 +689,10 @@ Commands:
                              Stop a pending or running run (stops an owning process first; a queued one before it starts)
                              With --item: the item's pending or running run; refuses when several are
                              A refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }
-  workflow abandon <run-id> | --item <key>
-                             Mark a run cancelled, stopping a live owner first
+  workflow abandon --run <run-id> | --project <project> --item <key>
+                             Mark a run cancelled, stopping a live owner first, and release its worktrees
                              With --item: the item's pending, running or paused run; refuses when several are
+                             A refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }
   workflow end-turn <run-id> Record a request to end stalled tools or reported work
   workflow answer --ref <ref> Answer a paused gate or attention wait, or an ask, by its ref
   workflow withdraw --ref <ref> Withdraw an ask, or the open waits (wait:<run-id>), a completed run left;
@@ -845,7 +846,7 @@ Options:
   --lost                     For 'workflow status': show only active runs reported unreachable: their recorded owner on this host does not answer
   --all                      For 'workflow status/runs': list across all projects (ignore cwd scope)
   --status <status>          For 'workflow runs': filter to one status (running, completed, failed, ...)
-  --item <key>               The item a 'workflow run' or 'trigger fire' start belongs to; for 'workflow runs': read the item's runs, open questions and answers; for 'workflow rule': the item the ruling is on; for 'workflow end': the item to end; for 'workflow merged': the item whose change merged; for 'workflow landing': the item whose landing branch is recorded; for 'workflow change': the item whose change is recorded; for 'workflow title': the item the title is set on; for 'workflow priority': the item to give priority or clear it on; for 'workflow link': the item the link is from; for 'workflow wait/abandon': the item whose runs to wait on or act on
+  --item <key>               The item a 'workflow run' or 'trigger fire' start belongs to; for 'workflow runs': read the item's runs, open questions and answers; for 'workflow rule': the item the ruling is on; for 'workflow end': the item to end; for 'workflow merged': the item whose change merged; for 'workflow landing': the item whose landing branch is recorded; for 'workflow change': the item whose change is recorded; for 'workflow title': the item the title is set on; for 'workflow priority': the item to give priority or clear it on; for 'workflow link': the item the link is from; for 'workflow wait': the item whose runs to wait on
   --no-item                  For 'trigger fire': start the run on no item instead of inheriting the firing run's item
   --priority                 For 'trigger fire': give the start's item priority once, when the fire is accepted
   --open                     For 'workflow runs': the open-work inbox — failed runs nothing has adopted or superseded; items whose end holds are left out

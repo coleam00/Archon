@@ -23,6 +23,11 @@ const REFUSAL_STATUS = {
   already_answered: 409,
   answer_invalid: 400,
   input_invalid: 400,
+  unknown_receipt: 404,
+  not_refused: 409,
+  binding_required: 400,
+  not_retryable: 409,
+  refused_again: 409,
   unknown_run: 404,
   unknown_project: 404,
   unknown_item: 404,
@@ -47,8 +52,8 @@ const REFUSAL_STATUS = {
 
 /**
  * The caller of an HTTP request is who its identity names, resolved by the route, never the
- * operator: a cancel or pause by someone who neither started the run nor is an admin is
- * refused by the engine's own check, and the one who started it may act on it.
+ * operator: a cancel, abandon or pause by someone who neither started the run nor is an admin
+ * is refused by the engine's own check, and the one who started it may act on it.
  */
 function callerOnTheRequest(host: ConformanceHost): void {
   /** A pending run that `owner` started, on `item` when given. */
@@ -64,15 +69,14 @@ function callerOnTheRequest(host: ConformanceHost): void {
     });
     return run.id;
   }
-  async function postAs(path: string, caller: string, body: object): Promise<Response> {
-    return operatorApp(host.deps).request(path, {
+  async function postAs(verb: 'cancel' | 'abandon' | 'pause', caller: string, body: object) {
+    return operatorApp(host.deps).request(`/api/workflows/runs/${verb}`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', [DEFAULT_WEB_AUTH_HEADER]: caller },
       body: JSON.stringify(body),
     });
   }
-  const cancelAs = (caller: string, body: object) =>
-    postAs('/api/workflows/runs/cancel', caller, body);
+  const cancelAs = (caller: string, body: object) => postAs('cancel', caller, body);
   const statusOf = async (runId: string) => (await host.store.getWorkflowRun(runId))?.status;
 
   test('a cancel names its caller on the request: a non-owner is refused 403 not_permitted, the starter is not', async () => {
@@ -102,6 +106,19 @@ function callerOnTheRequest(host: ConformanceHost): void {
     expect(await statusOf(runId)).toBe('cancelled');
   });
 
+  test('an abandon names its caller on the request: a non-owner is refused 403 not_permitted, the starter is not', async () => {
+    const runId = await runOf('starter');
+
+    const refused = await postAs('abandon', 'someone-else', { run: runId });
+    expect(refused.status).toBe(403);
+    expect(await refused.json()).toMatchObject({ refusal: { code: 'not_permitted' } });
+    expect(await statusOf(runId)).toBe('pending');
+
+    const abandoned = await postAs('abandon', 'starter', { run: runId });
+    expect(abandoned.status).toBe(200);
+    expect(await statusOf(runId)).toBe('cancelled');
+  });
+
   test("a cancel of each of an item's runs cancels the caller's and refuses another user's as not_permitted", async () => {
     const item = 'caller-shared-item';
     const theirs = await runOf('another-user', item);
@@ -124,7 +141,7 @@ function callerOnTheRequest(host: ConformanceHost): void {
     const runId = await runOf('starter');
     await host.store.claimPendingWorkflowRun(runId);
     const owner = await startRunLiveOwner(runId);
-    const pauseAs = (caller: string) => postAs('/api/workflows/runs/pause', caller, { run: runId });
+    const pauseAs = (caller: string) => postAs('pause', caller, { run: runId });
     const pauseOf = async () => {
       const run = await host.store.getWorkflowRun(runId);
       return run === null ? null : operatorPause(run);

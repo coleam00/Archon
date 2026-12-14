@@ -2,13 +2,12 @@ import { expect, mock, spyOn, test } from 'bun:test';
 import { parseArgs } from 'node:util';
 import { cliArgOptions } from '../args';
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
-import { runWorkflowAbandon, runWorkflowCleanup, type WorkflowRoute } from './workflow';
+import { runWorkflowCleanup, runWorkflowWait, type WorkflowRoute } from './workflow';
 
 function route(positionals: string[], values: Record<string, unknown>) {
   const commands = {
-    workflowAbandonCommand: mock(async () => 0),
-    workflowAbandonItemCommand: mock(async () => 0),
     workflowWaitCommand: mock(async () => 0),
+    workflowWaitItemCommand: mock(async () => 0),
     workflowRetentionCommand: mock(async () => 0),
     workflowCleanupCommand: mock(async () => 0),
     workflowOrphanCleanupCommand: mock(async () => 0),
@@ -30,31 +29,18 @@ function route(positionals: string[], values: Record<string, unknown>) {
   return { context, commands };
 }
 
-test.each([
-  [['abandon', 'run-1'], { item: 'issue-42' }, 'Pass a run id or --item <key>, not both.'],
-  [['abandon', 'run-1'], { 'all-runs': true }, '--all-runs applies with --item.'],
-])('%p %p refuses without acting', async (argv, values, message) => {
+test('wait refuses a run id and --item together without acting', async () => {
   const errorSpy = spyOn(console, 'error').mockImplementation(() => {});
   try {
-    const { context, commands } = route(argv, values);
-    expect(await runWorkflowAbandon(context)).toBe(1);
-    expect(String(errorSpy.mock.calls[0]?.[0])).toContain(message);
+    const { context, commands } = route(['wait', 'run-1'], { item: 'issue-42' });
+    expect(await runWorkflowWait(context)).toBe(1);
+    expect(String(errorSpy.mock.calls[0]?.[0])).toContain(
+      'Pass a run id or --item <key>, not both.'
+    );
     for (const command of Object.values(commands)) expect(command).not.toHaveBeenCalled();
   } finally {
     errorSpy.mockRestore();
   }
-});
-
-test('--item routes abandon to the item form with --all-runs', async () => {
-  const { context, commands } = route(['abandon'], { item: 'issue-42', 'all-runs': true });
-  expect(await runWorkflowAbandon(context)).toBe(0);
-  expect(commands.workflowAbandonItemCommand).toHaveBeenCalledWith(
-    context.host,
-    'issue-42',
-    '/repo',
-    { json: undefined, allRuns: true }
-  );
-  expect(commands.workflowAbandonCommand).not.toHaveBeenCalled();
 });
 
 /** A route from a real command line, through the strict parser `archon` uses. */

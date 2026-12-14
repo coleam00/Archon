@@ -67,14 +67,17 @@ export {
 export type { ApprovalOperationResult } from './workflow/approve';
 export type { RejectionOperationResult } from './workflow/reject';
 export {
+  abandonOwnerFacts,
+  abandonOwnerSchema,
   describeAbandonOwner,
+  type AbandonOwner,
   type AbandonOwnerOutcome,
   type AbandonWorkflowResult,
 } from './workflow/teardown';
 export {
-  AbandonOwnerNotStoppedError,
   AbandonRefusedError,
   describeReleasedWorktrees,
+  type AbandonRefusal,
   type AbandonConversationRunsResult,
 } from './workflow/abandon';
 export { CancelRefusedError, isCancellableRun, type CancelWorkflowResult } from './workflow/cancel';

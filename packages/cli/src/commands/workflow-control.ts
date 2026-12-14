@@ -1,4 +1,3 @@
-import { abandonOneRun, formatAbandonResult, printAbandonResult } from './workflow-run-stop';
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
 import { assertResumeCheckoutExists, checkedResumeCursor } from '@archon/workflows/store';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
@@ -116,40 +115,5 @@ export async function workflowResumeCommand(
       cause: err,
     });
   }
-  return 0;
-}
-
-/**
- * Abandon a workflow run by ID (marks it as cancelled).
- *
- * `--json` emits a structured result instead of human text. In JSON mode the
- * command never throws — lookup/state errors are reported as `{ ok: false }` so
- * a parsing agent always gets one clean JSON line.
- *
- * `runId` may be the short id printed by `workflow runs` (see resolveRunIdArg).
- */
-export async function workflowAbandonCommand(
-  host: WorkflowHost,
-  runId: string,
-  json?: boolean,
-  cwd?: string
-): Promise<number> {
-  // The container reclaim (M2) and the live-owner stop both live in the shared
-  // `abandonWorkflow` op, so EVERY surface does them — the CLI reports the outcome.
-  // Keeps `--json` a clean one-line contract (no reclaim text before the payload).
-  if (json) {
-    try {
-      const resolvedId = await resolveRunIdArg(host, runId, cwd);
-      const result = await abandonOneRun(host, resolvedId);
-      await writeJsonLine(formatAbandonResult(resolvedId, result));
-      return 0;
-    } catch (error) {
-      await printJsonWriteError(runId, 'abandon', error);
-      return 1;
-    }
-  }
-
-  const resolvedId = await resolveRunIdArg(host, runId, cwd);
-  printAbandonResult(resolvedId, await abandonOneRun(host, resolvedId));
   return 0;
 }

@@ -74,16 +74,16 @@ For reusable alternate setups, prefer a config layer instead of long flag lists
 | End a stalled turn on a running run, keep the run | `archon workflow end-turn <run-id>` |
 | Pause a running run before its next node (it keeps its slot and item) | `archon workflow pause --run <run-id>` |
 | Stop a running run (its live owner first), or a queued one before it starts | `archon workflow cancel --run <run-id>` (or `--project <p> --item <key>`) |
-| Mark paused/failed/orphaned run cancelled | `archon workflow abandon <run-id>` (or `--item <key>`) |
+| Mark paused/failed/orphaned run cancelled | `archon workflow abandon --run <run-id>` (or `--project <p> --item <key> [--all]`) |
 | Resume a failed, paused or killed `running` run from completed nodes | `archon workflow resume <run-id>` |
 | End an item: nothing more happens on it | `archon workflow end --item <key> -- "<reason>"` |
 | Put an item's queued starts ahead of ordinary ones | `archon workflow priority --item <key>` (`--clear` removes it) |
 | Record a merge of an item's change that Archon did not see | `archon workflow merged --item <key> --change <ref> --at <ISO>` |
 | Stop new runs starting on the install, a project or an item | `archon hold set [--project <p>] [--item <key>] --reason "<why>"`; `archon hold lift` starts what it kept |
 
-`--item <key>` on `wait` and `abandon`, and `--project <p> --item <key>` on `cancel`,
-refuse when several runs match; `--all-runs` (abandon) or `--all` (cancel) acts on all of
-them. A cancel refusal exits 2 with `{ ok: false, refusal: { code, message } }`; branch on
+`--item <key>` on `wait`, and `--project <p> --item <key>` on `cancel` and `abandon`,
+refuse when several runs match; `--all` (cancel, abandon) acts on all of them. A cancel or
+abandon refusal exits 2 with `{ ok: false, refusal: { code, message } }`; branch on
 `code`. The CLI reference
 (https://archon.diy/reference/cli/) has every flag.
 

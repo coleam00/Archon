@@ -127,7 +127,7 @@ export async function resumeRun(id: string): Promise<string> {
 }
 
 export async function abandonRun(id: string): Promise<void> {
-  await requestJson('/api/workflows/runs/{runId}/abandon', 'post', { params: { runId: id } });
+  await requestJson('/api/workflows/runs/abandon', 'post', { body: { run: id } });
 }
 
 /**

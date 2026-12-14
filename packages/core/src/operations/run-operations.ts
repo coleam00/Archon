@@ -5,9 +5,9 @@
  * its lifecycle rules; none restates them. The operator table (`./operator-operations`)
  * holds them, and every surface reaches them through it.
  */
-import { CLI_WORKFLOW_SURFACE, spellWorkflowCommand } from '@archon/workflows/deps';
+import { CLI_WORKFLOW_SURFACE, spellRunCommand } from '@archon/workflows/deps';
 import type { RecordSurface } from '@archon/workflows/schemas/record-surface';
-import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
+import { isLiveRunStatus, type WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import { z } from 'zod';
 import { inputInvalidRefusalSchema, operationOver, refusalSet } from './operation';
 import { operatorDeclarations } from './operator-declarations';
@@ -22,20 +22,62 @@ import {
   runTargetRefusalKinds,
   runTargetRefusalSchemas,
   runTargetSchema,
-  type RunTarget,
   type RunTargetDeps,
 } from './run-target';
 import {
+  abandonOwnerFacts,
+  abandonOwnerSchema,
+  AbandonRefusedError,
+  PauseRefusedError,
   CancelRefusedError,
   isCancellableRun,
-  PauseRefusedError,
+  restartCommandFor,
   type CancelWorkflowResult,
   type WorkflowOperations,
 } from './workflow-operations';
 
 export type RunOperationDeps = RunTargetDeps & {
-  operations: Pick<WorkflowOperations, 'cancelWorkflow' | 'pauseWorkflow'>;
+  operations: Pick<WorkflowOperations, 'cancelWorkflow' | 'abandonWorkflow' | 'pauseWorkflow'>;
 };
+
+type RunOutcome<Done, Refused> = { ok: true; run: Done } | { ok: false; refusal: Refused };
+
+/** What a run operation did to each run of its target, and why it refused the rest. */
+interface Acted<Done, Refused> {
+  done: Done[];
+  refused: { runId: string; refusal: Refused }[];
+}
+
+/**
+ * Act on each run of a resolved target, one at a time, in start order. One run's refusal
+ * does not stop the rest, so with `all` every run is attempted.
+ */
+async function actOnEach<Done, Refused>(
+  runs: readonly WorkflowRun[],
+  act: (run: WorkflowRun) => Promise<RunOutcome<Done, Refused>>
+): Promise<Acted<Done, Refused>> {
+  const acted: Acted<Done, Refused> = { done: [], refused: [] };
+  for (const run of runs) {
+    const outcome = await act(run);
+    if (outcome.ok) acted.done.push(outcome.run);
+    else acted.refused.push({ runId: run.id, refusal: outcome.refusal });
+  }
+  return acted;
+}
+
+/** The message of a `some_refused` refusal: what was done, then why each other run was not. */
+function someRefusedMessage(
+  verbed: string,
+  item: string,
+  total: number,
+  { done, refused }: Acted<{ runId: string }, { message: string }>
+): string {
+  return [
+    `${verbed[0].toUpperCase()}${verbed.slice(1)} ${String(done.length)} of ${String(total)} runs on item '${item}'` +
+      (done.length > 0 ? `: ${done.map(run => run.runId).join(', ')}.` : '.'),
+    ...refused.map(({ runId, refusal }) => `Run ${runId} was not ${verbed}: ${refusal.message}`),
+  ].join('\n');
+}
 
 /**
  * Why one run was not cancelled. `not_running`, `starting`, `no_owner_answered` and
@@ -106,6 +148,7 @@ export const runCancelRefusals = refusalSet({
 });
 
 const operation = operationOver<RunOperationDeps>();
+const { refuse } = runCancelRefusals;
 
 function cancelled(run: WorkflowRun, result: CancelWorkflowResult): RunCancelled {
   const base = {
@@ -128,7 +171,7 @@ async function cancelOne(
   deps: RunOperationDeps,
   run: WorkflowRun,
   actor: RunActor
-): Promise<{ ok: true; run: RunCancelled } | { ok: false; refusal: RunCancelRunRefusal }> {
+): Promise<RunOutcome<RunCancelled, RunCancelRunRefusal>> {
   try {
     const result = await deps.operations.cancelWorkflow(run.id, actor);
     if (result.kind === 'cooperative' && !result.cancelled)
@@ -148,42 +191,10 @@ async function cancelOne(
     // operator's explicit call that its process is gone.
     const next =
       error.reason === 'no_owner_answered'
-        ? `\nOnly once you have confirmed its process is gone, abandon it: ${spellWorkflowCommand(CLI_WORKFLOW_SURFACE, `abandon ${run.id}`)}`
+        ? `\nOnly once you have confirmed its process is gone, abandon it: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'abandon', run.id)}`
         : '';
     return { ok: false, refusal: { code: error.reason, message: `${error.message}${next}` } };
   }
-}
-
-/**
- * Act on each run a target resolved to, in start order, and settle the operation: done when
- * nothing was refused; otherwise a single target's refusal, or with `all` every run is
- * attempted and the operation is refused with `someRefused`, so a result always means
- * everything asked was done.
- */
-async function settleEach<Done extends { runId: string }, R extends { message: string }, S>(
-  input: RunTarget,
-  runs: readonly WorkflowRun[],
-  actOne: (run: WorkflowRun) => Promise<{ ok: true; run: Done } | { ok: false; refusal: R }>,
-  verb: { done: string; refused: string },
-  someRefused: (message: string, done: Done[], refused: { runId: string; refusal: R }[]) => S
-): Promise<{ ok: true; done: Done[] } | { ok: false; refusal: R | S }> {
-  const done: Done[] = [];
-  const refused: { runId: string; refusal: R }[] = [];
-  for (const run of runs) {
-    const outcome = await actOne(run);
-    if (outcome.ok) done.push(outcome.run);
-    else refused.push({ runId: run.id, refusal: outcome.refusal });
-  }
-  if (refused.length === 0) return { ok: true, done };
-  if (!('item' in input) || input.all !== true) return { ok: false, refusal: refused[0].refusal };
-  const message = [
-    `${verb.done} ${String(done.length)} of ${String(runs.length)} runs on item '${input.item}'` +
-      (done.length > 0 ? `: ${done.map(run => run.runId).join(', ')}.` : '.'),
-    ...refused.map(
-      ({ runId, refusal }) => `Run ${runId} was not ${verb.refused}: ${refusal.message}`
-    ),
-  ].join('\n');
-  return { ok: false, refusal: someRefused(message, done, refused) };
 }
 
 export const runCancelResultSchema = z.object({
@@ -222,22 +233,172 @@ const run_cancel = operation(operatorDeclarations.run_cancel, {
       applies: isCancellableRun,
       statePhrase: 'pending or running',
     });
-    if (!target.ok) return runCancelRefusals.refuse(target.refusal);
-    const settled = await settleEach(
-      input,
-      target.runs,
-      run => cancelOne(deps, run, actor),
-      { done: 'Cancelled', refused: 'cancelled' },
-      (message, cancelled, refused) => ({
-        code: 'some_refused' as const,
-        message,
-        cancelled,
-        refused,
-      })
-    );
-    return settled.ok
-      ? { ok: true, result: { runs: settled.done } }
-      : runCancelRefusals.refuse(settled.refusal);
+    if (!target.ok) return refuse(target.refusal);
+    const acted = await actOnEach(target.runs, run => cancelOne(deps, run, actor));
+    if (acted.refused.length === 0) return { ok: true, result: { runs: acted.done } };
+    if (!('all' in input && input.all === true)) return refuse(acted.refused[0].refusal);
+    return refuse({
+      code: 'some_refused',
+      message: someRefusedMessage('cancelled', input.item, target.runs.length, acted),
+      cancelled: acted.done,
+      refused: acted.refused,
+    });
+  },
+});
+
+/**
+ * Why one run was not abandoned. `not_running` and `not_stopped` are `abandonWorkflow`'s
+ * own reasons (`AbandonRefusal`), with its message, under the codes cancel uses for the
+ * same states.
+ */
+const runAbandonRunRefusalSchema = z.discriminatedUnion('code', [
+  notPermittedRefusalSchema,
+  z.object({ code: z.literal('not_running'), message: z.string() }),
+  z.object({ code: z.literal('not_stopped'), message: z.string() }),
+]);
+type RunAbandonRunRefusal = z.infer<typeof runAbandonRunRefusalSchema>;
+
+/**
+ * A run abandon recorded `cancelled`, or whose worktree release it retried. `owner` is what
+ * abandon found at the run's live-owner endpoint first: an owner it stopped, or the recorded
+ * owner facts when none answered, since nothing proves that owner is gone.
+ */
+export const runAbandonedSchema = z.object({
+  runId: z.string(),
+  workflowName: z.string(),
+  /** False for the cleanup-only retry of a run that was already cancelled. */
+  cancelled: z.boolean(),
+  owner: abandonOwnerSchema,
+  /** Each worktree removed, with the branch that keeps its committed work. */
+  releasedWorktrees: z.array(
+    z.object({ path: z.string(), branch: z.string(), branchDeleted: z.boolean() })
+  ),
+  cleanupWarnings: z.array(z.string()),
+  /** Sub-runs abandon could not cancel; they may still be running. */
+  cascadeFailures: z.number().optional(),
+  /** The paused parent run that was blocked on this sub-run; it stays paused. */
+  blockedParentRunId: z.string().optional(),
+  /** The command that starts the run again from its record, without its completed nodes. */
+  restartCommand: z.string().optional(),
+});
+export type RunAbandoned = z.infer<typeof runAbandonedSchema>;
+
+export const runAbandonRefusalSchema = z.discriminatedUnion('code', [
+  ...runTargetRefusalSchemas,
+  ...runAbandonRunRefusalSchema.options,
+  /** With `all`, some runs were abandoned and some refused; `abandoned` and `refused` say which. */
+  z.object({
+    code: z.literal('some_refused'),
+    message: z.string(),
+    abandoned: z.array(runAbandonedSchema),
+    refused: z.array(z.object({ runId: z.string(), refusal: runAbandonRunRefusalSchema })),
+  }),
+  inputInvalidRefusalSchema,
+]);
+export type RunAbandonRefusal = z.infer<typeof runAbandonRefusalSchema>;
+
+export const runAbandonRefusals = refusalSet({
+  name: 'RunAbandonRefusal',
+  schema: runAbandonRefusalSchema,
+  kinds: {
+    ...runTargetRefusalKinds,
+    not_permitted: 'forbidden',
+    not_running: 'conflict',
+    not_stopped: 'conflict',
+    some_refused: 'conflict',
+    input_invalid: 'invalid',
+  },
+  described: {
+    unknown: 'No run, project or item matches the target',
+    forbidden: 'The caller may not abandon the run',
+    conflict:
+      'A run is completed or already cancelled, has a live owner abandon could not stop, or the item names no one run to abandon',
+    invalid: 'The target is not one run or one item of one project',
+  },
+});
+
+function abandoned(
+  run: WorkflowRun,
+  result: Awaited<ReturnType<WorkflowOperations['abandonWorkflow']>>
+): RunAbandoned {
+  const restartCommand = restartCommandFor(run);
+  return {
+    runId: run.id,
+    workflowName: run.workflow_name,
+    cancelled: result.cancelled,
+    owner: abandonOwnerFacts(result.owner),
+    releasedWorktrees: result.releasedWorktrees ?? [],
+    cleanupWarnings: result.cleanupWarnings ?? [],
+    ...(result.cascadeFailures > 0 ? { cascadeFailures: result.cascadeFailures } : {}),
+    ...(result.blockedParentRunId ? { blockedParentRunId: result.blockedParentRunId } : {}),
+    ...(restartCommand ? { restartCommand } : {}),
+  };
+}
+
+/** Abandon one run through `abandonWorkflow`, which owns every lifecycle and permission rule. */
+async function abandonOne(
+  deps: RunOperationDeps,
+  run: WorkflowRun,
+  actor: RunActor
+): Promise<RunOutcome<RunAbandoned, RunAbandonRunRefusal>> {
+  try {
+    return { ok: true, run: abandoned(run, await deps.operations.abandonWorkflow(run.id, actor)) };
+  } catch (error) {
+    if (error instanceof RunActionForbiddenError)
+      return { ok: false, refusal: notPermittedRefusal(error) };
+    if (!(error instanceof AbandonRefusedError)) throw error;
+    return { ok: false, refusal: { code: error.reason, message: error.message } };
+  }
+}
+
+export const runAbandonResultSchema = z.object({
+  /** Each run abandoned, in start order. */
+  runs: z.array(runAbandonedSchema),
+});
+
+/**
+ * Abandon a run: stop its live owner, record it `cancelled`, and release its worktrees. By
+ * id it takes a pending, running, paused or failed run, or retries the worktree release of a
+ * cancelled one; by item, the item's one pending, running or paused run, or with `all` each of
+ * them, in start order. A failed run or a cleanup retry is abandoned by id: counting them
+ * would make almost every item with history ambiguous. With `all`, every run is attempted,
+ * and any refusal refuses the operation as `some_refused`.
+ */
+const run_abandon = operation(operatorDeclarations.run_abandon, {
+  input: runTargetSchema,
+  result: runAbandonResultSchema,
+  refusals: {
+    set: runAbandonRefusals,
+    codes: [
+      'unknown_run',
+      'unknown_project',
+      'project_ambiguous',
+      'unknown_item',
+      'item_unreadable',
+      'no_run',
+      'several_runs',
+      'not_permitted',
+      'not_running',
+      'not_stopped',
+      'some_refused',
+    ],
+  },
+  run: async (deps, input, actor) => {
+    const target = await resolveRunTarget(deps, input, {
+      applies: run => isLiveRunStatus(run.status),
+      statePhrase: 'pending, running or paused',
+    });
+    if (!target.ok) return runAbandonRefusals.refuse(target.refusal);
+    const acted = await actOnEach(target.runs, run => abandonOne(deps, run, actor));
+    if (acted.refused.length === 0) return { ok: true, result: { runs: acted.done } };
+    if (!('all' in input && input.all === true))
+      return runAbandonRefusals.refuse(acted.refused[0].refusal);
+    return runAbandonRefusals.refuse({
+      code: 'some_refused',
+      message: someRefusedMessage('abandoned', input.item, target.runs.length, acted),
+      abandoned: acted.done,
+      refused: acted.refused,
+    });
   },
 });
 
@@ -308,7 +469,7 @@ async function pauseOne(
   run: WorkflowRun,
   actor: RunActor,
   via: RecordSurface
-): Promise<{ ok: true; run: RunPauseRequested } | { ok: false; refusal: RunPauseRunRefusal }> {
+): Promise<RunOutcome<RunPauseRequested, RunPauseRunRefusal>> {
   try {
     const { requested, alreadyRequested } = await deps.operations.pauseWorkflow(run.id, actor, via);
     return {
@@ -365,23 +526,18 @@ const run_pause = operation(operatorDeclarations.run_pause, {
       statePhrase: 'running',
     });
     if (!target.ok) return runPauseRefusals.refuse(target.refusal);
-    const settled = await settleEach(
-      input,
-      target.runs,
-      run => pauseOne(deps, run, actor, via),
-      { done: 'Requested a pause of', refused: 'paused' },
-      (message, requested, refused) => ({
-        code: 'some_refused' as const,
-        message,
-        requested,
-        refused,
-      })
-    );
-    return settled.ok
-      ? { ok: true, result: { runs: settled.done } }
-      : runPauseRefusals.refuse(settled.refusal);
+    const acted = await actOnEach(target.runs, run => pauseOne(deps, run, actor, via));
+    if (acted.refused.length === 0) return { ok: true, result: { runs: acted.done } };
+    if (!('all' in input && input.all === true))
+      return runPauseRefusals.refuse(acted.refused[0].refusal);
+    return runPauseRefusals.refuse({
+      code: 'some_refused',
+      message: someRefusedMessage('asked to pause', input.item, target.runs.length, acted),
+      requested: acted.done,
+      refused: acted.refused,
+    });
   },
 });
 
 /** The run operations; each is an entry on the operator table. */
-export const runOperationEntries = { run_cancel, run_pause } as const;
+export const runOperationEntries = { run_cancel, run_abandon, run_pause } as const;
