@@ -3,7 +3,7 @@ import { type OpenAPIHono, createRoute, z } from '@hono/zod-openapi';
 import { streamSSE } from 'hono/streaming';
 import * as codebaseDb from '@archon/core/db/codebases';
 import * as workflowDb from '@archon/core/db/workflows';
-import { resolveAttentionProject } from '@archon/core/operations/attention-queue';
+import { resolveTargetProject } from '@archon/core/operations/run-target';
 import { UserLookupFailedError } from '@archon/core/operations/run-authorization';
 import {
   answerRefusalReason,
@@ -29,7 +29,12 @@ import {
   getValidatedQuery,
   jsonError,
   openApiRouteRegistrar,
+  type ProjectRefusal,
+  projectAmbiguousErrorSchema,
+  refuseProject,
+  unknownProjectErrorSchema,
 } from './api-route-kit';
+import { errorSchema } from './schemas/common.schemas';
 import { toApiDashboardWorkflowRun } from './api-serializers';
 import {
   attentionQueueCountsResponseSchema,
@@ -54,7 +59,16 @@ const getRunsNeedingAttentionRoute = createRoute({
       },
       description: 'The items in scope, or their counts when countBy is given',
     },
-    400: jsonError('Bad request'),
+    400: {
+      content: {
+        'application/json': { schema: z.union([projectAmbiguousErrorSchema, errorSchema]) },
+      },
+      description: 'Bad request, or a project name several projects share (`refusal.candidates`)',
+    },
+    404: {
+      content: { 'application/json': { schema: unknownProjectErrorSchema } },
+      description: 'No project matches `project`',
+    },
     500: jsonError('Server error'),
     503: jsonError('The caller could not be looked up'),
   },
@@ -75,30 +89,49 @@ const getAttentionStreamRoute = createRoute({
       description:
         'One event per attention stream line: data is the line as JSON, id is a cursor Last-Event-ID resumes from',
     },
-    400: jsonError('Bad request'),
+    400: {
+      content: {
+        'application/json': { schema: z.union([projectAmbiguousErrorSchema, errorSchema]) },
+      },
+      description: 'Bad request, or a project name several projects share (`refusal.candidates`)',
+    },
+    404: {
+      content: { 'application/json': { schema: unknownProjectErrorSchema } },
+      description: 'No project matches `project`',
+    },
+    500: jsonError('Server error'),
   },
 });
 
-/** The list and stream routes' query as a scope and request; throws a refusal. */
-async function attentionHttpRequest(query: z.infer<typeof attentionQueueQuerySchema>): Promise<{
-  scope: AttentionQueueScope;
-  request: ReturnType<typeof parseAttentionQueueRequest>;
-}> {
+/** The list and stream routes' query as a request; throws when the request does not fit. */
+function attentionHttpRequest(
+  query: z.infer<typeof attentionQueueQuerySchema>
+): ReturnType<typeof parseAttentionQueueRequest> {
   const label = query.label ?? [];
   // This route counts the items open now, which have no answerer; that count reads
   // started waits from events and is the CLI's `--count-by answerer --since`.
   if (query.countBy === 'answerer')
     throw new Error("countBy must be 'project' or 'label:<key>', got 'answerer'");
-  const request = parseAttentionQueueRequest({
+  return parseAttentionQueueRequest({
     ...query,
     all: query.all === 'true',
     labels: typeof label === 'string' ? [label] : label,
   });
-  const scope: AttentionQueueScope =
-    query.project === undefined
-      ? { kind: 'all' }
-      : { kind: 'project', project: await resolveAttentionProject(codebaseDb, query.project) };
-  return { scope, request };
+}
+
+/**
+ * The scope `project` names, or the refusal the operations give for it. A well-formed key no
+ * codebase has is an unregistered directory's project, so it is a scope, not a refusal.
+ * Reading the codebases can throw: a server error, not a refusal.
+ */
+async function attentionScopeOf(
+  project: string | undefined
+): Promise<{ scope: AttentionQueueScope } | { refusal: ProjectRefusal }> {
+  if (project === undefined) return { scope: { kind: 'all' } };
+  const resolved = await resolveTargetProject(codebaseDb, project);
+  return resolved.ok
+    ? { scope: { kind: 'project', project: resolved.project } }
+    : { refusal: resolved.refusal };
 }
 
 /**
@@ -142,13 +175,21 @@ export function registerAttentionStreamRoute(
 ): void {
   openApiRouteRegistrar(app)(getAttentionStreamRoute, async c => {
     const query = getValidatedQuery(c, attentionStreamQuerySchema);
-    let parsed: Awaited<ReturnType<typeof attentionHttpRequest>>;
+    let request: ReturnType<typeof attentionHttpRequest>;
     try {
-      parsed = await attentionHttpRequest(query);
-    } catch (refusal) {
-      return apiError(c, 400, (refusal as Error).message);
+      request = attentionHttpRequest(query);
+    } catch (invalid) {
+      return apiError(c, 400, (invalid as Error).message);
     }
-    const { scope, request } = parsed;
+    let scoped: Awaited<ReturnType<typeof attentionScopeOf>>;
+    try {
+      scoped = await attentionScopeOf(query.project);
+    } catch (error) {
+      getLog().error({ err: error }, 'api.attention_stream_start_failed');
+      return apiError(c, 500, 'Failed to open the attention stream');
+    }
+    if ('refusal' in scoped) return refuseProject(c, scoped.refusal);
+    const { scope } = scoped;
     const level = query.level ?? 'protocol';
     const lastEventId = c.req.header('last-event-id');
     const after = lastEventId === undefined ? undefined : workflowEventCursor(lastEventId);
@@ -216,13 +257,16 @@ export function registerRunAttentionRoutes(app: OpenAPIHono, attention: Attentio
   // without `project` the scope is the whole install.
   registerOpenApiRoute(getRunsNeedingAttentionRoute, async c => {
     try {
-      let parsed: Awaited<ReturnType<typeof attentionHttpRequest>>;
+      const query = getValidatedQuery(c, attentionQueueQuerySchema);
+      let request: ReturnType<typeof attentionHttpRequest>;
       try {
-        parsed = await attentionHttpRequest(getValidatedQuery(c, attentionQueueQuerySchema));
-      } catch (refusal) {
-        return apiError(c, 400, (refusal as Error).message);
+        request = attentionHttpRequest(query);
+      } catch (invalid) {
+        return apiError(c, 400, (invalid as Error).message);
       }
-      const { scope, request } = parsed;
+      const scoped = await attentionScopeOf(query.project);
+      if ('refusal' in scoped) return refuseProject(c, scoped.refusal);
+      const { scope } = scoped;
       // One read backs both the items and the console's dashboard rows for the same runs:
       // the queue builds the items from the rows read here.
       const rows = await workflowDb.listAttentionQueueRows();

@@ -9,15 +9,9 @@
  * it: the same `{ error, refusal }` body, at the status its refusal kind has on every route.
  */
 import { type OpenAPIHono, createRoute, z } from '@hono/zod-openapi';
-import type { Context } from 'hono';
 import * as codebaseDb from '@archon/core/db/codebases';
 import { attentionQueueSource } from '@archon/core/operations/attention-queue';
-import {
-  projectAmbiguousRefusalSchema,
-  projectTargetRefusalKinds,
-  resolveItemProject,
-  unknownProjectRefusalSchema,
-} from '@archon/core/operations/run-target';
+import { resolveItemProject } from '@archon/core/operations/run-target';
 import { createWorkflowHostStore } from '@archon/core/workflows/sql-host';
 import { createWorkflowStore } from '@archon/core/workflows/store-adapter';
 import { readItem, windowItemSchema } from '@archon/workflows/item-read';
@@ -32,7 +26,10 @@ import {
   getValidatedQuery,
   jsonError,
   openApiRouteRegistrar,
-  REFUSAL_KIND_STATUS,
+  type ProjectRefusal,
+  projectAmbiguousErrorSchema,
+  refuseProject,
+  unknownProjectErrorSchema,
 } from './api-route-kit';
 import { errorSchema } from './schemas/common.schemas';
 import {
@@ -46,16 +43,6 @@ import {
 const itemWindowResponseSchema = itemWindowSchema
   .extend({ items: z.array(windowItemSchema.meta({ id: 'WindowItem' })) })
   .meta({ id: 'ItemWindow' });
-
-/** A refused project, as the item operations answer it: `error` is the refusal's message. */
-const unknownProjectErrorSchema = z.object({
-  error: z.string(),
-  refusal: unknownProjectRefusalSchema,
-});
-const projectAmbiguousErrorSchema = z.object({
-  error: z.string(),
-  refusal: projectAmbiguousRefusalSchema,
-});
 
 const getItemRoute = createRoute({
   method: 'get',
@@ -111,11 +98,6 @@ const getItemWindowRoute = createRoute({
   },
 });
 
-type ProjectRefusal = Extract<
-  Awaited<ReturnType<typeof resolveItemProject>>,
-  { ok: false }
->['refusal'];
-
 /**
  * The key of the project a request names, or the item target's refusal (no registered project,
  * an ambiguous name). Reading the codebases can still throw, a 500.
@@ -123,14 +105,6 @@ type ProjectRefusal = Extract<
 async function projectKeyOf(spec: string): Promise<{ key: string } | { refusal: ProjectRefusal }> {
   const resolved = await resolveItemProject(codebaseDb, spec);
   return resolved.ok ? { key: resolved.project.key } : { refusal: resolved.refusal };
-}
-
-/** Answer a project refusal as the item operations do: its body, at its kind's status. */
-function refuseProject(c: Context, refusal: ProjectRefusal): Response {
-  return c.json(
-    { error: refusal.message, refusal },
-    REFUSAL_KIND_STATUS[projectTargetRefusalKinds[refusal.code]]
-  );
 }
 
 export function registerItemRoutes(app: OpenAPIHono): void {

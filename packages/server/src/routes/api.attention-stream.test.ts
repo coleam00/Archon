@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { OpenAPIHono } from '@hono/zod-openapi';
 import { trackTempRoots } from '@archon/paths/test-utils';
+import { unknownProjectRefusal } from '@archon/core/operations/run-target';
 import {
   attentionStreamLineSchema,
   watchAttentionQueue,
@@ -296,7 +297,10 @@ describe('GET /api/runs/attention/stream', () => {
 
     expect(await open('')).toBe(200);
     expect(await open('?project=acme%2Fsite&label=ci%3Dred&label=team%3Dweb')).toBe(200);
-    expect(await open('?project=nowhere')).toBe(400);
+    const refused = await app.request('/api/runs/attention/stream?project=nowhere');
+    expect(refused.status).toBe(404);
+    const refusal = unknownProjectRefusal('nowhere', { byKey: true });
+    expect(await refused.json()).toEqual({ error: refusal.message, refusal });
     expect(await open('?label=ci%3Dred&label=ci%3Dgreen')).toBe(400);
     expect(seen.map(({ scope, labels }) => ({ scope, labels }))).toEqual([
       { scope: { kind: 'all' }, labels: {} },
