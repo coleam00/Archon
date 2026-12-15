@@ -207,11 +207,8 @@ export const orderedFlags: FlagHelp[] = [
   {
     spec: '--as <name>',
     description:
-      "For 'workflow answer/end': the name the answerer declares for itself,\nrecorded with an attention wait's answer or an end as a claim (never checked)",
-    owners: [
-      { command: 'workflow', subcommand: 'answer' },
-      { command: 'workflow', subcommand: 'end' },
-    ],
+      "For 'workflow answer': the name the answerer declares for itself,\nrecorded with an attention wait's answer as a claim (never checked)",
+    owners: [{ command: 'workflow', subcommand: 'answer' }],
   },
   {
     spec: '--detach',
@@ -246,11 +243,10 @@ export const orderedFlags: FlagHelp[] = [
   {
     spec: '--item <key>',
     description:
-      "The item a 'workflow run' or 'trigger fire' start belongs to; for 'workflow runs': read the item's runs, open questions and answers; for 'workflow end': the item to end; for 'workflow landing': the item whose landing branch is recorded; for 'workflow wait': the item whose runs to wait on",
+      "The item a 'workflow run' or 'trigger fire' start belongs to; for 'workflow runs': read the item's runs, open questions and answers; for 'workflow landing': the item whose landing branch is recorded; for 'workflow wait': the item whose runs to wait on",
     owners: [
       { command: 'workflow', subcommand: 'run' },
       { command: 'workflow', subcommand: 'runs' },
-      { command: 'workflow', subcommand: 'end' },
       { command: 'workflow', subcommand: 'landing' },
       { command: 'workflow', subcommand: 'wait' },
       { command: 'trigger', subcommand: 'fire' },

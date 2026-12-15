@@ -352,12 +352,12 @@ const fromProject = (item: StoppedItem): string =>
   item.checkout === null ? ", from the item's project" : '';
 
 /**
- * The command that ends the item a stop is on, in the item's project (`--cwd` its checkout),
- * so it works from any directory and ends no other project's item of the same key. Every
- * surface that offers the end takes it from here.
+ * The command that ends an item, naming its project and key, so it works from any directory
+ * and ends no other project's item of the same key. Every surface that offers the end takes it
+ * from here.
  */
-export function endItemCommand(item: StoppedItem & { item: { key: string } }): string {
-  return `${command(`end --item ${shellWord(item.item.key)}${checkoutFlag(item)} -- <reason>`)}${fromProject(item)}`;
+export function endItemCommand(item: { projectKey: string; key: string }): string {
+  return `archon item end --project ${shellWord(item.projectKey)} --item ${shellWord(item.key)} --reason <why> --as <name>`;
 }
 
 /**
@@ -388,7 +388,7 @@ function stoppedLines(item: StoppedItem): string[] {
   );
   lines.push(
     `run a step on it, which closes this (a workflow that observes the item does not): ${start}${fromProject(item)}`,
-    `or end the item, which closes this: ${endItemCommand({ ...item, item: item.item })}`
+    `or end the item, which closes this: ${endItemCommand(item.item)}`
   );
   return lines;
 }
@@ -632,13 +632,13 @@ export function attentionItemWithoutRunLines(item: ItemWithoutRun): string[] {
 /**
  * A start listed on its own item that was refused and that no step there has answered since:
  * what it was for, the run that caused it when one did, why, what fixes it, and what moves the
- * item on. A run on the item, or the binding starting on it, closes it.
+ * item on. A run on the item, or the binding starting on it, closes it; the item's end hides it
+ * while the end holds.
  */
 function refusedStartItemLines(
   item: Extract<AttentionQueueItem, { kind: 'refused_start' }>
 ): string[] {
-  if (item.start.restartOf !== undefined)
-    return refusedRestartLines(item.start, item.start.restartOf);
+  if (item.start.restartOf !== undefined) return refusedRestartLines(item, item.start.restartOf);
   const { receiptId, bindingId, workflow, itemKey, limit } = item.start;
   const what = `the start of ${workflow ?? 'its workflow'} on item ${itemKey} (binding ${bindingId}) was refused`;
   const lines =
@@ -666,8 +666,20 @@ function refusedStartItemLines(
         ? `or when binding ${bindingId} fires again and starts it`
         : `or when binding ${bindingId} fires again and starts it; closing run ${causedBy.runId}'s stop does not clear this`
     );
-  lines.push(`see the refusal: archon trigger inspect ${receiptId}`);
+  lines.push(...endedLeavesLine(item), `see the refusal: archon trigger inspect ${receiptId}`);
   return lines;
+}
+
+/**
+ * An end recorded after a refusal hides it rather than clearing it (`refusedStartItems`): it
+ * leaves attention while the item's end holds. A start on no item record has no end to offer.
+ */
+function endedLeavesLine(item: Extract<AttentionQueueItem, { kind: 'refused_start' }>): string[] {
+  return item.item === undefined
+    ? []
+    : [
+        `or, when nothing more will happen on item ${item.item.key}, end it, which takes this out of attention until work opens the item: ${endItemCommand(item.item)}`,
+      ];
 }
 
 /**
@@ -675,14 +687,16 @@ function refusedStartItemLines(
  * run again is what starts it, and any step on the item, that restart's included, clears it.
  */
 function refusedRestartLines(
-  start: Extract<AttentionQueueItem, { kind: 'refused_start' }>['start'],
+  item: Extract<AttentionQueueItem, { kind: 'refused_start' }>,
   runId: string
 ): string[] {
+  const { start } = item;
   return [
     `the restart of run ${runId} (${start.workflow ?? 'its workflow'}) on item ${start.itemKey} was refused: ${bindingRefusalText(start)}`,
     ...refusalFixLines(start),
     `once that is fixed, restart it again: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'restart', runId)}`,
     `this clears when a step starts on item ${start.itemKey}`,
+    ...endedLeavesLine(item),
     `see the refusal: archon trigger inspect ${start.receiptId}`,
   ];
 }

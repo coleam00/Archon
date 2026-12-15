@@ -6,9 +6,6 @@
 export const WORKFLOW_NOTICE_USAGE =
   'Usage: archon workflow notice <text> [--label k=v]... [--json]';
 
-export const WORKFLOW_END_USAGE =
-  'Usage: archon workflow end --item <key> [--as <name>] [--json] -- <reason>';
-
 export const WORKFLOW_ITEMS_USAGE =
   'Usage: archon workflow items [--since <duration|ISO>] [--until <ISO>] [--limit <n>] [--json]\n' +
   '       archon workflow items --after <cursor> [--limit <n>] [--json]';

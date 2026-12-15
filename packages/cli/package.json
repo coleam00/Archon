@@ -230,7 +230,8 @@
       "src/commands/ruling-operation-text.test.ts",
       "src/commands/link-operation-text.test.ts",
       "src/commands/item-operation-text.test.ts",
-      "src/commands/item-record-operation-text.test.ts"
+      "src/commands/item-record-operation-text.test.ts",
+      "src/commands/item-end-operation-text.test.ts"
     ],
     [
       "src/commands/pause-answer-surfaces.test.ts"

@@ -514,12 +514,10 @@ mock.module('@archon/core/db/item-landings', () => ({
   getItemLanding: mock(async () => null),
 }));
 type ItemEndsDb = typeof import('@archon/core/db/item-ends');
-export const mockRecordItemEnd = mock<ItemEndsDb['recordItemEnd']>(unexpected('recordItemEnd'));
 export const mockGetHoldingItemEnd = mock<ItemEndsDb['getHoldingItemEnd']>(async () => null);
 mock.module('@archon/core/db/item-ends', () => ({
   ...unusedItemEnds,
   getHoldingItemEnd: mockGetHoldingItemEnd,
-  recordItemEnd: mockRecordItemEnd,
 }));
 
 type ItemLinksDb = typeof import('@archon/core/db/item-links');

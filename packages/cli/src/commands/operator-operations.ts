@@ -65,6 +65,7 @@ import { ISOLATION_OPERATION_TEXT } from './isolation-operation-text';
 import { ITEM_CONFIG_OPERATION_TEXT } from './item-config-operation-text';
 import { ITEM_OPERATION_TEXT } from './item-operation-text';
 import { ITEM_RECORD_OPERATION_TEXT } from './item-record-operation-text';
+import { ITEM_END_OPERATION_TEXT } from './item-end-operation-text';
 import { LINK_OPERATION_TEXT } from './link-operation-text';
 import { RULING_OPERATION_TEXT } from './ruling-operation-text';
 import { getArchonVersion } from './version';
@@ -116,6 +117,7 @@ export const OPERATOR_TEXT: OperationTexts<OperatorOperations> = {
   ...ITEM_CONFIG_OPERATION_TEXT,
   ...ITEM_OPERATION_TEXT,
   ...ITEM_RECORD_OPERATION_TEXT,
+  ...ITEM_END_OPERATION_TEXT,
   ...RULING_OPERATION_TEXT,
   ...LINK_OPERATION_TEXT,
 };
@@ -418,6 +420,7 @@ export async function cliOperatorDeps(
     holds: { store: host.deps.store, codebases: host.records.codebases },
     itemConfig: { store: host.deps.store },
     items: { store: host.deps.store },
+    itemEnds: { store: host.deps.store },
     rulings: { store: host.deps.store },
     itemRecords: { store: host.deps.store },
     links: { store: host.deps.store },

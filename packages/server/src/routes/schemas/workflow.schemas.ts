@@ -22,7 +22,6 @@ import { runUsageReportSchema } from '@archon/workflows/schemas/run-usage-report
 import { RUN_RECORDS_MAX, runRecordSchema } from '@archon/workflows/run-records';
 import { ITEM_STANDING_STATES } from '@archon/workflows/item-standing';
 import { packGraphSchema } from '@archon/workflows/pack-graph';
-import { itemEndBlockerSchema, itemEndSchema } from '@archon/workflows/schemas/item-end';
 import {
   attentionWatchLevelSchema,
   classifiedAttentionStreamLineSchema,
@@ -33,8 +32,6 @@ import {
 } from '@archon/workflows/schemas/workflow';
 import {
   createRunAttentionSchema,
-  declaredAnswererNameSchema,
-  itemKeySchema,
   workflowRunSchema as engineWorkflowRunSchema,
   workflowRunOutcomeSchema as engineWorkflowRunOutcomeSchema,
   workflowRunStatusSchema as engineWorkflowRunStatusSchema,
@@ -475,25 +472,6 @@ export const itemWindowQuerySchema = z.object({
       'true answers every item of the window in one answer, with next null. With states or pack, each page places every item of the window again, so a reader that wants them all reads them this way to place each once. Not with after or limit.',
   }),
 });
-
-/** POST /api/items/ends body: the item, by project and key, and why nothing more will happen on it. */
-export const recordItemEndBodySchema = z
-  .object({
-    project: z.string().min(1),
-    key: itemKeySchema,
-    reason: z.string().refine(reason => reason.trim() !== '', 'An end needs a reason'),
-    /** The name the operator declares for itself, required for it; ignored for an identified user. */
-    as: declaredAnswererNameSchema.optional(),
-  })
-  .openapi('RecordItemEndBody');
-
-/** An end as recorded on its item. */
-export const itemEndResponseSchema = itemEndSchema.meta({ id: 'ItemEnd' });
-
-/** POST /api/items/ends 409: what on the item is still active or waiting. */
-export const itemEndRefusedResponseSchema = z
-  .object({ error: z.string(), blocker: itemEndBlockerSchema })
-  .openapi('ItemEndRefused');
 
 /** A single artifact file listed by GET /api/runs/:runId/artifacts. */
 export const artifactFileSchema = z
