@@ -454,7 +454,7 @@ export function attentionConformance(host: ConformanceHost): void {
       const allowed = operations.assertRunActionAllowed;
       // Every surface's caller is the operator; this run's rule refuses whoever asks.
       operations.assertRunActionAllowed = async () => {
-        throw new RunActionForbiddenError('respond', 'someone-else');
+        throw new RunActionForbiddenError('answer', 'someone-else');
       };
       try {
         expect(await call('attentionGet', { ref })).toEqual({
@@ -577,7 +577,7 @@ export function attentionConformance(host: ConformanceHost): void {
       const operations = host.deps.operations;
       const allowed = operations.assertRunActionAllowed;
       operations.assertRunActionAllowed = async () => {
-        throw new RunActionForbiddenError('respond', 'someone-else');
+        throw new RunActionForbiddenError('answer', 'someone-else');
       };
       try {
         expect(await call('attentionLabel', { ref, set: { class: 'ci' } })).toEqual(

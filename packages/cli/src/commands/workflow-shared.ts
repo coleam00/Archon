@@ -85,7 +85,7 @@ export interface WorkflowRunOptions {
   /**
    * The run being continued, when this invocation continues one.
    *
-   * Resume, approve, and reject re-enter through this command, and they must execute the
+   * Resume and a wait's continuation re-enter through this command, and they must execute the
    * source the run FROZE — a workflow that lives only in the authoring checkout is not in
    * the target at all, and even when it is, re-discovering live resumes the run against a
    * different graph. The whole run is passed, not just its capture path, because

@@ -7414,7 +7414,7 @@ export interface components {
           /** @enum {string} */
           reason:
             | 'malformed_tool_call_attention'
-            | 'malformed_gate'
+            | 'paused_without_wait'
             | 'removed_approval_gate'
             | 'wait_without_pause_id'
             | 'child_run_missing'
@@ -8891,7 +8891,7 @@ export interface components {
       /** @enum {string} */
       reason:
         | 'malformed_tool_call_attention'
-        | 'malformed_gate'
+        | 'paused_without_wait'
         | 'removed_approval_gate'
         | 'wait_without_pause_id'
         | 'child_run_missing'

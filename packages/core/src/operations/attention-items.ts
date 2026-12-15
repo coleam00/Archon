@@ -239,7 +239,7 @@ async function runPermission(
   const run = await deps.queue.store.getWorkflowRun(runId);
   if (run === null) return { kind: 'run_deleted' };
   try {
-    await deps.operations.assertRunActionAllowed(run, actor, 'respond');
+    await deps.operations.assertRunActionAllowed(run, actor, 'answer');
     return { kind: 'allowed', run };
   } catch (error) {
     if (error instanceof RunActionForbiddenError)
