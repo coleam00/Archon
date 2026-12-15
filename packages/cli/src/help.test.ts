@@ -654,9 +654,9 @@ Commands:
                              Read and audit durable project or install JSON documents
   metrics [name]             Aggregate metric records by name, window and instrument
   home status                Show what the home holds per project and what the next retention pass frees
-  home backup --to <dir> [--inside-home] [--data-file <path|->] [--as <name>] [--json]
+  home backup --to <dir> [--inside-home] [--data-file <path|->] [--json]
                              Back up the database and the operator files to a new directory under <dir>, while the install runs
-  home backups --from <dir> [--data-file <path|->] [--as <name>] [--json]
+  home backups --from <dir> [--data-file <path|->] [--json]
                              List the backups in <dir>: when, by which install and version, and what each holds
   home restore --backup <path> [--data-file <path|->] [--as <name>] [--json]
                              Put a backup back, with the server and every waker stopped; what it replaces is kept under restores/
@@ -670,9 +670,9 @@ Commands:
   project list               List registered projects (id, kind, name, key, path)
   project add [path]         Register a project (this checkout, or path) before its first run; --folder for a non-git directory
   project config <id|name>   Show a project's merged config with secrets removed (env key names only)
-  project set --project <id|name> [--base-branch <name>] [--clear-base-branch] [--data-file <path|->] [--as <name>] [--json]
+  project set --project <id|name> [--base-branch <name>] [--clear-base-branch] [--data-file <path|->] [--json]
                              Set a project's base branch (--base-branch), or follow the remote default (--clear-base-branch)
-  project remove --project <id|name> [--force] [--data-file <path|->] [--as <name>] [--json]
+  project remove --project <id|name> [--force] [--data-file <path|->] [--json]
                              Remove a project and its worktrees; refused (exit 2) while work holds its checkouts
   trigger <fire|retry|drain|list|inspect|withdraw|recover-preparation|schedule>
                              Start configured workflows and inspect durable resource admission
@@ -686,9 +686,9 @@ Commands:
                              then drain, so what it kept starts
   hold list [--data-file <path|->] [--json]
                              List every hold and every allow through one
-  capacity list [--resource <name>] [--data-file <path|->] [--as <name>] [--json]
+  capacity list [--resource <name>] [--data-file <path|->] [--json]
                              Show each resource's limit and its source, holders and queue (--resource <name> for one)
-  capacity set --resource <name> --limit <n> [--data-file <path|->] [--as <name>] [--json]
+  capacity set --resource <name> --limit <n> [--data-file <path|->] [--json]
                              Set how many runs a resource admits at once in the install config, then drain, so queued
                              starts that now fit start; lowering it ends no running run
   pack graph <pack>          Show a pack's stages, their outcomes and the run-ended arrows between them,
@@ -717,25 +717,25 @@ Commands:
                              Once paused it keeps its slot and item; resume it with 'workflow resume'
                              With --item: the item's running run; refuses when several are
                              A refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }
-  workflow resume [--run <run-id>] [--project <project>] [--item <key>] [--all] [--data-file <path|->] [--as <name>] [--json]
+  workflow resume [--run <run-id>] [--project <project>] [--item <key>] [--all] [--data-file <path|->] [--json]
                              Resume a failed, paused or killed run from completed nodes, in a background owner
                              With --item: the item's failed or paused run; refuses when several are
                              Returns once the run continues; follow it with 'workflow logs <run-id> --follow'
                              A refusal exits 2; with --json it prints { ok: false, refusal: { code, message, final } }
-  workflow restart [--run <run-id>] [--project <project>] [--item <key>] [--data-file <path|->] [--as <name>] [--json]
+  workflow restart [--run <run-id>] [--project <project>] [--item <key>] [--data-file <path|->] [--json]
                              Start a stopped run again from its record, without its completed nodes: its workflow,
                              message, inputs, definitions, item, base branch and checkout hand-off, recorded as
                              replacing it; the new run starts in the background
                              With --item: the run attention lists as the item's stop
                              A refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }
   workflow wake [--watch] [--json] Wake due continuations across this install
-  workflow signal --ref <ref> [--data-file <path|->] [--as <name>] [--json]
+  workflow signal --ref <ref> [--data-file <path|->] [--json]
                              Signal the event wait a ref names, as workflow get and status show it
-  workflow cancel [--run <run-id>] [--project <project>] [--item <key>] [--all] [--data-file <path|->] [--as <name>] [--json]
+  workflow cancel [--run <run-id>] [--project <project>] [--item <key>] [--all] [--data-file <path|->] [--json]
                              Stop a pending or running run (stops an owning process first; a queued one before it starts)
                              With --item: the item's pending or running run; refuses when several are
                              A refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }
-  workflow abandon [--run <run-id>] [--project <project>] [--item <key>] [--all] [--data-file <path|->] [--as <name>] [--json]
+  workflow abandon [--run <run-id>] [--project <project>] [--item <key>] [--all] [--data-file <path|->] [--json]
                              Mark a run cancelled, stopping a live owner first, and release its worktrees
                              With --item: the item's pending, running or paused run; refuses when several are
                              A refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }
@@ -810,11 +810,11 @@ Commands:
                              script imports, for an editor or tsc over a pack's scripts
   script preload             Write the preload file that provides the archon:script module, to run or
                              test a workflow script outside a run: bun --preload <file> script.ts
-  isolation list [--data-file <path|->] [--as <name>] [--json]
+  isolation list [--data-file <path|->] [--json]
                              List all active worktrees/environments
-  isolation cleanup --days <n> [--data-file <path|->] [--as <name>] [--json]
+  isolation cleanup --days <n> [--data-file <path|->] [--json]
                              Remove eligible worktrees inactive for n+ days, and containers created n+ days ago
-  isolation cleanup --merged [--include-closed] [--release-gone] [--data-file <path|->] [--as <name>] [--json]
+  isolation cleanup --merged [--include-closed] [--release-gone] [--data-file <path|->] [--json]
                              Remove merged worktrees, and ended runs' worktrees whose commits are all on the remote
   isolation cleanup schedule install|remove|status
                              Manage the OS timer that runs the merged cleanup

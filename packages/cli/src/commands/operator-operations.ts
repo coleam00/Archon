@@ -138,14 +138,15 @@ function pairsOf(flag: string, values: unknown): Record<string, string> {
 }
 
 /**
- * A flag's value as its input key takes it: an integer flag's text as a whole number. Text
- * that is not one is a usage error naming the flag and its unit; whether the number is in
- * range is the operation's input schema's to say.
+ * A flag's value as its input key takes it: an integer flag's text, an optional sign and
+ * decimal digits, as a whole number. Any other text (`0x10`, `1e1`, ` 5`) is a usage error
+ * naming the flag and its unit; whether the number is in range is the operation's input
+ * schema's to say.
  */
 function flagValue(key: string, input: CliInputFlag, value: unknown): unknown {
   if (input.kind !== 'integer' || typeof value !== 'string') return value;
   const number = Number(value);
-  if (value.trim() === '' || !Number.isSafeInteger(number))
+  if (!/^[+-]?\d+$/.test(value) || !Number.isSafeInteger(number))
     throw new UsageError(`${inputFlagSpec(key, input)} takes a whole number, not '${value}'.`);
   return number;
 }
@@ -184,6 +185,27 @@ async function readInput(
   } catch (error) {
     throw new UsageError(`--data-file is not JSON: ${(error as Error).message}`);
   }
+}
+
+/**
+ * An `input_invalid` refusal with the input keys named whose flag spelling `raw` holds as a
+ * top-level key (`"inside-home"` for `insideHome`). Flags fill their keys by name, so only
+ * `--data-file` JSON can hold one; it stays refused, never read as an alias.
+ */
+function namingMeantKeys<R extends Refusal>(
+  refusal: R,
+  input: Readonly<Record<string, CliInputFlag | undefined>>,
+  raw: unknown
+): R {
+  if (refusal.code !== 'input_invalid' || typeof raw !== 'object' || raw === null) return refusal;
+  const given = Object.keys(raw);
+  const meant = Object.keys(input).flatMap(key => {
+    const flag = kebab(key);
+    return flag !== key && given.includes(flag) ? [`"${key}", not "${flag}"`] : [];
+  });
+  if (meant.length === 0) return refusal;
+  const hint = `the JSON keys are the input names, not their flag spellings: ${meant.join(', ')}`;
+  return { ...refusal, message: `${refusal.message}; ${hint}` };
 }
 
 /** Print a refusal and return its exit code. */
@@ -231,7 +253,10 @@ async function execute<Op extends AnyOperation>(
   }
   const actor = cliActor(string(flags.as), env);
   const outcome = await invokeOperation(operation, deps, raw, actor, 'cli', host?.input);
-  if (!outcome.ok) return printRefusal(outcome.refusal, json, text?.refusal);
+  if (!outcome.ok) {
+    const refusal = namingMeantKeys(outcome.refusal, operation.cli.input, raw);
+    return printRefusal(refusal, json, text?.refusal);
+  }
   await printResult(outcome.result, json, text, store);
   return text?.exitCode?.(outcome.result) ?? 0;
 }

@@ -502,7 +502,7 @@ archon serve --download-only
 archon serve --no-wake
 ```
 
-By default the server is a continuation host: every 5 seconds it continues due runs, including runs started or answered in a terminal, in its own process and with its own environment, and records each pass as the watch waker (`ARCHON_HOME/schedules/waker-watch.last-pass.json`). With `--no-wake` it does neither and logs `workflow_continuation_wake_disabled` at start. A run then continues where it was answered (an answer in a terminal continues the run in place), or through [`workflow wake`](#workflow-wake), `workflow wake --watch` or the installed wake job. An answer given through this server's API or Web UI is recorded, and its response names those wakers instead of saying the run continues on its own. A run you start or resume through the server still runs in the server. Trigger starts and webhook-source observation still run.
+By default the server is a continuation host: every 5 seconds it continues due runs, including runs started or answered in a terminal, in its own process and with its own environment, and records each pass as the watch waker (`ARCHON_HOME/schedules/waker-watch.last-pass.json`). With `--no-wake` it does neither and logs `workflow_continuation_wake_disabled` at start. A run then continues where it was answered (an answer in a terminal continues the run in place), or through [`workflow wake`](#workflow-wake), `workflow wake --watch` or the installed wake job. An answer given through this server's API or Web UI is recorded, and its response names those wakers instead of saying the run continues on its own. A signal sent to this server's [`POST /api/wait/signal`](/reference/api/#attention-queue) is recorded the same way, and its response reports `continuation.kind: "not_scheduled"`. A run you start or resume through the server still runs in the server. Trigger starts and webhook-source observation still run.
 
 The server starts [trigger bindings](/guides/workflow-triggers/) for one host: `ARCHON_TRIGGER_HOST` when set, otherwise this machine's host name, the same host [`pack bindings`](#pack-bindings) writes by default. So an answer given in the Web UI starts the next stage of a default setup with nothing to configure. At start it logs `resource_start_host_enabled` with the host and where it came from. Set `ARCHON_TRIGGER_HOST` to pin the host when the host name is not stable, or when several machines share one database.
 
@@ -2579,8 +2579,9 @@ on `code`, never on `message`:
 Exit `1` is a usage error (`{ ok: false, error }`): no input, both `--data-file` and an answer
 flag, a `--data-file` that is not JSON, a positional, or a flag the command does not take (an
 attention command by ref takes only its own flags and `--json`, `--cwd`, `--quiet`,
-`--verbose`, and `--as` except on `workflow label`; `--chat-project-id` is refused, since a ref
-names one item across the install and project scope on refs comes in a later change).
+`--verbose`, and `--as` on `workflow answer` and `workflow withdraw`; `--chat-project-id` is
+refused, since a ref names one item across the install and project scope on refs comes in a
+later change).
 It is also a failure of Archon's own. The HTTP
 equivalents are `GET /api/attention/get`, `POST /api/attention/answer`,
 `POST /api/attention/withdraw` and `POST /api/attention/label`, which answer the same refusal
@@ -2807,7 +2808,6 @@ is recorded as replacing it.
 archon workflow restart --run <run-id> [--json]
 archon workflow restart --project <project> --item <key> [--json]
 archon workflow restart --data-file <path|-> [--json]
-archon workflow restart --run <run-id> --as ops   # record who asked
 ```
 
 `workflow restart` is an operator operation: the CLI, the HTTP API
@@ -2872,7 +2872,7 @@ message.
 | `code` | Meaning |
 | --- | --- |
 | `unknown_run`, `unknown_project`, `unknown_item` | Nothing has the run, project or item named. |
-| `project_ambiguous` | Several codebases share the name; `candidates` holds their ids. |
+| `project_ambiguous` | Several projects share the name; `candidates` lists each `{ id, name }`, to name one by ID. |
 | `item_unreadable` | A run of the item does not read; `runIds` names it. Restart a run by `--run`. |
 | `no_run`, `several_runs` | The item has no stopped run, or several; `runs` lists the item's runs, or the stopped ones. |
 | `not_permitted` | Only the user who started the run, or an admin, may restart it. |
@@ -3288,7 +3288,7 @@ archon workflow signal --ref '<ref>' --json
 echo '{"ref":"<ref>","data":{"conclusion":"success"}}' | archon workflow signal --data-file - --json
 ```
 
-A run paused at an event wait shows its ref: `event_wait_ref` in `workflow get --json` and `workflow status --json`, and a `signal it with:` line in their text and in the run's pause output. The ref names the run and the wait's occurrence, so it cannot signal a later wait of the same run. Event data, any JSON value, goes in the `--data-file` input as `data`; the wait's node reads it as its `payload`. `--as <name>` declares who signals, and `--chat-project-id` is refused, as for [answering by ref](#answering-by-ref). A ref on a run an older version paused at an approval gate, or at an event wait recorded without a `pauseId`, is refused `not_event_wait`, naming why and `archon workflow abandon --run <run-id>`.
+A run paused at an event wait shows its ref: `event_wait_ref` in `workflow get --json` and `workflow status --json`, and a `signal it with:` line in their text and in the run's pause output. The ref names the run and the wait's occurrence, so it cannot signal a later wait of the same run. Event data, any JSON value, goes in the `--data-file` input as `data`; the wait's node reads it as its `payload`. `--chat-project-id` is refused, as for [answering by ref](#answering-by-ref). A ref on a run an older version paused at an approval gate, or at an event wait recorded without a `pauseId`, is refused `not_event_wait`, naming why and `archon workflow abandon --run <run-id>`.
 
 The command records the signal, then tries to continue the run at once in its own process, as [`workflow wake`](#workflow-wake) continues a due wait. With `--json` the result is `{ ok: true, ref, action: "signal", runId, event, continuation }`, where `continuation` is that attempt's outcome in the shape of one of `workflow wake`'s `outcomes` (`not-accepted` when the owner or another waker already continued the run). The signal stands whatever the attempt reports, so the command exits 0: a refused or failed attempt leaves the run to its owner, a running `archon serve` or a later `workflow wake`. A refusal exits 2 with its code, as for [answering by ref](#answering-by-ref): `unknown_ref` (including a run deleted before the signal: nothing is left to tell it from a ref never issued), `not_permitted`, `run_deleted` (the run was deleted while the signal was written), `item_closed` (the wait was already signaled, expired, or the run is no longer paused), `item_moved` (with `movedTo`, the ref of the wait its run is at now), `not_event_wait` (the ref names a pause or an item that is not an event wait) and `input_invalid`.
 
@@ -4096,7 +4096,7 @@ archon project remove --project acme/widget
 archon project remove --project <project-id> --force --json   # { "ok": true, "removed": { "id", "name" } }
 ```
 
-Both commands match the project by ID, then by exact name. `--data-file <path|->` reads the operation's JSON input instead of the flags, from a file or, for `-`, from stdin: `{ "project": "<id|name>", "baseBranch": "<name>" }` or `{ "project": "<id|name>", "clearBaseBranch": true }` for `project set`, and `{ "project": "<id|name>", "force": true }` for `project remove`. Each input key's flag is its kebab-case spelling.
+Both commands match the project by ID, then by exact name. `--data-file <path|->` reads the operation's JSON input instead of the flags, from a file or, for `-`, from stdin: `{ "project": "<id|name>", "baseBranch": "<name>" }` or `{ "project": "<id|name>", "clearBaseBranch": true }` for `project set`, and `{ "project": "<id|name>", "force": true }` for `project remove`; see [Operator operation input](#operator-operation-input) for how its keys relate to the flags.
 
 `--json` prints `{ ok: true, ...result }`. A refusal exits `2` and prints `{ ok: false, refusal: { code, message, ... } }`; scripts branch on `code`, never on `message`:
 
@@ -4513,7 +4513,7 @@ Either takes its whole input as JSON with `--data-file <path|->` instead of the 
 
 `capacity set` writes `concurrency.resources.<resource>` in the install config, the one place the number lives, keeping the rest of the file and its comments, and then drains every host this install's trigger files name, as `hold lift` does. A start queued on the resource that now fits starts at once, with no run ending first. Lowering the number ends nothing: running and paused runs keep their slots, and admission only admits less until the holders fall under it. `--json` prints `{ resource, limit, previous, drainedHosts, failures, slot, undrainedHosts }`: `previous` is the number it replaced (null when none was set), and `slot` is the resource read after the drain (null for a resource no start has used yet). `undrainedHosts` names each host with a start still in `slot.queued` that the set neither drained nor failed to drain (empty when `slot` is null); its starts wait for that host's own drain: a server drains its host, and a watch the hosts its trigger files name, on every pass (every 5 seconds). A host whose drain failed is named with the `trigger drain --host` command to retry; the number is set either way, and the command exits 0.
 
-A `--limit` that is not a whole number (`--limit 2.5`) is a usage error naming the flag, and exits 1. A name that is not a resource name (`provider:` names are reserved for provider caps) or a limit that is not positive (`--limit 0`, or any bad limit in `--data-file`) is refused as `input_invalid`, and an install config that reads but cannot take the change (a write is checked against the whole file, a provider cap naming no registered provider included) as `config_refused`; either way nothing is written, and the command exits 2. A config file that does not read at all fails the command before it runs, with exit 1 and the file's error, as it fails every command. Over HTTP the same operations are `GET /api/capacity/list` and `POST /api/capacity/set`, where only the operator or an admin may set a number, and a file that does not read is refused as `config_refused`. The console's pack setup page shows the same read for the pack's resources and the install's others, with a control that sets the number.
+A `--limit` that is not a whole number (`--limit 2.5`, `--limit 0x10`) is a usage error naming the flag, and exits 1. A name that is not a resource name (`provider:` names are reserved for provider caps) or a limit that is not positive (`--limit 0`, or any bad limit in `--data-file`) is refused as `input_invalid`, and an install config that reads but cannot take the change (a write is checked against the whole file, a provider cap naming no registered provider included) as `config_refused`; either way nothing is written, and the command exits 2. A config file that does not read at all fails the command before it runs, with exit 1 and the file's error, as it fails every command. Over HTTP the same operations are `GET /api/capacity/list` and `POST /api/capacity/set`, where only the operator or an admin may set a number, and a file that does not read is refused as `config_refused`. The console's pack setup page shows the same read for the pack's resources and the install's others, with a control that sets the number.
 
 ### `pack graph`
 
@@ -4638,6 +4638,10 @@ These flags apply to every command, except `--chat-project-id`, which the `workf
 | `--version`, `-V` | Show version information (`-v` also works when it is the only argument) |
 
 `--chat-project-id <registered-project-id>` scopes every run lookup to that project, for example `archon workflow get <run-id> --chat-project-id <id> --json`. A chat assistant without native run tools receives it in its CLI instructions. Every full ID or prefix must match exactly one run in the project before the command reads or changes it, and launches and continuations must belong to it; use `/setproject` to change projects. Run lists, status, open work and attention list, count and watch use the project, subject to each command's directory check, and reject `--all` or an attention `--project` naming another project. An empty or unregistered scope fails instead of falling back to install-wide queries. The scope comes only from the argument, so the working directory and Archon env files cannot change, clear or supply it; `ARCHON_WORKFLOW_CODEBASE_ID` no longer selects a project. Without the argument, full run IDs keep their install-wide operator behavior and short prefixes resolve from the current project. It scopes run lookup, not process permissions.
+
+### Operator operation input
+
+An operator operation's command (those whose help lists `--data-file`) takes its input either as flags or as JSON with `--data-file <path|->`, from a file or, for `-`, from stdin, never both. The JSON needs no shell quoting. Its keys are the operation's camelCase input names, and each input flag is its key's kebab-case spelling: `baseBranch` is `--base-branch`. A key in its flag spelling is not accepted: it is refused `input_invalid`, exit 2, with a message naming the input key it means.
 
 ### Logs
 

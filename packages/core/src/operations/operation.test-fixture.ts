@@ -24,8 +24,9 @@ export const echoRefusals = refusalSet({
 });
 
 /**
- * The fixtures' declarations. `testEcho` takes its default command, `test echo`; `testTally`
- * and `testTallyEvery` share `test tally`, as `isolation cleanup` is shared.
+ * The fixtures' declarations. `testEcho` takes its default command, `test echo`, and `--as`;
+ * `testTally` and `testTallyEvery` share `test tally`, as `isolation cleanup` is shared, and
+ * refuse `--as`.
  */
 const declared = declareOperations({
   testEcho: {
@@ -33,6 +34,7 @@ const declared = declareOperations({
     action: 'echo',
     permission: 'anyone',
     cli: {
+      takesAs: true,
       input: {
         value: {
           kind: 'string',

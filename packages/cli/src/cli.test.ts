@@ -1020,6 +1020,9 @@ describe('flags a command does not read (#7443)', () => {
 
   it.each([
     [['workflow', 'attention', '--watch', '--as', 'x'], '--as'],
+    // Neither records a declared name, so neither takes --as.
+    [['capacity', 'list', '--as', 'bob'], '--as'],
+    [['workflow', 'cancel', '--run', 'x', '--as', 'bob'], '--as'],
     [['workflow', 'answer', '--ref', 'x', '--occurrence', 'y'], '--occurrence'],
   ])('%p prints help after its refusal that does not offer %s again', async (argv, refused) => {
     const root = mkdtempSync(join(tmpdir(), 'archon-refused-help-'));
