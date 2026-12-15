@@ -3,8 +3,6 @@
  * Only the routes read these, through the route barrel; they live apart from their
  * commands so a refused invocation, and the barrel itself, load no command module.
  */
-import { itemLinkKindSchema } from '@archon/workflows/schemas/item-link';
-
 export const WORKFLOW_NOTICE_USAGE =
   'Usage: archon workflow notice <text> [--label k=v]... [--json]';
 
@@ -32,9 +30,3 @@ export const WORKFLOW_TITLE_USAGE =
 
 export const WORKFLOW_PRIORITY_USAGE =
   'Usage: archon workflow priority --item <key>|--item-of <run-id> [--clear] [--json]';
-
-const KINDS = itemLinkKindSchema.options.join('|');
-export const WORKFLOW_LINK_USAGE =
-  `Usage: archon workflow link --item <key> --kind <${KINDS}> --to <key> [--as <name>] [--json]\n` +
-  `       archon workflow link --item-of <run-id> --kind <${KINDS}> --to <key>|--from <key> [--as <name>] [--json]\n` +
-  '       archon workflow link --end <link-id> [--as <name>] [--json]';

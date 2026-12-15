@@ -166,7 +166,6 @@ export const COMMAND_FLAGS: Readonly<Record<string, Flags>> = {
   'workflow get': [CHAT, 'events', 'throughput'],
   'workflow items': [CHAT, 'limit', 'since', 'until', 'after'],
   'workflow landing': [...ITEM_TARGET, 'branch', 'from', 'from-branch'],
-  'workflow link': [...ITEM_TARGET, 'kind', 'to', 'from', 'end', 'as'],
   'workflow list': ['full'],
   'workflow logs': [CHAT, 'follow', 'format'],
   'workflow merged': [...ITEM_TARGET, 'change', 'at', 'commit'],

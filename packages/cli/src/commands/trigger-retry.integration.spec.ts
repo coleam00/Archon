@@ -293,8 +293,12 @@ describe('a linked start refused for a missing link, retried once the link exist
     expect(second).toMatchObject({ retries_receipt_id: refused?.id, status: 'rejected' });
     expect(second?.refusal).toContain('link_refused');
 
+    const [{ id: project }] = fixture.rows<{ id: string }>(
+      'SELECT id FROM remote_agent_codebases LIMIT 1'
+    );
     const linked = await fixture.cli(route.link, [
-      ...['workflow', 'link', '--item', 'order-1', '--kind', 'part_of', '--to', 'm1'],
+      ...['link', 'record', '--project', project, '--item', 'order-1', '--kind', 'part_of'],
+      ...['--to', 'm1'],
     ]);
     expect(linked.exitCode, linked.stderr).toBe(0);
     const fixed = await retry(fixture, second?.id ?? '');

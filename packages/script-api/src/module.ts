@@ -102,8 +102,9 @@ export class HostCommandError extends Error {
 }
 
 /**
- * The host refused an item write and wrote nothing. `reason` is the CLI's `error`: a fixed
- * code (`no_item` when the run is on no item, `self_link`, `unknown_kind`) or its message.
+ * The host refused an item write and wrote nothing. `reason` is a fixed code (`no_item` when
+ * the run is on no item, or an operation's refusal code such as `self_link` or
+ * `input_invalid`) or the CLI's message.
  */
 export class ItemWriteError extends HostCommandError {
   constructor(
@@ -419,24 +420,53 @@ function itemWrite(command: string, args: readonly string[]): Record<string, unk
   throw failed(command, answer);
 }
 
+/**
+ * This run's own item as an operator operation names it, its project and key, read with
+ * `item()`. Throws {@link ItemWriteError} `no_item` for `command` when the run is on no item.
+ */
+function ownItem(command: string): { project: string; item: string } {
+  const read = item();
+  if (read === null) throw new ItemWriteError(command, 1, 'no_item');
+  return { project: read.item.projectKey, item: read.item.key };
+}
+
+/**
+ * Call an operator operation that writes (`archon <resource> <action> --json`) and return its
+ * result. A refusal (exit 2) throws {@link ItemWriteError} with the refusal's code.
+ */
+function operatorWrite(command: string, args: readonly string[]): Record<string, unknown> {
+  const answer = archon(command, [...args, '--json']);
+  if (answer.code === 0 && isRecord(answer.value) && answer.value.ok === true) {
+    const { ok: _ok, ...result } = answer.value;
+    return result;
+  }
+  const refusal = isRecord(answer.value) ? answer.value.refusal : undefined;
+  if (answer.code === 2 && isRecord(refusal) && typeof refusal.code === 'string')
+    throw new ItemWriteError(command, 2, refusal.code);
+  throw failed(command, answer);
+}
+
 /** One end of a link: the run's own item is the other. Exactly one of `to` and `from`. */
 export type ItemLinkRequest =
   | { readonly kind: ItemLink['kind']; readonly to: string; readonly from?: never }
   | { readonly kind: ItemLink['kind']; readonly from: string; readonly to?: never };
 
 /**
- * Record a link (`archon workflow link`) from this run's own item, the one `item()` reads,
- * to the item `to` names, or to it from the item `from` names. `created` is false when the
- * same active link was already recorded. Throws {@link ItemWriteError} on a refusal
- * (`no_item` when the run is on no item), and {@link HostCommandError} when the host gives
- * no answer, in which case the link may or may not have been recorded.
+ * Record a link (`archon link record`) from this run's own item, the one `item()` reads, to
+ * the item `to` names, or to it from the item `from` names, in the own item's project.
+ * `created` is false when the same active link was already recorded. Throws
+ * {@link ItemWriteError} on a refusal (`no_item` when the run is on no item, `self_link`,
+ * `input_invalid` for a kind that is not one), and {@link HostCommandError} when the host
+ * gives no answer, in which case the link may or may not have been recorded.
  * A container run cannot call it, as it has no host CLI.
  */
 export function linkItem(request: ItemLinkRequest): ItemLink & { readonly created: boolean } {
-  const end = request.to !== undefined ? ['--to', request.to] : ['--from', request.from];
-  return itemWrite('workflow link', ['--kind', request.kind, ...end]) as ItemLink & {
-    readonly created: boolean;
-  };
+  const own = ownItem('link record');
+  const [from, to] = request.to !== undefined ? [own.item, request.to] : [request.from, own.item];
+  const recorded = operatorWrite('link record', [
+    ...['--project', own.project, '--item', from, '--kind', request.kind, '--to', to],
+  ]) as { link: ItemLink; created: boolean };
+  return { ...recorded.link, created: recorded.created };
 }
 
 /**

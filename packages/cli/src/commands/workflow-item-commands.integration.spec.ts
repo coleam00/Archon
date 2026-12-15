@@ -4,8 +4,9 @@
  * `--supersedes`, `workflow runs --item` and `--item-of` with the rulings they carry, `workflow end`,
  * `workflow merged`,
  * the merge record an applied forge `pr.merge` writes,
- * `workflow items` and `workflow link`. The store's conformance tests prove what is
- * recorded; these prove each command's request, refusal codes and JSON and text output.
+ * and `workflow items`. The store's conformance tests prove what is recorded; these prove
+ * each command's request, refusal codes and JSON and text output. Links are set up with
+ * `archon link record`, whose own proof is the operation conformance suite.
  * Which item a trigger start lands on needs detached runs and stays in the trigger spec; a
  * hand start cut from an item's landing branch is in `workflow-item-landing-base`.
  */
@@ -31,7 +32,6 @@ import { heldRunOf } from '@archon/workflows/attention-queue';
 import { type AttentionStreamLine, watchAttentionQueue } from '@archon/workflows/attention-watch';
 import { itemReadSchema } from '@archon/workflows/item-read';
 import { itemWindowSchema } from '@archon/workflows/item-window';
-import { itemLinkSchema } from '@archon/workflows/schemas/item-link';
 import { itemEndSchema } from '@archon/workflows/schemas/item-end';
 import { itemStoppedMetadata } from '@archon/workflows/schemas/run-metadata';
 import { RUN_ENDED_SOURCE_ACTOR } from '@archon/workflows/schemas/resource-start';
@@ -43,7 +43,6 @@ import {
 import { usageEvents } from '../test-support/usage-fixtures';
 import * as workflowScope from '../workflow-scope';
 import { recordRunMerge } from './forge-merge-record';
-import { workflowLinkCommand } from './workflow-link';
 import { workflowItemsCommand } from './workflow-items';
 import { workflowLandingCommand } from './workflow-landing';
 import { workflowTitleCommand } from './workflow-title';
@@ -155,6 +154,21 @@ function succeeded(result: { exitCode: number; stdout: string; stderr: string })
 
 async function readJson(command: (host: WorkflowHost) => Promise<number | void>) {
   return succeeded(await invoke(command));
+}
+
+/** Record a link between items of the spec's project, as `archon link record` does. */
+function linkItems(link: { item: string; kind: string; to: string }): Promise<CommandOutput> {
+  return invoke(async host => {
+    const codebase = await host.records.codebases.findCodebaseByDefaultCwd(projectRoot);
+    if (!codebase) throw new Error('The seed run did not register the project');
+    return operatorOperationCommand(
+      host,
+      'linkRecord',
+      { project: codebase.id, ...link },
+      true,
+      callerEnv
+    );
+  });
 }
 
 async function run(options: { item?: string; supersedesRunId?: string } = {}): Promise<void> {
@@ -516,17 +530,7 @@ nodes:
     expect(succeeded(await priority({ item: 'WO-urgent' }))).toEqual({
       priority: { own: true, inheritedFrom: [] },
     });
-    succeeded(
-      await invoke(host =>
-        workflowLinkCommand(
-          host,
-          projectRoot,
-          { item: 'item-urgent', kind: 'part_of', to: 'WO-urgent' },
-          true,
-          callerEnv
-        )
-      )
-    );
+    succeeded(await linkItems({ item: 'item-urgent', kind: 'part_of', to: 'WO-urgent' }));
     const workOrder = (await readItemJson('WO-urgent')).item;
     expect((await readItemJson('item-urgent')).priority).toEqual({
       own: false,
@@ -743,10 +747,8 @@ test.serial(
           )
         ) as { items: { kind: string; ref: string }[] }
       ).items.flatMap(item => (item.kind === 'stopped' ? [item.ref] : []));
-    const link = async (request: Parameters<typeof workflowLinkCommand>[2]) =>
-      succeeded(
-        await invoke(host => workflowLinkCommand(host, projectRoot, request, true, callerEnv))
-      );
+    const link = async (request: Parameters<typeof linkItems>[0]) =>
+      succeeded(await linkItems(request));
     const waiting = await seedEnded('item-waiting', 'stopped');
     // A stop that names a refused start waits on the blocker too: one dependency rule.
     const refused = await seedEnded('item-refused', 'stopped', {
@@ -1069,61 +1071,6 @@ test.serial(
 );
 
 test.serial(
-  'workflow link records a link read from both items, refuses bad ones and ends once',
-  async () => {
-    const link = (request: Parameters<typeof workflowLinkCommand>[2]) =>
-      invoke(host => workflowLinkCommand(host, projectRoot, request, true, callerEnv));
-    const toItem1 = { item: 'item-new', kind: 'depends_on', to: 'item-1' };
-    const recorded = itemLinkSchema.parse(
-      succeeded(await link({ ...toItem1, as: 'triage-agent' }))
-    );
-    expect(recorded).toMatchObject({
-      kind: 'depends_on',
-      from: { key: 'item-new' },
-      to: { key: 'item-1' },
-      by: { declared: 'triage-agent' },
-      ended: null,
-    });
-    const readLinks = async (key: string) => (await readItemJson(key)).links;
-    expect(await readLinks('item-new')).toMatchObject([
-      { id: recorded.id, direction: 'outgoing', other: { key: 'item-1' } },
-    ]);
-    expect(await readLinks('item-1')).toMatchObject([
-      { id: recorded.id, direction: 'incoming', other: { key: 'item-new' } },
-    ]);
-    // Recording it again leaves one link.
-    expect(succeeded(await link(toItem1))).toMatchObject({
-      id: recorded.id,
-      created: false,
-    });
-    expect(await readLinks('item-new')).toHaveLength(1);
-    // A self-link and an unknown kind are refused, saying why.
-    for (const [request, error] of [
-      [{ ...toItem1, to: 'item-new' }, 'self_link'],
-      [{ ...toItem1, kind: 'same_as' }, 'unknown_kind'],
-    ] as const) {
-      const refused = await link(request);
-      expect(refused.exitCode).toBe(1);
-      expect(JSON.parse(refused.stdout)).toEqual({ ok: false, error });
-    }
-    // Ended once: the fact stays readable with who ended it, and is no longer active.
-    const endedLink = itemLinkSchema.parse(
-      succeeded(await link({ end: recorded.id, as: 'alice' }))
-    );
-    expect(endedLink).toMatchObject({
-      ...recorded,
-      ended: { via: 'cli', by: { declared: 'alice' } },
-    });
-    expect(await readLinks('item-1')).toMatchObject([
-      { id: recorded.id, ended: { by: { declared: 'alice' } } },
-    ]);
-    const again = await link({ end: recorded.id });
-    expect(again.exitCode).toBe(1);
-    expect(JSON.parse(again.stdout)).toEqual({ ok: false, error: 'already_ended' });
-  }
-);
-
-test.serial(
   'a title set on an item is read with it, and setting it again replaces it',
   async () => {
     const title = (request: Parameters<typeof workflowTitleCommand>[2]) =>
@@ -1176,51 +1123,25 @@ test.serial(
             callerEnv
           )
         ),
-      () =>
-        invoke(host =>
-          workflowLinkCommand(
-            host,
-            other,
-            { itemOf, kind: 'depends_on', to: 'item-2' },
-            true,
-            callerEnv
-          )
-        ),
-      () =>
-        invoke(host =>
-          workflowLinkCommand(
-            host,
-            other,
-            { itemOf, kind: 'part_of', from: 'item-3' },
-            true,
-            callerEnv
-          )
-        ),
     ];
     for (const write of writes(onItem.id)) succeeded(await write());
 
     const own = await readItemJson('item-1');
     expect(own.landing).toMatchObject({ branch: 'feat/own', from: { kind: 'own' } });
     expect(own.merged?.change).toBe('https://github.com/acme/web/pull/2');
-    expect(own.links).toMatchObject([
-      { direction: 'outgoing', kind: 'depends_on', other: { key: 'item-2' } },
-      { direction: 'incoming', kind: 'part_of', other: { key: 'item-3' } },
-    ]);
     const othersItem = itemReadSchema.parse(
       await readJson(host => workflowRunsCommand(host, other, { item: 'item-1', json: true }))
     );
     expect(othersItem).toMatchObject({
       landing: { branch: 'feat/other' },
       merged: null,
-      links: [],
     });
 
     // A run on no item is refused before anything is written.
     const facts = () =>
       rows<{ n: number }>(
         `SELECT (SELECT count(*) FROM remote_agent_item_landings)
-              + (SELECT count(*) FROM remote_agent_item_merges)
-              + (SELECT count(*) FROM remote_agent_item_links) AS n`
+              + (SELECT count(*) FROM remote_agent_item_merges) AS n`
       )[0]?.n;
     const before = facts();
     for (const write of writes(bare.id)) {
@@ -1375,17 +1296,7 @@ test.serial(
   'a work order reads open while a member is open, done once every member merged or ended, and open again when one reopens',
   async () => {
     for (const member of ['item-1', 'item-2'])
-      succeeded(
-        await invoke(host =>
-          workflowLinkCommand(
-            host,
-            projectRoot,
-            { item: member, kind: 'part_of', to: 'order-1' },
-            true,
-            callerEnv
-          )
-        )
-      );
+      succeeded(await linkItems({ item: member, kind: 'part_of', to: 'order-1' }));
     succeeded(
       await invoke(host =>
         workflowMergedCommand(

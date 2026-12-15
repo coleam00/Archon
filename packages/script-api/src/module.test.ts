@@ -78,7 +78,8 @@ if (command === 'forge') {
   else writeFileSync(${JSON.stringify(join(root, 'notice.json'))}, JSON.stringify(args.slice(2)));
 } else if (command === 'workflow' && sub === 'runs') {
   const runId = args[args.indexOf('--item-of') + 1];
-  if (runId === 'on-item') answer({ item: { key: 'issue-7' }, answers: [{ kind: 'ruling' }] });
+  if (runId === 'on-item')
+    answer({ item: { projectKey: 'acme/web', key: 'issue-7' }, answers: [{ kind: 'ruling' }] });
   else if (runId === 'no-item') answer({ ok: false, error: 'not_found', run: runId }, 1);
   else answer({ ok: false, error: 'database locked' }, 1);
 } else if (command === 'workflow' && sub === 'items') {
@@ -87,7 +88,11 @@ if (command === 'forge') {
 } else if (command === 'workflow' && sub === 'result') {
   if (args[2] === 'elsewhere') answer({ ok: false, runId: args[2], error: 'other_project' }, 1);
   else answer({ id: args[2], result: { kind: 'none', reason: 'it is running' }, args: args.slice(3) });
-} else if (command === 'workflow' && ['link', 'merged', 'landing', 'change', 'title'].includes(sub)) {
+} else if (command === 'link' && sub === 'record') {
+  writeFileSync(${JSON.stringify(join(root, 'link.json'))}, JSON.stringify(args.slice(2)));
+  if (args.includes('self')) answer({ ok: false, refusal: { code: 'self_link', message: 'no' } }, 2);
+  else answer({ ok: true, link: { id: 'link-1', kind: args[args.indexOf('--kind') + 1] }, created: true });
+} else if (command === 'workflow' && ['merged', 'landing', 'change', 'title'].includes(sub)) {
   writeFileSync(${JSON.stringify(join(root, 'write.json'))}, JSON.stringify(args.slice(1)));
   if (args.includes('missing')) answer({ ok: false, error: 'not_found' }, 1);
   else answer({ answered: sub });
@@ -273,7 +278,10 @@ test('notice sends its text after the labels, and a refusal is the host error', 
 
 test("item reads this run's item, null when the run is on none, and a host failure throws", () => {
   process.env.WORKFLOW_ID = 'on-item';
-  expect(item()).toEqual({ item: { key: 'issue-7' }, answers: [{ kind: 'ruling' }] } as never);
+  expect(item()).toEqual({
+    item: { projectKey: 'acme/web', key: 'issue-7' },
+    answers: [{ kind: 'ruling' }],
+  } as never);
   process.env.WORKFLOW_ID = 'no-item';
   expect(item()).toBeNull();
   process.env.WORKFLOW_ID = 'broken';
@@ -320,24 +328,6 @@ test('item writes name the run, not an item, and return what the host printed', 
     return JSON.parse(readFileSync(join(root, 'write.json'), 'utf8'));
   };
   const own = ['--item-of', 'on-item'];
-  expect(sent(() => linkItem({ kind: 'part_of', to: 'parent' }))).toEqual([
-    'link',
-    ...own,
-    '--kind',
-    'part_of',
-    '--to',
-    'parent',
-    '--json',
-  ]);
-  expect(sent(() => linkItem({ kind: 'part_of', from: 'child' }))).toEqual([
-    'link',
-    ...own,
-    '--kind',
-    'part_of',
-    '--from',
-    'child',
-    '--json',
-  ]);
   const at = '2026-11-21T10:00:00Z';
   const commit = 'a'.repeat(40);
   expect(sent(() => recordMerge({ change: 'https://forge/pr/7', at, commit }))).toEqual([
@@ -376,10 +366,56 @@ test('item writes name the run, not an item, and return what the host printed', 
 
 test("a refused item write is the typed error with the host's reason", () => {
   process.env.WORKFLOW_ID = 'on-item';
-  const refused = thrownBy(() => linkItem({ kind: 'depends_on', to: 'missing' }));
+  const refused = thrownBy(() => recordLanding('missing'));
   expect(refused).toBeInstanceOf(ItemWriteError);
   expect(refused).toBeInstanceOf(HostCommandError);
-  expect(refused).toMatchObject({ command: 'workflow link', exitCode: 1, reason: 'not_found' });
+  expect(refused).toMatchObject({ command: 'workflow landing', exitCode: 1, reason: 'not_found' });
+});
+
+test("linkItem links the run's own item, read with item(), by its project and key", () => {
+  process.env.WORKFLOW_ID = 'on-item';
+  const sent = (): unknown => JSON.parse(readFileSync(join(root, 'link.json'), 'utf8'));
+  const own = ['--project', 'acme/web'];
+  expect(linkItem({ kind: 'part_of', to: 'parent' })).toEqual({
+    id: 'link-1',
+    kind: 'part_of',
+    created: true,
+  } as never);
+  expect(sent()).toEqual([
+    ...own,
+    '--item',
+    'issue-7',
+    '--kind',
+    'part_of',
+    '--to',
+    'parent',
+    '--json',
+  ]);
+  linkItem({ kind: 'depends_on', from: 'child' });
+  expect(sent()).toEqual([
+    ...own,
+    '--item',
+    'child',
+    '--kind',
+    'depends_on',
+    '--to',
+    'issue-7',
+    '--json',
+  ]);
+
+  const refused = thrownBy(() => linkItem({ kind: 'part_of', to: 'self' }));
+  expect(refused).toBeInstanceOf(ItemWriteError);
+  expect(refused).toMatchObject({ command: 'link record', exitCode: 2, reason: 'self_link' });
+
+  // A run on no item is refused before anything is written.
+  writeFileSync(join(root, 'link.json'), 'null');
+  process.env.WORKFLOW_ID = 'no-item';
+  expect(thrownBy(() => linkItem({ kind: 'part_of', to: 'parent' }))).toMatchObject({
+    command: 'link record',
+    exitCode: 1,
+    reason: 'no_item',
+  });
+  expect(sent()).toBeNull();
 });
 
 test('items hands its query to the host command and returns the page it printed', () => {

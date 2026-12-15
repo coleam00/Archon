@@ -5,7 +5,6 @@
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
 import { isContinueSubcommand, unknownWorkflowSubcommand } from '../dispatch-guards';
 import type { ItemTarget } from '../commands/item-target';
-import type { WorkflowLinkRequest } from '../commands/workflow-link';
 import { writeJsonLine } from '../utils/stdout';
 import { type CliRouteContext, fail } from './context';
 import { loadRoute, usesDatabaseStore } from './route-loader';
@@ -481,36 +480,6 @@ export async function runWorkflowPriority(route: WorkflowRoute): Promise<number>
     { ...target, clear: values.clear === true },
     json
   );
-}
-
-/**
- * Exactly one form, or undefined: a link from `--item` to `--to`, a link from or to the
- * `--item-of` run's item (`--to` or `--from`), or the id of a link to end.
- */
-function linkRequest(values: WorkflowRoute['values']): WorkflowLinkRequest | undefined {
-  const text = (name: string) => values[name] as string | undefined;
-  const [item, itemOf, kind, to, from] = [
-    text('item'),
-    text('item-of'),
-    text('kind'),
-    text('to'),
-    text('from'),
-  ];
-  const [end, as] = [text('end'), text('as')];
-  const named = [item, itemOf, kind, to, from].filter(value => value !== undefined).length;
-  if (end !== undefined) return named === 0 ? { end, as } : undefined;
-  if (named !== 3 || kind === undefined) return undefined;
-  if (item !== undefined && to !== undefined) return { item, kind, to, as };
-  if (itemOf !== undefined && to !== undefined) return { itemOf, kind, to, as };
-  if (itemOf !== undefined && from !== undefined) return { itemOf, kind, from, as };
-  return undefined;
-}
-
-export async function runWorkflowLink(route: WorkflowRoute): Promise<number> {
-  const { positionals, values, json, commands, effectiveCwd } = route;
-  const request = positionals[2] === undefined ? linkRequest(values) : undefined;
-  if (request === undefined) return await fail(json, commands.WORKFLOW_LINK_USAGE);
-  return await commands.workflowLinkCommand(route.host, effectiveCwd, request, json);
 }
 
 const EVENT_EMIT_USAGE = 'Usage: archon workflow event emit --run-id <run-id> --type <event-type>';

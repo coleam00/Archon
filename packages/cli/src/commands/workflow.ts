@@ -14,7 +14,6 @@ export {
   WORKFLOW_END_USAGE,
   WORKFLOW_ITEMS_USAGE,
   WORKFLOW_LANDING_USAGE,
-  WORKFLOW_LINK_USAGE,
   WORKFLOW_MERGED_USAGE,
   WORKFLOW_NOTICE_USAGE,
   WORKFLOW_PRIORITY_USAGE,
@@ -40,7 +39,6 @@ type LandingModule = typeof import('./workflow-landing');
 type ChangeModule = typeof import('./workflow-change');
 type TitleModule = typeof import('./workflow-title');
 type PriorityModule = typeof import('./workflow-priority');
-type LinkModule = typeof import('./workflow-link');
 type OperatorOperationsModule = typeof import('./operator-operations');
 type ControlModule = typeof import('./workflow-control');
 
@@ -143,11 +141,6 @@ export async function workflowPriorityCommand(
   ...args: Parameters<PriorityModule['workflowPriorityCommand']>
 ): ReturnType<PriorityModule['workflowPriorityCommand']> {
   return (await import('./workflow-priority')).workflowPriorityCommand(...args);
-}
-export async function workflowLinkCommand(
-  ...args: Parameters<LinkModule['workflowLinkCommand']>
-): ReturnType<LinkModule['workflowLinkCommand']> {
-  return (await import('./workflow-link')).workflowLinkCommand(...args);
 }
 export async function operatorOperationCommand(
   ...args: Parameters<OperatorOperationsModule['operatorOperationCommand']>
