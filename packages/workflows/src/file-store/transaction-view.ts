@@ -97,6 +97,7 @@ export type TransactionView = Omit<
   | 'recordItemEnd'
   | 'listItemsInWindow'
   | 'getItemMerge'
+  | 'hasLiveItemStep'
   | 'recordItemMerge'
   | 'getItemLanding'
   | 'recordItemLanding'

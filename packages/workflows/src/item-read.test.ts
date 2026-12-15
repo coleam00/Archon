@@ -225,6 +225,7 @@ const source: ItemReadSource = {
     listOpenItemWaits: async () => [],
     listItemRulings: async id => (id === item.id ? rulings : []),
     getItemMerge: async id => (id === item.id ? merge : null),
+    hasLiveItemStep: async () => false,
     getItemLanding: async id => (id === item.id ? landing : null),
     getItemRunConfig: async () => null,
     getItemPriority: async () => null,

@@ -27,14 +27,13 @@ import type { RefusalCause } from '@archon/workflows/schemas/binding-refusal';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import type { SourceReceiptAcceptance } from '@archon/workflows/schemas/resource-start';
 import { getDatabaseType, getDialect, pool } from './connection';
-import { recordedText, stepRun } from './item-step';
+import { liveStepOn, recordedText, stepRun } from './item-step';
 import type { TransactionQuery as Query } from './resource-slots';
 import {
   normalizeMetadata,
   normalizeWorkflowRun,
   type WorkflowRunRow,
 } from './workflow-run-normalization';
-import { liveRunCondition } from './workflow-run-reads';
 import { getLog } from './workflow-run-shared';
 import { sqlInList } from './sql-in-list';
 
@@ -174,11 +173,14 @@ export function stoppedItemRunsSql(
                         WHERE item_id = r.item_id AND closed_as IS NULL)
        AND NOT EXISTS (SELECT 1 FROM remote_agent_item_waits
                         WHERE item_id = r.item_id AND closed_as IS NULL)
-       AND NOT EXISTS (
-         SELECT 1 FROM remote_agent_workflow_runs p
-         WHERE p.item_id = r.item_id AND ${stepRun('p')}
-           AND ${liveRunCondition('p')})))
+       AND NOT ${liveStepOn('r.item_id')}))
      ORDER BY r.started_at, r.${tie}`;
+}
+
+/** Whether item `itemId` has a live step (`IWorkflowStore.hasLiveItemStep`). */
+export async function hasLiveItemStep(itemId: string): Promise<boolean> {
+  const result = await pool.query(`SELECT 1 AS live WHERE ${liveStepOn('$1')}`, [itemId]);
+  return result.rows.length > 0;
 }
 
 /**

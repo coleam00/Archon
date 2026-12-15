@@ -6,7 +6,8 @@
  * only its members do. The state is derived on every read from the
  * links, merges and ends the store already holds, so it cannot drift from its members:
  * nothing is written, no timer decides, and no stage ends a work order. An item another
- * depends on is closed by its own merge or end first (`readItemState`).
+ * depends on is closed by its own merge or end first (`readItemState`), its merge once no
+ * step of it is live.
  */
 import { readHoldingItemEnd, type ItemEndStore } from './item-end';
 import type { ItemLink, ItemLinkRead } from './schemas/item-link';
@@ -134,30 +135,34 @@ export async function readOwnClose(
   return end !== null && !('type' in end) ? 'ended' : null;
 }
 
+/** What `readItemState` reads: the work-order facts, and whether a step of the item is live. */
+export type DependencyStore = WorkOrderStore & Pick<IWorkflowStore, 'hasLiveItemStep'>;
+
 /**
  * The state of `item` as an item another one depends on: its own merge or end closes it,
- * even when it is a work order with an open member; otherwise the member rule decides. What
- * could not be read is not reported here: `unknown` is the report, and the item's own read
- * names its unreadable rows.
+ * even when it is a work order with an open member; otherwise the member rule decides. A
+ * merge recorded while a step of the item is live (`pr.merge` in a landing run) leaves it
+ * `open`: that run's end records the starts that wake its dependents, as an end holds only
+ * once no step is live (`getHoldingItemEnd`). What could not be read is not reported here:
+ * `unknown` is the report, and the item's own read names its unreadable rows.
  */
 export async function readItemState(
-  store: WorkOrderStore,
+  store: DependencyStore,
   item: WorkflowItem
 ): Promise<WorkOrderMemberState> {
-  return (
-    (await readOwnClose(store, item.id)) ??
-    memberState({ store, walking: new Set(), degraded: new Map() }, item)
-  );
+  const own = await readOwnClose(store, item.id);
+  if (own === 'merged' && (await store.hasLiveItemStep(item.id))) return 'open';
+  return own ?? memberState({ store, walking: new Set(), degraded: new Map() }, item);
 }
 
 /**
  * The inverse of `readItemState` and the `depends_on` hold beside it (`readDependsOn`): the
  * items whose state, or whose dependency's state, a change to `itemIds` may change. A change
- * to an item can close or reopen it and, through active `part_of` links, every work order it
- * is a member of however nested; any of those can hold or release a quiet stop on an item
- * with an active `depends_on` to it. So the result is the items reached by walking up
- * `part_of` from `itemIds`, and the items that depend on one of them. A cycle ends the walk
- * where it closes. A link that does not read is passed over: `readItemState` reads its member
+ * to an item, a step of it ending after its merge among them, can close or reopen it and,
+ * through active `part_of` links, every work order it is a member of however nested; any of
+ * those can hold or release a quiet stop on an item with an active `depends_on` to it. So
+ * the result is the items reached by walking up `part_of` from `itemIds`, and the items that
+ * depend on one of them. A cycle ends the walk where it closes. A link that does not read is passed over: `readItemState` reads its member
  * as `unknown`, which holds nothing, and the item itself is in the result. Change this beside
  * `memberState` and `readDependsOn`, which it inverts.
  */

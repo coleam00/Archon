@@ -27,6 +27,7 @@ import { getDatabaseType, getDialect } from './connection';
 import type { TransactionQuery } from './resource-slots';
 import { storedWorkflowName } from './stored-intent';
 import { toIsoTimestamp } from './timestamps';
+import { liveRunCondition } from './workflow-run-reads';
 
 /**
  * SQL true when run `alias` is a step of its item, not a run that observes it. On SQLite the
@@ -37,6 +38,18 @@ import { toIsoTimestamp } from './timestamps';
  */
 export function stepRun(alias: string): string {
   return `${recordedText(`${alias}.metadata`, OBSERVES_ITEM_METADATA_KEY)} IS NULL`;
+}
+
+/**
+ * SQL true when the item `itemIdSql` names has a live step: a step of it (`stepRun`) that is
+ * pending, running or paused. Such a run can still move the item on, so it holds the item's
+ * stop back (`stoppedItemRunsSql`) and keeps a merged item open to its dependents
+ * (`hasLiveItemStep`).
+ */
+export function liveStepOn(itemIdSql: string): string {
+  return `EXISTS (SELECT 1 FROM remote_agent_workflow_runs p
+                   WHERE p.item_id = ${itemIdSql} AND ${stepRun('p')}
+                     AND ${liveRunCondition('p')})`;
 }
 
 /** SQL for a metadata key's value as text, or NULL when the metadata does not parse (SQLite). */

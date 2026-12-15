@@ -376,6 +376,7 @@ export function createWorkflowStore(): IWorkflowStore {
     listItemsInWindow: itemsDb.listItemsInWindow,
     listProjectItems: itemsDb.listProjectItems,
     getItemMerge: itemMergesDb.getItemMerge,
+    hasLiveItemStep: itemStopsDb.hasLiveItemStep,
     recordItemMerge: itemMergesDb.recordItemMerge,
     getItemLanding: itemLandingsDb.getItemLanding,
     recordItemLanding: itemLandingsDb.recordItemLanding,
