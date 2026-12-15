@@ -32,6 +32,8 @@ import {
   type SourceReceiptAcceptance,
 } from '../schemas/resource-start';
 import { refusedStartRetryable } from '../schemas/binding-refusal';
+import { offBranchPhrase } from '../schemas/start-checkout';
+import type { RunExitReason } from '../schemas/run-terminal-reason';
 import { keepHandedOff } from './handed-off-worktree';
 import { retryLine } from '../attention-text';
 import { readRunStatusAtBoundary } from './run-control';
@@ -83,9 +85,9 @@ interface TerminalOutput {
 
 /**
  * Settle a pass whose layers ran to the end: fail it on node failures (or pause it on a
- * provider-limit wait), refuse completion at the write-back gate, or complete
- * it. Returns the run's terminal output, the summary for the parent conversation and the
- * `workflow:` re-entry path.
+ * provider-limit wait), refuse completion at the write-back gate, fail it when it left its
+ * worktree off its own branch, or complete it. Returns the run's terminal output, the summary
+ * for the parent conversation and the `workflow:` re-entry path.
  */
 export async function finishRun(
   ctx: RunTerminalContext
@@ -138,6 +140,7 @@ export async function finishRun(
     if (typeof gate === 'object') return gate;
   }
 
+  if (!(await checkEndedBranch(ctx, runTranscriptUsage))) return;
   // Before the starts are read and written: a stage the end starts, such as one that
   // decides from whether the item merged, must find a merge made outside `pr.merge`.
   await ctx.observeItemMerge?.();
@@ -311,14 +314,39 @@ async function readHandOffs(
 }
 
 /**
- * Fail a run whose nodes all completed but that cannot complete: its returns node broke
- * its declared outcome, or its result or the triggers directory could not be read.
+ * Whether a run that may have changed its checkout ended on its own branch; false when it did
+ * not and the run was failed naming both, before anything is handed on, so the failure is this
+ * run's and not the next stage's refused start. Nothing is moved. Checked again on a resume.
+ */
+async function checkEndedBranch(ctx: RunTerminalContext, usage: WorkflowUsage): Promise<boolean> {
+  const { deps, workflow, workflowRun } = ctx;
+  if (workflow.mutates_checkout === false || !deps.endedOffBranch) return true;
+  // Only a known mismatch fails: the next start's hand-off refuses an unreadable checkout.
+  const off = await deps.endedOffBranch(workflowRun).catch((err: unknown) => {
+    getLog().warn({ err, workflowRunId: workflowRun.id }, 'dag.completion_branch_unread');
+    return undefined;
+  });
+  if (!off) return true;
+  await failAtCompletion(
+    ctx,
+    `Workflow '${workflow.name}' ended with its worktree at '${off.path}' ${offBranchPhrase(off)}. Nothing was moved: put the work on '${off.branch}', switch the worktree back to it, then resume the run.`,
+    usage,
+    'dag.completion_off_branch_fail',
+    'checkout_off_branch'
+  );
+  return false;
+}
+
+/**
+ * Fail a run whose nodes all completed but that cannot complete: its returns node broke its
+ * declared outcome, it ended off its branch, or its result or triggers could not be read.
  */
 async function failAtCompletion(
   ctx: RunTerminalContext,
   failMsg: string,
   runTranscriptUsage: WorkflowUsage,
-  site: string
+  site: string,
+  exitReason: RunExitReason = 'node_error'
 ): Promise<void> {
   const { deps, platform, conversationId, workflow, workflowRun, logDir } = ctx;
   await logWorkflowError(logDir, workflowRun.id, failMsg, runTranscriptUsage).catch(
@@ -332,7 +360,7 @@ async function failAtCompletion(
   await safeSendMessage(platform, conversationId, `\u274c ${failMsg}`, {
     workflowId: workflowRun.id,
   });
-  await failRun(deps, workflowRun, workflow.name, failMsg, 'node_error', site, {
+  await failRun(deps, workflowRun, workflow.name, failMsg, exitReason, site, {
     failedWorkflow: workflow,
   });
 }

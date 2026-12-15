@@ -27,6 +27,9 @@ export const runExitReasonSchema = z.enum([
   'run_not_created',
   // The run held a node failure whose outcome is unknown, so nothing continues it by itself.
   'outcome_unknown',
+  // The run changed its checkout and ended with its worktree on another branch than its own.
+  // Older binaries read it as no stop reason (`readRunStopReason` parses safely).
+  'checkout_off_branch',
 ]);
 export type RunExitReason = z.infer<typeof runExitReasonSchema>;
 
