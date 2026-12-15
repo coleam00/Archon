@@ -259,7 +259,6 @@ export type StoppedItemStore = Pick<
   | 'getItemPriority'
   | 'getCodebase'
   | 'getItemMerge'
-  | 'hasLiveItemStep'
   | 'listItemLinks'
   | 'getWorkflowRunItemIds'
 > &

@@ -19,7 +19,7 @@ import {
 import { queuedItemStartSchema } from '@archon/workflows/schemas/resource-start';
 import { isLiveRunStatus, type WorkflowItem } from '@archon/workflows/schemas/workflow-run';
 import type { IWorkflowStore } from '@archon/workflows/store';
-import { readItemState, type DependencyStore } from '@archon/workflows/work-order';
+import { readItemState, type WorkOrderStore } from '@archon/workflows/work-order';
 import { z } from 'zod';
 import { loadWorkflowRunConfigFile, sealWorkflowRunConfig } from '../config/run-config';
 import { itemAct } from './item-act';
@@ -41,7 +41,7 @@ import {
 
 export type ItemConfigDeps = RunTargetDeps & {
   itemConfig: {
-    store: DependencyStore &
+    store: WorkOrderStore &
       Pick<
         IWorkflowStore,
         | 'getWorkflowRun'

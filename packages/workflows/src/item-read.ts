@@ -51,7 +51,7 @@ import { readHoldingItemEnd } from './item-end';
 import { readRunItemId } from './item-of-run';
 import { ItemLandingUnresolvedError, resolveItemLanding } from './item-landing';
 import { itemDependencySchema, readDependsOn, type ItemDependency } from './item-depends-on';
-import { readWorkOrder, type DependencyStore } from './work-order';
+import { readWorkOrder } from './work-order';
 import { workOrderMemberUnreadableSchema, workOrderSchema } from './schemas/work-order';
 import { parseRunUsage } from './schemas/run-usage';
 import { itemWaitAboutSchema, itemWaitSubjectSchema } from './schemas/item-wait';
@@ -308,7 +308,6 @@ export type ItemRead = z.infer<typeof itemReadSchema>;
 
 export interface ItemReadSource extends AttentionQueueSource {
   store: AttentionQueueSource['store'] &
-    DependencyStore &
     Pick<
       IWorkflowStore,
       | 'getItemRuns'
@@ -316,9 +315,12 @@ export interface ItemReadSource extends AttentionQueueSource {
       | 'listEventsForRuns'
       | 'listUsageHistories'
       | 'listItemRulings'
+      | 'getItemMerge'
       | 'getItemLanding'
       | 'getItemRunConfig'
       | 'getItemPriority'
+      | 'getHoldingItemEnd'
+      | 'listItemLinks'
       | 'listItemAsks'
       | 'listOpenItemWaits'
       | 'getStartReceipt'

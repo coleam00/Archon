@@ -1,17 +1,16 @@
 /**
  * What an item depends on. An active outgoing `depends_on` to an item that is open (no merge
- * recorded or a step of it still live, no end that holds and, for a work order, a member
- * still open: `readItemState`) means the item waits inside Archon: the stop list leaves a
- * quiet stop of its last step out while that holds (`stoppedItems`), the item's standing is
- * `waiting` (`itemStanding`), and the item read reports it (`dependsOn`). `waitsOn` is the
- * one rule all three read. Once the blocker is merged with no step of it live, ended or
- * done, or the link is ended, the stop shows again. Nothing is stored and no timer runs.
+ * recorded, no end that holds and, for a work order, a member still open: `readItemState`)
+ * means the item waits inside Archon: the stop list leaves a quiet stop of its last step out
+ * while that holds (`stoppedItems`), the item's standing is `waiting` (`itemStanding`), and
+ * the item read reports it (`dependsOn`). `waitsOn` is the one rule all three read. Once the blocker is merged, ended or done, or the link is ended,
+ * the stop shows again. Nothing is stored and no timer runs.
  */
 import { z } from 'zod';
 import type { ItemLink, ItemLinkRead } from './schemas/item-link';
 import { workOrderMemberStateSchema } from './schemas/work-order';
 import { workflowItemSchema, type WorkflowItem } from './schemas/workflow-run';
-import { readItemState, type DependencyStore } from './work-order';
+import { readItemState, type WorkOrderStore } from './work-order';
 
 /**
  * An item this one depends on through an active `depends_on`, with its state
@@ -26,7 +25,7 @@ export type ItemDependency = z.infer<typeof itemDependencySchema>;
 
 /** The items `itemId` depends on through an active `depends_on` in `links`, in link order. */
 export async function readDependsOn(
-  store: DependencyStore,
+  store: WorkOrderStore,
   itemId: string,
   links: readonly ItemLinkRead[]
 ): Promise<ItemDependency[]> {

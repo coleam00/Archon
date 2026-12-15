@@ -57,9 +57,11 @@ import { sqlInList } from './sql-in-list';
  * item leaves the stop listed. Nothing is listed while anything on the item still moves it,
  * whichever run it came from and whatever the stop records, a refused start or a limit
  * included, so the stop and the item's standing (`itemStanding`) agree: an open ask, which is
- * in attention and is what needs someone; another step pending, running or paused; or an
- * open wait. A refusal recorded beside an open wait stays readable on its run and in the item
- * read. The stop shows once the last of them closes.
+ * in attention and is what needs someone; another step pending, running or paused; an
+ * open wait; or, for a stop that is no failure, a step pending, running or paused on an item
+ * it depends on through an active `depends_on`, whose end can start its next step. A refusal
+ * recorded beside an open wait stays readable on its run and in the item read. The stop shows
+ * once the last of them closes.
  * A run that failed with stop reason `outcome_unknown` is listed by status alone, child runs
  * and runs with no item included: only resuming or abandoning it ends that.
  *
@@ -173,14 +175,16 @@ export function stoppedItemRunsSql(
                         WHERE item_id = r.item_id AND closed_as IS NULL)
        AND NOT EXISTS (SELECT 1 FROM remote_agent_item_waits
                         WHERE item_id = r.item_id AND closed_as IS NULL)
-       AND NOT ${liveStepOn('r.item_id')}))
+       AND NOT ${liveStepOn('r.item_id')}
+       -- So does a live step of an item it depends on, for a stop that is no failure: that
+       -- run's end can start this item's next step (a linked start), and the merge it records
+       -- mid-run, as a landing run does, releases the wait before that start exists. A
+       -- failure is listed either way, as the depends_on wait reads it (goesOnElsewhere).
+       AND (r.status = 'failed' OR NOT EXISTS (
+         SELECT 1 FROM remote_agent_item_links d
+          WHERE d.from_item_id = r.item_id AND d.kind = 'depends_on' AND d.ended_at IS NULL
+            AND ${liveStepOn('d.to_item_id')}))))
      ORDER BY r.started_at, r.${tie}`;
-}
-
-/** Whether item `itemId` has a live step (`IWorkflowStore.hasLiveItemStep`). */
-export async function hasLiveItemStep(itemId: string): Promise<boolean> {
-  const result = await pool.query(`SELECT 1 AS live WHERE ${liveStepOn('$1')}`, [itemId]);
-  return result.rows.length > 0;
 }
 
 /**

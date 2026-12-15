@@ -455,9 +455,6 @@ export async function createFileWorkflowStore(
     getItemMerge: async () => {
       throw new FileStoreUnsupportedError('items');
     },
-    hasLiveItemStep: async () => {
-      throw new FileStoreUnsupportedError('items');
-    },
     recordItemMerge: async () => {
       throw new FileStoreUnsupportedError('items');
     },

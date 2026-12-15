@@ -28,12 +28,6 @@ import type {
 import type { IStateDocumentStore } from './state-document-store';
 import type { ItemAct } from './schemas/item-act';
 import type {
-  ItemMerge,
-  ItemMergeDegraded,
-  ItemMergeRecorded,
-  ItemMergeReport,
-} from './schemas/item-merge';
-import type {
   ItemAsk,
   ItemAskActInput,
   ItemAskCloseResult,
@@ -272,15 +266,21 @@ export interface IWorkflowStore
     limit: number;
   }): Promise<import('./schemas/workflow-run').WorkflowItem[]>;
   /** The merge recorded on an item; null when none is. An unreadable row is reported, not thrown. */
-  getItemMerge(itemId: string): Promise<ItemMerge | ItemMergeDegraded | null>;
-  /** Whether a step of item `itemId` is pending, running or paused (`readItemState`). */
-  hasLiveItemStep(itemId: string): Promise<boolean>;
+  getItemMerge(
+    itemId: string
+  ): Promise<
+    | import('./schemas/item-merge').ItemMerge
+    | import('./schemas/item-merge').ItemMergeDegraded
+    | null
+  >;
   /**
    * Record that the item `key` names merged, as the forge reported it. Recorded once: a
    * second report keeps the first and returns it with `recorded: false`. Null when the
    * project has no item under the key; a merge never creates an item.
    */
-  recordItemMerge(input: ItemMergeReport): Promise<ItemMergeRecorded | null>;
+  recordItemMerge(
+    input: import('./schemas/item-merge').ItemMergeReport
+  ): Promise<import('./schemas/item-merge').ItemMergeRecorded | null>;
   /** The landing branch recorded on an item; null when none is. An unreadable row is reported, not thrown. */
   getItemLanding(
     itemId: string
