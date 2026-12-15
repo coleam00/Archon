@@ -9849,6 +9849,8 @@ export interface components {
       failed?: {
         error: string | null;
         outcomeUnknown?: string[];
+        /** @enum {boolean} */
+        resumeAfterFix?: true;
       };
       /** @enum {boolean} */
       cancelled?: true;
@@ -9886,6 +9888,8 @@ export interface components {
       failed: {
         error: string | null;
         outcomeUnknown?: string[];
+        /** @enum {boolean} */
+        resumeAfterFix?: true;
       };
       checkout: string | null;
       /** @enum {string} */

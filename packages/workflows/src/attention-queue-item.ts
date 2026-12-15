@@ -77,10 +77,18 @@ const itemBase = {
   pausedAt: z.string().datetime().nullable(),
 };
 
-/** Why a run failed: its error or null; `outcomeUnknown` names nodes whose outcome is uncertain. */
+/**
+ * Why a run failed: its error or null; `outcomeUnknown` names nodes whose outcome is uncertain,
+ * and `resumeAfterFix` marks a run its error says to fix and then resume.
+ */
 const failedRunSchema = z.object({
   error: z.string().nullable(),
   outcomeUnknown: z.array(z.string()).optional(),
+  /**
+   * Set when the run's error asks for a fix and then a resume, which its record allows
+   * (`resumesAfterFix`): attention leads with the resume, the restart second.
+   */
+  resumeAfterFix: z.literal(true).optional(),
 });
 /** The project's checkout a start on the item runs from (`--cwd`), or null with no project. */
 const startCheckoutSchema = z.string().nullable();

@@ -435,15 +435,20 @@ function stoppedItemLines(item: StoppedItem): string[] {
   return item.failed === undefined ? stoppedLines(item) : failedLines(item, item.failed);
 }
 
+/** The resume that clears a run its error says to fix and resume (`failed.resumeAfterFix`). */
+const resumeAfterFixLine = (runId: string): string =>
+  `fix what its error names, then resume it, which continues in its worktree with its completed steps: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'resume', runId)}`;
+
 /**
  * A failed run that is the newest on its item: its error, and the restarts. A restart from
- * the run's record repeats its inputs; naming the workflow passes others. A run that failed
- * with an unknown outcome, on an item or not, is resumed or abandoned once its operator
- * checked what the node did; a restart would not close it.
+ * the run's record repeats its inputs; naming the workflow passes others. A run its error says
+ * to fix and resume (`resumeAfterFix`) leads with that resume. A run that failed with an
+ * unknown outcome, on an item or not, is resumed or abandoned once its operator checked what
+ * the node did; a restart would not close it.
  */
 function failedLines(
-  item: Extract<AttentionQueueItem, { kind: 'stopped' }>,
-  { error, outcomeUnknown }: NonNullable<Extract<AttentionQueueItem, { kind: 'stopped' }>['failed']>
+  item: StoppedItem,
+  { error, outcomeUnknown, resumeAfterFix }: NonNullable<StoppedItem['failed']>
 ): string[] {
   const { runId, workflow } = item.stoppedIn;
   const failed = `${workflow} failed${error === null ? '' : `: ${oneLine(error)}`}`;
@@ -457,9 +462,10 @@ function failedLines(
       show,
       ...(item.item === undefined ? [] : [readItem]),
     ];
+  const again = `start it again from its record, which closes this: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'restart', runId)}`;
   return [
     failed,
-    `start it again from its record, which closes this: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'restart', runId)}`,
+    ...(resumeAfterFix ? [resumeAfterFixLine(runId), `or ${again}`] : [again]),
     `or with other inputs: ${command(`run ${shellWord(workflow)} --supersedes ${runId} --input <name>=<value>`)}`,
     show,
     readItem,
@@ -469,27 +475,34 @@ function failedLines(
 /**
  * A failed run no stop shows, one that observes its item, one on no item or one that failed at
  * launch: its error, why nothing else shows it, and the ways to clear the entry the engine
- * accepts (`restart`, `resumable`). No other step on an item clears it.
+ * accepts (`restart`, `resumable`). No other step on an item clears it. A run its error says
+ * to fix and resume (`resumeAfterFix`) leads with that resume, the restart second.
  */
 export function runFailedLines({
   failedIn: { runId, workflow },
-  failed: { error },
+  failed: { error, resumeAfterFix },
   item,
   restart,
   resumable,
 }: Extract<AttentionQueueItem, { kind: 'run_failed' }>): string[] {
   const abandon = `abandon it: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'abandon', runId)}`;
+  const again =
+    restart === 'record'
+      ? `start it again from its record: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'restart', runId)}`
+      : "start it again with a new event its binding matches: it ran on a pull request's head, which a restart from its record cannot read";
   return [
     `${workflow} failed${error === null ? '' : `: ${oneLine(error)}`}`,
     item === undefined
       ? 'it ran on no item, so nothing else shows this failure'
       : 'no stop on the item shows this failure, and no other step on it clears it',
-    restart === 'record'
-      ? `to clear this, start it again from its record: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'restart', runId)}`
-      : "to clear this, start it again with a new event its binding matches: it ran on a pull request's head, which a restart from its record cannot read",
-    resumable
-      ? `or resume it: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'resume', runId)}, or ${abandon}`
-      : `or ${abandon}`,
+    ...(resumeAfterFix
+      ? [`to clear this, ${resumeAfterFixLine(runId)}`, `or ${again}`, `or ${abandon}`]
+      : [
+          `to clear this, ${again}`,
+          resumable
+            ? `or resume it: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'resume', runId)}, or ${abandon}`
+            : `or ${abandon}`,
+        ]),
     `show the run: ${command(`get ${runId}`)}`,
     ...(item === undefined ? [] : [`read the item: ${command(`runs --item-of ${runId}`)}`]),
   ];
