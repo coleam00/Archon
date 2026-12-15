@@ -1827,7 +1827,7 @@ a guarantee; a prompt instructing an AI node to append is a convention it may no
 A run on an [item](/reference/cli/#items) can read what is recorded about it: the item's
 runs, the questions open in them, and the answers to them together with the item's
 [rulings](/reference/cli/#ruling), the decisions an operator recorded without a
-question being asked, and the item's [links](/reference/cli/#workflow-link) to other items.
+question being asked, and the item's [links](/reference/cli/#link) to other items.
 A ruling given to one run reaches every later run on the item this way, whichever workflow
 it is. The engine adds none of it to a prompt; a workflow that
 wants it reads it in a `script:` node and hands it on like any other output:
@@ -1855,8 +1855,7 @@ parent's item. It returns `null` for a run on no item. A withdrawn ruling stays 
 list with `withdrawn` set; what a ruling means is for the reading node to judge. `links`
 holds every link from or to the item, each with its `direction` and the `other` item; an
 ended link stays with `ended` set. An active `part_of` sets where an item lands, and a
-trigger can start a stage on the items linked to one whose run ended; [`workflow
-link`](/reference/cli/#workflow-link) says how. Like `state`, it runs on the host: a container-isolated node cannot call it.
+trigger can start a stage on the items linked to one whose run ended; [`link`](/reference/cli/#link) says how. Like `state`, it runs on the host: a container-isolated node cannot call it.
 
 Each run's `workflow` is the name it was started under. For a workflow in a pack in the
 project that is its `name:` (`stage-check`); for the same pack installed with

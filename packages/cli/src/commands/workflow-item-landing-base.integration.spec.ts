@@ -17,7 +17,7 @@ import { type CommandOutput, captureWorkflowCommandOutput } from '../test-suppor
 import * as workflowScope from '../workflow-scope';
 import { projectAddCommand } from './project';
 import { workflowLandingCommand } from './workflow-landing';
-import { workflowLinkCommand } from './workflow-link';
+import { operatorOperationCommand } from './operator-operations';
 import { workflowRunCommand } from './workflow-run-owned';
 
 const scopeSpy = spyOn(workflowScope, 'readChatProjectScope').mockReturnValue(undefined);
@@ -37,6 +37,21 @@ let database = '';
 /** One command in-process; its exit code, stdout (console and JSON lines) and stderr. */
 function invoke(command: (host: WorkflowHost) => Promise<number | void>): Promise<CommandOutput> {
   return captureWorkflowCommandOutput(archonHome, command);
+}
+
+/** Make `item` part of `to` in the spec's project, as `archon link record` does. */
+function partOf(item: string, to: string): Promise<CommandOutput> {
+  return invoke(async host => {
+    const codebase = await host.records.codebases.findCodebaseByDefaultCwd(projectRoot);
+    if (!codebase) throw new Error('The project is not registered');
+    return operatorOperationCommand(
+      host,
+      'linkRecord',
+      { project: codebase.id, item, kind: 'part_of', to },
+      true,
+      callerEnv
+    );
+  });
 }
 
 /** The JSON a command printed, after asserting it exited 0. */
@@ -114,17 +129,7 @@ test('a hand start on an item is cut from its landing branch unless --base names
   const landing = (item: string, branch: string) =>
     invoke(host => workflowLandingCommand(host, projectRoot, { item, branch }, true, callerEnv));
   expect(succeeded(await landing('WO-1', 'feat/order'))).toMatchObject({ branch: 'feat/order' });
-  succeeded(
-    await invoke(host =>
-      workflowLinkCommand(
-        host,
-        projectRoot,
-        { item: 'member', kind: 'part_of', to: 'WO-1' },
-        true,
-        callerEnv
-      )
-    )
-  );
+  succeeded(await partOf('member', 'WO-1'));
   const start = (
     options: Parameters<typeof workflowRunCommand>[4] & { item: string },
     cwd = projectRoot
@@ -189,17 +194,7 @@ test('a hand start on an item is cut from its landing branch unless --base names
   expect(readFileSync(out, 'utf8')).toBe('untouched');
   // A member's refusal names the item that records the branch, and a start made from
   // another directory with `--project` still names the selected project's checkout.
-  succeeded(
-    await invoke(host =>
-      workflowLinkCommand(
-        host,
-        projectRoot,
-        { item: 'lonely-member', kind: 'part_of', to: 'lonely' },
-        true,
-        callerEnv
-      )
-    )
-  );
+  succeeded(await partOf('lonely-member', 'lonely'));
   const memberRefused = await start(
     { item: 'lonely-member', codebaseId: selected?.id, discoveryCwd: projectRoot },
     elsewhere

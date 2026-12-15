@@ -108,7 +108,18 @@ describe('a run-ended binding', () => {
     ]);
     for (const member of ['m1', 'm2'])
       await fixture.cli(route.link, [
-        ...['workflow', 'link', '--item', member, '--kind', 'part_of', '--to', 'order-1'],
+        ...[
+          'link',
+          'record',
+          '--project',
+          'project',
+          '--item',
+          member,
+          '--kind',
+          'part_of',
+          '--to',
+          'order-1',
+        ],
       ]);
     const plan = async (member: string, count: number): Promise<RunRow[]> => {
       await fixture.cli(route.run, runOn('stage-a', member, member));

@@ -60,7 +60,7 @@ const commandArgOptions = {
   choose: { type: 'string', multiple: true },
   // `workflow answer --recommended`: answer with the option the pause recommends.
   recommended: { type: 'boolean' },
-  // `workflow answer|link|pause --as <name>`: the name the answerer declares.
+  // `workflow answer|pause --as <name>`: the name the answerer declares.
   as: { type: 'string' },
   // Repeatable attention-queue filter: `--label k=v`.
   label: { type: 'string', multiple: true },
@@ -146,15 +146,13 @@ const commandArgOptions = {
   host: { type: 'string' },
   'delivery-id': { type: 'string' },
   item: { type: 'string' },
-  // `workflow runs --item-of <run-id>`: read the item a run belongs to; `workflow link`
-  // and `landing` write on it.
+  // `workflow runs --item-of <run-id>`: read the item a run belongs to; `workflow landing`
+  // writes on it.
   'item-of': { type: 'string' },
   // `workflow result <run-id> --project-of <run-id>`: read a run only in the project of this run.
   'project-of': { type: 'string' },
-  // `workflow link --item <key> --kind <kind> --to <key>`, or `workflow link --end <link-id>`.
-  kind: { type: 'string' },
+  // `home backup-schedule install|run --to <dir>`.
   to: { type: 'string' },
-  end: { type: 'string' },
   // `update --ref <ref>`: the commit to update to. The attention operations declare it too.
   ref: { type: 'string' },
   inputs: { type: 'string' },

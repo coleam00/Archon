@@ -237,24 +237,14 @@ export const workflowHelp: HelpGroup = {
       'itemEnd',
       'End an item: nothing more will happen on it. Its stop, and the refused starts on it now,\nleave attention and reads show who ended it and why; a new step, start or resume opens it again.\nRefused while anything on the item is active or waiting, naming it; needs --as. Admin only\nA refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }'
     ),
-    {
-      command: 'workflow',
-      subcommand: 'link',
-      spec: 'workflow link --item <key> --kind <kind> --to <key>',
-      description:
-        "Record a link from one item of this project to another: depends_on, part_of or\nduplicate_of, read from --item to --to. Recording it again leaves one link; prints the link's id",
-      scopedFlags: [
-        {
-          spec: '--item-of <run-id>',
-          description:
-            'In place of --item: the item the run is on, in its own project; link it --to\nanother item, or --from another item to it',
-        },
-        {
-          spec: '--end <link-id>',
-          description: 'End a link instead; the record stays and says who ended it and when',
-        },
-      ],
-    },
+    operationEntry(
+      'linkRecord',
+      'Record a link from one item to another of the same project: depends_on, part_of or\nduplicate_of, read from --item to --to. Recording it again leaves one link. Admin only\nA refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }'
+    ),
+    operationEntry(
+      'linkEnd',
+      'End a link by its id; the record stays and says who ended it and when. Admin only\nA refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }'
+    ),
     {
       command: 'workflow',
       subcommand: 'items',
