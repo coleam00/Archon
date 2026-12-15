@@ -64,6 +64,7 @@ import {
   type ProviderStopReason,
 } from '@archon/provider-contract';
 import { runProviderConformance } from '@archon/provider-contract/conformance';
+import { ProviderStartupRefusalError } from '@archon/provider-contract/plugin';
 import { ClaudeProvider, shouldPassNoEnvFile } from './provider';
 import * as claudeModule from './provider';
 import * as binaryResolver from './binary-resolver';
@@ -259,9 +260,16 @@ describe('ClaudeProvider', () => {
     const savedSandbox = process.env.IS_SANDBOX;
     delete process.env.IS_SANDBOX;
     try {
-      expect(() => new ClaudeProvider()).toThrow(
-        'does not support bypassPermissions when running as root'
-      );
+      let refusal: unknown;
+      try {
+        new ClaudeProvider();
+      } catch (error) {
+        refusal = error;
+      }
+      expect(refusal).toBeInstanceOf(ProviderStartupRefusalError);
+      if (!(refusal instanceof ProviderStartupRefusalError)) throw refusal;
+      expect(refusal.refusal).toBe('root_user_unsupported');
+      expect(refusal.message).toContain('does not support bypassPermissions when running as root');
     } finally {
       if (savedSandbox !== undefined) process.env.IS_SANDBOX = savedSandbox;
       spy.mockRestore();

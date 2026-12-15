@@ -83,6 +83,34 @@ if (mode === 'protocol') {
   await rpc.close();
   process.exit(0);
 }
+if (mode === 'root-refusal') {
+  const rpc = new PluginRpc({
+    readable: Readable.toWeb(process.stdin),
+    writable: Writable.toWeb(process.stdout),
+  });
+  const refusal = (): PluginRemoteError => {
+    process.stderr.write('private root plugin message');
+    return new PluginRemoteError(-32603, 'private root plugin message', {
+      code: 'root_user_unsupported',
+      ...(process.argv[3] === 'extra' ? { extra: 'private root plugin message' } : {}),
+    });
+  };
+  rpc.handle('initialize', () => ({
+    protocolVersion: 1,
+    agentCapabilities: { _meta: { archon: descriptor } },
+    authMethods: [],
+  }));
+  rpc.handle('session/new', () => ({ sessionId: 'root-refusal' }));
+  rpc.handle('session/prompt', () => {
+    throw refusal();
+  });
+  rpc.handle('_archon/diagnose', () => {
+    throw refusal();
+  });
+  await rpc.done.catch(() => undefined);
+  await rpc.close();
+  process.exit(0);
+}
 async function* gatedQuery(
   prompt: string,
   options?: SendQueryOptions

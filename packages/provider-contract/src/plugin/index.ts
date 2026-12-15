@@ -6,8 +6,11 @@ export {
   PluginProtocolError,
   PluginProtocolMismatchError,
   PluginRemoteError,
+  ProviderStartupRefusalError,
+  providerStartupRefusalMessage,
   type PluginIO,
   type PluginMessageEvidence,
+  type ProviderStartupRefusal,
 } from './rpc';
 export { serveProvider } from './serve';
 export { connectProvider, type ConnectedProvider } from './connect';
