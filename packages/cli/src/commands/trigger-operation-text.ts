@@ -76,15 +76,15 @@ function startLines(start: AttentionStart): string[] {
 }
 
 /**
- * Where one binding's start stands, as its receipt records it and no further: `complete`
- * means prepared and admitted, not that the run ran. The switch has no default, so a new
- * preparation status fails the type-check until it has its sentence.
+ * Where one binding's start stands, as its receipt records it and no further. The switches
+ * have no default, so a new preparation status or disposition fails the type-check until it
+ * has its sentence.
  */
 function bindingLine(receiptId: string, binding: AttentionStart['bindings'][number]): string {
   const subject = `The start of ${binding.workflow ?? 'its workflow'} (binding ${binding.bindingId})`;
   switch (binding.status) {
     case 'complete':
-      return `${subject} was prepared and admitted to run; it has not necessarily run yet, and its run may still be queued.`;
+      return admissionLine(subject, receiptId, binding.disposition);
     case 'pending':
       return binding.hostId === null
         ? `${subject} waits to be prepared, but its binding names no host.`
@@ -97,5 +97,26 @@ function bindingLine(receiptId: string, binding: AttentionStart['bindings'][numb
       return `${subject} was refused${binding.error === null ? '' : `: ${binding.error}`}${binding.retryable ? `; once its cause is fixed: ${retryCommand({ receipt: receiptId, binding: binding.bindingId })}` : ''}.`;
     case 'unmatched':
       return `${subject} was not started: no binding matched.`;
+  }
+}
+
+/**
+ * A prepared start, by what admission decided: preparing a start is not running it, and an
+ * admitted run has not necessarily started.
+ */
+function admissionLine(
+  subject: string,
+  receiptId: string,
+  disposition: AttentionStart['bindings'][number]['disposition']
+): string {
+  if (disposition === null)
+    return `${subject} was prepared, but its start request was withdrawn or does not read; archon trigger inspect ${receiptId} shows it.`;
+  switch (disposition.status) {
+    case 'admitted':
+      return `${subject} was admitted as run ${disposition.runId}, which has not necessarily started yet; archon workflow get ${disposition.runId} shows it.`;
+    case 'queued':
+      return `${subject} is queued as request ${disposition.requestId} behind ${disposition.blocker.kind} ${disposition.blocker.id}; archon trigger inspect ${disposition.requestId} shows it.`;
+    case 'skipped':
+      return `${subject} was skipped: its resource was full, behind ${disposition.blocker.kind} ${disposition.blocker.id}, and its binding skips rather than queues, so it will not run. Start it again once the resource is free, for example by firing its binding again.`;
   }
 }
