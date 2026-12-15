@@ -64,7 +64,7 @@ export function linkConformance(host: ConformanceHost): void {
         result: { link: expect.objectContaining({ id }), created: false },
       });
 
-      const ended = await call('linkEnd', { link: id, project: 'conformance' });
+      const ended = await call('linkWithdraw', { link: id, project: 'conformance' });
       expect(ended).toEqual({
         ok: true,
         result: {
@@ -74,7 +74,7 @@ export function linkConformance(host: ConformanceHost): void {
           }),
         },
       });
-      expect(await call('linkEnd', { link: id })).toEqual(refused('already_ended'));
+      expect(await call('linkWithdraw', { link: id })).toEqual(refused('already_ended'));
     });
 
     // Who recorded and who ended a link are kept. Only a surface that signs a user in names
@@ -99,7 +99,7 @@ export function linkConformance(host: ConformanceHost): void {
           ok: true,
           result: { link: { by: { userId: await userOf(recorder) } } },
         });
-        const ended = await host.callAs(ender, 'linkEnd', { link: await linkId(recorded) });
+        const ended = await host.callAs(ender, 'linkWithdraw', { link: await linkId(recorded) });
         expect(ended).toMatchObject({
           ok: true,
           result: { link: { ended: { by: { userId: await userOf(ender) } } } },
@@ -117,7 +117,7 @@ export function linkConformance(host: ConformanceHost): void {
           to: 'link-first',
         })
       );
-      expect(await call('linkEnd', { link: id, project: 'link-other' })).toEqual(
+      expect(await call('linkWithdraw', { link: id, project: 'link-other' })).toEqual(
         refused('outside_project')
       );
       const item = await host.store.getItemRuns(await projectKey(), 'link-waiting');
@@ -141,10 +141,10 @@ export function linkConformance(host: ConformanceHost): void {
           to: 'y',
         })
       ).toEqual(refused('unknown_project'));
-      expect(await call('linkEnd', { link: 'no-such-link' })).toEqual(refused('unknown_link'));
-      expect(await call('linkEnd', { link: 'no-such-link', project: 'no-such-project' })).toEqual(
-        refused('unknown_project')
-      );
+      expect(await call('linkWithdraw', { link: 'no-such-link' })).toEqual(refused('unknown_link'));
+      expect(
+        await call('linkWithdraw', { link: 'no-such-link', project: 'no-such-project' })
+      ).toEqual(refused('unknown_project'));
     });
   });
 }

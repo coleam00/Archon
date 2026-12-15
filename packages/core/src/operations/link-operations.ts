@@ -1,5 +1,5 @@
 /**
- * Recording and ending a link between items (`archon link record`, `archon link end`). The
+ * Recording and withdrawing a link between items (`archon link record`, `archon link withdraw`). The
  * implementations of their declarations in `./operator-declarations`; the operator table holds
  * them, and its `admin` permission is the one check of who may link.
  *
@@ -35,7 +35,7 @@ import {
 } from './run-target';
 
 export type LinkDeps = RunTargetDeps & {
-  links: { store: Pick<IWorkflowStore, 'recordItemLink' | 'endItemLink' | 'getWorkflowRun'> };
+  links: { store: Pick<IWorkflowStore, 'recordItemLink' | 'withdrawItemLink' | 'getWorkflowRun'> };
 };
 
 export const linkRecordRefusals = refusalSet({
@@ -62,8 +62,8 @@ export const linkRecordRefusals = refusalSet({
   },
 });
 
-export const linkEndRefusals = refusalSet({
-  name: 'LinkEndRefusal',
+export const linkWithdrawRefusals = refusalSet({
+  name: 'LinkWithdrawRefusal',
   schema: z.discriminatedUnion('code', [
     notPermittedRefusalSchema,
     unknownProjectRefusalSchema,
@@ -85,7 +85,7 @@ export const linkEndRefusals = refusalSet({
     input_invalid: 'invalid',
   },
   described: {
-    forbidden: 'Only the operator or an admin may end a link',
+    forbidden: 'Only the operator or an admin may withdraw a link',
     unknown: 'No project matches the target, or no link has the id in it',
     conflict: 'The link was already ended',
     invalid: 'The project name is shared by several projects, or the input is not a link id',
@@ -127,11 +127,11 @@ const linkRecord = operation(operatorDeclarations.linkRecord, {
 });
 
 /** End a link by its id, recording who ended it; its record stays and says so. */
-const linkEnd = operation(operatorDeclarations.linkEnd, {
+const linkWithdraw = operation(operatorDeclarations.linkWithdraw, {
   input: z.strictObject({ link: z.string().min(1), project: z.string().min(1).optional() }),
   result: z.object({ link: itemLinkSchema }),
   refusals: {
-    set: linkEndRefusals,
+    set: linkWithdrawRefusals,
     codes: [
       'unknown_project',
       'project_ambiguous',
@@ -145,26 +145,26 @@ const linkEnd = operation(operatorDeclarations.linkEnd, {
     let projectKey: string | undefined;
     if (input.project !== undefined) {
       const project = await resolveTargetProject(deps.runTargets.codebases, input.project);
-      if (!project.ok) return linkEndRefusals.refuse(project.refusal);
+      if (!project.ok) return linkWithdrawRefusals.refuse(project.refusal);
       projectKey = project.project.key;
     }
     let link: ItemLink;
     try {
-      link = await store.endItemLink({
+      link = await store.withdrawItemLink({
         linkId: input.link,
         ...(projectKey === undefined ? {} : { projectKey }),
         ...(await itemAct(store, actor, via)),
       });
     } catch (error) {
       if (error instanceof ItemLinkNotFoundError)
-        return linkEndRefusals.refuse({
+        return linkWithdrawRefusals.refuse({
           code: 'unknown_link',
           message: `No link '${input.link}'. An item's read lists its links with their ids: \`archon workflow runs --item <key> --json\` in its project, or \`GET /api/items\`.`,
         });
       if (error instanceof ItemLinkOutsideProjectError)
-        return linkEndRefusals.refuse({ code: 'outside_project', message: error.message });
+        return linkWithdrawRefusals.refuse({ code: 'outside_project', message: error.message });
       if (error instanceof ItemLinkEndedError)
-        return linkEndRefusals.refuse({ code: 'already_ended', message: error.message });
+        return linkWithdrawRefusals.refuse({ code: 'already_ended', message: error.message });
       throw error;
     }
     return { ok: true, result: { link } };
@@ -172,4 +172,4 @@ const linkEnd = operation(operatorDeclarations.linkEnd, {
 });
 
 /** The link operations; each is an entry on the operator table. */
-export const linkOperationEntries = { linkRecord, linkEnd } as const;
+export const linkOperationEntries = { linkRecord, linkWithdraw } as const;

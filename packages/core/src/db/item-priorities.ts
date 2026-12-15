@@ -133,9 +133,9 @@ export async function setItemPriority(input: ItemPriorityTarget): Promise<ItemPr
 
 /**
  * Remove the item's own priority and return what it still has through the items it is
- * `part_of`. Null when the project has no item under the key; clearing never creates one.
+ * `part_of`. Null when the project has no item under the key; withdrawing never creates one.
  */
-export async function clearItemPriority(
+export async function withdrawItemPriority(
   input: ItemPriorityTarget
 ): Promise<{ priority: ItemPriority | null } | null> {
   return getDatabase().withTransaction(async query => {

@@ -4,7 +4,7 @@ import { declareOperations } from '../operation-names';
 /** Why `--chat-project-id` does not apply to a hold operation. */
 const HOLD_SCOPE = 'a hold: its scope is its --project and --item.';
 
-/** The flags that name a hold's scope; with neither, a set or lift names the install. */
+/** The flags that name a hold's scope; with neither, a set or withdraw names the install. */
 const HOLD_TARGET = {
   project: {
     kind: 'string',
@@ -44,7 +44,7 @@ export const holdDeclarations = declareOperations({
     permission: 'admin',
     cli: {
       takesAs: true,
-      // An allow names the project it lets through; a set or lift with none names the install.
+      // An allow names the project it lets through; a set or withdraw with none names the install.
       input: {
         ...HOLD_TARGET,
         project: { ...HOLD_TARGET.project, required: true },
@@ -58,9 +58,9 @@ export const holdDeclarations = declareOperations({
       failure: 'Failed to allow through the hold',
     },
   },
-  holdLift: {
+  holdWithdraw: {
     resource: 'hold',
-    action: 'lift',
+    action: 'withdraw',
     permission: 'admin',
     cli: {
       input: HOLD_TARGET,
@@ -68,8 +68,8 @@ export const holdDeclarations = declareOperations({
     },
     http: {
       method: 'post',
-      summary: 'Lift the hold, or the allows, set on the install, a project or an item',
-      failure: 'Failed to lift the hold',
+      summary: 'Withdraw the hold, or the allows, set on the install, a project or an item',
+      failure: 'Failed to withdraw the hold',
     },
   },
   holdList: {

@@ -24,8 +24,8 @@ const RECORDED_WAIT: Record<RecordedWait['kind'], (run: string | undefined) => s
     run === undefined
       ? 'Waits for a slot on its resource, behind a queued start'
       : `Waits for a slot on its resource, held by ${run}`,
-  install_hold: () => 'Waits for the install hold to be lifted',
-  hold: () => 'Waits for a hold on its project or item to be lifted',
+  install_hold: () => 'Waits for the install hold to be withdrawn',
+  hold: () => 'Waits for a hold on its project or item to be withdrawn',
   run_limit: () => 'Waits for a run to end: the run limit is full',
 };
 
@@ -60,7 +60,7 @@ function holdScope(hold: Hold): string {
 }
 
 const heldBy = (holds: ItemRead['holds']): StartWait => ({
-  text: `Waits for ${holds.map(hold => `${holdScope(hold)} (set by ${hold.setBy})`).join(' and ')} to be lifted`,
+  text: `Waits for ${holds.map(hold => `${holdScope(hold)} (set by ${hold.setBy})`).join(' and ')} to be withdrawn`,
 });
 
 /** What the pending run `runId` on the item waits for; null when the read does not say. */

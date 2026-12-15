@@ -64,7 +64,7 @@ export const route = {
   capacity: workflowRoute(runUnknownWorkflowSubcommand),
   // `workflow config` is an operation only.
   config: workflowRoute(runUnknownWorkflowSubcommand),
-  // `link record`, `link end` and `landing record` are operations only.
+  // `link record`, `link withdraw` and `landing record` are operations only.
   link: workflowRoute(runUnknownWorkflowSubcommand),
   landing: workflowRoute(runUnknownWorkflowSubcommand),
   wake: (ctx: CliRouteContext) => runWorkflowContinuation(ctx),

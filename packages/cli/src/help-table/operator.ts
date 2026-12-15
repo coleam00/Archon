@@ -50,8 +50,8 @@ export const operatorHelp: HelpGroup = {
       'Allow a project, or an --item in it, through every broader hold that keeps it,\nthen drain, so what that opens starts'
     ),
     operationEntry(
-      'holdLift',
-      'Lift the hold, or the allows, on the install, a --project or an --item in it,\nthen drain, so what it kept starts'
+      'holdWithdraw',
+      'Withdraw the hold, or the allows, on the install, a --project or an --item in it,\nthen drain, so what it kept starts'
     ),
     operationEntry('holdList', 'List every hold and every allow through one'),
     operationEntry(

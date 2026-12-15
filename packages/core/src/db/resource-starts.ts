@@ -251,7 +251,7 @@ export async function admitPendingRun(input: {
       [id]
     );
     const status = run.rows[0]?.status;
-    // Checked before the hold, so a start cancelled while it waits for the lift stops waiting.
+    // Checked before the hold, so a start cancelled while it waits for the withdrawal stops waiting.
     if (status !== 'pending') throw new Error(`Run '${id}' is ${status ?? 'missing'}, not pending`);
     const topLevel = run.rows[0]?.parent_run_id == null;
     const itemId = run.rows[0]?.item_id;

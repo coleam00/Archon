@@ -681,8 +681,8 @@ Commands:
   hold allow --project <id|name|key> [--item <key>] [--reason <text>] [--data-file <path|->] [--as <name>] [--json]
                              Allow a project, or an --item in it, through every broader hold that keeps it,
                              then drain, so what that opens starts
-  hold lift [--project <id|name|key>] [--item <key>] [--data-file <path|->] [--json]
-                             Lift the hold, or the allows, on the install, a --project or an --item in it,
+  hold withdraw [--project <id|name|key>] [--item <key>] [--data-file <path|->] [--json]
+                             Withdraw the hold, or the allows, on the install, a --project or an --item in it,
                              then drain, so what it kept starts
   hold list [--data-file <path|->] [--json]
                              List every hold and every allow through one
@@ -768,8 +768,8 @@ Commands:
                              Record a link from one item to another of the same project: depends_on, part_of or
                              duplicate_of, read from --item to --to. Recording it again leaves one link. Admin only
                              A refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }
-  link end --link <id> [--project <id|name|key>] [--data-file <path|->] [--as <name>] [--json]
-                             End a link by its id; the record stays and says who ended it and when. Admin only
+  link withdraw --link <id> [--project <id|name|key>] [--data-file <path|->] [--as <name>] [--json]
+                             Withdraw a link by its id; the record stays and says who withdrew it and when. Admin only
                              A refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }
   workflow items             This project's items with a run started in a window (default the last 30 days),
                              each with all its runs, questions, answers and merge, ordered by item id
@@ -798,9 +798,9 @@ Commands:
                              part_of it, go ahead of ordinary queued starts on each resource at the next drain; a held
                              slot is never taken. Admin only
                              A refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }
-  item priority-clear --project <id|name|key> --item <key> [--data-file <path|->] [--json]
+  item priority-withdraw --project <id|name|key> --item <key> [--data-file <path|->] [--json]
                              Remove an item's own priority; one it has from a work order it is part_of stays until
-                             cleared there. Admin only
+                             withdrawn there. Admin only
                              A refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }
   item change-record --project <id|name|key> --item <key> --change <ref> [--data-file <path|->] [--json]
                              Record the change proposed for an item, such as its pull request URL. A run's end on
@@ -845,7 +845,7 @@ Commands:
   plugin list                Show installed plugins with tag and commit
   doctor                     Verify installed provider diagnostics, DB, and adapters
   update                     Update a source, quick-installer or Homebrew install: hold new starts, wait for live runs,
-                             back up, move to the new code, check, and lift only the hold it set; Docker is told what to run
+                             back up, move to the new code, check, and withdraw only the hold it set; Docker is told what to run
   auth github                Connect your GitHub identity via device flow (multi-user installs)
   ai key set <provider>      Connect an AI provider API key (multi-user installs; key read from prompt/stdin)
   ai login <provider>        Connect a Claude, ChatGPT/Codex, or Copilot subscription

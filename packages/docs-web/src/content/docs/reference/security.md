@@ -245,14 +245,14 @@ A caller who may not is refused with `not_permitted` and nothing is written (for
 | `itemChangeRecord` | `archon item change-record` | `POST /api/item/change-record` | Admin only |
 | `itemMergeRecord` | `archon item merge-record` | `POST /api/item/merge-record` | Admin only |
 | `itemEnd` | `archon item end` | `POST /api/item/end` | Admin only |
-| `itemPriorityClear` | `archon item priority-clear` | `POST /api/item/priority-clear` | Admin only |
+| `itemPriorityWithdraw` | `archon item priority-withdraw` | `POST /api/item/priority-withdraw` | Admin only |
 | `itemPrioritySet` | `archon item priority-set` | `POST /api/item/priority-set` | Admin only |
 | `itemTitleSet` | `archon item title-set` | `POST /api/item/title-set` | Admin only |
 | `rulingRecord` | `archon ruling record` | `POST /api/ruling/record` | Admin only |
 | `rulingWithdraw` | `archon ruling withdraw` | `POST /api/ruling/withdraw` | Admin only |
 | `landingRecord` | `archon landing record` | `POST /api/landing/record` | Admin only |
 | `linkRecord` | `archon link record` | `POST /api/link/record` | Admin only |
-| `linkEnd` | `archon link end` | `POST /api/link/end` | Admin only |
+| `linkWithdraw` | `archon link withdraw` | `POST /api/link/withdraw` | Admin only |
 | `capacityList` | `archon capacity list` | `GET /api/capacity/list` | Anyone who reaches the install |
 | `capacitySet` | `archon capacity set` | `POST /api/capacity/set` | Admin only |
 | `backupCreate` | `archon home backup` | `POST /api/backup/create` | Admin only |
@@ -260,5 +260,5 @@ A caller who may not is refused with `not_permitted` and nothing is written (for
 | `backupRestore` | `archon home restore` | `POST /api/backup/restore` | Admin only |
 | `holdSet` | `archon hold set` | `POST /api/hold/set` | Admin only |
 | `holdAllow` | `archon hold allow` | `POST /api/hold/allow` | Admin only |
-| `holdLift` | `archon hold lift` | `POST /api/hold/lift` | Admin only |
+| `holdWithdraw` | `archon hold withdraw` | `POST /api/hold/withdraw` | Admin only |
 | `holdList` | `archon hold list` | `GET /api/hold/list` | Anyone who reaches the install |

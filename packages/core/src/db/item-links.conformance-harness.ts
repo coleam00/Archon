@@ -122,10 +122,10 @@ export function describeItemLinkConformance(
 
       // An end scoped to another project is refused and changes nothing.
       await expect(
-        store.endItemLink({ linkId: dependsOn.id, projectKey: 'other/project', ...byCli })
+        store.withdrawItemLink({ linkId: dependsOn.id, projectKey: 'other/project', ...byCli })
       ).rejects.toBeInstanceOf(ItemLinkOutsideProjectError);
       const beforeEnd = Date.now();
-      const ended = await store.endItemLink({
+      const ended = await store.withdrawItemLink({
         linkId: dependsOn.id,
         projectKey,
         via: 'cli',
@@ -139,12 +139,12 @@ export function describeItemLinkConformance(
       const endedAt = Date.parse(ended.ended?.at ?? '');
       expect(endedAt).toBeGreaterThanOrEqual(beforeEnd);
       expect(endedAt).toBeLessThanOrEqual(Date.now());
-      await expect(store.endItemLink({ linkId: dependsOn.id, ...byCli })).rejects.toBeInstanceOf(
-        ItemLinkEndedError
-      );
-      await expect(store.endItemLink({ linkId: 'no-such-link', ...byCli })).rejects.toBeInstanceOf(
-        ItemLinkNotFoundError
-      );
+      await expect(
+        store.withdrawItemLink({ linkId: dependsOn.id, ...byCli })
+      ).rejects.toBeInstanceOf(ItemLinkEndedError);
+      await expect(
+        store.withdrawItemLink({ linkId: 'no-such-link', ...byCli })
+      ).rejects.toBeInstanceOf(ItemLinkNotFoundError);
 
       // Once ended, the same link can be recorded again as a new active link.
       const renewed = await store.recordItemLink({

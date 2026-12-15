@@ -400,7 +400,7 @@ describe.skipIf(!baseUrl)('scratch PostgreSQL', () => {
       interception.mockRestore();
       interception = undefined;
       let ended = false;
-      unlink = store.endItemLink({ linkId, via: 'cli', by: null, fromRun: null }).then(() => {
+      unlink = store.withdrawItemLink({ linkId, via: 'cli', by: null, fromRun: null }).then(() => {
         ended = true;
       });
       let waiting = false;

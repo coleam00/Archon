@@ -3625,7 +3625,7 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
-  '/api/item/priority-clear': {
+  '/api/item/priority-withdraw': {
     parameters: {
       query?: never;
       header?: never;
@@ -3634,7 +3634,7 @@ export interface paths {
     };
     get?: never;
     put?: never;
-    /** Clear an item's own priority, and read what it still has through the items it is part_of */
+    /** Withdraw an item's own priority, and read what it still has through the items it is part_of */
     post: {
       parameters: {
         query?: never;
@@ -3644,7 +3644,7 @@ export interface paths {
       };
       requestBody: {
         content: {
-          'application/json': components['schemas']['ItemPriorityClearInput'];
+          'application/json': components['schemas']['ItemPriorityWithdrawInput'];
         };
       };
       responses: {
@@ -3654,7 +3654,7 @@ export interface paths {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['ItemPriorityClearResult'];
+            'application/json': components['schemas']['ItemPriorityWithdrawResult'];
           };
         };
         /** @description The project name is shared by several projects, or the input is not an item target */
@@ -3663,16 +3663,16 @@ export interface paths {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['ItemPriorityClearRefusalError'];
+            'application/json': components['schemas']['ItemPriorityWithdrawRefusalError'];
           };
         };
-        /** @description Only the operator or an admin may clear an item priority */
+        /** @description Only the operator or an admin may withdraw an item priority */
         403: {
           headers: {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['ItemPriorityClearRefusalError'];
+            'application/json': components['schemas']['ItemPriorityWithdrawRefusalError'];
           };
         };
         /** @description No project, or no item in it, matches the target */
@@ -3681,7 +3681,7 @@ export interface paths {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['ItemPriorityClearRefusalError'];
+            'application/json': components['schemas']['ItemPriorityWithdrawRefusalError'];
           };
         };
         /** @description The body is not a JSON document */
@@ -4397,7 +4397,7 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
-  '/api/link/end': {
+  '/api/link/withdraw': {
     parameters: {
       query?: never;
       header?: never;
@@ -4406,7 +4406,7 @@ export interface paths {
     };
     get?: never;
     put?: never;
-    /** End a link between items, keeping its record */
+    /** Withdraw a link between items, keeping its record */
     post: {
       parameters: {
         query?: never;
@@ -4416,7 +4416,7 @@ export interface paths {
       };
       requestBody: {
         content: {
-          'application/json': components['schemas']['LinkEndInput'];
+          'application/json': components['schemas']['LinkWithdrawInput'];
         };
       };
       responses: {
@@ -4426,7 +4426,7 @@ export interface paths {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['LinkEndResult'];
+            'application/json': components['schemas']['LinkWithdrawResult'];
           };
         };
         /** @description The project name is shared by several projects, or the input is not a link id */
@@ -4435,16 +4435,16 @@ export interface paths {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['LinkEndRefusalError'];
+            'application/json': components['schemas']['LinkWithdrawRefusalError'];
           };
         };
-        /** @description Only the operator or an admin may end a link */
+        /** @description Only the operator or an admin may withdraw a link */
         403: {
           headers: {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['LinkEndRefusalError'];
+            'application/json': components['schemas']['LinkWithdrawRefusalError'];
           };
         };
         /** @description No project matches the target, or no link has the id in it */
@@ -4453,7 +4453,7 @@ export interface paths {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['LinkEndRefusalError'];
+            'application/json': components['schemas']['LinkWithdrawRefusalError'];
           };
         };
         /** @description The link was already ended */
@@ -4462,7 +4462,7 @@ export interface paths {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['LinkEndRefusalError'];
+            'application/json': components['schemas']['LinkWithdrawRefusalError'];
           };
         };
         /** @description The body is not a JSON document */
@@ -5208,7 +5208,7 @@ export interface paths {
             'application/json': components['schemas']['HoldRefusalError'];
           };
         };
-        /** @description Only the operator or an admin may set, allow or lift a hold */
+        /** @description Only the operator or an admin may set, allow or withdraw a hold */
         403: {
           headers: {
             [name: string]: unknown;
@@ -5226,7 +5226,7 @@ export interface paths {
             'application/json': components['schemas']['HoldRefusalError'];
           };
         };
-        /** @description The holds refuse the request: the scope is allowed, held itself, kept by no broader hold, or has nothing to lift */
+        /** @description The holds refuse the request: the scope is allowed, held itself, kept by no broader hold, or has nothing to withdraw */
         409: {
           headers: {
             [name: string]: unknown;
@@ -5311,7 +5311,7 @@ export interface paths {
             'application/json': components['schemas']['HoldRefusalError'];
           };
         };
-        /** @description Only the operator or an admin may set, allow or lift a hold */
+        /** @description Only the operator or an admin may set, allow or withdraw a hold */
         403: {
           headers: {
             [name: string]: unknown;
@@ -5329,7 +5329,7 @@ export interface paths {
             'application/json': components['schemas']['HoldRefusalError'];
           };
         };
-        /** @description The holds refuse the request: the scope is allowed, held itself, kept by no broader hold, or has nothing to lift */
+        /** @description The holds refuse the request: the scope is allowed, held itself, kept by no broader hold, or has nothing to withdraw */
         409: {
           headers: {
             [name: string]: unknown;
@@ -5373,7 +5373,7 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
-  '/api/hold/lift': {
+  '/api/hold/withdraw': {
     parameters: {
       query?: never;
       header?: never;
@@ -5382,7 +5382,7 @@ export interface paths {
     };
     get?: never;
     put?: never;
-    /** Lift the hold, or the allows, set on the install, a project or an item */
+    /** Withdraw the hold, or the allows, set on the install, a project or an item */
     post: {
       parameters: {
         query?: never;
@@ -5392,7 +5392,7 @@ export interface paths {
       };
       requestBody: {
         content: {
-          'application/json': components['schemas']['HoldLiftInput'];
+          'application/json': components['schemas']['HoldWithdrawInput'];
         };
       };
       responses: {
@@ -5402,7 +5402,7 @@ export interface paths {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['HoldLiftResult'];
+            'application/json': components['schemas']['HoldWithdrawResult'];
           };
         };
         /** @description The request does not fit: the input does not match, or the project name is ambiguous */
@@ -5414,7 +5414,7 @@ export interface paths {
             'application/json': components['schemas']['HoldRefusalError'];
           };
         };
-        /** @description Only the operator or an admin may set, allow or lift a hold */
+        /** @description Only the operator or an admin may set, allow or withdraw a hold */
         403: {
           headers: {
             [name: string]: unknown;
@@ -5432,7 +5432,7 @@ export interface paths {
             'application/json': components['schemas']['HoldRefusalError'];
           };
         };
-        /** @description The holds refuse the request: the scope is allowed, held itself, kept by no broader hold, or has nothing to lift */
+        /** @description The holds refuse the request: the scope is allowed, held itself, kept by no broader hold, or has nothing to withdraw */
         409: {
           headers: {
             [name: string]: unknown;
@@ -12384,7 +12384,7 @@ export interface components {
       project: string;
       item: string;
     };
-    ItemPriorityClearResult: {
+    ItemPriorityWithdrawResult: {
       item: {
         projectKey: string;
         key: string;
@@ -12399,11 +12399,11 @@ export interface components {
         }[];
       } | null;
     };
-    ItemPriorityClearRefusalError: {
+    ItemPriorityWithdrawRefusalError: {
       error: string;
-      refusal: components['schemas']['ItemPriorityClearRefusal'];
+      refusal: components['schemas']['ItemPriorityWithdrawRefusal'];
     };
-    ItemPriorityClearRefusal:
+    ItemPriorityWithdrawRefusal:
       | {
           /** @enum {string} */
           code: 'not_permitted';
@@ -12433,7 +12433,7 @@ export interface components {
           code: 'input_invalid';
           message: string;
         };
-    ItemPriorityClearInput: {
+    ItemPriorityWithdrawInput: {
       project: string;
       item: string;
     };
@@ -12995,7 +12995,7 @@ export interface components {
       kind: 'depends_on' | 'part_of' | 'duplicate_of';
       to: string;
     };
-    LinkEndResult: {
+    LinkWithdrawResult: {
       link: {
         id: string;
         /** @enum {string} */
@@ -13046,11 +13046,11 @@ export interface components {
         } | null;
       };
     };
-    LinkEndRefusalError: {
+    LinkWithdrawRefusalError: {
       error: string;
-      refusal: components['schemas']['LinkEndRefusal'];
+      refusal: components['schemas']['LinkWithdrawRefusal'];
     };
-    LinkEndRefusal:
+    LinkWithdrawRefusal:
       | {
           /** @enum {string} */
           code: 'not_permitted';
@@ -13090,7 +13090,7 @@ export interface components {
           code: 'input_invalid';
           message: string;
         };
-    LinkEndInput: {
+    LinkWithdrawInput: {
       link: string;
       project?: string;
     };
@@ -13668,7 +13668,7 @@ export interface components {
         }
       | {
           /** @enum {string} */
-          code: 'nothing_to_lift';
+          code: 'nothing_to_withdraw';
           message: string;
         }
       | {
@@ -13823,10 +13823,10 @@ export interface components {
       item?: string;
       reason?: string;
     };
-    HoldLiftResult:
+    HoldWithdrawResult:
       | {
           /** @enum {string} */
-          lifted: 'hold';
+          withdrawn: 'hold';
           hold: {
             id: string;
             target:
@@ -13989,7 +13989,7 @@ export interface components {
         }
       | {
           /** @enum {string} */
-          lifted: 'allow';
+          withdrawn: 'allow';
           allows: {
             target:
               | {
@@ -14123,7 +14123,7 @@ export interface components {
           }[];
           undrainedHosts: string[];
         };
-    HoldLiftInput: {
+    HoldWithdrawInput: {
       project?: string;
       /** @description With project: the item in it, and the items part_of it */
       item?: string;
