@@ -229,6 +229,7 @@
       "src/commands/run-operation-text.test.ts",
       "src/commands/ruling-operation-text.test.ts",
       "src/commands/item-operation-text.test.ts",
+      "src/commands/item-record-operation-text.test.ts",
       "src/commands/item-end-operation-text.test.ts"
     ],
     [

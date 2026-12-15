@@ -103,6 +103,8 @@ import {
 } from '@archon/paths/server-discovery';
 import { readArchonCommit } from '@archon/git/archon-commit';
 import { appVersion } from './app-version';
+import { serverOperatorDeps } from './services/operator-deps';
+import type { OperatorDeps } from '@archon/core/operations/operator-operations';
 import { registerServerRoutes } from './server-routes';
 import { startGitCredentialSource } from '@archon/core/github-auth/git-credential-source';
 import { getLog } from './server-log';
@@ -197,14 +199,27 @@ export async function startServer(opts: ServerOptions = {}): Promise<void> {
     workflowPlatforms: new Map([[web.adapter.getPlatformType(), web.adapter]]),
     activePlatforms: ['Web'],
   };
+  // Under `--no-wake` this server continues no due run.
+  const wakes = !opts.noWake;
+  const resourceStarts = await createResourceStarts();
+  // One set of operator deps for the HTTP API and every chat surface this server hosts. A run
+  // resumes on whichever platform it came from, read from the registry when it resumes.
+  const operatorDeps = serverOperatorDeps({
+    platforms: registry.workflowPlatforms,
+    webAdapter: web.adapter,
+    drainQueuedStarts: resourceStarts.drain,
+    wakes,
+    appVersion,
+  });
   const adapterContext: PlatformAdapterContext = {
     lockManager,
     botName: config.botName,
     registry,
     installedChatIds: new Set(chatPlugins.map(plugin => plugin.descriptor.id)),
+    operatorDeps,
   };
   if (!opts.skipPlatformAdapters) warnRetiredAdapters(adapterContext.installedChatIds);
-  const chat = await startChatHosting(chatPlugins, config, lockManager, registry);
+  const chat = await startChatHosting(chatPlugins, config, lockManager, registry, operatorDeps);
   const tracker = config.itemTracker
     ? new ItemTracker(config.itemTracker, hostItemTrackerForge())
     : undefined;
@@ -236,9 +251,6 @@ export async function startServer(opts: ServerOptions = {}): Promise<void> {
 
   const app = new OpenAPIHono({ defaultHook: validationErrorHook });
   const port = opts.port ?? (await getPort());
-  // Under `--no-wake` this server continues no due run.
-  const wakes = !opts.noWake;
-  const resourceStarts = await createResourceStarts();
   const api = registerServerRoutes(app, {
     webAdapter: web.adapter,
     lockManager,
@@ -248,7 +260,7 @@ export async function startServer(opts: ServerOptions = {}): Promise<void> {
     githubAppAuthProvider,
     webhookSources: resourceStarts.webhookSources,
     drainQueuedStarts: resourceStarts.drain,
-    wakes,
+    operatorDeps,
     webDistPath: opts.webDistPath,
     commit: await readArchonCommit(),
   });
@@ -462,7 +474,8 @@ async function startChatHosting(
   chatPlugins: readonly LoadedChatPlugin[],
   config: MergedConfig,
   lockManager: ConversationLockManager,
-  registry: PlatformRegistry
+  registry: PlatformRegistry,
+  operatorDeps: OperatorDeps
 ): Promise<ChatHosting> {
   const inlinePlatforms = new Set(
     chatPlugins
@@ -475,6 +488,7 @@ async function startChatHosting(
     lockManager,
     registry.workflowPlatforms,
     registry.activePlatforms,
+    operatorDeps,
     { routes: config.attentionNotices, inlinePlatforms }
   );
   // Each route's activation baseline commits before the router's first scan.

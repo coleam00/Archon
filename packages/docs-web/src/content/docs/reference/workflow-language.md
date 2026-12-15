@@ -1154,7 +1154,7 @@ When a `nodes:` (DAG) workflow fails, the prior run stays in the database as a c
 **How to resume:**
 
 - **CLI**: `archon workflow resume --run <run-id>` continues that run: a failed or paused one, or one its killed process left `running`. Find the id with `archon workflow runs`. See the [CLI reference](/reference/cli/#workflow-resume) for what it checks before resuming a `running` run.
-- **Chat**: Answering a _paused_ workflow in chat (a Slack decision button, or the chat agent's `attention` tool) continues it from where it left off. An answer given through `attention` is recorded in the turn; a continuation host continues the run afterwards. Chat has no resume command. For a prior **failed** run, `/workflow run <name>` does **not** silently resume: it shows a prompt offering three choices: resume it (`archon workflow resume --run <id>`), abandon it (`archon workflow abandon --run <id>`) and run fresh, or start fresh anyway. Pass `--force` to skip the prompt: `/workflow run <name> --force <args>` always starts a fresh run. Each failed or paused run of that workflow in the conversation is a candidate to continue, except a run waiting for attention or a run with no working path, which never counts. When two or more candidates remain, `/workflow run <name>` continues none of them: it lists them with the `archon workflow resume --run <id>` command for each, and `--force` to start fresh.
+- **Chat**: Answering a _paused_ workflow in chat (a Slack decision button, or the chat agent's `attentionAnswer` tool) continues it from where it left off. An answer given through `attentionAnswer` is recorded in the turn; a continuation host continues the run afterwards. Chat has no typed resume command; the chat agent resumes a run with its `runResume` tool, as `archon workflow resume` does. For a prior **failed** run, `/workflow run <name>` does **not** silently resume: it shows a prompt offering three choices: resume it (`archon workflow resume --run <id>`), abandon it (`archon workflow abandon --run <id>`) and run fresh, or start fresh anyway. Pass `--force` to skip the prompt: `/workflow run <name> --force <args>` always starts a fresh run. Each failed or paused run of that workflow in the conversation is a candidate to continue, except a run waiting for attention or a run with no working path, which never counts. When two or more candidates remain, `/workflow run <name>` continues none of them: it lists them with the `archon workflow resume --run <id>` command for each, and `--force` to start fresh.
 - **Web UI**: Open the failed run in the console and use **Resume** in the run detail action bar.
 
 **What happens on resume:**
@@ -2684,7 +2684,7 @@ nodes:
   the run records the stop, and
   [`archon workflow attention`](/reference/cli/#workflow-attention) lists the item as
   `stopped` until another step starts on the item, whatever its status, unless the item's
-  [merge is recorded](/reference/cli/#workflow-merged). A stage the run's end starts on the
+  [merge is recorded](/reference/cli/#item-merge-record). A stage the run's end starts on the
   item through a [run-ended binding](/guides/workflow-triggers/), its settled asks or one of
   its nodes is such a step once its run exists; while the start waits to be prepared (during
   an install hold too) or in its resource's queue, the stop is held back. A queued start of a
@@ -2893,7 +2893,7 @@ What the engine does with them:
 - **They are answered by ref.** Open asks are listed in the attention queue with no run behind
   them, next to paused runs, and answered or withdrawn by their ref (`archon workflow answer
   --ref`, `archon workflow withdraw --ref`, `POST /api/attention/answer`,
-  `POST /api/attention/withdraw`, or the chat agent's `attention` tool). Who may answer is the
+  `POST /api/attention/withdraw`, or the chat agent's `attentionAnswer` and `attentionWithdraw` tools). Who may answer is the
   rule of the run that left the ask: its starter, or an admin.
 - **An ask may carry no recommendation.** One whose `recommendation` is `null`, or names no
   option, shows as having none in `archon workflow attention`, in the console and in the

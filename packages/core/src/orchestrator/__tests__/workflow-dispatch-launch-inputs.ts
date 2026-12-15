@@ -1,3 +1,4 @@
+import { unusedOperatorDeps } from '../../test/operator-deps';
 import { expect, mock, spyOn, test } from 'bun:test';
 import type { LaunchReporter } from '../../operations/workflow/launch-outcome';
 import {
@@ -30,7 +31,10 @@ export function registerLaunchInputTests(fixture: ReturnType<typeof setupRouting
       ...makePlatform(),
       prepareBackgroundConversation: mock(async () => async () => {}),
     };
-    await handleMessage(platform, 'conv-1', '/workflow run test-workflow', { actor: operator });
+    await handleMessage(platform, 'conv-1', '/workflow run test-workflow', {
+      operatorDeps: unusedOperatorDeps,
+      actor: operator,
+    });
 
     // One capture: the launch receives the one the dispatch took and judged, and takes none
     // of its own, so a branch that moves after the gates cannot change what runs.
@@ -55,6 +59,7 @@ export function registerLaunchInputTests(fixture: ReturnType<typeof setupRouting
 
     const platform = makePlatform();
     await handleMessage(platform, 'conv-1', message, {
+      operatorDeps: unusedOperatorDeps,
       actor: operator,
       workflowName: 'test-workflow',
       workflowInputs: { diff: 'D1' },
@@ -81,6 +86,7 @@ export function registerLaunchInputTests(fixture: ReturnType<typeof setupRouting
     );
 
     await handleMessage(makePlatform(), 'conv-1', '/workflow run test-workflow', {
+      operatorDeps: unusedOperatorDeps,
       actor: operator,
       workflowInputs: { diff: 'D1' },
     });
@@ -99,6 +105,7 @@ export function registerLaunchInputTests(fixture: ReturnType<typeof setupRouting
       reportedBeforeExecution = mockExecuteWorkflow.mock.calls.length === 0;
     });
     await handleMessage(makePlatform(), 'conv-1', '/workflow run test-workflow', {
+      operatorDeps: unusedOperatorDeps,
       actor: operator,
       onLaunchOutcome,
     });
@@ -127,6 +134,7 @@ export function registerLaunchInputTests(fixture: ReturnType<typeof setupRouting
     mockHandleCommand.mockReturnValueOnce(Promise.resolve(fixture.makeWorkflowResult()));
     try {
       await handleMessage(makePlatform(), 'conv-1', '/workflow run test-workflow', {
+        operatorDeps: unusedOperatorDeps,
         actor: operator,
       });
       expect(loadConfig).toHaveBeenCalledWith('/repos/test-repo');
@@ -154,6 +162,7 @@ export function registerLaunchInputTests(fixture: ReturnType<typeof setupRouting
       mockGetCodebase.mockResolvedValueOnce(makeCodebase());
       mockHandleCommand.mockResolvedValueOnce(fixture.makeWorkflowResult({ model }));
       await handleMessage(platform, 'conv-1', '/workflow run test-workflow', {
+        operatorDeps: unusedOperatorDeps,
         actor: { kind: 'unresolved', error: new Error('db down') },
         workflowName,
       });
@@ -192,6 +201,7 @@ export function registerLaunchInputTests(fixture: ReturnType<typeof setupRouting
     const onLaunchOutcome = mock<LaunchReporter>(() => {});
     try {
       await handleMessage(platform, 'conv-1', '/workflow run test-workflow', {
+        operatorDeps: unusedOperatorDeps,
         actor: { kind: 'user', userId: 'origin' },
         onLaunchOutcome,
       });
@@ -222,7 +232,10 @@ export function registerLaunchInputTests(fixture: ReturnType<typeof setupRouting
     mockGetCodebase.mockReturnValueOnce(Promise.resolve(makeCodebase()));
     mockHandleCommand.mockReturnValueOnce(Promise.resolve(fixture.makeWorkflowResult()));
     try {
-      await handleMessage(platform, 'conv-1', '/workflow run test-workflow', { actor: operator });
+      await handleMessage(platform, 'conv-1', '/workflow run test-workflow', {
+        operatorDeps: unusedOperatorDeps,
+        actor: operator,
+      });
       expect(assertForge.mock.calls[0]?.[3]).toMatchObject({
         cwd: '/repos/test-repo',
         settingsCwd: '/repos/test-repo',
@@ -248,6 +261,7 @@ export function registerLaunchInputTests(fixture: ReturnType<typeof setupRouting
     mockHandleCommand.mockReturnValueOnce(Promise.resolve(fixture.makeWorkflowResult()));
     try {
       await handleMessage(makePlatform(), 'conv-1', '/workflow run test-workflow', {
+        operatorDeps: unusedOperatorDeps,
         actor: operator,
       });
       const opts = mockExecuteWorkflow.mock.calls[0]?.[7] as { inputs?: unknown };
@@ -263,6 +277,7 @@ export function registerLaunchInputTests(fixture: ReturnType<typeof setupRouting
     mockHandleCommand.mockReturnValueOnce(Promise.resolve(fixture.makeWorkflowResult()));
 
     await handleMessage(makePlatform(), 'conv-1', '/workflow run test-workflow', {
+      operatorDeps: unusedOperatorDeps,
       actor: operator,
       workflowModelOverrides: { tiers: { large: 'openai/gpt-5.6' } },
     });
@@ -283,6 +298,7 @@ export function registerLaunchInputTests(fixture: ReturnType<typeof setupRouting
     mockGetCodebase.mockReturnValueOnce(Promise.resolve(makeCodebase()));
     mockHandleCommand.mockReturnValueOnce(Promise.resolve(fixture.makeWorkflowResult()));
     await handleMessage(makePlatform(), 'conv-1', '/workflow run test-workflow', {
+      operatorDeps: unusedOperatorDeps,
       actor: operator,
       workflowRunConfig: runConfig,
     });
@@ -297,7 +313,10 @@ export function registerLaunchInputTests(fixture: ReturnType<typeof setupRouting
     );
 
     const platform = makePlatform();
-    await handleMessage(platform, 'conv-1', '/workflow run test-workflow', { actor: operator });
+    await handleMessage(platform, 'conv-1', '/workflow run test-workflow', {
+      operatorDeps: unusedOperatorDeps,
+      actor: operator,
+    });
 
     expect(mockExecuteWorkflow).not.toHaveBeenCalled();
     expect(mockLaunchRun).not.toHaveBeenCalled();
@@ -321,6 +340,7 @@ export function registerLaunchInputTests(fixture: ReturnType<typeof setupRouting
     const platform = makePlatform();
     const onLaunchOutcome = mock<LaunchReporter>(() => {});
     await handleMessage(platform, 'conv-1', '', {
+      operatorDeps: unusedOperatorDeps,
       actor: operator,
       workflowName: 'test-workflow',
       onLaunchOutcome,
@@ -351,6 +371,7 @@ export function registerLaunchInputTests(fixture: ReturnType<typeof setupRouting
     mockHandleCommand.mockReturnValueOnce(Promise.resolve(fixture.makeWorkflowResult()));
 
     await handleMessage(makePlatform(), 'conv-1', '/workflow run test-workflow', {
+      operatorDeps: unusedOperatorDeps,
       actor: operator,
     });
 
@@ -368,6 +389,7 @@ export function registerLaunchInputTests(fixture: ReturnType<typeof setupRouting
     );
 
     await handleMessage(makePlatform(), 'conv-1', '/workflow run test-workflow', {
+      operatorDeps: unusedOperatorDeps,
       actor: operator,
     });
 
@@ -388,6 +410,7 @@ export function registerLaunchInputTests(fixture: ReturnType<typeof setupRouting
     );
 
     await handleMessage(makePlatform(), 'conv-1', '/workflow run test-workflow', {
+      operatorDeps: unusedOperatorDeps,
       actor: operator,
     });
 
@@ -405,6 +428,7 @@ export function registerLaunchInputTests(fixture: ReturnType<typeof setupRouting
 
     const platform = makePlatform();
     await handleMessage(platform, 'conv-1', '/workflow run test-workflow', {
+      operatorDeps: unusedOperatorDeps,
       actor: operator,
       workflowInputs: { diff: 'D1', stlye: 'terse' },
     });

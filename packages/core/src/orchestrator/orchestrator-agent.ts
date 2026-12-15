@@ -11,9 +11,6 @@ import {
   requireStartActor,
   type StartActor,
 } from '../operations/run-authorization';
-import { createSqlWorkflowOperations, createWorkflowHostStore } from '../workflows/sql-host';
-import { createWorkflowStore } from '../workflows/store-adapter';
-import { operatorAttentionQueue, resolveAttentionProject } from '../operations/attention-queue';
 import { existsSync } from 'fs';
 import type {
   IPlatformAdapter,
@@ -31,7 +28,8 @@ import { classifyAndFormatError } from '../utils/error-formatter';
 import { toError } from '../utils/error';
 import { parseSlashCommand, quoteCommandArg } from '../utils/command-args';
 import { getAgentProvider } from '../services/provider-admission';
-import { buildAttentionTool } from './attention-tool';
+import { operationTools } from './operation-tools';
+import { operatorOperations } from '../operations/operator-operations';
 import { buildInvokeWorkflowTool, buildRegisterProjectTool, type ChatLaunch } from './chat-tools';
 import { ensureArchonWorkspacesPath } from '@archon/paths';
 import type { ResolvedWorkflow, WorkflowWithSource } from '@archon/workflows/schemas/workflow';
@@ -259,13 +257,7 @@ export async function handleMessage(
 
     // 5. Send to AI provider
     const aiClient = getAgentProvider(providerKey);
-    const { pendingLaunch } = attachNativeTools(
-      conversation,
-      actor,
-      workflowsWithSource,
-      caps,
-      requestOptions
-    );
+    const { pendingLaunch } = attachNativeTools(context, workflowsWithSource, caps, requestOptions);
 
     const turn = await runChatTurn(
       {
@@ -613,8 +605,7 @@ async function refuseMissingProjectDirectory(
  * `invoke_workflow` writes during the turn, which `handleMessage` acts on once it ends.
  */
 function attachNativeTools(
-  conversation: Conversation,
-  actor: HandleMessageContext['actor'],
+  context: Pick<HandleMessageContext, 'actor' | 'operatorDeps'>,
   workflowsWithSource: readonly WorkflowWithSource[],
   caps: ChatTurnRequest['caps'],
   requestOptions: SendQueryOptions
@@ -626,10 +617,10 @@ function attachNativeTools(
   // a `let` assigned only from a callback narrows to `null`.
   const pendingLaunch: { launch: ChatLaunch | null } = { launch: null };
 
-  // Providers with in-process native tools launch workflows, register projects and
-  // read and answer the attention queue through typed tools in every chat. Run
-  // control (cancel, abandon, resume, logs) is not a chat tool: the CLI and the Web
-  // UI own it until chat gets tools on the operation table.
+  // Providers with in-process native tools launch workflows and register projects through
+  // their own tools, and reach every operator operation (attention, runs, holds, projects,
+  // worktrees, the install) through one tool per table entry, run over the host's deps like
+  // the CLI and the HTTP API run it.
   if (caps.nativeTools) {
     requestOptions.nativeTools = [
       buildInvokeWorkflowTool({
@@ -642,13 +633,7 @@ function attachNativeTools(
         },
       }),
       buildRegisterProjectTool({ registerProject }),
-      buildAttentionTool({
-        actor,
-        operations: createSqlWorkflowOperations(),
-        queue: operatorAttentionQueue(createWorkflowStore(), createWorkflowHostStore().isolation),
-        resolveProject: spec => resolveAttentionProject(codebaseDb, spec),
-        codebaseId: conversation.codebase_id,
-      }),
+      ...operationTools(operatorOperations, context.operatorDeps, context.actor, 'chat_tool'),
     ];
   }
   return { pendingLaunch };

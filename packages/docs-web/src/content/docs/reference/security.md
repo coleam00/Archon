@@ -242,6 +242,8 @@ A caller who may not is refused with `not_permitted` and nothing is written (for
 | `runResume` | `archon workflow resume` | `POST /api/run/resume` | The run's starter or an admin |
 | `runRestart` | `archon workflow restart` | `POST /api/run/restart` | The run's starter or an admin |
 | `itemConfigSet` | `archon workflow config` | `POST /api/item/config-set` | Admin only |
+| `itemChangeRecord` | `archon item change-record` | `POST /api/item/change-record` | Admin only |
+| `itemMergeRecord` | `archon item merge-record` | `POST /api/item/merge-record` | Admin only |
 | `itemEnd` | `archon item end` | `POST /api/item/end` | Admin only |
 | `itemPriorityClear` | `archon item priority-clear` | `POST /api/item/priority-clear` | Admin only |
 | `itemPrioritySet` | `archon item priority-set` | `POST /api/item/priority-set` | Admin only |

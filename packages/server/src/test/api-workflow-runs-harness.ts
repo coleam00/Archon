@@ -634,6 +634,11 @@ import { registerServerRoutes } from '../server-routes';
 import { NO_PLATFORM_ADAPTERS } from '../platform-adapters';
 import type { AttentionRouter } from '../services/attention-router';
 import { WebPushDestination } from '../services/web-push';
+import { serverOperatorDeps } from '../services/operator-deps';
+import type {
+  WorkflowResumePlatform,
+  WorkflowResumePlatforms,
+} from '../services/workflow-resume-service';
 
 // ---------------------------------------------------------------------------
 // Test fixtures
@@ -644,7 +649,9 @@ export * from './api-workflow-runs-fixtures';
 export function makeApp(
   lockManager?: ConversationLockManager,
   /** Whether the server's continuation scheduler wakes due runs, as `--no-wake` unsets it. */
-  wakes = false
+  wakes = false,
+  /** The chat platforms the server hosts besides Web chat. */
+  chatPlatforms: WorkflowResumePlatforms = new Map()
 ): {
   app: OpenAPIHono;
   mockWebAdapter: WebAdapter;
@@ -678,7 +685,16 @@ export function makeApp(
     githubAppAuthProvider: null,
     webhookSources: undefined,
     drainQueuedStarts: async () => ({ hostIds: [], failures: [] }),
-    wakes,
+    operatorDeps: serverOperatorDeps({
+      platforms: new Map<string, WorkflowResumePlatform>([
+        ...chatPlatforms,
+        ['web', mockWebAdapter],
+      ]),
+      webAdapter: mockWebAdapter,
+      drainQueuedStarts: async () => ({ hostIds: [], failures: [] }),
+      wakes,
+      appVersion: 'test',
+    }),
     webDistPath: join(TEST_WORKTREE, 'no-web-ui'),
     commit: undefined,
   });
