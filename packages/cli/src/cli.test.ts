@@ -46,7 +46,7 @@ import { sealWorkflowRunConfig } from '@archon/core/config';
 import { isContinueSubcommand, rejectFlags, rejectRunFlagsOnContinue } from './dispatch-guards';
 import { loadCliEnv } from './load-cli-env';
 import { shouldShowUpdateNotice } from './run-cli';
-import { helpEntries } from './help';
+import { helpEntries, renderHelp, renderHelpFor } from './help';
 import { operatorOperations } from '@archon/core/operations/operator-operations';
 import { operatorDeclarations } from '@archon/core/operations/operator-declarations';
 import {
@@ -587,6 +587,19 @@ describe('workflow answer flag rejection and command discovery', () => {
     } finally {
       await removeTempTree(plain);
     }
+    // The refusal is followed by the workflow command's help, never an empty Commands block.
+    const unknown = await invoke(['bogus']);
+    expect(unknown.status).toBe(1);
+    expect(unknown.stderr).toContain('Unknown workflow subcommand: bogus');
+    expect(unknown.stderr).toContain('Available:');
+    expect(unknown.stdout).toBe(`${renderHelp('workflow')}\n`);
+    // A refused flag on a known subcommand still prints that subcommand's slice.
+    const refused = await invoke(['get', 'r', '--workflow-source', 'src']);
+    expect(refused.status).toBe(1);
+    expect(refused.stdout).toBe(
+      `${renderHelpFor(['workflow', 'get', 'r'], { 'workflow-source': 'src' })}\n`
+    );
+    expect(refused.stdout).not.toContain('workflow answer');
     // `answer` has no run-id form: it is only the operator operation, refused before any lookup.
     const usage = operationUsage(operatorDeclarations.attentionAnswer.cli);
     const refusals: [string[], string][] = [
