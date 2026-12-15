@@ -198,7 +198,7 @@ export function retryLine(receiptId: string, bindingId: string | undefined): str
 export function refusalRouteLine(route: RefusalRoute): string {
   // A process reads the sources file once, when it starts.
   const mapped =
-    "it was refused before a start was recorded, and Archon keeps none of the event's content; fix what the refusal names (a change to the sources file applies once the process that loads it restarts: `archon serve`, or `archon workflow wake --watch` for an observed label), then";
+    "it was refused before a start was recorded, and Archon keeps none of the event's content; fix what the refusal names, where a change to the sources file applies once the process that loads it restarts: the Archon server, or the wake watcher for an observed label (on the CLI: `archon serve` or `archon workflow wake --watch`); then";
   switch (route.kind) {
     case 'redeliver':
       return `${mapped} redeliver delivery ${route.deliveryId} from the GitHub webhook's Recent Deliveries, which maps it for this binding again`;

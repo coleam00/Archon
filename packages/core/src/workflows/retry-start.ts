@@ -326,7 +326,7 @@ function refusedBinding(
     return {
       kind: 'binding_required',
       refused: refused.map(entry => entry.bindingId),
-      message: `Receipt ${receipt.id} refused ${String(refused.length)} starts (${refused.map(entry => entry.bindingId).join(', ')}); name the one to retry: ${retryCommand({ receipt: receipt.id, binding: '<binding-id>' })}`,
+      message: `Receipt ${receipt.id} refused ${String(refused.length)} starts (${refused.map(entry => entry.bindingId).join(', ')}); name the one to retry as binding (--binding) (on the CLI: \`${retryCommand({ receipt: receipt.id, binding: '<binding-id>' })}\`)`,
     };
   return only;
 }

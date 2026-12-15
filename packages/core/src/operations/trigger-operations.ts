@@ -315,7 +315,7 @@ async function retryHandOffOf(deps: TriggerRetryDeps, ref: string) {
     runId === undefined
       ? ({
           kind: 'unknown_ref',
-          message: `'${ref}' is not the ref of a stopped item: a hand-off is retried by the stopped:<run-id> ref attention lists the item under.`,
+          message: `'${ref}' is not the ref of a stopped item: a hand-off is retried by the ref attention lists the item under, \`stopped:\` and its run's id.`,
         } as const)
       : await deps.triggerRetry.retryHandOff(runId);
   switch (result.kind) {

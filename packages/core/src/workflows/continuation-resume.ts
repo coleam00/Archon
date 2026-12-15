@@ -148,7 +148,7 @@ export async function resumeRunContinuation(
   if (run.codebase_id && !resolveProject) {
     return {
       kind: 'unavailable',
-      reason: `run belongs to codebase ${run.codebase_id}, which only the Archon host that registered it can resolve; resume it there with archon workflow resume --run ${run.id}`,
+      reason: `run belongs to codebase ${run.codebase_id}, which only the Archon host that registered it can resolve`,
     };
   }
   const context = await resolveContext(run);

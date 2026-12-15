@@ -209,7 +209,7 @@ const rulingWithdraw = operation(operatorDeclarations.rulingWithdraw, {
       if (error instanceof ItemRulingNotFoundError)
         return rulingWithdrawRefusals.refuse({
           code: 'unknown_ruling',
-          message: `No ruling '${input.ruling}'. An item's read lists its rulings with their ids: \`archon workflow runs --item <key> --json\` in its project, or \`GET /api/items\`.`,
+          message: `No ruling '${input.ruling}'. An item's read lists its rulings with their ids (on the CLI: \`archon workflow runs --item <key> --json\` in its project; over HTTP: \`GET /api/items\`).`,
         });
       if (error instanceof ItemRulingWithdrawnError)
         return rulingWithdrawRefusals.refuse({ code: 'already_withdrawn', message: error.message });

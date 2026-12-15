@@ -292,7 +292,7 @@ export async function setHold(input: {
     if (before.allows.some(allow => sameScope(allow.target, scope)))
       throw new HoldRefusedError(
         'allowed',
-        `${describeHoldTarget(target)} is allowed through a broader hold; withdraw the allow first: archon hold withdraw ${holdFlag(target)}`
+        `${describeHoldTarget(target)} is allowed through a broader hold; withdraw the allow first with holdWithdraw (on the CLI: \`archon hold withdraw ${holdFlag(target)}\`)`
       );
     const id = crypto.randomUUID();
     await query(
@@ -330,7 +330,7 @@ export async function allowHold(input: {
     if (holds.some(hold => sameScope(hold.target, scope)))
       throw new HoldRefusedError(
         'held',
-        `${describeHoldTarget(target)} is held itself; withdraw its hold instead: archon hold withdraw ${holdFlag(target)}`
+        `${describeHoldTarget(target)} is held itself; withdraw its hold instead with holdWithdraw (on the CLI: \`archon hold withdraw ${holdFlag(target)}\`)`
       );
     // What keeps the scope from above: its chain without itself, and without its own allows.
     const own = allows.filter(allow => sameScope(allow.target, scope));

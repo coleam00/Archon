@@ -220,8 +220,8 @@ export function unknownItemRefusal(
   return {
     code: 'unknown_item',
     message:
-      `No item '${key}' in project ${project.name}. Check the item key and the project; ` +
-      "`archon workflow items` lists the project's items, and `archon workflow runs` the items its runs are on.",
+      `No item '${key}' in project ${project.name}. Check the item key and the project ` +
+      "(on the CLI: `archon workflow items` lists the project's items, and `archon workflow runs` the items its runs are on).",
   };
 }
 
@@ -319,8 +319,8 @@ export async function resolveRunTarget(
           refusal: {
             code: 'unknown_run',
             message:
-              `No run has id '${target.run}'. Give the run's full id, not a prefix: ` +
-              '`archon workflow runs --json` lists each run with its full id.',
+              `No run has id '${target.run}'. Give the run's full id, not a prefix ` +
+              '(on the CLI: `archon workflow runs --json` lists each run with its full id).',
           },
         }
       : { ok: true, runs: [run] };

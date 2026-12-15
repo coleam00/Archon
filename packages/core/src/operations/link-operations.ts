@@ -159,7 +159,7 @@ const linkWithdraw = operation(operatorDeclarations.linkWithdraw, {
       if (error instanceof ItemLinkNotFoundError)
         return linkWithdrawRefusals.refuse({
           code: 'unknown_link',
-          message: `No link '${input.link}'. An item's read lists its links with their ids: \`archon workflow runs --item <key> --json\` in its project, or \`GET /api/items\`.`,
+          message: `No link '${input.link}'. An item's read lists its links with their ids (on the CLI: \`archon workflow runs --item <key> --json\` in its project; over HTTP: \`GET /api/items\`).`,
         });
       if (error instanceof ItemLinkOutsideProjectError)
         return linkWithdrawRefusals.refuse({ code: 'outside_project', message: error.message });

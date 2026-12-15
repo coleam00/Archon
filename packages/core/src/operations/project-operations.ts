@@ -126,7 +126,7 @@ async function findProject(
   if (project === null)
     return refuse({
       code: 'unknown_project',
-      message: `No project is registered as '${selector}'. archon project list shows them.`,
+      message: `No project is registered as '${selector}' (on the CLI: \`archon project list\` shows them).`,
     });
   return { ok: true, project };
 }

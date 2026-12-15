@@ -730,7 +730,7 @@ const attentionFeed = operationOver<{
       return attentionFeedRefusals.refuse({
         code: 'cursor_invalid',
         message:
-          'The cursor is not one this install handed out. Start again without --after to get the current set and a new cursor.',
+          'The cursor is not one this install handed out. Start again without after (--after) to get the current set and a new cursor.',
       });
     const waited = await waitForAttentionChange(
       () => readAttentionList(deps.queue, { scope, labels: label, order: { by: 'age' } }),
