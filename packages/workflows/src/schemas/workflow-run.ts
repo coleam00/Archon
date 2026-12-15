@@ -40,7 +40,7 @@ export const itemKeySchema = z.string().min(1).max(ITEM_KEY_MAX_LENGTH);
 
 export const ITEM_TITLE_MAX_LENGTH = 300;
 /**
- * What an item is called, for a reader. Whoever knows it sets it (`archon workflow title`)
+ * What an item is called, for a reader. Whoever knows it sets it (`archon item title-set`)
  * and setting it again replaces it; the engine gives it no meaning and never derives it
  * from the key or any other text.
  */

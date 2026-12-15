@@ -4869,12 +4869,14 @@ declare module 'archon:script' {
       command: string, exitCode: number | null, detail: string);
   }
   /**
-   * The host refused an item write and wrote nothing. `reason` is the CLI's `error`: a fixed
-   * code (`no_item` when the run is on no item, `self_link`, `unknown_kind`) or its message.
+   * The host refused an item write and wrote nothing. `reason` is a fixed code: `no_item` when
+   * the run is on no item (`exitCode` null: nothing was sent), a refusal's code from an operator
+   * operation (`input_invalid`, `not_permitted`, ...; exit 2), or the CLI's `error` from a
+   * hand-written command (`self_link`, `unknown_kind`, or its message; exit 1).
    */
   export class ItemWriteError extends HostCommandError {
       readonly reason: string;
-      constructor(command: string, exitCode: number, reason: string);
+      constructor(command: string, exitCode: number | null, reason: string, detail?: string);
   }
   /**
    * The host answered that a forge operation failed. `kind` is the typed reason. `mutation`
@@ -5046,11 +5048,11 @@ declare module 'archon:script' {
    */
   export function recordChange(change: string): ItemChange;
   /**
-   * Set what this run's own item is called (`archon workflow title`); setting it again
-   * replaces it. Every read of the item returns it beside the key. Throws
-   * {@link ItemWriteError} on a refusal (`no_item` when the run is on no item, or a title that
-   * is empty or too long), and {@link HostCommandError} when the host gives no answer, in
-   * which case the title may or may not have been set.
+   * Set what this run's own item, the one {@link item} reads, is called (`archon item
+   * title-set`); setting it again replaces it. Every read of the item returns it beside the
+   * key. Throws {@link ItemWriteError} on a refusal (`no_item` when the run is on no item,
+   * `input_invalid` for a title that is empty or too long), and {@link HostCommandError} when
+   * the host gives no answer, in which case the title may or may not have been set.
    * A container run cannot call it, as it has no host CLI.
    */
   export function recordTitle(title: string): ItemRead['item'];
