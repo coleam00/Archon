@@ -43,6 +43,21 @@ describe('operationTools', () => {
     }
   });
 
+  test('no tool or input description is CLI text: no flag, placeholder, exit code or command', () => {
+    const tools = operationTools(operatorOperations, {} as OperatorDeps, operator, 'chat_tool');
+    const texts = tools.flatMap(tool => {
+      const { properties } = (tool.inputSchema as { jsonSchema: { properties: object } })
+        .jsonSchema;
+      return [
+        `${tool.name}: ${tool.description}`,
+        ...Object.entries(properties as Record<string, { description?: string }>).map(
+          ([key, prop]) => `${tool.name}.${key}: ${prop.description ?? ''}`
+        ),
+      ];
+    });
+    expect(texts.filter(text => /--[a-z]|<[a-z-]+>|\bexit \d|`archon /.test(text))).toEqual([]);
+  });
+
   test("a union input's variants merge into one object that requires only what every variant requires", () => {
     const tools = operationTools(operatorOperations, {} as OperatorDeps, operator, 'chat_tool');
     const cancel = tools.find(tool => tool.name === 'runCancel');

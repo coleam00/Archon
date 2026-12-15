@@ -1,6 +1,6 @@
 // @archon-test-isolated
 /** Covers `handleMessage` in orchestrator-agent.ts; shared mocks live in `../test/orchestrator-agent-harness`. */
-import { unusedOperatorDeps } from '../test/operator-deps';
+import { operatorDepsWith, unusedOperatorDeps } from '../test/operator-deps';
 import { mock, describe, test, expect, beforeEach, afterEach } from 'bun:test';
 import { makeTestResolvedWorkflow } from '@archon/workflows/test-utils';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
@@ -563,6 +563,23 @@ describe('typed chat tools', () => {
       actor: operator,
     });
     expect(turnToolNames()).toEqual(chatTools);
+  });
+
+  test("a turn's operation tools act as the message's sender: an admin-only operation refuses a member", async () => {
+    // Only the role lookup is set up: the table refuses before it reads the input or other deps.
+    const roleOf = mock(async () => 'member' as const);
+    await handleMessage(makePlatform(), 'conv-1', 'hold the install', {
+      operatorDeps: operatorDepsWith({ roleOf }),
+      actor: { kind: 'user', userId: 'member-1' },
+    });
+    const options = mockSendQuery.mock.calls.at(-1)?.[3] as { nativeTools: NativeTool[] };
+    const holdSet = options.nativeTools.find(tool => tool.name === 'holdSet');
+    if (holdSet === undefined) throw new Error('the turn has no holdSet tool');
+    expect(JSON.parse(await holdSet.handler({}))).toMatchObject({
+      ok: false,
+      refusal: { code: 'not_permitted' },
+    });
+    expect(roleOf).toHaveBeenCalledWith('member-1');
   });
 
   test('a launch dispatches the typed prompt verbatim after the turn, and names its run to the caller', async () => {
