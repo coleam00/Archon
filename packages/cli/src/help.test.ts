@@ -314,6 +314,22 @@ describe('CLI help output', () => {
     });
   }
 
+  it('reads a word that names no help entry as a positional, never as an empty slice', () => {
+    expect(renderHelpFor(['bogus'])).toBe(renderHelp());
+    const cases: [readonly string[], Record<string, unknown>, string][] = [
+      [['workflow', 'bogus'], {}, 'workflow answer --ref <ref>'],
+      [['workflow', 'bogus'], { input: ['a=b'] }, 'workflow answer --ref <ref>'],
+      [['isolation', 'bogus'], {}, 'isolation list'],
+      // `chat` has no subcommands: its message is not one.
+      [['chat', 'hello'], {}, 'chat <message>'],
+    ];
+    for (const [positionals, values, specLine] of cases) {
+      const rendered = renderHelpFor(positionals, values);
+      expect(rendered).toContain(specLine);
+      expect(rendered).not.toMatch(/Commands:\n\n/);
+    }
+  });
+
   it('names no approve, reject or respond: a pause is decided only by answer --ref', () => {
     const workflowHelp = renderHelp('workflow');
     for (const verb of ['approve', 'reject', 'respond'])
