@@ -580,6 +580,8 @@ started it, whichever surface answered; a container run is the exception, and th
 | POST | `/api/capacity/set` | Set how many runs a resource admits at once, from `{ resource, limit }`: writes `concurrency.resources.<resource>` in the install config, then drains this server's resource-start host, so a queued start that now fits starts at once. Lowering it ends no run. 200 with `{ resource, limit, previous, drainedHosts, failures, slot, undrainedHosts }`, as `archon capacity set --json` prints it; a refusal otherwise, as below |
 | GET | `/api/items` | Read the [item](/reference/cli/#items) named by `key` in `project`: its runs, open waits, open questions, answers with rulings, links, and its end while it holds, as `archon workflow runs --item --json` prints them; 404 when nothing has named the key. `project` takes a codebase id, a codebase name or a project key |
 | GET | `/api/items/window` | A page of the project's items with a run started in a window, as `archon workflow items --json` prints it: `{ window, items, next }`. Takes `project`, and either `since`/`until` (`archon metrics` syntax, default the last 30 days) or the `after` cursor a page returned, and `limit` (1 to 100, default 20). `states=<state,...>` keeps only the items whose `standing.state` is one of them, and `pack=<key>` only the items that count for that pack (`standing.pack`). With either, every item of the window is placed, the page comes most recently active first, and the answer carries `totals`, a count per state for the window (of that pack, when named); without them `totals` is null. The cursor carries neither, so name them on every page. Each page of such a read places every item of the window again, so `all=true` answers every item of the window at once, with `next` null; it is refused with `after` or `limit`. 400 for an unknown project, a malformed window or limit, `all=true` with `after` or `limit`, or a cursor that is not one this read returned or is for another project |
+| POST | `/api/item/change-record` | Record the [change](/reference/cli/#item-change-record) proposed for an item, such as its pull request URL, from `{ project, item, change }`. Writes the item if nothing named it yet; recording again replaces it. 200 with `{ change, recordedAt, fromRun }`, as `archon item change-record --json` prints it; a refusal otherwise, as below |
+| POST | `/api/item/merge-record` | Record that an item's change [merged](/reference/cli/#item-merge-record), from `{ project, item, change, at, commit? }`. Recorded once: a second report keeps the first. Never writes an item. 200 with `{ merge, recorded }`, as `archon item merge-record --json` prints it, `recorded` false when the item already carried a merge; a refusal otherwise, as below |
 | POST | `/api/ruling/record` | Record a [ruling](/reference/cli/#ruling) on an item, from `{ project, item, text }`: a decision made without a question, which every later read of the item shows with the answers. Writes the item if nothing named it yet. 200 with `{ ruling, item, unreached }`, as `archon ruling record --json` prints it: `unreached` lists each start already waiting on the item that a trigger receipt caused before the ruling, and so runs without it. A refusal otherwise, as below |
 | POST | `/api/ruling/withdraw` | Withdraw a ruling by its id, from `{ ruling }`. The ruling stays in the item read with `withdrawn` set. 200 with `{ ruling, item, unreached }`, as `archon ruling withdraw --json` prints it, `unreached` naming the waiting starts caused after the ruling was recorded and before it was withdrawn, which still carry it. A refusal otherwise, as below |
 | POST | `/api/link/record` | Record a [link](/reference/cli/#link) from one item of a project to another, from `{ project, item, kind, to }`: `kind` is `depends_on`, `part_of` or `duplicate_of`, read from `item` to `to`. Writes either item if nothing named it yet. 200 with `{ link, created }`, as `archon link record --json` prints it; `created` is false when the same active link was already recorded. A refusal otherwise, as below |
@@ -628,6 +630,13 @@ refuse the same way: 404 for `unknown_project`, and for `unknown_item` on a clea
 writes an item); 400 for `project_ambiguous` and `input_invalid` (a blank or too long title
 included); 403 for `not_permitted` (only the operator side or an admin may write an item, since
 it has no starter).
+
+`POST /api/item/change-record` and `POST /api/item/merge-record` are the operations `archon item
+change-record` and `item merge-record` call, and refuse the same way: 404 for `unknown_project`,
+and for a merge `unknown_item` (a merge never writes an item); 400 for `project_ambiguous` and
+`input_invalid` (a `change` that is empty or over 2048 characters, an `at` without an offset, or
+a `commit` that is not a full lowercase hash included); 403 for `not_permitted` (a signed-in
+user who is not an admin).
 
 `POST /api/ruling/record` and `POST /api/ruling/withdraw` are the operations `archon ruling record`
 and `ruling withdraw` call, and refuse the same way: 404 for `unknown_project` and `unknown_ruling`;
@@ -827,7 +836,7 @@ Archon's forge seam, so the browser never calls it:
   delivered. `branchRun=` (repeatable): a run that delivered a change but named no URL; the
   pull request is searched on the branches its item's runs recorded, newest first. Each answers
   `{ run, url, merged, mergedAt, number }`. A change its item recorded as merged (a land run,
-  or `archon workflow merged`) is merged at the recorded time without asking the forge whether;
+  or `archon item merge-record`) is merged at the recorded time without asking the forge whether;
   the record answers a `changeUrl` only when its `change` is that URL exactly, so a merge
   recorded by hand as `#12` is asked of the forge like an unrecorded one.
   Otherwise the forge's `pr.view` answers: a `changeUrl` by number, for the pull request the

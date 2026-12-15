@@ -146,16 +146,11 @@ const commandArgOptions = {
   host: { type: 'string' },
   'delivery-id': { type: 'string' },
   item: { type: 'string' },
-  // `workflow runs --item-of <run-id>`: read the item a run belongs to; `workflow merged`,
-  // `landing`, `change`, `title` and `priority` write on it.
+  // `workflow runs --item-of <run-id>`: read the item a run belongs to; `workflow landing`
+  // writes on it.
   'item-of': { type: 'string' },
   // `workflow result <run-id> --project-of <run-id>`: read a run only in the project of this run.
   'project-of': { type: 'string' },
-  // `workflow merged --change <ref> --at <ISO> --commit <sha>`: the merge the forge reported;
-  // `workflow change --change <ref>`: the change proposed for the item.
-  change: { type: 'string' },
-  at: { type: 'string' },
-  commit: { type: 'string' },
   // `home backup-schedule install|run --to <dir>`.
   to: { type: 'string' },
   // `update --ref <ref>`: the commit to update to. The attention operations declare it too.

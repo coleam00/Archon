@@ -401,27 +401,6 @@ export async function runWorkflowResult(route: WorkflowRoute): Promise<number> {
   return await commands.workflowResultCommand(route.host, runId, projectOf, json);
 }
 
-export async function runWorkflowMerged(route: WorkflowRoute): Promise<number> {
-  const { positionals, values, json, commands, effectiveCwd } = route;
-  const target = itemTarget(values);
-  const change = values.change as string | undefined;
-  const at = values.at as string | undefined;
-  const commit = values.commit as string | undefined;
-  if (
-    target === undefined ||
-    change === undefined ||
-    at === undefined ||
-    positionals[2] !== undefined
-  )
-    return await fail(json, commands.WORKFLOW_MERGED_USAGE);
-  return await commands.workflowMergedCommand(
-    route.host,
-    effectiveCwd,
-    { ...target, change, at, ...(commit === undefined ? {} : { commit }) },
-    json
-  );
-}
-
 /** Exactly one of `--item <key>` and `--item-of <run-id>`, or undefined. */
 function itemTarget(values: WorkflowRoute['values']): ItemTarget | undefined {
   const item = values.item as string | undefined;
@@ -442,20 +421,6 @@ export async function runWorkflowLanding(route: WorkflowRoute): Promise<number> 
     route.host,
     effectiveCwd,
     { ...target, branch, ...(from === undefined ? {} : { from }) },
-    json
-  );
-}
-
-export async function runWorkflowChange(route: WorkflowRoute): Promise<number> {
-  const { positionals, values, json, commands, effectiveCwd } = route;
-  const target = itemTarget(values);
-  const change = values.change as string | undefined;
-  if (target === undefined || change === undefined || positionals[2] !== undefined)
-    return await fail(json, commands.WORKFLOW_CHANGE_USAGE);
-  return await commands.workflowChangeCommand(
-    route.host,
-    effectiveCwd,
-    { ...target, change },
     json
   );
 }

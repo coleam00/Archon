@@ -3,6 +3,14 @@ import { declareOperations } from '../operation-names';
 import { ITEM_SCOPE, ITEM_TARGET } from './item-target';
 import { RUN_TARGET_SCOPE } from './scopes';
 
+/** The `--change` flag the change and merge records share. */
+const CHANGE = {
+  kind: 'string',
+  required: true,
+  value: '<ref>',
+  description: "The item's change, such as its pull request URL",
+} as const;
+
 export const itemDeclarations = declareOperations({
   itemConfigSet: {
     resource: 'item',
@@ -87,6 +95,51 @@ export const itemDeclarations = declareOperations({
       summary:
         "Clear an item's own priority, and read what it still has through the items it is part_of",
       failure: 'Failed to clear the item priority',
+    },
+  },
+  itemChangeRecord: {
+    resource: 'item',
+    action: 'changeRecord',
+    // No starter owns an item, so only the operator or an admin records its forge facts.
+    permission: 'admin',
+    cli: {
+      input: { ...ITEM_TARGET, change: CHANGE },
+      noProjectScope: ITEM_SCOPE,
+    },
+    http: {
+      method: 'post',
+      summary:
+        'Record the change proposed for an item, such as its pull request URL, writing the item on first use; recording again replaces it',
+      failure: "Failed to record the item's change",
+    },
+  },
+  itemMergeRecord: {
+    resource: 'item',
+    action: 'mergeRecord',
+    permission: 'admin',
+    cli: {
+      input: {
+        ...ITEM_TARGET,
+        change: CHANGE,
+        at: {
+          kind: 'string',
+          required: true,
+          value: '<ISO time>',
+          description: 'When the forge says the change merged, with an offset',
+        },
+        commit: {
+          kind: 'string',
+          value: '<sha>',
+          description: 'The full merge commit, when the forge gave one',
+        },
+      },
+      noProjectScope: ITEM_SCOPE,
+    },
+    http: {
+      method: 'post',
+      summary:
+        "Record that an item's change merged, as the forge reported it; recorded once, a second report keeps the first",
+      failure: "Failed to record the item's merge",
     },
   },
 });

@@ -10,11 +10,9 @@ import { writeStdout } from '../utils/stdout';
 import { getLog, resolveRunIdArg } from './workflow-shared';
 
 export {
-  WORKFLOW_CHANGE_USAGE,
   WORKFLOW_END_USAGE,
   WORKFLOW_ITEMS_USAGE,
   WORKFLOW_LANDING_USAGE,
-  WORKFLOW_MERGED_USAGE,
   WORKFLOW_NOTICE_USAGE,
   WORKFLOW_RESULT_USAGE,
 } from './workflow-command-usage';
@@ -32,9 +30,7 @@ type NoticeModule = typeof import('./workflow-notice');
 type EndModule = typeof import('./workflow-end');
 type ItemsModule = typeof import('./workflow-items');
 type ResultModule = typeof import('./workflow-result');
-type MergedModule = typeof import('./workflow-merged');
 type LandingModule = typeof import('./workflow-landing');
-type ChangeModule = typeof import('./workflow-change');
 type OperatorOperationsModule = typeof import('./operator-operations');
 type ControlModule = typeof import('./workflow-control');
 
@@ -113,20 +109,10 @@ export async function workflowResultCommand(
 ): ReturnType<ResultModule['workflowResultCommand']> {
   return (await import('./workflow-result')).workflowResultCommand(...args);
 }
-export async function workflowMergedCommand(
-  ...args: Parameters<MergedModule['workflowMergedCommand']>
-): ReturnType<MergedModule['workflowMergedCommand']> {
-  return (await import('./workflow-merged')).workflowMergedCommand(...args);
-}
 export async function workflowLandingCommand(
   ...args: Parameters<LandingModule['workflowLandingCommand']>
 ): ReturnType<LandingModule['workflowLandingCommand']> {
   return (await import('./workflow-landing')).workflowLandingCommand(...args);
-}
-export async function workflowChangeCommand(
-  ...args: Parameters<ChangeModule['workflowChangeCommand']>
-): ReturnType<ChangeModule['workflowChangeCommand']> {
-  return (await import('./workflow-change')).workflowChangeCommand(...args);
 }
 export async function operatorOperationCommand(
   ...args: Parameters<OperatorOperationsModule['operatorOperationCommand']>
