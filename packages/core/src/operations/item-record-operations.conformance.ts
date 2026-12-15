@@ -104,12 +104,21 @@ export function itemRecordConformance(host: ConformanceHost): void {
       expect(await call('itemMergeRecord', { ...merge, project: 'nowhere' })).toEqual(
         refused('unknown_project')
       );
-      expect(await call('itemMergeRecord', { ...merge, at: '2026-11-02 10:00' })).toEqual(
-        refused('input_invalid')
-      );
-      expect(await call('itemMergeRecord', { ...merge, commit: 'abc' })).toEqual(
-        refused('input_invalid')
-      );
+      // A time without an offset is ISO; the refusal says what is missing.
+      expect(await call('itemMergeRecord', { ...merge, at: '2026-11-02T10:00:00' })).toEqual({
+        ok: false,
+        refusal: expect.objectContaining({
+          code: 'input_invalid',
+          message: expect.stringContaining('must be an ISO time with an offset'),
+        }),
+      });
+      expect(await call('itemMergeRecord', { ...merge, commit: 'abc' })).toEqual({
+        ok: false,
+        refusal: expect.objectContaining({
+          code: 'input_invalid',
+          message: expect.stringContaining('must be a full lowercase commit hash'),
+        }),
+      });
       expect(await call('itemChangeRecord', { ...target('x'), change: '' })).toEqual(
         refused('input_invalid')
       );
