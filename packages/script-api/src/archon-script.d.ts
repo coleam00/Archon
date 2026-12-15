@@ -4869,8 +4869,10 @@ declare module 'archon:script' {
       command: string, exitCode: number | null, detail: string);
   }
   /**
-   * The host refused an item write and wrote nothing. `reason` is the CLI's `error`: a fixed
-   * code (`no_item` when the run is on no item, `self_link`, `unknown_kind`) or its message.
+   * The host refused an item write and wrote nothing. `reason` is a fixed code: `no_item` when
+   * the run is on no item; for {@link recordChange} and {@link recordMerge}, the operator
+   * table's refusal code (`unknown_item`, `input_invalid`, ...); for the other writes, the
+   * CLI's `error` (`self_link`, `unknown_kind`) or its message.
    */
   export class ItemWriteError extends HostCommandError {
       readonly reason: string;
@@ -5006,10 +5008,11 @@ declare module 'archon:script' {
       readonly created: boolean;
   };
   /**
-   * Record that this run's own item's change merged (`archon workflow merged`), as the forge
+   * Record that this run's own item's change merged (`archon item merge-record`), as the forge
    * reported it: `change` names the change, such as a pull request URL, `at` is an ISO time
-   * with an offset, `commit` the full merge commit when the forge gave one. Throws
-   * {@link ItemWriteError} on a refusal (`no_item` when the run is on no item), and
+   * with an offset, `commit` the full merge commit when the forge gave one. Recorded once:
+   * `recorded` is false when the item already carried a merge, and `merge` is then that one.
+   * Throws {@link ItemWriteError} on a refusal (`no_item` when the run is on no item), and
    * {@link HostCommandError} when the host gives no answer, in which case the merge may or
    * may not have been recorded. A container run cannot call it, as it has no host CLI.
    * A `pr.merge` through {@link forge} on a run with an item records the merge by itself
@@ -5036,7 +5039,7 @@ declare module 'archon:script' {
   export function recordLanding(branch: string): ItemLanding;
   /**
    * Record the change proposed for this run's own item, such as its pull request URL
-   * (`archon workflow change`); recording again replaces it. When a run on the item ends and
+   * (`archon item change-record`); recording again replaces it. When a run on the item ends and
    * the item has no merge on record, the engine reads the forge through the change and
    * records a merge it reports, with its landing branch, however the change was merged.
    * A `pr.create` through {@link forge} on a run with an item records the pull request by

@@ -771,9 +771,10 @@ Commands:
   workflow result <run-id> --project-of <run-id>
                              A run's returned result and outcome, read only in the project of the run
                              --project-of names (archon:script runResult())
-  workflow merged --item <key> --change <ref> --at <ISO>
-                             Record that an item's change merged, as the forge reported it. Recorded once:
-                             a second report keeps the first
+  item merge-record --project <id|name|key> --item <key> --change <ref> --at <ISO time> [--commit <sha>] [--data-file <path|->] [--json]
+                             Record that an item's change merged, as the forge reported it. Recorded once: a second
+                             report keeps the first; never creates the item. Admin only
+                             A refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }
   workflow title --item <key> --text <title>
                              Set what an item is called. Every read of the item returns it beside the key.
                              Setting it again replaces it
@@ -785,10 +786,11 @@ Commands:
                              Set the run config an item runs on from its next start; without --item, every open item
                              of the project. Runs in progress and queued starts keep theirs, and are listed. Admin only
                              A refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }
-  workflow change --item <key> --change <ref>
+  item change-record --project <id|name|key> --item <key> --change <ref> [--data-file <path|->] [--json]
                              Record the change proposed for an item, such as its pull request URL. A run's end on
-                             the item records a merge the forge reports for it, however it was merged.
-                             Recording again replaces it
+                             the item records a merge the forge reports for it, however it was merged. Recording
+                             again replaces it. Admin only
+                             A refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }
   workflow priority --item <key> [--clear]
                              Give an item priority. Its queued starts, and those of items part_of it, go ahead of
                              ordinary queued starts on each resource at the next drain; a held slot is never taken
@@ -907,7 +909,7 @@ Options:
   --lost                     For 'workflow status': show only active runs reported unreachable: their recorded owner on this host does not answer
   --all                      For 'workflow status/runs': list across all projects (ignore cwd scope)
   --status <status>          For 'workflow runs': filter to one status (running, completed, failed, ...)
-  --item <key>               The item a 'workflow run' or 'trigger fire' start belongs to; for 'workflow runs': read the item's runs, open questions and answers; for 'workflow end': the item to end; for 'workflow merged': the item whose change merged; for 'workflow landing': the item whose landing branch is recorded; for 'workflow change': the item whose change is recorded; for 'workflow title': the item the title is set on; for 'workflow priority': the item to give priority or clear it on; for 'workflow link': the item the link is from; for 'workflow wait': the item whose runs to wait on
+  --item <key>               The item a 'workflow run' or 'trigger fire' start belongs to; for 'workflow runs': read the item's runs, open questions and answers; for 'workflow end': the item to end; for 'workflow landing': the item whose landing branch is recorded; for 'workflow title': the item the title is set on; for 'workflow priority': the item to give priority or clear it on; for 'workflow link': the item the link is from; for 'workflow wait': the item whose runs to wait on
   --no-item                  For 'trigger fire': start the run on no item instead of inheriting the firing run's item
   --priority                 For 'trigger fire': give the start's item priority once, when the fire is accepted
   --open                     For 'workflow runs': the open-work inbox — failed runs nothing has adopted or superseded; items whose end holds are left out
@@ -959,11 +961,6 @@ Examples:
   archon plugin add coleam00/Archon/plugins/forge-github
 
 `;
-
-  it("lists --item and --change in 'workflow change --help'", () => {
-    expect(scopedHelpOptions(['workflow', 'change'])).toContain('--item <key>');
-    expect(scopedHelpOptions(['workflow', 'change'])).toContain('--change <ref>');
-  });
 
   it('advertises throughput on the two run-history views', () => {
     expect(scopedHelpOptions(['workflow', 'get'])).toContain('--throughput');

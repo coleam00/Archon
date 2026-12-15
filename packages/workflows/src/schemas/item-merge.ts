@@ -1,6 +1,6 @@
 /**
  * The merge of an item's change: the one fact about an item that comes from outside the
- * engine. The caller that read the forge's report records it (`archon workflow merged`), or
+ * engine. The caller that read the forge's report records it (`archon item merge-record`), or
  * a run's forge reads do (`recordForgeMerge`); the engine stores it once and never decides
  * which change belongs to which item.
  */

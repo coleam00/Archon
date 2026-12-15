@@ -227,7 +227,8 @@
       "src/commands/workflow-attention-text.test.ts",
       "src/commands/workflow-item-text.test.ts",
       "src/commands/run-operation-text.test.ts",
-      "src/commands/ruling-operation-text.test.ts"
+      "src/commands/ruling-operation-text.test.ts",
+      "src/commands/item-record-operation-text.test.ts"
     ],
     [
       "src/commands/pause-answer-surfaces.test.ts"

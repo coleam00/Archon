@@ -78,7 +78,7 @@ if (command === 'forge') {
   else writeFileSync(${JSON.stringify(join(root, 'notice.json'))}, JSON.stringify(args.slice(2)));
 } else if (command === 'workflow' && sub === 'runs') {
   const runId = args[args.indexOf('--item-of') + 1];
-  if (runId === 'on-item') answer({ item: { key: 'issue-7' }, answers: [{ kind: 'ruling' }] });
+  if (runId === 'on-item') answer({ item: { projectKey: 'acme/web', key: 'issue-7' }, answers: [{ kind: 'ruling' }] });
   else if (runId === 'no-item') answer({ ok: false, error: 'not_found', run: runId }, 1);
   else answer({ ok: false, error: 'database locked' }, 1);
 } else if (command === 'workflow' && sub === 'items') {
@@ -87,7 +87,11 @@ if (command === 'forge') {
 } else if (command === 'workflow' && sub === 'result') {
   if (args[2] === 'elsewhere') answer({ ok: false, runId: args[2], error: 'other_project' }, 1);
   else answer({ id: args[2], result: { kind: 'none', reason: 'it is running' }, args: args.slice(3) });
-} else if (command === 'workflow' && ['link', 'merged', 'landing', 'change', 'title'].includes(sub)) {
+} else if (command === 'item') {
+  writeFileSync(${JSON.stringify(join(root, 'write.json'))}, JSON.stringify(args.slice(1)));
+  if (args.includes('refused')) answer({ ok: false, refusal: { code: 'unknown_item', message: 'No item' } }, 2);
+  else answer({ ok: true, answered: sub });
+} else if (command === 'workflow' && ['link', 'landing', 'title'].includes(sub)) {
   writeFileSync(${JSON.stringify(join(root, 'write.json'))}, JSON.stringify(args.slice(1)));
   if (args.includes('missing')) answer({ ok: false, error: 'not_found' }, 1);
   else answer({ answered: sub });
@@ -273,7 +277,10 @@ test('notice sends its text after the labels, and a refusal is the host error', 
 
 test("item reads this run's item, null when the run is on none, and a host failure throws", () => {
   process.env.WORKFLOW_ID = 'on-item';
-  expect(item()).toEqual({ item: { key: 'issue-7' }, answers: [{ kind: 'ruling' }] } as never);
+  expect(item()).toEqual({
+    item: { projectKey: 'acme/web', key: 'issue-7' },
+    answers: [{ kind: 'ruling' }],
+  } as never);
   process.env.WORKFLOW_ID = 'no-item';
   expect(item()).toBeNull();
   process.env.WORKFLOW_ID = 'broken';
@@ -313,7 +320,7 @@ test('repository reads the run repository the engine delivered, resolving a regi
   }
 });
 
-test('item writes name the run, not an item, and return what the host printed', () => {
+test("item writes name the run or the run's own item, and return what the host printed", () => {
   process.env.WORKFLOW_ID = 'on-item';
   const sent = (write: () => unknown): unknown[] => {
     expect(write()).toEqual({ answered: expect.any(String) });
@@ -340,9 +347,12 @@ test('item writes name the run, not an item, and return what the host printed', 
   ]);
   const at = '2026-11-21T10:00:00Z';
   const commit = 'a'.repeat(40);
+  // An operator-table write names the item `item()` reads, by its project and key; the
+  // table's `ok` is not part of the result.
+  const ownItem = ['--project', 'acme/web', '--item', 'issue-7'];
   expect(sent(() => recordMerge({ change: 'https://forge/pr/7', at, commit }))).toEqual([
-    'merged',
-    ...own,
+    'merge-record',
+    ...ownItem,
     '--change',
     'https://forge/pr/7',
     '--at',
@@ -366,8 +376,8 @@ test('item writes name the run, not an item, and return what the host printed', 
     '--json',
   ]);
   expect(sent(() => recordChange('https://forge/pr/7'))).toEqual([
-    'change',
-    ...own,
+    'change-record',
+    ...ownItem,
     '--change',
     'https://forge/pr/7',
     '--json',
@@ -380,6 +390,19 @@ test("a refused item write is the typed error with the host's reason", () => {
   expect(refused).toBeInstanceOf(ItemWriteError);
   expect(refused).toBeInstanceOf(HostCommandError);
   expect(refused).toMatchObject({ command: 'workflow link', exitCode: 1, reason: 'not_found' });
+  // An operator-table write is refused with the table's code, and on no item before any call.
+  expect(thrownBy(() => recordChange('refused'))).toMatchObject({
+    name: 'ItemWriteError',
+    command: 'item change-record',
+    exitCode: 2,
+    reason: 'unknown_item',
+  });
+  process.env.WORKFLOW_ID = 'no-item';
+  expect(thrownBy(() => recordMerge({ change: 'pr', at: 'now' }))).toMatchObject({
+    name: 'ItemWriteError',
+    command: 'item merge-record',
+    reason: 'no_item',
+  });
 });
 
 test('items hands its query to the host command and returns the page it printed', () => {
