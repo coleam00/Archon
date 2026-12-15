@@ -3,7 +3,7 @@
  * running work.
  * It holds new starts, waits for live runs to finish on their own, backs up the install,
  * moves the install to its new code, checks the install on that code, waits for the wake job
- * to pass again on it, and lifts only the hold it set, only when every step passed. How the
+ * to pass again on it, and withdraws only the hold it set, only when every step passed. How the
  * code moves is the install kind's `Move`: a source checkout fast-forwards and installs its
  * dependencies (`CheckoutMove`); a quick-installer binary is swapped for a verified release
  * and its first-party plugins brought to that release (`ReleaseMove`); a Homebrew install is
@@ -93,9 +93,9 @@ export interface InstallWrites {
     | { hold: InstallHold; alreadySet: true }
     | { hold: InstallHold; alreadySet: false; setId: string }
   >;
-  /** Lift the install hold only while it is the set `setHold` named `setId`; true when lifted. */
-  liftIfSet(setId: string): Promise<boolean>;
-  /** Start what the lifted hold kept; returns what to run for each drain that failed. */
+  /** Withdraw the install hold only while it is the set `setHold` named `setId`; true when withdrawn. */
+  withdrawIfSet(setId: string): Promise<boolean>;
+  /** Start what the withdrawn hold kept; returns what to run for each drain that failed. */
   startHeld(): Promise<string[]>;
 }
 
@@ -177,7 +177,7 @@ function baseReport(flags: UpdateFlags): Omit<SourceReport, 'installKind' | 'che
     from: '',
     target: null,
     targetRef: flags.ref ?? null,
-    hold: { before: null, setByThisUpdate: null, liftedByThisUpdate: false },
+    hold: { before: null, setByThisUpdate: null, withdrawnByThisUpdate: false },
     steps: [],
     recovery: null,
     restart: [],
@@ -196,7 +196,7 @@ class Update {
   private sources: WorkflowSource[] = [];
   private wake: WakeJob = { installed: false };
   private writes: InstallWrites | undefined;
-  /** The set id of the hold this update set; the lift compares it, nothing else. */
+  /** The set id of the hold this update set; the withdrawal compares it, nothing else. */
   private setId: string | undefined;
   /** The installed revision as the move began, once it began; undefined before. */
   private beforeMove: { revision: string | undefined } | undefined;
@@ -234,7 +234,7 @@ class Update {
       const failed = this.report.steps.filter(entry => entry.status === 'failed');
       if (failed.length > 0)
         throw new StepFailure(`checks failed: ${failed.map(entry => entry.name).join(', ')}`);
-      return await this.lift(this.move.updated());
+      return await this.withdraw(this.move.updated());
     } catch (error) {
       return this.stopped(error);
     } finally {
@@ -254,15 +254,15 @@ class Update {
     if (!(error instanceof StepFailure))
       this.steps.record('unexpected', 'failed', errorText(error));
     const { hold, steps } = this.report;
-    const mine = hold.setByThisUpdate !== null && !hold.liftedByThisUpdate;
+    const mine = hold.setByThisUpdate !== null && !hold.withdrawnByThisUpdate;
     const kept = hold.before ? ` The hold set by ${hold.before.setBy} stays set.` : '';
     // Every command below runs where the update ran: the CLI reads its project's settings,
-    // `DATABASE_URL` included, from there, so a lift pasted elsewhere could lift another hold.
-    const lift = this.move.command(['hold', 'lift'], this.cwd);
+    // `DATABASE_URL` included, from there, so a `hold withdraw` pasted elsewhere could withdraw another hold.
+    const withdraw = this.move.command(['hold', 'withdraw'], this.cwd);
     let next = kept;
-    if (this.codeChanged()) next = this.afterChange(mine, kept, lift);
+    if (this.codeChanged()) next = this.afterChange(mine, kept, withdraw);
     else if (mine)
-      next = ` ${this.move.subject} was not changed, and the hold this update set is still set. Fix the failure, then lift the hold and run the update again:\n\n${showOperation([lift, this.move.command(['update'], this.cwd)])}`;
+      next = ` ${this.move.subject} was not changed, and the hold this update set is still set. Fix the failure, then withdraw the hold and run the update again:\n\n${showOperation([withdraw, this.move.command(['update'], this.cwd)])}`;
     const reason = error instanceof StepFailure ? error.message : steps.at(-1)?.summary;
     this.report.message = `Update stopped: ${reason}.${next}`.trimEnd();
     return this.report;
@@ -273,7 +273,7 @@ class Update {
    * passed (`Move.unfinishedAtTarget`; preflight reads no hold then), it is done. Held on
    * Homebrew, an earlier update may have stopped after brew relinked and then failed, and its
    * recovery may not have run: the update cannot tell, so it reports the hold and prints that recovery, the move's
-   * own steps at the target, every check and the wake job's status, before the lift. It
+   * own steps at the target, every check and the wake job's status, before the withdrawal. It
    * changes nothing and leaves the hold as it is.
    */
   private async atTarget(): Promise<UpdateReport> {
@@ -286,7 +286,7 @@ class Update {
     report.recovery = { retry, back: null };
     report.message = [
       `Already at ${report.targetRef}, but the install is held (set by ${held.setBy} at ${held.setAt}). An earlier update may have stopped before it finished; nothing was changed and the hold stays. To finish it, run:\n\n${showOperation(retry)}\n\n`,
-      `Once each passes${this.wake.installed ? ", and the wake job's status in it says the job's own watch passed a wake on this archon" : ''}, lift the hold if it was set for the update:\n\n${showOperation([move.command(['hold', 'lift'], cwd)])}`,
+      `Once each passes${this.wake.installed ? ", and the wake job's status in it says the job's own watch passed a wake on this archon" : ''}, withdraw the hold if it was set for the update:\n\n${showOperation([move.command(['hold', 'withdraw'], cwd)])}`,
     ].join('');
     return report;
   }
@@ -295,7 +295,7 @@ class Update {
    * Whether the stop left the install on other code than it ran: the installed revision moved
    * since the move began. A move can fail after it changed the code (brew relinks, then exits
    * nonzero), so the steps that passed do not say it. A revision that cannot be read is taken
-   * as changed, so the recovery still finishes everything before the hold is lifted.
+   * as changed, so the recovery still finishes everything before the hold is withdrawn.
    */
   private codeChanged(): boolean {
     const before = this.beforeMove;
@@ -306,9 +306,9 @@ class Update {
   /**
    * The stop message once the code changed: finish the update by hand before anything reopens
    * starts. It shows exactly the operations the report carries (`recovery`), one block each,
-   * then the lift, when this update set the hold, and the way back, when the move keeps one.
+   * then the withdrawal, when this update set the hold, and the way back, when the move keeps one.
    */
-  private afterChange(mine: boolean, kept: string, lift: Command): string {
+  private afterChange(mine: boolean, kept: string, withdraw: Command): string {
     const { move } = this;
     const retry = this.remaining();
     const back = move.back();
@@ -321,7 +321,7 @@ class Update {
       ` ${move.subjectAfterChange()}`,
       retry.length > 0 ? ` Fix the failure, then run:\n\n${showOperation(retry)}\n\n` : ' ',
       mine
-        ? `Once each passes${wakeNote}, lift the hold this update set:\n\n${showOperation([lift])}`
+        ? `Once each passes${wakeNote}, withdraw the hold this update set:\n\n${showOperation([withdraw])}`
         : kept.trimStart(),
       back
         ? `\n\nTo go back to ${back.to} instead, stop the archon processes that run it, then run:\n\n${showOperation(back.steps)}`
@@ -412,7 +412,9 @@ class Update {
     steps.record(
       'hold',
       'planned',
-      before ? `keep the hold ${before.setBy} set; this update will not lift it` : 'hold new starts'
+      before
+        ? `keep the hold ${before.setBy} set; this update will not withdraw it`
+        : 'hold new starts'
     );
     steps.record(
       'drain',
@@ -442,11 +444,11 @@ class Update {
         : 'no wake job to restart'
     );
     steps.record(
-      'lift',
+      'withdraw',
       'planned',
       before
         ? 'leave the hold set: this update did not set it'
-        : 'lift the hold this update set, only when every step passed, and start what it kept'
+        : 'withdraw the hold this update set, only when every step passed, and start what it kept'
     );
   }
 
@@ -461,7 +463,7 @@ class Update {
       this.steps.record(
         'hold',
         'skipped',
-        `the hold set by ${hold.setBy} at ${hold.setAt} stays; this update will not lift it`
+        `the hold set by ${hold.setBy} at ${hold.setAt} stays; this update will not withdraw it`
       );
       return;
     }
@@ -547,7 +549,7 @@ class Update {
 
   /**
    * What is left to run by hand when the update stopped after the code changed: the move's
-   * own steps, each check that did not pass, and the wake job's pass. Lifting the hold before
+   * own steps, each check that did not pass, and the wake job's pass. Withdrawing the hold before
    * these pass would reopen starts on code nobody checked.
    */
   private remaining(): Command[] {
@@ -636,33 +638,33 @@ class Update {
   }
 
   /**
-   * The lift is the update's last write and its commit point: once the hold is gone the
+   * The withdrawal is the update's last write and its commit point: once the hold is gone the
    * report says so, and a start the drain could not begin is reported after it, with what to
-   * run, without calling the update failed before the lift.
+   * run, without calling the update failed before the withdrawal.
    */
-  private async lift(updated: string): Promise<UpdateReport> {
+  private async withdraw(updated: string): Promise<UpdateReport> {
     const { hold } = this.report;
     const { writes, setId } = this;
     if (!hold.setByThisUpdate || !writes || setId === undefined) {
-      this.steps.record('lift', 'skipped', 'the hold was set before this update; it stays set');
+      this.steps.record('withdraw', 'skipped', 'the hold was set before this update; it stays set');
       return this.finish(`${updated}.`);
     }
-    if (!(await writes.liftIfSet(setId))) {
+    if (!(await writes.withdrawIfSet(setId))) {
       this.steps.record(
-        'lift',
+        'withdraw',
         'skipped',
         'the install hold is no longer the one this update set; it stays'
       );
       return this.finish(`${updated}.`);
     }
-    hold.liftedByThisUpdate = true;
-    this.steps.record('lift', 'done', 'the hold this update set is lifted');
+    hold.withdrawnByThisUpdate = true;
+    this.steps.record('withdraw', 'done', 'the hold this update set is withdrawn');
     let failures: string[];
     try {
       failures = await writes.startHeld();
     } catch (error) {
       failures = [
-        `The hold is lifted, but starting what it kept failed: ${errorText(error)}. Run archon trigger drain --host <host> for each host this install's trigger files name.`,
+        `The hold is withdrawn, but starting what it kept failed: ${errorText(error)}. Run archon trigger drain --host <host> for each host this install's trigger files name.`,
       ];
     }
     if (failures.length === 0) {
@@ -675,7 +677,7 @@ class Update {
       'some starts the hold kept did not start',
       failures.join('\n')
     );
-    this.report.message = `${updated}, and the hold this update set is lifted, but some starts it kept did not start: run what the start-held step names.`;
+    this.report.message = `${updated}, and the hold this update set is withdrawn, but some starts it kept did not start: run what the start-held step names.`;
     return this.report;
   }
 }

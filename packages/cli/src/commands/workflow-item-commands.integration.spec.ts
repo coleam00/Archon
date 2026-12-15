@@ -517,13 +517,13 @@ nodes:
       })
     );
     expect(result.exitCode, result.stderr).toBe(0);
-    const priority = (item: string, clear?: true) =>
+    const priority = (item: string, withdraw?: true) =>
       invoke(async host => {
         const codebase = await host.records.codebases.findCodebaseByDefaultCwd(projectRoot);
         if (!codebase) throw new Error('The run did not register the project');
         return operatorOperationCommand(
           host,
-          clear ? 'itemPriorityClear' : 'itemPrioritySet',
+          withdraw ? 'itemPriorityWithdraw' : 'itemPrioritySet',
           { project: codebase.id, item },
           true,
           callerEnv
@@ -550,7 +550,7 @@ nodes:
     };
     expect((await stopped())?.priority).toBe(true);
 
-    // A member's own clear leaves what the work order gives it.
+    // A member's own withdrawal leaves what the work order gives it.
     expect(succeeded(await priority('item-urgent'))).toMatchObject({
       priority: { own: true, inheritedFrom: [workOrder] },
     });

@@ -273,11 +273,11 @@ export interface HeldPreparation {
   holds: Hold[];
 }
 
-/** What `liftHold` removed: the scope's hold with the allows that excepted it, its allows, or nothing. */
-export type HoldLift =
-  | { lifted: 'hold'; hold: Hold; allows: HoldAllow[] }
-  | { lifted: 'allow'; allows: HoldAllow[] }
-  | { lifted: null };
+/** What `withdrawHold` removed: the scope's hold with the allows that excepted it, its allows, or nothing. */
+export type HoldWithdrawal =
+  | { withdrawn: 'hold'; hold: Hold; allows: HoldAllow[] }
+  | { withdrawn: 'allow'; allows: HoldAllow[] }
+  | { withdrawn: null };
 
 /**
  * A binding start admission refused at its binding's start limit on the item (`limit`), or
@@ -545,8 +545,8 @@ export interface IResourceStartStore extends IHandOffStore {
   listHolds(): Promise<Holds>;
   /**
    * Hold the scope; a hold already set is kept as it was. Refused (`HoldRefusedError`) on a
-   * scope an allow opens: lift the allow first. `setId` names this set of the hold, for
-   * `liftHold`'s `expected`; null for an install hold an older binary set.
+   * scope an allow opens: withdraw the allow first. `setId` names this set of the hold, for
+   * `withdrawHold`'s `expected`; null for an install hold an older binary set.
    */
   setHold(input: {
     target: HoldTarget;
@@ -565,10 +565,10 @@ export interface IResourceStartStore extends IHandOffStore {
   /**
    * Remove what the scope has set: its hold, with the allows that except it, or its allows.
    * With `expected`, only the scope's hold, and only while it is the set `setHold` named
-   * `expected.setId`; otherwise nothing is lifted (`lifted: null`). A caller that set a hold
-   * lifts it this way, so a hold set again by someone else in between is kept.
+   * `expected.setId`; otherwise nothing is withdrawn (`withdrawn: null`). A caller that set a hold
+   * withdraws it this way, so a hold set again by someone else in between is kept.
    */
-  liftHold(target: HoldTarget, expected?: { setId: string }): Promise<HoldLift>;
+  withdrawHold(target: HoldTarget, expected?: { setId: string }): Promise<HoldWithdrawal>;
   /** The holds that keep a new start in its project on its item now (`keepingHolds`). */
   holdsKeeping(start: HoldStart): Promise<Hold[]>;
   /** Every start waiting to start: unprepared bindings, then queued requests, with what holds each. */
@@ -706,7 +706,7 @@ export interface IResourceStartStore extends IHandOffStore {
   /**
    * Admit a prepared binding start. `resource` is the bound workflow's declaration; see
    * `preparedBindingStart` for what it changes. Under the install hold nothing is admitted
-   * and the binding is pending again, so the lift prepares it anew. A binding at its start
+   * and the binding is pending again, so the withdrawal prepares it anew. A binding at its start
    * limit on the item is refused (`RefusedPreparation`) in the same transaction that would
    * admit it, so two starts cannot both take the last one.
    */

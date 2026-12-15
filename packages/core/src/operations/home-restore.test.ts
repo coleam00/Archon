@@ -563,6 +563,6 @@ test('refuses a run that went live once the install hold was set, checked again 
     refusal: { code: 'runs_live', runs: [{ runId: run, state: 'live' }] },
   });
   expect(existsSync(join(home, 'restores'))).toBe(false);
-  // The hold restore set to claim the install is lifted again.
+  // The hold restore set to claim the install is withdrawn again.
   expect((await createWorkflowStore().listHolds()).holds).toEqual([]);
 });

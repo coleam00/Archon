@@ -111,16 +111,16 @@ export const itemDeclarations = declareOperations({
       failure: 'Failed to set the item priority',
     },
   },
-  itemPriorityClear: {
+  itemPriorityWithdraw: {
     resource: 'item',
-    action: 'priorityClear',
+    action: 'priorityWithdraw',
     permission: 'admin',
     cli: { input: ITEM_TARGET, noProjectScope: ITEM_SCOPE },
     http: {
       method: 'post',
       summary:
-        "Clear an item's own priority, and read what it still has through the items it is part_of",
-      failure: 'Failed to clear the item priority',
+        "Withdraw an item's own priority, and read what it still has through the items it is part_of",
+      failure: 'Failed to withdraw the item priority',
     },
   },
   itemChangeRecord: {

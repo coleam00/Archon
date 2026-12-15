@@ -24,7 +24,7 @@ export type ItemNamingHeldStart = HeldItemStart & { itemKey: string } & (
 
 /**
  * A start on the item from a trigger's binding that is not yet prepared, so it has no
- * request or run. Under the install hold it waits for the lift; otherwise for the next
+ * request or run. Under the install hold it waits for the withdrawal; otherwise for the next
  * drain of its host (`hostId`), which prepares it and admits, queues or skips it by its
  * binding's `overlap`. `workflow` is null when the stored binding does not read.
  */

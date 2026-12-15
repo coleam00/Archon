@@ -1,13 +1,13 @@
 /**
- * Setting an item's title (`archon item title-set`) and setting or clearing its priority
- * (`archon item priority-set`, `archon item priority-clear`). The implementations of their
+ * Setting an item's title (`archon item title-set`) and setting or withdrawing its priority
+ * (`archon item priority-set`, `archon item priority-withdraw`). The implementations of their
  * declarations in `./operator-declarations`; the operator table holds them.
  *
  * A title is what readers see beside the key; setting it again replaces it. A queued start of
  * an item with priority, or of an item `part_of` one, goes ahead of every ordinary queued
  * start on its resource and host at the next drain; a slot already held is never taken. A
  * title or a priority may be set before the item has a run, so both write the item on first
- * use. Clearing never creates one.
+ * use. Withdrawing never creates one.
  */
 import { itemPrioritySchema } from '@archon/workflows/schemas/item-priority';
 import { itemTitleSchema, workflowItemSchema } from '@archon/workflows/schemas/workflow-run';
@@ -30,7 +30,7 @@ import {
 
 export type ItemDeps = RunTargetDeps & {
   items: {
-    store: Pick<IWorkflowStore, 'recordItemTitle' | 'setItemPriority' | 'clearItemPriority'>;
+    store: Pick<IWorkflowStore, 'recordItemTitle' | 'setItemPriority' | 'withdrawItemPriority'>;
   };
 };
 
@@ -52,8 +52,8 @@ export const itemRefusals = refusalSet({
   },
 });
 
-export const itemPriorityClearRefusals = refusalSet({
-  name: 'ItemPriorityClearRefusal',
+export const itemPriorityWithdrawRefusals = refusalSet({
+  name: 'ItemPriorityWithdrawRefusal',
   schema: z.discriminatedUnion('code', [
     notPermittedRefusalSchema,
     unknownProjectRefusalSchema,
@@ -69,7 +69,7 @@ export const itemPriorityClearRefusals = refusalSet({
     input_invalid: 'invalid',
   },
   described: {
-    forbidden: 'Only the operator or an admin may clear an item priority',
+    forbidden: 'Only the operator or an admin may withdraw an item priority',
     unknown: 'No project, or no item in it, matches the target',
     invalid: 'The project name is shared by several projects, or the input is not an item target',
   },
@@ -108,24 +108,28 @@ const itemPrioritySet = operation(operatorDeclarations.itemPrioritySet, {
   },
 });
 
-const itemPriorityClear = operation(operatorDeclarations.itemPriorityClear, {
+const itemPriorityWithdraw = operation(operatorDeclarations.itemPriorityWithdraw, {
   input: itemTargetSchema,
   // Null when the item has none left; still set when an item it is part_of gives it priority.
   result: z.object({ item: itemRefSchema, priority: itemPrioritySchema.nullable() }),
   refusals: {
-    set: itemPriorityClearRefusals,
+    set: itemPriorityWithdrawRefusals,
     codes: ['unknown_project', 'project_ambiguous', 'unknown_item'],
   },
   run: async (deps, input) => {
     const project = await resolveTargetProject(deps.runTargets.codebases, input.project);
-    if (!project.ok) return itemPriorityClearRefusals.refuse(project.refusal);
+    if (!project.ok) return itemPriorityWithdrawRefusals.refuse(project.refusal);
     const item = { projectKey: project.project.key, key: input.item };
-    const cleared = await deps.items.store.clearItemPriority(item);
-    if (cleared === null)
-      return itemPriorityClearRefusals.refuse(unknownItemRefusal(project.project, input.item));
-    return { ok: true, result: { item, priority: cleared.priority } };
+    const withdrawn = await deps.items.store.withdrawItemPriority(item);
+    if (withdrawn === null)
+      return itemPriorityWithdrawRefusals.refuse(unknownItemRefusal(project.project, input.item));
+    return { ok: true, result: { item, priority: withdrawn.priority } };
   },
 });
 
 /** The item title and priority operations; each is an entry on the operator table. */
-export const itemOperationEntries = { itemTitleSet, itemPrioritySet, itemPriorityClear } as const;
+export const itemOperationEntries = {
+  itemTitleSet,
+  itemPrioritySet,
+  itemPriorityWithdraw,
+} as const;
