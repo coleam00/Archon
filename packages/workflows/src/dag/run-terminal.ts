@@ -329,7 +329,7 @@ async function checkEndedBranch(ctx: RunTerminalContext, usage: WorkflowUsage): 
   if (!off) return true;
   await failAtCompletion(
     ctx,
-    `Workflow '${workflow.name}' ended with its worktree at '${off.path}' ${offBranchPhrase(off)}. Nothing was moved: put the work on '${off.branch}', switch the worktree back to it, then resume the run.`,
+    `Workflow '${workflow.name}' ended, and its worktree ${offBranchPhrase(off)}. Nothing was moved: put the work on '${off.branch}', switch the worktree at '${off.path}' back to it, then resume the run.`,
     usage,
     'dag.completion_off_branch_fail',
     'checkout_off_branch'
