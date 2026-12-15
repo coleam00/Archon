@@ -397,7 +397,7 @@ const NO_GIT_COMMANDS = [
 ];
 
 /** Item reads and writes that take their item and project from `--item-of <run-id>`. */
-const ITEM_OF_SUBCOMMANDS = ['runs', 'link', 'merged', 'change'];
+const ITEM_OF_SUBCOMMANDS = ['runs', 'link'];
 
 /**
  * Reads of one run by id. A full run id names one run in the whole store, and
@@ -583,10 +583,6 @@ async function dispatchGatedCommand(
           return await workflowRoutes.runWorkflowItems(route);
         case 'result':
           return await workflowRoutes.runWorkflowResult(route);
-        case 'merged':
-          return await workflowRoutes.runWorkflowMerged(route);
-        case 'change':
-          return await workflowRoutes.runWorkflowChange(route);
         case 'link':
           return await workflowRoutes.runWorkflowLink(route);
         default:

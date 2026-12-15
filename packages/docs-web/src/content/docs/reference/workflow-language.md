@@ -2684,7 +2684,7 @@ nodes:
   the run records the stop, and
   [`archon workflow attention`](/reference/cli/#workflow-attention) lists the item as
   `stopped` until another step starts on the item, whatever its status, unless the item's
-  [merge is recorded](/reference/cli/#workflow-merged). A stage the run's end starts on the
+  [merge is recorded](/reference/cli/#item-merge-record). A stage the run's end starts on the
   item through a [run-ended binding](/guides/workflow-triggers/), its settled asks or one of
   its nodes is such a step once its run exists; while the start waits to be prepared (during
   an install hold too) or in its resource's queue, the stop is held back. A queued start of a

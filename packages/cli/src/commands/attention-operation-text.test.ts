@@ -40,6 +40,7 @@ describe('the starts a settling close reports', () => {
           status: 'pending',
           error: null,
           retryable: false,
+          disposition: null,
         },
       ],
     });
@@ -49,7 +50,13 @@ describe('the starts a settling close reports', () => {
   });
 
   test('a refused binding is not started and says how to start the stage by hand', async () => {
-    const binding = { bindingId: 'build', hostId: null, workflow: 'build', error: 'Checkout: x' };
+    const binding = {
+      bindingId: 'build',
+      hostId: null,
+      workflow: 'build',
+      error: 'Checkout: x',
+      disposition: null,
+    };
     const refused = start({
       outcome: 'unmatched',
       reason: 'no binding names drop',
@@ -71,7 +78,13 @@ describe('the starts a settling close reports', () => {
   });
 
   test('a binding refused in preparation names the retry of that binding', async () => {
-    const binding = { bindingId: 'build', hostId: 'h', workflow: 'build', error: 'no provider' };
+    const binding = {
+      bindingId: 'build',
+      hostId: 'h',
+      workflow: 'build',
+      error: 'no provider',
+      disposition: null,
+    };
     const refused = start({ bindings: [{ ...binding, status: 'rejected', retryable: true }] });
     const text = await startsText({ item: ITEM, starts: [refused] }, store, served);
     expect(text).toContain('archon trigger retry --receipt receipt-1 --binding build');

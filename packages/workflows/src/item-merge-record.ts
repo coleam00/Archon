@@ -43,7 +43,7 @@ export async function recordForgeMerge(
   if (!recorded.recorded && recorded.merge.change !== change) return 'already_recorded';
   // The landing is written only when the item has none. One already there, from an
   // operator's `landing record`, an earlier record or any other writer, is kept. A
-  // missing one is filled: `workflow merged` writes none, and a run can stop between the
+  // missing one is filled: `item merge-record` writes none, and a run can stop between the
   // two writes.
   if ((await store.getItemLanding(item.id)) !== null)
     return recorded.recorded ? 'landing_kept' : 'already_recorded';

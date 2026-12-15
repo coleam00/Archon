@@ -4,7 +4,6 @@
  */
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
 import { isContinueSubcommand, unknownWorkflowSubcommand } from '../dispatch-guards';
-import type { ItemTarget } from '../commands/item-target';
 import type { WorkflowLinkRequest } from '../commands/workflow-link';
 import { writeJsonLine } from '../utils/stdout';
 import { type CliRouteContext, fail } from './context';
@@ -400,50 +399,6 @@ export async function runWorkflowResult(route: WorkflowRoute): Promise<number> {
   if (runId === undefined || projectOf === undefined || positionals[3] !== undefined)
     return await fail(json, commands.WORKFLOW_RESULT_USAGE);
   return await commands.workflowResultCommand(route.host, runId, projectOf, json);
-}
-
-export async function runWorkflowMerged(route: WorkflowRoute): Promise<number> {
-  const { positionals, values, json, commands, effectiveCwd } = route;
-  const target = itemTarget(values);
-  const change = values.change as string | undefined;
-  const at = values.at as string | undefined;
-  const commit = values.commit as string | undefined;
-  if (
-    target === undefined ||
-    change === undefined ||
-    at === undefined ||
-    positionals[2] !== undefined
-  )
-    return await fail(json, commands.WORKFLOW_MERGED_USAGE);
-  return await commands.workflowMergedCommand(
-    route.host,
-    effectiveCwd,
-    { ...target, change, at, ...(commit === undefined ? {} : { commit }) },
-    json
-  );
-}
-
-/** Exactly one of `--item <key>` and `--item-of <run-id>`, or undefined. */
-function itemTarget(values: WorkflowRoute['values']): ItemTarget | undefined {
-  const item = values.item as string | undefined;
-  const itemOf = values['item-of'] as string | undefined;
-  if (item !== undefined && itemOf === undefined) return { item };
-  if (itemOf !== undefined && item === undefined) return { itemOf };
-  return undefined;
-}
-
-export async function runWorkflowChange(route: WorkflowRoute): Promise<number> {
-  const { positionals, values, json, commands, effectiveCwd } = route;
-  const target = itemTarget(values);
-  const change = values.change as string | undefined;
-  if (target === undefined || change === undefined || positionals[2] !== undefined)
-    return await fail(json, commands.WORKFLOW_CHANGE_USAGE);
-  return await commands.workflowChangeCommand(
-    route.host,
-    effectiveCwd,
-    { ...target, change },
-    json
-  );
 }
 
 /**

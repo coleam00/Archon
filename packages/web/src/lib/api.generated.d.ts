@@ -3718,6 +3718,194 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/api/item/change-record': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Record the change proposed for an item, such as its pull request URL, writing the item on first use; recording again replaces it */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          'application/json': components['schemas']['ItemChangeRecordInput'];
+        };
+      };
+      responses: {
+        /** @description Done, or nothing changed because it already was */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ItemChangeRecordResult'];
+          };
+        };
+        /** @description The project name is shared by several projects, or the input is not a project, an item and a change of 1 to 2048 characters */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ItemChangeRecordRefusalError'];
+          };
+        };
+        /** @description Only the operator or an admin may record an item's change */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ItemChangeRecordRefusalError'];
+          };
+        };
+        /** @description No project matches the target */
+        404: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ItemChangeRecordRefusalError'];
+          };
+        };
+        /** @description The body is not a JSON document */
+        415: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description Server error */
+        500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description The caller could not be looked up */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/item/merge-record': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Record that an item's change merged, as the forge reported it; recorded once, a second report keeps the first */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          'application/json': components['schemas']['ItemMergeRecordInput'];
+        };
+      };
+      responses: {
+        /** @description Done, or nothing changed because it already was */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ItemMergeRecordResult'];
+          };
+        };
+        /** @description The project name is shared by several projects, or the input is not a project, an item, a change, an ISO time with an offset and a full lowercase commit hash */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ItemMergeRecordRefusalError'];
+          };
+        };
+        /** @description Only the operator or an admin may record an item's merge */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ItemMergeRecordRefusalError'];
+          };
+        };
+        /** @description No project matches the target, or the project has no item under the key */
+        404: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ItemMergeRecordRefusalError'];
+          };
+        };
+        /** @description The body is not a JSON document */
+        415: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description Server error */
+        500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description The caller could not be looked up */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/api/ruling/record': {
     parameters: {
       query?: never;
@@ -6041,7 +6229,7 @@ export interface paths {
     };
     /**
      * What the project's forge says of some issues and delivered changes
-     * @description Each issue's title, state and URL, and for each change a run delivered: its URL, pull request number and whether it merged. A change its item recorded as merged (a land run, or `archon workflow merged`) is merged at the recorded time without asking the forge. Otherwise answers are cached on the server, in memory and in a file under its home so a restarted server keeps them (a change that has not merged for 60 s, an issue for 6 h and an issue the forge could not read for 10 min, a stale answer served while it refreshes); a change URL is looked up only in the repository the project's registered remote resolves to, and one elsewhere answers `unknown` with a `reason`, without the forge being asked about it; a first lookup slower than a few seconds answers `pending` (a change) or `pending: true` (an issue) for that read only, so read again shortly.
+     * @description Each issue's title, state and URL, and for each change a run delivered: its URL, pull request number and whether it merged. A change its item recorded as merged (a land run, or `archon item merge-record`) is merged at the recorded time without asking the forge. Otherwise answers are cached on the server, in memory and in a file under its home so a restarted server keeps them (a change that has not merged for 60 s, an issue for 6 h and an issue the forge could not read for 10 min, a stale answer served while it refreshes); a change URL is looked up only in the repository the project's registered remote resolves to, and one elsewhere answers `unknown` with a `reason`, without the forge being asked about it; a first lookup slower than a few seconds answers `pending` (a change) or `pending: true` (an issue) for that read only, so read again shortly.
      */
     get: {
       parameters: {
@@ -9889,6 +10077,54 @@ export interface components {
               status: 'pending' | 'preparing' | 'failed' | 'rejected' | 'unmatched' | 'complete';
               error: string | null;
               retryable: boolean;
+              disposition:
+                | {
+                    /** @enum {string} */
+                    status: 'admitted';
+                    /** Format: uuid */
+                    requestId: string;
+                    /** Format: uuid */
+                    runId: string;
+                  }
+                | {
+                    /** @enum {string} */
+                    status: 'queued';
+                    /** Format: uuid */
+                    requestId: string;
+                    blocker:
+                      | {
+                          /** @enum {string} */
+                          kind: 'run';
+                          /** Format: uuid */
+                          id: string;
+                        }
+                      | {
+                          /** @enum {string} */
+                          kind: 'request';
+                          /** Format: uuid */
+                          id: string;
+                        };
+                  }
+                | {
+                    /** @enum {string} */
+                    status: 'skipped';
+                    /** Format: uuid */
+                    requestId: string;
+                    blocker:
+                      | {
+                          /** @enum {string} */
+                          kind: 'run';
+                          /** Format: uuid */
+                          id: string;
+                        }
+                      | {
+                          /** @enum {string} */
+                          kind: 'request';
+                          /** Format: uuid */
+                          id: string;
+                        };
+                  }
+                | unknown;
             }[];
             unread?: string;
           }[];
@@ -9935,6 +10171,54 @@ export interface components {
           status: 'pending' | 'preparing' | 'failed' | 'rejected' | 'unmatched' | 'complete';
           error: string | null;
           retryable: boolean;
+          disposition:
+            | {
+                /** @enum {string} */
+                status: 'admitted';
+                /** Format: uuid */
+                requestId: string;
+                /** Format: uuid */
+                runId: string;
+              }
+            | {
+                /** @enum {string} */
+                status: 'queued';
+                /** Format: uuid */
+                requestId: string;
+                blocker:
+                  | {
+                      /** @enum {string} */
+                      kind: 'run';
+                      /** Format: uuid */
+                      id: string;
+                    }
+                  | {
+                      /** @enum {string} */
+                      kind: 'request';
+                      /** Format: uuid */
+                      id: string;
+                    };
+              }
+            | {
+                /** @enum {string} */
+                status: 'skipped';
+                /** Format: uuid */
+                requestId: string;
+                blocker:
+                  | {
+                      /** @enum {string} */
+                      kind: 'run';
+                      /** Format: uuid */
+                      id: string;
+                    }
+                  | {
+                      /** @enum {string} */
+                      kind: 'request';
+                      /** Format: uuid */
+                      id: string;
+                    };
+              }
+            | unknown;
         }[];
         unread?: string;
       }[];
@@ -10256,6 +10540,54 @@ export interface components {
               status: 'pending' | 'preparing' | 'failed' | 'rejected' | 'unmatched' | 'complete';
               error: string | null;
               retryable: boolean;
+              disposition:
+                | {
+                    /** @enum {string} */
+                    status: 'admitted';
+                    /** Format: uuid */
+                    requestId: string;
+                    /** Format: uuid */
+                    runId: string;
+                  }
+                | {
+                    /** @enum {string} */
+                    status: 'queued';
+                    /** Format: uuid */
+                    requestId: string;
+                    blocker:
+                      | {
+                          /** @enum {string} */
+                          kind: 'run';
+                          /** Format: uuid */
+                          id: string;
+                        }
+                      | {
+                          /** @enum {string} */
+                          kind: 'request';
+                          /** Format: uuid */
+                          id: string;
+                        };
+                  }
+                | {
+                    /** @enum {string} */
+                    status: 'skipped';
+                    /** Format: uuid */
+                    requestId: string;
+                    blocker:
+                      | {
+                          /** @enum {string} */
+                          kind: 'run';
+                          /** Format: uuid */
+                          id: string;
+                        }
+                      | {
+                          /** @enum {string} */
+                          kind: 'request';
+                          /** Format: uuid */
+                          id: string;
+                        };
+                  }
+                | unknown;
             }[];
             unread?: string;
           };
@@ -10287,6 +10619,54 @@ export interface components {
                       | 'complete';
                     error: string | null;
                     retryable: boolean;
+                    disposition:
+                      | {
+                          /** @enum {string} */
+                          status: 'admitted';
+                          /** Format: uuid */
+                          requestId: string;
+                          /** Format: uuid */
+                          runId: string;
+                        }
+                      | {
+                          /** @enum {string} */
+                          status: 'queued';
+                          /** Format: uuid */
+                          requestId: string;
+                          blocker:
+                            | {
+                                /** @enum {string} */
+                                kind: 'run';
+                                /** Format: uuid */
+                                id: string;
+                              }
+                            | {
+                                /** @enum {string} */
+                                kind: 'request';
+                                /** Format: uuid */
+                                id: string;
+                              };
+                        }
+                      | {
+                          /** @enum {string} */
+                          status: 'skipped';
+                          /** Format: uuid */
+                          requestId: string;
+                          blocker:
+                            | {
+                                /** @enum {string} */
+                                kind: 'run';
+                                /** Format: uuid */
+                                id: string;
+                              }
+                            | {
+                                /** @enum {string} */
+                                kind: 'request';
+                                /** Format: uuid */
+                                id: string;
+                              };
+                        }
+                      | unknown;
                   }[];
                   unread?: string;
                 }[];
@@ -11370,6 +11750,54 @@ export interface components {
             status: 'pending' | 'preparing' | 'failed' | 'rejected' | 'unmatched' | 'complete';
             error: string | null;
             retryable: boolean;
+            disposition:
+              | {
+                  /** @enum {string} */
+                  status: 'admitted';
+                  /** Format: uuid */
+                  requestId: string;
+                  /** Format: uuid */
+                  runId: string;
+                }
+              | {
+                  /** @enum {string} */
+                  status: 'queued';
+                  /** Format: uuid */
+                  requestId: string;
+                  blocker:
+                    | {
+                        /** @enum {string} */
+                        kind: 'run';
+                        /** Format: uuid */
+                        id: string;
+                      }
+                    | {
+                        /** @enum {string} */
+                        kind: 'request';
+                        /** Format: uuid */
+                        id: string;
+                      };
+                }
+              | {
+                  /** @enum {string} */
+                  status: 'skipped';
+                  /** Format: uuid */
+                  requestId: string;
+                  blocker:
+                    | {
+                        /** @enum {string} */
+                        kind: 'run';
+                        /** Format: uuid */
+                        id: string;
+                      }
+                    | {
+                        /** @enum {string} */
+                        kind: 'request';
+                        /** Format: uuid */
+                        id: string;
+                      };
+                }
+              | unknown;
           }[];
           unread?: string;
         };
@@ -11747,6 +12175,107 @@ export interface components {
     ItemPriorityClearInput: {
       project: string;
       item: string;
+    };
+    ItemChangeRecordResult: {
+      change: string;
+      /** Format: date-time */
+      recordedAt: string;
+      fromRun: {
+        runId: string;
+        nodePath: string;
+      } | null;
+    };
+    ItemChangeRecordRefusalError: {
+      error: string;
+      refusal: components['schemas']['ItemChangeRecordRefusal'];
+    };
+    ItemChangeRecordRefusal:
+      | {
+          /** @enum {string} */
+          code: 'not_permitted';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'unknown_project';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'project_ambiguous';
+          message: string;
+          candidates: {
+            id: string;
+            name: string;
+          }[];
+        }
+      | {
+          /** @enum {string} */
+          code: 'input_invalid';
+          message: string;
+        };
+    ItemChangeRecordInput: {
+      project: string;
+      item: string;
+      change: string;
+    };
+    ItemMergeRecordResult: {
+      merge: {
+        change: string;
+        commit: string | null;
+        /** Format: date-time */
+        at: string;
+        /** Format: date-time */
+        recordedAt: string;
+        via: string;
+        fromRun: {
+          runId: string;
+          nodePath: string;
+        } | null;
+      };
+      recorded: boolean;
+    };
+    ItemMergeRecordRefusalError: {
+      error: string;
+      refusal: components['schemas']['ItemMergeRecordRefusal'];
+    };
+    ItemMergeRecordRefusal:
+      | {
+          /** @enum {string} */
+          code: 'not_permitted';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'unknown_project';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'project_ambiguous';
+          message: string;
+          candidates: {
+            id: string;
+            name: string;
+          }[];
+        }
+      | {
+          /** @enum {string} */
+          code: 'unknown_item';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'input_invalid';
+          message: string;
+        };
+    ItemMergeRecordInput: {
+      project: string;
+      item: string;
+      change: string;
+      /** Format: date-time */
+      at: string;
+      commit?: string;
     };
     RulingRecordResult: {
       ruling: {
