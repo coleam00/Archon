@@ -31,7 +31,11 @@ import { LIVE_WORKFLOW_STATUSES, type WorkflowRun } from './schemas/workflow-run
  * (`readDependsOn`); the item waits while one is open, by the rule the stop list reads too
  * (`waitsOn`): a merge or any end that holds on it, an operator's included, closes it. An
  * operator's end says nothing more happens there, so nothing will release the item but a
- * decision. A queued start of a workflow that observes the item, like its run, moves it
+ * decision. The stop list also holds a quiet stop back while a step of an item it depends on
+ * is live, merged or not, since that run's end can start the item's next step
+ * (`listStoppedItemRuns`); once the merge closes the wait, the item stands `resting` until
+ * that run's end records its next start (`queued`) or records none (`stopped`), as the
+ * `resting` entry below and the CLI reference say. A queued start of a workflow that observes the item, like its run, moves it
  * nowhere (`startMovesItem`).
  *
  * Whether the item is stopped, and whether by a failure, is the attention queue's stop rule
@@ -70,7 +74,8 @@ import { LIVE_WORKFLOW_STATUSES, type WorkflowRun } from './schemas/workflow-run
  *   nothing started since (`refused_start`).
  * - `resting`: nothing runs, is queued or waits, and none of the above: its last run
  *   completed with no stop recorded and left no ask or wait (a run from before stops were
- *   recorded), or failed with no stop listed, or it has no run.
+ *   recorded), or failed with no stop listed, or it has no run; or the stop list holds its
+ *   stop back for a live step of an item it depends on.
  *
  * A `failed` or `stopped` item needs a decision: it stays so while the queue lists its stop.
  * A newer run, a merge or an end closes an ordinary stop, except that a run that failed with an
