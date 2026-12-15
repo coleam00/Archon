@@ -4,7 +4,7 @@
  * when the error it expects goes away.
  */
 import { expect, test } from 'bun:test';
-import { declareOperations } from './operation-names';
+import { declareOperations, joinDeclarations } from './operation-names';
 import { operatorOperations } from './operator-operations';
 
 const http = { method: 'post', summary: 'Echo', failure: 'Failed to echo' } as const;
@@ -84,6 +84,18 @@ test('a declaration states no derived name, and is keyed by its own', () => {
       http,
     },
   });
+});
+
+test('families join into one table in argument order, and no two declare the same name', () => {
+  const declared = { permission: 'anyone', cli: { input: {} }, http } as const;
+  const echo = declareOperations({ testEcho: { ...declared, resource: 'test', action: 'echo' } });
+  const run = declareOperations({
+    runEcho: { ...declared, resource: 'run', action: 'echo' },
+    runPing: { ...declared, resource: 'run', action: 'ping' },
+  });
+  expect(Object.keys(joinDeclarations(run, echo))).toEqual(['runEcho', 'runPing', 'testEcho']);
+  // @ts-expect-error `testEcho` is declared by an earlier family.
+  joinDeclarations(echo, run, echo);
 });
 
 test('a refusal set is named for the one operation that uses it, or for the resource of one that shares it', () => {
