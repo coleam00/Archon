@@ -550,7 +550,7 @@ describe('recorded usage coverage', () => {
     });
   });
 
-  it('does not exclude paid loop work when its approval gate is skipped after execution', () => {
+  it('does not exclude paid loop work when the loop is skipped after execution', () => {
     const start = startNodeExecution({
       runId: 'run',
       path: 'loop',

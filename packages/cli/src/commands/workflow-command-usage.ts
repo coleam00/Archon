@@ -21,12 +21,6 @@ export const WORKFLOW_RESULT_USAGE =
 export const WORKFLOW_LANDING_USAGE =
   'Usage: archon workflow landing --item <key>|--item-of <run-id> --branch <name> [--from <start-point>] [--json]';
 
-export const WORKFLOW_TITLE_USAGE =
-  'Usage: archon workflow title --item <key>|--item-of <run-id> --text <title> [--json]';
-
-export const WORKFLOW_PRIORITY_USAGE =
-  'Usage: archon workflow priority --item <key>|--item-of <run-id> [--clear] [--json]';
-
 const KINDS = itemLinkKindSchema.options.join('|');
 export const WORKFLOW_LINK_USAGE =
   `Usage: archon workflow link --item <key> --kind <${KINDS}> --to <key> [--as <name>] [--json]\n` +

@@ -39,7 +39,7 @@ export const LAUNCH_FAILED_REASON = 'launch failed before the first node';
 
 /** Why a run was cancelled, recorded by the canceller in the terminal event's `cancel_reason`. */
 export const runCancelReasonSchema = z.enum([
-  // A human rejected an approval gate that cancels the run.
+  // Written by versions before 0.20, when a reject at an approval gate cancelled the run.
   'approval_rejected',
   // An operator cancelled the run (CLI, web, chat command, API).
   'operator',

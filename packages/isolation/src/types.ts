@@ -735,7 +735,7 @@ export interface IIsolationBackend {
 
   /**
    * Inspect the finished run's overlay diff and report whether a write-back
-   * approval gate is warranted (non-empty diff) plus the change summary to show
+   * wait is warranted (non-empty diff) plus the change summary to show
    * the reviewer. Container-only; reads the volume via a helper (no running
    * container required).
    */

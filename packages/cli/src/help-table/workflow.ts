@@ -286,20 +286,6 @@ export const workflowHelp: HelpGroup = {
     ),
     {
       command: 'workflow',
-      subcommand: 'title',
-      spec: 'workflow title --item <key> --text <title>',
-      description:
-        'Set what an item is called. Every read of the item returns it beside the key.\nSetting it again replaces it',
-      scopedFlags: [
-        {
-          spec: '--item-of <run-id>',
-          description: 'In place of --item: the item the run is on, in its own project',
-        },
-        { spec: '--text <title>', description: 'The title' },
-      ],
-    },
-    {
-      command: 'workflow',
       subcommand: 'landing',
       spec: 'workflow landing --item <key> --branch <name> [--from <start-point>]',
       description:
@@ -322,27 +308,21 @@ export const workflowHelp: HelpGroup = {
       'Set the run config an item runs on from its next start; without --item, every open item\nof the project. Runs in progress and queued starts keep theirs, and are listed. Admin only\nA refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }'
     ),
     operationEntry(
+      'itemTitleSet',
+      'Set what an item is called, writing the item on first use. Every read of the item returns\nit beside the key. Setting it again replaces it. Admin only\nA refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }'
+    ),
+    operationEntry(
+      'itemPrioritySet',
+      'Give an item priority, writing the item on first use. Its queued starts, and those of items\npart_of it, go ahead of ordinary queued starts on each resource at the next drain; a held\nslot is never taken. Admin only\nA refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }'
+    ),
+    operationEntry(
+      'itemPriorityClear',
+      "Remove an item's own priority; one it has from a work order it is part_of stays until\ncleared there. Admin only\nA refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }"
+    ),
+    operationEntry(
       'itemChangeRecord',
       "Record the change proposed for an item, such as its pull request URL. A run's end on\nthe item records a merge the forge reports for it, however it was merged. Recording\nagain replaces it. Admin only\nA refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }"
     ),
-    {
-      command: 'workflow',
-      subcommand: 'priority',
-      spec: 'workflow priority --item <key> [--clear]',
-      description:
-        'Give an item priority. Its queued starts, and those of items part_of it, go ahead of\nordinary queued starts on each resource at the next drain; a held slot is never taken',
-      scopedFlags: [
-        {
-          spec: '--item-of <run-id>',
-          description: 'In place of --item: the item the run is on, in its own project',
-        },
-        {
-          spec: '--clear',
-          description:
-            "Remove the item's own priority; one it has from a work order stays until\ncleared there",
-        },
-      ],
-    },
     {
       command: 'workflow',
       subcommand: 'notice',

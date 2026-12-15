@@ -1604,7 +1604,7 @@ ${
     expect(leafOutputs).toEqual(['leaf-x', 'leaf-x']);
   });
 
-  it('rejects an approval gate in a nested composed fan-out target before scheduling', async () => {
+  it('rejects an attention wait in a nested composed fan-out target before scheduling', async () => {
     await writeBlock(
       [
         'name: compose-blk',

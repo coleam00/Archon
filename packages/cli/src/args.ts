@@ -55,7 +55,6 @@ const commandArgOptions = {
   data: { type: 'string' },
   'data-file': { type: 'string' },
   reason: { type: 'string' },
-  text: { type: 'string' },
   occurrence: { type: 'string' },
   // Repeatable: `--choose a --choose b` answers a multi_select attention wait with both.
   choose: { type: 'string', multiple: true },
@@ -90,9 +89,8 @@ const commandArgOptions = {
   detach: { type: 'boolean' },
   'no-wait': { type: 'boolean' },
   'no-item': { type: 'boolean' },
-  // `trigger fire --priority`, and `workflow priority --clear`.
+  // `trigger fire --priority`.
   priority: { type: 'boolean' },
-  clear: { type: 'boolean' },
   all: { type: 'boolean' },
   // `workflow status --lost`: only the runs whose recorded owner does not answer.
   lost: { type: 'boolean' },
@@ -148,8 +146,8 @@ const commandArgOptions = {
   host: { type: 'string' },
   'delivery-id': { type: 'string' },
   item: { type: 'string' },
-  // `workflow runs --item-of <run-id>`: read the item a run belongs to; `workflow link`,
-  // `landing`, `title` and `priority` write on it.
+  // `workflow runs --item-of <run-id>`: read the item a run belongs to; `workflow link`
+  // and `landing` write on it.
   'item-of': { type: 'string' },
   // `workflow result <run-id> --project-of <run-id>`: read a run only in the project of this run.
   'project-of': { type: 'string' },

@@ -24,6 +24,7 @@ import { capacityConformance } from './capacity-operations.conformance';
 import { isolationConformance } from './isolation-operations.conformance';
 import { homeBackupConformance } from './home-backup.conformance';
 import { itemConfigConformance } from './item-config-operations.conformance';
+import { itemConformance } from './item-operations.conformance';
 import { itemRecordConformance } from './item-record-operations.conformance';
 import { holdConformance } from './hold-operations.conformance';
 import { rulingConformance } from './ruling-operations.conformance';
@@ -98,6 +99,7 @@ const FIXTURES: readonly ((host: ConformanceHost) => void)[] = [
   capacityConformance,
   isolationConformance,
   itemConfigConformance,
+  itemConformance,
   itemRecordConformance,
   rulingConformance,
   homeBackupConformance,
@@ -265,6 +267,7 @@ export function runOperatorConformance(
         },
         capacity: { store },
         itemConfig: { store },
+        items: { store },
         rulings: { store },
         itemRecords: { store },
         holds: { store, codebases: records.codebases },

@@ -103,19 +103,20 @@ export class HostCommandError extends Error {
 
 /**
  * The host refused an item write and wrote nothing. `reason` is a fixed code: `no_item` when
- * the run is on no item; for {@link recordChange} and {@link recordMerge}, the operator
- * table's refusal code (`unknown_item`, `input_invalid`, ...); for the other writes, the
- * CLI's `error` (`self_link`, `unknown_kind`) or its message.
+ * the run is on no item (`exitCode` null: nothing was sent), a refusal's code from an operator
+ * operation (`input_invalid`, `not_permitted`, ...; exit 2), or the CLI's `error` from a
+ * hand-written command (`self_link`, `unknown_kind`, or its message; exit 1).
  */
 export class ItemWriteError extends HostCommandError {
   constructor(
     command: string,
-    exitCode: number,
-    readonly reason: string
+    exitCode: number | null,
+    readonly reason: string,
+    detail: string = reason
   ) {
-    super(command, exitCode, reason);
+    super(command, exitCode, detail);
     this.name = 'ItemWriteError';
-    this.message = `archon ${command} refused: ${reason}`;
+    this.message = `archon ${command} refused: ${detail}`;
   }
 }
 
@@ -410,8 +411,7 @@ export function repository():
 
 /**
  * Write on this run's own item: `--item-of` makes the host resolve the item and its project
- * from the run, so neither the key nor the script's directory can point elsewhere. The writes
- * still on it move to {@link ownItemOperation} as their commands join the operator table.
+ * from the run, so neither the key nor the script's directory can point elsewhere.
  */
 function itemWrite(command: string, args: readonly string[]): Record<string, unknown> {
   const answer = archon(command, ['--item-of', runId(), ...args, '--json']);
@@ -423,24 +423,33 @@ function itemWrite(command: string, args: readonly string[]): Record<string, unk
 }
 
 /**
- * Operator operation `command` on this run's own item: the item `item()` reads, named by its
- * project key and key, so neither the script's directory nor a key it passes can point
- * elsewhere. Returns the operation's result.
+ * Write on this run's own item through an operator operation, which names its item by project
+ * and key: the item is the one {@link item} reads, so neither a key nor the script's directory
+ * can point elsewhere. The one way a script writes on its own item through the operator table;
+ * the writes still on `itemWrite` move here as their commands join the table.
  */
-function ownItemOperation(command: string, flags: readonly string[]): Record<string, unknown> {
+function ownItemWrite(command: string, args: readonly string[]): Record<string, unknown> {
   const own = item();
-  if (own === null) throw new ItemWriteError(command, 1, 'no_item');
-  const { projectKey, key } = own.item;
-  const answer = archon(command, ['--project', projectKey, '--item', key, ...flags, '--json']);
+  if (own === null) throw new ItemWriteError(command, null, 'no_item');
+  const target = ['--project', own.item.projectKey, '--item', own.item.key];
+  const answer = archon(command, [...target, ...args, '--json']);
   const value = isRecord(answer.value) ? answer.value : {};
-  // Exit 0 prints `{ok: true, ...result}`; exit 2, `{ok: false, refusal: {code, message}}`.
   if (answer.code === 0 && value.ok === true) {
+    // The table's envelope; the result is the rest.
     const { ok: _, ...result } = value;
     return result;
   }
-  const refusal = isRecord(value.refusal) ? value.refusal.code : undefined;
-  if (answer.code === 2 && typeof refusal === 'string')
-    throw new ItemWriteError(command, 2, refusal);
+  // Exit 2 is the operation's refusal; exit 1 with an `error` is a usage error.
+  const refusal = isRecord(value.refusal) ? value.refusal : undefined;
+  if (answer.code === 2 && typeof refusal?.code === 'string')
+    throw new ItemWriteError(
+      command,
+      2,
+      refusal.code,
+      `${refusal.code}: ${String(refusal.message)}`
+    );
+  if (answer.code === 1 && typeof value.error === 'string')
+    throw new ItemWriteError(command, 1, value.error);
   throw failed(command, answer);
 }
 
@@ -484,7 +493,7 @@ export function recordMerge(merge: {
 }): ItemMergeRecorded {
   const args = ['--change', merge.change, '--at', merge.at];
   if (typeof merge.commit === 'string') args.push('--commit', merge.commit);
-  return ownItemOperation('item merge-record', args) as ItemMergeRecorded;
+  return ownItemWrite('item merge-record', args) as ItemMergeRecorded;
 }
 
 /**
@@ -513,19 +522,19 @@ export function recordLanding(branch: string): ItemLanding {
  * or may not have been recorded. A container run cannot call it, as it has no host CLI.
  */
 export function recordChange(change: string): ItemChange {
-  return ownItemOperation('item change-record', ['--change', change]) as ItemChange;
+  return ownItemWrite('item change-record', ['--change', change]) as ItemChange;
 }
 
 /**
- * Set what this run's own item is called (`archon workflow title`); setting it again
- * replaces it. Every read of the item returns it beside the key. Throws
- * {@link ItemWriteError} on a refusal (`no_item` when the run is on no item, or a title that
- * is empty or too long), and {@link HostCommandError} when the host gives no answer, in
- * which case the title may or may not have been set.
+ * Set what this run's own item, the one {@link item} reads, is called (`archon item
+ * title-set`); setting it again replaces it. Every read of the item returns it beside the
+ * key. Throws {@link ItemWriteError} on a refusal (`no_item` when the run is on no item,
+ * `input_invalid` for a title that is empty or too long), and {@link HostCommandError} when
+ * the host gives no answer, in which case the title may or may not have been set.
  * A container run cannot call it, as it has no host CLI.
  */
 export function recordTitle(title: string): ItemRead['item'] {
-  return itemWrite('workflow title', ['--text', title]) as ItemRead['item'];
+  return ownItemWrite('item title-set', ['--title', title]).item as ItemRead['item'];
 }
 
 /**

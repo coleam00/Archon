@@ -407,7 +407,7 @@ async function autoApplyWriteBack(
     platform,
     conversationId,
     `✅ Auto-applied ${applied.filesApplied} file(s) to the live folder (${applied.filesDeleted} deleted). ` +
-      '(`container.write_back: auto` — no approval gate.)',
+      '(`container.write_back: auto`: applied without asking.)',
     { workflowId: runId }
   );
   getLog().info({ runId, filesApplied: applied.filesApplied }, 'dag.writeback_auto_applied');
