@@ -9793,6 +9793,54 @@ export interface components {
               status: 'pending' | 'preparing' | 'failed' | 'rejected' | 'unmatched' | 'complete';
               error: string | null;
               retryable: boolean;
+              disposition:
+                | {
+                    /** @enum {string} */
+                    status: 'admitted';
+                    /** Format: uuid */
+                    requestId: string;
+                    /** Format: uuid */
+                    runId: string;
+                  }
+                | {
+                    /** @enum {string} */
+                    status: 'queued';
+                    /** Format: uuid */
+                    requestId: string;
+                    blocker:
+                      | {
+                          /** @enum {string} */
+                          kind: 'run';
+                          /** Format: uuid */
+                          id: string;
+                        }
+                      | {
+                          /** @enum {string} */
+                          kind: 'request';
+                          /** Format: uuid */
+                          id: string;
+                        };
+                  }
+                | {
+                    /** @enum {string} */
+                    status: 'skipped';
+                    /** Format: uuid */
+                    requestId: string;
+                    blocker:
+                      | {
+                          /** @enum {string} */
+                          kind: 'run';
+                          /** Format: uuid */
+                          id: string;
+                        }
+                      | {
+                          /** @enum {string} */
+                          kind: 'request';
+                          /** Format: uuid */
+                          id: string;
+                        };
+                  }
+                | unknown;
             }[];
             unread?: string;
           }[];
@@ -9839,6 +9887,54 @@ export interface components {
           status: 'pending' | 'preparing' | 'failed' | 'rejected' | 'unmatched' | 'complete';
           error: string | null;
           retryable: boolean;
+          disposition:
+            | {
+                /** @enum {string} */
+                status: 'admitted';
+                /** Format: uuid */
+                requestId: string;
+                /** Format: uuid */
+                runId: string;
+              }
+            | {
+                /** @enum {string} */
+                status: 'queued';
+                /** Format: uuid */
+                requestId: string;
+                blocker:
+                  | {
+                      /** @enum {string} */
+                      kind: 'run';
+                      /** Format: uuid */
+                      id: string;
+                    }
+                  | {
+                      /** @enum {string} */
+                      kind: 'request';
+                      /** Format: uuid */
+                      id: string;
+                    };
+              }
+            | {
+                /** @enum {string} */
+                status: 'skipped';
+                /** Format: uuid */
+                requestId: string;
+                blocker:
+                  | {
+                      /** @enum {string} */
+                      kind: 'run';
+                      /** Format: uuid */
+                      id: string;
+                    }
+                  | {
+                      /** @enum {string} */
+                      kind: 'request';
+                      /** Format: uuid */
+                      id: string;
+                    };
+              }
+            | unknown;
         }[];
         unread?: string;
       }[];
@@ -10160,6 +10256,54 @@ export interface components {
               status: 'pending' | 'preparing' | 'failed' | 'rejected' | 'unmatched' | 'complete';
               error: string | null;
               retryable: boolean;
+              disposition:
+                | {
+                    /** @enum {string} */
+                    status: 'admitted';
+                    /** Format: uuid */
+                    requestId: string;
+                    /** Format: uuid */
+                    runId: string;
+                  }
+                | {
+                    /** @enum {string} */
+                    status: 'queued';
+                    /** Format: uuid */
+                    requestId: string;
+                    blocker:
+                      | {
+                          /** @enum {string} */
+                          kind: 'run';
+                          /** Format: uuid */
+                          id: string;
+                        }
+                      | {
+                          /** @enum {string} */
+                          kind: 'request';
+                          /** Format: uuid */
+                          id: string;
+                        };
+                  }
+                | {
+                    /** @enum {string} */
+                    status: 'skipped';
+                    /** Format: uuid */
+                    requestId: string;
+                    blocker:
+                      | {
+                          /** @enum {string} */
+                          kind: 'run';
+                          /** Format: uuid */
+                          id: string;
+                        }
+                      | {
+                          /** @enum {string} */
+                          kind: 'request';
+                          /** Format: uuid */
+                          id: string;
+                        };
+                  }
+                | unknown;
             }[];
             unread?: string;
           };
@@ -10191,6 +10335,54 @@ export interface components {
                       | 'complete';
                     error: string | null;
                     retryable: boolean;
+                    disposition:
+                      | {
+                          /** @enum {string} */
+                          status: 'admitted';
+                          /** Format: uuid */
+                          requestId: string;
+                          /** Format: uuid */
+                          runId: string;
+                        }
+                      | {
+                          /** @enum {string} */
+                          status: 'queued';
+                          /** Format: uuid */
+                          requestId: string;
+                          blocker:
+                            | {
+                                /** @enum {string} */
+                                kind: 'run';
+                                /** Format: uuid */
+                                id: string;
+                              }
+                            | {
+                                /** @enum {string} */
+                                kind: 'request';
+                                /** Format: uuid */
+                                id: string;
+                              };
+                        }
+                      | {
+                          /** @enum {string} */
+                          status: 'skipped';
+                          /** Format: uuid */
+                          requestId: string;
+                          blocker:
+                            | {
+                                /** @enum {string} */
+                                kind: 'run';
+                                /** Format: uuid */
+                                id: string;
+                              }
+                            | {
+                                /** @enum {string} */
+                                kind: 'request';
+                                /** Format: uuid */
+                                id: string;
+                              };
+                        }
+                      | unknown;
                   }[];
                   unread?: string;
                 }[];
@@ -11274,6 +11466,54 @@ export interface components {
             status: 'pending' | 'preparing' | 'failed' | 'rejected' | 'unmatched' | 'complete';
             error: string | null;
             retryable: boolean;
+            disposition:
+              | {
+                  /** @enum {string} */
+                  status: 'admitted';
+                  /** Format: uuid */
+                  requestId: string;
+                  /** Format: uuid */
+                  runId: string;
+                }
+              | {
+                  /** @enum {string} */
+                  status: 'queued';
+                  /** Format: uuid */
+                  requestId: string;
+                  blocker:
+                    | {
+                        /** @enum {string} */
+                        kind: 'run';
+                        /** Format: uuid */
+                        id: string;
+                      }
+                    | {
+                        /** @enum {string} */
+                        kind: 'request';
+                        /** Format: uuid */
+                        id: string;
+                      };
+                }
+              | {
+                  /** @enum {string} */
+                  status: 'skipped';
+                  /** Format: uuid */
+                  requestId: string;
+                  blocker:
+                    | {
+                        /** @enum {string} */
+                        kind: 'run';
+                        /** Format: uuid */
+                        id: string;
+                      }
+                    | {
+                        /** @enum {string} */
+                        kind: 'request';
+                        /** Format: uuid */
+                        id: string;
+                      };
+                }
+              | unknown;
           }[];
           unread?: string;
         };

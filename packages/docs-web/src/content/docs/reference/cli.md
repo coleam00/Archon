@@ -2554,11 +2554,16 @@ write settled the set, and `nothingStarted: true` when it settled the set and no
 matched, so nothing was started (the text says so too). `starts` lists each start the
 settlement wrote, as `{ receiptId, outcome, reason?, bindings, unread? }`: `outcome` is
 `matched` when a binding matched, and otherwise `reason` says why not; each binding is
-`{ bindingId, hostId, workflow, status, error, retryable }`, with `status` where its preparation
-stood when the answer returned: `complete` (prepared), `pending` or `preparing` (waiting for its
-host's next drain), or `failed`, `rejected` or `unmatched` (not started, `error` says why), and
-`retryable` true for a `rejected` binding that recorded its start, which
-[`trigger retry`](#trigger) can start again. The CLI prepares
+`{ bindingId, hostId, workflow, status, error, retryable, disposition }`, with `status` where its
+preparation stood when the answer returned: `complete` (prepared), `pending` or `preparing`
+(waiting for its host's next drain), or `failed`, `rejected` or `unmatched` (not started, `error`
+says why), and `retryable` true for a `rejected` binding that recorded its start, which
+[`trigger retry`](#trigger) can start again. Prepared is not run: `disposition` is what admission
+then decided for a `complete` binding, as its start request reads now, `{ status: "admitted",
+requestId, runId }`, `{ status: "queued", requestId, blocker }` or `{ status: "skipped",
+requestId, blocker }` (under `overlap: skip` it will not run), with `blocker` the
+`{ kind: "run" | "request", id }` it waits behind; null before admission, or when the request
+was withdrawn or does not read. The CLI prepares
 the starts on its own install's hosts before it returns; a server prepares only those on its
 trigger host, so through the API a start on another host reads `pending`. `unread` holds the
 error when a start was written but where it stands could not be read back; the answer still
