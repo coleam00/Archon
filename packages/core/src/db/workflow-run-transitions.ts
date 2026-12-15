@@ -56,7 +56,7 @@ import type { TransactionQuery } from './resource-slots';
 import { decideClaim, runLimitFact } from './start-facts';
 import { decideStart } from '@archon/workflows/start-admission';
 import { placeClaimedRun } from './checkout-claim';
-import { validJson } from './workflow-run-shared';
+import { recordedText } from './item-step';
 import { continuedItem, ensureItem } from './items';
 import { insertWorkflowEvent } from './workflow-events';
 import { assertPublicConversation, ensureWorkflowOriginAnchor } from './workflow-origin-anchor';
@@ -520,12 +520,13 @@ export async function failWorkflowRun(
   // since a run can reach 'running' again carrying a stale stop reason (resume, or a
   // fan-out cancel recovery) and a new failure need not write one. A failed run is not
   // paused at anything, so its last pause cause goes too, and so does an earlier pass's
-  // change size. Clearing inside the patch, not with `jsonRemove` first, keeps the merge the
-  // only reader of stored metadata, so scalar JSONB or malformed text cannot fail the write.
+  // change size. Clearing inside the patch, not with `jsonRemove` first, keeps scalar JSONB
+  // and malformed text from failing the write. The predicates below read the execution claim
+  // and launch token through `recordedText`, which reads text that does not parse as absent.
   const claimPredicate =
     expectedExecutionClaim === undefined
       ? ''
-      : ` AND status IN (${claimed.join(', ')}) AND ${validJson('metadata', dialect.jsonText('metadata', EXECUTION_CLAIM_METADATA_KEY))} ${
+      : ` AND status IN (${claimed.join(', ')}) AND ${recordedText('metadata', EXECUTION_CLAIM_METADATA_KEY)} ${
           expectedExecutionClaim === null
             ? 'IS NULL'
             : `= $${pendingLaunchToken !== undefined ? 4 : 3}`
@@ -542,7 +543,7 @@ export async function failWorkflowRun(
          SET status = 'failed', completed_at = ${dialect.now()}, metadata = ${dialect.jsonMerge('metadata', 2)}
          WHERE id = $1 AND ${
            pendingLaunchToken !== undefined
-             ? `status = 'pending' AND ${dialect.jsonText('metadata', DETACHED_LAUNCH_METADATA_KEY)} = $3`
+             ? `status = 'pending' AND ${recordedText('metadata', DETACHED_LAUNCH_METADATA_KEY)} = $3`
              : `status IN (${[...claimed, "'pending'"].join(', ')})`
          }${pendingOnly ? " AND status = 'pending'" : ''}${claimPredicate}`,
         [
@@ -716,7 +717,7 @@ export async function releaseRunForUnreadableSource(
          SET status = 'paused', last_activity_at = ${dialect.now()},
              metadata = ${dialect.jsonMerge('metadata', 2)}
          WHERE id = $1 AND status = 'running'
-           AND ${dialect.jsonText('metadata', EXECUTION_CLAIM_METADATA_KEY)} ${release.claimId === null ? 'IS NULL' : '= $3'}`,
+           AND ${recordedText('metadata', EXECUTION_CLAIM_METADATA_KEY)} ${release.claimId === null ? 'IS NULL' : '= $3'}`,
         [
           id,
           JSON.stringify(sourceReleaseMetadata(release, new Date().toISOString())),

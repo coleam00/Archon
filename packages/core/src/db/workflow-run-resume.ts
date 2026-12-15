@@ -48,6 +48,7 @@ import {
 import { EXECUTION_OWNER_METADATA_KEY } from '@archon/workflows/schemas/run-metadata';
 import { claimCheckout } from './checkout-claim';
 import { readHoldCover } from './holds';
+import { recordedText } from './item-step';
 import { getDatabase, getDialect, pool } from './connection';
 import {
   addResourceSlotHolder,
@@ -309,7 +310,7 @@ async function casResumeRun(
   if (cursor?.kind !== 'ownerless') {
     resumable = `status IN (${sqlInList(params, RESUMABLE_WORKFLOW_STATUSES)})`;
   } else {
-    const claim = dialect.jsonText('metadata', EXECUTION_CLAIM_METADATA_KEY);
+    const claim = recordedText('metadata', EXECUTION_CLAIM_METADATA_KEY);
     resumable =
       cursor.executionClaim === null
         ? `status = ${running} AND ${claim} IS NULL`
@@ -475,7 +476,7 @@ export async function recoverCancelledFanOutRun(
   use?: CheckoutUse
 ): Promise<CheckoutClaimedRun> {
   const dialect = getDialect();
-  const cancelledReason = dialect.jsonText('metadata', CANCELLED_REASON_METADATA_KEY);
+  const cancelledReason = recordedText('metadata', CANCELLED_REASON_METADATA_KEY);
   const metadataWithoutCancelledReason = dialect.jsonRemove(
     'metadata',
     CANCELLED_REASON_METADATA_KEY

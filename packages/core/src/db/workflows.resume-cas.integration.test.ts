@@ -24,6 +24,7 @@ import {
 import { getTerminalRecord } from '@archon/workflows/terminal-record';
 import type { TokenUsage } from '@archon/providers/types';
 import { isWorkflowWaitContext, readRunStopReason } from '@archon/workflows/schemas/workflow-run';
+import type { OwnerlessResumeCursor } from '@archon/workflows/store';
 import type { GateResolutionEvent } from './workflows';
 import { loggedText } from '../test/mocks/logger';
 
@@ -84,6 +85,7 @@ const {
   resolveAndCancelApprovalGate,
   completeWorkflowRun,
   failWorkflowRun,
+  releaseRunForUnreadableSource,
   WorkflowNotResumableError,
 } = await import('./workflows');
 const { createWorkflowStore } = await import('../workflows/store-adapter');
@@ -187,6 +189,50 @@ describe('resumeWorkflowRun — real SQLite (CAS + orphan recovery)', () => {
 
   test('throws not-found for a missing run', async () => {
     await expect(resumeWorkflowRun('ghost')).rejects.toThrow('Workflow run not found (id: ghost)');
+  });
+
+  describe('an ownerless resume of a running run with malformed metadata', () => {
+    const ownerless = (id: string, executionClaim: string | null): OwnerlessResumeCursor => ({
+      kind: 'ownerless',
+      executionClaim,
+      // Stands in for the lease `startRunLiveOwner` mints; the store only reads these two members.
+      lease: { runId: id, isHeld: () => true } as unknown as OwnerlessResumeCursor['lease'],
+    });
+    const seedMalformed = async (id: string): Promise<void> => {
+      await seed(id, 'running', "datetime('now')");
+      await db.query('UPDATE remote_agent_workflow_runs SET metadata = $1 WHERE id = $2', [
+        'not json{',
+        id,
+      ]);
+    };
+
+    test('reads the text as no execution claim and records a fresh one', async () => {
+      await seedMalformed('resume-malformed-unclaimed');
+
+      const resumed = await resumeWorkflowRun(
+        'resume-malformed-unclaimed',
+        ownerless('resume-malformed-unclaimed', null)
+      );
+
+      expect(resumed.status).toBe('running');
+      expect(typeof resumed.metadata.execution_claim).toBe('string');
+    });
+
+    test('still refuses when the caller expects a specific non-null claim', async () => {
+      await seedMalformed('resume-malformed-claimed');
+
+      await expect(
+        resumeWorkflowRun(
+          'resume-malformed-claimed',
+          ownerless('resume-malformed-claimed', 'claim-of-the-pass')
+        )
+      ).rejects.toBeInstanceOf(WorkflowNotResumableError);
+      const stored = await db.query<{ metadata: string }>(
+        'SELECT metadata FROM remote_agent_workflow_runs WHERE id = $1',
+        ['resume-malformed-claimed']
+      );
+      expect(stored.rows[0]?.metadata).toBe('not json{');
+    });
   });
 });
 
@@ -731,6 +777,65 @@ describe('terminal workflow transitions — real SQLite', () => {
       })
     ).toEqual({ failed: true });
     expect((await getWorkflowRun('terminal-malformed-unclaimed'))?.status).toBe('failed');
+  });
+
+  test('a pending-launch failure reads malformed metadata as a launch token that does not match', async () => {
+    await seed('terminal-malformed-launch', 'pending', "datetime('now')");
+    await db.query('UPDATE remote_agent_workflow_runs SET metadata = $1 WHERE id = $2', [
+      'not json{',
+      'terminal-malformed-launch',
+    ]);
+
+    expect(
+      await failWorkflowRun('terminal-malformed-launch', 'startup failed', {
+        pendingLaunchToken: 'launch-token',
+      })
+    ).toEqual({ failed: false });
+    expect((await getWorkflowRun('terminal-malformed-launch'))?.status).toBe('pending');
+  });
+
+  describe('releaseRunForUnreadableSource with malformed metadata', () => {
+    const release = (claimId: string | null) => ({
+      claimId,
+      nodeId: 'source',
+      error: 'EACCES',
+      retryAt: '2026-01-01T00:00:00.000Z',
+    });
+    const seedMalformed = async (id: string): Promise<void> => {
+      await seed(id, 'running', "datetime('now')");
+      await db.query('UPDATE remote_agent_workflow_runs SET metadata = $1 WHERE id = $2', [
+        'not json{',
+        id,
+      ]);
+    };
+
+    test('reads the text as no execution claim and records the pause and release', async () => {
+      await seedMalformed('release-malformed');
+
+      expect(await releaseRunForUnreadableSource('release-malformed', release(null))).toEqual({
+        released: true,
+      });
+
+      const run = await getWorkflowRun('release-malformed');
+      expect(run?.status).toBe('paused');
+      expect(run?.metadata).toMatchObject({
+        pause_cause: 'source_release',
+        continuation_retry_at: '2026-01-01T00:00:00.000Z',
+        source_release: { nodeId: 'source' },
+      });
+    });
+
+    test('still refuses a release that expects a specific claim', async () => {
+      await seedMalformed('release-malformed-claimed');
+
+      expect(
+        await releaseRunForUnreadableSource(
+          'release-malformed-claimed',
+          release('claim-of-the-pass')
+        )
+      ).toEqual({ released: false });
+      expect((await getWorkflowRun('release-malformed-claimed'))?.status).toBe('running');
+    });
   });
 
   test.each(['not json{', JSON.stringify({ execution_claim: 'other-pass' })])(
