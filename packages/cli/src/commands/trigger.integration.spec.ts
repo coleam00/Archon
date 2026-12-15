@@ -30,12 +30,7 @@ import {
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
 import { operatorOperationCommand } from './operator-operations';
 import { triggerCommand } from './trigger';
-import {
-  workflowGetCommand,
-  workflowLinkCommand,
-  workflowRunCommand,
-  workflowRunsCommand,
-} from './workflow';
+import { workflowGetCommand, workflowRunCommand, workflowRunsCommand } from './workflow';
 
 registerTriggerScratch();
 
@@ -326,12 +321,14 @@ describe('trigger durable execution', () => {
 
     await inProcess(fixture.archonHome, async host => {
       expect(await recordLanding(host, fixture.projectRoot, 'WO-1', 'feat/order')).toBe(0);
+      const codebase = await host.records.codebases.findCodebaseByDefaultCwd(fixture.projectRoot);
       expect(
-        await workflowLinkCommand(
+        await operatorOperationCommand(
           host,
-          fixture.projectRoot,
-          { item: 'member', kind: 'part_of', to: 'WO-1' },
-          false
+          'linkRecord',
+          { project: codebase?.id, item: 'member', kind: 'part_of', to: 'WO-1' },
+          false,
+          process.env
         )
       ).toBe(0);
     });

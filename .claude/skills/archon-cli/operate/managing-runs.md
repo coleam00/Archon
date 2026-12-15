@@ -79,6 +79,7 @@ For reusable alternate setups, prefer a config layer instead of long flag lists
 | Start a stopped run again from its record, as a new run that replaces it | `archon workflow restart --run <run-id>` (or `--project <p> --item <key>`) |
 | Record a decision on an item with no question asked (later stages read it with the answers) | `archon ruling record --project <p> --item <key> --text "<decision>" --json`; read `unreached`: starts already waiting on the item that run without it. `archon ruling withdraw --ruling <id>` withdraws one |
 | Record the branch an item lands on (create it first with `--from`) | `archon landing record --project <p> --item <key> --branch <name> [--from <remote>/main] --json`; every later fresh run on the item, and on its `part_of` members that record none, is cut from it |
+| Link two items of a project (`depends_on`, `part_of`, `duplicate_of`, read from `--item` to `--to`) | `archon link record --project <p> --item <key> --kind <kind> --to <key> --json`; `archon link end --link <id>` ends one |
 | End an item: nothing more happens on it | `archon workflow end --item <key> -- "<reason>"` |
 | Put an item's queued starts ahead of ordinary ones | `archon item priority-set --project <p> --item <key>`; `archon item priority-clear --project <p> --item <key>` removes it |
 | Set what an item is called | `archon item title-set --project <p> --item <key> --title "<title>"` |

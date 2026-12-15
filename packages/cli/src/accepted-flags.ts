@@ -53,9 +53,6 @@ const WORKFLOW_RUN_FLAGS = [
   'internal-resume-run',
 ] as const satisfies Flags;
 
-/** The item writes that name their item by `--item <key>` or `--item-of <run-id>`. */
-const ITEM_TARGET = [CHAT, 'item', 'item-of'] as const satisfies Flags;
-
 /**
  * The non-global flags each command mode reads, by path: the words after `archon`. An operator
  * operation's flags are its declaration's (`operationFlags`), not listed here.
@@ -164,7 +161,6 @@ export const COMMAND_FLAGS: Readonly<Record<string, Flags>> = {
   'workflow event': [CHAT, 'run-id', 'type', 'data'],
   'workflow get': [CHAT, 'events', 'throughput'],
   'workflow items': [CHAT, 'limit', 'since', 'until', 'after'],
-  'workflow link': [...ITEM_TARGET, 'kind', 'to', 'from', 'end', 'as'],
   'workflow list': ['full'],
   'workflow logs': [CHAT, 'follow', 'format'],
   'workflow notice': ['label'],

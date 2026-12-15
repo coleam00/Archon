@@ -4872,7 +4872,7 @@ declare module 'archon:script' {
    * The host refused an item write and wrote nothing. `reason` is a fixed code: `no_item` when
    * the run is on no item (`exitCode` null: nothing was sent), a refusal's code from an operator
    * operation (`input_invalid`, `not_permitted`, ...; exit 2), or the CLI's `error` from a
-   * hand-written command (`self_link`, `unknown_kind`, or its message; exit 1).
+   * hand-written command (its message; exit 1).
    */
   export class ItemWriteError extends HostCommandError {
       readonly reason: string;
@@ -4997,11 +4997,12 @@ declare module 'archon:script' {
       readonly to?: never;
   };
   /**
-   * Record a link (`archon workflow link`) from this run's own item, the one `item()` reads,
-   * to the item `to` names, or to it from the item `from` names. `created` is false when the
-   * same active link was already recorded. Throws {@link ItemWriteError} on a refusal
-   * (`no_item` when the run is on no item), and {@link HostCommandError} when the host gives
-   * no answer, in which case the link may or may not have been recorded.
+   * Record a link (`archon link record`) from this run's own item, the one `item()` reads, to
+   * the item `to` names, or to it from the item `from` names, in the own item's project.
+   * `created` is false when the same active link was already recorded. Throws
+   * {@link ItemWriteError} on a refusal (`no_item` when the run is on no item, `self_link`,
+   * `input_invalid` for a kind that is not one), and {@link HostCommandError} when the host
+   * gives no answer, in which case the link may or may not have been recorded.
    * A container run cannot call it, as it has no host CLI.
    */
   export function linkItem(request: ItemLinkRequest): ItemLink & {

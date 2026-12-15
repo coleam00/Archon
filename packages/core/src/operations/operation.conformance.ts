@@ -29,6 +29,7 @@ import { itemRecordConformance } from './item-record-operations.conformance';
 import { holdConformance } from './hold-operations.conformance';
 import { rulingConformance } from './ruling-operations.conformance';
 import { landingConformance } from './landing-operations.conformance';
+import { linkConformance } from './link-operations.conformance';
 import {
   depsOf,
   invokeOperation,
@@ -104,6 +105,7 @@ const FIXTURES: readonly ((host: ConformanceHost) => void)[] = [
   itemRecordConformance,
   rulingConformance,
   landingConformance,
+  linkConformance,
   homeBackupConformance,
   holdConformance,
   permissionConformance,
@@ -273,6 +275,7 @@ export function runOperatorConformance(
         rulings: { store },
         itemRecords: { store },
         landings: { store },
+        links: { store },
         holds: { store, codebases: records.codebases },
         install: {
           engineVersion: 'conformance',

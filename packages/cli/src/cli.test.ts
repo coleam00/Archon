@@ -1928,13 +1928,10 @@ mock.module(bundledPath, () => ({ ...bundled, BUNDLED_IS_BINARY: true }));
     }
   });
 
-  it('lets --item-of reads and writes past the git gate: they act on the run, not the directory', async () => {
+  it('lets the --item-of read past the git gate: it acts on the run, not the directory', async () => {
     const outside = mkdtempSync(join(tmpdir(), 'archon-item-of-outside-'));
     try {
-      const forms: [string[], string][] = [
-        [['runs'], 'not_found'],
-        [['link', '--kind', 'part_of', '--to', 'parent'], 'no_item'],
-      ];
+      const forms: [string[], string][] = [[['runs'], 'not_found']];
       for (const [[subcommand, ...rest], error] of forms) {
         const { envelope } = await jsonError([
           'workflow',
