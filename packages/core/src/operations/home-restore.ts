@@ -201,7 +201,7 @@ function installHeld({ setBy, setAt }: { setBy: string; setAt: string }) {
     code: 'install_held',
     setBy,
     setAt,
-    message: `The install hold is set (by ${setBy} at ${setAt}): an \`archon update\`, a restore or an operator holds the install, and restore cannot tell whether that process still runs. If none does, lift it with \`archon hold lift\` and run restore again.`,
+    message: `The install hold is set (by ${setBy} at ${setAt}): an \`archon update\`, a restore or an operator holds the install, and restore cannot tell whether that process still runs. If none does, withdraw it with \`archon hold withdraw\` and run restore again.`,
   });
 }
 
@@ -435,7 +435,7 @@ async function stage(backup: string, work: string, staged: string, inHome: Manif
  * Claim the store for the swap. With a store, set the install hold, the engine's word that this
  * process owns the install, and check again that nothing started while the backup was staged.
  * Then, with this process's connection closed, check that no connection has the store open. On a
- * refusal `work` is removed and the hold lifted, only when this restore set it: a hold someone
+ * refusal `work` is removed and the hold withdrawn, only when this restore set it: a hold someone
  * else set stays theirs. Otherwise the hold stays in the store the swap replaces, which nothing
  * opens again. The connection is closed either way.
  */
@@ -450,7 +450,7 @@ async function claimStore(deps: HomeBackupDeps, actor: RunActor, work: string, h
       setBy: holder(actor),
       reason: 'archon home restore',
     });
-    // An already set hold comes back with its own setter's set id, which is not ours to lift.
+    // An already set hold comes back with its own setter's set id, which is not ours to withdraw.
     setId = set.alreadySet ? null : set.setId;
     refused = set.alreadySet
       ? installHeld(set.hold)
@@ -459,7 +459,7 @@ async function claimStore(deps: HomeBackupDeps, actor: RunActor, work: string, h
   }
   refused ??= await storeInUseRefusal();
   if (refused && setId !== null) {
-    await storeReader().deps.store.liftHold(INSTALL, { setId });
+    await storeReader().deps.store.withdrawHold(INSTALL, { setId });
     await closeDatabase();
   }
   if (refused) await discard(work);

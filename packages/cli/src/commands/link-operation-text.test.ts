@@ -28,7 +28,7 @@ test('a record says whether the link is new, and what it says', async () => {
 });
 
 test('an end names the link it ended', async () => {
-  expect(await LINK_OPERATION_TEXT.linkEnd.text({ link: { ...link, ended: act } }, store)).toBe(
-    'Link link-1 ended: issue-1 part_of WO-1.'
-  );
+  expect(
+    await LINK_OPERATION_TEXT.linkWithdraw.text({ link: { ...link, ended: act } }, store)
+  ).toBe('Link link-1 ended: issue-1 part_of WO-1.');
 });

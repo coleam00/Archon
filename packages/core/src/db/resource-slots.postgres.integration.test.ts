@@ -432,7 +432,7 @@ describe.skipIf(!baseUrl)('resource slot holders — real Postgres behavior', ()
       gate = undefined;
       resume();
       await set?.catch(() => undefined);
-      await hold.liftHold({ scope: 'install' });
+      await hold.withdrawHold({ scope: 'install' });
     }
   });
 
@@ -456,7 +456,7 @@ describe.skipIf(!baseUrl)('resource slot holders — real Postgres behavior', ()
       gate = undefined;
       resume();
       await set?.catch(() => undefined);
-      await hold.liftHold({ scope: 'install' });
+      await hold.withdrawHold({ scope: 'install' });
     }
   });
 
@@ -501,7 +501,7 @@ describe.skipIf(!baseUrl)('resource slot holders — real Postgres behavior', ()
     } finally {
       gate = undefined;
       resume();
-      await hold.liftHold({ scope: 'install' });
+      await hold.withdrawHold({ scope: 'install' });
       await writeRunLimit(undefined);
     }
   });
@@ -552,7 +552,7 @@ describe.skipIf(!baseUrl)('resource slot holders — real Postgres behavior', ()
       await expect(transitions.claimPendingWorkflowRun(id)).rejects.toBeInstanceOf(StartHeldError);
     } finally {
       await writeRunLimit(undefined);
-      await hold.liftHold({ scope: 'install' });
+      await hold.withdrawHold({ scope: 'install' });
     }
   });
 

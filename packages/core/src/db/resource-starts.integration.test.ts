@@ -2037,7 +2037,7 @@ test('a run end prepares every start it caused, past one page of receipts and on
   );
 });
 
-// A hold lift drains each host once; a CLI-only host has no later pass to pick up the rest.
+// A withdrawn hold drains each host once; a CLI-only host has no later pass to pick up the rest.
 test('a host pass prepares every pending binding of its host, past one page', async () => {
   const { createSqlWorkflowHost } = await import('../workflows/sql-host');
   const { drainResourceStartHost } = await import('../workflows/resource-start-host');

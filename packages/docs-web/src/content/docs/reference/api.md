@@ -575,7 +575,7 @@ started it, whichever surface answered; a container run is the exception, and th
 | GET | `/api/hold/list` | Every [hold](/reference/cli/#hold) set, on the install, a project or an item, and every allow, as `archon hold list --json` prints them: `{ holds, allows }`, for any caller |
 | POST | `/api/hold/set` | Hold new runs on the install, a project or an item, from `{ project?, item?, reason? }`: no `project` is the install; `item` needs `project`. 200 with `{ hold, alreadySet }`; a hold already set is kept as it was. A refusal otherwise, as below |
 | POST | `/api/hold/allow` | Allow a project, or an item in it, through every broader hold that keeps it, from `{ project, item?, reason? }`, then drains this server's resource-start host, so a start the allow opens starts at once. 200 with `{ allows, alreadySet, stillHeld, waitingHosts, drainedHosts, failures, undrainedHosts }`; a refusal otherwise, as below |
-| POST | `/api/hold/lift` | Lift the hold set on the install, a project or an item, with the allows that excepted it, or the scope's allows, from `{ project?, item? }`, then drains this server's resource-start host, so a start the lift opens starts at once. 200 with `{ lifted: "hold", hold, allows, ... }` or `{ lifted: "allow", allows, ... }`, each with `stillHeld`, `waitingHosts`, `drainedHosts`, `failures` and `undrainedHosts`; a refusal otherwise, as below |
+| POST | `/api/hold/withdraw` | Withdraw the hold set on the install, a project or an item, with the allows that excepted it, or the scope's allows, from `{ project?, item? }`, then drains this server's resource-start host, so a start the withdrawal opens starts at once. 200 with `{ withdrawn: "hold", hold, allows, ... }` or `{ withdrawn: "allow", allows, ... }`, each with `stillHeld`, `waitingHosts`, `drainedHosts`, `failures` and `undrainedHosts`; a refusal otherwise, as below |
 | GET | `/api/capacity/list` | How many runs each resource admits at once, as `archon capacity list --json` prints it ([capacity](/reference/cli/#capacity)): `{ resources }`, each with its `limit`, the `source` of that limit (`install_config` or `start`), its live `holders` and the `queued` starts a drain considers, in drain order (a start a hold keeps is left out). `resource` reads one. Anyone may read it |
 | POST | `/api/capacity/set` | Set how many runs a resource admits at once, from `{ resource, limit }`: writes `concurrency.resources.<resource>` in the install config, then drains this server's resource-start host, so a queued start that now fits starts at once. Lowering it ends no run. 200 with `{ resource, limit, previous, drainedHosts, failures, slot, undrainedHosts }`, as `archon capacity set --json` prints it; a refusal otherwise, as below |
 | GET | `/api/items` | Read the [item](/reference/cli/#items) named by `key` in `project`: its runs, open waits, open questions, answers with rulings, links, and its end while it holds, as `archon workflow runs --item --json` prints them; 404 when nothing has named the key. `project` takes a registered project's codebase id, codebase name or project key; any other is 400, so a mistyped project never reads as no item |
@@ -587,11 +587,11 @@ started it, whichever surface answered; a container run is the exception, and th
 | POST | `/api/ruling/withdraw` | Withdraw a ruling by its id, from `{ ruling }`. The ruling stays in the item read with `withdrawn` set. 200 with `{ ruling, item, unreached }`, as `archon ruling withdraw --json` prints it, `unreached` naming the waiting starts caused after the ruling was recorded and before it was withdrawn, which still carry it. A refusal otherwise, as below |
 | POST | `/api/item/end` | [End](/reference/cli/#item-end) an item, from `{ project, item, reason }`: nothing more will happen on it, so its stop and the refused starts already on it leave the attention queue and the item read shows the end under `ended` until a step created or resumed on the item since, or a queued start of a step, opens it again. Never writes an item. 200 with `{ end, item, refusedStarts }`, as `archon item end --json` prints it: `refusedStarts` lists those refused starts, which leave attention while the end holds; a start refused after the end is listed as usual. A refusal otherwise, as below |
 | POST | `/api/link/record` | Record a [link](/reference/cli/#link) from one item of a project to another, from `{ project, item, kind, to }`: `kind` is `depends_on`, `part_of` or `duplicate_of`, read from `item` to `to`. Writes either item if nothing named it yet. 200 with `{ link, created }`, as `archon link record --json` prints it; `created` is false when the same active link was already recorded. A refusal otherwise, as below |
-| POST | `/api/link/end` | End a link by its id, from `{ link, project? }`; with `project`, only a link from an item of that project. The link stays in both items' reads with `ended` set. 200 with `{ link }`, as `archon link end --json` prints it; a refusal otherwise, as below |
+| POST | `/api/link/withdraw` | Withdraw a link by its id, from `{ link, project? }`; with `project`, only a link from an item of that project. The link stays in both items' reads with `ended` set. 200 with `{ link }`, as `archon link withdraw --json` prints it; a refusal otherwise, as below |
 | POST | `/api/item/config-set` | Set the [run config](/reference/cli/#workflow-config) an item runs on from its next start, from `{ project, item?, config }`: the item `item` names, or without it every open item of `project`. `config` is an absolute path to a run config file, read where the server runs. Runs in progress and queued starts keep theirs. 200 with `{ items, unread }`, as `archon workflow config --json` prints it; a refusal otherwise, as below |
 | POST | `/api/item/title-set` | Set what an [item](/reference/cli/#item) is called, from `{ project, item, title }`; setting it again replaces it. Writes the item if nothing named it yet. 200 with `{ item }`, the item as `{ id, projectKey, key, title }`, as `archon item title-set --json` prints it; a refusal otherwise, as below |
 | POST | `/api/item/priority-set` | Give an [item](/reference/cli/#item) priority, from `{ project, item }`: its queued starts, and those of items `part_of` it, go ahead of ordinary queued starts at the next drain. Writes the item if nothing named it yet. 200 with `{ item, priority }`, as `archon item priority-set --json` prints it; a refusal otherwise, as below |
-| POST | `/api/item/priority-clear` | Clear an [item](/reference/cli/#item)'s own priority, from `{ project, item }`. 200 with `{ item, priority }`, `priority` what it still has through the items it is `part_of`, or null; a refusal otherwise, as below |
+| POST | `/api/item/priority-withdraw` | Withdraw an [item](/reference/cli/#item)'s own priority, from `{ project, item }`. 200 with `{ item, priority }`, `priority` what it still has through the items it is `part_of`, or null; a refusal otherwise, as below |
 
 `GET /api/attention/get`, `POST /api/attention/answer`, `POST /api/attention/withdraw` and
 `POST /api/attention/label` are the attention operations `archon workflow attention --ref`,
@@ -625,8 +625,8 @@ way: 404 for `unknown_project` and `unknown_item` (a key that names no item is n
 nothing was written) and `input_invalid` (a `config` that is not an absolute path included);
 403 for `not_permitted` (a signed-in user who is not an admin).
 
-`POST /api/item/title-set`, `POST /api/item/priority-set` and `POST /api/item/priority-clear` are
-the operations `archon item title-set`, `item priority-set` and `item priority-clear` call, and
+`POST /api/item/title-set`, `POST /api/item/priority-set` and `POST /api/item/priority-withdraw` are
+the operations `archon item title-set`, `item priority-set` and `item priority-withdraw` call, and
 refuse the same way: 404 for `unknown_project`, and for `unknown_item` on a clear (a clear never
 writes an item); 400 for `project_ambiguous` and `input_invalid` (a blank or too long title
 included); 403 for `not_permitted` (only the operator side or an admin may write an item, since
@@ -662,8 +662,8 @@ auth every HTTP end is refused this way: end the item with `archon item end --as
 is active or waiting; 403 for `not_permitted` (only the operator side or an admin may end an
 item).
 
-`POST /api/link/record` and `POST /api/link/end` are the operations `archon link record` and
-`link end` call, and refuse the same way: 404 for `unknown_project`, `unknown_link` and
+`POST /api/link/record` and `POST /api/link/withdraw` are the operations `archon link record` and
+`link withdraw` call, and refuse the same way: 404 for `unknown_project`, `unknown_link` and
 `outside_project` (the link is from an item of another project than the one named); 409 for
 `already_ended`; 400 for `project_ambiguous`, `self_link` (both keys name one item) and
 `input_invalid` (a kind that is not one of the three included); 403 for `not_permitted` (only
@@ -671,9 +671,9 @@ the operator side or an admin may link, since a link reaches other items). The b
 `as`, as for rulings.
 
 The `/api/hold/*` routes are the hold operations `archon hold list`, `hold set`, `hold allow` and
-`hold lift` call, with the same results ([fields](/reference/cli/#hold)). `project` takes a codebase
-id, a codebase name or a project key. Only the operator or an admin may set, allow or lift; anyone
-may list. A hold is recorded as set by the caller's user id, or for the operator by `"api"`. A lift
+`hold withdraw` call, with the same results ([fields](/reference/cli/#hold)). `project` takes a codebase
+id, a codebase name or a project key. Only the operator or an admin may set, allow or withdraw; anyone
+may list. A hold is recorded as set by the caller's user id, or for the operator by `"api"`. A withdrawal
 or an allow then drains the server's own trigger host, as `POST /api/capacity/set` does, so a
 start it opened there starts at once: `stillHeld` is each waiting start it took a hold from that
 another hold still keeps, `waitingHosts` each host with a start no hold keeps, `drainedHosts` the
@@ -682,8 +682,8 @@ host whose drain ran, `failures` a drain that failed, which leaves the write sta
 host's own drain. A failure's `error` gives the reasons behind it, redacted, as the CLI prints them.
 A refusal answers `{ error, refusal: { code, message, ... } }`: 404 for
 `unknown_project`; 403 for `not_permitted`; 409 for `allowed` (the scope is allowed through a
-broader hold: lift the allow first), `held` (an allow on a scope held itself), `not_held` (an allow
-on a scope no broader hold keeps) and `nothing_to_lift`; 400 for `project_ambiguous` (a name two
+broader hold: withdraw the allow first), `held` (an allow on a scope held itself), `not_held` (an allow
+on a scope no broader hold keeps) and `nothing_to_withdraw`; 400 for `project_ambiguous` (a name two
 projects share; `candidates` lists each `{ id, name }`) and `input_invalid` (an item key over 200 characters included). A caller whose
 user record cannot be looked up gets 503.
 

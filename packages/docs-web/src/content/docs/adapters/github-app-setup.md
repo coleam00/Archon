@@ -232,7 +232,7 @@ The helper and the `gh` shim send the process's `ARCHON_GIT_CREDENTIAL`, and the
 
 A refusal answers `403` and logs `git_credential.refused` with the reason, the run id and the repository, never the credential.
 
-A run started by an older Archon has no stored hash, so it gets no token until it is resumed. To update without that gap, set the [install hold](/guides/workflow-triggers/#hold-all-new-starts-on-an-install), let running runs finish, update, then lift the hold.
+A run started by an older Archon has no stored hash, so it gets no token until it is resumed. To update without that gap, set the [install hold](/guides/workflow-triggers/#hold-all-new-starts-on-an-install), let running runs finish, update, then withdraw the hold.
 
 This binds a token request to the run that makes it. It is not isolation: agents run as the same operating-system user as the server, and that user can read another process's environment, so a hostile process on the host could present another run's credential. Only [container isolation](/guides/container-isolation/) separates processes.
 

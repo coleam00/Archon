@@ -2,7 +2,7 @@
 import { declareOperations } from '../operation-names';
 import { ITEM_SCOPE, ITEM_TARGET } from './item-target';
 
-/** Why `--chat-project-id` does not apply to ending a link. */
+/** Why `--chat-project-id` does not apply to withdrawing a link. */
 const LINK_SCOPE = 'a link: its id names one link across the install; --project scopes it.';
 
 export const linkDeclarations = declareOperations({
@@ -38,9 +38,9 @@ export const linkDeclarations = declareOperations({
       failure: 'Failed to record the link',
     },
   },
-  linkEnd: {
+  linkWithdraw: {
     resource: 'link',
-    action: 'end',
+    action: 'withdraw',
     permission: 'admin',
     cli: {
       takesAs: true,
@@ -49,7 +49,7 @@ export const linkDeclarations = declareOperations({
           kind: 'string',
           required: true,
           value: '<id>',
-          description: 'The link to end, by its id',
+          description: 'The link to withdraw, by its id',
         },
         project: {
           kind: 'string',
@@ -61,8 +61,8 @@ export const linkDeclarations = declareOperations({
     },
     http: {
       method: 'post',
-      summary: 'End a link between items, keeping its record',
-      failure: 'Failed to end the link',
+      summary: 'Withdraw a link between items, keeping its record',
+      failure: 'Failed to withdraw the link',
     },
   },
 });

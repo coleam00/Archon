@@ -10,10 +10,10 @@ const hold = {
   reason: null,
 };
 
-test('a lift says drained only of the hosts whose drain ran, and names the retry for one that failed', async () => {
-  const text = await HOLD_OPERATION_TEXT['holdLift'].text(
+test('a withdrawal says drained only of the hosts whose drain ran, and names the retry for one that failed', async () => {
+  const text = await HOLD_OPERATION_TEXT['holdWithdraw'].text(
     {
-      lifted: 'hold',
+      withdrawn: 'hold',
       hold,
       allows: [],
       stillHeld: [],

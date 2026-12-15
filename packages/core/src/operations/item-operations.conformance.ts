@@ -52,7 +52,7 @@ export function itemConformance(host: ConformanceHost): void {
     test('a project key no codebase is registered as is refused on a write and a read, writing nothing', async () => {
       const target = { project: 'acem/web', item: 'issue-1' };
       expect(await call('itemPrioritySet', target)).toEqual(refused('unknown_project'));
-      expect(await call('itemPriorityClear', target)).toEqual(refused('unknown_project'));
+      expect(await call('itemPriorityWithdraw', target)).toEqual(refused('unknown_project'));
       // The item read behind every run verb: a typo is not "no item".
       expect(await call('runCancel', target)).toEqual(refused('unknown_project'));
       expect(await host.store.getItemRuns('acem/web', 'issue-1')).toBeNull();
@@ -66,7 +66,7 @@ export function itemConformance(host: ConformanceHost): void {
       });
     });
 
-    test("priority set and clear: a member keeps its work order's, and clearing creates no item", async () => {
+    test("priority set and withdraw: a member keeps its work order's, and withdrawing creates no item", async () => {
       const key = await projectKey();
       const target = (item: string) => ({ project: 'conformance', item });
       expect(await call('itemPrioritySet', target('order'))).toEqual({
@@ -95,21 +95,21 @@ export function itemConformance(host: ConformanceHost): void {
       });
 
       // A member's own clear leaves what its work order gives it.
-      expect(await call('itemPriorityClear', target('member'))).toEqual({
+      expect(await call('itemPriorityWithdraw', target('member'))).toEqual({
         ok: true,
         result: {
           item: { projectKey: key, key: 'member' },
           priority: { own: false, inheritedFrom: [order] },
         },
       });
-      expect(await call('itemPriorityClear', target('order'))).toEqual({
+      expect(await call('itemPriorityWithdraw', target('order'))).toEqual({
         ok: true,
         result: { item: { projectKey: key, key: 'order' }, priority: null },
       });
       const memberId = (await host.store.getItemRuns(key, 'member'))?.item.id ?? '';
       expect(await host.store.getItemPriority(memberId)).toBeNull();
 
-      expect(await call('itemPriorityClear', target('never-named'))).toEqual(
+      expect(await call('itemPriorityWithdraw', target('never-named'))).toEqual(
         refused('unknown_item')
       );
       expect(await host.store.getItemRuns(key, 'never-named')).toBeNull();

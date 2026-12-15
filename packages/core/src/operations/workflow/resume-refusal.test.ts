@@ -18,7 +18,7 @@ test('a held checkout and a held item are different refusals, each naming its ho
   });
 });
 
-test('a hold refuses a resume until it is lifted, and a wake pass tries again', () => {
+test('a hold refuses a resume until it is withdrawn, and a wake pass tries again', () => {
   const hold = {
     id: 'install',
     target: { scope: 'install' as const },

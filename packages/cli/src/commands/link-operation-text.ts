@@ -1,5 +1,5 @@
 /**
- * How `link record` and `link end` read as CLI text: the link's id and what it says. The
+ * How `link record` and `link withdraw` read as CLI text: the link's id and what it says. The
  * commands themselves are the operator table's (`./operator-operations`).
  */
 import type { linkOperationEntries } from '@archon/core/operations/link-operations';
@@ -19,5 +19,5 @@ export const LINK_OPERATION_TEXT: {
         ? `Link ${link.id} recorded: ${fact(link)}.`
         : `Link ${link.id} already recorded: ${fact(link)}.`,
   },
-  linkEnd: { text: async ({ link }) => `Link ${link.id} ended: ${fact(link)}.` },
+  linkWithdraw: { text: async ({ link }) => `Link ${link.id} ended: ${fact(link)}.` },
 };

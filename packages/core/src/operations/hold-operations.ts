@@ -1,12 +1,12 @@
 /**
  * The hold operations: set a hold on the install, a project or an item, allow a project or
- * item through every broader hold that keeps it, lift either, and list them. Each is the
+ * item through every broader hold that keeps it, withdraw either, and list them. Each is the
  * implementation of its declaration in `./operator-declarations`; the operator table
  * (`./operator-operations`) holds them, and every surface reaches them through it.
  *
  * This module is the one place that turns an operator's `project` and `item` into a hold
  * target; who may write a hold is declared (`admin`) and checked by the operator table. What
- * a hold keeps stays the store's (`keepingHolds`). A lift or allow then drains the queued starts this process drains
+ * a hold keeps stays the store's (`keepingHolds`). A withdrawal or allow then drains the queued starts this process drains
  * (`drainQueuedStarts`, which each surface supplies, as for a capacity change), so what the
  * write opened starts at once; a failed drain is reported and never fails the write.
  */
@@ -49,13 +49,13 @@ import {
 
 /**
  * What the hold operations read and write: the store's holds, the registered projects a
- * target names, and the drain a lift or allow runs once it is written.
+ * target names, and the drain a withdrawal or allow runs once it is written.
  */
 export type HoldDeps = QueuedStartDrainDeps & {
   holds: {
     store: Pick<
       IWorkflowStore,
-      'setHold' | 'allowHold' | 'liftHold' | 'listHolds' | 'listHeldStarts'
+      'setHold' | 'allowHold' | 'withdrawHold' | 'listHolds' | 'listHeldStarts'
     >;
     codebases: Pick<IWorkflowHostStore['codebases'], 'listCodebases'>;
   };
@@ -67,16 +67,16 @@ export const holdRefusalSchema = z.discriminatedUnion('code', [
   /** No registered project has the id, name or project key `project` names. */
   unknownProjectRefusalSchema,
   projectAmbiguousRefusalSchema,
-  /** Only the operator or an admin may set, allow or lift a hold. */
+  /** Only the operator or an admin may set, allow or withdraw a hold. */
   notPermittedRefusalSchema,
-  /** A hold on a scope an allow opens: lift the allow first. */
+  /** A hold on a scope an allow opens: withdraw the allow first. */
   z.object({ code: z.literal('allowed'), message }),
-  /** An allow on a scope that is held itself: lift its hold instead. */
+  /** An allow on a scope that is held itself: withdraw its hold instead. */
   z.object({ code: z.literal('held'), message }),
   /** An allow on a scope no broader hold keeps. */
   z.object({ code: z.literal('not_held'), message }),
-  /** A lift of a scope that has no hold and no allow. */
-  z.object({ code: z.literal('nothing_to_lift'), message }),
+  /** A withdrawal of a scope that has no hold and no allow. */
+  z.object({ code: z.literal('nothing_to_withdraw'), message }),
   inputInvalidRefusalSchema,
 ]);
 export type HoldRefusal = z.infer<typeof holdRefusalSchema>;
@@ -90,14 +90,14 @@ export const holdRefusals = refusalSet({
     allowed: 'conflict',
     held: 'conflict',
     not_held: 'conflict',
-    nothing_to_lift: 'conflict',
+    nothing_to_withdraw: 'conflict',
     input_invalid: 'invalid',
   },
   described: {
     unknown: 'No registered project matches the project named',
-    forbidden: 'Only the operator or an admin may set, allow or lift a hold',
+    forbidden: 'Only the operator or an admin may set, allow or withdraw a hold',
     conflict:
-      'The holds refuse the request: the scope is allowed, held itself, kept by no broader hold, or has nothing to lift',
+      'The holds refuse the request: the scope is allowed, held itself, kept by no broader hold, or has nothing to withdraw',
     invalid: 'The request does not fit: the input does not match, or the project name is ambiguous',
   },
 });
@@ -214,7 +214,7 @@ export function openedBy(
 }
 
 /**
- * What a lift or allow left and started: `stillHeld` and `waitingHosts` as `openedBy` reads
+ * What a withdrawal or allow left and started: `stillHeld` and `waitingHosts` as `openedBy` reads
  * them at the write, then the hosts the drain after it drained, the drains that failed, and
  * `undrainedHosts`: the `waitingHosts` that drain did not cover, which wait for their own
  * host's drain.
@@ -326,43 +326,43 @@ const holdAllow = operation(operatorDeclarations.holdAllow, {
   },
 });
 
-export const liftHoldInputSchema = z
+export const withdrawHoldInputSchema = z
   .strictObject({ project: projectField.optional(), item: holdItemField })
   .refine(itemHasProject, ITEM_NEEDS_PROJECT);
 
 /**
- * What a lift removed: the scope's hold with the allows that excepted it (`hold`), or the
+ * What a withdrawal removed: the scope's hold with the allows that excepted it (`hold`), or the
  * scope's allows (`allow`), and what that left.
  */
-export const liftHoldResultSchema = z.discriminatedUnion('lifted', [
+export const withdrawHoldResultSchema = z.discriminatedUnion('withdrawn', [
   z.object({
-    lifted: z.literal('hold'),
+    withdrawn: z.literal('hold'),
     hold: holdSchema,
     allows: z.array(holdAllowSchema),
     ...opened,
   }),
-  z.object({ lifted: z.literal('allow'), allows: z.array(holdAllowSchema), ...opened }),
+  z.object({ withdrawn: z.literal('allow'), allows: z.array(holdAllowSchema), ...opened }),
 ]);
 
-/** Lift the scope's hold, with the allows that excepted it, or the scope's allows. */
-const holdLift = operation(operatorDeclarations.holdLift, {
-  input: liftHoldInputSchema,
-  result: liftHoldResultSchema,
+/** Withdraw the scope's hold, with the allows that excepted it, or the scope's allows. */
+const holdWithdraw = operation(operatorDeclarations.holdWithdraw, {
+  input: withdrawHoldInputSchema,
+  result: withdrawHoldResultSchema,
   refusals: {
     set: holdRefusals,
-    codes: ['unknown_project', 'project_ambiguous', 'nothing_to_lift'],
+    codes: ['unknown_project', 'project_ambiguous', 'nothing_to_withdraw'],
   },
   run: async (deps, input) => {
     const resolved = await holdTarget(deps, input);
     if (!resolved.ok) return resolved;
     const before = await deps.holds.store.listHeldStarts();
-    const lifted = await deps.holds.store.liftHold(resolved.target);
-    if (lifted.lifted === null)
+    const withdrawn = await deps.holds.store.withdrawHold(resolved.target);
+    if (withdrawn.withdrawn === null)
       return refuse({
-        code: 'nothing_to_lift',
+        code: 'nothing_to_withdraw',
         message: `Nothing is held or allowed on ${describeHoldTarget(resolved.target)}.`,
       });
-    return { ok: true, result: { ...lifted, ...(await startOpened(deps, before)) } };
+    return { ok: true, result: { ...withdrawn, ...(await startOpened(deps, before)) } };
   },
 });
 
@@ -378,6 +378,6 @@ const holdList = operation(operatorDeclarations.holdList, {
 export const holdOperationEntries = {
   holdSet,
   holdAllow,
-  holdLift,
+  holdWithdraw,
   holdList,
 } as const;

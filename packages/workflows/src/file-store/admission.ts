@@ -190,7 +190,7 @@ export function createFileAdmissionStore(
     allowHold: async () => {
       throw new FileStoreUnsupportedError('hold');
     },
-    liftHold: async () => ({ lifted: null }),
+    withdrawHold: async () => ({ withdrawn: null }),
     holdsKeeping: async () => [],
     listHeldStarts: async () => [],
     listHeldItemStarts: async () => [],
