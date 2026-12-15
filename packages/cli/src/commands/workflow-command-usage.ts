@@ -24,9 +24,3 @@ export const WORKFLOW_LANDING_USAGE =
 
 export const WORKFLOW_CHANGE_USAGE =
   'Usage: archon workflow change --item <key>|--item-of <run-id> --change <ref> [--json]';
-
-export const WORKFLOW_TITLE_USAGE =
-  'Usage: archon workflow title --item <key>|--item-of <run-id> --text <title> [--json]';
-
-export const WORKFLOW_PRIORITY_USAGE =
-  'Usage: archon workflow priority --item <key>|--item-of <run-id> [--clear] [--json]';

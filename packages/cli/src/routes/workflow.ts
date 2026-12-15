@@ -460,28 +460,6 @@ export async function runWorkflowChange(route: WorkflowRoute): Promise<number> {
   );
 }
 
-export async function runWorkflowTitle(route: WorkflowRoute): Promise<number> {
-  const { positionals, values, json, commands, effectiveCwd } = route;
-  const target = itemTarget(values);
-  const text = values.text as string | undefined;
-  if (target === undefined || text === undefined || positionals[2] !== undefined)
-    return await fail(json, commands.WORKFLOW_TITLE_USAGE);
-  return await commands.workflowTitleCommand(route.host, effectiveCwd, { ...target, text }, json);
-}
-
-export async function runWorkflowPriority(route: WorkflowRoute): Promise<number> {
-  const { positionals, values, json, commands, effectiveCwd } = route;
-  const target = itemTarget(values);
-  if (target === undefined || positionals[2] !== undefined)
-    return await fail(json, commands.WORKFLOW_PRIORITY_USAGE);
-  return await commands.workflowPriorityCommand(
-    route.host,
-    effectiveCwd,
-    { ...target, clear: values.clear === true },
-    json
-  );
-}
-
 const EVENT_EMIT_USAGE = 'Usage: archon workflow event emit --run-id <run-id> --type <event-type>';
 
 export async function runWorkflowEvent(route: WorkflowRoute): Promise<number> {

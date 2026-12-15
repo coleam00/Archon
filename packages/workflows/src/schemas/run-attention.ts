@@ -74,7 +74,7 @@ export function replaceStreamToolCallAttention(
  * reader: a run an older version paused at a removed pause shape is offered only
  * `abandon`, while the others may also be resumed.
  *
- * `malformed_tool_call_attention`, `malformed_gate` (paused with nothing recorded),
+ * `malformed_tool_call_attention`, `paused_without_wait` (paused with nothing recorded),
  * `removed_approval_gate`, `wait_without_pause_id` and `source_release_not_continued` come
  * from `runAttention` itself; `continuation_given_up` from the host that gave up on a run.
  * `child_run_missing` and `child_chain_too_deep` can only be produced by a reader that
@@ -83,7 +83,7 @@ export function replaceStreamToolCallAttention(
  */
 export const runAttentionUnreadableReasonSchema = z.enum([
   'malformed_tool_call_attention',
-  'malformed_gate',
+  'paused_without_wait',
   'removed_approval_gate',
   'wait_without_pause_id',
   'child_run_missing',
@@ -334,7 +334,7 @@ function removedPauseAttention(run: RunAttentionInput): RunAttention {
         'removed_approval_gate',
         'paused by an older version at an approval gate, which 0.20 removed'
       )
-    : unreadableAttention(run.id, 'malformed_gate', 'paused with no durable wait recorded');
+    : unreadableAttention(run.id, 'paused_without_wait', 'paused with no durable wait recorded');
 }
 
 /**

@@ -52,7 +52,7 @@ describe('run action authorization precedes effects and state validation', () =>
           reclaimContainerEnv: mockReclaimContainerEnv,
         });
         const calls = {
-          respond: () =>
+          answer: () =>
             operations.answerWorkflow(
               run.id,
               { choose: ['approve'], text: 'secret comment' },
@@ -146,7 +146,7 @@ describe('starter, admin and operator can act through core', () => {
           status: action === 'cancel' || action === 'pause' ? 'running' : 'paused',
           // Answering needs an attention wait; every other action reads an event wait.
           metadata:
-            action === 'respond'
+            action === 'answer'
               ? makePausedRun().metadata
               : {
                   wait: {
@@ -189,7 +189,7 @@ describe('starter, admin and operator can act through core', () => {
           reclaimContainerEnv: mockReclaimContainerEnv,
         });
         const calls = {
-          respond: () =>
+          answer: () =>
             operations.answerWorkflow(run.id, { choose: ['approve'] }, actor, { via: 'cli' }),
           cancel: () => operations.cancelWorkflow(run.id, actor),
           pause: () => operations.pauseWorkflow(run.id, actor, 'cli'),

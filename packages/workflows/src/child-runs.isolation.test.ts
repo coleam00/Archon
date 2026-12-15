@@ -746,7 +746,7 @@ nodes:
   });
 
   it('a parent auto-resumed after a gated isolated child can still isolate its NEXT child', async () => {
-    // The flagship shape: isolated `implement` → the child's approval gate → approve →
+    // The flagship shape: isolated `implement` → the child's approval wait → answered approve →
     // the parent auto-resumes → isolated `review`. The second spawn is the regression:
     // maybeResumeParentRun re-enters executeWorkflow, and until the resolver was
     // threaded into it that re-entry ran resolver-less, so `review` failed with

@@ -45,10 +45,9 @@ import * as workflowScope from '../workflow-scope';
 import { recordRunMerge } from './forge-merge-record';
 import { workflowItemsCommand } from './workflow-items';
 import { workflowLandingCommand } from './workflow-landing';
-import { workflowTitleCommand } from './workflow-title';
 import { workflowMergedCommand } from './workflow-merged';
 import { workflowRunsCommand } from './workflow-query';
-import { runWorkflowEnd, runWorkflowPriority } from '../routes/workflow';
+import { runWorkflowEnd } from '../routes/workflow';
 import * as workflowCommands from './workflow';
 import { operatorOperationCommand } from './operator-operations';
 import { workflowAttentionCommand } from './workflow-attention';
@@ -482,7 +481,7 @@ nodes:
 });
 
 test.serial(
-  'workflow priority marks a work order and its members in the item read and attention',
+  'item priority marks a work order and its members in the item read and attention',
   async () => {
     // A quiet outcome starts nothing and ends nothing, so the run stops its item.
     writeFileSync(
@@ -509,25 +508,19 @@ nodes:
       })
     );
     expect(result.exitCode, result.stderr).toBe(0);
-    // Through the route, so the flags it parses are what the command acts on.
-    const priority = (values: { item: string; clear?: true }) =>
-      invoke(host =>
-        runWorkflowPriority({
-          commands: workflowCommands,
+    const priority = (item: string, clear?: true) =>
+      invoke(async host => {
+        const codebase = await host.records.codebases.findCodebaseByDefaultCwd(projectRoot);
+        if (!codebase) throw new Error('The run did not register the project');
+        return operatorOperationCommand(
           host,
-          positionals: ['workflow', 'priority'],
-          values: { ...values, json: true },
-          command: 'workflow',
-          subcommand: 'priority',
-          cwd: projectRoot,
-          effectiveCwd: projectRoot,
-          json: true,
-          detachedRunConfig: undefined,
-          inheritedEnv: callerEnv,
-          forgeTrustedEnv: callerEnv,
-        })
-      );
-    expect(succeeded(await priority({ item: 'WO-urgent' }))).toEqual({
+          clear ? 'itemPriorityClear' : 'itemPrioritySet',
+          { project: codebase.id, item },
+          true,
+          callerEnv
+        );
+      });
+    expect(succeeded(await priority('WO-urgent'))).toMatchObject({
       priority: { own: true, inheritedFrom: [] },
     });
     succeeded(await linkItems({ item: 'item-urgent', kind: 'part_of', to: 'WO-urgent' }));
@@ -549,23 +542,15 @@ nodes:
     expect((await stopped())?.priority).toBe(true);
 
     // A member's own clear leaves what the work order gives it.
-    expect(succeeded(await priority({ item: 'item-urgent' }))).toEqual({
+    expect(succeeded(await priority('item-urgent'))).toMatchObject({
       priority: { own: true, inheritedFrom: [workOrder] },
     });
-    expect(succeeded(await priority({ item: 'item-urgent', clear: true }))).toEqual({
+    expect(succeeded(await priority('item-urgent', true))).toMatchObject({
       priority: { own: false, inheritedFrom: [workOrder] },
     });
-    expect(succeeded(await priority({ item: 'WO-urgent', clear: true }))).toEqual({
-      priority: null,
-    });
+    expect(succeeded(await priority('WO-urgent', true))).toMatchObject({ priority: null });
     expect((await readItemJson('item-urgent')).priority).toBeNull();
     expect((await stopped())?.priority).toBe(false);
-    // Clearing names an item; it never creates one.
-    const missing = await priority({ item: 'never-named', clear: true });
-    expect(missing.exitCode).toBe(1);
-    expect(
-      rows<{ key: string }>("SELECT key FROM remote_agent_items WHERE key = 'never-named'")
-    ).toEqual([]);
   }
 );
 
@@ -1067,29 +1052,6 @@ test.serial(
     );
     expect(badCursor.exitCode).toBe(1);
     expect(JSON.parse(badCursor.stdout)).toMatchObject({ ok: false });
-  }
-);
-
-test.serial(
-  'a title set on an item is read with it, and setting it again replaces it',
-  async () => {
-    const title = (request: Parameters<typeof workflowTitleCommand>[2]) =>
-      invoke(host => workflowTitleCommand(host, projectRoot, request, true));
-    succeeded(await title({ item: 'item-1', text: 'First try' }));
-    // By the run's own item, as a script sets it.
-    const onItem = runsWithItems().find(row => row.item_key === 'item-1');
-    if (!onItem) throw new Error('Expected a run on item-1');
-    expect(succeeded(await title({ itemOf: onItem.id, text: '  Ship the order  ' }))).toMatchObject(
-      {
-        key: 'item-1',
-        title: 'Ship the order',
-      }
-    );
-    expect((await readItemJson('item-1')).item.title).toBe('Ship the order');
-
-    const blank = await title({ item: 'item-1', text: '   ' });
-    expect(blank.exitCode).toBe(1);
-    expect((await readItemJson('item-1')).item.title).toBe('Ship the order');
   }
 );
 

@@ -16,9 +16,7 @@ export {
   WORKFLOW_LANDING_USAGE,
   WORKFLOW_MERGED_USAGE,
   WORKFLOW_NOTICE_USAGE,
-  WORKFLOW_PRIORITY_USAGE,
   WORKFLOW_RESULT_USAGE,
-  WORKFLOW_TITLE_USAGE,
 } from './workflow-command-usage';
 
 // Each subcommand loads its own module on first call. A static re-export would make
@@ -37,8 +35,6 @@ type ResultModule = typeof import('./workflow-result');
 type MergedModule = typeof import('./workflow-merged');
 type LandingModule = typeof import('./workflow-landing');
 type ChangeModule = typeof import('./workflow-change');
-type TitleModule = typeof import('./workflow-title');
-type PriorityModule = typeof import('./workflow-priority');
 type OperatorOperationsModule = typeof import('./operator-operations');
 type ControlModule = typeof import('./workflow-control');
 
@@ -131,16 +127,6 @@ export async function workflowChangeCommand(
   ...args: Parameters<ChangeModule['workflowChangeCommand']>
 ): ReturnType<ChangeModule['workflowChangeCommand']> {
   return (await import('./workflow-change')).workflowChangeCommand(...args);
-}
-export async function workflowTitleCommand(
-  ...args: Parameters<TitleModule['workflowTitleCommand']>
-): ReturnType<TitleModule['workflowTitleCommand']> {
-  return (await import('./workflow-title')).workflowTitleCommand(...args);
-}
-export async function workflowPriorityCommand(
-  ...args: Parameters<PriorityModule['workflowPriorityCommand']>
-): ReturnType<PriorityModule['workflowPriorityCommand']> {
-  return (await import('./workflow-priority')).workflowPriorityCommand(...args);
 }
 export async function operatorOperationCommand(
   ...args: Parameters<OperatorOperationsModule['operatorOperationCommand']>
