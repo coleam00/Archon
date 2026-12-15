@@ -77,6 +77,35 @@ export function linkConformance(host: ConformanceHost): void {
       expect(await call('linkEnd', { link: id })).toEqual(refused('already_ended'));
     });
 
+    // Who recorded and who ended a link are kept. Only a surface that signs a user in names
+    // the caller; the operator's own calls here declare no name.
+    if (host.signsIn)
+      test('a link records who recorded it and who ended it', async () => {
+        const { signedIn } = await import('./operator-permissions.conformance');
+        const userOf = async (identity: string): Promise<string> => {
+          const user = await host.users.findOrCreateUserByPlatformIdentity('web', identity);
+          if (user === null) throw new Error('the user was not created');
+          return user.id;
+        };
+        const recorder = await signedIn(host, 'admin');
+        const ender = await signedIn(host, 'admin');
+        const recorded = await host.callAs(recorder, 'linkRecord', {
+          project: 'conformance',
+          item: 'link-attributed',
+          kind: 'duplicate_of',
+          to: 'link-kept',
+        });
+        expect(recorded).toMatchObject({
+          ok: true,
+          result: { link: { by: { userId: await userOf(recorder) } } },
+        });
+        const ended = await host.callAs(ender, 'linkEnd', { link: await linkId(recorded) });
+        expect(ended).toMatchObject({
+          ok: true,
+          result: { link: { ended: { by: { userId: await userOf(ender) } } } },
+        });
+      });
+
     test('a link ended under another project is refused and stays active', async () => {
       const { createCodebase } = await import('../db/codebases');
       await createCodebase({ name: 'link-other', default_cwd: join(host.home, 'link-other') });
