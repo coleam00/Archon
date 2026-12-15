@@ -348,7 +348,9 @@ A run action that records an answer or a decision reports whether the run contin
 (`resumed`). When it did not because the resume was refused, the result carries
 `refusal: {kind, message}`; show `message` to the operator. The set of `kind` values is open,
 so treat a kind the plugin does not know like any other refusal. `waitingForCapacity: true`
-means the run kept its place and continues once its resource frees.
+means the run kept its place and continues once its resource frees. A `resume` action runs the
+same resume as `archon workflow resume`: a resume it refuses, for any reason, answers `refused`
+with the refusal's `message`.
 
 Crashes and retryable start failures restart with backoff from one to thirty seconds.
 A non-retryable start failure requires a server restart after correcting the configuration.

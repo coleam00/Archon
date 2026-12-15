@@ -36,6 +36,7 @@ export class ConversationNotFoundError extends Error {
 }
 
 import type { RunActor } from '../operations/run-authorization';
+import type { OperatorDeps } from '../operations/operator-operations';
 import type { LaunchReporter } from '../operations/workflow/launch-outcome';
 export type { RunActor } from '../operations/run-authorization';
 
@@ -65,6 +66,13 @@ export interface HandleMessageContext {
   readonly isolationHints?: IsolationHints;
   readonly attachedFiles?: AttachedFile[];
   readonly actor: RunActor;
+  /**
+   * What the operator operations read on the host the message arrived at: its stores, and how
+   * it continues a resumed run, continues a signalled wait and drains queued starts. The chat
+   * agent's operation tools run over them, as the host's CLI or HTTP API does. Required, so no
+   * chat surface silently goes without the operator tools.
+   */
+  readonly operatorDeps: OperatorDeps;
   /**
    * Set ONLY by the `POST /api/workflows/:name/run` route: start this workflow with the
    * message, byte for byte, as its `$ARGUMENTS`. The message is never parsed as a command,

@@ -158,9 +158,9 @@ async function unreadTriggerFiles(): Promise<TriggerFileReport[]> {
 }
 
 /**
- * The queue every operator surface lists and reads through: the CLI's attention list, the
- * operator table's deps on the CLI, the server and the chat host, and the chat attention
- * tool. It is {@link attentionQueueSource} with the install's `no_waker` item among the items
+ * The queue every operator surface lists and reads through: the CLI's attention list and the
+ * operator table's deps on the CLI and the server, which the chat agent's operation tools run
+ * over too. It is {@link attentionQueueSource} with the install's `no_waker` item among the items
  * no run holds: the due continuations a wake pass would take, while the wakers' records
  * prove none can pass (`wakerAbsence`). So a ref one surface lists, every other reads. The
  * attention stream (`--watch`) reads `attentionQueueSource` and carries no `no_waker`.

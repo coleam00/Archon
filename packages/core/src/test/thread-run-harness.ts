@@ -18,7 +18,10 @@ import { setPlatformPolicies } from '../platforms/registry';
 import { probeRunOwner } from '../services/run-live-owner';
 import type { IPlatformAdapter, MessageMetadata } from '../types';
 import { ConversationLockManager } from '../utils/conversation-lock';
-import { createWorkflowDeps } from '../workflows/store-adapter';
+import { createWorkflowDeps, createWorkflowStore } from '../workflows/store-adapter';
+import { operatorAttentionQueue } from '../operations/attention-queue';
+import { createSqlWorkflowOperations, createWorkflowHostStore } from '../workflows/sql-host';
+import { operatorDepsWith } from './operator-deps';
 
 // Both run in the project checkout, so the second waits while the first holds it.
 export const GATED = `name: gated
@@ -153,11 +156,17 @@ export async function openThread(): Promise<Thread> {
   const platform = threadPlatform(sent);
   const locks = new ConversationLockManager();
   const detached: Promise<void>[] = [];
+  // What the attention operations read: the chat agent reads and answers the queue.
+  const operatorDeps = operatorDepsWith({
+    queue: operatorAttentionQueue(createWorkflowStore(), createWorkflowHostStore().isolation),
+    operations: createSqlWorkflowOperations(),
+  });
   const type: Thread['type'] = (text, options = {}) =>
     new Promise<void>((resolve, reject) => {
       locks
         .acquireLock(THREAD, async () => {
           await handleMessage(platform, THREAD, text, {
+            operatorDeps,
             actor: { kind: 'user', userId: options.userId ?? userId },
             ...(options.adoptRunId ? { workflowAdoptRunId: options.adoptRunId } : {}),
             // As the chat host passes them: a thread's runs share the thread's checkout.

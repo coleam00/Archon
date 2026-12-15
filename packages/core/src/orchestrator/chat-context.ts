@@ -238,8 +238,9 @@ export async function loadWorkflowResultContext(
 
 // A run paused in this conversation is CONTEXT for the agent, not a branch in
 // the router (#2565). The agent reads the pause alongside the message and answers
-// it (or doesn't) through the attention tool's answer, which it already has. Best-effort: getPausedWorkflowRun swallows DB errors and
-// returns null, and a missing section only means the agent isn't told.
+// it (or doesn't) through the route it already has: the `attentionAnswer` operation tool, or
+// the CLI. Best-effort: getPausedWorkflowRun swallows DB errors and returns null, and a missing
+// section only means the agent isn't told.
 export async function loadPausedGateContext(
   platform: IPlatformAdapter,
   conversation: Conversation,

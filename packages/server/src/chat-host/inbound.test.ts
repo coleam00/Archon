@@ -9,6 +9,7 @@ import type { ChatActor, ConnectedChat } from '@archon/chat-contract';
 import type { RunActor } from '@archon/core/operations/run-authorization';
 import type { HandleMessageContext } from '@archon/core/types';
 import { parseAllowlist } from '@archon/core/utils/allowlist';
+import { unusedOperatorDeps } from '@archon/core/test/operator-deps';
 import { ConversationLockManager } from '@archon/core/utils/conversation-lock';
 import { closeDatabase, getDatabase, resetDatabase } from '@archon/core/db/connection';
 import * as userDb from '@archon/core/db/users';
@@ -17,7 +18,8 @@ import { startRunLiveOwner } from '@archon/core/services/run-live-owner';
 import { runLiveOwnerPath } from '@archon/core/services/run-owner-endpoint';
 import { CONTAINER_ISOLATION_MARKER } from '@archon/workflows/schemas/run-metadata';
 import { resumeRefusal } from '@archon/workflows/resource-start-store';
-import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
+import type { RunOperationDeps } from '@archon/core/operations/run-operations';
+import type { OperatorDeps } from '@archon/core/operations/operator-operations';
 import { descriptor } from './fixtures/descriptor';
 import { ChatPluginPlatform } from './platform';
 
@@ -27,25 +29,26 @@ mock.module('@archon/core', () => ({
   handleMessage,
   classifyAndFormatError: () => 'Message processing failed',
 }));
-const resume = mock(async (..._args: unknown[]) => ({ kind: 'resumed' }));
-const target = { kind: 'unavailable', reason: 'test destination' };
+// How this server continues a resumed or answered run; the table's resume and the answer's
+// host step both reach it through the server's operator deps.
+const continueRun = mock<RunOperationDeps['continueRun']>(async () => ({ ok: true }));
+const resumeService = await import('../services/workflow-resume-service');
 mock.module('../services/workflow-resume-service', () => ({
-  workflowResumeTargetForRun: async () => target,
-  resumeWorkflowRunFromServer: resume,
-  serverContinueRun: () => async () => {
-    throw new Error('Chat resumes through resumeWorkflowRunFromServer');
-  },
+  ...resumeService,
+  serverContinueRun: () => continueRun,
 }));
 const { readChatAllowlist, registerChatInbound } = await import('./inbound');
-/** A resume refused for capacity, with the refusal the store derives from the run's state. */
+const { serverOperatorDeps } = await import('../services/operator-deps');
+/** A continuation refused for capacity, with the state the store derives from the run. */
 const refuseForCapacity = (): void => {
-  resume.mockImplementationOnce(async (_host: unknown, run: unknown) => ({
-    kind: 'refused',
+  continueRun.mockImplementationOnce(async run => ({
+    ok: false,
     refusal: {
-      kind: 'resource_busy',
-      state: resumeRefusal(run as WorkflowRun, undefined),
-      blocker: { kind: 'run', id: 'holder' },
+      code: 'resource_busy',
       message: 'busy',
+      final: false,
+      holderRunId: 'holder',
+      state: resumeRefusal(run, undefined),
     },
   }));
 };
@@ -83,6 +86,7 @@ let root: string;
 let conversationId: string;
 let userId: string;
 let triggers: RunTriggers;
+let operatorDeps: OperatorDeps;
 beforeEach(async () => {
   root = await mkdtemp(join(tmpdir(), 'chat-inbound-'));
   process.env.ARCHON_HOME = root;
@@ -90,7 +94,7 @@ beforeEach(async () => {
   process.env.FIXTURE_ALLOWED_USERS = 'starter, other, admin';
   resetDatabase();
   handleMessage.mockClear();
-  resume.mockClear();
+  continueRun.mockClear();
   userId = (await findOrCreateUserByPlatformIdentity(descriptor.id, 'starter')).id;
   conversationId = crypto.randomUUID();
   await getDatabase().query(
@@ -103,7 +107,13 @@ beforeEach(async () => {
     readChatAllowlist(descriptor),
     platform,
     new ConversationLockManager(),
-    platforms,
+    (operatorDeps = serverOperatorDeps({
+      platforms,
+      webAdapter: {} as never,
+      drainQueuedStarts: async () => ({ hostIds: [], failures: [] }),
+      wakes: false,
+      appVersion: 'test',
+    })),
     (triggers = new RunTriggers())
   );
 });
@@ -204,6 +214,8 @@ test('only allowlisted traffic resolves identity and dispatches through the conv
     threadContext: 'history',
     isolationHints: { workflowType: 'thread', workflowId: 'thread-1' },
     actor: { kind: 'user', userId },
+    // The chat agent's operation tools run over the server's deps.
+    operatorDeps,
     onRunDetached: expect.any(Function),
   });
   // A run the message starts, by command or through the assistant, is recorded as started by
@@ -221,7 +233,7 @@ test('a failed sender lookup reaches core as unresolved, a message without a sen
     parseAllowlist(undefined),
     platform,
     new ConversationLockManager(),
-    platforms,
+    unusedOperatorDeps,
     new RunTriggers()
   );
   const send = (platformUserId: string) =>
@@ -255,7 +267,7 @@ test('an allowlist that is set but names no valid entry refuses everyone and war
       allowlist,
       platform,
       new ConversationLockManager(),
-      platforms,
+      unusedOperatorDeps,
       new RunTriggers()
     );
   expect(warn).toHaveBeenCalledTimes(1);
@@ -348,7 +360,7 @@ test('an attention wait answered by ref is authorized, records the surface and r
     message: expect.stringContaining('use-elsewhere'),
   });
   expect(await waitOf(runId)).not.toHaveProperty('answer');
-  expect(resume).not.toHaveBeenCalled();
+  expect(continueRun).not.toHaveBeenCalled();
   expect(await answer(ref, ['use-dev'])).toEqual({
     status: 'done',
     result: { kind: 'answered', resumed: true },
@@ -370,77 +382,58 @@ test('resume is authorized, and refuses an unanswered form', async () => {
     status: 'refused',
     message: expect.stringContaining("waiting for an answer to its 'select' attention wait"),
   });
-  expect(resume).not.toHaveBeenCalled();
+  expect(continueRun).not.toHaveBeenCalled();
 });
 
-test('resume of a running run whose owner is gone carries the claim the owner check read', async () => {
+test('resume of a running run whose owner is gone continues under the claim the owner check read', async () => {
   const killed = await run();
   const claim = (await getWorkflowRun(killed.id))?.metadata.execution_claim ?? null;
   expect(
     await action({ runId: killed.id, action: 'resume', sender: { platformUserId: 'starter' } })
   ).toEqual({ status: 'done', result: { kind: 'resumed', resumed: true } });
-  // The continuation host continues a `running` run only under this cursor.
-  expect(resume.mock.calls[0]?.[4]).toEqual({ kind: 'ownerless', executionClaim: claim });
-});
-
-test('a resume refused for its released checkout is refused with the service message', async () => {
-  const failed = await run();
-  await getDatabase().query(
-    "UPDATE remote_agent_workflow_runs SET status = 'failed' WHERE id = $1",
-    [failed.id]
-  );
-  resume.mockImplementationOnce(async () => ({
-    kind: 'refused',
-    refusal: { kind: 'checkout_released', message: 'worktree removed; restart it' },
-  }));
-  expect(
-    await action({ runId: failed.id, action: 'resume', sender: { platformUserId: 'starter' } })
-  ).toEqual({ status: 'refused', message: 'worktree removed; restart it' });
+  // The continuation is pinned to the run the owner check read: a `running` run continues
+  // only under the claim it held then (`checkedResumeCursor`).
+  const [checked] = continueRun.mock.calls[0] ?? [];
+  expect(checked?.status).toBe('running');
+  expect(checked?.metadata.execution_claim ?? null).toEqual(claim);
 });
 
 test.each([
-  { kind: 'item_held', message: "Item 'issue-7' is held by run holder." },
-  { kind: 'run_limit_full', message: 'The run limit is full.' },
-  { kind: 'already_continuing', message: 'Run is already continuing in another process.' },
+  {
+    code: 'checkout_released',
+    message: 'worktree removed; restart it',
+    final: true,
+    gone: true,
+    restartCommand: 'archon workflow restart',
+  },
+  {
+    code: 'item_held',
+    message: "Item 'issue-7' is held by run holder.",
+    final: false,
+    holderRunId: 'holder',
+  },
+  { code: 'run_limit_full', message: 'The run limit is full.', final: false },
+  { code: 'not_continuable_here', message: 'Not here.', final: true, reason: 'container run' },
 ] as const)(
-  'a resume refused as $kind is done, not resumed, and carries the refusal',
+  'a resume whose continuation is refused as $code is refused, as the CLI refuses it',
   async refusal => {
     const failed = await run();
     await getDatabase().query(
       "UPDATE remote_agent_workflow_runs SET status = 'failed' WHERE id = $1",
       [failed.id]
     );
-    resume.mockImplementationOnce(async () => ({ kind: 'refused', refusal }));
+    continueRun.mockImplementationOnce(async () => ({ ok: false, refusal }));
     expect(
       await action({ runId: failed.id, action: 'resume', sender: { platformUserId: 'starter' } })
-    ).toEqual({
-      status: 'done',
-      result: {
-        kind: 'resumed',
-        resumed: false,
-        refusal: { kind: refusal.kind, message: refusal.message },
-      },
-    });
+    ).toEqual({ status: 'refused', message: refusal.message });
   }
 );
 
-test('a resume this host cannot run is not resumed and carries no refusal', async () => {
-  const failed = await run();
-  await getDatabase().query(
-    "UPDATE remote_agent_workflow_runs SET status = 'failed' WHERE id = $1",
-    [failed.id]
-  );
-  resume.mockImplementationOnce(async () => ({ kind: 'unavailable', reason: 'container run' }));
-  expect(
-    await action({ runId: failed.id, action: 'resume', sender: { platformUserId: 'starter' } })
-  ).toEqual({ status: 'done', result: { kind: 'resumed', resumed: false } });
-});
-
 test('a recorded rejection whose continuation is refused carries the refusal', async () => {
   const paused = await run(true);
-  resume.mockImplementationOnce(async () => ({
-    kind: 'refused',
-    refusal: { kind: 'run_limit_full', message: 'The run limit is full.' },
+  continueRun.mockImplementationOnce(async () => ({
+    ok: false,
+    refusal: { code: 'run_limit_full', message: 'The run limit is full.', final: false },
   }));
   expect(await answer(pauseRef(paused.id), ['reject'], 'starter', 'no')).toEqual({
     status: 'done',
@@ -452,34 +445,8 @@ test('a recorded rejection whose continuation is refused carries the refusal', a
   });
 });
 
-test('a resume refused for capacity reports a wait only for a run that keeps its place', async () => {
-  const resumeAs = (runId: string) =>
-    action({ runId, action: 'resume', sender: { platformUserId: 'starter' } });
-  // An early resume of a pause that is not ready holds no place.
-  const notReady = await waiting({ pauseId: 'w0' });
-  refuseForCapacity();
-  expect(await resumeAs(notReady)).toEqual({
-    status: 'done',
-    result: {
-      kind: 'resumed',
-      resumed: false,
-      refusal: { kind: 'resource_busy', message: 'busy' },
-    },
-  });
-  const failed = await run();
-  await getDatabase().query(
-    "UPDATE remote_agent_workflow_runs SET status = 'failed' WHERE id = $1",
-    [failed.id]
-  );
-  refuseForCapacity();
-  expect(await resumeAs(failed.id)).toEqual({
-    status: 'done',
-    result: {
-      kind: 'resumed',
-      resumed: false,
-      refusal: { kind: 'resource_busy', message: 'busy' },
-    },
-  });
+test('an answer whose continuation is refused for capacity reports a wait only for a run that keeps its place', async () => {
+  // An answered pause keeps its place as a capacity waiter.
   const answered = await waiting(select);
   refuseForCapacity();
   expect(await answer(`${answered}:w1`, ['use-dev'])).toEqual({
@@ -491,21 +458,21 @@ test('a resume refused for capacity reports a wait only for a run that keeps its
       refusal: { kind: 'resource_busy', message: 'busy' },
     },
   });
+  // A resume refused for capacity refuses the action, as every other refusal does.
+  const failed = await run();
+  await getDatabase().query(
+    "UPDATE remote_agent_workflow_runs SET status = 'failed' WHERE id = $1",
+    [failed.id]
+  );
   refuseForCapacity();
-  expect(await resumeAs(answered)).toEqual({
-    status: 'done',
-    result: {
-      kind: 'resumed',
-      resumed: false,
-      waitingForCapacity: true,
-      refusal: { kind: 'resource_busy', message: 'busy' },
-    },
-  });
+  expect(
+    await action({ runId: failed.id, action: 'resume', sender: { platformUserId: 'starter' } })
+  ).toEqual({ status: 'refused', message: 'busy' });
 });
 
-test('a failed resume reports the recorded answer as not resumed, not refused', async () => {
+test('a failed continuation reports the recorded answer as not resumed, not refused', async () => {
   const paused = await run(true);
-  resume.mockImplementationOnce(async () => {
+  continueRun.mockImplementationOnce(async () => {
     throw new Error('resume failed');
   });
   expect(await answer(pauseRef(paused.id), ['approve'])).toEqual({
@@ -566,7 +533,7 @@ test('message failures send an error reply despite the lock swallowing handler f
     readChatAllowlist(descriptor),
     new ChatPluginPlatform(descriptor, { request: operation => operation(replying) }, {}),
     new ConversationLockManager(),
-    platforms,
+    unusedOperatorDeps,
     new RunTriggers()
   );
   handleMessage.mockRejectedValueOnce(new Error('PRIVATE_USER_MESSAGE'));

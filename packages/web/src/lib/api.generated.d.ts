@@ -11363,6 +11363,8 @@ export interface components {
           /** @enum {boolean} */
           final: false;
           holderRunId?: string;
+          /** @enum {string} */
+          state: 'failed' | 'paused' | 'waiting';
         }
       | {
           /** @enum {string} */
@@ -11521,6 +11523,8 @@ export interface components {
                   /** @enum {boolean} */
                   final: false;
                   holderRunId?: string;
+                  /** @enum {string} */
+                  state: 'failed' | 'paused' | 'waiting';
                 }
               | {
                   /** @enum {string} */

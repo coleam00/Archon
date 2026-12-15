@@ -1,0 +1,142 @@
+/**
+ * The operator operations as chat tools: one native tool per table entry, named as the table
+ * names it, with the entry's input schema, run through `invokeOperation` like the CLI and the
+ * HTTP API run it. This module owns only the chat transport: the tool's JSON Schema, its
+ * description and the reply envelope. A new table entry is a chat tool with no change here.
+ *
+ * Every entry is offered to every actor. The table refuses a caller who may not use an entry
+ * (`not_permitted`) when the tool is called, before it reads the input; a per-actor catalog
+ * would protect nothing more, and would change a Codex thread's fixed catalog whenever a
+ * different user spoke in a shared thread.
+ */
+import type { NativeTool } from '@archon/providers/types';
+import { createLogger } from '@archon/paths';
+import type { RecordSurface } from '@archon/workflows/schemas/record-surface';
+import { z } from 'zod';
+import {
+  depsOf,
+  invokeOperation,
+  operationNames,
+  type AnyOperation,
+  type OperationPermission,
+  type OperationTable,
+  type TableDeps,
+} from '../operations/operation';
+import type { RunActor } from '../operations/run-authorization';
+import { toError } from '../utils/error';
+
+let cachedLog: ReturnType<typeof createLogger> | undefined;
+function getLog(): ReturnType<typeof createLogger> {
+  return (cachedLog ??= createLogger('orchestrator.operation_tools'));
+}
+
+/** Who may call a tool, in the words its description gives the model. */
+const MAY_USE: { readonly [P in OperationPermission]: string } = {
+  anyone: 'Anyone may use it.',
+  runStarter: 'Refused unless the user started the run or is an admin.',
+  admin: 'Only the operator or an admin may use it.',
+};
+
+/** The reply every operation tool gives: the envelope `--json` prints. */
+const REPLY =
+  'The reply is JSON: {"ok":true,...result} when it did what was asked, or {"ok":false,"refusal":{"code","message",...}} when it refused, with the same codes as the CLI and HTTP API.';
+
+type JsonSchema = Record<string, unknown>;
+
+const isObjectSchema = (schema: unknown): schema is JsonSchema & { type: 'object' } =>
+  typeof schema === 'object' && schema !== null && (schema as JsonSchema).type === 'object';
+
+/**
+ * One object variant of a union input: a tool's schema must be an object at its top level for
+ * every provider (Anthropic, Codex, MCP), so the variants of a union input (a run or an item)
+ * are merged into one object whose properties are all theirs and whose required keys are the
+ * ones every variant requires. The operation's own parse still judges each combination and
+ * refuses with `input_invalid`.
+ */
+function mergeVariants(name: string, variants: readonly unknown[]): JsonSchema {
+  const properties: Record<string, unknown> = {};
+  let required: string[] | undefined;
+  for (const variant of variants) {
+    if (!isObjectSchema(variant))
+      throw new Error(`Operation ${name}: a variant of its input is not an object.`);
+    for (const [key, schema] of Object.entries((variant.properties ?? {}) as JsonSchema)) {
+      if (key in properties && JSON.stringify(properties[key]) !== JSON.stringify(schema))
+        throw new Error(`Operation ${name}: its input variants disagree on '${key}'.`);
+      properties[key] = schema;
+    }
+    const own = (variant.required ?? []) as string[];
+    required = required === undefined ? own : required.filter(key => own.includes(key));
+  }
+  return { type: 'object', properties, required: required ?? [], additionalProperties: false };
+}
+
+/**
+ * The JSON Schema of `operation`'s input as a tool takes it: an object, its union variants
+ * merged, each property described by the entry's CLI flag help when its schema carries none.
+ * Throws for an input with no object form, so a new entry of that kind fails the table's
+ * test rather than reaching a provider.
+ */
+export function toolInputSchema(operation: AnyOperation): JsonSchema {
+  const { $schema: _dialect, ...schema } = z.toJSONSchema(operation.input, {
+    io: 'input',
+  }) as JsonSchema;
+  const union = schema.anyOf ?? schema.oneOf;
+  const object = Array.isArray(union) ? mergeVariants(operation.name, union) : schema;
+  if (!isObjectSchema(object))
+    throw new Error(`Operation ${operation.name}: its input is not an object.`);
+  const flags: Readonly<Record<string, { description: string } | undefined>> = operation.cli.input;
+  const properties = Object.fromEntries(
+    Object.entries((object.properties ?? {}) as Record<string, JsonSchema>).map(([key, prop]) => {
+      const description = flags[key]?.description;
+      return [
+        key,
+        prop.description === undefined && description !== undefined
+          ? { ...prop, description }
+          : prop,
+      ];
+    })
+  );
+  return { ...object, properties };
+}
+
+/**
+ * Every entry of `table` as a chat tool for `actor`, run over `deps` and recorded as coming
+ * through `via`. A refusal is the tool's reply; an unexpected failure is thrown, which the
+ * provider reports to the model as a failed tool call.
+ */
+export function operationTools<T extends OperationTable>(
+  table: T,
+  deps: TableDeps<T>,
+  actor: RunActor,
+  via: RecordSurface
+): NativeTool[] {
+  return operationNames(table).map(name => {
+    const operation = table[name];
+    return {
+      name,
+      description: `${operation.http.summary}. ${MAY_USE[operation.permission]} ${REPLY}`,
+      inputSchema: {
+        jsonSchema: toolInputSchema(operation) as Record<string, z.core.util.JSONType>,
+      },
+      handler: async (input): Promise<string> => {
+        try {
+          const outcome = await invokeOperation(
+            operation,
+            depsOf(table, deps, name),
+            input,
+            actor,
+            via
+          );
+          return JSON.stringify(
+            outcome.ok ? { ok: true, ...outcome.result } : { ok: false, refusal: outcome.refusal }
+          );
+        } catch (e: unknown) {
+          const err = toError(e);
+          // The operation's name only: the input may carry the user's own words.
+          getLog().error({ err, operation: name }, 'chat.operation_tool_failed');
+          throw err;
+        }
+      },
+    };
+  });
+}

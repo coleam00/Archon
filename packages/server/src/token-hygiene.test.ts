@@ -33,6 +33,7 @@
  * `curl` and the forge plugin. No `mock.module`, so this file shares a process with nothing
  * it could pollute.
  */
+import { unusedOperatorDeps } from '@archon/core/test/operator-deps';
 import { afterAll, beforeAll, describe, spyOn, test } from 'bun:test';
 import { generateKeyPairSync } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -456,6 +457,7 @@ function adapter(form: GitHubTokenForm, token: string) {
     form === 'app' ? { kind: 'app', provider: appProvider() } : { kind: 'pat', token },
     'hygiene-webhook-secret',
     new ConversationLockManager(),
+    unusedOperatorDeps,
     'archon',
     { retryDelayMs: () => 0 }
   );
@@ -467,6 +469,7 @@ function platformContext(): PlatformAdapterContext {
     botName: 'archon',
     registry: { workflowPlatforms: new Map(), activePlatforms: [] },
     installedChatIds: new Set<string>(),
+    operatorDeps: unusedOperatorDeps,
   };
 }
 

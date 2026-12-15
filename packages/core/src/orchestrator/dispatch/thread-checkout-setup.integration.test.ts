@@ -5,6 +5,7 @@
  * cancelled while it waits. Real git, SQLite and engine. Chat has no command that operates a
  * run, so the tests end and cancel runs through the operations every surface calls.
  */
+import { unusedOperatorDeps } from '../../test/operator-deps';
 import { expect, test } from 'bun:test';
 import { existsSync } from 'node:fs';
 import { mkdir, rm, writeFile } from 'node:fs/promises';
@@ -188,6 +189,7 @@ async function completedRunInWorktree(
     elsewhere,
     '/workflow run next-wt',
     {
+      operatorDeps: unusedOperatorDeps,
       actor: { kind: 'operator' },
       isolationHints: { workflowType: 'thread', workflowId: elsewhere },
       onRunDetached: ({ settled }) => detached.push(settled),

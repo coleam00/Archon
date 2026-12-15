@@ -349,14 +349,26 @@ export async function runHelp({ positionals }: CliRouteContext): Promise<number>
   return 0;
 }
 
-export async function runChat({ positionals, json }: CliRouteContext): Promise<number> {
+export async function runChat({
+  positionals,
+  json,
+  cwd,
+  forgeTrustedEnv,
+}: CliRouteContext): Promise<number> {
   const chatMessage = positionals.slice(1).join(' ');
   if (json) return await fail(json, 'Chat does not support --json. Use archon chat <message>.');
   if (!chatMessage) return await fail(json, 'Usage: archon chat <message>');
-  const { chatCommand } = await loadRoute(() => import('../commands/chat'), {
-    database: true,
-  });
-  await chatCommand(chatMessage);
+  const [{ chatCommand }, { cliOperatorDeps }, { createCliWorkflowHost }] = await loadRoute(
+    () =>
+      Promise.all([
+        import('../commands/chat'),
+        import('../commands/operator-operations'),
+        import('../utils/workflow-host'),
+      ]),
+    { database: true }
+  );
+  const host = await createCliWorkflowHost();
+  await chatCommand(chatMessage, await cliOperatorDeps(host, cwd, forgeTrustedEnv));
   return 0;
 }
 
