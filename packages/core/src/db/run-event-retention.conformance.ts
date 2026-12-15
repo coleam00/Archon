@@ -237,10 +237,9 @@ export function describeSqlRunEventRetentionConformance(makeHarness: () => Promi
       // A run deleted earlier: its archive rows are not this pass's.
       const deleted = await running(store);
       await writeEvents(harness, deleted);
-      await store.completeWorkflowRun(deleted, { duration_ms: 1 });
-      const { deleteWorkflowRun } = await import('./workflow-run-writes');
+      await endLongAgo(harness, deleted);
       const deletedEvents = (await store.listWorkflowEvents(deleted)).map(event => event.id);
-      await deleteWorkflowRun(deleted);
+      expect((await store.deleteOldWorkflowRuns(7)).runs.map(run => run.id)).toEqual([deleted]);
       const start = await store.getWorkflowEventHead();
 
       const old = await running(store);
@@ -505,9 +504,9 @@ export function describeSqlRunEventRetentionConformance(makeHarness: () => Promi
       // Most of the archive belongs to a run deleted earlier, which no batch deletes.
       const deleted = await running(store);
       for (let seq = 0; seq < 12; seq++) await store.createWorkflowEvent(replyChunk(deleted, seq));
-      await store.completeWorkflowRun(deleted, { duration_ms: 1 });
-      const { deleteWorkflowRun } = await import('./workflow-run-writes');
-      await deleteWorkflowRun(deleted);
+      await endLongAgo(harness, deleted);
+      // `late` has not ended, so the sweep keeps it.
+      expect((await store.deleteOldWorkflowRuns(7)).runs.map(run => run.id)).toEqual([deleted]);
       // Then three disposable rows of an eligible run, in the archive only.
       const old = await running(store);
       const chunks: string[] = [];

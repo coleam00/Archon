@@ -45,7 +45,6 @@ export function itemDeps(harness: Harness, store: IWorkflowStore = harness.store
     }),
     operations: {
       answerWorkflow: notUsed,
-      respondToWorkflow: notUsed,
       assertRunActionAllowed: async () => undefined,
     },
   };
@@ -66,6 +65,26 @@ export async function completeWithAsks(
   await harness.store.claimPendingWorkflowRun(run.id);
   await harness.store.completeWorkflowRun(run.id, { duration_ms: 1 }, undefined, { asks });
   return run.id;
+}
+
+/**
+ * Delete run `runId` the way runs are deleted, by age (`deleteOldWorkflowRuns`), and no other:
+ * every run's start moves 30 days back, keeping the order the item reads read runs in, and
+ * every other run counts as resumed just now, so the sweep keeps it.
+ */
+export async function deleteByAge(harness: Harness, runId: string): Promise<void> {
+  const { getDatabaseType, getDialect } = await import('./connection');
+  const shifted =
+    getDatabaseType() === 'sqlite'
+      ? "strftime('%Y-%m-%d %H:%M:%f', started_at, '-30 days')"
+      : "started_at - INTERVAL '30 days'";
+  // Both read the row's values from before the update.
+  await harness.db.query(
+    `UPDATE remote_agent_workflow_runs SET started_at = ${shifted},
+       active_phase_started_at = CASE WHEN id = $1 THEN ${shifted} ELSE ${getDialect().now()} END`,
+    [runId]
+  );
+  expect((await harness.store.deleteOldWorkflowRuns(7)).runs.map(run => run.id)).toEqual([runId]);
 }
 
 export async function openRefs(harness: Harness): Promise<string[]> {
@@ -155,14 +174,11 @@ export function describeSqlItemAskConformance(makeHarness: () => Promise<Harness
     }
   });
 
-  test('a run that left open asks is not deleted, by hand or by cleanup, until they close', async () => {
+  test('a run that left open asks is not deleted by cleanup until they close', async () => {
     const harness = await makeHarness();
     try {
       const runId = await completeWithAsks(harness, [ask('Keep the flag?')]);
       await harness.store.createWorkflowEvent(replyChunk(runId));
-      // Imported here, after the harness has pointed the connection at its database.
-      const { deleteWorkflowRun } = await import('./workflow-run-writes');
-      await expect(deleteWorkflowRun(runId)).rejects.toThrow('open ask(s)');
       await harness.backdate(runId, {
         started_at: new Date('2020-01-01T00:00:00Z'),
         completed_at: new Date('2020-01-01T00:00:00Z'),
@@ -222,7 +238,7 @@ export function describeSqlItemAskConformance(makeHarness: () => Promise<Harness
     }
   });
 
-  test("an item keeps its asks' answers and settled sets after their runs are deleted or cleaned up", async () => {
+  test("an item keeps its asks' answers and settled sets after cleanup deletes their runs", async () => {
     const harness = await makeHarness();
     try {
       const deps = itemDeps(harness);
@@ -272,17 +288,16 @@ export function describeSqlItemAskConformance(makeHarness: () => Promise<Harness
         expect.objectContaining({ question: 'Split it?', chosen: 'keep' }),
       ]);
 
-      // One run deleted by hand, one by age.
-      const { deleteWorkflowRun } = await import('./workflow-run-writes');
-      await deleteWorkflowRun(kept);
-      await harness.backdate(swept, { started_at: new Date('2020-01-01T00:00:00Z') });
-      await harness.db.query(
-        'UPDATE remote_agent_workflow_runs SET active_phase_started_at = NULL WHERE id = $1',
-        [swept]
+      for (const id of [kept, swept]) {
+        await harness.backdate(id, { started_at: new Date('2020-01-01T00:00:00Z') });
+        await harness.db.query(
+          'UPDATE remote_agent_workflow_runs SET active_phase_started_at = NULL WHERE id = $1',
+          [id]
+        );
+      }
+      expect((await harness.store.deleteOldWorkflowRuns(1)).runs.map(run => run.id).sort()).toEqual(
+        [kept, swept].sort()
       );
-      expect((await harness.store.deleteOldWorkflowRuns(1)).runs.map(run => run.id)).toEqual([
-        swept,
-      ]);
       expect(await harness.store.getWorkflowRun(kept)).toBeNull();
       expect(await harness.store.getWorkflowRun(swept)).toBeNull();
 
@@ -465,19 +480,16 @@ export function describeSqlItemAskConformance(makeHarness: () => Promise<Harness
       expect(await settledEvents(harness, runId)).toEqual([{ answered: 0, withdrawn: 2 }]);
       expect(
         await answerAttentionItem(deps, one ?? '', { choose: ['keep'] }, operator, 'cli')
-      ).toEqual({
-        kind: 'none',
-      });
+      ).toEqual({ kind: 'none', closedAs: 'withdrawn' });
 
       const mixed = await completeWithAsks(harness, [ask('A?'), ask('B?')], { item: 'issue-2' });
       const [a, b] = await openRefs(harness);
       await answerAttentionItem(deps, a ?? '', { choose: ['drop'] }, operator, 'cli');
       await withdrawAttentionItem(deps, b ?? '', operator, 'cli');
       expect(await settledEvents(harness, mixed)).toEqual([{ answered: 1, withdrawn: 1 }]);
-      // A run-held ref is answered, never withdrawn.
-      expect(await withdrawAttentionItem(deps, mixed, operator, 'cli')).toEqual({
-        kind: 'not_an_ask',
-      });
+      // Withdrawing reads any other ref: the completed run holds nothing open. A paused
+      // gate's `not_withdrawable` is the attention operations' conformance suite's.
+      expect(await withdrawAttentionItem(deps, mixed, operator, 'cli')).toEqual({ kind: 'none' });
     } finally {
       await harness.close();
     }

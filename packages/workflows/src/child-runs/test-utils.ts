@@ -80,7 +80,6 @@ mock.module('@archon/paths', () => ({
       telemetryResumeFlags.push({ workflowName: props.workflowName, isResume: props.isResume });
     }
   ),
-  captureApprovalResolved: mock(() => undefined),
 }));
 
 // --- Mock git (no real repo needed) ---
@@ -88,7 +87,7 @@ export const detectDefaultBranch = mock(async () => 'main');
 mock.module('@archon/git', () => ({
   removeSafeDirectory: mock(async () => undefined),
   getDefaultBranch: detectDefaultBranch,
-  getDefaultRemote: mock(async () => 'origin'),
+  chooseRemote: mock(async () => ({ kind: 'remote', name: 'origin' })),
   toRepoPath: mock((p: string) => p),
 }));
 

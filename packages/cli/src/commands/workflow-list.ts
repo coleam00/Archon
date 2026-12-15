@@ -23,11 +23,15 @@ import { resolveDryRunEnvironment } from './workflow-dry-run';
  * checkout decides which command folder its command nodes name. What the run then DOES
  * is governed separately by the target's config, loaded inside `executeWorkflow`.
  */
-export async function loadWorkflows(cwd: string): Promise<WorkflowLoadResult> {
+/** `config` is how the project's config is read; by default `loadConfig`. */
+export async function loadWorkflows(
+  cwd: string,
+  config: typeof loadConfig = loadConfig
+): Promise<WorkflowLoadResult> {
   try {
     // Home-scoped workflows at ~/.archon/workflows/ are discovered automatically —
     // no option needed since the discovery helper reads them unconditionally.
-    return await discoverWorkflowsWithConfig(cwd, loadConfig, providerRegistry);
+    return await discoverWorkflowsWithConfig(cwd, config, providerRegistry);
   } catch (error) {
     const err = error as Error;
     throw new Error(
@@ -43,9 +47,7 @@ export interface WorkflowJsonEntry {
   provider?: string;
   /** A model ref, or a preference list of `@alias` refs ending in a tier or model id. */
   model?: string | readonly string[];
-  /** Reasoning depth — the one spelling, on every provider that has one (#2556).
-   *  A workflow written with the deprecated `modelReasoningEffort:` reports its
-   *  value here, since the loader translates the two into one field. */
+  /** Reasoning depth — the one spelling, on every provider that has one (#2556). */
   effort?: string;
   webSearchMode?: string;
   /** Keys the workflow's YAML declares that the engine drops (#2213). */

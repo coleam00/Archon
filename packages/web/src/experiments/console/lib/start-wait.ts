@@ -7,7 +7,6 @@
 import type { components } from '@/lib/api.generated';
 import type { ItemRead } from '../skills/items';
 import { shortRunId } from './format';
-import { refusalCause } from './stop-reason';
 
 /** Why a start waits, and the run that holds it when one does. */
 export interface StartWait {
@@ -25,8 +24,8 @@ const RECORDED_WAIT: Record<RecordedWait['kind'], (run: string | undefined) => s
     run === undefined
       ? 'Waits for a slot on its resource, behind a queued start'
       : `Waits for a slot on its resource, held by ${run}`,
-  install_hold: () => 'Waits for the install hold to be lifted',
-  hold: () => 'Waits for a hold on its project or item to be lifted',
+  install_hold: () => 'Waits for the install hold to be withdrawn',
+  hold: () => 'Waits for a hold on its project or item to be withdrawn',
   run_limit: () => 'Waits for a run to end: the run limit is full',
 };
 
@@ -61,7 +60,7 @@ function holdScope(hold: Hold): string {
 }
 
 const heldBy = (holds: ItemRead['holds']): StartWait => ({
-  text: `Waits for ${holds.map(hold => `${holdScope(hold)} (set by ${hold.setBy})`).join(' and ')} to be lifted`,
+  text: `Waits for ${holds.map(hold => `${holdScope(hold)} (set by ${hold.setBy})`).join(' and ')} to be withdrawn`,
 });
 
 /** What the pending run `runId` on the item waits for; null when the read does not say. */
@@ -74,6 +73,14 @@ export function runStartWait(read: ItemRead, runId: string): StartWait | null {
       text: `Admitted; waits for a process on host ${run.awaitingExecution.hostId} to start it`,
     };
   return read.holds.length === 0 ? null : heldBy(read.holds);
+}
+
+/**
+ * The item's pending run that is a step of it. A run that observes the item (`observes`) moves it
+ * nowhere, as standing does not count it.
+ */
+export function pendingStep(read: ItemRead): ItemRead['runs'][number] | undefined {
+  return read.runs.find(run => run.status === 'pending' && !run.observes);
 }
 
 type Queued = ItemRead['queued'][number];
@@ -96,33 +103,35 @@ function queuedStartWait(read: ItemRead, queued: Queued): StartWait {
   return { text: `${queued.ahead} ${starts} ahead on resource '${queued.resource}'` };
 }
 
-/** What the item's next start waits for: its queued, held or preparing start, else its pending run. */
+/**
+ * What the item's next start waits for: its queued start that moves it, its held or preparing
+ * start, else its pending step run (`pendingStep`).
+ */
 export function itemStartWait(read: ItemRead): StartWait | null {
-  const [queued] = read.queued;
+  const queued = read.queued.find(start => start.movesItem);
   if (queued !== undefined) return queuedStartWait(read, queued);
   if (read.held.length > 0)
     return read.holds.length === 0
       ? { text: "Waits for its host's next pass to prepare it" }
       : heldBy(read.holds);
   if (read.preparing.length > 0) return { text: 'Being prepared' };
-  const pending = read.runs.find(run => run.status === 'pending');
+  const pending = pendingStep(read);
   return pending === undefined ? null : runStartWait(read, pending.id);
 }
 
 type RefusedStart = Extract<ItemRead['questions'][number], { kind: 'refused_start' }>['start'];
 
 /**
- * Why a start was refused, from what the refusal names: the limit, the file setting, or the
- * run that held its checkout and how to release it; else the engine's words for its code
- * (`reasonText`).
+ * Why a start was refused, from what the refusal names: the limit, or the run that held its
+ * checkout and how to release it; else the engine's words for it (`reasonText`), which name
+ * the binding or file setting it could not use.
  */
 export function refusedStartWords(start: RefusedStart): StartWait {
-  const { limit, fileSetting, checkoutHeld } = start;
+  const { limit, checkoutHeld } = start;
   if (limit !== undefined)
     return {
       text: `it reached start limit '${limit.name}' (${limit.used} of ${limit.starts + limit.granted} starts used)`,
     };
-  if (fileSetting !== undefined) return { text: refusalCause(start) };
   return checkoutHeld === undefined ? { text: start.reasonText } : checkoutHeldWords(checkoutHeld);
 }
 

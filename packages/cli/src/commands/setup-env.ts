@@ -12,6 +12,7 @@ import {
   GITHUB_PAT_KEYS,
   selectGitHubAuthMode,
 } from '@archon/core/utils/github-auth-mode';
+import { GITHUB_APP_KEYS } from '@archon/paths/github-token-env';
 import { CODEX_SETUP_ENV, readCodexSetupEnv } from '@archon/providers/codex/setup-env';
 import { hasInstallCredentialEnv } from '@archon/provider-contract';
 import { descriptor as claudeDescriptor } from '@archon/providers/claude/descriptor';
@@ -23,13 +24,6 @@ import {
 import type { SetupConfig } from './setup-shared';
 import { SETUP_PLATFORMS } from './setup-platform-selection';
 import { PI_BACKENDS, piBackendEnvVar } from './setup-provider-auth';
-
-export const GITHUB_APP_KEYS = [
-  ...GITHUB_APP_CREDENTIAL_KEYS,
-  'GITHUB_APP_CLIENT_ID',
-  'GITHUB_APP_SLUG',
-  'GITHUB_APP_INSTALLATION_ID',
-] as const;
 
 export function hasCompleteAppCredential(env: Record<string, string | undefined>): boolean {
   return (

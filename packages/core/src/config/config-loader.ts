@@ -348,7 +348,7 @@ async function readGlobalConfigForUpdate(
 }
 
 /**
- * Apply a `tiers`, `aliases` or `concurrency.providers` patch per key: `null`
+ * Apply a `tiers`, `aliases`, `concurrency.providers` or `concurrency.resources` patch per key: `null`
  * unsets, a value sets, an absent key keeps the existing entry as-is. Collapses
  * to `undefined` when nothing is left, so no empty block is serialized.
  */
@@ -370,17 +370,26 @@ function mergeBindingPatch<T>(
 }
 
 /**
- * A per-key patch for `concurrency.providers` — `null` explicitly UNSETS a cap, and a
- * provider the patch does not name keeps its cap.
+ * A per-key patch for `concurrency.providers` or `concurrency.resources`: `null` unsets a
+ * number, and a key the patch does not name keeps its number.
  */
-type ProviderCapsPatch = Record<string, number | null>;
+type ConcurrencyNumbersPatch = Record<string, number | null>;
 
 type ConcurrencyConfig = NonNullable<GlobalConfig['concurrency']>;
 
-type GlobalConfigUpdates = Partial<Omit<GlobalConfig, 'tiers' | 'aliases' | 'concurrency'>> & {
+/** Per provider: an absent field is kept, a `null` field removed (see `mergeAssistantsUpdate`). */
+type AssistantsPatch = Record<string, Record<string, unknown> | undefined>;
+
+type GlobalConfigUpdates = Partial<
+  Omit<GlobalConfig, 'tiers' | 'aliases' | 'concurrency' | 'assistants'>
+> & {
+  assistants?: AssistantsPatch;
   tiers?: TiersPatch;
   aliases?: AliasesPatch;
-  concurrency?: Omit<ConcurrencyConfig, 'providers'> & { providers?: ProviderCapsPatch };
+  concurrency?: Omit<ConcurrencyConfig, 'providers' | 'resources'> & {
+    providers?: ConcurrencyNumbersPatch;
+    resources?: ConcurrencyNumbersPatch;
+  };
 };
 
 /**
@@ -476,11 +485,15 @@ function applyGlobalConfigUpdates(
   }
 
   if (updates.concurrency) {
-    const { providers, ...rest } = updates.concurrency;
+    const { providers, resources, ...rest } = updates.concurrency;
     merged.concurrency = { ...current.concurrency, ...rest };
-    // Per-key, like tiers: repairing one cap must not drop another provider's cap.
+    // Per-key, like tiers: setting one provider's cap or one resource's capacity must not
+    // drop another's.
     if (providers) {
       merged.concurrency.providers = mergeBindingPatch(current.concurrency?.providers, providers);
+    }
+    if (resources) {
+      merged.concurrency.resources = mergeBindingPatch(current.concurrency?.resources, resources);
     }
   }
 
@@ -508,11 +521,12 @@ function applyGlobalConfigUpdates(
 /**
  * Merge an assistants patch into what is on disk. Only the patched providers change; every
  * other entry is kept exactly as written, including a `null` slot or one validation then
- * refuses, so saving one provider's model never rewrites another provider's setting.
+ * refuses, so saving one provider's model never rewrites another provider's setting. Within a
+ * patched provider an absent field is kept and a `null` field is removed, as a `null` tier is.
  */
 function mergeAssistantsUpdate(
   current: GlobalConfig,
-  patch: NonNullable<GlobalConfigUpdates['assistants']>
+  patch: AssistantsPatch
 ): AssistantDefaultsConfig {
   const onDisk: AssistantDefaultsConfig = isConfigRecord(current.assistants)
     ? current.assistants
@@ -521,7 +535,14 @@ function mergeAssistantsUpdate(
   for (const [provider, update] of Object.entries(patch)) {
     if (!update) continue;
     const existing = onDisk[provider];
-    assistants[provider] = { ...(isConfigRecord(existing) ? existing : {}), ...update };
+    const entry: Record<string, unknown> = {
+      ...(isConfigRecord(existing) ? existing : {}),
+      ...update,
+    };
+    for (const [field, value] of Object.entries(update)) {
+      if (value === null) delete entry[field];
+    }
+    assistants[provider] = entry;
   }
   return assistants;
 }

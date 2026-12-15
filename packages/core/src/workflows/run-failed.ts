@@ -17,16 +17,16 @@ import type { WorkflowItem, WorkflowRun } from '@archon/workflows/schemas/workfl
 import type { StartReceiptInspection } from '@archon/workflows/resource-start-store';
 import { readSubrunMetadata } from '@archon/workflows/schemas/run-metadata';
 import { readsItemAnswers } from '@archon/workflows/schemas/binding-input-source';
-import { itemAnswers } from './item-answers';
+import { readItemAnswers } from './item-answers';
 import {
   bindingProjectKey,
   bindingReceipt,
   mappedInputs,
   rebuiltStart,
-  type RebuildReads,
   type RebuiltStart,
   type RunEndedStartsDependencies,
 } from './run-ended';
+import { type RebuildReads } from './rebuild-reads';
 import { readRunFailedBindings, type RunFailedBinding } from './trigger-files';
 
 /** The delivery a failure is: the run and which of its failures, so each failure starts once. */
@@ -44,9 +44,11 @@ export function createRunFailedStarts(
   return async failed => {
     const { run } = failed;
     if (!run.item_id || run.parent_run_id !== null) return [];
-    const candidates = (await readRunFailedBindings(dependencies.triggersDirectory())).filter(
-      candidate => candidate.runFailed.workflowName === run.workflow_name
-    );
+    // A file that does not read starts nothing: the failure is listed as `run_failed`, and
+    // `trigger check` and attention report the file.
+    const candidates = (
+      await readRunFailedBindings(dependencies.triggersDirectory())
+    ).bindings.filter(candidate => candidate.runFailed.workflowName === run.workflow_name);
     if (candidates.length === 0) return [];
     const item = await dependencies.getItem(run.item_id);
     if (!item) throw new Error(`Run '${run.id}' names item '${run.item_id}', which is missing`);
@@ -61,7 +63,7 @@ export function createRunFailedStarts(
         result: undefined,
         itemKey: item.key,
         ...(Object.values(inputs ?? {}).some(readsItemAnswers)
-          ? { itemAnswers: itemAnswers(await dependencies.listItemAsks(item.id)) }
+          ? { itemAnswers: await dependencies.readItemAnswers(item.id) }
           : {}),
       });
       receipts.push(
@@ -116,7 +118,7 @@ export async function rebuildRunFailedStart(
     result: undefined,
     itemKey: item.key,
     ...(Object.values(inputs ?? {}).some(readsItemAnswers)
-      ? { itemAnswers: itemAnswers(await reads.store.listItemAsks(item.id)) }
+      ? { itemAnswers: await readItemAnswers(reads.store, item.id) }
       : {}),
   });
   return rebuiltStart(file, receipt, mapped, stored, reads.now);

@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import { DETACHED_LAUNCH_METADATA_KEY, executionClaim } from '../store';
 import type { WorkflowStoreHarness } from '../store-conformance';
 import type { WorkflowRunFailureOptions } from '../workflow-run-failure';
-import { approval } from './fixtures';
+import { pauseAtAttention } from './fixtures';
 
 export function describeExecutionFailureConformance(getHarness: () => WorkflowStoreHarness): void {
   for (const condition of ['detached', 'pending', 'combined'] as const) {
@@ -33,7 +33,7 @@ export function describeExecutionFailureConformance(getHarness: () => WorkflowSt
         });
         if (state !== 'pending' && state !== 'wrong token' && state !== 'missing') {
           await store.claimPendingWorkflowRun(run.id);
-          if (state === 'paused') await store.pauseWorkflowRun(run.id, approval);
+          if (state === 'paused') await pauseAtAttention(store, run.id);
           if (state === 'completed') await store.completeWorkflowRun(run.id, { duration_ms: 0 });
           if (state === 'failed') await store.failWorkflowRun(run.id, 'first failure');
           if (state === 'cancelled') await store.cancelWorkflowRun(run.id);
@@ -90,18 +90,18 @@ export function describeExecutionFailureConformance(getHarness: () => WorkflowSt
         const run = await store.createWorkflowRun({ workflow_name: 'signal', user_message: '' });
         await store.claimPendingWorkflowRun(run.id);
         if (claimedBefore) {
-          await store.pauseWorkflowRun(run.id, approval);
+          await pauseAtAttention(store, run.id);
           await store.resumeWorkflowRun(run.id);
         }
         const predecessor = await store.getWorkflowRun(run.id);
         if (!predecessor) throw new Error('Missing predecessor');
         const expectedExecutionClaim = executionClaim(predecessor.metadata);
         if (state === 'successor') {
-          await store.pauseWorkflowRun(run.id, approval);
+          await pauseAtAttention(store, run.id);
           await store.resumeWorkflowRun(run.id);
         } else if (state === 'pending') {
           await store.updateWorkflowRun(run.id, { status: 'pending' });
-        } else if (state === 'paused') await store.pauseWorkflowRun(run.id, approval);
+        } else if (state === 'paused') await pauseAtAttention(store, run.id);
         else if (state === 'completed') await store.completeWorkflowRun(run.id, { duration_ms: 0 });
         else if (state === 'failed') await store.failWorkflowRun(run.id, 'earlier failure');
         else if (state === 'cancelled') await store.cancelWorkflowRun(run.id);
@@ -145,7 +145,7 @@ export function describeExecutionFailureConformance(getHarness: () => WorkflowSt
       const { store } = harness;
       const run = await store.createWorkflowRun({ workflow_name: 'refused', user_message: '' });
       if (state !== 'pending') await store.claimPendingWorkflowRun(run.id);
-      if (state === 'paused') await store.pauseWorkflowRun(run.id, approval);
+      if (state === 'paused') await pauseAtAttention(store, run.id);
       const before = await store.getWorkflowRun(run.id);
       const events = await store.listWorkflowEvents(run.id);
       expect(

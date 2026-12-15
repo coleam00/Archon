@@ -5,11 +5,12 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { removeTempTree } from '@archon/paths/test-utils';
 import { registerBuiltinProviders } from '@archon/providers/in-process';
-import { StartHeldError } from '@archon/workflows/store';
-import type {
-  PreparedWorkflowLaunch,
-  ResourceStartBindingIntent,
+import { StartHeldError, deadlineWaitCursor } from '@archon/workflows/store';
+import {
+  type PreparedWorkflowLaunch,
+  type ResourceStartBindingIntent,
 } from '@archon/workflows/schemas/resource-start';
+import { START_PROVIDERS_METADATA_KEY } from '@archon/workflows/schemas/prepared-launch';
 import { closeDatabase, getDatabase, resetDatabase } from './connection';
 import { createWorkflowStore } from '../workflows/store-adapter';
 import { createSqlWorkflowHost } from '../workflows/sql-host';
@@ -123,9 +124,9 @@ afterEach(async () => {
 });
 
 describe('install hold', () => {
-  test('is kept as first set until lifted, and outlives the connection that set it', async () => {
+  test('is kept as first set until withdrawn, and outlives the connection that set it', async () => {
     const store = createWorkflowStore();
-    const { hold, alreadySet } = await store.setHold({
+    const { hold, alreadySet, setId } = await store.setHold({
       target: { scope: 'install' },
       setBy: 'first',
       reason: null,
@@ -133,22 +134,22 @@ describe('install hold', () => {
     expect(alreadySet).toBe(false);
     expect(
       await store.setHold({ target: { scope: 'install' }, setBy: 'second', reason: null })
-    ).toEqual({ hold, alreadySet: true });
+    ).toEqual({ hold, alreadySet: true, setId });
 
     await closeDatabase();
     resetDatabase();
     expect((await store.listHolds()).holds).toEqual([hold]);
 
-    expect(await store.liftHold({ scope: 'install' })).toEqual({
-      lifted: 'hold',
+    expect(await store.withdrawHold({ scope: 'install' })).toEqual({
+      withdrawn: 'hold',
       hold,
       allows: [],
     });
     expect((await store.listHolds()).holds).toEqual([]);
-    expect(await store.liftHold({ scope: 'install' })).toEqual({ lifted: null });
+    expect(await store.withdrawHold({ scope: 'install' })).toEqual({ withdrawn: null });
   });
 
-  test('a binding prepared under the hold is pending again, and is admitted once after the lift', async () => {
+  test('a binding prepared under the hold is pending again, and is admitted once after the withdrawal', async () => {
     const store = createWorkflowStore();
     const receiptId = await accept(store, binding('/tmp/test'));
     const identity = { receiptId, bindingId: 'binding', ownerId: 'owner' };
@@ -171,8 +172,8 @@ describe('install hold', () => {
       { kind: 'trigger', receiptId, bindingId: 'binding', hostId: 'host', workflow: 'held' },
     ]);
 
-    await store.liftHold({ scope: 'install' });
-    const again = { ...identity, ownerId: 'after-lift' };
+    await store.withdrawHold({ scope: 'install' });
+    const again = { ...identity, ownerId: 'after-withdraw' };
     expect(await store.claimStartBindingPreparation(again)).toBe(true);
     const admitted = launch();
     expect(await store.completeStartBindingPreparation({ ...again, launch: admitted })).toEqual({
@@ -228,7 +229,7 @@ describe('install hold', () => {
     expect(await stopped()).toEqual([]);
     expect(await bindingStatus(receiptId)).toEqual({ status: 'pending', owner: null });
 
-    await store.liftHold({ scope: 'install' });
+    await store.withdrawHold({ scope: 'install' });
     const identity = { receiptId, bindingId: 'binding', ownerId: 'owner' };
     await store.claimStartBindingPreparation(identity);
     expect(await stopped()).toEqual([]);
@@ -244,7 +245,7 @@ describe('install hold', () => {
     expect(await stopped()).toEqual([]);
   });
 
-  test('a queued request is not drained under the hold, and is after the lift', async () => {
+  test('a queued request is not drained under the hold, and is after the withdrawal', async () => {
     const store = createWorkflowStore();
     const start = (prepared: PreparedWorkflowLaunch) =>
       store.admitResourceStart({
@@ -269,7 +270,14 @@ describe('install hold', () => {
     expect(await store.listHeldStarts()).toMatchObject([
       { kind: 'queued', requestId: queued.run.id, resource: 'pool', workflow: 'test' },
     ]);
-    await store.liftHold({ scope: 'install' });
+    // The capacity list shows the queue the drain considers, so a held start is not in it.
+    expect(await store.listResourceSlots({ resources: ['pool'] })).toMatchObject([
+      { resource: 'pool', holders: [], queued: [] },
+    ]);
+    await store.withdrawHold({ scope: 'install' });
+    expect(await store.listResourceSlots({ resources: ['pool'] })).toMatchObject([
+      { resource: 'pool', queued: [{ requestId: queued.run.id, hostId: 'host' }] },
+    ]);
     expect(await store.drainResourceStarts({ resource: 'pool', hostId: 'host' })).toEqual([
       { status: 'admitted', requestId: queued.run.id, runId: queued.run.id },
     ]);
@@ -321,7 +329,7 @@ describe('install hold', () => {
       status: 'running',
     });
 
-    await store.liftHold({ scope: 'install' });
+    await store.withdrawHold({ scope: 'install' });
     expect(await store.claimPendingWorkflowRun(hand.id)).toMatchObject({ status: 'running' });
   });
 
@@ -344,7 +352,7 @@ describe('install hold', () => {
     expect(refused).not.toBeInstanceOf(StartHeldError);
   });
 
-  test('a hand start waits at its claim for the lift, or is refused under --no-wait', async () => {
+  test('a hand start waits at its claim for the withdrawal, or is refused under --no-wait', async () => {
     registerBuiltinProviders();
     const store = createWorkflowStore();
     const messages: string[] = [];
@@ -397,7 +405,7 @@ describe('install hold', () => {
         await Bun.sleep(50);
       }
     } finally {
-      await store.liftHold({ scope: 'install' });
+      await store.withdrawHold({ scope: 'install' });
     }
     expect(await waited).toMatchObject({ success: true });
   });
@@ -406,7 +414,7 @@ describe('install hold', () => {
     [2, 'admitted'],
     [1, 'skipped'],
   ] as const)(
-    'after the lift a held overlap: skip start on capacity %i beside an older queued request is %s',
+    'after the withdrawal a held overlap: skip start on capacity %i beside an older queued request is %s',
     async (capacity, outcome) => {
       registerBuiltinProviders();
       setPlatformPolicies([]);
@@ -479,7 +487,7 @@ describe('install hold', () => {
         held: [{ receiptId, bindingId: 'binding', workflow: 'held' }],
       });
 
-      await store.liftHold({ scope: 'install' });
+      await store.withdrawHold({ scope: 'install' });
       await pass();
       await pass();
       const disposition = (await store.getStartReceipt(receiptId))?.bindings[0]?.disposition;
@@ -492,4 +500,99 @@ describe('install hold', () => {
       );
     }
   );
+});
+
+/** A run on its own resource, paused on claude's usage limit with its slot given back. */
+async function pausedOnClaudeLimit(store: ReturnType<typeof createWorkflowStore>) {
+  const paused = launch();
+  await store.admitResourceStart({
+    resource: 'elsewhere',
+    capacity: 1,
+    hostId: 'host',
+    overlap: 'queue',
+    launch: paused,
+  });
+  await store.claimPendingWorkflowRun(paused.run.id);
+  await store.persistWorkflowEvent({
+    workflow_run_id: paused.run.id,
+    event_type: 'node_failed',
+    step_name: 'implement',
+    data: { provider: 'claude' },
+  });
+  const limit = {
+    owner: 'node' as const,
+    nodeId: 'implement',
+    kind: 'quota' as const,
+    pauseId: 'limit',
+    waitingSince: new Date().toISOString(),
+    resumeAt: new Date(Date.now() + 3_600_000).toISOString(),
+  };
+  await store.pauseWorkflowRunForWait(paused.run.id, limit, {
+    kind: 'started',
+    stepName: 'implement',
+  });
+  await store.releasePausedRunSlot(paused.run.id, deadlineWaitCursor(limit));
+  const reset = () =>
+    store.updateWorkflowRun(paused.run.id, {
+      metadata: { wait: { ...limit, resumeAt: new Date(Date.now() - 1000).toISOString() } },
+    });
+  return { runId: paused.run.id, reset };
+}
+
+describe('usage-limited start report', () => {
+  const queueOn = (
+    store: ReturnType<typeof createWorkflowStore>,
+    resource: string,
+    prepared: PreparedWorkflowLaunch
+  ) =>
+    store.admitResourceStart({
+      resource,
+      capacity: 1,
+      hostId: 'host',
+      overlap: 'queue',
+      launch: prepared,
+    });
+  const onClaude = (cwd?: string) => {
+    const prepared = launch({ cwd });
+    prepared.run.metadata[START_PROVIDERS_METADATA_KEY] = ['claude'];
+    return prepared;
+  };
+  const reported = async (store: ReturnType<typeof createWorkflowStore>) =>
+    (await store.listUsageLimitedStarts()).map(start => start.requestId);
+
+  test('is empty while the install hold is set, since the drain admits nothing then', async () => {
+    const store = createWorkflowStore();
+    await pausedOnClaudeLimit(store);
+    const held = onClaude();
+    expect(await queueOn(store, 'pool', held)).toMatchObject({ status: 'queued' });
+    expect(await reported(store)).toEqual([held.run.id]);
+    await store.setHold({ target: { scope: 'install' }, setBy: 'operator', reason: null });
+    expect(await reported(store)).toEqual([]);
+    await store.withdrawHold({ scope: 'install' });
+    expect(await reported(store)).toEqual([held.run.id]);
+  });
+
+  test("with no run limit, names what each resource's own drain holds for the limit", async () => {
+    const store = createWorkflowStore();
+    const { reset } = await pausedOnClaudeLimit(store);
+    // beta is full, so an older start on a checkout alpha's start shares waits there.
+    const holder = launch();
+    await queueOn(store, 'beta', holder);
+    const older = launch({ cwd: '/tmp/test/shared' });
+    expect(await queueOn(store, 'beta', older)).toMatchObject({ status: 'queued' });
+    const held = onClaude('/tmp/test/shared');
+    expect(await queueOn(store, 'alpha', held)).toMatchObject({ status: 'queued' });
+    await store.claimPendingWorkflowRun(holder.run.id);
+    await store.completeWorkflowRun(holder.run.id, { duration_ms: 1 });
+
+    // Alpha drains on its own: nothing runs in the shared checkout, so only the limit holds it.
+    expect(await reported(store)).toEqual([held.run.id]);
+    expect(await store.drainResourceStarts({ resource: 'alpha', hostId: 'host' })).toEqual([]);
+    await reset();
+    expect(await reported(store)).toEqual([]);
+    expect(await store.drainResourceStarts({ resource: 'alpha', hostId: 'host' })).toEqual([
+      { status: 'admitted', requestId: held.run.id, runId: held.run.id },
+    ]);
+    expect(await store.getWorkflowRun(older.run.id)).toBeNull();
+  });
 });

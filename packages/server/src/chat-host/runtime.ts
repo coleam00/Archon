@@ -1,4 +1,5 @@
 import type { ConversationLockManager } from '@archon/core';
+import type { OperatorDeps } from '@archon/core/operations/operator-operations';
 import type { AttentionNoticeRoute } from '@archon/core/config';
 import type { IWorkflowPlatform } from '@archon/workflows/deps';
 import type { LoadedChatPlugin } from '@archon/core/platforms/chat-plugins';
@@ -7,6 +8,7 @@ import { ChatAttentionDestination } from './attention-destination';
 import { ChatPluginPlatform } from './platform';
 import { readChatAllowlist, registerChatInbound } from './inbound';
 import { subscribeChatRunEvents } from './run-events';
+import { RunTriggers } from './run-triggers';
 
 export function createChatHost(
   plugins: readonly LoadedChatPlugin[],
@@ -14,6 +16,7 @@ export function createChatHost(
   locks: ConversationLockManager,
   platforms: Map<string, IWorkflowPlatform>,
   activePlatforms: string[],
+  operatorDeps: OperatorDeps,
   attention: { routes: readonly AttentionNoticeRoute[]; inlinePlatforms: ReadonlySet<string> } = {
     routes: [],
     inlinePlatforms: new Set(),
@@ -24,6 +27,7 @@ export function createChatHost(
   attentionDestinations: ChatAttentionDestination[];
 } {
   const supervisors = new Map<string, ChatSupervisor>();
+  const triggers = new RunTriggers();
   const states = new Map<string, ChatPluginState>();
   for (const plugin of plugins) {
     const { descriptor } = plugin;
@@ -33,7 +37,15 @@ export function createChatHost(
     const supervisor = new ChatSupervisor(
       plugin,
       connection => {
-        registerChatInbound(connection, descriptor, allowlist, platform, locks, platforms);
+        registerChatInbound(
+          connection,
+          descriptor,
+          allowlist,
+          platform,
+          locks,
+          operatorDeps,
+          triggers
+        );
       },
       state => {
         states.set(descriptor.id, state);
@@ -66,7 +78,7 @@ export function createChatHost(
     attentionDestinations,
     start(): void {
       unsubscribe ??= plugins.length
-        ? subscribeChatRunEvents(supervisors, platforms)
+        ? subscribeChatRunEvents(supervisors, triggers)
         : (): void => undefined;
       for (const supervisor of supervisors.values()) supervisor.start();
     },

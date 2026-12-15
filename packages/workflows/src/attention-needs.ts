@@ -59,7 +59,6 @@ export function attentionWatchReader(
       case 'attention':
         switch (line.item.kind) {
           case 'attention':
-          case 'awaiting_response':
             shown.add(line.item.ref);
             return { needs: 'answer' };
           case 'unreadable':
@@ -70,7 +69,9 @@ export function attentionWatchReader(
           case 'refused_start':
           case 'preparation_lost':
           case 'unreadable_start':
+          case 'usage_limited_start':
           case 'no_waker':
+          case 'unread_trigger_files':
           case 'usage_limit':
           case 'stalled':
             shown.add(line.item.ref);

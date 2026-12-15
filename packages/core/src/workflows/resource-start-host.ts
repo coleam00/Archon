@@ -53,7 +53,7 @@ import {
   RESOURCE_START_METADATA_KEY,
   readResourceStartOrigin,
   readResourceStartReceiptId,
-  ADMISSION_CHECKOUT_GUARD_METADATA_KEY,
+  admissionMetadata,
   CHECKOUT_HANDOFF_METADATA_KEY,
   PR_HEAD_METADATA_KEY,
   type CheckoutHandoffRunMetadata,
@@ -74,29 +74,20 @@ import {
   WORKFLOW_SOURCE_METADATA_KEY,
 } from '@archon/workflows/schemas/workflow-run';
 import { assertWorkflowRequirementsMet } from '@archon/workflows/utils/workflow-requirements';
-import type { RunModelOverrides } from '@archon/workflows/schemas/model-binding';
 import { startConfiguration } from './start-configuration';
-import type { WorkflowRunConfigInput } from '@archon/workflows/schemas/run-config';
+import { restartLaunchFields } from './run-restart';
 import { unsealWorkflowRunConfig } from '../config/run-config';
 import type { Codebase } from '../schemas/codebase';
 import type { WorkflowHost } from './host-store';
 import { registerRepository } from '../handlers/clone';
-import {
-  registeredProjectKeyForPath,
-  resolveCodebaseForPath,
-} from '../services/codebase-checkout-resolver';
+import { resolveCodebaseForPath } from '../services/codebase-checkout-resolver';
 import { startRunLiveOwner, type RunLiveOwner } from '../services/run-live-owner';
 import { handOffAdmitted, type StartedExecutor } from './start-executor';
 import { leaveForInstalledEngine } from './installed-engine-preparation';
 import { releaseQueuedLaunchSource } from './queued-launch-source';
-import {
-  getTriggersPath,
-  launchProjectKey,
-  readStartFiles,
-  type RebuildReads,
-  type RebuiltStart,
-  type StartFiles,
-} from './run-ended';
+import { bindingSource, type BindingSource, type StartFiles } from './trigger-files';
+import { getTriggersPath, readStartFiles, type RebuiltStart } from './run-ended';
+import { rebuildReads, type RebuildReads } from './rebuild-reads';
 import { rebuildStart, startFile, type WaitingStart } from './waiting-start';
 import { createCodebaseChildResolver } from './child-isolation-resolver';
 import {
@@ -106,7 +97,11 @@ import {
   executionLaneOptions,
   handoffIsolation,
 } from './resource-start-lanes';
-import { resolveBindingInputs, selectStartedWorkflow } from './binding-workflow';
+import {
+  BindingStartsNothingError,
+  resolveBindingInputs,
+  selectStartedWorkflow,
+} from './binding-workflow';
 import { landingLane, withRecordedLanding } from './resource-start-landing';
 import {
   bindingItem,
@@ -149,7 +144,7 @@ function selectBindingWorkflow(
 ): ResolvedWorkflow {
   const started = selectStartedWorkflow(launch, discovered);
   if ('workflow' in started) return started.workflow;
-  throw new Error(`The binding starts nothing: ${started.refused}.`);
+  throw new BindingStartsNothingError(started.refused);
 }
 
 async function assertBindingRequirements(
@@ -200,7 +195,7 @@ function bindingRunMetadata(
     [RUN_AI_CONFIGURATION_METADATA_KEY]: preparedAi.aiConfigurationSnapshot,
     [WORKFLOW_SOURCE_METADATA_KEY]: sourceRecord,
     [RESOURCE_START_METADATA_KEY]: { ...origin },
-    [ADMISSION_CHECKOUT_GUARD_METADATA_KEY]: workflow.mutates_checkout !== false,
+    ...admissionMetadata(workflow, preparedAi.requirements),
     ...(handoff ? { [CHECKOUT_HANDOFF_METADATA_KEY]: { ...handoff } } : {}),
     ...(prHead ? { [PR_HEAD_METADATA_KEY]: prHead } : {}),
     ...observesItemMetadata(workflow),
@@ -225,16 +220,16 @@ interface BindingLane {
 /**
  * Freeze one binding's workflow source, inputs and run configuration, then commit it to
  * admission. The capture is kept only when admission keeps a promise to run it: a start
- * a hold turned back is prepared again, from a fresh capture, after the lift.
+ * a hold turned back is prepared again, from a fresh capture, after the withdrawal.
  */
 async function prepareBinding(
   host: WorkflowHost,
   intent: ResourceStartBindingIntent,
   identity: BindingIdentity,
   item: WorkflowItem | null,
-  runConfig: WorkflowRunConfigInput | undefined,
-  models: RunModelOverrides | undefined
+  { runConfig, models, replay }: Awaited<ReturnType<typeof startConfiguration>>
 ): Promise<PreparationResult> {
+  const restarted = restartLaunchFields(intent.startOverrides?.restart);
   const cwd = await canonicalPath(intent.launch.cwd);
   return await withCapturedSource(async owner => {
     const codebase = await findOrRegisterCodebase(host, cwd);
@@ -252,7 +247,7 @@ async function prepareBinding(
     // lane is refused here, before the read, when it would have no worktree to cut.
     let lane: BindingLane | { prHeadOf: PrHeadRunMetadata['pr'] };
     if (intent.checkoutFrom) {
-      const chosen = handoffIsolation(intent.checkoutFrom, workflow, codebase);
+      const chosen = handoffIsolation(intent.checkoutFrom, workflow, codebase, restarted.lane);
       lane = {
         isolation: chosen.isolation,
         handoff: { ...intent.checkoutFrom, lane: chosen.lane },
@@ -272,15 +267,14 @@ async function prepareBinding(
 
     source = await finalizeWorkflowSource(host.deps, source, { cwd, codebaseId: codebase.id });
     owner.hold(source);
-    const origin: ResourceStartRunMetadata = {
-      receiptId: identity.receiptId,
-      bindingId: identity.bindingId,
-    };
+    const { receiptId, bindingId } = identity;
+    const origin: ResourceStartRunMetadata = { receiptId, bindingId };
     const preparedAi = await prepareRunAiConfiguration(host.deps, workflow, cwd, {
       configRoot: preparedSourceConfigRoot(source, cwd),
       codebaseId: codebase.id,
       userId: intent.runAsUserId,
       runConfig,
+      ...replay,
       ...(models === undefined
         ? {}
         : { modelOverrideLayer: { kind: 'raw' as const, overrides: models } }),
@@ -298,19 +292,21 @@ async function prepareBinding(
         workflow_name: workflow.name,
         origin: { userId: intent.runAsUserId },
         codebase_id: codebase.id,
-        // Provenance is `metadata.resource_start`; a trigger supplies no user message.
-        user_message: '',
-        metadata: bindingRunMetadata(
-          workflow,
-          preparedWorkflowSourceRecord(source),
-          origin,
-          inputs,
-          preparedAi,
-          chosen
-        ),
+        ...restarted.run,
+        metadata: {
+          ...bindingRunMetadata(
+            workflow,
+            preparedWorkflowSourceRecord(source),
+            origin,
+            inputs,
+            preparedAi,
+            chosen
+          ),
+          ...restarted.metadata,
+        },
         ...(isolation.kind === 'in-place' ? { working_path: cwd } : {}),
       },
-      execution: { cwd, conversationId: `trigger-${source.runId}`, isolation },
+      execution: { cwd, conversationId: `${restarted.cause}-${source.runId}`, isolation },
     };
 
     const disposition = await host.deps.store.completeStartBindingPreparation({
@@ -345,7 +341,7 @@ async function prHeadLane(
 
 async function prepareClaimedBinding(
   host: ResourceStartHost,
-  intent: ResourceStartBindingIntent,
+  { intent, source }: FollowedStart,
   identity: BindingIdentity
 ): Promise<PreparationResult> {
   let stage: PreparationStage = 'run_as_user';
@@ -354,10 +350,10 @@ async function prepareClaimedBinding(
       throw new Error('The configured run-as user no longer exists.');
     }
     stage = 'run_configuration';
-    const found = await bindingItem(host, intent, identity.receiptId);
-    const { runConfig, models } = await startConfiguration(intent, found);
+    const place = await bindingItem(host, intent, identity.receiptId);
+    const configuration = await startConfiguration(host.deps.store, intent, place);
     stage = 'launch_preparation';
-    return await prepareBinding(host, intent, identity, found?.item ?? null, runConfig, models);
+    return await prepareBinding(host, intent, identity, place?.item ?? null, configuration);
   } catch (error) {
     if (host.engineChanged?.())
       return await leaveForInstalledEngine(
@@ -367,17 +363,21 @@ async function prepareClaimedBinding(
         error
       );
     // Unknown failures are not an implicit retry policy; the receipt stays inspectable.
-    // Configuration and provider errors can contain secret values, so persist the
-    // failed boundary, not the exception text. A forge refusal and a missing file setting
-    // are the exceptions: they hold only remote names, typed reasons, project configuration
-    // and text written to be shown. The original cause reaches the caller.
+    // Configuration and provider errors can contain secret values, so the refusal stores the
+    // error's text only with them masked (`preparationRefusal`). The original cause reaches
+    // the caller.
     try {
+      const binding =
+        error instanceof BindingStartsNothingError && source !== undefined
+          ? { ...source, reason: error.problem }
+          : undefined;
       await host.deps.store.failStartBindingPreparation({
         ...identity,
         retryable: false,
         error: preparationStageFailure(stage),
         ...preparationRefusal(error, stage),
         ...forgeRefusalOf(error, intent),
+        ...(binding === undefined ? {} : { binding }),
       });
     } catch (statusError) {
       throw new AggregateError(
@@ -394,6 +394,11 @@ export interface ResourceStartHost extends WorkflowHost {
   hostId: string;
   /** Start one admitted request: the CLI detaches it, the server runs it in-process unawaited. */
   startAdmitted: (requestId: string) => Promise<StartedExecutor | null>;
+  /**
+   * The receipt a `trigger fire` in this process accepted, and the file it fired, so a refusal
+   * of that receipt's binding names that file (`firedSource`). Absent for every other drain.
+   */
+  fired?: { receiptId: string; source: BindingSource };
   /**
    * Whether the installed engine changed since this process loaded its code. A failed
    * preparation is then left pending for a current process (`leaveForInstalledEngine`).
@@ -484,12 +489,12 @@ async function preparePendingBinding(
   if (!(await host.deps.store.claimStartBindingPreparation(identity))) return;
   let disposition: PreparationResult;
   try {
-    const intent = await followedIntent(host, pass, identity, {
+    const followed = await followedStart(host, pass, identity, {
       ...binding,
       intent: binding.intent,
     });
-    if (!intent) return;
-    disposition = await prepareClaimedBinding(host, intent, identity);
+    if (!followed) return;
+    disposition = await prepareClaimedBinding(host, followed, identity);
   } catch (error) {
     return void failures.push({ receiptId, error });
   }
@@ -512,13 +517,7 @@ function followPass(host: ResourceStartHost, holds: Holds): FollowPass {
   return {
     holds,
     files: () => (files ??= readStartFiles(getTriggersPath())),
-    reads: {
-      store: host.deps.store,
-      projectKeyOf: launchProjectKey(cwd =>
-        registeredProjectKeyForPath(cwd, host.records.codebases)
-      ),
-      now: new Date(),
-    },
+    reads: rebuildReads(host),
   };
 }
 
@@ -536,43 +535,90 @@ async function waitingStartOf(
 }
 
 /**
- * The intent a claimed pending binding prepares with: as frozen, or as its changed trigger
- * file builds it now (`startFile`, `rebuildStart`), written to the binding. Undefined when
- * the file refused it, recorded on the binding and as PR 6188's stop on the item. Throws,
+ * A claimed start as it prepares: its intent, and the file that made it when that is known,
+ * so a refusal of the binding names its own file and never another. That is the registered
+ * file `startFile` matches by the receipt's source, host and revision, or the file this
+ * process fired for this receipt (`ResourceStartHost.fired`). No file is looked up by id.
+ */
+interface FollowedStart {
+  intent: ResourceStartBindingIntent;
+  source?: BindingSource;
+}
+
+/**
+ * The start a claimed pending binding prepares: as frozen, or as its changed trigger file
+ * builds it now (`startFile`, `rebuildStart`), written to the binding. Undefined when the
+ * file refused it, recorded on the binding and as PR 6188's stop on the item. Throws,
  * giving the claim back, when its file is unknown or the rebuild cannot be written.
  */
-async function followedIntent(
+async function followedStart(
   host: ResourceStartHost,
   pass: FollowPass,
   identity: BindingIdentity,
   binding: StartBindingInspection & { intent: ResourceStartBindingIntent }
-): Promise<ResourceStartBindingIntent | undefined> {
-  const { store } = host.deps;
-  let fate: RebuiltStart;
+): Promise<FollowedStart | undefined> {
+  let fate: FollowedStart | RefusedByFile;
   try {
-    const start = await waitingStartOf(host, binding);
-    const found = start && startFile(start, await pass.files());
-    if (!start || !found || 'keep' in found) return binding.intent;
-    if ('unknown' in found) throw found.unknown;
-    fate = 'changed' in found ? await rebuildStart(found.changed, start, pass.reads) : found;
-    if (
-      'intent' in fate &&
-      !(await store.replaceStartBindingIntent({ ...identity, intent: fate.intent }))
-    )
-      throw new Error('Preparation ownership changed before the rebuilt binding was written.');
+    fate = await followFile(host, pass, identity, binding);
   } catch (error) {
-    await store.resetStartBindingPreparation(identity);
+    await host.deps.store.resetStartBindingPreparation(identity);
     throw error;
   }
-  if ('intent' in fate) return fate.intent;
-  log.info({ ...identity, ...fate.refused }, 'resource_start.binding_refused_by_file');
-  await store.failStartBindingPreparation({
+  return 'refused' in fate ? await refuseByFile(host, identity, fate) : fate;
+}
+
+type RefusedByFile = Extract<RebuiltStart, { refused: unknown }>;
+
+/** `followedStart` up to the refusal: the start to prepare, or why its file refuses it. */
+async function followFile(
+  host: ResourceStartHost,
+  pass: FollowPass,
+  identity: BindingIdentity,
+  binding: StartBindingInspection & { intent: ResourceStartBindingIntent }
+): Promise<FollowedStart | RefusedByFile> {
+  const fired = host.fired?.receiptId === binding.receiptId ? host.fired.source : undefined;
+  const start = await waitingStartOf(host, binding);
+  const found = start && startFile(start, await pass.files());
+  if (!start || !found) return withSource(binding.intent, fired);
+  if ('keep' in found)
+    return withSource(binding.intent, found.keep === undefined ? fired : bindingSource(found.keep));
+  if ('unknown' in found) throw found.unknown;
+  if ('refused' in found) return found;
+  const fate = await rebuildStart(found.changed, start, pass.reads);
+  if ('refused' in fate) return fate;
+  if (!(await host.deps.store.replaceStartBindingIntent({ ...identity, intent: fate.intent })))
+    throw new Error('Preparation ownership changed before the rebuilt binding was written.');
+  return withSource(fate.intent, bindingSource(found.changed));
+}
+
+function withSource(
+  intent: ResourceStartBindingIntent,
+  source: BindingSource | undefined
+): FollowedStart {
+  return source === undefined ? { intent } : { intent, source };
+}
+
+/**
+ * Refuse a start its trigger file can no longer make, recorded on the binding and as PR
+ * 6188's stop on the item, with the binding's report when the file itself is at fault.
+ */
+async function refuseByFile(
+  host: ResourceStartHost,
+  identity: BindingIdentity,
+  { refused }: RefusedByFile
+): Promise<undefined> {
+  log.info(
+    { ...identity, reason: refused.reason, detail: refused.detail },
+    'resource_start.binding_refused_by_file'
+  );
+  await host.deps.store.failStartBindingPreparation({
     ...identity,
     retryable: false,
     // The detail names a trigger file, a source and input names: no secret, and
     // `trigger inspect` shows it.
-    error: fate.refused.detail,
-    refusal: fate.refused.reason,
+    error: refused.detail,
+    refusal: refused.reason,
+    ...(refused.binding === undefined ? {} : { binding: refused.binding }),
   });
   return undefined;
 }

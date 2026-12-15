@@ -20,6 +20,7 @@ import { resolveGitHubHost, type GitHubHost } from '@archon/git';
 import * as db from '@archon/core/db/conversations';
 import * as userDb from '@archon/core/db/users';
 import { UserLookupFailedError, type RunActor } from '@archon/core/operations/run-authorization';
+import type { OperatorDeps } from '@archon/core/operations/operator-operations';
 import { parseAllowlist, type Allowlist } from '@archon/core/utils/allowlist';
 import { isCheckRunCompletedEvent, type WebhookEvent } from './types';
 import type { GitHubAdapterAuth, GitHubApi, GitHubApiCall } from './types';
@@ -45,7 +46,6 @@ type CommentEvent = Extract<ParsedWebhookEvent, { kind: 'comment' }>;
 export class GitHubAdapter implements IPlatformAdapter {
   readonly capabilities = {
     messagePersistence: 'core',
-    defaultWorkflowDispatch: 'foreground',
   } as const;
   /**
    * PAT-mode Octokit: a singleton constructed at startup. Null in App mode —
@@ -60,6 +60,8 @@ export class GitHubAdapter implements IPlatformAdapter {
   private allowlist: Allowlist;
   private botMention: string;
   private lockManager: ConversationLocker;
+  /** What the operator operations read on the hosting server, for this adapter's chat turns. */
+  private readonly operatorDeps: OperatorDeps;
   /**
    * Ingest idempotency: drops repeat deliveries of one logical comment event
    * (dual repo+App subscriptions, LB double-forwards, redeliveries) before
@@ -74,6 +76,7 @@ export class GitHubAdapter implements IPlatformAdapter {
     auth: GitHubAdapterAuth,
     webhookSecret: string,
     lockManager: ConversationLocker,
+    operatorDeps: OperatorDeps,
     botMention?: string,
     options?: {
       retryDelayMs?: (attempt: number) => number;
@@ -88,6 +91,7 @@ export class GitHubAdapter implements IPlatformAdapter {
         : null;
     this.webhookSecret = webhookSecret;
     this.lockManager = lockManager;
+    this.operatorDeps = operatorDeps;
     this.botMention = botMention ?? 'Archon';
 
     // GitHub logins are case-insensitive.
@@ -377,14 +381,26 @@ export class GitHubAdapter implements IPlatformAdapter {
 
   /** Prepare the repository and conversation for a comment, then route it to the orchestrator. */
   private async dispatchComment(event: WebhookEvent, parsed: CommentEvent): Promise<void> {
-    const { owner, repo, number, issue, pullRequest } = parsed;
+    const { owner, repo, number } = parsed;
     getLog().info({ eventType: 'issue_comment', owner, repo, number }, 'github.webhook_processing');
 
     // Comment author may differ from event.sender for PR-review comments; prefer
     // the comment author when present so individual reviewers get their own row.
     const actor = await resolveArchonUser(event.comment?.user?.login ?? event.sender?.login);
     const conversationId = buildConversationId(owner, repo, number);
-    this.comments.rememberActor(conversationId, actor.kind === 'user' ? actor.userId : undefined);
+    // Replies to this comment, and every post of a run it starts or continues, are authored
+    // as its author; a later comment by someone else does not change them.
+    await this.comments.asActor(actor.kind === 'user' ? actor.userId : undefined, () =>
+      this.routeComment(parsed, conversationId, actor)
+    );
+  }
+
+  private async routeComment(
+    parsed: CommentEvent,
+    conversationId: string,
+    actor: RunActor
+  ): Promise<void> {
+    const { owner, repo, number, issue, pullRequest } = parsed;
     if (actor.kind === 'unresolved') {
       // Before the project is registered or cloned and the conversation is stored.
       const refusal = new UserLookupFailedError(actor.error);
@@ -430,18 +446,23 @@ export class GitHubAdapter implements IPlatformAdapter {
     );
 
     // Route to orchestrator with isolation hints (with lock for concurrency control)
-    await this.lockManager.acquireLock(conversationId, async () => {
-      try {
-        await handleMessage(this, conversationId, message, {
-          issueContext,
-          threadContext,
-          isolationHints,
-          actor,
-        });
-      } catch (error) {
-        await this.reportFailure(conversationId, error, 'github.message_handling_error');
-      }
-    });
+    // A queued turn starts from the turn before it, so it sets its own author again.
+    const actorUserId = actor.kind === 'user' ? actor.userId : undefined;
+    await this.lockManager.acquireLock(conversationId, () =>
+      this.comments.asActor(actorUserId, async () => {
+        try {
+          await handleMessage(this, conversationId, message, {
+            issueContext,
+            threadContext,
+            isolationHints,
+            actor,
+            operatorDeps: this.operatorDeps,
+          });
+        } catch (error) {
+          await this.reportFailure(conversationId, error, 'github.message_handling_error');
+        }
+      })
+    );
   }
 
   /** The repository's default branch, or undefined after telling the user the lookup failed. */

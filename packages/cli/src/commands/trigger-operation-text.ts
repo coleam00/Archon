@@ -1,0 +1,122 @@
+/**
+ * How the trigger operations (`trigger retry`, by receipt or by a stopped item's ref) read as
+ * CLI text. The command itself is the operator table's (`./operator-operations`); a refusal
+ * prints its message.
+ */
+import type { AttentionStart } from '@archon/core/operations/attention-operations';
+import {
+  snapshotNote,
+  type TriggerRetryResult,
+  type triggerOperationEntries,
+} from '@archon/core/operations/trigger-operations';
+import { retryCommand } from '@archon/workflows/attention-text';
+import type { OperationText } from './operator-operations';
+
+type TriggerEntries = typeof triggerOperationEntries;
+
+/** What each trigger operation prints. */
+export const TRIGGER_OPERATION_TEXT: {
+  [Name in keyof TriggerEntries]: OperationText<TriggerEntries[Name]>;
+} = {
+  triggerRetry: {
+    text: async result => ('ref' in result ? handOffText(result) : receiptText(result)).join('\n'),
+  },
+};
+
+/** A refused start started again: its new receipt and where its start stands. */
+function receiptText(result: Extract<TriggerRetryResult, { receiptId: string }>): string[] {
+  return [
+    result.replay
+      ? `Receipt ${result.retries} was already retried as ${result.receiptId}; nothing was started again.`
+      : `Retried receipt ${result.retries} as ${result.receiptId}.`,
+    ...startLines(result.start),
+    ...(result.snapshot ? [snapshotNote(result.bindingRevision)] : []),
+    `See it: archon trigger inspect ${result.receiptId}`,
+  ];
+}
+
+/** A hand-off finished: each file the stop listed, and each start it made or refused. */
+function handOffText(result: Extract<TriggerRetryResult, { ref: string }>): string[] {
+  return [
+    `Handed the end of run ${result.runId} on to the trigger files its stop listed:`,
+    ...result.files.flatMap(file => {
+      switch (file.status) {
+        case 'handed_on':
+          return [
+            `  ${file.file}: ${file.starts.length === 0 ? 'binds nothing of this run; nothing started' : 'handed on'}`,
+            ...file.starts.flatMap(start => [
+              ...startLines(start).map(line => `    ${line}`),
+              `    See it: archon trigger inspect ${start.receiptId}`,
+            ]),
+          ];
+        case 'replay':
+          return [`  ${file.file}: already handed on; nothing was started again`];
+        case 'still_unread':
+          return [`  ${file.file}: still does not read: ${file.reason}`, `    fix: ${file.fix}`];
+        case 'waits_for_asks':
+          return [
+            `  ${file.file}: the asks the run left are still open; their settlement hands it on`,
+          ];
+      }
+    }),
+  ];
+}
+
+/** Where one start stands, a sentence per binding, and why it was not started when it was not. */
+function startLines(start: AttentionStart): string[] {
+  return [
+    ...(start.outcome === 'unmatched' && start.reason !== undefined
+      ? [`Not started: ${start.reason}`]
+      : []),
+    ...start.bindings.map(binding => bindingLine(start.receiptId, binding)),
+    ...(start.unread === undefined
+      ? []
+      : [`Where the start stands could not be read: ${start.unread}.`]),
+  ];
+}
+
+/**
+ * Where one binding's start stands, as its receipt records it and no further. The switches
+ * have no default, so a new preparation status or disposition fails the type-check until it
+ * has its sentence.
+ */
+function bindingLine(receiptId: string, binding: AttentionStart['bindings'][number]): string {
+  const subject = `The start of ${binding.workflow ?? 'its workflow'} (binding ${binding.bindingId})`;
+  switch (binding.status) {
+    case 'complete':
+      return admissionLine(subject, receiptId, binding.disposition);
+    case 'pending':
+      return binding.hostId === null
+        ? `${subject} waits to be prepared, but its binding names no host.`
+        : `${subject} waits for host '${binding.hostId}' to prepare it on its next drain.`;
+    case 'preparing':
+      return `${subject} is being prepared.`;
+    case 'failed':
+      return `${subject} failed in preparation: ${binding.error ?? 'no reason was recorded'}. Its host's next drain prepares it again.`;
+    case 'rejected':
+      return `${subject} was refused${binding.error === null ? '' : `: ${binding.error}`}${binding.retryable ? `; once its cause is fixed: ${retryCommand({ receipt: receiptId, binding: binding.bindingId })}` : ''}.`;
+    case 'unmatched':
+      return `${subject} was not started: no binding matched.`;
+  }
+}
+
+/**
+ * A prepared start, by what admission decided: preparing a start is not running it, and an
+ * admitted run has not necessarily started.
+ */
+function admissionLine(
+  subject: string,
+  receiptId: string,
+  disposition: AttentionStart['bindings'][number]['disposition']
+): string {
+  if (disposition === null)
+    return `${subject} was prepared, but its start request was withdrawn or does not read; archon trigger inspect ${receiptId} shows it.`;
+  switch (disposition.status) {
+    case 'admitted':
+      return `${subject} was admitted as run ${disposition.runId}, which has not necessarily started yet; archon workflow get ${disposition.runId} shows it.`;
+    case 'queued':
+      return `${subject} is queued as request ${disposition.requestId} behind ${disposition.blocker.kind} ${disposition.blocker.id}; archon trigger inspect ${disposition.requestId} shows it.`;
+    case 'skipped':
+      return `${subject} was skipped: its resource was full, behind ${disposition.blocker.kind} ${disposition.blocker.id}, and its binding skips rather than queues, so it will not run. Start it again once the resource is free, for example by firing its binding again.`;
+  }
+}

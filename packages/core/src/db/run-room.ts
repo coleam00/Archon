@@ -2,12 +2,22 @@
  * The run limit's (`concurrency.runs`) part in admitting queued starts. A host's queued starts
  * are decided by one walk (`decideHostStarts`); the drain admits from it, a new start of the
  * host is ordered behind it, and the report of starts waiting for the limit reads it. So a
- * start is reported waiting for the limit only when the next drain holds it for that.
- * Without a limit, nothing here reads another resource or takes `lockAdmission`.
+ * start is reported waiting for the limit only when the next drain holds it for that. Without a
+ * limit, a drain here decides one resource alone (`drainDecision`), reads no other resource and
+ * takes no `lockAdmission`; the usage-limit report then reads that same decision.
  */
-import { decideHostStarts, drainableStarts } from '@archon/workflows/host-start-decision';
+import {
+  decideHostStarts,
+  drainableStarts,
+  drainDecision,
+  usageLimitedStarts,
+} from '@archon/workflows/host-start-decision';
 import type { HostStartVerdict } from '@archon/workflows/host-start-decision';
-import type { QueuedStart, ResourceSlotOccupancy } from '@archon/workflows/resource-start-store';
+import type {
+  QueuedStart,
+  ResourceSlotOccupancy,
+  UsageLimitedStart,
+} from '@archon/workflows/resource-start-store';
 import type { RunLimit } from '@archon/workflows/schemas/run-limit';
 import {
   lockResourceSlotForAdmission,
@@ -17,6 +27,8 @@ import {
   type TransactionQuery,
 } from './resource-slots';
 import { PRIORITY_ITEMS_CTE, queueOrderSql } from './item-priorities';
+import { toIsoTimestamp } from './timestamps';
+import { sqlInList } from './sql-in-list';
 
 /**
  * The decision for every queued start of `hostId`, in its queue order (`queueOrderSql`), with
@@ -39,15 +51,25 @@ export async function readHostDecision(
   );
   const slots = new Map<string, ResourceSlotOccupancy>();
   if (known) slots.set(known.resource, known.slot);
-  for (const { resource_key: resource } of queued.rows) {
-    if (slots.has(resource)) continue;
-    const { capacity } = readOnly
-      ? await readResourceSlotForAdmission(query, resource)
-      : await lockResourceSlotForAdmission(query, resource);
-    slots.set(resource, await resourceStartOccupancy(query, resource, capacity, { readOnly }));
-  }
+  for (const { resource_key: resource } of queued.rows)
+    if (!slots.has(resource)) slots.set(resource, await readSlot(query, resource, readOnly));
   const order = queued.rows.map(row => String(row.id));
   return decideHostStarts({ hostId, slots, order, room });
+}
+
+/**
+ * One resource's occupancy as admission reads it: locked, or with `readOnly` read without a
+ * lock or releasing dead holders (see `readHostDecision`).
+ */
+async function readSlot(
+  query: TransactionQuery,
+  resource: string,
+  readOnly: boolean
+): Promise<ResourceSlotOccupancy> {
+  const { capacity } = readOnly
+    ? await readResourceSlotForAdmission(query, resource)
+    : await lockResourceSlotForAdmission(query, resource);
+  return resourceStartOccupancy(query, resource, capacity, { readOnly });
 }
 
 /**
@@ -88,13 +110,75 @@ export async function readRunLimitWaiting(
   const runLimit = await readRunLimit(query);
   if (!runLimit) return null;
   const room = Math.max(0, runLimit.limit - runLimit.live);
+  const waiting = (await queuedVerdicts(query, room, readOnly)).flatMap(verdict =>
+    verdict.verdict === 'held' && verdict.by === 'run-limit' ? [verdict.start.id] : []
+  );
+  return { limit: runLimit.limit, live: runLimit.live, waiting };
+}
+
+/**
+ * The queued starts a provider's usage limit holds now (`usageLimitedStarts`), from the decision
+ * their next drain makes (`drainAdmits`): with no run limit each resource's own
+ * (`drainDecision`), with one each host's across its resources. A start a hold keeps is out of
+ * its slot's queue (`resourceStartOccupancy`), so the hold, not a provider's reset, holds it.
+ */
+export async function readUsageLimitedStarts(
+  query: TransactionQuery,
+  { readOnly = false }: { readOnly?: boolean } = {}
+): Promise<UsageLimitedStart[]> {
+  const runLimit = await readRunLimit(query);
+  const held = usageLimitedStarts(
+    runLimit
+      ? await queuedVerdicts(query, Math.max(0, runLimit.limit - runLimit.live), readOnly)
+      : await resourceDrainVerdicts(query, readOnly)
+  );
+  if (held.length === 0) return [];
+  const params: unknown[] = [];
+  const ids = sqlInList(
+    params,
+    held.map(start => start.requestId)
+  );
+  const queued = await query<{ id: string; created_at: string | Date }>(
+    `SELECT id, created_at FROM remote_agent_resource_start_requests WHERE id IN (${ids})`,
+    params
+  );
+  const queuedAt = new Map(
+    queued.rows.map(row => [String(row.id), toIsoTimestamp(row.created_at)])
+  );
+  return held.map(start => ({ ...start, queuedAt: queuedAt.get(start.requestId) ?? null }));
+}
+
+/** What each resource's drain by each host decides with no run limit (`drainDecision`). */
+async function resourceDrainVerdicts(
+  query: TransactionQuery,
+  readOnly: boolean
+): Promise<HostStartVerdict[]> {
+  const queued = await query<{ resource_key: string; host_id: string }>(
+    `SELECT DISTINCT resource_key, host_id FROM remote_agent_resource_start_requests
+      WHERE status = 'queued' ORDER BY resource_key, host_id`
+  );
+  const slots = new Map<string, ResourceSlotOccupancy>();
+  const verdicts: HostStartVerdict[] = [];
+  for (const { resource_key: resource, host_id: hostId } of queued.rows) {
+    const slot = slots.get(resource) ?? (await readSlot(query, resource, readOnly));
+    slots.set(resource, slot);
+    verdicts.push(...drainDecision(slot, hostId, resource));
+  }
+  return verdicts;
+}
+
+/** Every host's decision for its queued starts (`readHostDecision`), hosts in id order. */
+async function queuedVerdicts(
+  query: TransactionQuery,
+  room: number,
+  readOnly: boolean
+): Promise<HostStartVerdict[]> {
   const hosts = await query<{ host_id: string }>(
     `SELECT DISTINCT host_id FROM remote_agent_resource_start_requests
       WHERE status = 'queued' ORDER BY host_id`
   );
-  const waiting: string[] = [];
+  const verdicts: HostStartVerdict[] = [];
   for (const { host_id: hostId } of hosts.rows)
-    for (const verdict of await readHostDecision(query, hostId, room, undefined, readOnly))
-      if (verdict.verdict === 'held' && verdict.by === 'run-limit') waiting.push(verdict.start.id);
-  return { limit: runLimit.limit, live: runLimit.live, waiting };
+    verdicts.push(...(await readHostDecision(query, hostId, room, undefined, readOnly)));
+  return verdicts;
 }

@@ -15,7 +15,7 @@ import { readInterruptedRunUsage } from './dag/interrupted-usage';
 import { createRunToolCallAttention } from './tool-call-attention';
 import { liveSourceRoots, type WorkflowSourceRoots } from './workflow-source';
 import { releaseUnreadableRunSource } from './source-release';
-import { sourceReleaseNotice, spellWorkflowCommand } from './deps';
+import { sourceReleaseNotice, spellRunCommand } from './deps';
 import type { ExecutionContext } from '@archon/provider-contract';
 import { resolveRunExecutionMode, type ContainerRunContext } from './container-context';
 import type { ResolvedWorkflow, WorkflowRun, WorkflowRunNodeSession } from './schemas';
@@ -202,7 +202,7 @@ export async function executeDagWorkflow(
   /**
    * Persist what this run spent, whatever becomes of it (#2469).
    *
-   * A run that spends and then fails, is cancelled out of band, or pauses at a gate
+   * A run that spends and then fails, is cancelled out of band, or pauses at a wait
    * still records its spend, and `childOutcomeFromRun` reads it off the child's row, so
    * a fan-out aggregate counts failed children too.
    *
@@ -359,7 +359,7 @@ export async function executeDagWorkflow(
    * Pause the run for the operator's request the walk stopped for. Every node it started
    * has settled. The transition compares status and execution claim, so a cancel, an
    * abandon or another executor that moved the row first wins; the outcome reader then
-   * reports whatever the row says. A container is suspended first, as at a gate.
+   * reports whatever the row says. A container is suspended first, as at a wait.
    */
   const pauseForOperator = async (): Promise<void> => {
     const container =
@@ -388,7 +388,7 @@ export async function executeDagWorkflow(
     await safeSendMessage(
       platform,
       conversationId,
-      `⏸️ Paused by an operator after its running nodes finished. Resume: \`${spellWorkflowCommand(platform, `resume ${workflowRun.id}`)}\``,
+      `⏸️ Paused by an operator after its running nodes finished. Resume: \`${spellRunCommand(platform, 'resume', workflowRun.id)}\``,
       { workflowId: workflowRun.id }
     );
   };
@@ -627,8 +627,6 @@ async function createRunContext(
     providerLimitDeadline: createProviderLimitDeadlineResolver(),
     toolAttention: createRunToolCallAttention({ store: deps.store, runId: workflowRun.id }),
     unfinishedInvocations,
-    loopUsageBaselines:
-      priorCompletedNodes === undefined ? undefined : resumeSnapshot?.loopUsageBaselines,
     reportedChildUsage: resumeSnapshot?.reportedChildUsage,
     unattributedChildUsagePaths: resumeSnapshot?.unattributedChildUsagePaths,
     runBudget,

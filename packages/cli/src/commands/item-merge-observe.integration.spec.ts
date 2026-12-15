@@ -5,6 +5,7 @@
  * request with `forge('pr.create')` or with `recordChange`, and the forge plugin then
  * reports that pull request merged, as `gh pr merge` would leave it. The forge's token is
  * set only in the project's config env, so the end reads the forge as the run's own nodes do.
+ * A merge the script records itself with `recordMerge` lands on its own item through the CLI.
  */
 import { expect, test } from 'bun:test';
 import { Database } from 'bun:sqlite';
@@ -15,7 +16,7 @@ import { trackTempRoots } from '@archon/paths/test-utils';
 import { itemWindowSchema } from '@archon/workflows/item-window';
 
 const track = trackTempRoots();
-const cli = join(import.meta.dir, 'fixtures', 'workflow-cli-without-title.ts');
+const cli = join(import.meta.dir, '..', 'cli.ts');
 const plugin = join(import.meta.dir, 'fixtures', 'merged-pr-forge-plugin.ts');
 
 test("a run's end records the merge of its item's change, however it was merged", async () => {
@@ -42,8 +43,10 @@ nodes:
   - id: propose
     runtime: bun
     script: |
-      import { forge, item, recordChange } from 'archon:script';
-      if (item()?.item.key === 'recorded') recordChange('https://forge.example/o/r/pull/9');
+      import { forge, item, recordChange, recordMerge } from 'archon:script';
+      const key = item()?.item.key;
+      if (key === 'recorded') recordChange('https://forge.example/o/r/pull/9');
+      else if (key === 'by-hand') recordMerge({ change: 'https://forge.example/o/r/pull/11', at: '2026-12-01T09:00:00Z' });
       else {
         const repo = { host: 'forge.example', path: 'o/r' };
         forge('pr.create', { repo, headRepo: repo, head: 'feat/7', headRevision: 'b'.repeat(40), base: 'release/1', title: 'Ship it', body: '', draft: false });
@@ -75,7 +78,7 @@ nodes:
     return { code, stdout, stderr };
   };
 
-  for (const key of ['created', 'recorded']) {
+  for (const key of ['created', 'recorded', 'by-hand']) {
     const started = await run(['workflow', 'run', 'propose', '--item', key, '--folder']);
     expect(started.code, started.stdout + started.stderr).toBe(0);
   }
@@ -97,6 +100,13 @@ nodes:
     });
     expect(byKey.get(key)?.landing).toMatchObject({ branch: 'release/1' });
   }
+  const byHand = byKey.get('by-hand');
+  expect(byHand?.merged).toMatchObject({
+    change: 'https://forge.example/o/r/pull/11',
+    at: '2026-12-01T09:00:00.000Z',
+    via: 'cli',
+    fromRun: { runId: byHand?.runs[0]?.id, nodePath: 'propose' },
+  });
 
   const db = new Database(join(home, 'archon.db'), { readonly: true });
   try {

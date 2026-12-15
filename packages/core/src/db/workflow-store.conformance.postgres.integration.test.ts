@@ -1,4 +1,5 @@
 // @archon-test-isolated
+import { pauseAtAttention } from '../test/pause-at-attention';
 import { splitAttentionRead } from '@archon/workflows/schemas/attention-degraded';
 import { afterAll, beforeAll, describe, expect, spyOn, test } from 'bun:test';
 import { randomUUID } from 'node:crypto';
@@ -17,6 +18,7 @@ import {
 import { describeInstallHoldResumeConformance } from './install-hold-resume.conformance';
 import { describeRunItemListingConformance } from './workflow-run-listing.conformance-harness';
 import { describeItemLandingConformance } from './item-landings.conformance-harness';
+import { describeItemRunConfigConformance } from './item-run-configs.conformance-harness';
 import { describeItemChangeConformance } from './item-changes.conformance-harness';
 import { describeItemPriorityConformance } from './item-priorities.conformance-harness';
 import { describeHoldConformance } from './holds.conformance-harness';
@@ -29,13 +31,18 @@ import {
 } from './linked-starts.conformance-harness';
 import { describeSqlItemAskStartConformance } from './item-ask-starts.conformance';
 import { describeSqlItemAskConformance } from './item-asks.conformance';
-import { describeSqlRunDeleteConformance } from './workflow-run-delete.conformance';
 import {
   describeSqlRunEventRetentionConformance,
   replyChunk,
 } from './run-event-retention.conformance';
-import { describeSqlItemStopConformance } from './item-stops.conformance';
+import {
+  describeSqlItemStopConformance,
+  expectHandedOnOnce,
+  incompleteHandOff,
+} from './item-stops.conformance';
+import { describeSqlItemStopHandOffConformance } from './item-stop-handoff.conformance';
 import { describeSqlDerivedItemStopConformance } from './item-derived-stops.conformance';
+import { describeSqlUsageHistoryConformance } from './usage-history.conformance';
 import { describeSqlCheckoutGoneWakeConformance } from './checkout-gone-wake.conformance';
 import { describeSqlRunFailureConformance } from './run-failures.conformance';
 import { describeSqlItemStopScopeConformance } from './item-stop-scopes.conformance';
@@ -357,6 +364,7 @@ describe.skipIf(!baseUrl)('scratch PostgreSQL', () => {
   describeRunItemListingConformance(makeHarness);
   describeItemLinkConformance(makeHarness);
   describeItemLandingConformance(makeHarness);
+  describeItemRunConfigConformance(makeHarness);
   describeItemChangeConformance(makeHarness);
   describeItemPriorityConformance(makeHarness);
   describeHoldConformance(makeHarness);
@@ -392,7 +400,7 @@ describe.skipIf(!baseUrl)('scratch PostgreSQL', () => {
       interception.mockRestore();
       interception = undefined;
       let ended = false;
-      unlink = store.endItemLink({ linkId, via: 'cli', by: null, fromRun: null }).then(() => {
+      unlink = store.withdrawItemLink({ linkId, via: 'cli', by: null, fromRun: null }).then(() => {
         ended = true;
       });
       let waiting = false;
@@ -426,6 +434,7 @@ describe.skipIf(!baseUrl)('scratch PostgreSQL', () => {
   describeSqlItemAskConformance(makeHarness);
   describeSqlItemWaitConformance(makeHarness);
   describeSqlItemStopConformance(makeHarness);
+  describeSqlItemStopHandOffConformance(makeHarness);
   describeSqlDerivedItemStopConformance(makeHarness);
   describeSqlCheckoutGoneWakeConformance(makeHarness);
   describeSqlItemStopScopeConformance(makeHarness);
@@ -433,8 +442,8 @@ describe.skipIf(!baseUrl)('scratch PostgreSQL', () => {
   describeSqlItemEndConformance(makeHarness);
   describePostgresItemEndOverlap(makeHarness);
   describeSqlItemAskStartConformance(makeHarness);
-  describeSqlRunDeleteConformance(makeHarness);
   describeSqlRunEventRetentionConformance(makeHarness);
+  describeSqlUsageHistoryConformance(makeHarness);
   describeSqlStartLimitConformance(makeHarness);
   test('a hand start release counts from its commit: a poll during it reads the last commit', async () => {
     const harness = await makeHarness();
@@ -493,6 +502,42 @@ describe.skipIf(!baseUrl)('scratch PostgreSQL', () => {
       expect(await admit(first)).toEqual({ kind: 'run', id: second.run.id, holds: 'slot' });
     } finally {
       await endPgPool(other);
+      await harness.close();
+    }
+  });
+  // Each retry locks the run row before it reads the stop, so two that overlap serialize there:
+  // the second reads the stop the first left and replays it. A gate holds the row until both
+  // wait on it, so they really overlap.
+  test('two retries of one incomplete hand-off that overlap: one writes its start, the other replays it', async () => {
+    const harness = await makeHarness();
+    const gate = new Pool({ connectionString: harness.url, max: 1 });
+    let gateOpen = false;
+    try {
+      const { runId, file, handOn } = await incompleteHandOff(harness);
+      await gate.query('BEGIN');
+      gateOpen = true;
+      await gate.query('SELECT 1 FROM remote_agent_workflow_runs WHERE id = $1 FOR UPDATE', [
+        runId,
+      ]);
+      const raced = Promise.all([
+        harness.store.completeHandOff(handOn),
+        harness.store.completeHandOff(handOn),
+      ]);
+      for (let tries = 0; ; tries++) {
+        const waiting = await harness.db.query<{ n: number }>(
+          `SELECT count(*)::int AS n FROM pg_stat_activity
+           WHERE datname = current_database() AND wait_event_type = 'Lock'`
+        );
+        if ((waiting.rows[0]?.n ?? 0) >= 2) break;
+        if (tries > 200) throw new Error('Expected both retries to wait on the run row');
+        await new Promise(resolve => setTimeout(resolve, 25));
+      }
+      await gate.query('COMMIT');
+      gateOpen = false;
+      await expectHandedOnOnce(harness, await raced, runId, file);
+    } finally {
+      if (gateOpen) await gate.query('ROLLBACK');
+      await endPgPool(gate);
       await harness.close();
     }
   });
@@ -850,7 +895,19 @@ describe.skipIf(!baseUrl)('scratch PostgreSQL', () => {
       for (const id of [valid.id, bad.id]) {
         await db.query(
           "UPDATE remote_agent_workflow_runs SET status = 'paused', metadata = $1 WHERE id = $2",
-          [JSON.stringify({ approval: { nodeId: 'review', message: 'Approve?' } }), id]
+          [
+            JSON.stringify({
+              wait: {
+                owner: 'node',
+                nodeId: 'review',
+                kind: 'attention',
+                pauseId: 'review-1',
+                waitingSince: '2026-01-01T00:00:00.000Z',
+                message: 'Approve?',
+              },
+            }),
+            id,
+          ]
         );
       }
       const snapshot = async () => ({
@@ -882,11 +939,7 @@ describe.skipIf(!baseUrl)('scratch PostgreSQL', () => {
         let run = await store.createWorkflowRun({ workflow_name: 'source-lock', user_message: '' });
         await store.claimPendingWorkflowRun(run.id);
         if (resumed) {
-          await store.pauseWorkflowRun(run.id, {
-            nodeId: 'gate',
-            type: 'approval',
-            message: 'Review',
-          });
+          await pauseAtAttention(store, run.id);
           run = await store.resumeWorkflowRun(run.id);
         }
         const order: string[] = [];
@@ -931,25 +984,6 @@ describe.skipIf(!baseUrl)('scratch PostgreSQL', () => {
       }
     }
   );
-  test('explicit deletion retains SQL feed payloads from an earlier cursor', async () => {
-    const harness = await makeHarness();
-    try {
-      const { store } = harness;
-      const run = await store.createWorkflowRun({ workflow_name: 'delete-feed', user_message: '' });
-      const head = await store.getWorkflowEventHead();
-      await store.cancelWorkflowRun(run.id);
-      const committed = await store.listWorkflowEvents(run.id);
-      const { deleteWorkflowRun } = await import('./workflows');
-      await deleteWorkflowRun(run.id);
-      expect(await store.getWorkflowRun(run.id)).toBeNull();
-      expect(await store.listWorkflowEvents(run.id)).toEqual([]);
-      expect(
-        (await store.readWorkflowEventsAfter(head, { limit: 1 })).events.map(row => row.event)
-      ).toEqual(committed);
-    } finally {
-      await harness.close();
-    }
-  });
   test('an event removed before commit retains final commit order in the archive', async () => {
     const harness = await makeHarness();
     try {
@@ -1191,12 +1225,7 @@ describe.skipIf(!baseUrl)('scratch PostgreSQL', () => {
         origin: { conversationId: CONFORMANCE_CONVERSATION_ID },
       });
       await store.claimPendingWorkflowRun(paused.id);
-      await store.pauseWorkflowRun(paused.id, {
-        nodeId: 'review',
-        message: 'Choose',
-        type: 'approval',
-        pauseId: 'first',
-      });
+      await pauseAtAttention(store, paused.id, { pauseId: 'first' });
       const failed = await store.createWorkflowRun({
         workflow_name: 'reset',
         user_message: 'test',

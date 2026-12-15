@@ -28,6 +28,29 @@ describe('selectGitHubAuthMode', () => {
     ],
     [{ GH_TOKEN: 'a' }, { kind: 'none' }],
     [app, { kind: 'app' }],
+    [
+      {
+        GITHUB_APP_ID: '123',
+        GITHUB_APP_PRIVATE_KEY_PATH: '/etc/archon/app.pem',
+        WEBHOOK_SECRET: 's',
+      },
+      { kind: 'app' },
+    ],
+    // Either mode is incomplete without its webhook secret, and App without its key.
+    [{ GITHUB_APP_ID: '123', GITHUB_APP_PRIVATE_KEY: 'test-key' }, { kind: 'none' }],
+    [{ GITHUB_TOKEN: 'b' }, { kind: 'none' }],
+    [{ GITHUB_APP_ID: '123', WEBHOOK_SECRET: 's' }, { kind: 'none' }],
+    // App metadata alone is not App credentials.
+    [
+      {
+        GITHUB_TOKEN: 'b',
+        WEBHOOK_SECRET: 's',
+        GITHUB_APP_SLUG: 'app',
+        GITHUB_APP_CLIENT_ID: 'Iv1.client',
+        GITHUB_APP_INSTALLATION_ID: '123',
+      },
+      { kind: 'pat', tokenKey: 'GITHUB_TOKEN' },
+    ],
     // A run's own token is its identity, not a second install credential (#6125).
     [{ ...app, GH_TOKEN: 'ghu_run', WORKFLOW_ID: 'run-1' }, { kind: 'app' }],
     [{ ...app, GITHUB_TOKEN: 'ghs_run', WORKFLOW_ID: 'run-1' }, { kind: 'app' }],
@@ -45,6 +68,17 @@ describe('selectGitHubAuthMode', () => {
     [
       { ...app, GH_TOKEN: 'secret-gh-value', [RUN_GITHUB_IDENTITY_HANDOFF_ENV]: 'true' },
       'GH_TOKEN',
+    ],
+    // A partial App configuration beside a PAT conflicts, with or without a webhook secret.
+    [{ GITHUB_APP_ID: 'partial', GITHUB_TOKEN: 'secret-github-value' }, 'GITHUB_TOKEN'],
+    [{ GITHUB_APP_PRIVATE_KEY: 'partial', GITHUB_TOKEN: 'secret-github-value' }, 'GITHUB_TOKEN'],
+    [
+      {
+        GITHUB_APP_PRIVATE_KEY_PATH: 'partial',
+        GITHUB_TOKEN: 'secret-github-value',
+        WEBHOOK_SECRET: 's',
+      },
+      'GITHUB_TOKEN',
     ],
   ] as const)('App credentials with %j conflict, naming %s', (env, key) => {
     const mode = selectGitHubAuthMode(env);

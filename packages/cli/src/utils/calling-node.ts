@@ -44,7 +44,7 @@ export function foregroundCaller(
 
 /**
  * The CLI's actor: the operator, with the name `--as` declared for whoever is answering.
- * The name is a claim recorded with an attention wait's answer; a gate answer refuses it.
+ * The name is a claim recorded with an attention wait's answer.
  * A call made inside a workflow node also carries that run and node, read from the
  * identity the engine put in the node's environment and never from an argument.
  */

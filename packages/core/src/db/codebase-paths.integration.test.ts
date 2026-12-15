@@ -1,4 +1,5 @@
 // @archon-test-isolated
+import { unusedOperatorDeps } from '../test/operator-deps';
 import { test, mock, expect, beforeEach, afterAll } from 'bun:test';
 import { mkdtemp, mkdir, realpath, writeFile, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -33,6 +34,8 @@ mock.module('./connection', () => ({
   getDatabase: () => db,
   getDialect: () => sqliteDialect,
   getDatabaseType: () => 'sqlite',
+  getSqliteDbPath: () => join(archonHome, 'archon.db'),
+  closeDatabase: async () => undefined,
 }));
 
 beforeEach(async () => {
@@ -64,7 +67,7 @@ test('SQLite rejects legacy paths and preserves registration identity on explici
     platform,
     'legacy-repair',
     `/register-project ${quoteCommandArg(project.name)} ${quoteCommandArg(brokenRepo)}`,
-    { actor: { kind: 'operator' } }
+    { operatorDeps: unusedOperatorDeps, actor: { kind: 'operator' } }
   );
   expect(platform.sendMessage.mock.calls[0]?.[1]).toContain('Nothing was registered');
   expect(await codebases.listCodebaseRegistrations()).toEqual([
@@ -93,7 +96,7 @@ test('SQLite rejects legacy paths and preserves registration identity on explici
       platform,
       'legacy-repair',
       `/register-project ${kind === 'folder' ? '' : '--folder '}${quoteCommandArg(project.name)} ${quoteCommandArg(kind === 'folder' ? repoPath : folderPath)}`,
-      { actor: { kind: 'operator' } }
+      { operatorDeps: unusedOperatorDeps, actor: { kind: 'operator' } }
     );
     expect(platform.sendMessage.mock.calls[0]?.[1]).toContain('would move its Archon storage');
     expect(await codebases.listCodebaseRegistrations()).toEqual([
@@ -105,7 +108,7 @@ test('SQLite rejects legacy paths and preserves registration identity on explici
       platform,
       'legacy-repair',
       `/register-project ${kind === 'folder' ? '--folder ' : ''}${quoteCommandArg(project.name)} ${quoteCommandArg(sameKindPath)}`,
-      { actor: { kind: 'operator' } }
+      { operatorDeps: unusedOperatorDeps, actor: { kind: 'operator' } }
     );
     expect(platform.sendMessage.mock.calls[0]?.[1]).toContain('re-registered successfully');
     const nextRun = await resolveProjectPaths(
@@ -156,7 +159,7 @@ test('SQLite rejects legacy paths and preserves registration identity on explici
       platform,
       'legacy-repair',
       `/register-project ${quoteCommandArg(project.name)} ${quoteCommandArg(replacementPath)}`,
-      { actor: { kind: 'operator' } }
+      { operatorDeps: unusedOperatorDeps, actor: { kind: 'operator' } }
     );
     expect(platform.sendMessage.mock.calls[0]?.[1]).toContain('would move its Archon storage');
     expect(await codebases.listCodebaseRegistrations()).toEqual([
@@ -178,7 +181,7 @@ test('SQLite rejects legacy paths and preserves registration identity on explici
     platform,
     'legacy-repair',
     `/register-project --folder ${quoteCommandArg(project.name)} ${quoteCommandArg(repoPath)}`,
-    { actor: { kind: 'operator' } }
+    { operatorDeps: unusedOperatorDeps, actor: { kind: 'operator' } }
   );
   expect(platform.sendMessage.mock.calls[0]?.[1]).toContain('re-registered successfully');
   expect(await codebases.getCodebase(project.id)).toMatchObject({
@@ -221,7 +224,7 @@ test('SQLite repairs a legacy repository row from a subdirectory to its root and
     platform,
     'subdir-repair',
     `/register-project ${quoteCommandArg(project.name)} ${quoteCommandArg(join(repoPath, 'pkg'))}`,
-    { actor: { kind: 'operator' } }
+    { operatorDeps: unusedOperatorDeps, actor: { kind: 'operator' } }
   );
   expect(platform.sendMessage.mock.calls[0]?.[1]).toContain('re-registered successfully');
   expect(await codebases.listCodebaseRegistrations()).toEqual([
@@ -262,7 +265,7 @@ test('SQLite repair refuses a checkout another project already holds', async () 
     platform,
     'held-repair',
     `/register-project ${quoteCommandArg(project.name)} ${quoteCommandArg(join(repoPath, 'pkg'))}`,
-    { actor: { kind: 'operator' } }
+    { operatorDeps: unusedOperatorDeps, actor: { kind: 'operator' } }
   );
   expect(platform.sendMessage.mock.calls[0]?.[1]).toContain(`"${holder.name}"`);
   expect(await codebases.listCodebaseRegistrations()).toEqual(before);
@@ -342,7 +345,7 @@ for (const configured of ['both', 'current', 'replacement', 'unchanged'] as cons
       platform,
       `configured-${configured}`,
       `/register-project ${quoteCommandArg(project.name)} ${quoteCommandArg(replacementPath)}`,
-      { actor: { kind: 'operator' } }
+      { operatorDeps: unusedOperatorDeps, actor: { kind: 'operator' } }
     );
     expect(platform.sendMessage.mock.calls[0]?.[1]).toContain(
       configured === 'unchanged' ? 're-registered successfully' : 'would move its Archon storage'
@@ -450,7 +453,7 @@ test('legacy repair preserves worktrees anchored to each primary checkout', asyn
     platform,
     'linked-repair',
     `/register-project ${quoteCommandArg(project.name)} ${quoteCommandArg(replacement)}`,
-    { actor: { kind: 'operator' } }
+    { operatorDeps: unusedOperatorDeps, actor: { kind: 'operator' } }
   );
   expect(platform.sendMessage.mock.calls[0]?.[1]).toContain('would move its Archon storage');
   expect(

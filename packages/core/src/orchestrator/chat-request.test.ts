@@ -1,6 +1,12 @@
 // @archon-test-isolated
 /** Covers chat-request.ts, directly and through `handleMessage`; shared mocks live in `../test/orchestrator-agent-harness`. */
+import { unusedOperatorDeps } from '../test/operator-deps';
 import { mock, describe, test, expect, beforeEach } from 'bun:test';
+import { mkdir, mkdtemp, readdir, readFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { removeTempTree } from '@archon/paths/test-utils';
+import type { UserCredential } from '@archon/provider-contract';
 import type { Conversation } from '../types';
 import {
   DEFAULT_PROVIDER_CAPS,
@@ -18,7 +24,6 @@ import {
   mockListCodebases,
   mockLoadConfig,
   mockLogger,
-  mockParseCommand,
   mockSendQuery,
   mockStoredProviderCredentials,
   operator,
@@ -34,9 +39,44 @@ import {
   resolveInstallModel,
 } from '@archon/workflows/model-validation';
 
-// ─── resolveUserProviderEnvForChat — per-user credential injection ────────────
+// ─── Per-user credential delivery for a chat turn ──────────────────────────────
 
-describe('resolveUserProviderEnvForChat — chat env injection', () => {
+type TurnOptions = {
+  env?: Record<string, string>;
+  protectedEnvKeys?: readonly string[];
+  userCredentialEnvKeys?: readonly string[];
+  userCredentials?: readonly UserCredential[];
+  currentUserCredential?: (vendor: string) => Promise<UserCredential>;
+  model?: string;
+};
+const turnOptions = (): TurnOptions | undefined =>
+  mockSendQuery.mock.calls[0]?.[3] as TurnOptions | undefined;
+
+/** Run the turn's `large` tier on Pi with `model`, so the real Pi spec picks the vendor. */
+function onPi(model: string): void {
+  mockRequireUserAiPrefs.mockImplementation(async () => ({
+    tiers: { large: { provider: 'pi', model } },
+  }));
+}
+
+/** The credentials the turn's Pi provider received as request data; none arrive as env. */
+function deliveredPiCredentials(): readonly UserCredential[] | undefined {
+  const options = turnOptions();
+  expect(options?.userCredentialEnvKeys).toEqual([]);
+  return options?.userCredentials;
+}
+
+/** Every argument the code under test logged, errors included, as one string. */
+function loggedText(): string {
+  const calls = (['fatal', 'error', 'warn', 'info', 'debug', 'trace'] as const).flatMap(
+    level => mockLogger[level].mock.calls
+  );
+  return JSON.stringify(calls, (_key, value: unknown) =>
+    value instanceof Error ? serializeLoggedError(value) : value
+  );
+}
+
+describe('chat turn credential delivery', () => {
   beforeEach(() => {
     mockSendQuery.mockReset();
     mockSendQuery.mockImplementation(async function* () {
@@ -65,23 +105,183 @@ describe('resolveUserProviderEnvForChat — chat env injection', () => {
     mockGenerateAndSetTitle.mockImplementation(() => Promise.resolve());
     mockRequireUserAiPrefs.mockReset();
     mockRequireUserAiPrefs.mockImplementation(async () => ({}));
+    for (const level of ['fatal', 'error', 'warn', 'info', 'debug', 'trace'] as const) {
+      mockLogger[level].mockClear();
+    }
   });
 
-  test('injects api_key env vars from a connected provider', async () => {
+  test('a native turn and its title get the turn vendor credential as env, and no request data', async () => {
+    mockGetOrCreateConversation.mockImplementation(() =>
+      Promise.resolve(makeConversation({ user_id: 'u-test', title: null }))
+    );
     mockStoredProviderCredentials.mockResolvedValue([
+      { provider: 'anthropic', cred: { kind: 'api_key', apiKey: 'ant-key' } },
       { provider: 'openrouter', cred: { kind: 'api_key', apiKey: 'or-key' } },
     ]);
-    const platform = makePlatform();
-    await handleMessage(platform, 'conv-1', 'hello', { actor: operator });
-    // The env passed to sendQuery should contain the provider's env var.
-    const requestOptions = mockSendQuery.mock.calls[0]?.[3] as {
-      env?: Record<string, string>;
-      protectedEnvKeys?: readonly string[];
-      userCredentialEnvKeys?: readonly string[];
+    await handleMessage(makePlatform(), 'conv-1', 'hello there', {
+      operatorDeps: unusedOperatorDeps,
+      actor: operator,
+    });
+    const options = turnOptions();
+    expect(options?.env).toMatchObject({ ANTHROPIC_API_KEY: 'ant-key' });
+    expect(options?.env?.OPENROUTER_API_KEY).toBeUndefined();
+    expect(options?.userCredentialEnvKeys).toEqual(['ANTHROPIC_API_KEY']);
+    expect(options?.protectedEnvKeys).toEqual(['ANTHROPIC_API_KEY']);
+    // An Anthropic key is one Pi consumes, yet a Claude turn and title get it only as env.
+    const titleOptions = mockGenerateAndSetTitle.mock.calls[0]?.[5] as TurnOptions | undefined;
+    expect(titleOptions?.env?.ANTHROPIC_API_KEY).toBe('ant-key');
+    expect(titleOptions?.userCredentials).toBeUndefined();
+    expect(options?.userCredentials).toBeUndefined();
+  });
+
+  test('a Pi turn on the ChatGPT backend gets the subscription as request data, not env', async () => {
+    onPi('openai-codex/gpt-5.5');
+    mockStoredProviderCredentials.mockResolvedValue([
+      {
+        provider: 'openai',
+        cred: {
+          kind: 'oauth',
+          oauthApiKey: 'sub-access',
+          rawCreds: { access: 'sub-access', refresh: 'sub-refresh', accountId: 'acc-1' },
+        },
+      },
+    ]);
+    await handleMessage(makePlatform(), 'conv-1', 'hello', {
+      operatorDeps: unusedOperatorDeps,
+      actor: operator,
+    });
+    expect(deliveredPiCredentials()).toEqual([
+      {
+        vendor: 'openai',
+        kind: 'oauth',
+        grant: { access: 'sub-access', refresh: 'sub-refresh', accountId: 'acc-1' },
+      },
+    ]);
+    expect(JSON.stringify(turnOptions()?.env ?? {})).not.toContain('sub-');
+    expect(loggedText()).not.toContain('sub-access');
+    expect(loggedText()).not.toContain('sub-refresh');
+  });
+
+  test("a Pi turn's current-credential callback reads the stored grant, not the turn's snapshot", async () => {
+    onPi('openai-codex/gpt-5.5');
+    const stored = (access: string, refresh: string) => [
+      {
+        provider: 'openai',
+        cred: {
+          kind: 'oauth' as const,
+          oauthApiKey: access,
+          rawCreds: { access, refresh, accountId: 'acc-1' },
+        },
+      },
+    ];
+    mockStoredProviderCredentials.mockResolvedValue(stored('sub-access', 'sub-refresh'));
+    await handleMessage(makePlatform(), 'conv-1', 'hello', {
+      operatorDeps: unusedOperatorDeps,
+      actor: operator,
+    });
+    // The store refreshed the grant after the turn was delivered, as another turn would.
+    mockStoredProviderCredentials.mockResolvedValue(stored('rotated-access', 'rotated-refresh'));
+    expect(await turnOptions()?.currentUserCredential?.('openai')).toEqual({
+      vendor: 'openai',
+      kind: 'oauth',
+      grant: { access: 'rotated-access', refresh: 'rotated-refresh', accountId: 'acc-1' },
+    });
+    // Later requests of the turn carry the store's grant.
+    expect(deliveredPiCredentials()).toEqual([
+      {
+        vendor: 'openai',
+        kind: 'oauth',
+        grant: { access: 'rotated-access', refresh: 'rotated-refresh', accountId: 'acc-1' },
+      },
+    ]);
+  });
+
+  test("a Pi chat with no model configured is refused, never run on Pi's own default model", async () => {
+    // Pi alone would fall back to its settings default, which no credential was chosen for.
+    // Chat names Pi's model through its tier, and a tier without one refuses the turn.
+    mockRequireUserAiPrefs.mockImplementation(async () => ({ defaultProvider: 'pi' }));
+    mockStoredProviderCredentials.mockResolvedValue([
+      {
+        provider: 'openai',
+        cred: { kind: 'oauth', oauthApiKey: 'sub-access', rawCreds: { access: 'sub-access' } },
+      },
+    ]);
+    await handleMessage(makePlatform(), 'conv-1', 'hello', {
+      operatorDeps: unusedOperatorDeps,
+      actor: operator,
+    });
+    expect(mockSendQuery).not.toHaveBeenCalled();
+  });
+
+  test('a Pi turn on a Copilot subscription gets its refreshable OAuth entry, not a token in env', async () => {
+    onPi('github-copilot/gpt-5');
+    mockStoredProviderCredentials.mockResolvedValue([
+      {
+        provider: 'github-copilot',
+        cred: {
+          kind: 'oauth',
+          oauthApiKey: 'cop-session',
+          rawCreds: { access: 'cop-session', refresh: 'gh-oauth' },
+        },
+      },
+    ]);
+    await handleMessage(makePlatform(), 'conv-1', 'hello', {
+      operatorDeps: unusedOperatorDeps,
+      actor: operator,
+    });
+    expect(turnOptions()?.env?.COPILOT_GITHUB_TOKEN).toBeUndefined();
+    expect(deliveredPiCredentials()).toEqual([
+      {
+        vendor: 'github-copilot',
+        kind: 'oauth',
+        grant: { access: 'cop-session', refresh: 'gh-oauth' },
+      },
+    ]);
+  });
+
+  test("a Pi turn's preparation writes no delivered credential to disk", async () => {
+    onPi('openai-codex/gpt-5.5');
+    mockStoredProviderCredentials.mockResolvedValue([
+      {
+        provider: 'openai',
+        cred: {
+          kind: 'oauth',
+          oauthApiKey: 'sub-access',
+          rawCreds: { access: 'sub-access', refresh: 'sub-refresh', accountId: 'acc-1' },
+        },
+      },
+    ]);
+    // Both places a Pi grant could land: the temp dir and Pi's own agent dir.
+    const scratch = await mkdtemp(join(tmpdir(), 'chat-pi-no-persist-'));
+    const saved = {
+      TMPDIR: process.env.TMPDIR,
+      PI_CODING_AGENT_DIR: process.env.PI_CODING_AGENT_DIR,
     };
-    expect(requestOptions?.userCredentialEnvKeys).toEqual(['OPENROUTER_API_KEY']);
-    expect(requestOptions?.env).toMatchObject({ OPENROUTER_API_KEY: 'or-key' });
-    expect(requestOptions?.protectedEnvKeys).toEqual(['OPENROUTER_API_KEY']);
+    process.env.TMPDIR = join(scratch, 'tmp');
+    process.env.PI_CODING_AGENT_DIR = join(scratch, 'pi-agent');
+    try {
+      await mkdir(process.env.TMPDIR);
+      await handleMessage(makePlatform(), 'conv-1', 'hello', {
+        operatorDeps: unusedOperatorDeps,
+        actor: operator,
+      });
+      expect(turnOptions()?.userCredentials).toHaveLength(1);
+      const files = (await readdir(scratch, { recursive: true, withFileTypes: true })).filter(
+        entry => entry.isFile()
+      );
+      // What matters is the grant's contents on disk, whatever the file is called.
+      for (const file of files) {
+        const text = await readFile(join(file.parentPath, file.name), 'utf8');
+        expect(text).not.toContain('sub-access');
+        expect(text).not.toContain('sub-refresh');
+      }
+    } finally {
+      for (const [key, value] of Object.entries(saved)) {
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
+      await removeTempTree(scratch);
+    }
   });
 
   test('title generation receives the per-user env bag (#1984)', async () => {
@@ -98,25 +298,33 @@ describe('resolveUserProviderEnvForChat — chat env injection', () => {
       },
     ]);
     const platform = makePlatform();
-    await handleMessage(platform, 'conv-1', 'hello there', { actor: operator });
-    // generateAndSetTitle(convId, msg, provider, cwd, sessionId?, assistantConfig?, titleOptions)
-    const titleOptions = mockGenerateAndSetTitle.mock.calls[0]?.[6] as
-      | { env?: Record<string, string>; protectedEnvKeys?: readonly string[] }
-      | undefined;
+    await handleMessage(platform, 'conv-1', 'hello there', {
+      operatorDeps: unusedOperatorDeps,
+      actor: operator,
+    });
+    // generateAndSetTitle(convId, msg, provider, cwd, workflowName, titleOptions)
+    const titleOptions = mockGenerateAndSetTitle.mock.calls[0]?.[5];
     expect(titleOptions?.env).toMatchObject({ CLAUDE_CODE_OAUTH_TOKEN: 'sk-ant-oat01-x' });
     expect(titleOptions?.protectedEnvKeys).toEqual(['CLAUDE_CODE_OAUTH_TOKEN']);
   });
 
-  test('skips one broken credential but includes remaining providers', async () => {
-    // 'mystery-broken' is not in KNOWN_PROVIDERS → deliverCredential throws.
+  test('a broken credential for another vendor neither stops the turn nor reaches it', async () => {
+    // A subscription Pi cannot consume makes delivery throw for its vendor; an unusable
+    // row would refuse a turn on its vendor. Neither is this Claude turn's vendor.
     mockStoredProviderCredentials.mockResolvedValue([
-      { provider: 'mystery-broken', cred: { kind: 'api_key', apiKey: 'x' } },
-      { provider: 'openrouter', cred: { kind: 'api_key', apiKey: 'or-key' } },
+      { provider: 'openrouter', cred: { kind: 'oauth', oauthApiKey: 'or-sub', rawCreds: {} } },
+      { provider: 'openai', status: { state: 'unusable', source: 'archon', evidence: 'Revoked.' } },
+      { provider: 'anthropic', cred: { kind: 'api_key', apiKey: 'ant-key' } },
     ]);
-    const platform = makePlatform();
-    await handleMessage(platform, 'conv-1', 'hello', { actor: operator });
-    const requestOptions = mockSendQuery.mock.calls[0]?.[3] as { env?: Record<string, string> };
-    expect(requestOptions?.env).toMatchObject({ OPENROUTER_API_KEY: 'or-key' });
+    await handleMessage(makePlatform(), 'conv-1', 'hello', {
+      operatorDeps: unusedOperatorDeps,
+      actor: operator,
+    });
+    expect(mockSendQuery).toHaveBeenCalledTimes(1);
+    const env = turnOptions()?.env ?? {};
+    expect(env.ANTHROPIC_API_KEY).toBe('ant-key');
+    expect(JSON.stringify(env)).not.toContain('or-sub');
+    expect(env.OPENROUTER_API_KEY).toBeUndefined();
   });
 
   test('refuses the turn when the connected credentials cannot be listed', async () => {
@@ -125,7 +333,10 @@ describe('resolveUserProviderEnvForChat — chat env injection', () => {
     mockStoredProviderCredentials.mockRejectedValue(new Error('db gone'));
     const platform = makePlatform();
     await expect(
-      handleMessage(platform, 'conv-1', 'hello', { actor: operator })
+      handleMessage(platform, 'conv-1', 'hello', {
+        operatorDeps: unusedOperatorDeps,
+        actor: operator,
+      })
     ).resolves.toBeUndefined();
     expect(mockSendQuery).not.toHaveBeenCalled();
   });
@@ -144,11 +355,15 @@ describe('resolveUserProviderEnvForChat — chat env injection', () => {
       },
     ]);
     const platform = makePlatform();
-    await handleMessage(platform, 'conv-1', 'hello', { actor: operator });
+    await handleMessage(platform, 'conv-1', 'hello', {
+      operatorDeps: unusedOperatorDeps,
+      actor: operator,
+    });
     expect(mockSendQuery).not.toHaveBeenCalled();
     const sent = sentText(platform);
     expect(sent).toContain('archon ai login openai');
     expect(sent).not.toContain('sub-access');
+    expect(loggedText()).not.toContain('sub-access');
   });
 
   test('refuses a turn whose connected credential is unusable', async () => {
@@ -163,7 +378,10 @@ describe('resolveUserProviderEnvForChat — chat env injection', () => {
       },
     ]);
     const platform = makePlatform();
-    await handleMessage(platform, 'conv-1', 'hello', { actor: operator });
+    await handleMessage(platform, 'conv-1', 'hello', {
+      operatorDeps: unusedOperatorDeps,
+      actor: operator,
+    });
     expect(mockSendQuery).not.toHaveBeenCalled();
     expect(sentText(platform)).toContain(
       'Your connected anthropic credential cannot be used: The vendor rejected the refresh.'
@@ -178,7 +396,10 @@ describe('resolveUserProviderEnvForChat — chat env injection', () => {
       },
     ]);
     const platform = makePlatform();
-    await handleMessage(platform, 'conv-1', 'hello', { actor: operator });
+    await handleMessage(platform, 'conv-1', 'hello', {
+      operatorDeps: unusedOperatorDeps,
+      actor: operator,
+    });
     expect(mockSendQuery).not.toHaveBeenCalled();
     expect(sentText(platform)).toContain('The vendor timed out. Try again in a moment');
   });
@@ -196,7 +417,10 @@ describe('resolveUserProviderEnvForChat — chat env injection', () => {
       },
     ]);
     const platform = makePlatform();
-    await handleMessage(platform, 'conv-1', 'hello there', { actor: operator });
+    await handleMessage(platform, 'conv-1', 'hello there', {
+      operatorDeps: unusedOperatorDeps,
+      actor: operator,
+    });
     expect(mockGenerateAndSetTitle).not.toHaveBeenCalled();
     expect(mockSendQuery).toHaveBeenCalledTimes(1);
   });
@@ -215,7 +439,10 @@ describe('resolveUserProviderEnvForChat — chat env injection', () => {
       { provider: 'openai', status: { state: 'unusable', source: 'archon', evidence: 'Revoked.' } },
     ]);
     const platform = makePlatform();
-    await handleMessage(platform, 'conv-1', 'hello there', { actor: operator });
+    await handleMessage(platform, 'conv-1', 'hello there', {
+      operatorDeps: unusedOperatorDeps,
+      actor: operator,
+    });
     expect(mockSendQuery).toHaveBeenCalledTimes(1);
     expect(mockGenerateAndSetTitle).toHaveBeenCalledTimes(1);
     expect(mockGenerateAndSetTitle.mock.calls[0]?.[2]).toBe('ghost');
@@ -229,7 +456,10 @@ describe('resolveUserProviderEnvForChat — chat env injection', () => {
       },
     ]);
     const platform = makePlatform();
-    await handleMessage(platform, 'conv-1', 'hello', { actor: operator });
+    await handleMessage(platform, 'conv-1', 'hello', {
+      operatorDeps: unusedOperatorDeps,
+      actor: operator,
+    });
     expect(mockSendQuery).toHaveBeenCalledTimes(1);
   });
 
@@ -241,7 +471,7 @@ describe('resolveUserProviderEnvForChat — chat env injection', () => {
   ])('prefs and credentials both come from %s', async (_case, actor, key, model) => {
     mockStoredProviderCredentials.mockImplementation(async userId => [
       {
-        provider: 'openrouter',
+        provider: 'anthropic',
         cred: { kind: 'api_key', apiKey: userId === 'sender-2' ? 'sender-key' : 'creator-key' },
       },
     ]);
@@ -250,12 +480,15 @@ describe('resolveUserProviderEnvForChat — chat env injection', () => {
         large: { provider: 'claude', model: userId === 'sender-2' ? 'sonnet' : 'haiku' },
       },
     }));
-    await handleMessage(makePlatform(), 'conv-1', 'hello', { actor });
+    await handleMessage(makePlatform(), 'conv-1', 'hello', {
+      operatorDeps: unusedOperatorDeps,
+      actor,
+    });
     const requestOptions = mockSendQuery.mock.calls[0]?.[3] as {
       env?: Record<string, string>;
       model?: string;
     };
-    expect(requestOptions?.env?.OPENROUTER_API_KEY).toBe(key);
+    expect(requestOptions?.env?.ANTHROPIC_API_KEY).toBe(key);
     expect(requestOptions?.model).toBe(model);
   });
 });
@@ -267,7 +500,6 @@ describe('per-user AI prefs in chat + tier-fallback nudge', () => {
     mockRequireUserAiPrefs.mockClear();
     mockRequireUserAiPrefs.mockImplementation(async () => ({}));
     mockSendQuery.mockClear();
-    mockParseCommand.mockReturnValue({ command: '', args: [] });
   });
 
   test("per-user default provider wins over the conversation's stored assistant (#2241 chain)", async () => {
@@ -280,7 +512,10 @@ describe('per-user AI prefs in chat + tier-fallback nudge', () => {
     mockLogger.info.mockClear();
 
     const platform = makePlatform();
-    await handleMessage(platform, 'conv-1', 'Hello', { actor: operator });
+    await handleMessage(platform, 'conv-1', 'Hello', {
+      operatorDeps: unusedOperatorDeps,
+      actor: operator,
+    });
 
     expect(chatDispatchLogs()[0]?.provider).toBe('codex');
   });
@@ -294,7 +529,10 @@ describe('per-user AI prefs in chat + tier-fallback nudge', () => {
     mockLogger.info.mockClear();
 
     const platform = makePlatform();
-    await handleMessage(platform, 'conv-1', 'Hello', { actor: operator });
+    await handleMessage(platform, 'conv-1', 'Hello', {
+      operatorDeps: unusedOperatorDeps,
+      actor: operator,
+    });
 
     expect(mockRequireUserAiPrefs).not.toHaveBeenCalled();
     expect(chatDispatchLogs()[0]?.provider).toBe('codex');
@@ -310,7 +548,10 @@ describe('per-user AI prefs in chat + tier-fallback nudge', () => {
     mockLogger.info.mockClear();
 
     const platform = makePlatform();
-    await handleMessage(platform, 'conv-1', 'secret prompt text', { actor: operator });
+    await handleMessage(platform, 'conv-1', 'secret prompt text', {
+      operatorDeps: unusedOperatorDeps,
+      actor: operator,
+    });
 
     const logs = chatDispatchLogs();
     expect(logs).toHaveLength(1);
@@ -339,7 +580,10 @@ describe('per-user AI prefs in chat + tier-fallback nudge', () => {
       mockRequireUserAiPrefs.mockRejectedValueOnce(error());
 
       const platform = makePlatform();
-      await handleMessage(platform, 'conv-1', 'Hello', { actor: operator });
+      await handleMessage(platform, 'conv-1', 'Hello', {
+        operatorDeps: unusedOperatorDeps,
+        actor: operator,
+      });
 
       expect(mockSendQuery).not.toHaveBeenCalled();
       const sent = JSON.stringify((platform.sendMessage as ReturnType<typeof mock>).mock.calls);
@@ -359,7 +603,10 @@ describe('per-user AI prefs in chat + tier-fallback nudge', () => {
     });
     mockGenerateAndSetTitle.mockClear();
 
-    await handleMessage(makePlatform(), 'conv-1', 'Hello', { actor: operator });
+    await handleMessage(makePlatform(), 'conv-1', 'Hello', {
+      operatorDeps: unusedOperatorDeps,
+      actor: operator,
+    });
 
     expect(mockSendQuery).toHaveBeenCalledTimes(1);
     expect(mockGenerateAndSetTitle).not.toHaveBeenCalled();
@@ -373,6 +620,7 @@ describe('per-user AI prefs in chat + tier-fallback nudge', () => {
     );
     const platform = makePlatform();
     await handleMessage(platform, 'conv-1', 'Hello', {
+      operatorDeps: unusedOperatorDeps,
       actor: { kind: 'unresolved', error: new Error('db down') },
     });
     expect(mockSendQuery).not.toHaveBeenCalled();
@@ -403,8 +651,14 @@ describe('per-user AI prefs in chat + tier-fallback nudge', () => {
 
     try {
       const platform = makePlatform();
-      await handleMessage(platform, 'conv-nudge-dedup', 'Hello', { actor: operator });
-      await handleMessage(platform, 'conv-nudge-dedup', 'Hello again', { actor: operator });
+      await handleMessage(platform, 'conv-nudge-dedup', 'Hello', {
+        operatorDeps: unusedOperatorDeps,
+        actor: operator,
+      });
+      await handleMessage(platform, 'conv-nudge-dedup', 'Hello again', {
+        operatorDeps: unusedOperatorDeps,
+        actor: operator,
+      });
 
       const sendCalls = (platform.sendMessage as ReturnType<typeof mock>).mock.calls as unknown as [
         string,
@@ -440,7 +694,10 @@ describe('per-user AI prefs in chat + tier-fallback nudge', () => {
     }));
 
     const platform = makePlatform();
-    await handleMessage(platform, 'conv-user-large', 'Hello', { actor: operator });
+    await handleMessage(platform, 'conv-user-large', 'Hello', {
+      operatorDeps: unusedOperatorDeps,
+      actor: operator,
+    });
 
     const sendCalls = (platform.sendMessage as ReturnType<typeof mock>).mock.calls as unknown as [
       string,

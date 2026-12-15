@@ -79,6 +79,7 @@ function standing(
                 hostId: null,
                 workflow: 'build',
                 itemKey: 'order-1',
+                retryable: true,
               },
             },
           ]

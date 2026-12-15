@@ -145,18 +145,6 @@ test('bidirectional requests preserve messages, every action result, send, foote
       reason: 'not_allowed',
     });
     const responses: ChatRunActionResponse[] = [
-      { status: 'done', result: { kind: 'approved', type: 'approval_gate', resumed: true } },
-      {
-        status: 'done',
-        result: {
-          kind: 'rejected',
-          cancelled: false,
-          maxAttemptsReached: false,
-          writeBack: true,
-          newMode: false,
-          resumed: false,
-        },
-      },
       { status: 'done', result: { kind: 'answered', resumed: true } },
       { status: 'done', result: { kind: 'resumed', resumed: false } },
       { status: 'done', result: { kind: 'cooperative', cancelled: false } },
@@ -191,10 +179,12 @@ test('bidirectional requests preserve messages, every action result, send, foote
     const actions: ChatRunAction[] = [
       {
         action: 'answer',
-        runId: 'run',
+        ref: 'run:pause',
         sender: message.sender,
-        response: { nodeId: 'hold', pauseId: 'pause', choose: ['a', 'b'], text: 'why' },
+        choose: ['a', 'b'],
+        text: 'why',
       },
+      { action: 'answer', ref: 'run:pause', sender: message.sender, recommended: true },
       { action: 'resume', runId: 'run', sender: message.sender },
     ];
     for (const action of actions) {
@@ -205,23 +195,12 @@ test('bidirectional requests preserve messages, every action result, send, foote
       {
         destination: 'ops',
         notice: {
-          type: 'gate',
-          runId: 'run',
-          workflowName: 'nightly',
-          nodeId: 'review',
-          pauseId: 'pause',
-          gateType: 'interactive_loop',
-          message: 'Review',
-          decisions: [{ id: 'approve' }, { id: 'reject' }],
-        },
-      },
-      {
-        destination: 'ops',
-        notice: {
           type: 'attention',
           runId: 'run',
           workflowName: 'nightly',
           nodeId: 'hold',
+          pauseId: 'pause',
+          ref: 'run:pause',
           message: 'Pick',
           form: 'multi_select',
           options: [{ id: 'a', label: 'A' }, { id: 'b' }],
@@ -268,13 +247,12 @@ test('bidirectional requests preserve messages, every action result, send, foote
       tokens: { input: 1, output: 2 },
     });
     const event: ChatRunEvent = {
-      type: 'approval_pending',
+      type: 'node_state',
       runId: 'run',
-      nodeId: 'gate',
-      pauseId: 'pause',
-      message: 'Choose',
-      authoredOutcome: 'succeeded',
-      decisions: [{ id: 'ship', label: 'Ship it' }],
+      nodeId: 'build',
+      nodeName: 'Build',
+      state: 'completed',
+      durationMs: 10,
     };
     await f.chat.runEvent(event);
     await f.chat.send({ conversationId: 'thread', text: 'barrier' });
@@ -326,6 +304,25 @@ test('start failures retain typed retry policy and unclassified errors fail non-
   }
 });
 
+// The capability went when every chat start became a detached run (#6955). A plugin built
+// before then still declares it; the host ignores it.
+test('a plugin that still declares defaultWorkflowDispatch connects, and the host ignores it', async () => {
+  const legacy = {
+    ...descriptor,
+    capabilities: { ...descriptor.capabilities, defaultWorkflowDispatch: 'foreground' },
+  };
+  const pair = streamPair();
+  const peer = new PluginRpc(pair.provider);
+  peer.handle('initialize', () => legacy);
+  const chat = await connectChat(pair.host, legacy as typeof descriptor);
+  try {
+    expect(chat.descriptor.capabilities).toEqual(descriptor.capabilities);
+  } finally {
+    await chat.close();
+    await peer.close();
+  }
+});
+
 test('descriptor comparison checks policy, capabilities and command prefix regardless of key order', async () => {
   for (const changed of [
     { ...descriptor, version: '2' },
@@ -333,11 +330,11 @@ test('descriptor comparison checks policy, capabilities and command prefix regar
     { ...descriptor, policy: { workspaceRetention: 'retain' } },
     {
       ...descriptor,
-      capabilities: { defaultWorkflowDispatch: 'background', runEvents: true },
+      capabilities: { runEvents: true },
     },
     {
       ...descriptor,
-      capabilities: { defaultWorkflowDispatch: 'background', resultFooter: true },
+      capabilities: { resultFooter: true },
     },
   ]) {
     const pair = streamPair();
@@ -390,7 +387,7 @@ test('malformed reply payloads reject the call and leave the connection usable',
 
 test('optional capabilities are absent and cannot be invoked when undeclared', async () => {
   const pair = streamPair();
-  const basic = { ...descriptor, capabilities: { defaultWorkflowDispatch: 'foreground' as const } };
+  const basic = { ...descriptor, capabilities: {} };
   const stopped = serveChat(
     { descriptor: basic, async start() {}, async send() {} },
     pair.provider
@@ -430,7 +427,7 @@ test('optional capabilities are absent and cannot be invoked when undeclared', a
   ).rejects.toThrow('attentionNotices capability must match its handler');
 });
 
-test('schemas constrain actor, identity, protocol, events and structured gate responses', () => {
+test('schemas constrain actor, identity, protocol, events and answers by ref', () => {
   expect(chatActorSchema.safeParse({ kind: 'operator' }).success).toBe(false);
   expect(chatActorSchema.parse({ kind: 'user', userId: 'id' })).toEqual({
     kind: 'user',
@@ -457,29 +454,20 @@ test('schemas constrain actor, identity, protocol, events and structured gate re
     },
   ] satisfies ChatRunEvent[])
     expect(chatRunEventSchema.parse(event)).toEqual(event);
-  const target = { runId: 'run', sender: { platformUserId: 'user' } };
-  expect(chatRunActionSchema.safeParse({ ...target, action: 'respond' }).success).toBe(false);
-  // A typed answer always names the occurrence it answers, so a stale one is refused.
+  // A pause is decided only by `answer`, by the ref a notice carries.
+  // Each legacy payload is complete, so only the removal of its variant refuses it.
+  const sender = { platformUserId: 'user' };
+  const gate = { nodeId: 'node', pauseId: 'pause' };
+  for (const legacy of [
+    { action: 'approve', runId: 'run', sender, response: { ...gate, text: 'ok' } },
+    { action: 'reject', runId: 'run', sender, response: { ...gate, text: 'no' } },
+    { action: 'respond', runId: 'run', sender, response: { ...gate, decision: 'ship' } },
+    { action: 'answer', runId: 'run', sender, response: { ...gate, choose: ['a'] } },
+  ])
+    expect(chatRunActionSchema.safeParse(legacy).success).toBe(false);
   expect(
-    chatRunActionSchema.safeParse({
-      ...target,
-      action: 'answer',
-      response: { nodeId: 'node', choose: ['a'] },
-    }).success
-  ).toBe(false);
-  const action = chatRunActionSchema.parse({
-    ...target,
-    action: 'respond',
-    response: { decision: 'ship', nodeId: 'node', pauseId: 'pause', text: 'feedback' },
-  });
-  expect(action.action).toBe('respond');
-  if (action.action === 'respond')
-    expect(action.response).toEqual({
-      decision: 'ship',
-      nodeId: 'node',
-      pauseId: 'pause',
-      text: 'feedback',
-    });
+    chatRunActionSchema.parse({ action: 'answer', ref: 'run:pause', sender, choose: ['ship'] })
+  ).toEqual({ action: 'answer', ref: 'run:pause', sender, choose: ['ship'] });
 });
 
 test('closure rejects pending calls with typed failure on closed', async () => {
@@ -584,11 +572,3 @@ for (const invalid of [
     await rpc.close();
   });
 }
-
-test('approval wire events require resolved decisions', () => {
-  const event = { type: 'approval_pending', runId: 'run', nodeId: 'gate', message: 'Choose' };
-  expect(chatRunEventSchema.safeParse(event).success).toBe(false);
-  expect(chatRunEventSchema.safeParse({ ...event, decisions: [{ id: 'ship' }] }).success).toBe(
-    true
-  );
-});

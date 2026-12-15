@@ -1,0 +1,279 @@
+/**
+ * A restart: start a stopped run again from its record, fresh, without its completed nodes.
+ * This module owns whether a run can be restarted and what start its record describes; the
+ * `runRestart` operation writes that start as a receipt, and the host that drains it prepares
+ * and admits it like any other resource start (`resource-start-host`).
+ */
+import { createHash, randomUUID } from 'node:crypto';
+import { stat } from 'node:fs/promises';
+import { CLI_WORKFLOW_SURFACE, spellRunCommand } from '@archon/workflows/deps';
+import type { JsonValue } from '@archon/workflows/output-ref';
+import {
+  type CheckoutHandoffRunMetadata,
+  readCheckoutHandoff,
+  restartFrom,
+  RESTART_BINDING_ID,
+  RESTART_SOURCE_ACTOR,
+  type ResourceStartBindingIntent,
+  type SourceReceiptAcceptance,
+  type SourceReceiptInput,
+} from '@archon/workflows/schemas/resource-start';
+import type { RestartOverride } from '@archon/workflows/schemas/start-overrides';
+import {
+  readSubrunMetadata,
+  readWorkflowSourceState,
+  type RunDefinitions,
+} from '@archon/workflows/schemas/run-metadata';
+import {
+  CONTINUATION_METADATA_KEY,
+  TERMINAL_WORKFLOW_STATUSES,
+  type WorkflowRun,
+} from '@archon/workflows/schemas/workflow-run';
+import type { IWorkflowStore } from '@archon/workflows/store';
+import { isSubrun } from '../operations/workflow/teardown';
+import type { IWorkflowHostStore } from './host-store';
+
+/** Why a run cannot be started again from its record. */
+export type RestartRefusal = {
+  code:
+    | 'not_terminal'
+    | 'sub_run'
+    | 'pr_head'
+    | 'source_unreadable'
+    | 'source_missing'
+    | 'project_missing'
+    | 'no_start_user';
+  message: string;
+};
+
+/** The start a run's record describes. */
+export interface RunRestart {
+  run: WorkflowRun;
+  /**
+   * The run's logical input values (`readSubrunMetadata`), so a number or boolean a binding
+   * started it with stays one. A row that recorded only the text map gives its text, which
+   * is what its first run saw.
+   */
+  inputs: Record<string, JsonValue>;
+  /** Where the run read its definitions, when it recorded that. */
+  definitions: RunDefinitions | undefined;
+  /** The checkout another run handed the run, which the restart is handed again. */
+  handoff: CheckoutHandoffRunMetadata | undefined;
+}
+
+/**
+ * Why the record of `run` cannot describe a restart, whatever its status. A `workflow:`
+ * sub-run restarted alone would run outside its parent, so the parent is the run to restart.
+ * A run started on a pull request's head has no lane here that fetches the head, so it would
+ * run on the base branch instead. A record whose source cannot be read cannot say where the
+ * run was meant to start.
+ */
+export function restartRefusalOf(
+  run: Pick<WorkflowRun, 'id' | 'parent_run_id' | 'metadata'>
+): RestartRefusal | undefined {
+  if (isSubrun(run))
+    return {
+      code: 'sub_run',
+      message:
+        `Run ${run.id} is a workflow: sub-run, and restarted alone it would run outside its parent. ` +
+        (run.parent_run_id === null
+          ? 'Restart its top run instead.'
+          : `Restart its parent instead with runRestart; if the parent is a sub-run too, restart the top run (on the CLI: \`${spellRunCommand(CLI_WORKFLOW_SURFACE, 'restart', run.parent_run_id)}\`).`),
+    };
+  if (restartFrom(run) === 'binding')
+    return {
+      code: 'pr_head',
+      message:
+        `Run ${run.id} was started on a pull request's head, which a restart from its record cannot fetch. ` +
+        'Start it again from its binding, which reads the head again.',
+    };
+  const source = readWorkflowSourceState(run.metadata);
+  if (source.kind === 'unreadable')
+    return {
+      code: 'source_unreadable',
+      message: `Run ${run.id}'s recorded workflow source cannot be read (${source.detail}), so where it was meant to start is not known.`,
+    };
+  return undefined;
+}
+
+/** The start `run`'s record describes, or why it cannot be started again from it. */
+export function restartOfRun(
+  run: WorkflowRun
+): { ok: true; restart: RunRestart } | { ok: false; refusal: RestartRefusal } {
+  // The same test `resolveRunContinuation` puts to a run another one supersedes.
+  if (!TERMINAL_WORKFLOW_STATUSES.includes(run.status))
+    return {
+      ok: false,
+      refusal: {
+        code: 'not_terminal',
+        message: `Run ${run.id} is ${run.status}, not ended. Resume it, or abandon it before starting it again.`,
+      },
+    };
+  const refusal = restartRefusalOf(run);
+  if (refusal !== undefined) return { ok: false, refusal };
+  const source = readWorkflowSourceState(run.metadata);
+  return {
+    ok: true,
+    restart: {
+      run,
+      inputs: readSubrunMetadata(run.metadata).inputs ?? {},
+      definitions: source.kind === 'recorded' ? source.record.definitions : undefined,
+      handoff: readCheckoutHandoff(run),
+    },
+  };
+}
+
+export interface RestartStartDeps {
+  store: Pick<IWorkflowStore, 'getItem' | 'getResourceStartRequest'>;
+  codebases: Pick<IWorkflowHostStore['codebases'], 'getCodebase'>;
+}
+
+async function isDirectory(path: string): Promise<boolean> {
+  try {
+    return (await stat(path)).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+type Refused = { ok: false; refusal: RestartRefusal };
+const refused = (code: RestartRefusal['code'], message: string): Refused => ({
+  ok: false,
+  refusal: { code, message },
+});
+
+/**
+ * The receipt that starts `restart` on host `hostId` as user `runAsUserId`: one matched
+ * binding whose launch is the record's workflow, inputs and definitions source, on the run's
+ * item and its project. Each restart is its own receipt, so a refused one is simply restarted
+ * again.
+ */
+export async function restartStart(
+  deps: RestartStartDeps,
+  restart: RunRestart,
+  { hostId, runAsUserId }: { hostId: string; runAsUserId: string | undefined }
+): Promise<{ ok: true; acceptance: SourceReceiptAcceptance } | Refused> {
+  const { run, handoff } = restart;
+  if (runAsUserId === undefined)
+    return refused(
+      'no_start_user',
+      `Run ${run.id} records no user to start it again as. Set ARCHON_USER_ID to the user it runs as.`
+    );
+  const launch = await restartLaunch(deps, restart);
+  if (!launch.ok) return launch;
+  const request = await deps.store.getResourceStartRequest(run.id);
+  const binding: ResourceStartBindingIntent = {
+    bindingId: RESTART_BINDING_ID,
+    bindingRevision: null,
+    hostId,
+    runAsUserId,
+    // A declared `workflow.resource` still wins at preparation.
+    resource: request?.resource ?? run.workflow_name,
+    overlap: 'queue',
+    launch: launch.launch,
+    ...(handoff === undefined
+      ? {}
+      : { checkoutFrom: { runId: handoff.runId, branch: handoff.branch, commit: handoff.commit } }),
+    startOverrides: {
+      restart: {
+        runId: run.id,
+        userMessage: run.user_message ?? '',
+        // A `continue` hand-off continues the checkout it was given; anything else replaces
+        // the run, on a copy of the hand-off's commit when it was given one.
+        continuation:
+          handoff?.lane === 'continue'
+            ? { runId: handoff.runId, mode: 'adopt' }
+            : { runId: run.id, mode: 'supersede' },
+      },
+    },
+  };
+  const item = run.item_id === null ? null : await deps.store.getItem(run.item_id);
+  return {
+    ok: true,
+    acceptance: {
+      receipt: restartReceipt(run, item?.key),
+      outcome: 'matched',
+      bindings: [binding],
+    },
+  };
+}
+
+/**
+ * Where a restart starts and what it runs: the record's workflow and inputs, in the run's
+ * project. A run whose definitions came from a directory starts there again (a source root it
+ * discovers in, or the checkout it read in place), and one whose definitions came from a base
+ * branch is cut from that branch again. Refused when the project or that directory is gone.
+ */
+async function restartLaunch(
+  deps: RestartStartDeps,
+  { run, inputs, definitions }: RunRestart
+): Promise<{ ok: true; launch: ResourceStartBindingIntent['launch'] } | Refused> {
+  const project =
+    run.codebase_id === null ? null : await deps.codebases.getCodebase(run.codebase_id);
+  if (project === null)
+    return refused('project_missing', `Run ${run.id} ran in a project that no longer exists.`);
+  const directory =
+    definitions?.from === 'source'
+      ? definitions.root
+      : definitions?.from === 'checkout'
+        ? definitions.checkout
+        : undefined;
+  if (directory !== undefined && !(await isDirectory(directory)))
+    return refused(
+      'source_missing',
+      `Run ${run.id} read its workflow from ${directory}, which is no longer a directory.`
+    );
+  return {
+    ok: true,
+    launch: {
+      cwd: definitions?.from === 'checkout' ? definitions.checkout : project.default_cwd,
+      workflowName: run.workflow_name,
+      inputs,
+      ...(definitions?.from === 'source' ? { discoveryCwd: definitions.root } : {}),
+      isolation:
+        definitions?.from === 'base'
+          ? { kind: 'worktree', baseOverride: definitions.branch }
+          : { kind: 'default' },
+    },
+  };
+}
+
+/** The receipt of a restart of `run`, on its item `itemKey`, as `startCause` reads it back. */
+function restartReceipt(run: WorkflowRun, itemKey: string | undefined): SourceReceiptInput {
+  const id = randomUUID();
+  return {
+    id,
+    sourceInstanceId: RESTART_SOURCE_ACTOR,
+    deliveryId: null,
+    contentDigest: createHash('sha256').update(id).digest('hex'),
+    receivedAt: new Date().toISOString(),
+    occurredAt: null,
+    sourceActor: { source: RESTART_SOURCE_ACTOR, id: run.id },
+    ...(itemKey === undefined ? {} : { itemKey }),
+  };
+}
+
+/**
+ * What a restart's prepared launch carries beyond a trigger's (`prepareBinding`): the run's
+ * message (a trigger supplies none; provenance is `metadata.resource_start`), the run it is
+ * recorded as continuing with its continuation stamp, the hand-off lane its record gives
+ * (`adopt` continues the checkout, `supersede` works on a copy), and the cause its
+ * conversation id names.
+ */
+export function restartLaunchFields(restart: RestartOverride | undefined): {
+  run: { user_message: string; adopted_from_run_id?: string };
+  metadata: Record<string, JsonValue>;
+  lane: CheckoutHandoffRunMetadata['lane'] | undefined;
+  cause: 'restart' | 'trigger';
+} {
+  if (restart === undefined)
+    return { run: { user_message: '' }, metadata: {}, lane: undefined, cause: 'trigger' };
+  const { runId, mode } = restart.continuation;
+  return {
+    run: { user_message: restart.userMessage, adopted_from_run_id: runId },
+    // Written with `adopted_from_run_id`, as every continuation's mode is.
+    metadata: { [CONTINUATION_METADATA_KEY]: { mode } },
+    lane: mode === 'adopt' ? 'continue' : 'copy',
+    cause: 'restart',
+  };
+}

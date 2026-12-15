@@ -8,6 +8,7 @@ import {
   parseMcpConfigText,
   requireProvider,
   isEffortRung,
+  withUserCredentials,
 } from '@archon/provider-contract';
 import {
   DEFAULT_SETTING_SOURCES,
@@ -34,6 +35,7 @@ import type { SkillUnavailable } from '../schemas/node-execution';
 import { type McpPathResolution, resolveMcpPath, missingMcpConfigMessage } from '../mcp-path';
 import type { McpUnavailable } from '../schemas/node-execution';
 import { capturedSourceReadGuard } from '../workflow-source';
+import { type WorkflowScopedField, isWorkflowScoped } from '../compiled-command';
 import {
   type NodeModelResolution,
   type ResolutionOrigin,
@@ -44,6 +46,7 @@ import {
   assistantModelDefaults,
 } from '../node-model-resolution';
 import { safeSendMessage } from '../platform-messages';
+import { spendCeilingCapabilityProblem } from '../run-budget';
 import { getLog } from './log';
 import type { RunLayersContext, WorkflowLevelOptions } from './run-context';
 import type { ScopedCapabilityMismatch } from './capability-preflight';
@@ -256,6 +259,7 @@ type ProviderResolutionContext = Pick<
   | 'aiProfile'
   | 'workflowPreset'
   | 'execContext'
+  | 'runBudget'
 >;
 
 /**
@@ -355,7 +359,7 @@ export async function resolveNodeProviderAndModel(
   }).map(({ field }) => field);
 
   const aiFields = resolveNodeAiFields(node, workflowLevelOptions, resolveAiText);
-  const baseOptions = baseQueryOptions(ctx, node, model, aiFields);
+  const baseOptions = baseQueryOptions(ctx, node, provider, model, aiFields);
   const nodeConfig = buildNodeConfig(node, workflowLevelOptions, caps, declaredEffort, aiFields);
 
   // Pass assistantConfig from config — provider parses internally
@@ -419,7 +423,7 @@ async function warnProviderConflict(
 
 /** Capabilities a node cannot run without fail the dispatch instead of warning. */
 function assertDispatchCapabilities(
-  ctx: Pick<ProviderResolutionContext, 'execContext'>,
+  ctx: Pick<ProviderResolutionContext, 'execContext' | 'runBudget'>,
   node: DagNode,
   provider: string,
   caps: ProviderCapabilities
@@ -440,6 +444,16 @@ function assertDispatchCapabilities(
       scopedCapabilityMismatchMessage([{ nodeId: node.id, provider, capabilities: unscoped }])
     );
   }
+
+  // Backstop for the run-start refusal: before the attempt reserves a work unit or calls
+  // the provider, so a spend ceiling is never charged with a cost it cannot see.
+  const spendProblem = spendCeilingCapabilityProblem(
+    ctx.runBudget?.limits,
+    node.id,
+    provider,
+    caps
+  );
+  if (spendProblem !== undefined) throw new Error(spendProblem);
 }
 
 /** What the ignored-field decision reads besides the node and its provider. */
@@ -472,6 +486,9 @@ export function ignoredNodeFields(
 ): IgnoredField[] {
   const inherited = (own: unknown, workflow: unknown): IgnoredField['source'] | undefined =>
     own !== undefined ? 'node' : workflow !== undefined ? 'workflow' : undefined;
+  // A value the collapse pushed from the workflow scope was written at workflow level.
+  const scoped = (field: WorkflowScopedField, own: unknown, workflow: unknown) =>
+    own !== undefined && isWorkflowScoped(node, field) ? 'workflow' : inherited(own, workflow);
   const capChecks: [string, keyof ProviderCapabilities, IgnoredField['source'] | undefined][] = [
     [
       'allowed_tools/denied_tools',
@@ -487,15 +504,16 @@ export function ignoredNodeFields(
         ? undefined
         : effortOrigin === 'workflow' || effortOrigin === 'model ref'
           ? effortOrigin
-          : 'node',
+          : isWorkflowScoped(node, 'effort')
+            ? 'workflow'
+            : 'node',
     ],
-    ['maxBudgetUsd', 'costControl', inherited(node.maxBudgetUsd, undefined)],
     [
       'fallbackModel',
       'fallbackModel',
-      inherited(node.fallbackModel, workflowOptions.fallbackModel),
+      scoped('fallbackModel', node.fallbackModel, workflowOptions.fallbackModel),
     ],
-    ['sandbox', 'sandbox', inherited(node.sandbox, workflowOptions.sandbox)],
+    ['sandbox', 'sandbox', scoped('sandbox', node.sandbox, workflowOptions.sandbox)],
     ['settingSources', 'settingSources', inherited(node.settingSources, undefined)],
     [
       'env',
@@ -513,9 +531,8 @@ export function ignoredNodeFields(
   // ProviderCapabilities axis for one provider's one field, so capChecks above
   // cannot see it.
   //
-  // Reasoning depth is NOT in this category any more: the loader translates the
-  // deprecated `modelReasoningEffort:` into `effort:`, so the executor sees one
-  // provider-agnostic field and needs no Codex branch for it.
+  // Reasoning depth is NOT in this category: workflow-level `effort:` is one
+  // provider-agnostic field and needs no Codex branch.
   if (provider !== 'codex' && workflowOptions.webSearchMode !== undefined) {
     ignored.push({ field: 'webSearchMode', source: 'workflow' });
   }
@@ -573,6 +590,7 @@ function resolveNodeAiFields(
 function baseQueryOptions(
   ctx: Pick<ProviderResolutionContext, 'config' | 'execContext'>,
   node: DagNode,
+  provider: string,
   model: string | undefined,
   { systemPrompt, fallbackModel }: NodeAiFields
 ): SendQueryOptions {
@@ -588,7 +606,6 @@ function baseQueryOptions(
   if (config.envVars && Object.keys(config.envVars).length > 0) {
     baseOptions.env = config.envVars;
   }
-  baseOptions.userCredentialEnvKeys = config.userCredentialEnvKeys;
   if (config.protectedEnvKeys && config.protectedEnvKeys.length > 0) {
     baseOptions.protectedEnvKeys = config.protectedEnvKeys;
   }
@@ -598,7 +615,8 @@ function baseQueryOptions(
   if (node.output_format) {
     baseOptions.outputFormat = { type: 'json_schema', schema: node.output_format };
   }
-  return baseOptions;
+  // The user's credentials reach only the provider they were delivered to.
+  return withUserCredentials(baseOptions, config.providerCredentials?.[provider]);
 }
 
 /** Raw nodeConfig — the provider translates it internally. */
@@ -681,14 +699,21 @@ function reportedEffort(
 }
 
 /**
- * Node fields that name a capability for the node to load. Each is also the key of
+ * Node fields that name a requirement the provider must honour. Each is also the key of
  * the provider capability that honours it. Running the node without what it named
- * would produce output from a setup its author did not intend, so a mismatch fails
- * the run instead of warning like the other capability axes. An `mcp:` or skill
- * declared `optional: true` names no requirement; resolution records its absence.
- * `tools:` is honoured by the `nativeTools` capability.
+ * would produce output from a setup its author did not intend, or spend past a cap its
+ * author set, so a mismatch fails the run instead of warning like the other capability
+ * axes. An `mcp:` or skill declared `optional: true` names no requirement; resolution
+ * records its absence. `tools:` is honoured by the `nativeTools` capability and
+ * `maxBudgetUsd` by `costControl`.
  */
-export const SCOPED_CAPABILITIES = ['mcp', 'skills', 'plugins', 'nativeTools'] as const;
+export const SCOPED_CAPABILITIES = [
+  'mcp',
+  'skills',
+  'plugins',
+  'nativeTools',
+  'costControl',
+] as const;
 
 export type ScopedCapability = (typeof SCOPED_CAPABILITIES)[number];
 
@@ -706,6 +731,8 @@ export function namesScopedCapability(node: DagNode, capability: ScopedCapabilit
       return 'plugins' in node && (node.plugins?.length ?? 0) > 0;
     case 'nativeTools':
       return node.kind === 'agent' && node.tools !== undefined;
+    case 'costControl':
+      return node.maxBudgetUsd !== undefined;
   }
 }
 
@@ -724,7 +751,7 @@ export function scopedCapabilityMismatchMessage(
     .join('; ');
   return (
     `${list}, but ${mismatches.length === 1 ? 'that provider cannot' : 'those providers cannot'} ` +
-    'load what the node names. Remove the field from the node or use a provider whose ' +
+    'honour what the node names. Remove the field from the node or use a provider whose ' +
     'capability is true (see the provider capability matrix).'
   );
 }

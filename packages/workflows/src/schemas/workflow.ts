@@ -27,22 +27,6 @@ import { workflowDisplaySchema } from './display';
 // Shared enum schemas
 // ---------------------------------------------------------------------------
 
-/**
- * DEPRECATED (#2556). The Codex-only spelling of reasoning depth.
- *
- * This is an ACCEPTED-INPUT alias only: the loader translates
- * `modelReasoningEffort:` into `effort:` and never emits it, so a
- * `WorkflowDefinition` produced by `parseWorkflow` never carries the field.
- * It stays on the schema so `KNOWN_WORKFLOW_KEYS` still recognises it — dropping
- * it would turn an author's deprecated-but-valid line into an "unknown key"
- * warning and silently discard the value instead of honouring it.
- *
- * It derives from the shared ladder while the deprecated field remains accepted.
- */
-export const modelReasoningEffortSchema = effortLevelSchema;
-
-export type ModelReasoningEffort = z.infer<typeof modelReasoningEffortSchema>;
-
 export const webSearchModeSchema = z.enum(['disabled', 'cached', 'live']);
 
 /**
@@ -101,9 +85,9 @@ export const workflowContainerPolicySchema = z.object({
   enabled: z.boolean().optional(),
   /**
    * How a finished container run's overlay changes reach the live folder root:
-   *  - `approve` (default) — pause at an engine-level write-back gate presenting
-   *    the change summary; the run applies to the live root only on approval and
-   *    discards on rejection.
+   *  - `approve` (default) — pause at an engine-raised write-back attention wait
+   *    presenting the change summary; the run applies to the live root only when it
+   *    is answered `apply` and discards when answered `discard`.
    *  - `auto` — apply the overlay diff to the live root without pausing (logged).
    *    For unattended workflows that accept ungated write-back.
    * Only consulted for container runs; a no-op for in-place / worktree runs.
@@ -214,7 +198,6 @@ export const workflowBaseSchema = z.object({
   description: z.string().min(1),
   provider: z.string().trim().min(1).optional(),
   model: modelRefSchema.optional(),
-  modelReasoningEffort: modelReasoningEffortSchema.optional(),
   webSearchMode: webSearchModeSchema.optional(),
   effort: effortLevelSchema.optional(),
   fallbackModel: z.string().min(1).optional(),
@@ -343,7 +326,7 @@ export const workflowResultContractSchema = z.strictObject({
    * The outcomes that finish the run's item: each one of the values `outcome` can take (the
    * enum's values, or `succeeded`/`failed` for a boolean). A top-level run on an item that
    * completes with one records an end on the item in the write that completes it, the same
-   * end `archon workflow end` records, whatever it starts and even when it leaves an ask or a
+   * end `archon item end` records, whatever it starts and even when it leaves an ask or a
    * wait (`itemFate`).
    */
   ends: z.array(z.string().min(1)).min(1).optional(),

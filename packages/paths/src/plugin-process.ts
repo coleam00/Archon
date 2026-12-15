@@ -100,10 +100,16 @@ export type OwnedChild = {
  * One signal is sent. On macOS a child the leader is starting while that signal goes out can
  * join the group after it and survive; closing that window needs an owner that outlives the
  * leader, which the owned process tree is for.
+ *
+ * On Windows the runtime holds a handle to an unreaped child, so its PID is ours by the same
+ * rule. `spawnedAt` is the time (ms) the owner read just before spawning it: with it, the stop
+ * still reaches the tree of a leader that has exited but is not yet reaped, telling its
+ * children from processes an earlier holder of the PID left.
  */
-export async function stopOwnedGroup(child: OwnedChild): Promise<void> {
+export async function stopOwnedGroup(child: OwnedChild, spawnedAt: number): Promise<void> {
   if (child.pid === undefined || child.exitCode !== null || child.signalCode !== null) return;
-  await terminateTree(child.pid);
+  if (process.platform === 'win32') await terminateWindowsTree(child.pid, spawnedAt);
+  else await terminateTree(child.pid);
 }
 
 /**

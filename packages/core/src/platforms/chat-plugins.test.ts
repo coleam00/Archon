@@ -30,7 +30,7 @@ const receipt = {
     id: 'matrix-chat',
     displayName: 'Fixture',
     version: '1',
-    capabilities: { defaultWorkflowDispatch: 'background' },
+    capabilities: {},
     policy: {
       workspaceRetention: 'retain',
       streaming: { defaultMode: 'batch', envVar: 'MATRIX_STREAMING_MODE' },

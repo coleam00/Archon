@@ -29,7 +29,7 @@ A process that runs plugins imports these:
 
 A plugin claims exact `host[:port]` values in its metadata, and an operator can map more under `forge.hosts`. A claim has no path, so a forge served under a sub-path is not supported. Dispatch selects the plugin by the remote's host, then the plugin's `resolve` turns the remote into `{host, path}`. `parseRemoteUrl` reads a URL remote and keeps an explicit default port. It does not read the `git@host:path` form.
 
-Dispatch reads the credential from the variables the plugin or the operator names and passes it as `ARCHON_FORGE_TOKEN`. It repeats a read only when the plugin reports `unavailable` or `rate_limited`, and never repeats a write. A plugin chooses those kinds from a status, a header or an error code, never from message text.
+Dispatch reads the credential from the variables the plugin or the operator names and passes it as `ARCHON_FORGE_TOKEN`. It repeats a read only when the plugin reports `unavailable`, and never repeats a write. For a run-owned caller it waits out a `rate_limited` call that applied nothing (a read, or a refused write) until the plugin's `retryAt`, at most 65 minutes, and sends it once more. A plugin chooses those kinds from a status, a header or an error code, never from message text.
 
 ## Inbound events
 

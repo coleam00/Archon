@@ -1,6 +1,6 @@
 {
   "name": "@archon/cli",
-  "version": "0.18.0",
+  "version": "0.19.0",
   "type": "module",
   "main": "./src/cli.ts",
   "bin": {
@@ -202,10 +202,17 @@
       "src/utils/cli-start-telemetry.test.ts",
       "src/utils/cli-program-arguments.test.ts",
       "src/utils/run-job-escape.test.ts",
-      "src/utils/tracker-exit.test.ts"
+      "src/utils/tracker-exit.test.ts",
+      "src/utils/github-release.test.ts"
     ],
     [
       "src/utils/detached-resume-receipt.test.ts"
+    ],
+    [
+      "src/utils/detached-run-control.test.ts"
+    ],
+    [
+      "src/utils/workflow-host.test.ts"
     ],
     [
       "src/utils/owned-run-termination.test.ts"
@@ -218,7 +225,17 @@
     ],
     [
       "src/commands/workflow-attention-text.test.ts",
-      "src/commands/workflow-item-text.test.ts"
+      "src/commands/workflow-item-text.test.ts",
+      "src/commands/run-operation-text.test.ts",
+      "src/commands/ruling-operation-text.test.ts",
+      "src/commands/link-operation-text.test.ts",
+      "src/commands/item-operation-text.test.ts",
+      "src/commands/item-record-operation-text.test.ts",
+      "src/commands/item-end-operation-text.test.ts",
+      "src/commands/landing-operation-text.test.ts"
+    ],
+    [
+      "src/commands/pause-answer-surfaces.test.ts"
     ],
     [
       "src/adapters/cli-adapter.test.ts"
@@ -271,6 +288,11 @@
     ],
     [
       "src/commands/token-hygiene.test.ts"
+    ],
+    [
+      "src/commands/update.test.ts",
+      "src/commands/update-swap.test.ts",
+      "src/commands/update-move.test.ts"
     ]
   ]
 }

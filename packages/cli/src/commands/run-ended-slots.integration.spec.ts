@@ -155,6 +155,7 @@ describe('a start limit', () => {
           used: 2,
           bindingId: 'check-again',
           workflow: 'check',
+          receiptId: expect.any(String),
         },
       }),
     ]);
@@ -181,6 +182,47 @@ describe('a start limit', () => {
     const next = await stopped();
     expect(next).toHaveLength(1);
     expect(next[0]?.stoppedIn?.runId).not.toBe(runs[2]?.id);
+  });
+
+  // A healthy sibling of the same end moves the item past the run whose stop holds the limit;
+  // the refusal is then listed on its own, naming that run, and the sibling does not close it.
+  test('a start refused at its limit stays listed after a sibling binding of the same end moves the item on', async () => {
+    const fixture = await makeFixture(track, 'limit-sibling');
+    writeFileSync(join(fixture.projectRoot, '.archon', 'workflows', 'check.yaml'), CHECK);
+    const again = { runEnded: { workflowName: 'check', outcome: 'again' } };
+    fixture.bind(
+      'check-again',
+      again,
+      { workflowName: 'check' },
+      { limit: { name: 'check-again-limit', starts: 1 } }
+    );
+    fixture.bind('quick-after-check', again, { workflowName: 'quick' });
+    await fixture.cli(route.run, [
+      ...['workflow', 'run', 'check', '--no-worktree', '--item', 'issue-1'],
+    ]);
+    await fixture.settle();
+    const checks = fixture
+      .rows<{ id: string; workflow_name: string }>(
+        "SELECT id, workflow_name FROM remote_agent_workflow_runs WHERE workflow_name = 'check' ORDER BY started_at, rowid"
+      )
+      .map(run => run.id);
+    expect(checks).toHaveLength(2);
+
+    const items = (
+      JSON.parse(
+        await fixture.cli(route.attention, ['workflow', 'attention', '--all', '--json'])
+      ) as { items: { kind: string; start?: Record<string, unknown> }[] }
+    ).items.filter(item => item.kind === 'refused_start');
+    expect(items).toMatchObject([
+      {
+        start: {
+          bindingId: 'check-again',
+          reason: 'start_limit',
+          limit: { name: 'check-again-limit', used: 1 },
+          causedBy: { runId: checks[1], workflow: 'check' },
+        },
+      },
+    ]);
   });
 });
 

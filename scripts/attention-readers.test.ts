@@ -1,7 +1,8 @@
 /**
- * One queue, one reader: for one install, `archon workflow attention`, its `--watch`, the
- * API list route and the chat attention tool report the same items, and the paused run
- * behind them is answered and finishes as before. Each surface runs for real, in its own
+ * One queue, one reader: for one install, `archon workflow attention`, its `--watch` and the
+ * API list route report the same items, and the paused run behind them is answered and
+ * finishes as before. The chat reads the queue through the operator table's `attentionFeed`,
+ * which the operator conformance suite runs through chat. Each surface runs for real, in its own
  * process, against one scratch home.
  */
 import { expect, test } from 'bun:test';
@@ -14,7 +15,6 @@ import { trackTempRoots } from '@archon/paths/test-utils';
 const trackTempRoot = trackTempRoots();
 const CLI = join(import.meta.dir, '../packages/cli/src/cli.ts');
 const ROUTE = join(import.meta.dir, '../packages/server/src/test/attention-list-route.fixture.ts');
-const TOOL = join(import.meta.dir, '../packages/core/src/test/attention-tool-list.fixture.ts');
 
 interface Item {
   kind: string;
@@ -22,7 +22,7 @@ interface Item {
   run?: { id: string; occurrence?: string };
 }
 
-test('the CLI list, the watch, the API route and the chat tool list the same items, and the pause is answered and the run finishes', async () => {
+test('the CLI list, the watch and the API route list the same items, and the pause is answered and the run finishes', async () => {
   const root = trackTempRoot(mkdtempSync(join(tmpdir(), 'archon-attention-readers-')));
   const home = join(root, 'home');
   const project = join(root, 'project');
@@ -96,11 +96,17 @@ test('the CLI list, the watch, the API route and the chat tool list the same ite
   expect(item).toMatchObject({ kind: 'attention', ref: `${held.id}:${held.occurrence}` });
   expect(await watched()).toEqual(items);
   expect(lastJson(run([ROUTE]))).toEqual(items);
-  expect(lastJson(run([TOOL]))).toEqual(items);
 
-  const answered = cli('answer', held.id, '--occurrence', held.occurrence, '--text', 'yes');
+  const answered = cli('answer', '--ref', item.ref, '--text', 'yes');
   expect(answered.status, answered.stderr).toBe(0);
-  // The answering CLI continues the run it answered, so the run is done when it returns.
+  // The answer is recorded: its pause leaves the queue before anything continues the run. The
+  // run may still be listed for another reason (no host continues it), so check this ref.
+  expect(listed().some(open => open.ref === item.ref)).toBe(false);
+  // With no continuation host running, resume continues it.
+  const resumed = cli('resume', '--run', held.id);
+  expect(resumed.status, resumed.stderr).toBe(0);
+  // Resume returns once its detached owner has claimed the run; wait for that owner to finish.
+  expect(cli('wait', held.id).status).toBe(0);
   expect(JSON.parse(cli('get', held.id, '--json').stdout)).toMatchObject({ status: 'completed' });
   expect(listed()).toEqual([]);
 }, 120_000);

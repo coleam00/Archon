@@ -148,15 +148,17 @@ export function describeItemPriorityConformance(makeHarness: () => Promise<Harne
 
       await store.setItemPriority({ projectKey, key: 'task' });
       // Clearing a member's own priority leaves what its work order gives it.
-      expect(await store.clearItemPriority({ projectKey, key: 'task' })).toEqual({
+      expect(await store.withdrawItemPriority({ projectKey, key: 'task' })).toEqual({
         priority: { own: false, inheritedFrom: [wo] },
       });
-      await store.endItemLink({ linkId: nested.link.id, ...byCli });
+      await store.withdrawItemLink({ linkId: nested.link.id, ...byCli });
       expect(await store.getItemPriority(await itemId(store, 'task'))).toBeNull();
-      expect(await store.clearItemPriority({ projectKey, key: 'wo' })).toEqual({ priority: null });
+      expect(await store.withdrawItemPriority({ projectKey, key: 'wo' })).toEqual({
+        priority: null,
+      });
       expect(await store.getItemPriority(await itemId(store, 'epic'))).toBeNull();
       // Clearing never creates an item.
-      expect(await store.clearItemPriority({ projectKey, key: 'nobody' })).toBeNull();
+      expect(await store.withdrawItemPriority({ projectKey, key: 'nobody' })).toBeNull();
       expect(await store.getItemRuns(projectKey, 'nobody')).toBeNull();
     } finally {
       await harness.close();
@@ -253,7 +255,7 @@ export function describeItemPriorityConformance(makeHarness: () => Promise<Harne
       expect((await store.listQueuedItemStarts(urgentId))[0]?.ahead).toBe(0);
 
       // A retry of the same delivery, even naming another item, leaves priority as it is.
-      await store.clearItemPriority({ projectKey: site.projectKey, key: 'urgent' });
+      await store.withdrawItemPriority({ projectKey: site.projectKey, key: 'urgent' });
       const retried = await fireOn(store, site.launch, {
         ...at,
         item: 'other',
@@ -294,11 +296,11 @@ export function describeItemPriorityConformance(makeHarness: () => Promise<Harne
       const heldId = await itemId(store, 'held-item', site.projectKey);
       expect(await store.getItemPriority(heldId)).toEqual({ own: true, inheritedFrom: [] });
       expect(
-        await store.clearItemPriority({ projectKey: site.projectKey, key: 'held-item' })
+        await store.withdrawItemPriority({ projectKey: site.projectKey, key: 'held-item' })
       ).toEqual({
         priority: null,
       });
-      await store.liftHold({ scope: 'install' });
+      await store.withdrawHold({ scope: 'install' });
       expect((await prepare(store, held.receiptId, site.launch())).status).toBe('admitted');
       expect(await store.getItemPriority(heldId)).toBeNull();
     } finally {

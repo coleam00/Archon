@@ -84,7 +84,7 @@ export const readWorktreeLockSpy = spyOn(git, 'readWorktreeLock');
 export const readWorktreeRegistrationSpy = spyOn(git, 'readWorktreeRegistration');
 export const getDefaultBranchSpy = spyOn(git, 'getDefaultBranch');
 export const inspectRemoteBranchSpy = spyOn(git, 'inspectRemoteBranch');
-export const getDefaultRemoteSpy = spyOn(git, 'getDefaultRemote');
+export const chooseRemoteSpy = spyOn(git, 'chooseRemote');
 export const syncWorkspaceSpy = spyOn(git, 'syncWorkspace');
 export const refreshWorktreeIndexSpy = spyOn(git, 'refreshWorktreeIndex');
 
@@ -186,7 +186,7 @@ export function resetWorktreeMocks(): void {
     readWorktreeRegistrationSpy,
     getDefaultBranchSpy,
     inspectRemoteBranchSpy,
-    getDefaultRemoteSpy,
+    chooseRemoteSpy,
     syncWorkspaceSpy,
     refreshWorktreeIndexSpy,
   ]) {
@@ -225,7 +225,7 @@ export function resetWorktreeMocks(): void {
   getDefaultBranchSpy.mockResolvedValue(git.toBranchName('main'));
   // The remote has none of a test's branches unless the test says otherwise.
   inspectRemoteBranchSpy.mockResolvedValue({ status: 'available', exists: false });
-  getDefaultRemoteSpy.mockResolvedValue('origin');
+  chooseRemoteSpy.mockResolvedValue({ kind: 'remote', name: 'origin' });
   syncWorkspaceSpy.mockResolvedValue(syncResult());
   // The real refresh waits for the next wall-clock second.
   refreshWorktreeIndexSpy.mockResolvedValue(undefined);

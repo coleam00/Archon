@@ -21,15 +21,23 @@ import {
 import { getArchonHome } from '@archon/paths';
 import { WAKE_SCHEDULE_INSTALL_COMMAND } from '@archon/workflows/queue-items-without-run';
 import { archonHomeIdentity } from '@archon/paths/home-identity';
-import { cliProgramArguments } from '../utils/cli-program-arguments';
-import { parseIntervalSeconds, validateFlags } from '../utils/command-flags';
+import {
+  cliProgramArguments,
+  installationOf,
+  scheduledCliProgramArguments,
+} from '../utils/cli-program-arguments';
+import { engineFingerprint } from '../utils/engine-fingerprint';
+import { parseIntervalSeconds } from '../utils/command-flags';
 import { writeStdout } from '../utils/stdout';
 import {
-  inspectNativeSchedule,
+  inspectInstalledSchedule,
   installNativeSchedule,
   removeNativeSchedule,
+  replaceNativeSchedule,
   type NativeScheduleConfig,
+  type NativeScheduleOptions,
   type NativeScheduleTarget,
+  type ScheduledExecutable,
 } from '../triggers/native-schedule';
 
 // Owned by the engine, whose `no_waker` attention item names it too.
@@ -42,7 +50,7 @@ export function defaultWakeIntervalSeconds(platform: NodeJS.Platform = process.p
 
 /**
  * One job per install: the id is keyed on the home's identity, so any spelling of
- * `ARCHON_HOME` names the same job. The job records the home as spelled, as every other
+ * `ARCHON_HOME` names the same job. The job records the resolved home, as every other
  * process on the install reads it.
  */
 export function workflowWakeScheduleTarget(): NativeScheduleTarget {
@@ -68,7 +76,7 @@ export function workflowWakeScheduleConfig(
   intervalSeconds = defaultWakeIntervalSeconds()
 ): NativeScheduleConfig {
   const { id, archonHome } = workflowWakeScheduleTarget();
-  const [executable, ...prefix] = cliProgramArguments();
+  const [executable, ...prefix] = scheduledCliProgramArguments();
   // The job sets only ARCHON_HOME and PATH, so a sources file only this shell names travels
   // as an argument. Otherwise the job could read it only from ARCHON_HOME/.env, which every
   // process on the install loads, a server included, and which wins over a process's own
@@ -94,6 +102,8 @@ export function workflowWakeScheduleConfig(
     schedule: { intervalSeconds, runAtLoad: true },
     // A watcher writes a line every pass, forever; a log of it would only grow.
     output: 'discard',
+    // Its watch writes the job's record only when started by this definition (`wake-job.ts`).
+    keyed: true,
     removeCommand: 'archon workflow wake schedule remove',
     installCommand: `${WAKE_SCHEDULE_INSTALL_COMMAND} --interval ${String(intervalSeconds)}`,
   };
@@ -103,15 +113,20 @@ const failureText = (errors: readonly string[]): string =>
   errors.join('; ') || 'run archon workflow wake --json to see why';
 
 /**
- * For an operator: when the last pass ran, when and why this watcher last failed one, and
- * the latest watcher that exited with a failure, which the job then started again.
+ * For an operator: when the last pass ran, when and why this watcher last failed one, when
+ * it could not record its passes, and the latest watcher that exited with a failure, which
+ * the job then started again.
  */
 export function describeWakeLastPass(pass: WakeLastPass): string {
   const exit = pass.lastExit;
   const exited = exit
     ? ` A watcher (pid ${String(exit.pid)}) exited with code ${String(exit.code)} at ${exit.at}: ${exit.reason}.`
     : '';
-  return `${describePasses(pass)}${exited}`;
+  const gap = pass.lastRecordFailure;
+  const unrecorded = gap
+    ? ` It could not record its passes from ${gap.since} to ${gap.at} in ${gap.path}, so failures in that time went unreported: ${gap.error}.`
+    : '';
+  return `${describePasses(pass)}${unrecorded}${exited}`;
 }
 
 function describePasses(pass: WakeLastPass): string {
@@ -138,13 +153,50 @@ function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-interface Outcome {
+/** What a `wake schedule` operation reports: its JSON result and its text. */
+export interface Outcome {
   result: Record<string, unknown>;
   text: string;
 }
 
-async function install(config: NativeScheduleConfig): Promise<Outcome> {
-  const { path } = await installNativeSchedule(config);
+/**
+ * Installs the job, or upgrades a definition an earlier version installed for this same
+ * installation: one with no launch key, whose watch can never write the job's record. The
+ * upgrade keeps that definition's command, PATH and interval and adds only the key, through
+ * the replace that puts the old files back when it fails. Any other definition that differs
+ * is refused, as install refuses it.
+ */
+export async function installWakeJob(
+  config: NativeScheduleConfig,
+  scheduler: NativeScheduleOptions = {}
+): Promise<Outcome> {
+  const installed = await inspectInstalledSchedule(config, scheduler);
+  const legacy = installed?.job;
+  const [executable, ...rest] = legacy?.programArguments ?? [];
+  if (
+    installed &&
+    legacy &&
+    executable !== undefined &&
+    legacy.key === undefined &&
+    installationOf(legacy.programArguments) === installationOf(cliProgramArguments())
+  ) {
+    const intervalSeconds = installed.status.intervalSeconds ?? config.schedule.intervalSeconds;
+    await replaceNativeSchedule(
+      config,
+      {
+        ...config,
+        programArguments: [executable, ...rest],
+        path: legacy.path ?? config.path,
+        schedule: { ...config.schedule, intervalSeconds },
+      },
+      scheduler
+    );
+    return {
+      result: { path: installed.status.path, upgraded: true },
+      text: `Upgraded the wake watcher job an earlier version installed, so its own watch records its passes again (restarted within ${String(intervalSeconds)}s when it exits): ${installed.status.path}`,
+    };
+  }
+  const { path } = await installNativeSchedule(config, scheduler);
   const every = String(config.schedule.intervalSeconds);
   return {
     result: { path },
@@ -161,34 +213,137 @@ async function remove(config: NativeScheduleConfig): Promise<Outcome> {
   };
 }
 
-async function status(config: NativeScheduleConfig): Promise<Outcome> {
-  const installed = await inspectNativeSchedule(config);
-  if (!installed) return { result: { installed: false }, text: NOT_INSTALLED };
-  const passPath = wakeLastPassPath(config);
-  const recorded = await readWakeLastPass(passPath);
-  const lastPass = recorded.kind === 'read' ? recorded.pass : undefined;
-  const result = {
+/**
+ * The wake job as the scheduler and its watcher record it: not installed, or installed (and
+ * loaded by the scheduler or not) with the last record its watcher wrote, or why that record
+ * did not read. `lastWakePass` is the watcher's latest completed wake pass: a record holds
+ * each loop of the process that wrote it, and its retention loop can write one before the
+ * first wake pass, so a record is not by itself proof that wakes run.
+ */
+export type WakeJob =
+  | { installed: false }
+  | (ScheduledExecutable & {
+      installed: true;
+      path: string;
+      registered: boolean;
+      /** The interval the definition holds; `null` when it is not a file Archon wrote. */
+      intervalSeconds: number | null;
+      /** The definition's launch key; absent from one an earlier version installed. */
+      key?: string;
+      /** The installation the definition runs (`installationOf` its command). */
+      installation?: string;
+      lastPass?: WakeLastPass;
+      lastWakePass?: { pid: number; at: string; ok: boolean };
+      lastPassUnreadable?: string;
+    });
+
+/** Read the wake job of this install (`WakeJob`). */
+export async function readWakeJob(
+  config: NativeScheduleConfig = workflowWakeScheduleConfig(),
+  scheduler: NativeScheduleOptions = {}
+): Promise<WakeJob> {
+  const installed = await inspectInstalledSchedule(config, scheduler);
+  if (!installed) return { installed: false };
+  const { path, registered, intervalSeconds, executable, executableMissing } = installed.status;
+  const key = installed.job?.key;
+  const installation = installed.job && installationOf(installed.job.programArguments);
+  const recorded = await readWakeLastPass(wakeLastPassPath(config));
+  const scheduled: ScheduledExecutable =
+    executable === null
+      ? { executable, executableMissing: false }
+      : { executable, executableMissing };
+  return {
     installed: true,
-    path: installed.path,
-    registered: installed.registered,
-    ...(lastPass ? { lastPass } : {}),
+    path,
+    registered,
+    intervalSeconds,
+    ...scheduled,
+    ...(key === undefined ? {} : { key }),
+    ...(installation === undefined ? {} : { installation }),
+    ...(recorded.kind === 'read' ? { lastPass: recorded.pass } : {}),
+    ...(recorded.kind === 'read' && recorded.pass.parts.wake
+      ? {
+          lastWakePass: {
+            pid: recorded.pass.pid,
+            at: recorded.pass.parts.wake.at,
+            ok: recorded.pass.parts.wake.ok,
+          },
+        }
+      : {}),
     ...(recorded.kind === 'unreadable' ? { lastPassUnreadable: recorded.reason } : {}),
   };
-  if (!installed.registered)
+}
+
+/**
+ * The latest wake pass of the installed job's own watch on `installation` at `revision`, or
+ * `undefined`: the one proof `archon update` and `wake schedule status` accept that the job
+ * runs that code. The job is installed and loaded, its definition carries a launch key and
+ * runs `installation`, and the record was written by a watch that definition started (the
+ * same key), on that installation and revision, after a completed wake pass. It proves the
+ * definition's own launch against accidents (a watch started by hand, a copied command line,
+ * another checkout, a definition since replaced), not against someone who sets the launch
+ * key on purpose.
+ */
+export function wakeJobPassesOn(
+  job: WakeJob,
+  installation: string | undefined,
+  revision: string | undefined
+): { pid: number; at: string; ok: boolean } | undefined {
+  if (!job.installed || !job.registered || job.key === undefined) return undefined;
+  if (installation === undefined || revision === undefined) return undefined;
+  const pass = job.lastPass;
+  if (
+    pass?.key !== job.key ||
+    job.installation !== installation ||
+    pass.installation !== installation ||
+    pass.revision !== revision
+  )
+    return undefined;
+  return job.lastWakePass;
+}
+
+async function status(config: NativeScheduleConfig): Promise<Outcome> {
+  const read = await readWakeJob(config);
+  const installation = installationOf(cliProgramArguments());
+  const passesHere = wakeJobPassesOn(read, installation, engineFingerprint()) ?? null;
+  const job = read.installed ? { ...read, passesHere } : read;
+  if (!job.installed) return { result: { installed: false }, text: NOT_INSTALLED };
+  const { path, registered, intervalSeconds, executable, executableMissing } = job;
+  const reinstall =
+    intervalSeconds === null
+      ? WAKE_SCHEDULE_INSTALL_COMMAND
+      : `${WAKE_SCHEDULE_INSTALL_COMMAND} --interval ${String(intervalSeconds)}`;
+  // Install refuses a definition that differs from the installed one, which an older
+  // job's executable can, so the repair is always remove, then install.
+  const repair = `Remove it, then install it again: ${config.removeCommand}, then ${reinstall}`;
+  if (executableMissing)
     return {
-      result,
-      text:
-        `The wake watcher job is installed, but the scheduler has not loaded it: ${installed.path}. ` +
-        'Install it again with the same --interval to load it, or remove it.',
+      result: job,
+      text: `The wake watcher job runs ${executable}, which no longer exists, so the scheduler cannot start it: ${path}. ${repair}`,
+    };
+  if (!registered)
+    return {
+      result: job,
+      text: `The wake watcher job is installed, but the scheduler has not loaded it: ${path}. ${repair}`,
     };
   const last =
-    recorded.kind === 'unreadable'
-      ? ` Its last-pass record ${passPath} could not be read: ${recorded.reason}`
-      : lastPass
-        ? ` ${describeWakeLastPass(lastPass)}`
+    job.lastPassUnreadable !== undefined
+      ? ` Its last-pass record ${wakeLastPassPath(config)} could not be read: ${job.lastPassUnreadable}`
+      : job.lastPass
+        ? ` ${describeWakeLastPass(job.lastPass)}`
         : ' No watcher has recorded a pass yet.';
-  return { result, text: `The wake watcher job is installed: ${installed.path}.${last}` };
+  const every =
+    intervalSeconds === null ? '' : ` (restarted within ${String(intervalSeconds)}s when it exits)`;
+  const here = passesHere?.ok
+    ? ` Its own watch passed a wake on this archon (${installation}) at ${passesHere.at}.`
+    : ` Its own watch has not yet passed a wake on this archon (${installation ?? 'unknown'} at this revision).`;
+  return {
+    result: job,
+    text: `The wake watcher job is installed${every}: ${path}.${last}${here}`,
+  };
 }
+
+const install = (config: NativeScheduleConfig): Promise<Outcome> => installWakeJob(config);
 
 const OPERATIONS = { install, remove, status } satisfies Record<
   Operation,
@@ -210,7 +365,6 @@ export async function workflowWakeScheduleCommand(args: string[], values: Values
   const json = values.json === true;
   try {
     const operation = parseOperation(args);
-    validateFlags(values, operation === 'install' ? ['interval'] : []);
     const config = workflowWakeScheduleConfig(
       parseIntervalSeconds(values, defaultWakeIntervalSeconds())
     );

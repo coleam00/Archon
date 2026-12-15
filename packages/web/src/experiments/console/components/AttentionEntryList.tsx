@@ -1,17 +1,17 @@
 /**
  * The attention entries no answer form fits (`AttentionEntry`): a stalled run, a stopped item,
- * a refused or lost start, an overdue wait, an unreadable queued start, due continuations no
- * waker resumes. A stall's card shows its open calls and the run page's action on them; a
- * stopped item's says why it stopped, links the run and gives the command that moves it on; a
- * failed run's that stopped no item says why it failed and offers resume and abandon. Every
- * other card prints the lines `archon workflow attention` prints for it, next step included, as
- * the server sent them; the commands are selectable text to copy, not buttons.
+ * a failed run, a refused or lost start, an overdue wait, an unreadable queued start, due
+ * continuations no waker resumes. A stall's card shows its open calls and the run page's
+ * action on them. Every other card prints the lines `archon workflow attention` prints for it,
+ * next step included, as the server sent them, its commands selectable text to copy. A stopped
+ * item's and a failed run's card also link the run and offer the steps their text names as
+ * buttons: a stopped item's restart, and a failed run's resume, restart and abandon. A refused
+ * restart's card offers that restart again as a button.
  */
 import type { ReactElement } from 'react';
 import { Link } from 'react-router';
 import { relativeTime, shortRunId } from '../lib/format';
 import { STALLED_LABEL } from '../lib/run-status';
-import { stopReason, stopSteps } from '../lib/stop-reason';
 import { useNow } from '../lib/use-now';
 import * as skill from '../skills';
 import { EndStalledTurns } from './EndStalledTurns';
@@ -19,12 +19,13 @@ import { displayItemKey } from '../lib/item-key';
 import {
   runDetailPath,
   type AttentionEntry,
+  type RefusedStartEntry,
   type RunFailedEntry,
   type StalledEntry,
   type StoppedEntry,
 } from '../primitives/run';
 import { StatusStrip } from './StatusStrip';
-import { StuckRunActions } from './StuckRunActions';
+import { StoppedRunActions, StuckRunActions } from './StuckRunActions';
 import { ago, callText } from './ToolCallAttentionSection';
 
 /** What a card calls its entry: the nouns the CLI's heading uses. */
@@ -36,7 +37,9 @@ const KIND_LABELS: Record<AttentionEntry['kind'], string> = {
   overdue_wait: 'Overdue wait',
   preparation_lost: 'Preparer gone',
   unreadable_start: 'Unreadable start',
+  usage_limited_start: 'Held for a usage limit',
   no_waker: 'No waker',
+  unread_trigger_files: 'Unread trigger files',
 };
 
 /** Where a run stalled, what is still open, and the action that ends its stalled turns. */
@@ -67,80 +70,6 @@ function StallBody({ stall }: { stall: StalledEntry['stall'] }): ReactElement {
   );
 }
 
-/** Why a failed run needs someone; with an unknown outcome a restart would not close it. */
-function failedReason(
-  workflow: string,
-  failed: NonNullable<StoppedEntry['stop']['failed']> | RunFailedEntry['failure']['failed']
-): string {
-  const what = `${workflow} failed${failed.error === null ? '' : `: ${failed.error}`}`;
-  if (failed.outcomeUnknown === undefined) return what;
-  const nodes = failed.outcomeUnknown.join(', ');
-  return `${what}. The outcome${nodes === '' ? '' : ` of ${nodes}`} is unknown: check what it did, then resume or abandon it on its page.`;
-}
-
-function StopBody({ entry }: { entry: StoppedEntry }): ReactElement {
-  const { stop } = entry;
-  const { workflow, outcome } = stop.stoppedIn;
-  return (
-    <div className="mt-3 flex flex-col gap-2 text-sm text-text-primary">
-      <p className="whitespace-pre-wrap break-words">
-        {stop.failed === undefined
-          ? stopReason(
-              stop,
-              stop.cancelled === true
-                ? `${workflow} was cancelled`
-                : `${workflow} ended${outcome === null ? '' : ` (${outcome})`}`
-            )
-          : failedReason(workflow, stop.failed)}
-      </p>
-      {stopSteps(entry).map(step => (
-        <StepLine key={step.command} {...step} />
-      ))}
-    </div>
-  );
-}
-
-/** A step only a terminal can take, its command selectable to copy. */
-function StepLine({ does, command }: { does: string; command: string }): ReactElement {
-  return (
-    <p className="text-console-12 text-text-secondary">
-      {does}: <code className="select-text break-words text-text-primary">{command}</code>
-    </p>
-  );
-}
-
-/** Why a run failed that stopped no item, and what clears it. */
-function RunFailedBody({
-  failure: { failedIn, failed, restart, resumable },
-  onItem,
-}: {
-  failure: RunFailedEntry['failure'];
-  onItem: boolean;
-}): ReactElement {
-  return (
-    <div className="mt-3 flex flex-col gap-2 text-sm text-text-primary">
-      <p className="whitespace-pre-wrap break-words">{failedReason(failedIn.workflow, failed)}</p>
-      <p>
-        {onItem
-          ? 'No stop on the item shows this failure, and no other step on it clears it.'
-          : 'It ran on no item, so nothing else shows this failure.'}
-      </p>
-      <StuckRunActions stuck={{ runId: failedIn.runId, workflow: failedIn.workflow, resumable }} />
-      {restart === 'record' ? (
-        <StepLine
-          does="Or start it again from its record"
-          command={`archon workflow run --supersedes ${failedIn.runId}`}
-        />
-      ) : (
-        <p className="text-console-12 text-text-secondary">
-          Or start it again with a new event its binding matches: it ran on a pull request's head,
-          which a restart from its record cannot read.
-        </p>
-      )}
-    </div>
-  );
-}
-
 /** The server's own text for an entry, its commands selectable to copy. */
 function TextLines({ lines }: { lines: readonly string[] }): ReactElement {
   return (
@@ -158,13 +87,73 @@ function TextLines({ lines }: { lines: readonly string[] }): ReactElement {
   );
 }
 
+/** A failed run's text, then the resume, restart and abandon it allows. */
+function RunFailedBody({ entry }: { entry: RunFailedEntry }): ReactElement {
+  const { runId, workflow } = entry.failedIn;
+  return (
+    <>
+      <TextLines lines={entry.lines} />
+      <div className="mt-2">
+        <StuckRunActions
+          stuck={{ runId, workflow, resumable: entry.resumable }}
+          restartable={entry.restart === 'record'}
+        />
+      </div>
+    </>
+  );
+}
+
+/** A stopped item's text, then its run's restart when the text offers one. */
+function StoppedBody({ entry }: { entry: StoppedEntry }): ReactElement {
+  return (
+    <>
+      <TextLines lines={entry.lines} />
+      {entry.restartable ? (
+        <div className="mt-2">
+          <StoppedRunActions run={entry.stoppedIn} />
+        </div>
+      ) : null}
+    </>
+  );
+}
+
+/** A refused start's text, then, for a refused restart, that restart again. */
+function RefusedStartBody({ entry }: { entry: RefusedStartEntry }): ReactElement {
+  return (
+    <>
+      <TextLines lines={entry.lines} />
+      {entry.restartOf === undefined ? null : (
+        <div className="mt-2">
+          <StoppedRunActions run={entry.restartOf} />
+        </div>
+      )}
+    </>
+  );
+}
+
+/** What a card draws under its header, by its kind. */
+function EntryBody({ entry }: { entry: AttentionEntry }): ReactElement {
+  switch (entry.kind) {
+    case 'stalled':
+      return <StallBody stall={entry.stall} />;
+    case 'run_failed':
+      return <RunFailedBody entry={entry} />;
+    case 'stopped':
+      return <StoppedBody entry={entry} />;
+    case 'refused_start':
+      return <RefusedStartBody entry={entry} />;
+    default:
+      return <TextLines lines={entry.lines} />;
+  }
+}
+
 /** The run a card is about, for the kinds that name one. */
 function entryRun(entry: AttentionEntry): { id: string; workflow: string } | undefined {
   if (entry.kind === 'stalled') return entry.stall.run;
   if (entry.kind === 'run_failed')
-    return { id: entry.failure.failedIn.runId, workflow: entry.failure.failedIn.workflow };
+    return { id: entry.failedIn.runId, workflow: entry.failedIn.workflow };
   if (entry.kind !== 'stopped') return undefined;
-  return { id: entry.stop.stoppedIn.runId, workflow: entry.stop.stoppedIn.workflow };
+  return { id: entry.stoppedIn.runId, workflow: entry.stoppedIn.workflow };
 }
 
 function EntryCard({
@@ -224,18 +213,21 @@ function EntryCard({
             </span>
           )}
         </div>
-        {entry.kind === 'stalled' ? (
-          <StallBody stall={entry.stall} />
-        ) : entry.kind === 'stopped' ? (
-          <StopBody entry={entry} />
-        ) : entry.kind === 'run_failed' ? (
-          <RunFailedBody failure={entry.failure} onItem={entry.item !== undefined} />
-        ) : (
-          <TextLines lines={entry.lines} />
-        )}
+        <EntryBody entry={entry} />
       </div>
     </article>
   );
+}
+
+/**
+ * What keeps a card mounted across reads. A refused restart refused again is listed under its
+ * new receipt's ref, so it is keyed by the run it restarts: a new key would remount the card
+ * and drop the outcome its Restart just showed.
+ */
+function cardKey(entry: AttentionEntry): string {
+  return entry.kind === 'refused_start' && entry.restartOf !== undefined
+    ? `restart:${entry.restartOf.runId}`
+    : entry.ref;
 }
 
 export function AttentionEntryList({
@@ -248,7 +240,7 @@ export function AttentionEntryList({
   return (
     <>
       {entries.map(entry => (
-        <EntryCard key={entry.ref} entry={entry} showProject={showProject} />
+        <EntryCard key={cardKey(entry)} entry={entry} showProject={showProject} />
       ))}
     </>
   );

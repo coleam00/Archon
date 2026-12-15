@@ -4,7 +4,6 @@ import {
   mockFindOpenWorkRuns,
   mockGetHoldingItemEnd,
   mockListDashboardRuns,
-  mockGetWorkflowRunByWorkerPlatformId,
   mockListWorkflowEvents,
   mockListEventsForRuns,
   mockListLatestEventTimes,
@@ -25,7 +24,6 @@ import {
   MOCK_EVENTS,
   makeApp,
 } from '../test/api-workflow-runs-harness';
-import { getApprovalDecisions } from '@archon/workflows/schemas/dag-node';
 import { serializeRunUsage } from '@archon/workflows/schemas/run-usage';
 import {
   RUN_GRAPH_METADATA_KEY,
@@ -50,13 +48,13 @@ import { describe, test, expect, beforeEach } from 'bun:test';
 import { dirname, join, sep } from 'path';
 import { resolveRunStorageRoot } from '@archon/paths';
 import { z } from '@hono/zod-openapi';
-import type { ApprovalContext } from '@archon/workflows/schemas/workflow-run';
 import type { ProviderEventRecord } from '@archon/workflows/schemas/provider-event';
 import {
   dashboardWorkflowRunSchema as apiDashboardWorkflowRunSchema,
   workflowRunDetailSchema,
   workflowRunSchema as apiWorkflowRunSchema,
 } from './schemas/workflow.schemas';
+import { startOriginText } from '@archon/workflows/schemas/start-origin-text';
 import { listedWorkflowRunSchema } from './schemas/dashboard-runs.schemas';
 import { makeDashboardRunsResult } from '../test/workflow-mock-factories';
 import { toApiDashboardWorkflowRun, toApiWorkflowRun } from './api-serializers';
@@ -97,6 +95,27 @@ describe('workflow run API cost metadata', () => {
       expect(run.metadata).toEqual(original);
     }
   );
+});
+
+describe('workflow run API event wait ref', () => {
+  test('both serializers show the ref of the event wait a paused run sits at, and null otherwise', () => {
+    const wait = {
+      owner: 'node',
+      nodeId: 'checks',
+      kind: 'event',
+      event: 'checks.complete',
+      pauseId: 'pause-1',
+      waitingSince: '2026-10-15T09:00:00.000Z',
+      resumeAt: '2026-10-15T10:00:00.000Z',
+    };
+    const paused = { ...MOCK_RUNNING_RUN, status: 'paused' as const, metadata: { wait } };
+    const serialized = (run: typeof paused | typeof MOCK_RUNNING_RUN) => [
+      toApiWorkflowRun(run),
+      toApiDashboardWorkflowRun(makeDashboardWorkflowRun(run), null, null),
+    ];
+    for (const wire of serialized(paused)) expect(wire.event_wait_ref).toBe(`${paused.id}:pause-1`);
+    for (const wire of serialized(MOCK_RUNNING_RUN)) expect(wire.event_wait_ref).toBeNull();
+  });
 });
 
 describe('workflow run API wait metadata', () => {
@@ -285,6 +304,7 @@ describe('workflow run API cancel node metadata', () => {
 describe('GET /api/workflows/runs', () => {
   beforeEach(() => {
     mockListWorkflowRuns.mockReset();
+    mockFindOpenWorkRuns.mockClear();
   });
 
   test.each([null, new Date('2026-11-12T12:00:00.123Z')])(
@@ -328,17 +348,31 @@ describe('GET /api/workflows/runs', () => {
   // What reaches the store is the only observable effect of these query parameters here.
   test.each([
     ['?status=running', { status: 'running' }],
-    ['?status=invalid_status', { status: undefined }],
     ['?conversationId=conv-123', { conversationId: 'conv-123' }],
     ['?codebaseId=cb-uuid-1', { codebaseId: 'cb-uuid-1' }],
-    ['?limit=9999', { limit: 200 }],
+    ['?limit=200', { limit: 200 }],
     ['', { limit: 50 }],
-    ['?limit=invalid', { limit: 50 }],
   ] as const)('passes the list query %s to the store as %o', async (query, expected) => {
     mockListWorkflowRuns.mockImplementationOnce(async () => []);
     const { app } = makeApp();
     expect((await app.request(`/api/workflows/runs${query}`)).status).toBe(200);
     expect(mockListWorkflowRuns.mock.calls[0]?.[0]).toMatchObject(expected);
+  });
+
+  test.each([
+    '?status=runing',
+    '?limit=1.5',
+    '?limit=abc',
+    '?limit=-1',
+    '?limit=0',
+    '?limit=201',
+    '?limit=',
+    '?open=true&limit=1.5',
+  ])('refuses the list query %s', async query => {
+    const { app } = makeApp();
+    expect((await app.request(`/api/workflows/runs${query}`)).status).toBe(400);
+    expect(mockListWorkflowRuns).not.toHaveBeenCalled();
+    expect(mockFindOpenWorkRuns).not.toHaveBeenCalled();
   });
 
   test('open work excludes an ended item before applying the requested limit', async () => {
@@ -374,15 +408,7 @@ describe('GET /api/workflows/runs', () => {
   test.each([
     ['', 50],
     ['&limit=2', 2],
-    ['&limit=9999', 200],
-    ['&limit=1.5', 1],
-    ['&limit=0.5', 1],
-    ['&limit=200.5', 200],
-    ['&limit=0', 1],
-    ['&limit=-1', 1],
-    ['&limit=Infinity', 200],
-    ['&limit=invalid', 50],
-    ['&limit=', 1],
+    ['&limit=200', 200],
   ] as const)('open work bounds eligible results for query %s', async (query, expected) => {
     mockFindOpenWorkRuns.mockResolvedValueOnce(
       Array.from({ length: 201 }, (_, index) => ({
@@ -489,35 +515,6 @@ describe('GET /api/workflows/runs/:runId', () => {
     mockListWorkflowEvents.mockReset();
     mockGetConversationById.mockReset();
   });
-
-  const approvalContexts: ApprovalContext[] = [
-    { nodeId: 'gate', message: 'Choose' },
-    {
-      nodeId: 'gate',
-      message: 'Choose',
-      decisionsAuthored: true,
-      decisions: [
-        { id: 'accept', label: 'Accept plan' },
-        { id: 'revise', label: 'Revise plan' },
-      ],
-    },
-  ];
-
-  test.each(approvalContexts)(
-    'projects engine-owned decisions without changing persisted metadata: %j',
-    async approval => {
-      const run = { ...MOCK_RUNNING_RUN, status: 'paused' as const, metadata: { approval } };
-      mockGetWorkflowRun.mockImplementationOnce(async () => run);
-      mockListWorkflowEvents.mockImplementationOnce(async () => []);
-      const { app } = makeApp();
-      const response = await app.request(`/api/workflows/runs/${run.id}`);
-      expect(response.status).toBe(200);
-      const body = z.object({ run: apiWorkflowRunSchema }).parse(await response.json());
-      expect(body.run.metadata.approval?.decisions).toEqual(getApprovalDecisions(approval));
-      expect(run.metadata.approval).toEqual(approval);
-      if (!('decisions' in approval)) expect(run.metadata.approval).not.toHaveProperty('decisions');
-    }
-  );
 
   test('returns run with events for a known runId', async () => {
     mockGetWorkflowRun.mockImplementation(async () => MOCK_RUNNING_RUN);
@@ -1032,29 +1029,6 @@ describe('GET /api/dashboard/runs', () => {
     mockListDashboardRuns.mockReset();
   });
 
-  test('projects legacy decisions on dashboard runs from the engine owner', async () => {
-    const approval = { nodeId: 'gate', message: 'Choose' };
-    mockListDashboardRuns.mockImplementationOnce(async () =>
-      makeDashboardRunsResult({
-        runs: [
-          makeDashboardWorkflowRun({
-            ...MOCK_RUNNING_RUN,
-            status: 'paused',
-            metadata: { approval },
-          }),
-        ],
-      })
-    );
-    const { app } = makeApp();
-    const response = await app.request('/api/dashboard/runs');
-    expect(response.status).toBe(200);
-    const body = z
-      .object({ runs: z.array(apiDashboardWorkflowRunSchema) })
-      .parse(await response.json());
-    expect(body.runs[0]?.metadata.approval?.decisions).toEqual(getApprovalDecisions({}));
-    expect(approval).not.toHaveProperty('decisions');
-  });
-
   test("serves the title of a run's item beside its key, and null for an item with none", async () => {
     const onItem = { ...makeDashboardWorkflowRun(MOCK_RUNNING_RUN), item_key: 'issue-3' };
     mockListDashboardRuns.mockImplementationOnce(async () =>
@@ -1104,6 +1078,19 @@ describe('GET /api/dashboard/runs', () => {
           cause: { kind: 'receipt' as const, receiptId: 'r-2', sourceInstanceId: 'cron-nightly' },
         },
       },
+      // The other cause kinds, so each is served as the shared formatter words it.
+      ...(
+        [
+          { kind: 'run_failed', runId: 'run-before', sourceInstanceId: 'on-fail' },
+          { kind: 'asks_settled', runId: 'run-before' },
+          { kind: 'run_fired', runId: 'run-before', node: null },
+          { kind: 'run_fired', runId: 'run-before', node: 'plan.fire' },
+        ] as const
+      ).map((cause, n) => ({
+        ...run,
+        id: `run-cause-${String(n)}`,
+        start_origin: { bindingId: 'follow-up', cause },
+      })),
       { ...run, id: 'run-hand' },
     ];
     mockListDashboardRuns.mockImplementationOnce(async () =>
@@ -1112,10 +1099,16 @@ describe('GET /api/dashboard/runs', () => {
     const body = z
       .object({ runs: z.array(listedWorkflowRunSchema) })
       .parse(await (await makeApp().app.request('/api/dashboard/runs')).json());
+    // Each origin carries the shared formatter's wording of it, which the CLI prints too.
     expect(body.runs.map(listed => [listed.id, listed.item_key, listed.start_origin])).toEqual(
-      origins.map(origin => [origin.id, origin.item_key, origin.start_origin])
+      origins.map(origin => [
+        origin.id,
+        origin.item_key,
+        origin.start_origin === null
+          ? null
+          : { ...origin.start_origin, text: startOriginText(origin.start_origin) },
+      ])
     );
-    expect(body.runs.at(-1)?.start_origin).toBeNull();
   });
 
   test("serves each run's owner observation on the dashboard list and the run detail", async () => {
@@ -1268,36 +1261,37 @@ describe('GET /api/dashboard/runs', () => {
       });
     });
 
-    test('serves a run whose node records cannot be read without progress, and the rest with it', async () => {
+    // A damaged row is the engine reader's to judge (`readNodeRow`): the run is served, its node
+    // failed with an unknown outcome. Only a read that fails outright leaves a run without
+    // progress, and the rest are served with it.
+    test('serves a run whose node record cannot be read, and one whose read fails without progress', async () => {
       const damaged = { ...MOCK_RUNNING_RUN, id: 'run-uuid-8' };
+      const unread = { ...MOCK_RUNNING_RUN, id: 'run-uuid-9' };
       mockListDashboardRuns.mockImplementationOnce(async () =>
         makeDashboardRunsResult({
-          runs: [damaged, MOCK_RUNNING_RUN].map(makeDashboardWorkflowRun),
+          runs: [damaged, unread].map(makeDashboardWorkflowRun),
         })
       );
-      for (const _run of [damaged, MOCK_RUNNING_RUN])
-        mockListEventsForRuns.mockImplementationOnce(
-          async runIds =>
-            new Map(
-              runIds.map(id => [
-                id,
-                [
-                  nodeEvent(
-                    id,
-                    'node_started',
-                    'build',
-                    // Execution metadata with its required keys missing.
-                    id === damaged.id ? { node: { id: 'build', kind: 'exec', runtime: 'sh' } } : {}
-                  ),
-                ],
-              ])
-            )
-        );
+      // Execution metadata with its required keys missing: the record fails its check.
+      mockListEventsForRuns.mockImplementationOnce(
+        async runIds =>
+          new Map(
+            runIds.map(id => [
+              id,
+              [nodeEvent(id, 'node_started', 'build', { node: { id: 'build', kind: 'exec' } })],
+            ])
+          )
+      );
+      mockListEventsForRuns.mockImplementationOnce(async () => {
+        throw new Error('database is busy');
+      });
 
-      const [unreadable, readable] = await listProgress();
+      const [failed, none] = await listProgress();
 
-      expect(unreadable).toBeNull();
-      expect(readable?.steps).toEqual([{ node_id: 'build', state: 'running' }]);
+      expect(failed?.steps).toEqual([
+        expect.objectContaining({ node_id: 'build', state: 'failed' }),
+      ]);
+      expect(none).toBeNull();
     });
 
     test('serves each step the model binding its start recorded, and a command none but its mark', async () => {
@@ -1425,20 +1419,34 @@ describe('GET /api/dashboard/runs', () => {
   test.each([
     ['?status=running', { status: 'running' }],
     ['?status=paused', { status: 'paused' }],
-    ['?status=bogus', { status: undefined }],
     ['?codebaseId=cb-1', { codebaseId: 'cb-1' }],
     ['?search=deploy', { search: 'deploy' }],
     [
       '?after=2024-01-01T00:00:00Z&before=2024-12-31T23:59:59Z',
       { after: '2024-01-01T00:00:00Z', before: '2024-12-31T23:59:59Z' },
     ],
-    ['?limit=9999', { limit: 200 }],
+    ['?limit=200', { limit: 200 }],
+    ['', { limit: 50, offset: 0 }],
     ['?offset=50', { offset: 50 }],
   ] as const)('passes the dashboard query %s to the store as %o', async (query, expected) => {
     mockListDashboardRuns.mockImplementationOnce(async () => makeDashboardRunsResult());
     const { app } = makeApp();
     expect((await app.request(`/api/dashboard/runs${query}`)).status).toBe(200);
     expect(mockListDashboardRuns.mock.calls[0]?.[0]).toMatchObject(expected);
+  });
+
+  test.each([
+    '?status=runing',
+    '?limit=1.5',
+    '?limit=abc',
+    '?limit=-1',
+    '?limit=201',
+    '?offset=1.5',
+    '?offset=-1',
+  ])('refuses the dashboard query %s', async query => {
+    const { app } = makeApp();
+    expect((await app.request(`/api/dashboard/runs${query}`)).status).toBe(400);
+    expect(mockListDashboardRuns).not.toHaveBeenCalled();
   });
 
   test('returns 500 when DB throws', async () => {
@@ -1449,30 +1457,6 @@ describe('GET /api/dashboard/runs', () => {
     const { app } = makeApp();
     const response = await app.request('/api/dashboard/runs');
     expect(response.status).toBe(500);
-  });
-});
-
-describe('GET /api/workflows/runs/by-worker/:platformId', () => {
-  beforeEach(() => {
-    mockGetWorkflowRunByWorkerPlatformId.mockReset();
-  });
-
-  test('returns run when found', async () => {
-    mockGetWorkflowRunByWorkerPlatformId.mockResolvedValueOnce(MOCK_COMPLETED_RUN);
-    const { app } = makeApp();
-    const response = await app.request('/api/workflows/runs/by-worker/some-platform-id');
-    expect(response.status).toBe(200);
-    const body = (await response.json()) as {
-      run: { status: string; outcome: string | null };
-    };
-    expect(body.run).toMatchObject({ status: 'completed', outcome: 'failed' });
-  });
-
-  test('returns 404 when not found', async () => {
-    mockGetWorkflowRunByWorkerPlatformId.mockResolvedValueOnce(null);
-    const { app } = makeApp();
-    const response = await app.request('/api/workflows/runs/by-worker/unknown-id');
-    expect(response.status).toBe(404);
   });
 });
 
@@ -1638,5 +1622,30 @@ describe('GET /api/workflows/runs/:runId adoption lineage', () => {
     expect(body.run.adopted_by).toEqual([]);
     // The predecessor is never read: a null project proves no lineage by itself.
     expect(mockGetWorkflowRun).not.toHaveBeenCalledWith('run-parent');
+  });
+});
+
+describe('removed run routes', () => {
+  test('the by-worker lookup and single-run delete are not in the published API', async () => {
+    const { app } = makeApp();
+    const response = await app.request('/api/openapi.json');
+    expect(response.status).toBe(200);
+    const doc = (await response.json()) as ReturnType<typeof app.getOpenAPIDocument>;
+    expect(doc.paths['/api/workflows/runs/by-worker/{platformId}']).toBeUndefined();
+    const run = doc.paths['/api/workflows/runs/{runId}'];
+    expect(run?.get).toBeDefined();
+    expect(run?.delete).toBeUndefined();
+  });
+
+  test('a pause is answered only at /api/attention/answer, never by a run gate route', async () => {
+    const { app } = makeApp();
+    const doc = (await (await app.request('/api/openapi.json')).json()) as ReturnType<
+      typeof app.getOpenAPIDocument
+    >;
+    for (const action of ['approve', 'reject', 'respond', 'answer'])
+      expect(doc.paths[`/api/workflows/runs/{runId}/${action}`]).toBeUndefined();
+    expect(doc.paths['/api/attention/answer']?.post).toBeDefined();
+    const response = await app.request('/api/workflows/runs/run-1/approve', { method: 'POST' });
+    expect(response.status).toBe(404);
   });
 });

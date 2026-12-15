@@ -25,6 +25,22 @@ export const endedCheckoutSchema = z.union([
 export type EndedCheckout = z.infer<typeof endedCheckoutSchema>;
 
 /**
+ * A worktree whose HEAD is not on the branch its run is held to: `current` is the branch it
+ * is on, or null for a detached HEAD. The completion check fails the run on it, and the
+ * next start's hand-off refuses it.
+ */
+export interface OffBranch {
+  path: string;
+  branch: string;
+  current: string | null;
+}
+
+/** The words that name an off-branch worktree, after its subject: "is on 'X', not its branch 'Y'". */
+export function offBranchPhrase({ branch, current }: OffBranch): string {
+  return `is on ${current ? `'${current}'` : 'a detached HEAD'}, not its branch '${branch}'`;
+}
+
+/**
  * Run metadata key of a run started on a hand-off, and the lane it got: `continue` works
  * on the hand-off's branch (a stage that mutates its checkout), `copy` works in a checkout
  * of its own cut at the hand-off's commit (a stage with `mutates_checkout: false`).
@@ -86,7 +102,7 @@ export function readPrHead(run: {
 }
 
 /**
- * Where a top-level run is started again: from its record (`workflow run --supersedes`), or,
+ * Where a top-level run is started again: from its record (`workflow restart`), or,
  * for a run started on a pull request's head, from its binding, which reads the head again. A
  * restart from the record has no lane that fetches a head, so it would run on the base branch;
  * the restart route refuses it, an unreadable head record included.

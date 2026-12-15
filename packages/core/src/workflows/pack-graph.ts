@@ -4,7 +4,8 @@
  * as a binding's `launch.discoveryCwd` discovers them), which copy of the pack that was
  * and the other copies in reach (`packCopies`), its declared bindings, and the
  * run-ended and asks-settled trigger files whose binding launches in that project, each
- * checked as a run is checked before it starts. The CLI's `archon pack graph` and
+ * checked as `trigger check` checks it, and the files that do not read beside them. The
+ * CLI's `archon pack graph` and
  * `GET /api/packs/{pack}/graph` both read it here.
  */
 import { loadStoreSelection } from '../config/store-selection';
@@ -35,6 +36,7 @@ import {
   type PackGraph,
 } from '@archon/workflows/pack-graph';
 import type { WorkflowLoadResult } from '@archon/workflows/schemas/workflow';
+import type { TriggerFileReport } from '@archon/workflows/schemas/run-metadata';
 import { discoverWorkflowsWithConfig } from '@archon/workflows/workflow-discovery';
 import { liveSourceRoots } from '@archon/workflows/workflow-source';
 import { asksSettledBindingCheck } from './asks-settled';
@@ -51,34 +53,24 @@ import type { RunFailedBinding } from './trigger-files';
 type GraphDeps = BindingDefinitionsDeps &
   Pick<RunEndedStartsDependencies, 'triggersDirectory' | 'projectKeyOf'> & {
     /**
-     * The recorded capacity and the runs holding a slot of each resource named. A reader
-     * without it reports no limit and nothing held.
-     */
-    slotOccupancy?: (
-      resources: readonly string[]
-    ) => Promise<ReadonlyMap<string, { capacity: number; held: number }>>;
-    /**
      * Live discovery from a root. A server passes `createDiscoveryCache`'s, which keeps the
      * result while the files discovery reads are unchanged; without it every read discovers.
      */
     discover?: (root: string) => Promise<WorkflowLoadResult>;
   };
 
-/** Each resource the registered arrows start work on, with its stages, limit and slots held. */
-async function packCapacity(
-  installed: readonly InstalledArrow[],
-  deps: GraphDeps
-): Promise<PackGraph['capacity']> {
+/**
+ * Each resource the registered arrows start work on, with its stages and the capacity their
+ * files declare. Its limit, holders and queue are `capacity list`'s, not the graph's.
+ */
+function packCapacity(installed: readonly InstalledArrow[]): PackGraph['capacity'] {
   const resources = [...new Set(installed.map(arrow => arrow.resource))];
-  const slots = (await deps.slotOccupancy?.(resources)) ?? new Map<string, never>();
   return resources.map(resource => {
     const arrows = installed.filter(arrow => arrow.resource === resource);
     return {
       resource,
       stages: [...new Set(arrows.map(arrow => arrow.launchWorkflow))],
       declared: arrows.find(arrow => arrow.capacity !== null)?.capacity ?? null,
-      limit: slots.get(resource)?.capacity ?? null,
-      held: slots.get(resource)?.held ?? 0,
     };
   });
 }
@@ -103,20 +95,27 @@ function installedFrom(file: Exclude<OnBinding, RunFailedBinding>): InstalledArr
 /**
  * The run-ended and asks-settled files that touch the pack and launch in the project of `cwd`, each with what keeps the engine from starting it. `touches` says whether a workflow name is one of
  * the pack's: a stage, or a name its declared bindings use, so a file about a stage that
- * failed to load still shows.
+ * failed to load still shows. `unread` are the files that do not read and may touch the pack:
+ * they name one of its workflows loosely, or none a reader can tell.
  */
 async function installedArrows(
   cwd: string,
   touches: (workflowName: string) => boolean,
   deps: GraphDeps
-): Promise<InstalledArrow[]> {
+): Promise<{ arrows: InstalledArrow[]; unread: TriggerFileReport[] }> {
   deps = withOneDefinitionsRead(deps);
+  const read = await readOnBindings(deps.triggersDirectory());
+  const unread = read.unread
+    .filter(
+      file => file.loose.on?.workflowName === undefined || touches(file.loose.on.workflowName)
+    )
+    .map(({ file, reason, fix }) => ({ file, reason, fix }));
   // A run-failed file is the deployment's reaction to a failure, which no pack declares, so it
   // draws no arrow; `trigger check` lists it.
-  const files = (await readOnBindings(deps.triggersDirectory())).filter(
+  const files = read.bindings.filter(
     (file): file is Exclude<OnBinding, RunFailedBinding> => !('runFailed' in file)
   );
-  if (files.length === 0) return [];
+  if (files.length === 0) return { arrows: [], unread };
   // The file store has no items, so a binding with `on` can never start anything there.
   if ((await loadStoreSelection()) === 'files')
     throw new FileStoreUnsupportedError(
@@ -154,15 +153,15 @@ async function installedArrows(
     }
     const launches = (await bindingProjectKey(file, deps)) ?? file.binding.launch.cwd;
     if (launches !== project) continue;
-    // The preflight check: a binding it refuses fails every item run of its source stage. An
-    // asks arrow starts on answers, so the role of what it starts is never read.
+    // The binding check: a binding with a problem refuses its own starts. An asks arrow
+    // starts on answers, so the role of what it starts is never read.
     const reading =
       'runEnded' in file
         ? await runEndedBindingCheck(file, deps)
         : { problems: await asksSettledBindingCheck(file, deps), startsStep: true };
     installed.push({ ...entry, ...reading });
   }
-  return installed;
+  return { arrows: installed, unread };
 }
 
 /**
@@ -231,7 +230,7 @@ export async function readPackGraph(
   );
   const touches = (name: string): boolean => own.has(name);
   const copies = await packCopies(discovered, liveSourceRoots(source), packKey);
-  const installed = await installedArrows(cwd, touches, deps);
+  const { arrows: installed, unread } = await installedArrows(cwd, touches, deps);
   const graph = buildPackGraph({
     packKey,
     stages,
@@ -271,6 +270,7 @@ export async function readPackGraph(
     metricViews: views === null ? null : { names: {}, cards: [], problem: null, ...views },
     groups: checked.groups,
     ...(await packSettings(cwd, packKey, workflows)),
-    capacity: await packCapacity(installed, deps),
+    capacity: packCapacity(installed),
+    unreadTriggerFiles: unread,
   };
 }

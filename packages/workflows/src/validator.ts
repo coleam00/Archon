@@ -26,7 +26,8 @@ import {
   type WorkflowModelScope,
 } from './node-model-resolution';
 import type { DagNode, IncludeDirective } from './schemas';
-import { isIncludeDirective } from './schemas';
+import { isExecNode, isIncludeDirective } from './schemas';
+import type { ScriptRuntime } from './script-runtime';
 import { validateNamedResumes, validateProviderCapabilities } from './validator/capabilities';
 import { discoverAvailableCommands, validateCommandReferences } from './validator/commands';
 import type {
@@ -65,7 +66,8 @@ export { discoverAvailableScripts, validateScript } from './validator/scripts';
  * Validate a workflow's external resource references (Level 3).
  *
  * Checks that command files, MCP configs, and skill directories actually exist.
- * Call this AFTER parseWorkflow() has passed (Levels 1-2 are prerequisites).
+ * Takes a workflow as discovery returns it: parsed (Levels 1-2), its own scope collapsed
+ * onto its nodes and its includes expanded, which is the graph the run executes.
  */
 export async function validateWorkflowResources(
   workflow: ValidatedWorkflow,
@@ -89,11 +91,9 @@ export async function validateWorkflowResources(
       config?.workflowSource === 'global' ||
       config?.workflowSource === 'installed',
     availableCommands,
-    workflowOptions: {
-      fallbackModel: workflow.fallbackModel,
-      sandbox: workflow.sandbox,
-      webSearchMode: workflow.webSearchMode,
-    },
+    // Discovery's scope collapse moved every other workflow-level option onto the nodes.
+    workflowOptions: { webSearchMode: workflow.webSearchMode },
+    budget: workflow.budget,
     issues,
   };
   validateWorkflowModel(validation, workflow);
@@ -101,12 +101,8 @@ export async function validateWorkflowResources(
   const invocations = resolveInvocations(validation, workflow);
 
   for (const node of allNodes(workflow.nodes)) {
-    // Include directives carry no resources to check — the target workflow is resolved
-    // and inlined at DISCOVERY time (see include-expander.ts), so discovery-fed
-    // validation (CLI `validate workflows`) sees the already-expanded nodes and checks
-    // their commands/mcp/skills normally. POST /api/workflows/validate runs this pass on
-    // a single parsed file, so it does reach an unexpanded include: its target's
-    // resources are checked when that target is validated itself.
+    // Discovery has expanded every include (include-expander.ts); the node schema still
+    // admits a directive, and this narrows it away. A directive has no resources of its own.
     if (isIncludeDirective(node)) continue;
     await validateNodeResources(
       validation,
@@ -126,6 +122,20 @@ export async function validateWorkflowResources(
   validateNamedResumes(validation, workflow.nodes, invocations);
 
   return issues;
+}
+
+/**
+ * The script runtimes a workflow's nodes run: top level, loop-group bodies and composed
+ * fan-out bodies. The node's declared `runtime` is what runs, for a named script too: a
+ * file that disagrees with it is a `runtime_mismatch` error at validation and at run start.
+ */
+export function scriptRuntimesOf(workflow: ValidatedWorkflow): ReadonlySet<ScriptRuntime> {
+  const runtimes = new Set<ScriptRuntime>();
+  for (const node of [...allNodes(workflow.nodes), ...composedBodyNodes(workflow.nodes)]) {
+    if (isIncludeDirective(node) || !isExecNode(node) || node.runtime === 'sh') continue;
+    runtimes.add(node.runtime);
+  }
+  return runtimes;
 }
 
 /** Every node a composed fan-out runs per instance, through nested groups and fan-outs. */
@@ -153,13 +163,13 @@ const PROVIDER_HINT =
 const UNINSTALLED_PROVIDER_HINT =
   'Install the provider, or point the tier, `@alias` or `provider:` the node uses at an installed one.';
 
-function unsetModelScope(effort: WorkflowModelScope['effort']): WorkflowModelScope {
+function unsetModelScope(): WorkflowModelScope {
   return {
     provider: undefined,
     model: undefined,
     preset: undefined,
     tier: undefined,
-    effort,
+    effort: undefined,
     providerOrigin: 'unset',
   };
 }
@@ -182,18 +192,14 @@ function workflowModelScope(
   try {
     return resolveWorkflowModelScope(workflow, assistant, models, validation.aiProfile);
   } catch (error) {
-    if (error instanceof NoDefaultProviderError) return unsetModelScope(workflow.effort);
+    if (error instanceof NoDefaultProviderError) return unsetModelScope();
     if (error instanceof InstallModelError) {
       pushInstallModelIssue(validation, error);
       return workflowModelScope(validation, workflow, { ...models, [error.provider]: undefined });
     }
     if (!recordedModelRefError(error)) throw error;
-    return resolveWorkflowModelScope(
-      { provider: workflow.provider, effort: workflow.effort },
-      assistant,
-      models,
-      validation.aiProfile
-    );
+    // The broken ref is the authored workflow `model:`, already an issue; resolve without it.
+    return resolveWorkflowModelScope({}, assistant, models, validation.aiProfile);
   }
 }
 
@@ -222,16 +228,16 @@ function resolveInvocations(
       providers: validation.providers,
       persistSessions: workflow.persist_sessions === true,
     },
-    ({ node, invoked, resolved, persistSessionsDefault }) => {
+    ({ node, resolved, persistSessionsDefault }) => {
       if (!resolved.ok) {
         if (resolved.error instanceof NoDefaultProviderError) {
           const error = new NoDefaultProviderError(validation.providers);
-          validation.issues.push(missingProviderIssue(invoked.id, error, 'error', PROVIDER_HINT));
+          validation.issues.push(missingProviderIssue(node.id, error, 'error', PROVIDER_HINT));
         } else if (resolved.error instanceof UnknownProviderError) {
           // A warning, not an error: a workflow may be written before its provider is
-          // installed, and the builder must still save it. A run and a dry run refuse it.
+          // installed, and a save must still accept it. A run and a dry run refuse it.
           validation.issues.push(
-            missingProviderIssue(invoked.id, resolved.error, 'warning', UNINSTALLED_PROVIDER_HINT)
+            missingProviderIssue(node.id, resolved.error, 'warning', UNINSTALLED_PROVIDER_HINT)
           );
         } else if (resolved.error instanceof InstallModelError) {
           pushInstallModelIssue(validation, resolved.error);
@@ -248,13 +254,13 @@ function resolveInvocations(
           providerConflictKey(providerConflict) !== providerConflictKey(workflowConflict))
       ) {
         validation.issues.push({
-          ...providerConflictIssue(`Node '${invoked.id}'`, providerConflict),
-          nodeId: invoked.id,
+          ...providerConflictIssue(`Node '${node.id}'`, providerConflict),
+          nodeId: node.id,
         });
       }
       if (provider !== undefined) {
         invocations.set(node, {
-          node: invoked,
+          node,
           provider,
           effort,
           effortOrigin,

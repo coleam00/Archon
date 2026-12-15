@@ -13,7 +13,9 @@ import {
   scopedCapabilityMismatchMessage,
   unsupportedScopedCapabilities,
 } from '../dag/provider-resolution';
+import { readComposedMeta, readWorkflowScopedFields } from '../compiled-command';
 import { findSimilar } from '../utils/fuzzy-match';
+import { spendCeilingCapabilityProblem } from '../run-budget';
 import type { NodeInvocation, NodeValidation, ResourceValidation } from './context';
 import type { ValidationIssue } from './types';
 
@@ -30,6 +32,8 @@ const SCOPED_CAPABILITY_HINT: Record<ScopedCapability, (provider: string) => str
     'Remove the plugins field or switch to a provider whose plugins capability is true',
   nativeTools: () =>
     'Remove the tools field or switch to a provider whose nativeTools capability is true',
+  costControl: () =>
+    'Remove maxBudgetUsd or switch to a provider whose costControl capability is true; for a run-wide ceiling use budget.max_spend_usd on a provider that reports cost',
 };
 
 /** The node field a scoped capability is named by. */
@@ -38,6 +42,7 @@ const SCOPED_CAPABILITY_FIELD: Record<ScopedCapability, string> = {
   skills: 'skills',
   plugins: 'plugins',
   nativeTools: 'tools',
+  costControl: 'maxBudgetUsd',
 };
 
 /** Where to change an ignored field, by where the node got it. */
@@ -52,6 +57,33 @@ function ignoredFieldHint({ field, source }: IgnoredField): string {
     case 'config':
       return `${field} comes from the install's config; the provider runs without it`;
   }
+}
+
+/**
+ * A workflow-level field a provider ignores is the finding of the workflow that set it,
+ * reported once per provider that ignores it, however many of its nodes run there. A
+ * field the collapse pushed onto a node an include brought in names the included
+ * workflow. Any other (`webSearchMode`, which never travels) is the validated workflow's.
+ */
+function pushWorkflowIgnoredField(
+  validation: ResourceValidation,
+  { node, invocation }: { node: DagNode; invocation: NodeInvocation },
+  field: string
+): void {
+  const { provider } = invocation;
+  const pushed = readWorkflowScopedFields(invocation.node).some(scoped => scoped === field);
+  const origin = pushed ? readComposedMeta(node)?.origin : undefined;
+  const set =
+    origin === undefined ? `Workflow-level ${field}` : `${field} set by workflow '${origin}'`;
+  const message = `${set} is ignored where it runs on ${provider}, which doesn't support it.`;
+  if (validation.issues.some(issue => issue.nodeId === undefined && issue.message === message))
+    return;
+  validation.issues.push({
+    level: 'warning',
+    field,
+    message,
+    hint: ignoredFieldHint({ field, source: 'workflow' }),
+  });
 }
 
 /**
@@ -77,6 +109,21 @@ export function validateProviderCapabilities(
       ]),
     });
   }
+  const spendProblem = spendCeilingCapabilityProblem(
+    validation.budget,
+    node.id,
+    invocation.provider,
+    capabilities
+  );
+  if (spendProblem !== undefined) {
+    issues.push({
+      level: 'error',
+      nodeId: node.id,
+      field: 'budget',
+      message: spendProblem,
+      hint: 'Run the node on a provider whose costReporting capability is true, or drop budget.max_spend_usd and keep budget.max_work_units',
+    });
+  }
   const session = sessionCapabilityProblem(
     node,
     invocation.persistSessionsDefault,
@@ -98,6 +145,10 @@ export function validateProviderCapabilities(
     envVars: validation.config?.env,
   });
   for (const entry of ignored) {
+    if (entry.source === 'workflow') {
+      pushWorkflowIgnoredField(validation, { node, invocation }, entry.field);
+      continue;
+    }
     issues.push({
       level: 'warning',
       nodeId,

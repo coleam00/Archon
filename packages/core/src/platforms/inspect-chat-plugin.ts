@@ -11,6 +11,7 @@ export async function inspectChatPlugin(
   const failure = (): Error => new Error(`Chat plugin ${executable} failed initialize`);
   if (validateCommand(executable)) throw failure();
   let child;
+  const spawnedAt = Date.now();
   try {
     child = spawn(executable, args, {
       detached: process.platform !== 'win32',
@@ -37,7 +38,7 @@ export async function inspectChatPlugin(
   let timer: ReturnType<typeof setTimeout> | undefined;
   const cleanup = async (): Promise<void> => {
     try {
-      await stopOwnedGroup(child);
+      await stopOwnedGroup(child, spawnedAt);
     } catch {
       throw new Error(`Chat plugin ${executable}: process cleanup failed (pid ${String(pid)})`);
     } finally {

@@ -29,7 +29,6 @@ import {
 import type { PreparedRunAiConfiguration } from '@archon/workflows/run-preflight';
 import { RUN_AI_CONFIGURATION_METADATA_KEY } from '@archon/workflows/run-ai-configuration';
 import { WORKFLOW_RUN_CONFIG_METADATA_KEY } from '@archon/workflows/run-config';
-import { CHECKOUT_HANDOFF_METADATA_KEY } from '@archon/workflows/schemas/resource-start';
 import {
   CONTINUATION_METADATA_KEY,
   runInputsMetadata,
@@ -116,7 +115,7 @@ export async function launchDetachedOwnedRun(
   const declaration = await resolveContinuationDeclaration(host, options, detachCodebase);
   if (declaration && 'lane' in declaration) {
     assertAdoptionWorktreePolicy(declaration, admission.workflow);
-    admission.aiConfigurationRun = declaration.adoptedRun;
+    admission.aiConfigurationRun ??= declaration.adoptedRun;
   }
   // The item's landing branch is checked here so a missing one refuses before `Started`;
   // the child resolves it again when it cuts the worktree.
@@ -137,6 +136,7 @@ export async function launchDetachedOwnedRun(
     base
   );
 
+  await admission.recordRunConfig?.();
   await launchDetachedRun({
     host,
     cwd,
@@ -387,7 +387,7 @@ async function bindContinuationLane(
   };
   if (declaration && 'lane' in declaration && codebase) {
     assertAdoptionWorktreePolicy(declaration, admission.workflow);
-    admission.aiConfigurationRun = declaration.adoptedRun;
+    admission.aiConfigurationRun ??= declaration.adoptedRun;
     await bindAdoptionLane(request, admission, declaration, codebase, workspace, continuation);
   } else if (declaration && 'superseded' in declaration) {
     console.log(`Superseding run ${declaration.superseded.id} — fresh lane, provenance recorded.`);
@@ -450,8 +450,8 @@ async function bindResumableRun(
   if (!options.resume) return null;
   if (!codebase) {
     throw new Error(
-      'Cannot resume: Not in a git repository.\n' +
-        'Either run from a git repo or use /clone first.'
+      'Cannot resume: this directory belongs to no registered project.\n' +
+        'Run the resume from the checkout of the project the run belongs to.'
     );
   }
   // Located during selection, because the graph this run executes had to be chosen from it.
@@ -728,7 +728,6 @@ function createSetupRun(
 ): Promise<WorkflowRun> {
   const { request, admission, conversation, preparedAiConfiguration, continuation } = launch;
   const { declaration } = continuation;
-  const handoff = request.options.checkoutHandoff;
   return request.host.deps.store.createWorkflowRun({
     id: runId,
     workflow_name: admission.workflow.name,
@@ -745,7 +744,6 @@ function createSetupRun(
         : {}),
       ...(admission.resolvedInputs && runInputsMetadata(admission.resolvedInputs)),
       ...(declaration ? { [CONTINUATION_METADATA_KEY]: declaration.stamp } : {}),
-      ...(handoff && { [CHECKOUT_HANDOFF_METADATA_KEY]: handoff }),
       ...observesItemMetadata(admission.workflow),
     },
     ...(declaration ? { adopted_from_run_id: declaration.runId } : {}),

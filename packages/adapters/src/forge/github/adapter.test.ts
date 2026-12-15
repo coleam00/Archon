@@ -18,6 +18,7 @@
  * Both are stubbed below. The package-cwd test preload checks its own
  * temporary ARCHON_HOME after each test (src/test/no-archon-home-writes.ts).
  */
+import { unusedOperatorDeps } from '@archon/core/test/operator-deps';
 import {
   describe,
   test,
@@ -95,6 +96,9 @@ const mockGetOrCreateConversation = mock(async () => ({
 const mockUpdateConversation = mock(async () => {});
 
 mock.module('@archon/core/db/conversations', () => ({
+  bindConversationCheckout: mock(async () => true),
+  getConversationCheckoutFor: mock(async () => null),
+  selectConversationProject: mock(() => Promise.resolve()),
   getOrCreateConversation: mockGetOrCreateConversation,
   updateConversation: mockUpdateConversation,
 }));
@@ -350,7 +354,8 @@ describe('GitHubAdapter', () => {
     adapter = new GitHubAdapter(
       { kind: 'pat', token: 'fake-token-for-testing' },
       'fake-webhook-secret',
-      mockLockManager
+      mockLockManager,
+      unusedOperatorDeps
     );
   });
 
@@ -366,7 +371,8 @@ describe('GitHubAdapter', () => {
       const enterprise = new GitHubAdapter(
         { kind: 'pat', token: 'fake-token-for-testing' },
         'fake-webhook-secret',
-        mockLockManager
+        mockLockManager,
+        unusedOperatorDeps
       );
       // @ts-expect-error - reading the private Octokit client
       expect(enterprise.octokit.request.endpoint.DEFAULTS.baseUrl).toBe(
@@ -387,6 +393,7 @@ describe('GitHubAdapter', () => {
         { kind: 'pat', token: 'fake-token-for-testing' },
         'fake-webhook-secret',
         mockLockManager,
+        unusedOperatorDeps,
         'archon'
       );
       installOctokitStubs(adapter);
@@ -486,6 +493,7 @@ describe('GitHubAdapter', () => {
         { kind: 'pat', token: 'fake-token-for-testing' },
         'fake-webhook-secret',
         mockLockManager,
+        unusedOperatorDeps,
         'archon'
       );
       installOctokitStubs(adapter);
@@ -596,7 +604,8 @@ describe('GitHubAdapter', () => {
       adapter = new GitHubAdapter(
         { kind: 'pat', token: 'fake-token-for-testing' },
         'check-secret',
-        mockLockManager
+        mockLockManager,
+        unusedOperatorDeps
       );
       listCandidatesSpy.mockReset();
       listCandidatesSpy.mockImplementation(async () => []);
@@ -628,7 +637,8 @@ describe('GitHubAdapter', () => {
         adapter = new GitHubAdapter(
           { kind: 'pat', token: 'fake-token-for-testing' },
           'check-secret',
-          mockLockManager
+          mockLockManager,
+          unusedOperatorDeps
         );
       } finally {
         delete process.env.GITHUB_URL;
@@ -745,6 +755,7 @@ describe('GitHubAdapter', () => {
         { kind: 'pat', token: 'fake-token-for-testing' },
         'fake-webhook-secret',
         mockLockManager,
+        unusedOperatorDeps,
         botMention
       );
       installOctokitStubs(adapter);
@@ -979,6 +990,7 @@ describe('GitHubAdapter', () => {
         { kind: 'pat', token: 'fake-token-for-testing' },
         'fake-webhook-secret',
         mockLockManager,
+        unusedOperatorDeps,
         'archon'
       );
       return { adapter, octokit: installOctokitStubs(adapter) };
@@ -1394,6 +1406,7 @@ describe('GitHubAdapter', () => {
         { kind: 'app', provider: provider.provider },
         'fake-webhook-secret',
         mockLockManager,
+        unusedOperatorDeps,
         'archon',
         { getUserToken: opts.getUserToken, retryDelayMs: () => 0 }
       );
@@ -1411,7 +1424,7 @@ describe('GitHubAdapter', () => {
       setupAppRepositorySpy.mockClear();
     });
 
-    test('a reply goes out as the bot when the latest sender is not a known user', async () => {
+    test('a reply is authored as the comment it answers, and as the bot without a known author', async () => {
       const { adapter, provider } = createAppModeAdapter({
         getUserToken: async () => 'user-token',
       });
@@ -1442,12 +1455,12 @@ describe('GitHubAdapter', () => {
         };
         return adapter.handleWebhook(payload);
       };
-      const knownUserReply = async () => {
-        await comment('known');
-        await adapter.sendMessage('alpha/repo#1', 'reply');
-      };
+      // The turn replies while it handles the comment, as the orchestrator does.
+      handleMessageSpy.mockImplementation(async (platform, conversationId) => {
+        await platform.sendMessage(conversationId, 'reply');
+      });
       try {
-        await knownUserReply();
+        await comment('known');
         expect(postedAsUser).toHaveBeenCalledTimes(1);
         expect(createComment).not.toHaveBeenCalled();
 
@@ -1455,12 +1468,14 @@ describe('GitHubAdapter', () => {
         await comment('unknown');
         expect(createComment).toHaveBeenCalledTimes(1);
 
-        await knownUserReply();
         await comment();
-        await adapter.sendMessage('alpha/repo#1', 'reply');
         expect(createComment).toHaveBeenCalledTimes(2);
-        expect(postedAsUser).toHaveBeenCalledTimes(2);
+        // A post outside any comment's handling comes from the installation.
+        await adapter.sendMessage('alpha/repo#1', 'notice');
+        expect(createComment).toHaveBeenCalledTimes(3);
+        expect(postedAsUser).toHaveBeenCalledTimes(1);
       } finally {
+        handleMessageSpy.mockImplementation(async () => {});
         postedAsUser.mockRestore();
       }
     });

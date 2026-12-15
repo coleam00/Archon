@@ -16,7 +16,7 @@ const descriptor = {
   id: 'matrix',
   displayName: 'Matrix',
   version: '1',
-  capabilities: { defaultWorkflowDispatch: 'background' },
+  capabilities: {},
   policy: { workspaceRetention: 'retain' },
 } as const;
 

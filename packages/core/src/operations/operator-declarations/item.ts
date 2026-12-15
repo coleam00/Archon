@@ -1,0 +1,171 @@
+/** The `item` operator operations, joined into the one table in `../operator-declarations`. */
+import { declareOperations } from '../operation-names';
+import { ITEM_SCOPE, ITEM_TARGET } from './item-target';
+import { RUN_TARGET_SCOPE } from './scopes';
+
+/** The `--change` flag the change and merge records share. */
+const CHANGE = {
+  kind: 'string',
+  required: true,
+  value: '<ref>',
+  description: "The item's change, such as its pull request URL",
+} as const;
+
+export const itemDeclarations = declareOperations({
+  itemConfigSet: {
+    resource: 'item',
+    action: 'configSet',
+    // The config decides which providers and accounts the items' runs spend.
+    permission: 'admin',
+    cli: {
+      takesAs: true,
+      command: ['workflow', 'config'],
+      input: {
+        project: {
+          kind: 'string',
+          required: true,
+          value: '<project>',
+          description: 'The project the items are in, by id, name or key',
+        },
+        item: {
+          kind: 'string',
+          value: '<key>',
+          description: 'The item to set; without it, every open item of the project',
+        },
+        config: {
+          kind: 'string',
+          required: true,
+          value: '<absolute path>',
+          description: 'The run config file the items run on from their next start',
+        },
+      },
+      noProjectScope: RUN_TARGET_SCOPE,
+    },
+    http: {
+      method: 'post',
+      summary:
+        'Set the run config one item, or every open item of a project, runs on from its next start',
+      failure: 'Failed to set the item config',
+    },
+  },
+  itemEnd: {
+    resource: 'item',
+    action: 'end',
+    // An end has no starter, and it changes how every reader sees an item other users' runs
+    // are on.
+    permission: 'admin',
+    cli: {
+      takesAs: true,
+      input: {
+        ...ITEM_TARGET,
+        reason: {
+          kind: 'string',
+          required: true,
+          value: '<text>',
+          description: 'Why nothing more will happen on the item',
+        },
+      },
+      noProjectScope: ITEM_SCOPE,
+    },
+    http: {
+      method: 'post',
+      summary:
+        'End an item: nothing more will happen on it, so it rests and the refused starts already on it leave attention, until a new step, start or resume opens it',
+      failure: 'Failed to end the item',
+    },
+  },
+  itemTitleSet: {
+    resource: 'item',
+    action: 'titleSet',
+    // An item has no starter, so only the operator or an admin writes it, though a title is
+    // only what readers see.
+    permission: 'admin',
+    cli: {
+      input: {
+        ...ITEM_TARGET,
+        title: {
+          kind: 'string',
+          required: true,
+          value: '<title>',
+          description: 'What the item is called; setting it again replaces it',
+        },
+      },
+      noProjectScope: ITEM_SCOPE,
+    },
+    http: {
+      method: 'post',
+      summary: 'Set what an item is called, writing the item on first use',
+      failure: 'Failed to set the item title',
+    },
+  },
+  itemPrioritySet: {
+    resource: 'item',
+    action: 'prioritySet',
+    // An item has no starter, and its priority reorders every user's queued starts.
+    permission: 'admin',
+    cli: { input: ITEM_TARGET, noProjectScope: ITEM_SCOPE },
+    http: {
+      method: 'post',
+      summary:
+        'Give an item priority, writing the item on first use: its queued starts, and those of items part_of it, go first',
+      failure: 'Failed to set the item priority',
+    },
+  },
+  itemPriorityWithdraw: {
+    resource: 'item',
+    action: 'priorityWithdraw',
+    permission: 'admin',
+    cli: { input: ITEM_TARGET, noProjectScope: ITEM_SCOPE },
+    http: {
+      method: 'post',
+      summary:
+        "Withdraw an item's own priority, and read what it still has through the items it is part_of",
+      failure: 'Failed to withdraw the item priority',
+    },
+  },
+  itemChangeRecord: {
+    resource: 'item',
+    action: 'changeRecord',
+    // No starter owns an item, so only the operator or an admin records its forge facts.
+    permission: 'admin',
+    cli: {
+      input: { ...ITEM_TARGET, change: CHANGE },
+      noProjectScope: ITEM_SCOPE,
+    },
+    http: {
+      method: 'post',
+      summary:
+        'Record the change proposed for an item, such as its pull request URL, writing the item on first use; recording again replaces it',
+      failure: "Failed to record the item's change",
+    },
+  },
+  itemMergeRecord: {
+    resource: 'item',
+    action: 'mergeRecord',
+    permission: 'admin',
+    cli: {
+      input: {
+        ...ITEM_TARGET,
+        change: CHANGE,
+        at: {
+          kind: 'string',
+          required: true,
+          value: '<ISO time>',
+          description: 'When the forge says the change merged, with an offset',
+        },
+        commit: {
+          kind: 'string',
+          value: '<sha>',
+          description: 'The full merge commit, when the forge gave one',
+        },
+      },
+      noProjectScope: ITEM_SCOPE,
+    },
+    http: {
+      method: 'post',
+      summary:
+        "Record that an item's change merged, as the forge reported it; recorded once, a second report keeps the first",
+      failure: "Failed to record the item's merge",
+    },
+  },
+});

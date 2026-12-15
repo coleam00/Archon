@@ -3,12 +3,12 @@
 #
 # Archon puts this script's directory first on PATH only for runs whose
 # GH_TOKEN is the App installation token, and sets:
-#   ARCHON_PORT             the App-mode server serving /internal/git-credential
+#   ARCHON_GIT_CREDENTIAL_PORT  the loopback port of the run's git credential source
 #   ARCHON_GITHUB_APP_REPO  owner/repo the run's dispatch token was minted for
 #   ARCHON_GITHUB_APP_URL   web root of that repository's GitHub host, e.g.
 #                           https://github.com or https://github.example.com
 #
-# Each call asks that loopback endpoint, through git-credential-archon in the
+# Each call asks that loopback source, through git-credential-archon in the
 # parent directory, for a current installation token and execs the real `gh`
 # with it in GH_TOKEN/GITHUB_TOKEN, and in the Enterprise keys gh reads for a
 # GitHub Enterprise Server host when the run holds the installation token there,

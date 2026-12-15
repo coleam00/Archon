@@ -39,20 +39,23 @@ import { createRegisteredWorktree, type RegisteredWorktreeInput } from './regist
  * The lane of a start on another run's checkout. A stage that mutates its checkout
  * continues on the hand-off's branch, so admission keys it by that branch and two never
  * work in it at once. A read-only stage gets its own checkout on a generated branch cut at
- * the hand-off's commit, so checks run beside each other and cannot move the branch.
+ * the hand-off's commit, so checks run beside each other and cannot move the branch. A start
+ * that already knows its lane (`recorded`, a restart's: `restartLaunchFields`) takes that one.
  */
 export function handoffIsolation(
   handoff: CheckoutHandoff,
   workflow: ResolvedWorkflow,
-  codebase: Codebase
+  codebase: Codebase,
+  recorded?: CheckoutHandoffRunMetadata['lane']
 ): {
   isolation: PreparedWorkflowLaunch['execution']['isolation'];
   lane: CheckoutHandoffRunMetadata['lane'];
 } {
   assertWorktreeStart(workflow, codebase, `run '${handoff.runId}''s checkout`);
-  return workflow.mutates_checkout === false
-    ? { isolation: { kind: 'worktree', fromBranch: handoff.commit }, lane: 'copy' }
-    : { isolation: { kind: 'worktree', branch: handoff.branch }, lane: 'continue' };
+  const lane = recorded ?? (workflow.mutates_checkout === false ? 'copy' : 'continue');
+  return lane === 'copy'
+    ? { isolation: { kind: 'worktree', fromBranch: handoff.commit }, lane }
+    : { isolation: { kind: 'worktree', branch: handoff.branch }, lane };
 }
 
 /**

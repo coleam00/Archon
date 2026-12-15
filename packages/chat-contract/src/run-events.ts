@@ -21,6 +21,11 @@ export const chatRunEventSchema = z.discriminatedUnion('type', [
     runId: id,
     conversationId: id,
     workflowName: id,
+    /**
+     * The `messageId` of the inbound message that started the run, when the plugin sent one
+     * and this host process handled the start. Absent for a run started anywhere else.
+     */
+    triggerMessageId: id.optional(),
   }),
   z.object({
     type: z.literal('node_state'),
@@ -31,16 +36,6 @@ export const chatRunEventSchema = z.discriminatedUnion('type', [
     durationMs: z.number().nonnegative().optional(),
     error: z.string().optional(),
     failureKind: chatFailureKindSchema.optional(),
-  }),
-  z.object({
-    type: z.literal('approval_pending'),
-    runId: id,
-    nodeId: id,
-    message: z.string(),
-    decisions: z.array(chatApprovalDecisionSchema),
-    pauseId: id.optional(),
-    /** Kept for archon-chat/1; a paused run has no outcome, so the host never sets it. */
-    authoredOutcome: chatAuthoredOutcomeSchema.optional(),
   }),
   z.object({
     type: z.literal('terminal'),

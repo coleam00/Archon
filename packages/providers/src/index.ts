@@ -56,4 +56,3 @@ export type {
   CodexProviderDefaults,
   PiProviderDefaults,
 } from './types';
-export type { PiModelInfo } from './community/pi/model-catalog';

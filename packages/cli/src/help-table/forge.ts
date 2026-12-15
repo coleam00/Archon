@@ -6,7 +6,7 @@ import type { HelpEntry, HelpGroup } from './types';
 const forgeOperationDescriptions = {
   resolve: 'Resolve an explicit remote through optional forge plugins',
   'checks.state': 'Observe checks for an explicit qualified pull request',
-  'checks.commit': 'Observe checks on a commit or on the default branch head',
+  'checks.commit': 'Observe checks on a commit, the default branch head or a named branch head',
   'checks.logs': "Read the end of one check unit's log",
   'workitem.view': 'Read a qualified work item',
   'workitem.create': 'Create an issue or recover its canonical marker',
@@ -61,8 +61,9 @@ const dataFlags: HelpEntry['scopedFlags'] = [
     description: 'Structured request without operationId or op',
   },
   {
-    spec: '--data-file <path>',
-    description: 'Read that request from a file, keeping authored content out of argv',
+    spec: '--data-file <path|->',
+    description:
+      'Read that request from a file, or stdin for -, keeping authored content out of argv',
   },
 ];
 

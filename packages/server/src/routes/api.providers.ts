@@ -1,32 +1,25 @@
 import { type OpenAPIHono, createRoute } from '@hono/zod-openapi';
 import { loadConfig } from '@archon/core';
 import { getAgentProvider } from '@archon/core/services/provider-admission';
+import { installEnv, listProviderModels } from '@archon/core/services/provider-models';
 import type { CredentialStatus } from '@archon/provider-contract';
 import { getProviderInfoList, getRegisteredProviders } from '@archon/providers';
-import { apiError, getLog, openApiRouteRegistrar } from './api-route-kit';
+import { requireWebUser } from './api-request-auth';
+import {
+  apiError,
+  getLog,
+  getValidatedQuery,
+  jsonError,
+  openApiRouteRegistrar,
+} from './api-route-kit';
 import { errorSchema } from './schemas/common.schemas';
 import {
   providerListResponseSchema,
-  piModelListResponseSchema,
   providerIdParamsSchema,
   credentialCheckResponseSchema,
+  providerModelCatalogResponseSchema,
+  providerModelsQuerySchema,
 } from './schemas/provider.schemas';
-
-const getPiModelsRoute = createRoute({
-  method: 'get',
-  path: '/api/providers/pi/models',
-  tags: ['System'],
-  summary: "List Pi's model catalog (cost/reasoning metadata for the tier picker)",
-  description:
-    'Best-effort hint surface: returns `{ models: [] }` when the Pi catalog ' +
-    'cannot be loaded, never an error — tier/alias saves must not depend on it.',
-  responses: {
-    200: {
-      content: { 'application/json': { schema: piModelListResponseSchema } },
-      description: 'Pi model catalog (metadata only)',
-    },
-  },
-});
 
 const getProvidersRoute = createRoute({
   method: 'get',
@@ -63,6 +56,28 @@ const checkCredentialRoute = createRoute({
   },
 });
 
+const listModelsRoute = createRoute({
+  method: 'get',
+  path: '/api/providers/{id}/models',
+  tags: ['System'],
+  summary: 'List the models a provider connection offers',
+  description:
+    "Asks the provider which models the selected scope's connection offers: `install` uses " +
+    "the provider's own login and the server env, `user` uses only the calling user's " +
+    'connected credentials. It can start the provider process. A lookup that fails answers ' +
+    '`failed` with a reason, never an empty list.',
+  request: { params: providerIdParamsSchema, query: providerModelsQuerySchema },
+  responses: {
+    200: {
+      content: { 'application/json': { schema: providerModelCatalogResponseSchema } },
+      description: "The provider's answer for the scope; never a credential value",
+    },
+    401: jsonError('Web authentication required for the user scope'),
+    404: jsonError('No registered provider has this id'),
+    503: jsonError('The web identity could not be resolved'),
+  },
+});
+
 export function registerProviderRoutes(app: OpenAPIHono): void {
   const registerOpenApiRoute = openApiRouteRegistrar(app);
 
@@ -71,33 +86,22 @@ export function registerProviderRoutes(app: OpenAPIHono): void {
     return c.json({ providers: getProviderInfoList() });
   });
 
-  // GET /api/providers/pi/models - Pi model catalog (best-effort hint; [] on failure)
-  registerOpenApiRoute(getPiModelsRoute, async c => {
-    try {
-      const catalog = await getAgentProvider('pi').listModels?.({
-        signal: AbortSignal.any([c.req.raw.signal, AbortSignal.timeout(10_000)]),
-      });
-      const models = (catalog?.models ?? []).flatMap(model =>
-        model.details
-          ? [
-              {
-                ref: model.id,
-                provider: model.details.provider,
-                id: model.details.modelId,
-                name: model.label ?? model.id,
-                reasoning: model.details.reasoning,
-                cost: model.details.cost,
-                contextWindow: model.details.contextWindow,
-              },
-            ]
-          : []
-      );
-      return c.json({ models });
-    } catch (error) {
-      // Model hints are best-effort; failure must not block the settings page.
-      getLog().warn({ err: error }, 'providers.pi_models_list_failed');
-      return c.json({ models: [] });
+  // GET /api/providers/:id/models - the models the scope's connection offers
+  registerOpenApiRoute(listModelsRoute, async c => {
+    const id = c.req.param('id') ?? '';
+    if (!getRegisteredProviders().some(reg => reg.id === id)) {
+      return apiError(c, 404, `Unknown provider: ${id}`);
     }
+    const signal = AbortSignal.any([c.req.raw.signal, AbortSignal.timeout(20_000)]);
+    if (getValidatedQuery(c, providerModelsQuerySchema).scope === 'install') {
+      return c.json(await listProviderModels({ providerId: id, scope: 'install', signal }), 200);
+    }
+    const web = await requireWebUser(c, 'Web authentication required to list your models');
+    if ('error' in web) return web.error;
+    return c.json(
+      await listProviderModels({ providerId: id, scope: 'user', userId: web.userId, signal }),
+      200
+    );
   });
 
   // POST /api/providers/:id/credential-check - the provider's own login check
@@ -113,11 +117,7 @@ export function registerProviderRoutes(app: OpenAPIHono): void {
       const status: CredentialStatus = await getAgentProvider(id).checkCredential({
         assistantConfig,
         ...(typeof model === 'string' ? { model } : {}),
-        env: Object.fromEntries(
-          Object.entries(process.env).filter(
-            (entry): entry is [string, string] => entry[1] !== undefined
-          )
-        ),
+        env: installEnv(),
         signal,
       });
       return c.json(status, 200);

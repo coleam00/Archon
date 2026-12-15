@@ -25,6 +25,7 @@ import { runDetailPath, stuckLabel } from '../../primitives/run';
 import type { ItemRead } from '../../skills/items';
 import {
   CHIP,
+  changeSizeText,
   decisionReason,
   howItEnded,
   needsDecision,
@@ -83,6 +84,7 @@ export function ItemCard({
     run === undefined
       ? undefined
       : `${run.outcome === null ? run.status : words(run, run.outcome)} · ${relativeTime(run.completedAt ?? run.startedAt)}`,
+    changeSizeText(read),
     read.merged === null ? undefined : 'merged',
   ].filter(part => part !== undefined);
   return (

@@ -13,7 +13,7 @@
  *   - any non-matching key or timeout clears it
  *
  * Bindings declare their own `when:` predicate when they should be gated
- * (e.g. approval shortcuts only on paused runs). The `?` help overlay is
+ * (e.g. a shortcut that applies only to a paused run). The `?` help overlay is
  * driven by a separate static catalogue (lib/shortcuts.ts) — drift is
  * possible and the cost of the occasional desync is lower than a registry
  * system that obscures the wiring.
@@ -23,7 +23,7 @@
  * prefix keys overlap across simultaneously-mounted keymaps. The current
  * reservations: ConsoleApp owns the single keys `p`, `?`, `,` everywhere;
  * the `g` chord prefix is owned by route-level keymaps that never co-mount
- * (RunsPage `g g`, the builder's `g *` chords). Adding a binding whose
+ * (RunsPage `g g`). Adding a binding whose
  * prefix overlaps another keymap that mounts at the same time requires
  * unifying the chord buffers first (e.g. lifted into a context) — a
  * same-prefix chord in two live buffers double-arms and drops keys.

@@ -80,8 +80,8 @@ function getLog(): ReturnType<typeof createLogger> {
 /**
  * Resume state may only appear together with `preCreatedRun` — passing prior
  * outputs or usage without the resumed row would silently inject state into a
- * freshly-created run. Lock-token rows (used by `dispatchBackgroundWorkflow`)
- * supply `preCreatedRun` alone.
+ * freshly-created run. A fresh run a dispatch pre-created
+ * (`dispatch/launch.ts` in core) supplies `preCreatedRun` alone.
  */
 type ResumePayload =
   | {
@@ -120,8 +120,6 @@ type ResumePayload =
 export type ExecuteWorkflowOptions = ResumePayload & {
   /** Refuse a fresh run instead of waiting for its resource, item, checkout, hold or limit. */
   noWait?: boolean;
-  /** Refuse, not wait, only for a held checkout: a chat start inside its lock (#6955). */
-  refuseHeldCheckout?: boolean;
   /** The run whose node started this one in the foreground (`CheckoutUse.callerRunId`). */
   callerRunId?: string;
   /** Binds host termination handling to the admitted execution, before any node can publish a pause. */
@@ -734,7 +732,7 @@ async function failRunLeftRunning(deps: WorkflowDeps, runId: string): Promise<vo
         recovery:
           'The finalization check could not run. Restore store access and inspect the run ' +
           'with archon workflow get <run-id>. After checking ownership, use ' +
-          'archon workflow abandon <run-id> only if the run should be stopped or discarded.',
+          'archon workflow abandon --run <run-id> only if the run should be stopped or discarded.',
       },
       'executor.backstop_status_read_failed'
     );

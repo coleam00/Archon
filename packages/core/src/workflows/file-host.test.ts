@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { pauseAtAttention } from '../test/pause-at-attention';
 import { drainResourceStartHost, ResourceStartDrainError } from './resource-start-host';
 import type { PreparedWorkflowLaunch } from '@archon/workflows/schemas/resource-start';
 import { afterEach, expect, expectTypeOf, mock, spyOn, test } from 'bun:test';
@@ -22,11 +23,12 @@ import { createFileWorkflowHost, isolationSchema } from './file-host';
 import { setPlatformPolicies } from '../platforms/registry';
 import { registerBuiltinProviders } from '@archon/providers/in-process';
 import { FileStoreUnsupportedError, commit } from '@archon/workflows/file-store';
+import { deadlineWaitCursor } from '@archon/workflows/store';
 const roots = trackTempRoots();
 // Restore the keys in place: assigning a new object to process.env drops
 // Bun's case-insensitive Windows env, so later files read PATH as undefined.
 const prior = Object.fromEntries(
-  ['ARCHON_HOME', 'DATABASE_URL', 'GITHUB_APP_ID'].map(key => [key, process.env[key]])
+  ['ARCHON_HOME', 'DATABASE_URL'].map(key => [key, process.env[key]])
 );
 afterEach(() => {
   for (const [key, value] of Object.entries(prior)) {
@@ -34,12 +36,11 @@ afterEach(() => {
     else process.env[key] = value;
   }
 });
-/** A fresh ARCHON_HOME with no database or GitHub App, so the host stays file-backed. */
+/** A fresh ARCHON_HOME with no database, so the host stays file-backed. */
 async function fileHome(prefix: string): Promise<string> {
   const home = roots(await mkdtemp(join(tmpdir(), prefix)));
   process.env.ARCHON_HOME = home;
   process.env.DATABASE_URL = '';
-  process.env.GITHUB_APP_ID = '';
   return home;
 }
 test('file isolation records conform to the isolation store row', () => {
@@ -200,7 +201,6 @@ test.each(['failed', 'paused'] as const)(
     const home = roots(await mkdtemp(join(tmpdir(), 'file-host-resume-')));
     process.env.ARCHON_HOME = home;
     process.env.DATABASE_URL = '';
-    process.env.GITHUB_APP_ID = '';
     const host = await createFileWorkflowHost(join(home, 'store'));
     const codebase = await host.records.codebases.createCodebase({ name: 'p', default_cwd: home });
     const env = await host.records.isolation.create({
@@ -219,7 +219,7 @@ test.each(['failed', 'paused'] as const)(
     });
     await store.claimPendingWorkflowRun(run.id);
     if (status === 'failed') await store.failWorkflowRun(run.id, 'boom');
-    else await store.pauseWorkflowRun(run.id, { nodeId: 'gate', pauseId: 'pause', message: 'Go?' });
+    else await pauseAtAttention(store, run.id);
     await host.records.isolation.withCheckoutRemoval(env, { force: true }, markDestroyed =>
       markDestroyed()
     );
@@ -956,7 +956,8 @@ for (const [damage, owner] of [
 
 /** A project whose `factory` pack declares forge needs, with one pending binding to `deliver`. */
 async function pendingForgeBinding(
-  binding: { launch?: { isolation: { kind: 'default' } }; checkoutPr?: typeof prRef } = {}
+  binding: { launch?: { isolation: { kind: 'default' } }; checkoutPr?: typeof prRef } = {},
+  nodes = '  - id: work\n    bash: echo SHOULD_NOT_RUN\n'
 ) {
   const root = roots(await mkdtemp(join(tmpdir(), 'host-forge-')));
   process.env.ARCHON_HOME = join(root, 'home');
@@ -970,7 +971,7 @@ async function pendingForgeBinding(
   await writeFile(join(pack, '.pack', 'pack.yaml'), 'forge:\n  operations: [pr.view]\n');
   await writeFile(
     join(pack, 'deliver', 'deliver.yaml'),
-    'name: deliver\ndescription: d\nnodes:\n  - id: work\n    bash: echo SHOULD_NOT_RUN\n'
+    `name: deliver\ndescription: d\nnodes:\n${nodes}`
   );
   // A checkout with no remote names no forge.
   execFileSync('git', ['init', '-q', project]);
@@ -1155,6 +1156,75 @@ test('a binding starts with the inputs naming the repository the forge check jud
     expect((await store.getWorkflowRun(started[0]!))?.metadata).toMatchObject({
       inputs: { repo_host: 'github.com', repo_path: 'o/project' },
     });
+  } finally {
+    assertForge.mockRestore();
+  }
+});
+
+test('a binding start on a provider waiting for a usage limit is not handed to its executor until the reset', async () => {
+  const forgeAccess = await import('@archon/workflows/run-forge-access');
+  const assertForge = spyOn(forgeAccess, 'assertRunForgeAccess').mockResolvedValue({});
+  try {
+    // A worktree lane: the executor that a start is handed to is what creates it.
+    const { store, receiptId, started, drain } = await pendingForgeBinding(
+      { launch: { isolation: { kind: 'default' } } },
+      '  - id: work\n    bash: echo SHOULD_NOT_RUN\n  - id: review\n    prompt: Review\n    provider: codex\n    depends_on: [work]\n'
+    );
+    // Another run, on a resource of its own, paused on codex's usage limit.
+    const paused = crypto.randomUUID();
+    await store.admitResourceStart({
+      resource: 'elsewhere',
+      capacity: 1,
+      hostId: 'other',
+      overlap: 'queue',
+      launch: {
+        version: 2,
+        run: {
+          id: paused,
+          workflow_name: 'other',
+          codebase_id: 'codebase',
+          user_message: '',
+          metadata: {},
+        },
+        execution: { cwd: '/elsewhere', conversationId: paused, isolation: { kind: 'in-place' } },
+      },
+    });
+    await store.claimPendingWorkflowRun(paused);
+    await store.persistWorkflowEvent({
+      workflow_run_id: paused,
+      event_type: 'node_failed',
+      step_name: 'implement',
+      data: { provider: 'codex' },
+    });
+    const limit = {
+      owner: 'node' as const,
+      nodeId: 'implement',
+      kind: 'quota' as const,
+      pauseId: 'limit',
+      waitingSince: new Date().toISOString(),
+      resumeAt: new Date(Date.now() + 3_600_000).toISOString(),
+    };
+    await store.pauseWorkflowRunForWait(paused, limit, { kind: 'started', stepName: 'implement' });
+    await store.releasePausedRunSlot(paused, deadlineWaitCursor(limit));
+
+    await drain();
+    expect(started).toEqual([]);
+    const [binding] = (await store.getStartReceipt(receiptId))?.bindings ?? [];
+    expect(binding?.disposition).toMatchObject({
+      status: 'queued',
+      blocker: { kind: 'run', id: paused },
+    });
+    const requestId = binding?.disposition?.requestId ?? '';
+    const request = await store.getResourceStartRequest(requestId);
+    expect(request?.launch.execution.isolation.kind).toBe('worktree');
+    expect(request?.launch.run.metadata).toMatchObject({ start_providers: ['codex'] });
+    expect(await store.getWorkflowRun(requestId)).toBeNull();
+
+    await store.updateWorkflowRun(paused, {
+      metadata: { wait: { ...limit, resumeAt: new Date(Date.now() - 1000).toISOString() } },
+    });
+    await drain();
+    expect(started).toEqual([requestId]);
   } finally {
     assertForge.mockRestore();
   }

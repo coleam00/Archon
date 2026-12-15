@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { trackTempRoots } from '@archon/paths/test-utils';
 
 const track = trackTempRoots();
-const cli = join(import.meta.dir, 'fixtures', 'workflow-cli-without-title.ts');
+const cli = join(import.meta.dir, '..', 'cli.ts');
 const agentShellCli = join(import.meta.dir, 'fixtures', 'workflow-cli-with-agent-shell.ts');
 test('real bash/script nodes commit state with run attribution; CLI conflicts and mismatch refuse writes', async () => {
   const root = track(await mkdtemp(join(tmpdir(), 'state-runtime-')));
