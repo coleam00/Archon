@@ -89,7 +89,7 @@ export const HOLD_OPERATION_TEXT: {
       const lines =
         result.withdrawn === 'hold'
           ? [
-              `Withdrawn ${describeHold(result.hold)}. Waiting hand starts start on their own.`,
+              `Withdrew ${describeHold(result.hold)}. Waiting hand starts start on their own.`,
               ...(result.allows.length === 0
                 ? []
                 : [
