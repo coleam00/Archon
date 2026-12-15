@@ -1,3 +1,4 @@
+import type { OperatorDeps } from '@archon/core/operations/operator-operations';
 import { randomUUID } from 'crypto';
 import { mkdir, unlink, writeFile } from 'fs/promises';
 import { basename, join } from 'path';
@@ -173,14 +174,18 @@ export async function persistUploadedFiles(
   return { ok: true, savedFiles };
 }
 
+/** What a route hands the dispatch: the message context, less what the dispatch supplies itself. */
+export type DispatchContext = Omit<HandleMessageContext, 'isolationHints' | 'operatorDeps'>;
+
 export function createOrchestratorDispatch(
   webAdapter: WebAdapter,
-  lockManager: ConversationLockManager
+  lockManager: ConversationLockManager,
+  operatorDeps: OperatorDeps
 ) {
   return async function dispatchToOrchestrator(
     conversationId: string,
     message: string,
-    extraContext: Omit<HandleMessageContext, 'isolationHints'>,
+    extraContext: DispatchContext,
     filesToCleanup?: AttachedFile[]
   ): Promise<{ accepted: boolean; status: string; turnId: string }> {
     const result = await lockManager.acquireLock(conversationId, async (signal, turnId) => {
@@ -191,6 +196,7 @@ export function createOrchestratorDispatch(
         await handleMessage(webAdapter, conversationId, message, {
           isolationHints: { workflowType: 'thread', workflowId: conversationId },
           ...extraContext,
+          operatorDeps,
           abortSignal: signal,
         });
       } catch (error) {

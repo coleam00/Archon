@@ -19,7 +19,7 @@ function getLog(): ReturnType<typeof createLogger> {
 
 /**
  * How long a stop no run event announces can go unseen: a refusal recorded after its run
- * ended, an item end, merge or link end recorded by hand, a queued or unprepared start leaving
+ * ended, an item end, merge or link withdrawal recorded by hand, a queued or unprepared start leaving
  * the item without a run, a run created and not yet started, a wait withdrawn.
  */
 const SWEEP_INTERVAL_MS = 30_000;

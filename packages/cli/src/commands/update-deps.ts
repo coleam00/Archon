@@ -145,15 +145,15 @@ export async function connectUpdateDeps(
         if (setId === null) throw new Error('The install hold was set without a set id.');
         return { hold: installHold(hold), alreadySet, setId };
       },
-      liftIfSet: async setId =>
-        (await host.deps.store.liftHold(INSTALL, { setId })).lifted === 'hold',
+      withdrawIfSet: async setId =>
+        (await host.deps.store.withdrawHold(INSTALL, { setId })).withdrawn === 'hold',
       startHeld: async () => {
         const drained = await drainInstallHosts(host, {
           // The updated CLI, not this process's own file, which the move may have removed.
           dispatch: (requestId, hostId) => spawnAdmitted(host, requestId, hostId, archon),
         });
         return queuedStartDrainOf(drained).failures.map(failure =>
-          drainFailureAdvice(failure, 'The hold is lifted')
+          drainFailureAdvice(failure, 'The hold is withdrawn')
         );
       },
     };

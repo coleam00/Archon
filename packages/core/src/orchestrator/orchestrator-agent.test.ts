@@ -1,5 +1,6 @@
 // @archon-test-isolated
 /** Covers `handleMessage` in orchestrator-agent.ts; shared mocks live in `../test/orchestrator-agent-harness`. */
+import { operatorDepsWith, unusedOperatorDeps } from '../test/operator-deps';
 import { mock, describe, test, expect, beforeEach, afterEach } from 'bun:test';
 import { makeTestResolvedWorkflow } from '@archon/workflows/test-utils';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
@@ -77,7 +78,10 @@ describe('provider cwd resolution', () => {
     mockListCodebases.mockReturnValueOnce(Promise.resolve([codebase]));
 
     const platform = makePlatform();
-    await handleMessage(platform, 'conv-1', 'hello', { actor: operator });
+    await handleMessage(platform, 'conv-1', 'hello', {
+      operatorDeps: unusedOperatorDeps,
+      actor: operator,
+    });
 
     expect(getSendQueryCwd()).toBe('/repos/test-repo');
   });
@@ -93,7 +97,10 @@ describe('provider cwd resolution', () => {
     mockListCodebases.mockReturnValueOnce(Promise.resolve([codebase]));
 
     const platform = makePlatform();
-    await handleMessage(platform, 'conv-1', 'hello', { actor: operator });
+    await handleMessage(platform, 'conv-1', 'hello', {
+      operatorDeps: unusedOperatorDeps,
+      actor: operator,
+    });
 
     expect(getSendQueryCwd()).toBe('/worktrees/feature-branch');
   });
@@ -111,7 +118,10 @@ describe('provider cwd resolution', () => {
     mockExistsSync.mockImplementation((p: string) => p !== '/worktrees/deleted-branch');
 
     const platform = makePlatform();
-    await handleMessage(platform, 'conv-1', 'hello', { actor: operator });
+    await handleMessage(platform, 'conv-1', 'hello', {
+      operatorDeps: unusedOperatorDeps,
+      actor: operator,
+    });
 
     // Never reaches the provider: spawning there fails ENOENT and the Claude
     // SDK misreports it as a binary/libc mismatch.
@@ -128,7 +138,10 @@ describe('provider cwd resolution', () => {
     mockExistsSync.mockImplementation(() => false);
 
     const platform = makePlatform();
-    await handleMessage(platform, 'conv-1', 'hello', { actor: operator });
+    await handleMessage(platform, 'conv-1', 'hello', {
+      operatorDeps: unusedOperatorDeps,
+      actor: operator,
+    });
 
     // With no codebase scoped, cwd is never consulted — the workspaces path wins,
     // so a stale override must not block the turn.
@@ -147,7 +160,10 @@ describe('provider cwd resolution', () => {
       mockExistsSync.mockImplementation((p: string) => p !== '/repos/test-repo');
 
       const platform = makePlatform();
-      await handleMessage(platform, 'conv-1', 'hello', { actor: operator });
+      await handleMessage(platform, 'conv-1', 'hello', {
+        operatorDeps: unusedOperatorDeps,
+        actor: operator,
+      });
 
       // Handing a missing path to the provider is the whole defect: the spawn
       // fails ENOENT against the BINARY, so the user is told the wrong thing.
@@ -171,7 +187,10 @@ describe('provider cwd resolution', () => {
       mockExistsSync.mockImplementation((p: string) => p !== '/repos/test-repo');
 
       const platform = makePlatform();
-      await handleMessage(platform, 'conv-1', 'hello', { actor: operator });
+      await handleMessage(platform, 'conv-1', 'hello', {
+        operatorDeps: unusedOperatorDeps,
+        actor: operator,
+      });
 
       const sent = (platform.sendMessage as ReturnType<typeof mock>).mock.calls[0][1] as string;
       expect(sent).toContain('/update-project "codebase-1" <new-path>');
@@ -194,7 +213,10 @@ describe('provider cwd resolution', () => {
           messagePersistence: 'core',
         } as const,
       };
-      await handleMessage(platform, 'conv-1', 'hello', { actor: operator });
+      await handleMessage(platform, 'conv-1', 'hello', {
+        operatorDeps: unusedOperatorDeps,
+        actor: operator,
+      });
 
       expect(mockSendQuery).not.toHaveBeenCalled();
       expect(mockAddMessage.mock.calls.filter(c => c[1] === 'user')).toHaveLength(0);
@@ -212,7 +234,10 @@ describe('provider cwd resolution', () => {
       mockExistsSync.mockImplementation((p: string) => p !== '/worktrees/removed');
 
       const platform = makePlatform();
-      await handleMessage(platform, 'conv-1', 'hello', { actor: operator });
+      await handleMessage(platform, 'conv-1', 'hello', {
+        operatorDeps: unusedOperatorDeps,
+        actor: operator,
+      });
 
       // Pins WHICH refusal the user gets, which is the part still observable here.
       //
@@ -250,7 +275,10 @@ describe('provider cwd resolution', () => {
       mockExistsSync.mockImplementation((p: string) => p !== '/repos/test-repo');
 
       const platform = makePlatform();
-      await handleMessage(platform, 'conv-1', 'hello', { actor: operator });
+      await handleMessage(platform, 'conv-1', 'hello', {
+        operatorDeps: unusedOperatorDeps,
+        actor: operator,
+      });
 
       // This is the case that makes `&& conversation.cwd === null` load-bearing
       // rather than decorative. Drop that clause while leaving the target as
@@ -268,7 +296,10 @@ describe('provider cwd resolution', () => {
     mockListCodebases.mockReturnValueOnce(Promise.resolve([]));
 
     const platform = makePlatform();
-    await handleMessage(platform, 'conv-1', 'hello', { actor: operator });
+    await handleMessage(platform, 'conv-1', 'hello', {
+      operatorDeps: unusedOperatorDeps,
+      actor: operator,
+    });
 
     expect(getSendQueryCwd()).toBe('/home/test/.archon/workspaces');
     expect(mockEnsureArchonWorkspacesPath).toHaveBeenCalled();
@@ -281,7 +312,10 @@ describe('provider cwd resolution', () => {
     mockListCodebases.mockReturnValueOnce(Promise.resolve([]));
 
     const platform = makePlatform();
-    await handleMessage(platform, 'conv-1', 'hello', { actor: operator });
+    await handleMessage(platform, 'conv-1', 'hello', {
+      operatorDeps: unusedOperatorDeps,
+      actor: operator,
+    });
 
     expect(getSendQueryCwd()).toBe('/home/test/.archon/workspaces');
     expect(mockEnsureArchonWorkspacesPath).toHaveBeenCalled();
@@ -370,7 +404,10 @@ describe('typed chat tools', () => {
       });
       const platform = makePlatform();
       platform.getStreamingMode.mockReturnValue(mode);
-      await handleMessage(platform, 'conv-1', 'fix the login bug', { actor: operator });
+      await handleMessage(platform, 'conv-1', 'fix the login bug', {
+        operatorDeps: unusedOperatorDeps,
+        actor: operator,
+      });
       expect(server.processes[0].toolResponses[0].result).toMatchObject({
         success: true,
         contentItems: [{ text: expect.stringContaining('Queued test-workflow') }],
@@ -428,7 +465,10 @@ describe('typed chat tools', () => {
       });
       const platform = makePlatform();
       platform.getStreamingMode.mockReturnValue(mode);
-      await handleMessage(platform, 'conv-1', 'launch the workflow', { actor: operator });
+      await handleMessage(platform, 'conv-1', 'launch the workflow', {
+        operatorDeps: unusedOperatorDeps,
+        actor: operator,
+      });
       expect(server.processes[0].toolResponses[0].result.success).toBe(false);
       expect(platform.sendMessage).toHaveBeenCalledWith(
         'conv-1',
@@ -455,7 +495,10 @@ describe('typed chat tools', () => {
     const provider = new CodexProvider(server, 1);
     mockSendQuery.mockImplementationOnce((...args) => provider.sendQuery(...args));
     const platform = makePlatform();
-    await handleMessage(platform, 'conv-1', 'launch the workflow', { actor: operator });
+    await handleMessage(platform, 'conv-1', 'launch the workflow', {
+      operatorDeps: unusedOperatorDeps,
+      actor: operator,
+    });
     expect(platform.sendMessage).toHaveBeenCalledWith(
       'conv-1',
       expect.stringContaining('Start a new chat')
@@ -495,6 +538,7 @@ describe('typed chat tools', () => {
     const provider = new CodexProvider(server, 1);
     mockSendQuery.mockImplementationOnce((...args) => provider.sendQuery(...args));
     await handleMessage(makePlatform(), 'conv-1', 'register my folder', {
+      operatorDeps: unusedOperatorDeps,
       actor: { kind: 'unidentified' },
     });
     expect(mockRegisterFolder).toHaveBeenCalledWith(await canonicalPath('/'), 'new-folder');
@@ -503,15 +547,39 @@ describe('typed chat tools', () => {
     ]);
   });
 
-  test('scoped and unscoped chats get the same tools, and none controls a run', async () => {
-    const chatTools = ['invoke_workflow', 'register_project', 'attention'];
-    await handleMessage(makePlatform(), 'conv-1', 'hello', { actor: operator });
+  test('scoped and unscoped chats get the same tools: launch, register and every operator operation', async () => {
+    const { operatorOperations } = await import('../operations/operator-operations');
+    const chatTools = ['invoke_workflow', 'register_project', ...Object.keys(operatorOperations)];
+    await handleMessage(makePlatform(), 'conv-1', 'hello', {
+      operatorDeps: unusedOperatorDeps,
+      actor: operator,
+    });
     expect(turnToolNames()).toEqual(chatTools);
 
     mockGetOrCreateConversation.mockResolvedValueOnce(makeDispatchConversation());
     mockGetCodebase.mockResolvedValueOnce(makeCodebase());
-    await handleMessage(makePlatform(), 'conv-1', 'hello', { actor: operator });
+    await handleMessage(makePlatform(), 'conv-1', 'hello', {
+      operatorDeps: unusedOperatorDeps,
+      actor: operator,
+    });
     expect(turnToolNames()).toEqual(chatTools);
+  });
+
+  test("a turn's operation tools act as the message's sender: an admin-only operation refuses a member", async () => {
+    // Only the role lookup is set up: the table refuses before it reads the input or other deps.
+    const roleOf = mock(async () => 'member' as const);
+    await handleMessage(makePlatform(), 'conv-1', 'hold the install', {
+      operatorDeps: operatorDepsWith({ roleOf }),
+      actor: { kind: 'user', userId: 'member-1' },
+    });
+    const options = mockSendQuery.mock.calls.at(-1)?.[3] as { nativeTools: NativeTool[] };
+    const holdSet = options.nativeTools.find(tool => tool.name === 'holdSet');
+    if (holdSet === undefined) throw new Error('the turn has no holdSet tool');
+    expect(JSON.parse(await holdSet.handler({}))).toMatchObject({
+      ok: false,
+      refusal: { code: 'not_permitted' },
+    });
+    expect(roleOf).toHaveBeenCalledWith('member-1');
   });
 
   test('a launch dispatches the typed prompt verbatim after the turn, and names its run to the caller', async () => {
@@ -519,6 +587,7 @@ describe('typed chat tools', () => {
     const detached: string[] = [];
     agentInvokes([launch], results);
     await handleMessage(makePlatform(), 'conv-1', 'fix the login bug', {
+      operatorDeps: unusedOperatorDeps,
       actor: operator,
       onRunDetached: ({ runId }) => detached.push(runId),
     });
@@ -536,7 +605,10 @@ describe('typed chat tools', () => {
   test('inputs supplied on the launch reach the dispatch gate and the run', async () => {
     const results: string[] = [];
     agentInvokes([{ ...launch, inputs: '{"base_branch":"dev"}' }], results);
-    await handleMessage(makePlatform(), 'conv-1', 'release from dev', { actor: operator });
+    await handleMessage(makePlatform(), 'conv-1', 'release from dev', {
+      operatorDeps: unusedOperatorDeps,
+      actor: operator,
+    });
 
     expect(results[0]).toContain('with inputs: base_branch=dev');
     expect(mockLaunchRun).toHaveBeenCalledWith(
@@ -550,6 +622,7 @@ describe('typed chat tools', () => {
     const isolationHints = { workflowType: 'issue', workflowId: '42' } as const;
     agentInvokes([launch], []);
     await handleMessage(makePlatform(), 'conv-1', 'fix the login bug', {
+      operatorDeps: unusedOperatorDeps,
       actor: operator,
       isolationHints,
     });
@@ -571,7 +644,10 @@ describe('typed chat tools', () => {
       );
       yield { type: 'result', sessionId: 'session-1' };
     });
-    await handleMessage(makePlatform(), 'conv-1', 'clone and fix', { actor: operator });
+    await handleMessage(makePlatform(), 'conv-1', 'clone and fix', {
+      operatorDeps: unusedOperatorDeps,
+      actor: operator,
+    });
 
     expect(results[0]).toContain('Queued test-workflow on test-repo');
     expect(mockLaunchRun).toHaveBeenCalledTimes(1);
@@ -580,7 +656,10 @@ describe('typed chat tools', () => {
   test('a second launch in the same turn is refused and only the first dispatches', async () => {
     const results: string[] = [];
     agentInvokes([launch, { ...launch, prompt: 'something else' }], results);
-    await handleMessage(makePlatform(), 'conv-1', 'fix the login bug', { actor: operator });
+    await handleMessage(makePlatform(), 'conv-1', 'fix the login bug', {
+      operatorDeps: unusedOperatorDeps,
+      actor: operator,
+    });
 
     expect(results[1]).toContain('Only one workflow launch per reply');
     expect(mockLaunchRun).toHaveBeenCalledTimes(1);
@@ -600,7 +679,10 @@ describe('typed chat tools', () => {
       });
       const platform = makePlatform();
       platform.getStreamingMode.mockReturnValue(mode);
-      await handleMessage(platform, 'conv-1', 'fix the login bug', { actor: operator });
+      await handleMessage(platform, 'conv-1', 'fix the login bug', {
+        operatorDeps: unusedOperatorDeps,
+        actor: operator,
+      });
 
       expect(mockLaunchRun).not.toHaveBeenCalled();
       expect(mockExecuteWorkflow).not.toHaveBeenCalled();
@@ -614,7 +696,10 @@ describe('typed chat tools', () => {
       yield { type: 'agent_message_chunk', text: 'On it.' };
       throw new Error('provider crashed');
     });
-    await handleMessage(makePlatform(), 'conv-1', 'fix the login bug', { actor: operator });
+    await handleMessage(makePlatform(), 'conv-1', 'fix the login bug', {
+      operatorDeps: unusedOperatorDeps,
+      actor: operator,
+    });
 
     expect(mockLaunchRun).not.toHaveBeenCalled();
     expect(mockExecuteWorkflow).not.toHaveBeenCalled();
@@ -630,6 +715,7 @@ describe('typed chat tools', () => {
       throw new Error('Query aborted');
     });
     await handleMessage(makePlatform(), 'conv-1', 'fix the login bug', {
+      operatorDeps: unusedOperatorDeps,
       actor: operator,
       abortSignal: controller.signal,
     });
@@ -650,7 +736,10 @@ describe('removed chat commands', () => {
   ])('%s is answered with the CLI command, without an AI turn', async (command, cli) => {
     mockSendQuery.mockClear();
     const platform = makePlatform();
-    await handleMessage(platform, 'conv-1', command, { actor: operator });
+    await handleMessage(platform, 'conv-1', command, {
+      operatorDeps: unusedOperatorDeps,
+      actor: operator,
+    });
 
     expect(mockSendQuery).not.toHaveBeenCalled();
     const sent = (platform.sendMessage as ReturnType<typeof mock>).mock.calls[0][1] as string;
@@ -780,6 +869,7 @@ describe('paused run routing', () => {
 
     const platform = makePlatform();
     await handleMessage(platform, 'conv-1', 'no, stop — why is it editing the schema?', {
+      operatorDeps: unusedOperatorDeps,
       actor: operator,
     });
 
@@ -793,7 +883,10 @@ describe('paused run routing', () => {
   test('an open attention wait is handed to the agent as prompt context', async () => {
     arrangeGatedChat();
 
-    await handleMessage(makePlatform(), 'conv-1', 'what would that change?', { actor: operator });
+    await handleMessage(makePlatform(), 'conv-1', 'what would that change?', {
+      operatorDeps: unusedOperatorDeps,
+      actor: operator,
+    });
 
     expect(mockGetPausedWorkflowRun).toHaveBeenCalledWith('conv-1-db', 'codebase-1');
     const prompt = lastPrompt();
@@ -813,7 +906,10 @@ describe('paused run routing', () => {
     );
     mockGetPausedWorkflowRun.mockImplementation(() => Promise.resolve(null));
 
-    await handleMessage(makePlatform(), 'conv-1', 'hello world', { actor: operator });
+    await handleMessage(makePlatform(), 'conv-1', 'hello world', {
+      operatorDeps: unusedOperatorDeps,
+      actor: operator,
+    });
 
     expect(lastPrompt()).not.toContain('## Paused');
   });
@@ -829,7 +925,10 @@ describe('paused run routing', () => {
       },
     });
 
-    await handleMessage(makePlatform(), 'conv-1', 'sounds good', { actor: operator });
+    await handleMessage(makePlatform(), 'conv-1', 'sounds good', {
+      operatorDeps: unusedOperatorDeps,
+      actor: operator,
+    });
 
     // Nothing for a human to decide: the run is only waiting to be continued.
     expect(lastPrompt()).not.toContain('## Paused');
@@ -840,7 +939,10 @@ describe('paused run routing', () => {
       metadata: { approval: { nodeId: 'gate-1', message: 'Please review the plan' } },
     });
 
-    await handleMessage(makePlatform(), 'conv-1', 'looks good', { actor: operator });
+    await handleMessage(makePlatform(), 'conv-1', 'looks good', {
+      operatorDeps: unusedOperatorDeps,
+      actor: operator,
+    });
 
     // It takes no answer and cannot continue, so the prompt offers only abandon.
     const prompt = lastPrompt();
@@ -862,7 +964,10 @@ describe('paused run routing', () => {
     );
 
     const platform = makePlatform();
-    await handleMessage(platform, 'conv-1', '   /status', { actor: operator });
+    await handleMessage(platform, 'conv-1', '   /status', {
+      operatorDeps: unusedOperatorDeps,
+      actor: operator,
+    });
 
     expect(mockGetPausedWorkflowRun).not.toHaveBeenCalled();
     expect(mockCreateWorkflowEvent).not.toHaveBeenCalled();

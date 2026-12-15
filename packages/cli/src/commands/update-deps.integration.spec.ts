@@ -60,7 +60,7 @@ async function bindPack(pack: string, project: string): Promise<void> {
   );
 }
 
-test('the update reads the install through the engine and lifts only the hold set it made', async () => {
+test('the update reads the install through the engine and withdraws only the hold set it made', async () => {
   // An install with a pending run nothing holds, and a pack bound to a project.
   const live = await createWorkflowStore().createWorkflowRun({
     workflow_name: 'live',
@@ -90,15 +90,15 @@ test('the update reads the install through the engine and lifts only the hold se
   const mine = await writes.setHold();
   if (mine.alreadySet) throw new Error('the install was already held');
   expect(await deps.currentHold()).toEqual(mine.hold);
-  // Someone lifts this update's hold and sets their own.
+  // Someone withdraws this update's hold and sets their own.
   const store = createWorkflowStore();
-  await store.liftHold({ scope: 'install' });
+  await store.withdrawHold({ scope: 'install' });
   const { hold: theirs } = await store.setHold({
     target: { scope: 'install' },
     setBy: 'owner',
     reason: null,
   });
-  expect(await writes.liftIfSet(mine.setId)).toBe(false);
+  expect(await writes.withdrawIfSet(mine.setId)).toBe(false);
   expect((await store.listHolds()).holds).toEqual([theirs]);
 });
 

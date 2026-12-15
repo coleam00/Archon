@@ -6,6 +6,7 @@
  * it hands off run in this process.
  */
 import { describe, expect, test } from 'bun:test';
+import { writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { trackTempRoots } from '@archon/paths/test-utils';
 import {
@@ -41,6 +42,57 @@ printf '{"outcome": "return"}'`
     ]);
     // The refusal names the run whose hand-off it refused.
     expect(String(metadata(all[2]).error)).toContain(all[0]?.id ?? 'build run');
+  });
+
+  test('a build that leaves its worktree on another branch fails itself, naming both', async () => {
+    // As run 77085b6a did: commit, push, then leave the worktree on a local branch 'work'.
+    const fixture = await makeFixture(track, 'off-branch', `printf '{"outcome": "pass"}'`);
+    writeFileSync(
+      join(fixture.repo, '.archon', 'workflows', 'build.yaml'),
+      `name: build
+description: Add a commit, then wander off.
+returns: { node: commit, outcome: outcome }
+nodes:
+  - id: commit
+    bash: |
+      set -e
+      echo built > built.txt && git add . && git commit -qm built && git push -q origin HEAD
+      git checkout -q -b work
+      printf '{"outcome": "built"}'
+    output_format:
+      type: object
+      properties: { outcome: { type: string, enum: [built] } }
+      required: [outcome]
+`
+    );
+    // Runs read their definitions from the base branch's remote.
+    fixture.git('commit', '-qam', 'build wanders');
+    fixture.git('push', '-q', 'origin', 'main');
+    bindLoop(fixture);
+    const started = await fixture.cli(route.run, ['workflow', 'run', 'build', '--item', 'issue-1']);
+    expect(started.exitCode).not.toBe(0);
+    const [build, ...rest] = await settledRuns(fixture, 1);
+    expect(rest).toEqual([]);
+    expect(build?.status).toBe('failed');
+    const recorded = metadata(build);
+    expect(recorded.stop_reason).toMatchObject({ reason: 'checkout_off_branch' });
+    const [env] = fixture.rows<{ branch_name: string }>(
+      `SELECT branch_name FROM remote_agent_isolation_environments WHERE working_path = '${build?.working_path}'`
+    );
+    expect(String(recorded.error)).toContain("'work'");
+    expect(String(recorded.error)).toContain(`'${env?.branch_name}'`);
+    // Nothing was moved.
+    expect(fixture.git('-C', build?.working_path ?? '', 'branch', '--show-current')).toBe('work');
+    // Attention stops the item on the build's own failure, with no refused start.
+    const attention = JSON.parse(
+      (await fixture.cli(route.attention, ['workflow', 'attention', '--json'])).stdout
+    ) as { items: { kind: string; refused?: unknown }[] };
+    expect(attention.items.filter(item => item.kind === 'stopped')).toEqual([
+      expect.objectContaining({
+        stoppedIn: expect.objectContaining({ workflow: 'build', runId: build?.id }),
+      }),
+    ]);
+    expect(attention.items.find(item => item.kind === 'stopped')?.refused ?? []).toEqual([]);
   });
 
   test('a run in place leaves no checkout: the start is refused on its receipt', async () => {

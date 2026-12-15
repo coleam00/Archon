@@ -24,7 +24,13 @@ import { capacityConformance } from './capacity-operations.conformance';
 import { isolationConformance } from './isolation-operations.conformance';
 import { homeBackupConformance } from './home-backup.conformance';
 import { itemConfigConformance } from './item-config-operations.conformance';
+import { itemConformance } from './item-operations.conformance';
+import { itemRecordConformance } from './item-record-operations.conformance';
 import { holdConformance } from './hold-operations.conformance';
+import { itemEndConformance } from './item-end-operations.conformance';
+import { rulingConformance } from './ruling-operations.conformance';
+import { landingConformance } from './landing-operations.conformance';
+import { linkConformance } from './link-operations.conformance';
 import {
   depsOf,
   invokeOperation,
@@ -46,11 +52,14 @@ export type SurfaceOutcome = { ok: true; result: unknown } | { ok: false; refusa
  * A surface under test: it carries `input` to operation `name` through its own transport,
  * as the operator. A surface that can also carry a signed-in user (`callAs`, named by the
  * user's `web` platform identity) runs the fixtures that judge who asks; the CLI cannot, as
- * it always acts as the operator.
+ * it always acts as the operator. A surface whose operator can declare a name (`callNamed`,
+ * the CLI's `--as`) runs the fixtures that need one; HTTP cannot, as its operator names
+ * nobody.
  */
 export interface OperationSurface<Name extends string> {
   call(name: Name, input: Record<string, unknown>): Promise<SurfaceOutcome>;
   callAs?(webIdentity: string, name: Name, input: Record<string, unknown>): Promise<SurfaceOutcome>;
+  callNamed?(declared: string, name: Name, input: Record<string, unknown>): Promise<SurfaceOutcome>;
 }
 
 /** The install a surface acts on: the deps of the operations, and the stores behind them. */
@@ -79,6 +88,10 @@ export interface ConformanceHost extends ConformanceInstall {
   signsIn: boolean;
   /** The surface's `callAs`; it throws on a surface that cannot sign a user in. */
   callAs: NonNullable<OperationSurface<OperatorOperationName>['callAs']>;
+  /** Whether the operator can declare a name on the surface, known as `signsIn` is. */
+  namesOperator: boolean;
+  /** The surface's `callNamed`; it throws on a surface whose operator cannot name itself. */
+  callNamed: NonNullable<OperationSurface<OperatorOperationName>['callNamed']>;
 }
 
 const CONFORMANCE_HOST_ID = 'conformance-host';
@@ -96,6 +109,12 @@ const FIXTURES: readonly ((host: ConformanceHost) => void)[] = [
   capacityConformance,
   isolationConformance,
   itemConfigConformance,
+  itemConformance,
+  itemRecordConformance,
+  itemEndConformance,
+  rulingConformance,
+  landingConformance,
+  linkConformance,
   homeBackupConformance,
   holdConformance,
   permissionConformance,
@@ -116,6 +135,7 @@ export function coreSurface<T extends OperationTable>(
       if (user === null) throw new Error(`No user has the web identity ${webIdentity}.`);
       return invoke(name, input, { kind: 'user', userId: user.id });
     },
+    callNamed: (declared, name, input) => invoke(name, input, { kind: 'operator', declared }),
   };
 }
 
@@ -123,8 +143,8 @@ export function coreSurface<T extends OperationTable>(
  * Run every fixture suite against the surface `connect` builds over one scratch install.
  * `surface` names it in the test titles. `ownFixtures` are cases only this surface's transport
  * can carry, such as a caller named on an HTTP request; they run over the same install.
- * `signsIn` says whether the surface has `callAs`; the install refuses to open when the two
- * disagree.
+ * `signsIn` says whether the surface has `callAs`, and `namesOperator` whether it has
+ * `callNamed`; the install refuses to open when either disagrees.
  */
 export function runOperatorConformance(
   surface: string,
@@ -132,7 +152,7 @@ export function runOperatorConformance(
     install: ConformanceInstall
   ) => OperationSurface<OperatorOperationName> | Promise<OperationSurface<OperatorOperationName>>,
   ownFixtures: readonly ((host: ConformanceHost) => void)[] = [],
-  { signsIn = false }: { signsIn?: boolean } = {}
+  { signsIn = false, namesOperator = false }: { signsIn?: boolean; namesOperator?: boolean } = {}
 ): void {
   describe(`operator operations through ${surface}`, () => {
     let open: ConformanceHost | undefined;
@@ -159,6 +179,8 @@ export function runOperatorConformance(
       },
       signsIn,
       callAs: (webIdentity, name, input) => live().callAs(webIdentity, name, input),
+      namesOperator,
+      callNamed: (declared, name, input) => live().callNamed(declared, name, input),
       call: (name, input) => live().call(name, input),
     };
 
@@ -261,6 +283,12 @@ export function runOperatorConformance(
         },
         capacity: { store },
         itemConfig: { store },
+        items: { store },
+        itemEnds: { store },
+        rulings: { store },
+        itemRecords: { store },
+        landings: { store },
+        links: { store },
         holds: { store, codebases: records.codebases },
         install: {
           engineVersion: 'conformance',
@@ -272,9 +300,13 @@ export function runOperatorConformance(
       // Through JSON, so every surface is compared as it would be read on the wire.
       const wire = async (outcome: Promise<SurfaceOutcome>) =>
         JSON.parse(JSON.stringify(await outcome)) as SurfaceOutcome;
-      const { callAs } = connected;
+      const { callAs, callNamed } = connected;
       if ((callAs !== undefined) !== signsIn)
         throw new Error(`${surface} ${signsIn ? 'has no' : 'has a'} callAs, against its signsIn.`);
+      if ((callNamed !== undefined) !== namesOperator)
+        throw new Error(
+          `${surface} ${namesOperator ? 'has no' : 'has a'} callNamed, against its namesOperator.`
+        );
       open = {
         home,
         codebaseId,
@@ -287,6 +319,11 @@ export function runOperatorConformance(
         callAs: (webIdentity, name, input) => {
           if (callAs === undefined) throw new Error(`${surface} cannot sign a user in.`);
           return wire(callAs.call(connected, webIdentity, name, input));
+        },
+        namesOperator,
+        callNamed: (declared, name, input) => {
+          if (callNamed === undefined) throw new Error(`${surface}'s operator cannot name itself.`);
+          return wire(callNamed.call(connected, declared, name, input));
         },
       };
     });

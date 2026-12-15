@@ -12,6 +12,7 @@
  */
 import { CLI_WORKFLOW_SURFACE, spellRunCommand } from '@archon/workflows/deps';
 import { holdSchema } from '@archon/workflows/schemas/hold';
+import { resumeRefusedStateSchema } from '@archon/workflows/store';
 import { z } from 'zod';
 import type { ResumeRefusal } from './workflow/resume-refusal';
 
@@ -32,8 +33,16 @@ export const runResumeStateRefusalSchema = z.discriminatedUnion('code', [
   z.object(refused('owner_unreachable', false)),
   /** Another process claimed the run first and is executing it. */
   z.object(refused('already_continuing', false)),
-  /** The run's resource is full; `holderRunId` when a run holds it. */
-  z.object({ ...refused('resource_busy', false), holderRunId: z.string().optional() }),
+  /**
+   * The run's resource is full; `holderRunId` when a run holds it. `state` is what the run
+   * stays as: `waiting` keeps its place as a capacity waiter, and is continued once the
+   * resource has room.
+   */
+  z.object({
+    ...refused('resource_busy', false),
+    holderRunId: z.string().optional(),
+    state: resumeRefusedStateSchema,
+  }),
   /** Another run of the same workflow holds the run's item. */
   z.object({ ...refused('item_held', false), holderRunId: z.string() }),
   /** Another run took the run's checkout after it failed. */
@@ -100,6 +109,7 @@ export function resumeStateRefusal(refusal: ResumeRefusal): RunResumeStateRefusa
         message,
         final: false,
         ...(refusal.blocker.kind === 'run' ? { holderRunId: refusal.blocker.id } : {}),
+        state: refusal.state,
       };
     case 'item_held':
     case 'checkout_held':
@@ -134,8 +144,8 @@ export function notContinuableHere(runId: string, reason: string): RunResumeStat
   return {
     code: 'not_continuable_here',
     message:
-      `The server cannot resume run ${runId}: ${reason}. Resume it from the CLI on the host that runs it: ` +
-      spellRunCommand(CLI_WORKFLOW_SURFACE, 'resume', runId),
+      `The server cannot resume run ${runId}: ${reason}. Resume it on the host that runs it ` +
+      `(on the CLI: \`${spellRunCommand(CLI_WORKFLOW_SURFACE, 'resume', runId)}\`).`,
     final: true,
     reason,
   };

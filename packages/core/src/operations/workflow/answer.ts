@@ -187,5 +187,5 @@ export async function answerWorkflow(
   origin: AnswerOrigin
 ): Promise<AttentionAnswerOperationResult> {
   const run = await ctx.getRunOrThrow(runId, 'operations.workflow_answer_lookup_failed');
-  return answerRun(ctx, run, request, actor, origin, 'respond');
+  return answerRun(ctx, run, request, actor, origin, 'answer');
 }

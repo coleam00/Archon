@@ -77,49 +77,56 @@ export function cliSurface<T extends OperationTable>(
     run: (route, name) =>
       runOperationCommand(table, deps, name, route.values, route.json, process.env, texts),
   };
-  return {
-    call: async (name, input) => {
-      const { cli, input: schema } = table[name];
-      let argv =
-        Object.keys(input).length === 0 && !schema.safeParse({}).success
-          ? undefined
-          : spelled(cli, input);
-      if (argv === undefined) {
-        const file = join(
-          track(await mkdtemp(join(tmpdir(), 'archon-operation-cli-'))),
-          'input.json'
-        );
-        await writeFile(file, JSON.stringify(input));
-        const mode = cli.modeFlag === undefined ? [] : [`--${cli.modeFlag.flag}`];
-        argv = [...cli.command, ...mode, '--data-file', file];
-      }
-      const { status, stdout, stderr } = await captureCli(
-        [...argv, '--json', '--cwd', home],
-        { ARCHON_HOME: home },
-        {},
-        operations
+  /** `input` to operation `name`, as the operator, naming itself with `--as` when `as` is given. */
+  const call = async (
+    name: keyof T & string,
+    input: Record<string, unknown>,
+    as?: string
+  ): Promise<SurfaceOutcome> => {
+    const { cli, input: schema } = table[name];
+    let argv =
+      Object.keys(input).length === 0 && !schema.safeParse({}).success
+        ? undefined
+        : spelled(cli, input);
+    if (argv === undefined) {
+      const file = join(
+        track(await mkdtemp(join(tmpdir(), 'archon-operation-cli-'))),
+        'input.json'
       );
-      let printed: { ok: unknown } & Record<string, unknown>;
-      try {
-        printed = JSON.parse(stdout) as typeof printed;
-      } catch {
-        throw new Error(`${argv.join(' ')} exited ${String(status)}: ${stdout}${stderr}`);
-      }
-      if (printed.ok === true) {
-        const { ok: _ok, ...result } = printed;
-        // The printed result is the operation's own, read back from the wire.
-        const exit = texts[name]?.exitCode?.(result as ResultOf<T[typeof name]>) ?? 0;
-        if (status !== exit)
-          throw new Error(`ok with exit ${String(status)}, not ${String(exit)}: ${stderr}`);
-        return { ok: true, result };
-      }
-      if (printed.ok !== false || !('refusal' in printed))
-        throw new Error(`${argv.join(' ')} exited ${String(status)}: ${stdout}${stderr}`);
-      const outcome = printed as unknown as Extract<SurfaceOutcome, { ok: false }>;
-      // The CLI's contract for every refusal, stated here rather than read from the CLI.
-      if (status !== 2)
-        throw new Error(`refusal ${outcome.refusal.code} exited ${String(status)}: ${stderr}`);
-      return outcome;
-    },
+      await writeFile(file, JSON.stringify(input));
+      const mode = cli.modeFlag === undefined ? [] : [`--${cli.modeFlag.flag}`];
+      argv = [...cli.command, ...mode, '--data-file', file];
+    }
+    const { status, stdout, stderr } = await captureCli(
+      [...argv, ...(as === undefined ? [] : ['--as', as]), '--json', '--cwd', home],
+      { ARCHON_HOME: home },
+      {},
+      operations
+    );
+    let printed: { ok: unknown } & Record<string, unknown>;
+    try {
+      printed = JSON.parse(stdout) as typeof printed;
+    } catch {
+      throw new Error(`${argv.join(' ')} exited ${String(status)}: ${stdout}${stderr}`);
+    }
+    if (printed.ok === true) {
+      const { ok: _ok, ...result } = printed;
+      // The printed result is the operation's own, read back from the wire.
+      const exit = texts[name]?.exitCode?.(result as ResultOf<T[typeof name]>) ?? 0;
+      if (status !== exit)
+        throw new Error(`ok with exit ${String(status)}, not ${String(exit)}: ${stderr}`);
+      return { ok: true, result };
+    }
+    if (printed.ok !== false || !('refusal' in printed))
+      throw new Error(`${argv.join(' ')} exited ${String(status)}: ${stdout}${stderr}`);
+    const outcome = printed as unknown as Extract<SurfaceOutcome, { ok: false }>;
+    // The CLI's contract for every refusal, stated here rather than read from the CLI.
+    if (status !== 2)
+      throw new Error(`refusal ${outcome.refusal.code} exited ${String(status)}: ${stderr}`);
+    return outcome;
+  };
+  return {
+    call: (name, input) => call(name, input),
+    callNamed: (declared, name, input) => call(name, input, declared),
   };
 }

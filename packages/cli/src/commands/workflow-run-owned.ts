@@ -216,7 +216,7 @@ function reportSupersededResume(
     { runId: attempt.options.continuationRun?.id, workflowName: attempt.workflowName },
     'cli.wait_continuation_superseded'
   );
-  // Without this line an approve that lost the claim to `archon serve` reads as a
+  // Without this line an answer that lost the claim to `archon serve` reads as a
   // resume that stopped mid-dispatch. The --json contract owns its own stdout.
   if (!json) console.log(refusal.message);
 }

@@ -339,7 +339,7 @@ The tables defined in `migrations/000_combined.sql` are prefixed with `remote_ag
   - Deduplicates deliveries by `(source_instance_id, delivery_id)` when the source supplies a delivery ID; `delivery_id` is nullable, and the unique constraint does not deduplicate receipts without one
 
 - **`remote_agent_items`** - The durable thing runs are about
-  - `id`, `project_key`, `key`, `created_at` and `title`; `(project_key, key)` is unique. `title` is what the item is called, null until `archon workflow title` sets it. `project_key` is the engine's project key, the one `remote_agent_state_revisions` scopes by
+  - `id`, `project_key`, `key`, `created_at` and `title`; `(project_key, key)` is unique. `title` is what the item is called, null until `archon item title-set` sets it. `project_key` is the engine's project key, the one `remote_agent_state_revisions` scopes by
   - Holds no status, stage or config. Where an item stands is derived from its runs
   - Written the first time a start, run, ruling or link names the key in a project. The engine gives `key` no meaning and never parses it
 
@@ -348,17 +348,17 @@ The tables defined in `migrations/000_combined.sql` are prefixed with `remote_ag
   - `item_id`, `text`, `by_declared` or `by_user_id` (who, when they said), `via` (the surface), `from_run_id` and `from_node_path` (the calling run and node, unverified, with no foreign key) and `created_at`
   - `UNIQUE(withdraws)` refuses a second withdrawal. `id` is text in both dialects. The engine stores the text and never reads it
 
-- **`remote_agent_item_ends`** - Ends of an item: a statement that nothing more will happen on it, by an operator (`archon workflow end`) or by the engine when a run completes with an outcome its workflow lists in [`returns.ends`](/reference/workflow-language/#workflow-signature-inputs-returns-and-inputs) (`via` `engine`, `from_run_id` the run, `from_node_path` its `returns:` node, no `by_*`)
+- **`remote_agent_item_ends`** - Ends of an item: a statement that nothing more will happen on it, by an operator (`archon item end`) or by the engine when a run completes with an outcome its workflow lists in [`returns.ends`](/reference/workflow-language/#workflow-signature-inputs-returns-and-inputs) (`via` `engine`, `from_run_id` the run, `from_node_path` its `returns:` node, no `by_*`)
   - Append-only: no row is updated or deleted. `seq` is the recording order and `id` is text in both dialects
   - `item_id`, `reason`, `by_declared` or `by_user_id`, `via`, `from_run_id`, `from_node_path` and `created_at`, as for rulings
   - A binary that predates the table never reads it and shows the item as before
 - **`remote_agent_item_end_runs`** - The runs an end saw on its item's steps and below them, copied in the transaction that records the end; an end a finishing outcome records copies only the steps that started no later than its run
   - One row per run: `end_id`, `run_id` (no foreign key) and `execution_claim`, the run's metadata claim, which every resume writes fresh
   - An end holds while every step on its item, and every run below one, is one it saw and not resumed since, none of them is live, and no start of a step is queued on the item. A run that records `observes_item` is not a step and is not read, and a queued start whose prepared launch records it counts for nothing; a binding not yet prepared has no role and does not open the end. A new step or a resume, even from a transaction that overlapped the end's, opens the item while that run exists. The rule reads only the runs that exist, so deleting runs the end saw leaves it holding, and deleting the run that opened the item makes it hold again
-- **`remote_agent_item_merges`** - The merge of an item's change, as the forge reported it (`archon workflow merged`, a run's `pr.merge`, or a run's end that reads the forge for the item's change, `via` `engine`)
+- **`remote_agent_item_merges`** - The merge of an item's change, as the forge reported it (`archon item merge-record`, a run's `pr.merge`, or a run's end that reads the forge for the item's change, `via` `engine`)
   - Append-only, one row per item: `item_id` is the primary key, so the fact is recorded once and a second report keeps the first
   - `change` (the forge's identity of the merged change, never parsed), `merge_commit` (nullable), `merged_at` (the forge's merge time), `via`, `from_run_id` and `from_node_path` (the calling run and node, unverified, with no foreign key) and `created_at`
-- **`remote_agent_item_landings`** - The branch an item's change lands on (`archon workflow landing`)
+- **`remote_agent_item_landings`** - The branch an item's change lands on (`archon landing record`)
   - One row per item: `item_id` is the primary key, and recording again replaces the row
   - `branch`, `from_run_id` and `from_node_path` (the calling run and node, unverified, with no foreign key) and `recorded_at`
 - **`remote_agent_item_run_configs`** - The [run config](/reference/cli/#workflow-config) an item carries: a fresh start on the item that names no config runs on it (`archon workflow config`, or a start that names a config)
@@ -366,11 +366,11 @@ The tables defined in `migrations/000_combined.sql` are prefixed with `remote_ag
   - `run_config` is the layer sealed as a run's `metadata.run_config` is (JSONB on PostgreSQL, text on SQLite), so env values are never stored in plaintext
   - `by_declared` or `by_user_id`, `via`, `from_run_id`, `from_node_path` (the calling run and node, unverified, with no foreign key) and `created_at` record who set it, as for rulings
   - The table is created once, and that upgrade copies each item's config from its latest run (`via` `upgrade`, `created_at` that run's start). A later schema apply copies nothing. A binary that predates the table never reads it
-- **`remote_agent_item_changes`** - The change proposed for an item, such as its pull request URL (`archon workflow change`, or an applied `archon forge pr.create` on a run with the item)
+- **`remote_agent_item_changes`** - The change proposed for an item, such as its pull request URL (`archon item change-record`, or an applied `archon forge pr.create` on a run with the item)
   - One row per item: `item_id` is the primary key, and recording again replaces the row
   - `change` (the forge's identity of the change, never parsed), `from_run_id` and `from_node_path` (the calling run and node, unverified, with no foreign key) and `recorded_at`
   - When a run on the item ends and the item has no merge, the engine reads the change's merge from the forge and records one it reports in `remote_agent_item_merges`. A binary that predates the table never reads it
-- **`remote_agent_item_priorities`** - An item's own priority (`archon workflow priority`)
+- **`remote_agent_item_priorities`** - An item's own priority (`archon item priority-set`)
   - One row per item: `item_id` is the primary key, and the row existing means priority. Clearing deletes the row. An item `part_of` one with a row, through active links at any depth, has priority too; that is resolved on each read, never stored
   - `item_id` is its only column
   - Admission orders queued start requests by priority, then `queue_position`. No request column changes, so an older binary admits by `queue_position` alone
@@ -379,7 +379,7 @@ The tables defined in `migrations/000_combined.sql` are prefixed with `remote_ag
   - `pass_owner_host`, `pass_owner_pid`, `pass_owner_instance` and `pass_started_at` name the process running the destination's pass, all null when none runs; one pass runs at a time across the server and CLI processes. `pass_requested` is 1 when another process asked the holder for one more pass
   - What the tracker showed stays in its `attention_notice_sent` ledger rows, not here
 - **`remote_agent_item_links`** - Links between items: accepted, directed relations
-  - One row per link, read from `from_item_id` to `to_item_id`, with `kind` one of `depends_on`, `part_of` or `duplicate_of`. The engine acts on a link as the [CLI reference](/reference/cli/#workflow-link) describes; an active `part_of` carries the landing branch of the item it points at (`remote_agent_item_landings`). The kind is checked in code, not by a database constraint, so a later kind needs no schema change; a binary that reads a kind it does not know reports that link as unreadable and reads the rest of the item
+  - One row per link, read from `from_item_id` to `to_item_id`, with `kind` one of `depends_on`, `part_of` or `duplicate_of`. The engine acts on a link as the [CLI reference](/reference/cli/#link) describes; an active `part_of` carries the landing branch of the item it points at (`remote_agent_item_landings`). The kind is checked in code, not by a database constraint, so a later kind needs no schema change; a binary that reads a kind it does not know reports that link as unreadable and reads the rest of the item
   - `by_declared` or `by_user_id`, `via`, `from_run_id`, `from_node_path` and `created_at` record who recorded the link, as for rulings. They and the link itself are never updated
   - Ending a link writes the `ended_*` columns once (`ended_at`, `ended_via`, who, and the calling run); the row is kept, never deleted. `ended_at` and `ended_via` are set together
   - While `ended_at` is null, `(from_item_id, to_item_id, kind)` is unique (a partial unique index), so an active link is stored once. A link joins two different items. The schema allows the two items to be in different projects; the CLI records links within one
@@ -403,8 +403,8 @@ The tables defined in `migrations/000_combined.sql` are prefixed with `remote_ag
 - **`remote_agent_resource_slots`** - Keyed resource capacity
   - Stores capacity per `resource_key` for workflow and provider-attempt admission
 
-- **`remote_agent_install_hold`** - The install hold (`archon hold set|lift`)
-  - One row (`id = 'install'`) while the hold is set, with `set_by` (the CLI identity that set it), `set_at`, an optional `reason`, and `set_id`, a value new on each set, so a lift or an allow can name the set it means even when two sets share a `set_at`. A row an older binary set has no `set_id`; a lift that names a set keeps it. No row means no hold
+- **`remote_agent_install_hold`** - The install hold (`archon hold set|withdraw`)
+  - One row (`id = 'install'`) while the hold is set, with `set_by` (the CLI identity that set it), `set_at`, an optional `reason`, and `set_id`, a value new on each set, so a withdrawal or an allow can name the set it means even when two sets share a `set_at`. A row an older binary set has no `set_id`; a withdrawal that names a set keeps it. No row means no hold
   - Admission reads it under the admission lock and admits no new run while it is present, unless an allow excepts it. Binaries older than the table never read it
 
 - **`remote_agent_holds`** - Holds on one project or one item (`archon hold set --project|--item`)
@@ -412,7 +412,7 @@ The tables defined in `migrations/000_combined.sql` are prefixed with `remote_ag
   - Binaries older than the table do not read it and admit past these holds; they still honour the install hold
 
 - **`remote_agent_hold_allows`** - Allows (`archon hold allow`): an exception for a project or item to one broader hold
-  - Names the hold it excepts: `excepts_hold_id` for a project or item hold (deleted with it), or `excepts_install_at` and `excepts_install_set_id`, the `set_at` and `set_id` of the install hold it excepted, so an install hold set again is a different hold the allow does not except. An allow with an `excepts_install_set_id` matches the install hold by `set_id`; one without (an older binary wrote it, or it excepts an install hold an older binary set) matches by `set_at`. Lifting a hold deletes its allows in the same transaction
+  - Names the hold it excepts: `excepts_hold_id` for a project or item hold (deleted with it), or `excepts_install_at` and `excepts_install_set_id`, the `set_at` and `set_id` of the install hold it excepted, so an install hold set again is a different hold the allow does not except. An allow with an `excepts_install_set_id` matches the install hold by `set_id`; one without (an older binary wrote it, or it excepts an install hold an older binary set) matches by `set_at`. Withdrawing a hold deletes its allows in the same transaction
 
 - **`remote_agent_resource_slot_holders`** - Resource capacity holders
   - Tracks workflow runs and provider attempts occupying a slot

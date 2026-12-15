@@ -111,6 +111,8 @@ export function triggerConformance(host: ConformanceHost): void {
             status: 'pending',
             error: null,
             retryable: false,
+            // Not yet prepared, so admission has decided nothing.
+            disposition: null,
           },
         ],
       };

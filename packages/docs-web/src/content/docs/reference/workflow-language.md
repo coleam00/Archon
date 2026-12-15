@@ -72,7 +72,7 @@ The same tree works under `~/.archon/workflows/` for home-scoped workflows. Proj
 | `webSearchMode` | Codex web search: `disabled`, `cached` or `live`. Workflow level only. See [Codex options](#codex-specific-options). |
 | `worktree.enabled` | `false` always runs in the live checkout, and `--branch` or `--from` is an error. `true` always uses a worktree, and `--no-worktree` is an error. Omit it to let the caller decide; the default is a worktree. |
 | `container` | `enabled` and `write_back` (`approve` or `auto`) for container runs of folder projects. |
-| `mutates_checkout` | `false` asserts that runs of this workflow never write to their checkout, so the engine skips the checkout rule and several runs can share one checkout. Default `true`. See [Running sub-runs side by side](#running-sub-runs-side-by-side). |
+| `mutates_checkout` | `false` asserts that runs of this workflow never write to their checkout, so the engine skips the checkout rule and several runs can share one checkout. Default `true`. A run that does change its checkout must [end on its own branch](/guides/worktrees/#a-run-ends-on-its-own-branch) or it fails with `checkout_off_branch`. See [Running sub-runs side by side](#running-sub-runs-side-by-side). |
 | `resource` | The resource every run of this workflow holds a slot on, however it starts, including a binding start: `resource: build`, or `resource: { name: build, capacity: 3 }` to set the capacity its hand starts declare, and its binding starts when the binding sets none (default 1). A start waits while the resource is full; `archon workflow run --no-wait` refuses instead. A start also waits while another run holds its checkout, even with a slot free; a workflow that declares `mutates_checkout: false` waits only for a run of the same resource there that does not declare it. An included workflow, and a `workflow:` sub-run whose ancestor holds the same resource, share the parent's slot. See [Workflows that declare a resource](/guides/workflow-triggers/#workflows-that-declare-a-resource). |
 | `budget` | Ceiling on the run's total work and spend. See [Run budgets](#run-budgets). |
 | `persist_sessions` | Default for every AI node's `persist_session`. See [Persistent sessions](#persistent-sessions-across-re-runs). |
@@ -1154,7 +1154,7 @@ When a `nodes:` (DAG) workflow fails, the prior run stays in the database as a c
 **How to resume:**
 
 - **CLI**: `archon workflow resume --run <run-id>` continues that run: a failed or paused one, or one its killed process left `running`. Find the id with `archon workflow runs`. See the [CLI reference](/reference/cli/#workflow-resume) for what it checks before resuming a `running` run.
-- **Chat**: Answering a _paused_ workflow in chat (a Slack decision button, or the chat agent's `attention` tool) continues it from where it left off. An answer given through `attention` is recorded in the turn; a continuation host continues the run afterwards. Chat has no resume command. For a prior **failed** run, `/workflow run <name>` does **not** silently resume: it shows a prompt offering three choices: resume it (`archon workflow resume --run <id>`), abandon it (`archon workflow abandon --run <id>`) and run fresh, or start fresh anyway. Pass `--force` to skip the prompt: `/workflow run <name> --force <args>` always starts a fresh run. Each failed or paused run of that workflow in the conversation is a candidate to continue, except a run waiting for attention or a run with no working path, which never counts. When two or more candidates remain, `/workflow run <name>` continues none of them: it lists them with the `archon workflow resume --run <id>` command for each, and `--force` to start fresh.
+- **Chat**: Answering a _paused_ workflow in chat (a Slack decision button, or the chat agent's `attentionAnswer` tool) continues it from where it left off. An answer given through `attentionAnswer` is recorded in the turn; a continuation host continues the run afterwards. Chat has no typed resume command; the chat agent resumes a run with its `runResume` tool, as `archon workflow resume` does. For a prior **failed** run, `/workflow run <name>` does **not** silently resume: it shows a prompt offering three choices: resume it (`archon workflow resume --run <id>`), abandon it (`archon workflow abandon --run <id>`) and run fresh, or start fresh anyway. Pass `--force` to skip the prompt: `/workflow run <name> --force <args>` always starts a fresh run. Each failed or paused run of that workflow in the conversation is a candidate to continue, except a run waiting for attention or a run with no working path, which never counts. When two or more candidates remain, `/workflow run <name>` continues none of them: it lists them with the `archon workflow resume --run <id>` command for each, and `--force` to start fresh.
 - **Web UI**: Open the failed run in the console and use **Resume** in the run detail action bar.
 
 **What happens on resume:**
@@ -1826,8 +1826,8 @@ a guarantee; a prompt instructing an AI node to append is a convention it may no
 
 A run on an [item](/reference/cli/#items) can read what is recorded about it: the item's
 runs, the questions open in them, and the answers to them together with the item's
-[rulings](/reference/cli/#workflow-rule), the decisions an operator recorded without a
-question being asked, and the item's [links](/reference/cli/#workflow-link) to other items.
+[rulings](/reference/cli/#ruling), the decisions an operator recorded without a
+question being asked, and the item's [links](/reference/cli/#link) to other items.
 A ruling given to one run reaches every later run on the item this way, whichever workflow
 it is. The engine adds none of it to a prompt; a workflow that
 wants it reads it in a `script:` node and hands it on like any other output:
@@ -1855,8 +1855,7 @@ parent's item. It returns `null` for a run on no item. A withdrawn ruling stays 
 list with `withdrawn` set; what a ruling means is for the reading node to judge. `links`
 holds every link from or to the item, each with its `direction` and the `other` item; an
 ended link stays with `ended` set. An active `part_of` sets where an item lands, and a
-trigger can start a stage on the items linked to one whose run ended; [`workflow
-link`](/reference/cli/#workflow-link) says how. Like `state`, it runs on the host: a container-isolated node cannot call it.
+trigger can start a stage on the items linked to one whose run ended; [`link`](/reference/cli/#link) says how. Like `state`, it runs on the host: a container-isolated node cannot call it.
 
 Each run's `workflow` is the name it was started under. For a workflow in a pack in the
 project that is its `name:` (`stage-check`); for the same pack installed with
@@ -2667,7 +2666,7 @@ nodes:
 
   A top-level run on an item that completes with one of these outcomes ends the item. The
   write that completes the run records the same end
-  [`archon workflow end`](/reference/cli/#workflow-end) records, `via: engine`, from the run
+  [`archon item end`](/reference/cli/#item-end) records, `via: engine`, from the run
   and its `returns:` node, with the reason `Workflow '<name>' ended the item with outcome
   '<value>'`, followed by the `returns.summary` value when the run gave one. It does so even
   when the run also leaves an ask or a wait. The item leaves the attention queue, the asks
@@ -2684,7 +2683,7 @@ nodes:
   the run records the stop, and
   [`archon workflow attention`](/reference/cli/#workflow-attention) lists the item as
   `stopped` until another step starts on the item, whatever its status, unless the item's
-  [merge is recorded](/reference/cli/#workflow-merged). A stage the run's end starts on the
+  [merge is recorded](/reference/cli/#item-merge-record). A stage the run's end starts on the
   item through a [run-ended binding](/guides/workflow-triggers/), its settled asks or one of
   its nodes is such a step once its run exists; while the start waits to be prepared (during
   an install hold too) or in its resource's queue, the stop is held back. A queued start of a
@@ -2889,11 +2888,11 @@ What the engine does with them:
 - **A newer set replaces the open one.** A later completed run of the same workflow on the same
   item closes that workflow's open asks as `replaced`, even when it leaves none itself. While
   an end holds on the item ([`returns.ends`](#workflow-signature-inputs-returns-and-inputs), or
-  `archon workflow end`), its open asks stay open and out of the attention queue.
+  `archon item end`), its open asks stay open and out of the attention queue.
 - **They are answered by ref.** Open asks are listed in the attention queue with no run behind
   them, next to paused runs, and answered or withdrawn by their ref (`archon workflow answer
   --ref`, `archon workflow withdraw --ref`, `POST /api/attention/answer`,
-  `POST /api/attention/withdraw`, or the chat agent's `attention` tool). Who may answer is the
+  `POST /api/attention/withdraw`, or the chat agent's `attentionAnswer` and `attentionWithdraw` tools). Who may answer is the
   rule of the run that left the ask: its starter, or an admin.
 - **An ask may carry no recommendation.** One whose `recommendation` is `null`, or names no
   option, shows as having none in `archon workflow attention`, in the console and in the

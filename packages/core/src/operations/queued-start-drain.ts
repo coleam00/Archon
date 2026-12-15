@@ -1,7 +1,7 @@
 /**
  * A drain of queued starts: what an operation that opens room for waiting work hands back
  * to the surface, so the starts that now fit are admitted at once rather than at the next
- * run end or wake pass. Raising a resource's limit needs it, and so does lifting a hold.
+ * run end or wake pass. Raising a resource's limit needs it, and so does withdrawing a hold.
  *
  * Each surface fills it with the drain it already runs: the CLI drains the hosts its
  * install's trigger files name (`drainInstallHosts`), a server its own host. A start queued

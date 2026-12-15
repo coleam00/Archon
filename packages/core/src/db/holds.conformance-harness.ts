@@ -98,7 +98,7 @@ export function describeHoldConformance(makeHarness: () => Promise<Harness>): vo
     }
   };
 
-  test('a held project keeps its starts and not another project’s; the lift starts them', async () => {
+  test('a held project keeps its starts and not another project’s; the withdrawal starts them', async () => {
     await withStore(async (store, db) => {
       const archon = await project(db, 'archon');
       const sasha = await project(db, 'sasha');
@@ -108,15 +108,15 @@ export function describeHoldConformance(makeHarness: () => Promise<Harness>): vo
       const held = await fire(store, 'issue-1', 'other');
       expect(await prepare(store, held, archon)).toEqual({ status: 'held', holds: [hold] });
 
-      expect(await store.liftHold({ scope: 'project', projectKey: archon.key })).toMatchObject({
-        lifted: 'hold',
+      expect(await store.withdrawHold({ scope: 'project', projectKey: archon.key })).toMatchObject({
+        withdrawn: 'hold',
         hold,
       });
       expect(await prepare(store, held, archon)).toMatchObject({ status: 'admitted' });
     });
   });
 
-  test('a held work order keeps the new starts of its members at any depth, until the lift', async () => {
+  test('a held work order keeps the new starts of its members at any depth, until the withdrawal', async () => {
     await withStore(async (store, db) => {
       const site = await project(db, 'orders');
       const link = (from: string, to: string) =>
@@ -138,7 +138,7 @@ export function describeHoldConformance(makeHarness: () => Promise<Harness>): vo
       expect(await start(store, site, 'loose', 'c')).toMatchObject({ status: 'admitted' });
       expect(await store.holdsKeeping({ projectKey: site.key, itemKey: 'task' })).toEqual([hold]);
 
-      await store.liftHold(order);
+      await store.withdrawHold(order);
       expect(await start(store, site, 'task', 'd')).toMatchObject({ status: 'admitted' });
     });
   });
@@ -156,12 +156,12 @@ export function describeHoldConformance(makeHarness: () => Promise<Harness>): vo
         [onItem.id, onProject.id].sort()
       );
 
-      await store.liftHold(item);
+      await store.withdrawHold(item);
       expect(await prepare(store, receiptId, site)).toEqual({
         status: 'held',
         holds: [onProject],
       });
-      await store.liftHold(scope);
+      await store.withdrawHold(scope);
       expect(await prepare(store, receiptId, site)).toMatchObject({ status: 'admitted' });
     });
   });
@@ -187,7 +187,7 @@ export function describeHoldConformance(makeHarness: () => Promise<Harness>): vo
       expect(await store.listHeldStarts()).toMatchObject([
         { kind: 'queued', holds: [{ target: scope }] },
       ]);
-      await store.liftHold(scope);
+      await store.withdrawHold(scope);
       expect(await store.listHeldStarts()).toMatchObject([{ kind: 'queued', holds: [] }]);
     });
   });
@@ -238,7 +238,7 @@ export function describeHoldConformance(makeHarness: () => Promise<Harness>): vo
       });
       expect(await store.claimPendingWorkflowRun(other.id)).toMatchObject({ status: 'running' });
 
-      await store.liftHold(scope);
+      await store.withdrawHold(scope);
       expect(
         await store.admitPendingRun({ resource: 'hand', capacity: 1, launch: slot })
       ).toBeNull();
@@ -262,7 +262,7 @@ export function describeHoldConformance(makeHarness: () => Promise<Harness>): vo
       expect(await start(store, sasha, 'review-1', 'a')).toMatchObject({ status: 'admitted' });
       expect(await start(store, archon, 'issue-1', 'b')).toEqual({ status: 'held', holds: [hold] });
 
-      expect(await store.liftHold(INSTALL)).toMatchObject({ lifted: 'hold', hold, allows });
+      expect(await store.withdrawHold(INSTALL)).toMatchObject({ withdrawn: 'hold', hold, allows });
       expect((await store.listHolds()).allows).toEqual([]);
       // A new install hold is another hold: the allow of the old one does not carry over.
       const { hold: again } = await holdOn(store, INSTALL);
@@ -292,8 +292,8 @@ export function describeHoldConformance(makeHarness: () => Promise<Harness>): vo
       expect(await start(store, site, 'part', 'b')).toMatchObject({ status: 'admitted' });
       expect(await start(store, site, 'other', 'c')).toEqual({ status: 'held', holds: [hold] });
 
-      // Lifting the allow holds the item again; lifting the hold would have ended the allow.
-      expect(await store.liftHold(allowed)).toMatchObject({ lifted: 'allow' });
+      // Withdrawing the allow holds the item again; withdrawing the hold would have ended the allow.
+      expect(await store.withdrawHold(allowed)).toMatchObject({ withdrawn: 'allow' });
       expect(await start(store, site, 'hotfix', 'd')).toEqual({ status: 'held', holds: [hold] });
     });
   });
@@ -309,7 +309,7 @@ export function describeHoldConformance(makeHarness: () => Promise<Harness>): vo
       await atTick();
       await store.allowHold({ target: allowSite, setBy: 'lead', reason: null });
       expect((await store.listHolds()).allows).toMatchObject([{ target: allowSite }]);
-      // Lifted as an older binary lifts it: the row goes, the allow stays behind.
+      // Withdrawn as an older binary withdraws it: the row goes, the allow stays behind.
       await db.query("DELETE FROM remote_agent_install_hold WHERE id = 'install'");
       const theirs = await holdOn(store, INSTALL, 'owner');
       await atTick();
@@ -319,21 +319,23 @@ export function describeHoldConformance(makeHarness: () => Promise<Harness>): vo
       // The allow excepted the earlier set, so it does not open the one set again.
       expect((await store.listHolds()).allows).toEqual([]);
       const [held] = (await store.listHolds()).holds;
-      expect(await store.liftHold(INSTALL, { setId: mine.setId })).toEqual({ lifted: null });
+      expect(await store.withdrawHold(INSTALL, { setId: mine.setId })).toEqual({ withdrawn: null });
       expect((await store.listHolds()).holds).toEqual([held]);
-      expect(await store.liftHold(INSTALL, { setId: theirs.setId })).toMatchObject({
-        lifted: 'hold',
+      expect(await store.withdrawHold(INSTALL, { setId: theirs.setId })).toMatchObject({
+        withdrawn: 'hold',
         hold: { setBy: 'owner' },
       });
 
       // A scoped hold's set id is its own id, new on each set.
       const scoped = await holdOn(store, allowSite);
       expect(scoped.setId).toBe(scoped.hold.id);
-      await store.liftHold(allowSite);
+      await store.withdrawHold(allowSite);
       const again = await holdOn(store, allowSite);
-      expect(await store.liftHold(allowSite, { setId: scoped.hold.id })).toEqual({ lifted: null });
-      expect(await store.liftHold(allowSite, { setId: again.hold.id })).toMatchObject({
-        lifted: 'hold',
+      expect(await store.withdrawHold(allowSite, { setId: scoped.hold.id })).toEqual({
+        withdrawn: null,
+      });
+      expect(await store.withdrawHold(allowSite, { setId: again.hold.id })).toMatchObject({
+        withdrawn: 'hold',
       });
     });
   });
@@ -342,7 +344,7 @@ export function describeHoldConformance(makeHarness: () => Promise<Harness>): vo
     await withStore(async (store, db) => {
       const site = await project(db, 'legacy-allow');
       const tick = '2026-01-01 00:00:00';
-      // Left behind by an older binary's lift of an install hold set at `tick`.
+      // Left behind by an older binary's withdrawal of an install hold set at `tick`.
       await db.query(
         `INSERT INTO remote_agent_hold_allows (id, scope, project_key, set_by, excepts_install_at)
            VALUES ($1, 'project', $2, 'lead', $3)`,
@@ -356,7 +358,7 @@ export function describeHoldConformance(makeHarness: () => Promise<Harness>): vo
     });
   });
 
-  test('an install hold an older binary set has no set id: a named lift keeps it, an allow still counts', async () => {
+  test('an install hold an older binary set has no set id: a named withdrawal keeps it, an allow still counts', async () => {
     await withStore(async (store, db) => {
       const site = await project(db, 'older');
       const allowSite = { scope: 'project', projectKey: site.key } as const;
@@ -368,8 +370,8 @@ export function describeHoldConformance(makeHarness: () => Promise<Harness>): vo
       const { allows } = await store.allowHold({ target: allowSite, setBy: 'lead', reason: null });
       expect(allows).toMatchObject([{ excepts: hold }]);
       expect((await store.listHolds()).allows).toHaveLength(1);
-      expect(await store.liftHold(INSTALL, { setId: 'any' })).toEqual({ lifted: null });
-      expect(await store.liftHold(INSTALL)).toMatchObject({ lifted: 'hold', hold });
+      expect(await store.withdrawHold(INSTALL, { setId: 'any' })).toEqual({ withdrawn: null });
+      expect(await store.withdrawHold(INSTALL)).toMatchObject({ withdrawn: 'hold', hold });
     });
   });
 
@@ -391,7 +393,7 @@ export function describeHoldConformance(makeHarness: () => Promise<Harness>): vo
       expect(await refusal(store.allowHold({ target: item, setBy: 'x', reason: null }))).toBe(
         'held'
       );
-      await store.liftHold(item);
+      await store.withdrawHold(item);
       await holdOn(store, scope);
       await store.allowHold({ target: item, setBy: 'x', reason: null });
       expect(await refusal(holdOn(store, item))).toBe('allowed');

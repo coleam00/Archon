@@ -4,8 +4,6 @@
  */
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
 import { isContinueSubcommand, unknownWorkflowSubcommand } from '../dispatch-guards';
-import type { ItemTarget } from '../commands/item-target';
-import type { WorkflowLinkRequest } from '../commands/workflow-link';
 import { writeJsonLine } from '../utils/stdout';
 import { type CliRouteContext, fail } from './context';
 import { loadRoute, usesDatabaseStore } from './route-loader';
@@ -355,40 +353,6 @@ export async function runWorkflowNotice(route: WorkflowRoute): Promise<number> {
   );
 }
 
-export async function runWorkflowRule(route: WorkflowRoute): Promise<number> {
-  const { positionals, values, json, commands, effectiveCwd } = route;
-  const item = values.item as string | undefined;
-  const withdraw = values.withdraw as string | undefined;
-  const as = values.as as string | undefined;
-  const text = positionals[2];
-  // Exactly one of the two forms: a ruling's text after --, or the id of one to withdraw.
-  const request =
-    withdraw !== undefined && item === undefined && text === undefined
-      ? { withdraw, as }
-      : withdraw === undefined && item !== undefined && text?.trim() && positionals[3] === undefined
-        ? { item, text, as }
-        : undefined;
-  if (request === undefined) return await fail(json, commands.WORKFLOW_RULE_USAGE);
-  return await commands.workflowRuleCommand(route.host, effectiveCwd, request, json);
-}
-
-export async function runWorkflowEnd(route: WorkflowRoute): Promise<number> {
-  const { positionals, values, json, commands, effectiveCwd } = route;
-  const item = values.item as string | undefined;
-  const as = values.as as string | undefined;
-  const reason = positionals[2];
-  if (item === undefined || !reason?.trim() || positionals[3] !== undefined)
-    return await fail(json, commands.WORKFLOW_END_USAGE);
-  const request = { item, reason, as };
-  return await commands.workflowEndCommand(
-    route.host,
-    effectiveCwd,
-    request,
-    json,
-    route.inheritedEnv
-  );
-}
-
 export async function runWorkflowItems(route: WorkflowRoute): Promise<number> {
   const { positionals, values, json, commands, effectiveCwd } = route;
   if (positionals[2] !== undefined) return await fail(json, commands.WORKFLOW_ITEMS_USAGE);
@@ -417,117 +381,6 @@ export async function runWorkflowResult(route: WorkflowRoute): Promise<number> {
   if (runId === undefined || projectOf === undefined || positionals[3] !== undefined)
     return await fail(json, commands.WORKFLOW_RESULT_USAGE);
   return await commands.workflowResultCommand(route.host, runId, projectOf, json);
-}
-
-export async function runWorkflowMerged(route: WorkflowRoute): Promise<number> {
-  const { positionals, values, json, commands, effectiveCwd } = route;
-  const target = itemTarget(values);
-  const change = values.change as string | undefined;
-  const at = values.at as string | undefined;
-  const commit = values.commit as string | undefined;
-  if (
-    target === undefined ||
-    change === undefined ||
-    at === undefined ||
-    positionals[2] !== undefined
-  )
-    return await fail(json, commands.WORKFLOW_MERGED_USAGE);
-  return await commands.workflowMergedCommand(
-    route.host,
-    effectiveCwd,
-    { ...target, change, at, ...(commit === undefined ? {} : { commit }) },
-    json
-  );
-}
-
-/** Exactly one of `--item <key>` and `--item-of <run-id>`, or undefined. */
-function itemTarget(values: WorkflowRoute['values']): ItemTarget | undefined {
-  const item = values.item as string | undefined;
-  const itemOf = values['item-of'] as string | undefined;
-  if (item !== undefined && itemOf === undefined) return { item };
-  if (itemOf !== undefined && item === undefined) return { itemOf };
-  return undefined;
-}
-
-export async function runWorkflowLanding(route: WorkflowRoute): Promise<number> {
-  const { positionals, values, json, commands, effectiveCwd } = route;
-  const target = itemTarget(values);
-  const branch = values.branch as string | undefined;
-  const from = (values.from ?? values['from-branch']) as string | undefined;
-  if (target === undefined || branch === undefined || positionals[2] !== undefined)
-    return await fail(json, commands.WORKFLOW_LANDING_USAGE);
-  return await commands.workflowLandingCommand(
-    route.host,
-    effectiveCwd,
-    { ...target, branch, ...(from === undefined ? {} : { from }) },
-    json
-  );
-}
-
-export async function runWorkflowChange(route: WorkflowRoute): Promise<number> {
-  const { positionals, values, json, commands, effectiveCwd } = route;
-  const target = itemTarget(values);
-  const change = values.change as string | undefined;
-  if (target === undefined || change === undefined || positionals[2] !== undefined)
-    return await fail(json, commands.WORKFLOW_CHANGE_USAGE);
-  return await commands.workflowChangeCommand(
-    route.host,
-    effectiveCwd,
-    { ...target, change },
-    json
-  );
-}
-
-export async function runWorkflowTitle(route: WorkflowRoute): Promise<number> {
-  const { positionals, values, json, commands, effectiveCwd } = route;
-  const target = itemTarget(values);
-  const text = values.text as string | undefined;
-  if (target === undefined || text === undefined || positionals[2] !== undefined)
-    return await fail(json, commands.WORKFLOW_TITLE_USAGE);
-  return await commands.workflowTitleCommand(route.host, effectiveCwd, { ...target, text }, json);
-}
-
-export async function runWorkflowPriority(route: WorkflowRoute): Promise<number> {
-  const { positionals, values, json, commands, effectiveCwd } = route;
-  const target = itemTarget(values);
-  if (target === undefined || positionals[2] !== undefined)
-    return await fail(json, commands.WORKFLOW_PRIORITY_USAGE);
-  return await commands.workflowPriorityCommand(
-    route.host,
-    effectiveCwd,
-    { ...target, clear: values.clear === true },
-    json
-  );
-}
-
-/**
- * Exactly one form, or undefined: a link from `--item` to `--to`, a link from or to the
- * `--item-of` run's item (`--to` or `--from`), or the id of a link to end.
- */
-function linkRequest(values: WorkflowRoute['values']): WorkflowLinkRequest | undefined {
-  const text = (name: string) => values[name] as string | undefined;
-  const [item, itemOf, kind, to, from] = [
-    text('item'),
-    text('item-of'),
-    text('kind'),
-    text('to'),
-    text('from'),
-  ];
-  const [end, as] = [text('end'), text('as')];
-  const named = [item, itemOf, kind, to, from].filter(value => value !== undefined).length;
-  if (end !== undefined) return named === 0 ? { end, as } : undefined;
-  if (named !== 3 || kind === undefined) return undefined;
-  if (item !== undefined && to !== undefined) return { item, kind, to, as };
-  if (itemOf !== undefined && to !== undefined) return { itemOf, kind, to, as };
-  if (itemOf !== undefined && from !== undefined) return { itemOf, kind, from, as };
-  return undefined;
-}
-
-export async function runWorkflowLink(route: WorkflowRoute): Promise<number> {
-  const { positionals, values, json, commands, effectiveCwd } = route;
-  const request = positionals[2] === undefined ? linkRequest(values) : undefined;
-  if (request === undefined) return await fail(json, commands.WORKFLOW_LINK_USAGE);
-  return await commands.workflowLinkCommand(route.host, effectiveCwd, request, json);
 }
 
 const EVENT_EMIT_USAGE = 'Usage: archon workflow event emit --run-id <run-id> --type <event-type>';

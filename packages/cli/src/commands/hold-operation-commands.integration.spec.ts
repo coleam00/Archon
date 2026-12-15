@@ -83,7 +83,7 @@ async function jsonLines(call: () => Promise<unknown>): Promise<unknown[]> {
 
 /**
  * `archon hold <action> --json` with `flags`, through the operator table as it ships: its exit
- * status and its JSON. A lift's or an allow's drain hands each start it
+ * status and its JSON. A withdrawal's or an allow's drain hands each start it
  * admits to the in-process executor (`queuedStarts`).
  */
 async function holdOp(
@@ -142,9 +142,9 @@ async function firedProject() {
   return { host, project, config, triggerFile };
 }
 
-test('a fire under the hold is listed as held and starts exactly once after the lift', async () => {
+test('a fire under the hold is listed as held and starts exactly once after the withdrawal', async () => {
   const { host, project, config, triggerFile } = await firedProject();
-  // The lift drains the host a trigger file on this install names, and not one named only
+  // The withdrawal drains the host a trigger file on this install names, and not one named only
   // by a config kept elsewhere.
   const elsewhere = join(root, 'elsewhere.json');
   await writeFile(elsewhere, triggerFile('elsewhere', 'fired-elsewhere', 'other-host'));
@@ -198,13 +198,13 @@ test('a fire under the hold is listed as held and starts exactly once after the 
 
   // A host named only by ARCHON_TRIGGER_HOST is not one this install drains.
   process.env.ARCHON_TRIGGER_HOST = 'other-host';
-  const lifted = await holdOp(host, 'holdLift', {});
-  expect(lifted.status).toBe(0);
-  // Both starts wait once the hold is gone; the lift drains only the host a trigger file here
+  const withdrawn = await holdOp(host, 'holdWithdraw', {});
+  expect(withdrawn.status).toBe(0);
+  // Both starts wait once the hold is gone; the withdrawal drains only the host a trigger file here
   // names, so it admits the first, exactly once.
-  expect(lifted.json).toEqual({
+  expect(withdrawn.json).toEqual({
     ok: true,
-    lifted: 'hold',
+    withdrawn: 'hold',
     hold,
     allows: [],
     stillHeld: [],
@@ -214,7 +214,8 @@ test('a fire under the hold is listed as held and starts exactly once after the 
     undrainedHosts: ['other-host'],
   });
   const admitted = (await host.deps.store.getStartReceipt(receiptId))?.bindings[0]?.disposition;
-  if (admitted?.status !== 'admitted') throw new Error('Expected the lift to admit the held start');
+  if (admitted?.status !== 'admitted')
+    throw new Error('Expected the withdrawal to admit the held start');
   expect(dispatched).toEqual([]);
   expect(queuedStarts()).toEqual([{ requestId: admitted.requestId, hostId: 'host' }]);
   const [after] = await jsonLines(() => triggerCommand(host, 'list', [], {}, { dispatch }));
@@ -264,7 +265,7 @@ test('the oldest held hand start is listed behind more newer pending runs than o
   expect(live).not.toContain(hand.id);
 });
 
-test('a project hold outlives the install lift, which names it as what still keeps the start', async () => {
+test('a project hold outlives the install withdrawal, which names it as what still keeps the start', async () => {
   const project = join(await realpath(root), 'archon');
   await mkdir(project, { recursive: true });
   const host = createSqlWorkflowHost();
@@ -311,15 +312,15 @@ test('a project hold outlives the install lift, which names it as what still kee
     ],
   });
 
-  const lifted = await hold('holdLift');
-  expect(lifted).toMatchObject({
-    lifted: 'hold',
+  const withdrawn = await hold('holdWithdraw');
+  expect(withdrawn).toMatchObject({
+    withdrawn: 'hold',
     hold: { id: install.hold.id },
     stillHeld: [{ kind: 'trigger', receiptId, holds: [onProject.hold] }],
     waitingHosts: [],
   });
 
-  // An item allowed through the project hold cannot be held too until the allow is lifted.
+  // An item allowed through the project hold cannot be held too until the allow is withdrawn.
   expect(await hold('holdAllow', { project: 'archon', item: 'issue-1' })).toMatchObject({
     allows: [{ excepts: onProject.hold }],
     alreadySet: false,
@@ -341,7 +342,7 @@ test('a project hold outlives the install lift, which names it as what still kee
   });
 });
 
-test('a fire on a held item is not admitted by a drain, and starts once after the lift', async () => {
+test('a fire on a held item is not admitted by a drain, and starts once after the withdrawal', async () => {
   const { host, config } = await firedProject();
   const dispatched: string[] = [];
   const dispatch = async (requestId: string): Promise<null> => {
@@ -363,9 +364,10 @@ test('a fire on a held item is not admitted by a drain, and starts once after th
   expect(dispatched).toEqual([]);
   expect((await host.deps.store.getStartReceipt(receiptId))?.bindings[0]?.status).toBe('pending');
 
-  expect((await holdOp(host, 'holdLift', onItem)).status).toBe(0);
+  expect((await holdOp(host, 'holdWithdraw', onItem)).status).toBe(0);
   const admitted = (await host.deps.store.getStartReceipt(receiptId))?.bindings[0]?.disposition;
-  if (admitted?.status !== 'admitted') throw new Error('Expected the lift to admit the start');
+  if (admitted?.status !== 'admitted')
+    throw new Error('Expected the withdrawal to admit the start');
   expect(dispatched).toEqual([]);
   expect(queuedStarts().map(start => start.requestId)).toEqual([admitted.requestId]);
 });
@@ -407,14 +409,15 @@ test('an item hold set while a start is prepared refuses it at admission, under 
   expect(dispatched).toEqual([]);
   expect((await host.deps.store.getStartReceipt(receiptId))?.bindings[0]?.status).toBe('pending');
 
-  expect((await holdOp(host, 'holdLift', onItem)).status).toBe(0);
+  expect((await holdOp(host, 'holdWithdraw', onItem)).status).toBe(0);
   const admitted = (await host.deps.store.getStartReceipt(receiptId))?.bindings[0]?.disposition;
-  if (admitted?.status !== 'admitted') throw new Error('Expected the lift to admit the start');
+  if (admitted?.status !== 'admitted')
+    throw new Error('Expected the withdrawal to admit the start');
   expect(dispatched).toEqual([]);
   expect(queuedStarts().map(start => start.requestId)).toEqual([admitted.requestId]);
 });
 
-test('a lift whose start fails still lifts, exits 0, and reports a failure, not a drain', async () => {
+test('a withdrawal whose start fails still withdraws, exits 0, and reports a failure, not a drain', async () => {
   const { host, config } = await firedProject();
   const noDispatch = async (): Promise<null> => null;
   expect((await holdOp(host, 'holdSet', {})).status).toBe(0);
@@ -423,11 +426,11 @@ test('a lift whose start fails still lifts, exits 0, and reports a failure, not 
   );
 
   failNextHandOff(new Error('the executor did not start'));
-  const lifted = await holdOp(host, 'holdLift', {});
-  expect(lifted.status).toBe(0);
-  expect(lifted.json).toMatchObject({
+  const withdrawn = await holdOp(host, 'holdWithdraw', {});
+  expect(withdrawn.status).toBe(0);
+  expect(withdrawn.json).toMatchObject({
     ok: true,
-    lifted: 'hold',
+    withdrawn: 'hold',
     waitingHosts: ['host'],
     drainedHosts: [],
     failures: [{ hostId: 'host', error: expect.stringContaining('the executor did not start') }],
@@ -459,9 +462,27 @@ test('archon hold runs each operation from its argv', async () => {
     status: 0,
     json: { ok: true, holds: [{ id: 'install' }], allows: [{ target: { scope: 'project' } }] },
   });
-  expect(await archon('lift')).toMatchObject({ status: 0, json: { ok: true, lifted: 'hold' } });
-  expect(await archon('lift')).toMatchObject({
-    status: 2,
-    json: { ok: false, refusal: { code: 'nothing_to_lift' } },
+  expect(await archon('withdraw')).toMatchObject({
+    status: 0,
+    json: { ok: true, withdrawn: 'hold' },
   });
+  expect(await archon('withdraw')).toMatchObject({
+    status: 2,
+    json: { ok: false, refusal: { code: 'nothing_to_withdraw' } },
+  });
+});
+
+test('taking back a hold, a link or a priority has no spelling but withdraw', async () => {
+  for (const argv of [
+    ['hold', 'lift'],
+    ['link', 'end', '--link', 'x'],
+    ['item', 'priority-clear', '--project', 'p', '--item', 'i'],
+  ]) {
+    const { status, stdout } = await captureCli([...argv, '--json']);
+    expect(status).toBe(1);
+    expect(JSON.parse(stdout)).toMatchObject({
+      ok: false,
+      error: expect.stringContaining('withdraw'),
+    });
+  }
 });

@@ -191,43 +191,6 @@ export function answerRefusalReason(verdict: AnswerVerdict): string | undefined 
   }
 }
 
-/**
- * Whether the chat tool's list offers `item` to `actor`, narrowed to what they may act on, or
- * why it is withheld: nothing holds it (no run holds or left it, or its run is gone), or its
- * run is one they may not act for. The chat tool's list is the one surface that lists through
- * this rather than showing every item: an agent offered only what it can act on. Every other
- * read, `attentionGet` included, shows every item. The install's `no_waker` item names other users'
- * runs too, so it keeps only the continuations whose run the actor may act on.
- */
-export async function visibleAttentionItem(
-  deps: AttentionItemDeps,
-  item: AttentionQueueItem,
-  actor: RunActor
-): Promise<
-  | { kind: 'shown'; item: AttentionQueueItem; run: WorkflowRun }
-  | { kind: 'withheld'; why: 'nothing_holds' | 'not_permitted' }
-> {
-  if (item.kind !== 'no_waker') {
-    const permission = await answerPermission(deps, item, actor);
-    if (permission.kind === 'allowed') return { kind: 'shown', item, run: permission.run };
-    return {
-      kind: 'withheld',
-      why: permission.kind === 'forbidden' ? 'not_permitted' : 'nothing_holds',
-    };
-  }
-  const continuations: typeof item.continuations = [];
-  let run: WorkflowRun | undefined;
-  for (const continuation of item.continuations) {
-    const permission = await runPermission(deps, continuation.runId, actor);
-    if (permission.kind !== 'allowed') continue;
-    continuations.push(continuation);
-    run ??= permission.run;
-  }
-  return run === undefined
-    ? { kind: 'withheld', why: 'not_permitted' }
-    : { kind: 'shown', item: { ...item, continuations }, run };
-}
-
 /** Whether `actor` may answer for run `runId`: whoever started it, or an admin. */
 async function runPermission(
   deps: AttentionItemDeps,
@@ -239,7 +202,7 @@ async function runPermission(
   const run = await deps.queue.store.getWorkflowRun(runId);
   if (run === null) return { kind: 'run_deleted' };
   try {
-    await deps.operations.assertRunActionAllowed(run, actor, 'respond');
+    await deps.operations.assertRunActionAllowed(run, actor, 'answer');
     return { kind: 'allowed', run };
   } catch (error) {
     if (error instanceof RunActionForbiddenError)

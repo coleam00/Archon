@@ -222,14 +222,14 @@ describe('runAttention', () => {
     test('a paused run with nothing recorded is a malformed pause', () => {
       expect(runAttention({ id: 'run-1', status: 'paused', metadata: {} })).toMatchObject({
         kind: 'unreadable',
-        reason: 'malformed_gate',
+        reason: 'paused_without_wait',
       });
     });
   });
 
   test('an absent metadata bag on a paused run is unreadable, not silence', () => {
     const attention = runAttention({ id: 'run-1', status: 'paused' as WorkflowRunStatus });
-    expect(attention).toMatchObject({ kind: 'unreadable', reason: 'malformed_gate' });
+    expect(attention).toMatchObject({ kind: 'unreadable', reason: 'paused_without_wait' });
   });
 });
 

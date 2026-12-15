@@ -53,9 +53,6 @@ const WORKFLOW_RUN_FLAGS = [
   'internal-resume-run',
 ] as const satisfies Flags;
 
-/** The item writes that name their item by `--item <key>` or `--item-of <run-id>`. */
-const ITEM_TARGET = [CHAT, 'item', 'item-of'] as const satisfies Flags;
-
 /**
  * The non-global flags each command mode reads, by path: the words after `archon`. An operator
  * operation's flags are its declaration's (`operationFlags`), not listed here.
@@ -158,28 +155,20 @@ export const COMMAND_FLAGS: Readonly<Record<string, Flags>> = {
     'notices',
     'after',
   ],
-  'workflow change': [...ITEM_TARGET, 'change'],
   'workflow cleanup': ['retention', 'orphans', 'yes'],
-  'workflow end': [CHAT, 'item', 'as'],
   'workflow end-turn': [CHAT],
   'workflow event': [CHAT, 'run-id', 'type', 'data'],
   'workflow get': [CHAT, 'events', 'throughput'],
   'workflow items': [CHAT, 'limit', 'since', 'until', 'after'],
-  'workflow landing': [...ITEM_TARGET, 'branch', 'from', 'from-branch'],
-  'workflow link': [...ITEM_TARGET, 'kind', 'to', 'from', 'end', 'as'],
   'workflow list': ['full'],
   'workflow logs': [CHAT, 'follow', 'format'],
-  'workflow merged': [...ITEM_TARGET, 'change', 'at', 'commit'],
   'workflow notice': ['label'],
-  'workflow priority': [...ITEM_TARGET, 'clear'],
   'workflow reset-sessions': ['scope', 'node', 'yes'],
   'workflow result': [CHAT, 'project-of'],
-  'workflow rule': [CHAT, 'item', 'withdraw', 'as'],
   'workflow run': WORKFLOW_RUN_FLAGS,
   'workflow runs': [CHAT, 'all', 'status', 'limit', 'open', 'item', 'item-of', 'throughput'],
   'workflow status': [CHAT, 'events', 'all', 'lost'],
   'workflow test': [],
-  'workflow title': [...ITEM_TARGET, 'text'],
   'workflow types': ['out', 'check'],
   'workflow wait': [CHAT, 'item', 'timeout'],
   // The installed wake job runs `workflow wake --watch --json --sources <file>`.

@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import type { Codebase } from '../schemas/codebase';
-import { resolveAttentionProject } from './attention-queue';
+import { projectRefForCodebase, resolveAttentionProject } from './attention-queue';
 
 function codebase(id: string, name: string): Codebase {
   return {
@@ -45,5 +45,32 @@ describe('resolveAttentionProject', () => {
   test('an id selects one of two rows that share a name', async () => {
     const twin = codebase('twin-id', 'acme/web');
     expect((await resolve([acmeWeb, twin], 'twin-id')).codebaseId).toBe('twin-id');
+  });
+
+  test('a registered project key names its codebase, even where it differs from the name', async () => {
+    const key = projectRefForCodebase(webTools).key;
+    expect(key).not.toBe('web-tools');
+    expect(await resolve([acmeWeb, webTools], key)).toMatchObject({
+      key,
+      name: 'web-tools',
+      codebaseId: 'web-tools-id',
+    });
+  });
+
+  test('a project key two codebases share is refused, naming both ids', async () => {
+    const tools = { ...webTools, default_cwd: '/a/tools' };
+    const other = { ...codebase('other-id', 'other-tools'), default_cwd: '/b/tools' };
+    const key = projectRefForCodebase(tools).key;
+    expect(projectRefForCodebase(other).key).toBe(key);
+    const refusal = resolve([tools, other], key);
+    await expect(refusal).rejects.toThrow('web-tools-id');
+    await expect(refusal).rejects.toThrow('other-id');
+  });
+
+  test('a project key no codebase has names an unregistered project', async () => {
+    expect(await resolve([acmeWeb, webTools], 'acem/web')).toMatchObject({
+      key: 'acem/web',
+      codebaseId: null,
+    });
   });
 });

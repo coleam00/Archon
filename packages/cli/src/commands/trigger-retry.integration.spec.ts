@@ -25,9 +25,13 @@ import { route } from '../test-support/cli-route';
 const track = trackTempRoots();
 
 // Commits and publishes, then leaves its worktree on a branch of its own with unfinished
-// work in it, as the incident's builder did (the work keeps the worktree), and one ask.
+// work in it, as the incident's builder did (the work keeps the worktree), and one ask. It
+// declares `mutates_checkout: false`, which nothing checks at its end: a workflow that does
+// not declare it fails there instead (`checkout_off_branch`), so for one that does, the
+// hand-off refusal is what stops the next stage.
 const ASK_ASTRAY = `name: ask-astray
 description: Ask, leaving the worktree on another branch.
+mutates_checkout: false
 returns: { node: commit, asks: asks }
 nodes:
   - id: commit
@@ -293,8 +297,12 @@ describe('a linked start refused for a missing link, retried once the link exist
     expect(second).toMatchObject({ retries_receipt_id: refused?.id, status: 'rejected' });
     expect(second?.refusal).toContain('link_refused');
 
+    const [{ id: project }] = fixture.rows<{ id: string }>(
+      'SELECT id FROM remote_agent_codebases LIMIT 1'
+    );
     const linked = await fixture.cli(route.link, [
-      ...['workflow', 'link', '--item', 'order-1', '--kind', 'part_of', '--to', 'm1'],
+      ...['link', 'record', '--project', project, '--item', 'order-1', '--kind', 'part_of'],
+      ...['--to', 'm1'],
     ]);
     expect(linked.exitCode, linked.stderr).toBe(0);
     const fixed = await retry(fixture, second?.id ?? '');

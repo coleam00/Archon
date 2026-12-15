@@ -462,7 +462,15 @@ function staleTotals(reports: readonly StaleCleanupProject[]): CleanupStaleResul
 
 /** Remove eligible worktrees and containers by age. */
 const isolationCleanupStale = operation(operatorDeclarations.isolationCleanupStale, {
-  input: z.strictObject({ days: z.number().int().min(0) }),
+  input: z.strictObject({
+    days: z
+      .number()
+      .int()
+      .min(0)
+      .describe(
+        'Remove worktrees inactive for this many days or more, and containers created that long ago'
+      ),
+  }),
   result: cleanupStaleResultSchema,
   refusals: NO_REFUSALS,
   run: async (_deps, { days }) => {

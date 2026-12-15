@@ -101,7 +101,7 @@ export function eventWaitConformance(host: ConformanceHost): void {
         refused('not_event_wait', {
           message: expect.stringMatching(
             new RegExp(
-              `^Run ${runId} takes only abandon: .*archon workflow abandon --run ${runId}$`
+              `^Run ${runId} takes only abandon: .*runAbandon \\(on the CLI: \`archon workflow abandon --run ${runId}\`\\)\\.$`
             )
           ),
         })

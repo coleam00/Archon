@@ -183,19 +183,28 @@ interface HelpSlice {
  * The slice CLI positionals and the flags given with them name. A multi-word subcommand such
  * as `cleanup schedule` spans its words; otherwise the second positional is it. A flag beyond
  * the global ones, or a positional beyond the command's words, selects a mode as dispatch
- * selects it (`modeOf`); with neither, the help is the command's overview.
+ * selects it (`modeOf`); with neither, the help is the command's overview. So a slice always
+ * has entries: an unknown command names the global index; a word that names none of a command's
+ * subcommands names its overview and selects no mode; a command with no subcommands reads the
+ * word as its positional (`chat <message>`).
  */
 function sliceOf(
   positionals: readonly string[],
   values: Readonly<Record<string, unknown>>
 ): HelpSlice {
   const [command, ...rest] = positionals;
+  const entries = helpEntries.filter(e => e.command === command);
+  if (entries.length === 0)
+    return { command: undefined, subcommand: undefined, selected: undefined };
   const words = `${rest.join(' ')} `;
-  const spanned = helpEntries.find(
-    e =>
-      e.command === command && e.subcommand?.includes(' ') && words.startsWith(`${e.subcommand} `)
+  const spanned = entries.find(
+    e => e.subcommand?.includes(' ') && words.startsWith(`${e.subcommand} `)
   );
-  const subcommand = spanned?.subcommand ?? rest[0];
+  const word = spanned?.subcommand ?? rest[0];
+  const hasSubcommands = entries.some(e => e.subcommand !== undefined);
+  if (hasSubcommands && word !== undefined && !entries.some(e => e.subcommand === word))
+    return { command, subcommand: undefined, selected: undefined };
+  const subcommand = hasSubcommands ? word : undefined;
   const named = 1 + (subcommand?.split(' ').length ?? 0);
   const globals: readonly string[] = GLOBAL_FLAGS;
   const selects =

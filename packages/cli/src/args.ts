@@ -55,13 +55,12 @@ const commandArgOptions = {
   data: { type: 'string' },
   'data-file': { type: 'string' },
   reason: { type: 'string' },
-  text: { type: 'string' },
   occurrence: { type: 'string' },
   // Repeatable: `--choose a --choose b` answers a multi_select attention wait with both.
   choose: { type: 'string', multiple: true },
   // `workflow answer --recommended`: answer with the option the pause recommends.
   recommended: { type: 'boolean' },
-  // `workflow answer|rule|end|link|pause --as <name>`: the name the answerer declares.
+  // `workflow answer|pause --as <name>`: the name the answerer declares.
   as: { type: 'string' },
   // Repeatable attention-queue filter: `--label k=v`.
   label: { type: 'string', multiple: true },
@@ -90,9 +89,8 @@ const commandArgOptions = {
   detach: { type: 'boolean' },
   'no-wait': { type: 'boolean' },
   'no-item': { type: 'boolean' },
-  // `trigger fire --priority`, and `workflow priority --clear`.
+  // `trigger fire --priority`.
   priority: { type: 'boolean' },
-  clear: { type: 'boolean' },
   all: { type: 'boolean' },
   // `workflow status --lost`: only the runs whose recorded owner does not answer.
   lost: { type: 'boolean' },
@@ -148,22 +146,12 @@ const commandArgOptions = {
   host: { type: 'string' },
   'delivery-id': { type: 'string' },
   item: { type: 'string' },
-  // `workflow runs --item-of <run-id>`: read the item a run belongs to; `workflow link`,
-  // `merged`, `landing` and `change` write on it.
+  // `workflow runs --item-of <run-id>`: read the item a run belongs to.
   'item-of': { type: 'string' },
   // `workflow result <run-id> --project-of <run-id>`: read a run only in the project of this run.
   'project-of': { type: 'string' },
-  // `workflow rule --withdraw <ruling-id>`.
-  withdraw: { type: 'string' },
-  // `workflow merged --change <ref> --at <ISO> --commit <sha>`: the merge the forge reported;
-  // `workflow change --change <ref>`: the change proposed for the item.
-  change: { type: 'string' },
-  at: { type: 'string' },
-  commit: { type: 'string' },
-  // `workflow link --item <key> --kind <kind> --to <key>`, or `workflow link --end <link-id>`.
-  kind: { type: 'string' },
+  // `home backup-schedule install|run --to <dir>`.
   to: { type: 'string' },
-  end: { type: 'string' },
   // `update --ref <ref>`: the commit to update to. The attention operations declare it too.
   ref: { type: 'string' },
   inputs: { type: 'string' },

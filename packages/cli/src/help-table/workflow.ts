@@ -225,44 +225,26 @@ export const workflowHelp: HelpGroup = {
         },
       ],
     },
-    {
-      command: 'workflow',
-      subcommand: 'rule',
-      spec: 'workflow rule --item <key> -- <text>',
-      description:
-        "Record a ruling on an item of this project: a decision made without a question.\nEvery later read of the item shows it with the answers; prints the ruling's id",
-      scopedFlags: [
-        {
-          spec: '--withdraw <ruling-id>',
-          description: 'Withdraw a ruling instead; the record stays and says it was withdrawn',
-        },
-      ],
-    },
-    {
-      command: 'workflow',
-      subcommand: 'end',
-      spec: 'workflow end --item <key> -- <reason>',
-      description:
-        'End an item of this project: nothing more will happen on it. Its stop leaves attention and\nreads show who ended it and why; a newer run or start opens it again. Refused while anything\non the item is active or waiting, naming it',
-    },
-    {
-      command: 'workflow',
-      subcommand: 'link',
-      spec: 'workflow link --item <key> --kind <kind> --to <key>',
-      description:
-        "Record a link from one item of this project to another: depends_on, part_of or\nduplicate_of, read from --item to --to. Recording it again leaves one link; prints the link's id",
-      scopedFlags: [
-        {
-          spec: '--item-of <run-id>',
-          description:
-            'In place of --item: the item the run is on, in its own project; link it --to\nanother item, or --from another item to it',
-        },
-        {
-          spec: '--end <link-id>',
-          description: 'End a link instead; the record stays and says who ended it and when',
-        },
-      ],
-    },
+    operationEntry(
+      'rulingRecord',
+      'Record a ruling on an item: a decision made without a question. Every later read of the\nitem shows it with the answers; lists the starts already waiting on the item that will run\nwithout it, with how to stop each. Admin only\nA refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }'
+    ),
+    operationEntry(
+      'rulingWithdraw',
+      'Withdraw a ruling by its id; the record stays and says so. Lists the waiting starts that\nwill run with it still standing. Admin only\nA refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }'
+    ),
+    operationEntry(
+      'itemEnd',
+      'End an item: nothing more will happen on it. Its stop, and the refused starts on it now,\nleave attention and reads show who ended it and why; a new step, start or resume opens it again.\nRefused while anything on the item is active or waiting, naming it; needs --as. Admin only\nA refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }'
+    ),
+    operationEntry(
+      'linkRecord',
+      'Record a link from one item to another of the same project: depends_on, part_of or\nduplicate_of, read from --item to --to. Recording it again leaves one link. Admin only\nA refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }'
+    ),
+    operationEntry(
+      'linkWithdraw',
+      'Withdraw a link by its id; the record stays and says who withdrew it and when. Admin only\nA refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }'
+    ),
     {
       command: 'workflow',
       subcommand: 'items',
@@ -285,91 +267,34 @@ export const workflowHelp: HelpGroup = {
       description:
         "A run's returned result and outcome, read only in the project of the run\n--project-of names (archon:script runResult())",
     },
-    {
-      command: 'workflow',
-      subcommand: 'merged',
-      spec: 'workflow merged --item <key> --change <ref> --at <ISO>',
-      description:
-        "Record that an item's change merged, as the forge reported it. Recorded once:\na second report keeps the first",
-      scopedFlags: [
-        {
-          spec: '--item-of <run-id>',
-          description: 'In place of --item: the item the run is on, in its own project',
-        },
-        { spec: '--change <ref>', description: 'The merged change, such as its pull request URL' },
-        { spec: '--at <ISO>', description: 'When the forge says it merged' },
-        { spec: '--commit <sha>', description: 'The merge commit, when the forge reported one' },
-      ],
-    },
-    {
-      command: 'workflow',
-      subcommand: 'title',
-      spec: 'workflow title --item <key> --text <title>',
-      description:
-        'Set what an item is called. Every read of the item returns it beside the key.\nSetting it again replaces it',
-      scopedFlags: [
-        {
-          spec: '--item-of <run-id>',
-          description: 'In place of --item: the item the run is on, in its own project',
-        },
-        { spec: '--text <title>', description: 'The title' },
-      ],
-    },
-    {
-      command: 'workflow',
-      subcommand: 'landing',
-      spec: 'workflow landing --item <key> --branch <name> [--from <start-point>]',
-      description:
-        "Record the branch an item's change lands on. Every fresh run on the item, and on\nan item part_of it that records none, is cut from it and proposes against it.\nRecording again replaces it. With --from, first create the branch on the remote",
-      scopedFlags: [
-        {
-          spec: '--item-of <run-id>',
-          description: 'In place of --item: the item the run is on, in its own project',
-        },
-        { spec: '--branch <name>', description: 'The branch the item lands on' },
-        {
-          spec: '--from <start-point>',
-          description:
-            "Create the branch on the remote from this commit or branch (<remote>/main for the\nremote's tip) before recording; an existing branch is left as it is",
-        },
-      ],
-    },
+    operationEntry(
+      'itemMergeRecord',
+      "Record that an item's change merged, as the forge reported it. Recorded once: a second\nreport keeps the first; never creates the item. Admin only\nA refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }"
+    ),
+    operationEntry(
+      'landingRecord',
+      "Record the branch an item's change lands on. Every fresh run on the item, and on\nan item part_of it that records none, is cut from it and proposes against it.\nRecording again replaces it. With --from, first create the branch on the remote. Admin only\nA refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }"
+    ),
     operationEntry(
       'itemConfigSet',
       'Set the run config an item runs on from its next start; without --item, every open item\nof the project. Runs in progress and queued starts keep theirs, and are listed. Admin only\nA refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }'
     ),
-    {
-      command: 'workflow',
-      subcommand: 'change',
-      spec: 'workflow change --item <key> --change <ref>',
-      description:
-        "Record the change proposed for an item, such as its pull request URL. A run's end on\nthe item records a merge the forge reports for it, however it was merged.\nRecording again replaces it",
-      scopedFlags: [
-        {
-          spec: '--item-of <run-id>',
-          description: 'In place of --item: the item the run is on, in its own project',
-        },
-        { spec: '--change <ref>', description: 'The change, such as its pull request URL' },
-      ],
-    },
-    {
-      command: 'workflow',
-      subcommand: 'priority',
-      spec: 'workflow priority --item <key> [--clear]',
-      description:
-        'Give an item priority. Its queued starts, and those of items part_of it, go ahead of\nordinary queued starts on each resource at the next drain; a held slot is never taken',
-      scopedFlags: [
-        {
-          spec: '--item-of <run-id>',
-          description: 'In place of --item: the item the run is on, in its own project',
-        },
-        {
-          spec: '--clear',
-          description:
-            "Remove the item's own priority; one it has from a work order stays until\ncleared there",
-        },
-      ],
-    },
+    operationEntry(
+      'itemTitleSet',
+      'Set what an item is called, writing the item on first use. Every read of the item returns\nit beside the key. Setting it again replaces it. Admin only\nA refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }'
+    ),
+    operationEntry(
+      'itemPrioritySet',
+      'Give an item priority, writing the item on first use. Its queued starts, and those of items\npart_of it, go ahead of ordinary queued starts on each resource at the next drain; a held\nslot is never taken. Admin only\nA refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }'
+    ),
+    operationEntry(
+      'itemPriorityWithdraw',
+      "Remove an item's own priority; one it has from a work order it is part_of stays until\nwithdrawn there. Admin only\nA refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }"
+    ),
+    operationEntry(
+      'itemChangeRecord',
+      "Record the change proposed for an item, such as its pull request URL. A run's end on\nthe item records a merge the forge reports for it, however it was merged. Recording\nagain replaces it. Admin only\nA refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }"
+    ),
     {
       command: 'workflow',
       subcommand: 'notice',

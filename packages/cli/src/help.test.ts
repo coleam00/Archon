@@ -187,10 +187,16 @@ describe('help shows only flags the command accepts', () => {
     for (const entry of helpEntries) {
       const base = [entry.command, ...(entry.subcommand?.split(' ') ?? [])];
       const shown = new Set([...optionBlocks(base).values()].flat());
-      const selectors: [string[], Record<string, unknown>][] = [
-        [[...base, 'scratch'], {}],
-        ...[...shown].map((flag): [string[], Record<string, unknown>] => [base, { [flag]: 'x' }]),
-      ];
+      // A word after a command that has subcommands is an unknown subcommand, which dispatch
+      // refuses and which selects no mode (`trigger scratch`); elsewhere it is a positional.
+      const positional =
+        entry.subcommand !== undefined ||
+        !helpEntries.some(e => e.command === entry.command && e.subcommand !== undefined);
+      const selectors = [...shown].map((flag): [string[], Record<string, unknown>] => [
+        base,
+        { [flag]: 'x' },
+      ]);
+      if (positional) selectors.push([[...base, 'scratch'], {}]);
       for (const [argv, values] of selectors) {
         if (modeOf(argv, values) === undefined || rejectFlags(argv, values) !== undefined) continue;
         const accepted = acceptedOf(argv, values);
@@ -313,6 +319,22 @@ describe('CLI help output', () => {
       expect(`${scoped}\n`.split('\n').length).toBeGreaterThan(9);
     });
   }
+
+  it('widens a word that names no help entry to a slice that has entries', () => {
+    const cases: [readonly string[], Record<string, unknown>, string][] = [
+      [['workflow', 'bogus'], {}, renderHelp('workflow')],
+      // A flag beside the unknown subcommand selects no mode.
+      [['workflow', 'bogus'], { input: ['a=b'] }, renderHelp('workflow')],
+      [['bogus'], {}, renderHelp()],
+      // `chat` has no subcommands: its message is its positional.
+      [['chat', 'hello'], {}, renderHelp('chat')],
+    ];
+    for (const [positionals, values, expected] of cases) {
+      const rendered = renderHelpFor(positionals, values);
+      expect(rendered).toBe(expected);
+      expect(rendered).not.toMatch(/Commands:\n\n/);
+    }
+  });
 
   it('names no approve, reject or respond: a pause is decided only by answer --ref', () => {
     const workflowHelp = renderHelp('workflow');
@@ -681,8 +703,8 @@ Commands:
   hold allow --project <id|name|key> [--item <key>] [--reason <text>] [--data-file <path|->] [--as <name>] [--json]
                              Allow a project, or an --item in it, through every broader hold that keeps it,
                              then drain, so what that opens starts
-  hold lift [--project <id|name|key>] [--item <key>] [--data-file <path|->] [--json]
-                             Lift the hold, or the allows, on the install, a --project or an --item in it,
+  hold withdraw [--project <id|name|key>] [--item <key>] [--data-file <path|->] [--json]
+                             Withdraw the hold, or the allows, on the install, a --project or an --item in it,
                              then drain, so what it kept starts
   hold list [--data-file <path|->] [--json]
                              List every hold and every allow through one
@@ -750,42 +772,63 @@ Commands:
                              wait: attention takes labels
   workflow reset-sessions <workflow-name>
                              Delete persisted sessions for a workflow (omits --scope only with --yes; [--node <id>] [--json])
-  workflow rule --item <key> -- <text>
-                             Record a ruling on an item of this project: a decision made without a question.
-                             Every later read of the item shows it with the answers; prints the ruling's id
-  workflow end --item <key> -- <reason>
-                             End an item of this project: nothing more will happen on it. Its stop leaves attention and
-                             reads show who ended it and why; a newer run or start opens it again. Refused while anything
-                             on the item is active or waiting, naming it
-  workflow link --item <key> --kind <kind> --to <key>
-                             Record a link from one item of this project to another: depends_on, part_of or
-                             duplicate_of, read from --item to --to. Recording it again leaves one link; prints the link's id
+  ruling record --project <id|name|key> --item <key> --text <text> [--data-file <path|->] [--as <name>] [--json]
+                             Record a ruling on an item: a decision made without a question. Every later read of the
+                             item shows it with the answers; lists the starts already waiting on the item that will run
+                             without it, with how to stop each. Admin only
+                             A refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }
+  ruling withdraw --ruling <id> [--data-file <path|->] [--as <name>] [--json]
+                             Withdraw a ruling by its id; the record stays and says so. Lists the waiting starts that
+                             will run with it still standing. Admin only
+                             A refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }
+  item end --project <id|name|key> --item <key> --reason <text> [--data-file <path|->] [--as <name>] [--json]
+                             End an item: nothing more will happen on it. Its stop, and the refused starts on it now,
+                             leave attention and reads show who ended it and why; a new step, start or resume opens it again.
+                             Refused while anything on the item is active or waiting, naming it; needs --as. Admin only
+                             A refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }
+  link record --project <id|name|key> --item <key> --kind <depends_on|part_of|duplicate_of> --to <key> [--data-file <path|->] [--as <name>] [--json]
+                             Record a link from one item to another of the same project: depends_on, part_of or
+                             duplicate_of, read from --item to --to. Recording it again leaves one link. Admin only
+                             A refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }
+  link withdraw --link <id> [--project <id|name|key>] [--data-file <path|->] [--as <name>] [--json]
+                             Withdraw a link by its id; the record stays and says who withdrew it and when. Admin only
+                             A refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }
   workflow items             This project's items with a run started in a window (default the last 30 days),
                              each with all its runs, questions, answers and merge, ordered by item id
   workflow result <run-id> --project-of <run-id>
                              A run's returned result and outcome, read only in the project of the run
                              --project-of names (archon:script runResult())
-  workflow merged --item <key> --change <ref> --at <ISO>
-                             Record that an item's change merged, as the forge reported it. Recorded once:
-                             a second report keeps the first
-  workflow title --item <key> --text <title>
-                             Set what an item is called. Every read of the item returns it beside the key.
-                             Setting it again replaces it
-  workflow landing --item <key> --branch <name> [--from <start-point>]
+  item merge-record --project <id|name|key> --item <key> --change <ref> --at <ISO time> [--commit <sha>] [--data-file <path|->] [--json]
+                             Record that an item's change merged, as the forge reported it. Recorded once: a second
+                             report keeps the first; never creates the item. Admin only
+                             A refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }
+  landing record --project <id|name|key> --item <key> --branch <name> [--from <start-point>] [--data-file <path|->] [--json]
                              Record the branch an item's change lands on. Every fresh run on the item, and on
                              an item part_of it that records none, is cut from it and proposes against it.
-                             Recording again replaces it. With --from, first create the branch on the remote
+                             Recording again replaces it. With --from, first create the branch on the remote. Admin only
+                             A refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }
   workflow config --project <project> [--item <key>] --config <absolute path> [--data-file <path|->] [--as <name>] [--json]
                              Set the run config an item runs on from its next start; without --item, every open item
                              of the project. Runs in progress and queued starts keep theirs, and are listed. Admin only
                              A refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }
-  workflow change --item <key> --change <ref>
+  item title-set --project <id|name|key> --item <key> --title <title> [--data-file <path|->] [--json]
+                             Set what an item is called, writing the item on first use. Every read of the item returns
+                             it beside the key. Setting it again replaces it. Admin only
+                             A refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }
+  item priority-set --project <id|name|key> --item <key> [--data-file <path|->] [--json]
+                             Give an item priority, writing the item on first use. Its queued starts, and those of items
+                             part_of it, go ahead of ordinary queued starts on each resource at the next drain; a held
+                             slot is never taken. Admin only
+                             A refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }
+  item priority-withdraw --project <id|name|key> --item <key> [--data-file <path|->] [--json]
+                             Remove an item's own priority; one it has from a work order it is part_of stays until
+                             withdrawn there. Admin only
+                             A refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }
+  item change-record --project <id|name|key> --item <key> --change <ref> [--data-file <path|->] [--json]
                              Record the change proposed for an item, such as its pull request URL. A run's end on
-                             the item records a merge the forge reports for it, however it was merged.
-                             Recording again replaces it
-  workflow priority --item <key> [--clear]
-                             Give an item priority. Its queued starts, and those of items part_of it, go ahead of
-                             ordinary queued starts on each resource at the next drain; a held slot is never taken
+                             the item records a merge the forge reports for it, however it was merged. Recording
+                             again replaces it. Admin only
+                             A refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }
   workflow notice <text>     Inside a workflow node: say what the run did, for whoever watches attention
                              with --notices. Never pauses the run and cannot be answered
   workflow event emit        Emit a workflow event into a run
@@ -824,7 +867,7 @@ Commands:
   plugin list                Show installed plugins with tag and commit
   doctor                     Verify installed provider diagnostics, DB, and adapters
   update                     Update a source, quick-installer or Homebrew install: hold new starts, wait for live runs,
-                             back up, move to the new code, check, and lift only the hold it set; Docker is told what to run
+                             back up, move to the new code, check, and withdraw only the hold it set; Docker is told what to run
   auth github                Connect your GitHub identity via device flow (multi-user installs)
   ai key set <provider>      Connect an AI provider API key (multi-user installs; key read from prompt/stdin)
   ai login <provider>        Connect a Claude, ChatGPT/Codex, or Copilot subscription
@@ -892,8 +935,8 @@ Options:
   --verbose, -v              Show debug-level logs (on stderr; on stdout for serve)
   --json                     Output machine-readable JSON (list/status/get/artifacts/wait/attention/runs/answer/cancel/pause/abandon/resume, project list/add/config)
   --events                   For verbose JSON status/get: output raw event rows instead of node summaries
-  --as <name>                For 'workflow answer/rule/end/link': the name the answerer declares for itself,
-                             recorded with an attention wait's answer, a ruling, an end or a link as a claim (never checked)
+  --as <name>                For 'workflow answer': the name the answerer declares for itself,
+                             recorded with an attention wait's answer as a claim (never checked)
   --detach                   Run 'workflow run' in a detached background child
   --no-wait                  For 'workflow run': refuse instead of waiting, naming the holding run when another run
                              holds the checkout or another run of the workflow on the same --item is not terminal,
@@ -901,7 +944,7 @@ Options:
   --lost                     For 'workflow status': show only active runs reported unreachable: their recorded owner on this host does not answer
   --all                      For 'workflow status/runs': list across all projects (ignore cwd scope)
   --status <status>          For 'workflow runs': filter to one status (running, completed, failed, ...)
-  --item <key>               The item a 'workflow run' or 'trigger fire' start belongs to; for 'workflow runs': read the item's runs, open questions and answers; for 'workflow rule': the item the ruling is on; for 'workflow end': the item to end; for 'workflow merged': the item whose change merged; for 'workflow landing': the item whose landing branch is recorded; for 'workflow change': the item whose change is recorded; for 'workflow title': the item the title is set on; for 'workflow priority': the item to give priority or clear it on; for 'workflow link': the item the link is from; for 'workflow wait': the item whose runs to wait on
+  --item <key>               The item a 'workflow run' or 'trigger fire' start belongs to; for 'workflow runs': read the item's runs, open questions and answers; for 'workflow wait': the item whose runs to wait on
   --no-item                  For 'trigger fire': start the run on no item instead of inheriting the firing run's item
   --priority                 For 'trigger fire': give the start's item priority once, when the fire is accepted
   --open                     For 'workflow runs': the open-work inbox — failed runs nothing has adopted or superseded; items whose end holds are left out
@@ -953,11 +996,6 @@ Examples:
   archon plugin add coleam00/Archon/plugins/forge-github
 
 `;
-
-  it("lists --item and --change in 'workflow change --help'", () => {
-    expect(scopedHelpOptions(['workflow', 'change'])).toContain('--item <key>');
-    expect(scopedHelpOptions(['workflow', 'change'])).toContain('--change <ref>');
-  });
 
   it('advertises throughput on the two run-history views', () => {
     expect(scopedHelpOptions(['workflow', 'get'])).toContain('--throughput');

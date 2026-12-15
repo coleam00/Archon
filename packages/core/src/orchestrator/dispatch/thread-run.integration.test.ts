@@ -55,20 +55,25 @@ test("a thread run's questions reach the thread", async () => {
 }, 60_000);
 
 /**
- * The real provider with its turn scripted, standing in for the model: every turn lists the
- * attention queue through the chat's `attention` tool and approves the first item.
+ * The real provider with its turn scripted, standing in for the model: every turn reads the
+ * attention queue through the chat's `attentionFeed` tool and approves the first item through
+ * `attentionAnswer`, both generated from the operator table.
  */
 function agentApprovingFirstItem(replies: string[]): IAgentProvider {
   const provider = providerAdmission.getAgentProvider('claude');
   spyOn(provider, 'sendQuery').mockImplementation(
     async function* (_prompt, _cwd, _session, options) {
-      const tool = options?.nativeTools?.find((t: NativeTool) => t.name === 'attention');
-      if (!tool) throw new Error('the chat turn has no attention tool');
-      const listed = await tool.handler({ action: 'list' });
-      replies.push(listed);
-      const ref = /"ref": "([^"]+)"/.exec(listed)?.[1];
-      if (ref === undefined) throw new Error(`no attention item listed: ${listed}`);
-      replies.push(await tool.handler({ action: 'answer', item: ref, choose: '["approve"]' }));
+      const tool = (name: string): NativeTool => {
+        const found = options?.nativeTools?.find((t: NativeTool) => t.name === name);
+        if (!found) throw new Error(`the chat turn has no ${name} tool`);
+        return found;
+      };
+      const feed = JSON.parse(await tool('attentionFeed').handler({})) as {
+        items: { ref: string }[];
+      };
+      const ref = feed.items[0]?.ref;
+      if (ref === undefined) throw new Error(`no attention item listed: ${JSON.stringify(feed)}`);
+      replies.push(await tool('attentionAnswer').handler({ ref, choose: ['approve'] }));
       yield { type: 'agent_message_chunk', text: 'Approved.' };
       yield { type: 'result', sessionId: 'session-1' };
     }
@@ -76,7 +81,7 @@ function agentApprovingFirstItem(replies: string[]): IAgentProvider {
   return provider;
 }
 
-test("the run's starter answers its attention wait through the chat's attention tool", async () => {
+test("the run's starter answers its attention wait through the chat's operation tools", async () => {
   const thread = await openThread();
   await thread.type('/workflow run gated');
   const run = await runOf('gated');
@@ -93,13 +98,13 @@ test("the run's starter answers its attention wait through the chat's attention 
   }
 
   // Answered as the thread's user, at the pause the run is on, through the shared operation.
-  expect(replies.at(-1)).not.toContain('attention error');
+  expect(JSON.parse(replies.at(-1) ?? '')).toMatchObject({ ok: true, runId: run.id });
   const answered = (await createWorkflowDeps().store.listWorkflowEvents(run.id)).find(
     event => event.event_type === 'wait_answered'
   );
   expect(answered).toMatchObject({
     step_name: 'review',
-    data: { via: 'attention_tool', answer: { decision: 'approve' } },
+    data: { via: 'chat_tool', answer: { decision: 'approve' } },
   });
   await thread.settled();
   await operations.abandonWorkflow(run.id, starter(thread.userId));

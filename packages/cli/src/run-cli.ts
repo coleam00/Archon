@@ -397,7 +397,7 @@ const NO_GIT_COMMANDS = [
 ];
 
 /** Item reads and writes that take their item and project from `--item-of <run-id>`. */
-const ITEM_OF_SUBCOMMANDS = ['runs', 'link', 'merged', 'landing', 'change', 'title', 'priority'];
+const ITEM_OF_SUBCOMMANDS = ['runs'];
 
 /**
  * Reads of one run by id. A full run id names one run in the whole store, and
@@ -577,26 +577,10 @@ async function dispatchGatedCommand(
           return await workflowRoutes.runWorkflowEvent(route);
         case 'notice':
           return await workflowRoutes.runWorkflowNotice(route);
-        case 'rule':
-          return await workflowRoutes.runWorkflowRule(route);
-        case 'end':
-          return await workflowRoutes.runWorkflowEnd(route);
         case 'items':
           return await workflowRoutes.runWorkflowItems(route);
         case 'result':
           return await workflowRoutes.runWorkflowResult(route);
-        case 'merged':
-          return await workflowRoutes.runWorkflowMerged(route);
-        case 'landing':
-          return await workflowRoutes.runWorkflowLanding(route);
-        case 'change':
-          return await workflowRoutes.runWorkflowChange(route);
-        case 'title':
-          return await workflowRoutes.runWorkflowTitle(route);
-        case 'priority':
-          return await workflowRoutes.runWorkflowPriority(route);
-        case 'link':
-          return await workflowRoutes.runWorkflowLink(route);
         default:
           return await workflowRoutes.runUnknownWorkflowSubcommand(route);
       }

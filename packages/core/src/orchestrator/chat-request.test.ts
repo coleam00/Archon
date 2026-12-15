@@ -1,5 +1,6 @@
 // @archon-test-isolated
 /** Covers chat-request.ts, directly and through `handleMessage`; shared mocks live in `../test/orchestrator-agent-harness`. */
+import { unusedOperatorDeps } from '../test/operator-deps';
 import { mock, describe, test, expect, beforeEach } from 'bun:test';
 import { mkdir, mkdtemp, readdir, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -117,7 +118,10 @@ describe('chat turn credential delivery', () => {
       { provider: 'anthropic', cred: { kind: 'api_key', apiKey: 'ant-key' } },
       { provider: 'openrouter', cred: { kind: 'api_key', apiKey: 'or-key' } },
     ]);
-    await handleMessage(makePlatform(), 'conv-1', 'hello there', { actor: operator });
+    await handleMessage(makePlatform(), 'conv-1', 'hello there', {
+      operatorDeps: unusedOperatorDeps,
+      actor: operator,
+    });
     const options = turnOptions();
     expect(options?.env).toMatchObject({ ANTHROPIC_API_KEY: 'ant-key' });
     expect(options?.env?.OPENROUTER_API_KEY).toBeUndefined();
@@ -142,7 +146,10 @@ describe('chat turn credential delivery', () => {
         },
       },
     ]);
-    await handleMessage(makePlatform(), 'conv-1', 'hello', { actor: operator });
+    await handleMessage(makePlatform(), 'conv-1', 'hello', {
+      operatorDeps: unusedOperatorDeps,
+      actor: operator,
+    });
     expect(deliveredPiCredentials()).toEqual([
       {
         vendor: 'openai',
@@ -168,7 +175,10 @@ describe('chat turn credential delivery', () => {
       },
     ];
     mockStoredProviderCredentials.mockResolvedValue(stored('sub-access', 'sub-refresh'));
-    await handleMessage(makePlatform(), 'conv-1', 'hello', { actor: operator });
+    await handleMessage(makePlatform(), 'conv-1', 'hello', {
+      operatorDeps: unusedOperatorDeps,
+      actor: operator,
+    });
     // The store refreshed the grant after the turn was delivered, as another turn would.
     mockStoredProviderCredentials.mockResolvedValue(stored('rotated-access', 'rotated-refresh'));
     expect(await turnOptions()?.currentUserCredential?.('openai')).toEqual({
@@ -196,7 +206,10 @@ describe('chat turn credential delivery', () => {
         cred: { kind: 'oauth', oauthApiKey: 'sub-access', rawCreds: { access: 'sub-access' } },
       },
     ]);
-    await handleMessage(makePlatform(), 'conv-1', 'hello', { actor: operator });
+    await handleMessage(makePlatform(), 'conv-1', 'hello', {
+      operatorDeps: unusedOperatorDeps,
+      actor: operator,
+    });
     expect(mockSendQuery).not.toHaveBeenCalled();
   });
 
@@ -212,7 +225,10 @@ describe('chat turn credential delivery', () => {
         },
       },
     ]);
-    await handleMessage(makePlatform(), 'conv-1', 'hello', { actor: operator });
+    await handleMessage(makePlatform(), 'conv-1', 'hello', {
+      operatorDeps: unusedOperatorDeps,
+      actor: operator,
+    });
     expect(turnOptions()?.env?.COPILOT_GITHUB_TOKEN).toBeUndefined();
     expect(deliveredPiCredentials()).toEqual([
       {
@@ -245,7 +261,10 @@ describe('chat turn credential delivery', () => {
     process.env.PI_CODING_AGENT_DIR = join(scratch, 'pi-agent');
     try {
       await mkdir(process.env.TMPDIR);
-      await handleMessage(makePlatform(), 'conv-1', 'hello', { actor: operator });
+      await handleMessage(makePlatform(), 'conv-1', 'hello', {
+        operatorDeps: unusedOperatorDeps,
+        actor: operator,
+      });
       expect(turnOptions()?.userCredentials).toHaveLength(1);
       const files = (await readdir(scratch, { recursive: true, withFileTypes: true })).filter(
         entry => entry.isFile()
@@ -279,7 +298,10 @@ describe('chat turn credential delivery', () => {
       },
     ]);
     const platform = makePlatform();
-    await handleMessage(platform, 'conv-1', 'hello there', { actor: operator });
+    await handleMessage(platform, 'conv-1', 'hello there', {
+      operatorDeps: unusedOperatorDeps,
+      actor: operator,
+    });
     // generateAndSetTitle(convId, msg, provider, cwd, workflowName, titleOptions)
     const titleOptions = mockGenerateAndSetTitle.mock.calls[0]?.[5];
     expect(titleOptions?.env).toMatchObject({ CLAUDE_CODE_OAUTH_TOKEN: 'sk-ant-oat01-x' });
@@ -294,7 +316,10 @@ describe('chat turn credential delivery', () => {
       { provider: 'openai', status: { state: 'unusable', source: 'archon', evidence: 'Revoked.' } },
       { provider: 'anthropic', cred: { kind: 'api_key', apiKey: 'ant-key' } },
     ]);
-    await handleMessage(makePlatform(), 'conv-1', 'hello', { actor: operator });
+    await handleMessage(makePlatform(), 'conv-1', 'hello', {
+      operatorDeps: unusedOperatorDeps,
+      actor: operator,
+    });
     expect(mockSendQuery).toHaveBeenCalledTimes(1);
     const env = turnOptions()?.env ?? {};
     expect(env.ANTHROPIC_API_KEY).toBe('ant-key');
@@ -308,7 +333,10 @@ describe('chat turn credential delivery', () => {
     mockStoredProviderCredentials.mockRejectedValue(new Error('db gone'));
     const platform = makePlatform();
     await expect(
-      handleMessage(platform, 'conv-1', 'hello', { actor: operator })
+      handleMessage(platform, 'conv-1', 'hello', {
+        operatorDeps: unusedOperatorDeps,
+        actor: operator,
+      })
     ).resolves.toBeUndefined();
     expect(mockSendQuery).not.toHaveBeenCalled();
   });
@@ -327,7 +355,10 @@ describe('chat turn credential delivery', () => {
       },
     ]);
     const platform = makePlatform();
-    await handleMessage(platform, 'conv-1', 'hello', { actor: operator });
+    await handleMessage(platform, 'conv-1', 'hello', {
+      operatorDeps: unusedOperatorDeps,
+      actor: operator,
+    });
     expect(mockSendQuery).not.toHaveBeenCalled();
     const sent = sentText(platform);
     expect(sent).toContain('archon ai login openai');
@@ -347,7 +378,10 @@ describe('chat turn credential delivery', () => {
       },
     ]);
     const platform = makePlatform();
-    await handleMessage(platform, 'conv-1', 'hello', { actor: operator });
+    await handleMessage(platform, 'conv-1', 'hello', {
+      operatorDeps: unusedOperatorDeps,
+      actor: operator,
+    });
     expect(mockSendQuery).not.toHaveBeenCalled();
     expect(sentText(platform)).toContain(
       'Your connected anthropic credential cannot be used: The vendor rejected the refresh.'
@@ -362,7 +396,10 @@ describe('chat turn credential delivery', () => {
       },
     ]);
     const platform = makePlatform();
-    await handleMessage(platform, 'conv-1', 'hello', { actor: operator });
+    await handleMessage(platform, 'conv-1', 'hello', {
+      operatorDeps: unusedOperatorDeps,
+      actor: operator,
+    });
     expect(mockSendQuery).not.toHaveBeenCalled();
     expect(sentText(platform)).toContain('The vendor timed out. Try again in a moment');
   });
@@ -380,7 +417,10 @@ describe('chat turn credential delivery', () => {
       },
     ]);
     const platform = makePlatform();
-    await handleMessage(platform, 'conv-1', 'hello there', { actor: operator });
+    await handleMessage(platform, 'conv-1', 'hello there', {
+      operatorDeps: unusedOperatorDeps,
+      actor: operator,
+    });
     expect(mockGenerateAndSetTitle).not.toHaveBeenCalled();
     expect(mockSendQuery).toHaveBeenCalledTimes(1);
   });
@@ -399,7 +439,10 @@ describe('chat turn credential delivery', () => {
       { provider: 'openai', status: { state: 'unusable', source: 'archon', evidence: 'Revoked.' } },
     ]);
     const platform = makePlatform();
-    await handleMessage(platform, 'conv-1', 'hello there', { actor: operator });
+    await handleMessage(platform, 'conv-1', 'hello there', {
+      operatorDeps: unusedOperatorDeps,
+      actor: operator,
+    });
     expect(mockSendQuery).toHaveBeenCalledTimes(1);
     expect(mockGenerateAndSetTitle).toHaveBeenCalledTimes(1);
     expect(mockGenerateAndSetTitle.mock.calls[0]?.[2]).toBe('ghost');
@@ -413,7 +456,10 @@ describe('chat turn credential delivery', () => {
       },
     ]);
     const platform = makePlatform();
-    await handleMessage(platform, 'conv-1', 'hello', { actor: operator });
+    await handleMessage(platform, 'conv-1', 'hello', {
+      operatorDeps: unusedOperatorDeps,
+      actor: operator,
+    });
     expect(mockSendQuery).toHaveBeenCalledTimes(1);
   });
 
@@ -434,7 +480,10 @@ describe('chat turn credential delivery', () => {
         large: { provider: 'claude', model: userId === 'sender-2' ? 'sonnet' : 'haiku' },
       },
     }));
-    await handleMessage(makePlatform(), 'conv-1', 'hello', { actor });
+    await handleMessage(makePlatform(), 'conv-1', 'hello', {
+      operatorDeps: unusedOperatorDeps,
+      actor,
+    });
     const requestOptions = mockSendQuery.mock.calls[0]?.[3] as {
       env?: Record<string, string>;
       model?: string;
@@ -463,7 +512,10 @@ describe('per-user AI prefs in chat + tier-fallback nudge', () => {
     mockLogger.info.mockClear();
 
     const platform = makePlatform();
-    await handleMessage(platform, 'conv-1', 'Hello', { actor: operator });
+    await handleMessage(platform, 'conv-1', 'Hello', {
+      operatorDeps: unusedOperatorDeps,
+      actor: operator,
+    });
 
     expect(chatDispatchLogs()[0]?.provider).toBe('codex');
   });
@@ -477,7 +529,10 @@ describe('per-user AI prefs in chat + tier-fallback nudge', () => {
     mockLogger.info.mockClear();
 
     const platform = makePlatform();
-    await handleMessage(platform, 'conv-1', 'Hello', { actor: operator });
+    await handleMessage(platform, 'conv-1', 'Hello', {
+      operatorDeps: unusedOperatorDeps,
+      actor: operator,
+    });
 
     expect(mockRequireUserAiPrefs).not.toHaveBeenCalled();
     expect(chatDispatchLogs()[0]?.provider).toBe('codex');
@@ -493,7 +548,10 @@ describe('per-user AI prefs in chat + tier-fallback nudge', () => {
     mockLogger.info.mockClear();
 
     const platform = makePlatform();
-    await handleMessage(platform, 'conv-1', 'secret prompt text', { actor: operator });
+    await handleMessage(platform, 'conv-1', 'secret prompt text', {
+      operatorDeps: unusedOperatorDeps,
+      actor: operator,
+    });
 
     const logs = chatDispatchLogs();
     expect(logs).toHaveLength(1);
@@ -522,7 +580,10 @@ describe('per-user AI prefs in chat + tier-fallback nudge', () => {
       mockRequireUserAiPrefs.mockRejectedValueOnce(error());
 
       const platform = makePlatform();
-      await handleMessage(platform, 'conv-1', 'Hello', { actor: operator });
+      await handleMessage(platform, 'conv-1', 'Hello', {
+        operatorDeps: unusedOperatorDeps,
+        actor: operator,
+      });
 
       expect(mockSendQuery).not.toHaveBeenCalled();
       const sent = JSON.stringify((platform.sendMessage as ReturnType<typeof mock>).mock.calls);
@@ -542,7 +603,10 @@ describe('per-user AI prefs in chat + tier-fallback nudge', () => {
     });
     mockGenerateAndSetTitle.mockClear();
 
-    await handleMessage(makePlatform(), 'conv-1', 'Hello', { actor: operator });
+    await handleMessage(makePlatform(), 'conv-1', 'Hello', {
+      operatorDeps: unusedOperatorDeps,
+      actor: operator,
+    });
 
     expect(mockSendQuery).toHaveBeenCalledTimes(1);
     expect(mockGenerateAndSetTitle).not.toHaveBeenCalled();
@@ -556,6 +620,7 @@ describe('per-user AI prefs in chat + tier-fallback nudge', () => {
     );
     const platform = makePlatform();
     await handleMessage(platform, 'conv-1', 'Hello', {
+      operatorDeps: unusedOperatorDeps,
       actor: { kind: 'unresolved', error: new Error('db down') },
     });
     expect(mockSendQuery).not.toHaveBeenCalled();
@@ -586,8 +651,14 @@ describe('per-user AI prefs in chat + tier-fallback nudge', () => {
 
     try {
       const platform = makePlatform();
-      await handleMessage(platform, 'conv-nudge-dedup', 'Hello', { actor: operator });
-      await handleMessage(platform, 'conv-nudge-dedup', 'Hello again', { actor: operator });
+      await handleMessage(platform, 'conv-nudge-dedup', 'Hello', {
+        operatorDeps: unusedOperatorDeps,
+        actor: operator,
+      });
+      await handleMessage(platform, 'conv-nudge-dedup', 'Hello again', {
+        operatorDeps: unusedOperatorDeps,
+        actor: operator,
+      });
 
       const sendCalls = (platform.sendMessage as ReturnType<typeof mock>).mock.calls as unknown as [
         string,
@@ -623,7 +694,10 @@ describe('per-user AI prefs in chat + tier-fallback nudge', () => {
     }));
 
     const platform = makePlatform();
-    await handleMessage(platform, 'conv-user-large', 'Hello', { actor: operator });
+    await handleMessage(platform, 'conv-user-large', 'Hello', {
+      operatorDeps: unusedOperatorDeps,
+      actor: operator,
+    });
 
     const sendCalls = (platform.sendMessage as ReturnType<typeof mock>).mock.calls as unknown as [
       string,

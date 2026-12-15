@@ -92,6 +92,12 @@ describe('a fire refused before launch, retried', () => {
     // Executed as its detached executor would be, with the provider's credential.
     const [queued] = queuedStarts();
     expect(queuedStarts()).toHaveLength(1);
+    // Prepared is not run: the result names the run admission made, which has not run yet.
+    expect(JSON.parse(fixed.stdout).start.bindings[0].disposition).toEqual({
+      status: 'admitted',
+      requestId: queued?.requestId,
+      runId: queued?.requestId,
+    });
     const executed = await attempt(route.trigger, [
       ...['trigger', 'execute', queued?.requestId ?? '', '--host', queued?.hostId ?? ''],
     ]);

@@ -1,5 +1,6 @@
 // @archon-test-isolated
 /** Covers project-commands.ts through `handleMessage`; shared mocks live in `../test/orchestrator-agent-harness`. */
+import { unusedOperatorDeps } from '../test/operator-deps';
 import { ActiveContainerEnvironmentsError } from '../db/codebase-delete-error';
 import { mock, describe, test, expect, beforeEach, spyOn } from 'bun:test';
 import { mkdir, mkdtemp } from 'fs/promises';
@@ -72,7 +73,10 @@ describe('handleMessage — /setproject dispatch', () => {
   for (const name of ['none', 'clear', '-']) {
     test(`selects a project literally named ${name}`, async () => {
       mockListCodebases.mockResolvedValue([makeNamedCodebase(name)]);
-      await handleMessage(makePlatform(), 'conv-1', `/setproject ${name}`, { actor: operator });
+      await handleMessage(makePlatform(), 'conv-1', `/setproject ${name}`, {
+        operatorDeps: unusedOperatorDeps,
+        actor: operator,
+      });
       expect(mockSelectConversationProject).toHaveBeenCalledWith(
         expect.any(String),
         `id-${name}`,
@@ -98,7 +102,10 @@ describe('handleMessage — /setproject dispatch', () => {
     );
     mockListCodebases.mockImplementation(() => Promise.resolve([makeNamedCodebase(name)]));
 
-    await handleMessage(makePlatform(), 'conv-1', `/setproject ${arg}`, { actor: operator });
+    await handleMessage(makePlatform(), 'conv-1', `/setproject ${arg}`, {
+      operatorDeps: unusedOperatorDeps,
+      actor: operator,
+    });
 
     expect(mockSelectConversationProject).toHaveBeenCalledWith('db-conv-1', `id-${name}`, 'clear');
   });
@@ -122,7 +129,10 @@ describe('handleMessage — /setproject dispatch', () => {
     );
 
     const platform = makePlatform();
-    await handleMessage(platform, '40865006', '/setproject my-app', { actor: operator });
+    await handleMessage(platform, '40865006', '/setproject my-app', {
+      operatorDeps: unusedOperatorDeps,
+      actor: operator,
+    });
 
     expect(mockSelectConversationProject).toHaveBeenCalledWith('db-hex-id', 'id-my-app', 'clear');
     // The reply still goes to the platform conversation id.
@@ -143,7 +153,10 @@ describe('handleMessage — /setproject dispatch', () => {
     );
 
     const platform = makePlatform();
-    await handleMessage(platform, 'conv-1', '/setproject my-app', { actor: operator });
+    await handleMessage(platform, 'conv-1', '/setproject my-app', {
+      operatorDeps: unusedOperatorDeps,
+      actor: operator,
+    });
 
     // The race is benign: the command still completes and reports success.
     const sent = (platform.sendMessage as ReturnType<typeof mock>).mock.calls
@@ -161,7 +174,10 @@ describe('handleMessage — /setproject dispatch', () => {
     mockGetActiveSession.mockImplementation(() => Promise.reject(new Error('db hiccup')));
 
     const platform = makePlatform();
-    await handleMessage(platform, 'conv-1', '/setproject my-app', { actor: operator });
+    await handleMessage(platform, 'conv-1', '/setproject my-app', {
+      operatorDeps: unusedOperatorDeps,
+      actor: operator,
+    });
 
     expect(mockUpdateConversation).not.toHaveBeenCalled();
     expect(mockSelectConversationProject).not.toHaveBeenCalled();
@@ -180,7 +196,10 @@ describe('handleMessage — /setproject dispatch', () => {
     mockDeactivateSession.mockImplementation(() => Promise.reject(new Error('db exploded')));
 
     const platform = makePlatform();
-    await handleMessage(platform, 'conv-1', '/setproject my-app', { actor: operator });
+    await handleMessage(platform, 'conv-1', '/setproject my-app', {
+      operatorDeps: unusedOperatorDeps,
+      actor: operator,
+    });
 
     // Deactivation runs before the rebind, so the conversation stays untouched.
     expect(mockUpdateConversation).not.toHaveBeenCalled();
@@ -210,7 +229,10 @@ describe('handleMessage — /setproject dispatch', () => {
     mockListCodebases.mockImplementation(() => Promise.resolve([cb]));
 
     const platform = makePlatform();
-    await handleMessage(platform, 'conv-1', '/setproject my-app', { actor: operator });
+    await handleMessage(platform, 'conv-1', '/setproject my-app', {
+      operatorDeps: unusedOperatorDeps,
+      actor: operator,
+    });
 
     const sent = (platform.sendMessage as ReturnType<typeof mock>).mock.calls
       .map(c => String(c[1]))
@@ -225,7 +247,10 @@ describe('handleMessage — /setproject dispatch', () => {
     );
 
     const platform = makePlatform();
-    await handleMessage(platform, 'conv-1', '/setproject nonexistent', { actor: operator });
+    await handleMessage(platform, 'conv-1', '/setproject nonexistent', {
+      operatorDeps: unusedOperatorDeps,
+      actor: operator,
+    });
 
     expect(mockUpdateConversation).not.toHaveBeenCalled();
     expect(mockSelectConversationProject).not.toHaveBeenCalled();
@@ -239,7 +264,10 @@ describe('handleMessage — /setproject dispatch', () => {
     mockListCodebases.mockImplementation(() => Promise.resolve([]));
 
     const platform = makePlatform();
-    await handleMessage(platform, 'conv-1', '/setproject anything', { actor: operator });
+    await handleMessage(platform, 'conv-1', '/setproject anything', {
+      operatorDeps: unusedOperatorDeps,
+      actor: operator,
+    });
 
     expect(mockUpdateConversation).not.toHaveBeenCalled();
     expect(mockSelectConversationProject).not.toHaveBeenCalled();
@@ -249,7 +277,10 @@ describe('handleMessage — /setproject dispatch', () => {
 
   test('returns usage message when no args', async () => {
     const platform = makePlatform();
-    await handleMessage(platform, 'conv-1', '/setproject', { actor: operator });
+    await handleMessage(platform, 'conv-1', '/setproject', {
+      operatorDeps: unusedOperatorDeps,
+      actor: operator,
+    });
 
     expect(mockUpdateConversation).not.toHaveBeenCalled();
     expect(mockSelectConversationProject).not.toHaveBeenCalled();
@@ -273,7 +304,10 @@ describe('handleMessage — /update-project dispatch', () => {
 
   test('reports success with old and new path', async () => {
     const platform = makePlatform();
-    await handleMessage(platform, 'conv-1', '/update-project my-app /', { actor: operator });
+    await handleMessage(platform, 'conv-1', '/update-project my-app /', {
+      operatorDeps: unusedOperatorDeps,
+      actor: operator,
+    });
 
     expect(mockUpdateCodebase).toHaveBeenCalledWith(
       expect.objectContaining({ id: 'id-my-app', name: 'my-app' }),
@@ -292,7 +326,10 @@ describe('handleMessage — /update-project dispatch', () => {
     );
 
     const platform = makePlatform();
-    await handleMessage(platform, 'conv-1', '/update-project my-app /', { actor: operator });
+    await handleMessage(platform, 'conv-1', '/update-project my-app /', {
+      operatorDeps: unusedOperatorDeps,
+      actor: operator,
+    });
 
     const msg = (platform.sendMessage as ReturnType<typeof mock>).mock.calls[0]?.[1] as string;
     expect(msg).toContain('removed');
@@ -304,7 +341,10 @@ describe('handleMessage — /update-project dispatch', () => {
     mockUpdateCodebase.mockImplementation(() => Promise.reject(new Error('connection refused')));
 
     const platform = makePlatform();
-    await handleMessage(platform, 'conv-1', '/update-project my-app /', { actor: operator });
+    await handleMessage(platform, 'conv-1', '/update-project my-app /', {
+      operatorDeps: unusedOperatorDeps,
+      actor: operator,
+    });
 
     const msg = (platform.sendMessage as ReturnType<typeof mock>).mock.calls[0]?.[1] as string;
     expect(msg).toContain('database error');
@@ -337,7 +377,10 @@ describe('handleMessage — project references on /setproject, /update-project, 
 
   async function send(command: string, args: string[]): Promise<string> {
     const platform = makePlatform();
-    await handleMessage(platform, 'conv-1', `/${command} ${args.join(' ')}`, { actor: operator });
+    await handleMessage(platform, 'conv-1', `/${command} ${args.join(' ')}`, {
+      operatorDeps: unusedOperatorDeps,
+      actor: operator,
+    });
     return (platform.sendMessage as ReturnType<typeof mock>).mock.calls[0]?.[1] as string;
   }
 
@@ -407,6 +450,7 @@ describe('handleMessage — /detach-project dispatch', () => {
       getPlatformType: () => platformType,
     };
     await handleMessage(platform, 'platform-id', '/detach-project "My App"', {
+      operatorDeps: unusedOperatorDeps,
       actor: operator,
       parentConversationId: 'parent-id',
     });
@@ -430,7 +474,10 @@ describe('handleMessage — /detach-project dispatch', () => {
 
   test('refuses undeclared eligibility without mutation', async () => {
     const platform = makePlatform();
-    await handleMessage(platform, 'platform-id', '/detach-project "My App"', { actor: operator });
+    await handleMessage(platform, 'platform-id', '/detach-project "My App"', {
+      operatorDeps: unusedOperatorDeps,
+      actor: operator,
+    });
     expect(mockGetConversationByPlatformId).not.toHaveBeenCalled();
     expect(mockDetachConversationProject).not.toHaveBeenCalled();
     expect(mockGetOrCreateConversation).not.toHaveBeenCalled();
@@ -443,7 +490,10 @@ describe('handleMessage — /detach-project dispatch', () => {
   for (const message of ['/detach-project', '/detach-project "  "', '/detach-project My App']) {
     test(`requires one nonempty name: ${message}`, async () => {
       const platform = makePlatform();
-      await handleMessage(platform, 'platform-id', message, { actor: operator });
+      await handleMessage(platform, 'platform-id', message, {
+        operatorDeps: unusedOperatorDeps,
+        actor: operator,
+      });
       expect(mockDetachConversationProject).not.toHaveBeenCalled();
       expect(mockGetOrCreateConversation).not.toHaveBeenCalled();
       expect(platform.sendMessage).toHaveBeenCalledWith(
@@ -459,7 +509,10 @@ describe('handleMessage — /detach-project dispatch', () => {
       ...makePlatform(),
       capabilities: { ...makePlatform().capabilities, canDetachProject: true as const },
     };
-    await handleMessage(platform, 'platform-id', '/detach-project "My App"', { actor: operator });
+    await handleMessage(platform, 'platform-id', '/detach-project "My App"', {
+      operatorDeps: unusedOperatorDeps,
+      actor: operator,
+    });
     expect(mockGetOrCreateConversation).not.toHaveBeenCalled();
     expect(mockDetachConversationProject).not.toHaveBeenCalled();
     expect(platform.sendMessage).toHaveBeenCalledWith(
@@ -481,7 +534,10 @@ describe('handleMessage — /detach-project dispatch', () => {
       ...makePlatform(),
       capabilities: { ...makePlatform().capabilities, canDetachProject: true as const },
     };
-    await handleMessage(platform, 'platform-id', '/detach-project "My App"', { actor: operator });
+    await handleMessage(platform, 'platform-id', '/detach-project "My App"', {
+      operatorDeps: unusedOperatorDeps,
+      actor: operator,
+    });
     const reply = String(platform.sendMessage.mock.calls[0]?.[1]);
     for (const text of ['full-run-id: paused', 'failed-run-id: failed', 'env-id'])
       expect(reply).toContain(text);
@@ -500,7 +556,10 @@ describe('handleMessage — /detach-project dispatch', () => {
         ...makePlatform(),
         capabilities: { ...makePlatform().capabilities, canDetachProject: true as const },
       };
-      await handleMessage(platform, 'platform-id', '/detach-project "My App"', { actor: operator });
+      await handleMessage(platform, 'platform-id', '/detach-project "My App"', {
+        operatorDeps: unusedOperatorDeps,
+        actor: operator,
+      });
       expect(platform.sendMessage).toHaveBeenCalledWith(
         'platform-id',
         expect.stringContaining(reply)
@@ -515,7 +574,10 @@ describe('handleMessage — /detach-project dispatch', () => {
       ...makePlatform(),
       capabilities: { ...makePlatform().capabilities, canDetachProject: true as const },
     };
-    await handleMessage(platform, 'platform-id', '/detach-project "My App"', { actor: operator });
+    await handleMessage(platform, 'platform-id', '/detach-project "My App"', {
+      operatorDeps: unusedOperatorDeps,
+      actor: operator,
+    });
     expect(platform.sendMessage).not.toHaveBeenCalledWith(
       'platform-id',
       expect.stringContaining('now neutral')
@@ -551,7 +613,7 @@ describe('handleMessage — legacy registration recovery', () => {
       platform,
       'conv-1',
       `/register-project My-App ${quoteCommandArg(replacement)}`,
-      { actor: operator }
+      { operatorDeps: unusedOperatorDeps, actor: operator }
     );
     expect(mockRepairCodebaseRegistration).toHaveBeenCalledWith('id-my-app', {
       default_cwd: await canonicalPath(replacement),
@@ -569,7 +631,10 @@ describe('handleMessage — legacy registration recovery', () => {
       new ActiveContainerEnvironmentsError(['container-one'])
     );
     const platform = makePlatform();
-    await handleMessage(platform, 'conv-1', '/remove-project my-app', { actor: operator });
+    await handleMessage(platform, 'conv-1', '/remove-project my-app', {
+      operatorDeps: unusedOperatorDeps,
+      actor: operator,
+    });
     const messages = (platform.sendMessage as ReturnType<typeof mock>).mock.calls
       .map(call => call[1])
       .join('\n');
@@ -598,7 +663,10 @@ describe('handleMessage — legacy registration recovery', () => {
       });
     // Through chat dispatch, so the command receives the sender's actor as chat delivers it.
     const send = (actor: RunActor) =>
-      handleMessage(makePlatform(), 'conv-1', '/remove-project my-app', { actor });
+      handleMessage(makePlatform(), 'conv-1', '/remove-project my-app', {
+        operatorDeps: unusedOperatorDeps,
+        actor,
+      });
     mockDeleteCodebase.mockClear();
     const member = asUser('member');
     try {
@@ -622,7 +690,10 @@ describe('handleMessage — legacy registration recovery', () => {
       { ...makeNamedCodebase('my-app'), default_cwd: 'projects/repo' },
     ]);
     const platform = makePlatform();
-    await handleMessage(platform, 'conv-1', '/update-project my-app /', { actor: operator });
+    await handleMessage(platform, 'conv-1', '/update-project my-app /', {
+      operatorDeps: unusedOperatorDeps,
+      actor: operator,
+    });
     expect(mockUpdateCodebase).toHaveBeenCalledWith(
       expect.objectContaining({ id: 'id-my-app', name: 'my-app' }),
       {
@@ -630,14 +701,20 @@ describe('handleMessage — legacy registration recovery', () => {
       }
     );
     mockDeleteCodebase.mockClear();
-    await handleMessage(platform, 'conv-1', '/remove-project my-app', { actor: operator });
+    await handleMessage(platform, 'conv-1', '/remove-project my-app', {
+      operatorDeps: unusedOperatorDeps,
+      actor: operator,
+    });
     expect(mockDeleteCodebase).toHaveBeenCalledWith('id-my-app');
   });
 
   test('a name already used at another path reaches the shared registration checks', async () => {
     mockListCodebases.mockResolvedValue([makeNamedCodebase('my-app')]);
     const platform = makePlatform();
-    await handleMessage(platform, 'conv-1', '/register-project My-App /', { actor: operator });
+    await handleMessage(platform, 'conv-1', '/register-project My-App /', {
+      operatorDeps: unusedOperatorDeps,
+      actor: operator,
+    });
     expect(mockUpdateCodebase).not.toHaveBeenCalled();
     expect(mockCreateCodebase).not.toHaveBeenCalled();
     expect(mockRegisterRepository).toHaveBeenCalledWith(await canonicalPath('/'), {
@@ -703,6 +780,7 @@ describe('chat adapter project selection and capability transport', () => {
       platform.getPlatformType.mockReturnValue(adapter);
       try {
         await handleMessage(platform, 'adapter-thread', '/setproject my-app', {
+          operatorDeps: unusedOperatorDeps,
           actor: operator,
         });
         expect(mockSelectConversationProject).toHaveBeenCalledWith(
@@ -726,7 +804,10 @@ describe('chat adapter project selection and capability transport', () => {
           yield { type: 'agent_message_chunk', text: 'Ready.' };
           yield { type: 'result', sessionId: 'new-session' };
         });
-        await handleMessage(platform, 'adapter-thread', 'Launch the workflow', { actor: operator });
+        await handleMessage(platform, 'adapter-thread', 'Launch the workflow', {
+          operatorDeps: unusedOperatorDeps,
+          actor: operator,
+        });
         expect(buildOrchestratorSystemAppend).toHaveBeenLastCalledWith(
           expect.objectContaining({ codebase_id: project.id }),
           [project],

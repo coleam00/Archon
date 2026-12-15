@@ -1,3 +1,4 @@
+import { unusedOperatorDeps } from '../../test/operator-deps';
 import { expect, mock, test } from 'bun:test';
 import { GitFailure, toBranchName } from '@archon/git';
 import {
@@ -50,6 +51,7 @@ export function registerResumeInputTests(fixture: ReturnType<typeof setupRouting
     const platform = makePlatform();
     const runs = detachedRuns();
     await handleMessage(platform, 'conv-1', '/workflow run test-workflow', {
+      operatorDeps: unusedOperatorDeps,
       actor: operator,
       onRunDetached: runs.onRunDetached,
     });
@@ -349,6 +351,7 @@ export function registerResumeInputTests(fixture: ReturnType<typeof setupRouting
 
     const platform = makePlatform();
     await handleMessage(platform, 'conv-1', '/workflow run test-workflow', {
+      operatorDeps: unusedOperatorDeps,
       actor: operator,
       workflowInputs: { diff: 'D-new' },
     });
@@ -379,6 +382,7 @@ export function registerResumeInputTests(fixture: ReturnType<typeof setupRouting
 
     const platform = makePlatform();
     await handleMessage(platform, 'conv-1', '/workflow run test-workflow', {
+      operatorDeps: unusedOperatorDeps,
       actor: operator,
       workflowModelOverrides: {
         tiers: { large: 'openai/gpt-5.6' },
@@ -411,6 +415,7 @@ export function registerResumeInputTests(fixture: ReturnType<typeof setupRouting
 
     const platform = makePlatform();
     await handleMessage(platform, 'conv-1', '/workflow run test-workflow', {
+      operatorDeps: unusedOperatorDeps,
       actor: operator,
       workflowRunConfig: {
         source: { kind: 'http', label: 'inline' },
@@ -508,7 +513,10 @@ export function registerResumeInputTests(fixture: ReturnType<typeof setupRouting
     );
 
     const platform = makePlatform();
-    await handleMessage(platform, 'conv-1', '/workflow run test-workflow', { actor: operator });
+    await handleMessage(platform, 'conv-1', '/workflow run test-workflow', {
+      operatorDeps: unusedOperatorDeps,
+      actor: operator,
+    });
 
     const sent = platform.sendMessage.mock.calls.map(c => String(c[1])).join('\n');
     expect(sent).toContain("requires input 'diff'");
@@ -537,6 +545,7 @@ export function registerResumeInputTests(fixture: ReturnType<typeof setupRouting
     const platform = makePlatform();
     const runs = detachedRuns();
     await handleMessage(platform, 'conv-1', '/workflow run test-workflow', {
+      operatorDeps: unusedOperatorDeps,
       actor: operator,
       onRunDetached: runs.onRunDetached,
     });
@@ -565,7 +574,10 @@ export function registerResumeInputTests(fixture: ReturnType<typeof setupRouting
     );
 
     const platform = { ...makePlatform(), getPlatformType: mock(() => 'matrix-chat') };
-    await handleMessage(platform, 'conv-1', '/workflow run test-workflow', { actor: operator });
+    await handleMessage(platform, 'conv-1', '/workflow run test-workflow', {
+      operatorDeps: unusedOperatorDeps,
+      actor: operator,
+    });
 
     expect(mockHydrateResumableRun).toHaveBeenCalled();
     expect(mockExecuteWorkflow).toHaveBeenCalled();
@@ -584,7 +596,10 @@ export function registerResumeInputTests(fixture: ReturnType<typeof setupRouting
       capabilities: { messagePersistence: 'core' } as const,
       getPlatformType: mock(() => 'slack' as const),
     };
-    await handleMessage(platform, 'conv-1', '/workflow run test-workflow', { actor: operator });
+    await handleMessage(platform, 'conv-1', '/workflow run test-workflow', {
+      operatorDeps: unusedOperatorDeps,
+      actor: operator,
+    });
 
     expect(mockExecuteWorkflow).toHaveBeenCalled();
     expect(mockLaunchRun).toHaveBeenCalledTimes(1);
@@ -616,7 +631,10 @@ export function registerResumeInputTests(fixture: ReturnType<typeof setupRouting
       capabilities: { messagePersistence: 'core' } as const,
       getPlatformType: mock(() => 'telegram' as const),
     };
-    await handleMessage(platform, 'conv-1', '/workflow run test-workflow', { actor: operator });
+    await handleMessage(platform, 'conv-1', '/workflow run test-workflow', {
+      operatorDeps: unusedOperatorDeps,
+      actor: operator,
+    });
 
     expect(mockHydrateResumableRun).toHaveBeenCalled();
     expect(mockExecuteWorkflow).toHaveBeenCalled();
@@ -645,7 +663,10 @@ export function registerResumeInputTests(fixture: ReturnType<typeof setupRouting
       capabilities: { messagePersistence: 'core' } as const,
       getPlatformType: mock(() => 'slack' as const),
     };
-    await handleMessage(platform, 'conv-1', '/workflow run test-workflow', { actor: operator });
+    await handleMessage(platform, 'conv-1', '/workflow run test-workflow', {
+      operatorDeps: unusedOperatorDeps,
+      actor: operator,
+    });
 
     expect(mockListResumableRunsByParentConversation).toHaveBeenCalledWith(
       'test-workflow',
@@ -665,7 +686,10 @@ export function registerResumeInputTests(fixture: ReturnType<typeof setupRouting
       capabilities: { messagePersistence: 'core' } as const,
       getPlatformType: mock(() => 'discord' as const),
     };
-    await handleMessage(platform, 'conv-1', '/workflow run test-workflow', { actor: operator });
+    await handleMessage(platform, 'conv-1', '/workflow run test-workflow', {
+      operatorDeps: unusedOperatorDeps,
+      actor: operator,
+    });
 
     expect(mockHydrateResumableRun).not.toHaveBeenCalled();
     expect(mockExecuteWorkflow).toHaveBeenCalled();

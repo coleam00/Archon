@@ -1,3 +1,4 @@
+import { unusedOperatorDeps } from '@archon/core/test/operator-deps';
 import { afterAll, describe, expect, test } from 'bun:test';
 import { createHmac } from 'node:crypto';
 import { mkdtemp } from 'node:fs/promises';
@@ -98,15 +99,20 @@ describe('GitHub completed-check workflow signal — real SQLite', () => {
     });
     const secret = 'integration-webhook-secret';
     const signature = `sha256=${createHmac('sha256', secret).update(payload).digest('hex')}`;
-    const adapter = new GitHubAdapter({ kind: 'pat', token: 'unused-test-token' }, secret, {
-      acquireLock: async (
-        _id: string,
-        handler: (signal: AbortSignal, turnId: string) => Promise<void>
-      ) => {
-        await handler(new AbortController().signal, 'turn-1');
-        return { status: 'started' as const, turnId: 'turn-1' };
+    const adapter = new GitHubAdapter(
+      { kind: 'pat', token: 'unused-test-token' },
+      secret,
+      {
+        acquireLock: async (
+          _id: string,
+          handler: (signal: AbortSignal, turnId: string) => Promise<void>
+        ) => {
+          await handler(new AbortController().signal, 'turn-1');
+          return { status: 'started' as const, turnId: 'turn-1' };
+        },
       },
-    });
+      unusedOperatorDeps
+    );
 
     await adapter.receiveWebhook(payload, signature, 'check-signal-delivery', 'check_run');
 

@@ -167,7 +167,7 @@ describe('resumeWorkflow', () => {
     const refused = resumeWorkflow('run-1', operator);
     await expect(refused).rejects.toBeInstanceOf(ResumeRefusedError);
     await expect(refused).rejects.toThrow(
-      /^Run run-1 takes only abandon: it was paused by an older version .*Abandon it with: archon workflow abandon --run run-1$/
+      /^Run run-1 takes only abandon: it was paused by an older version .*Abandon it with runAbandon \(on the CLI: `archon workflow abandon --run run-1`\)\.$/
     );
   });
 
@@ -195,7 +195,9 @@ describe('resumeWorkflow', () => {
     const refusal = error as InstanceType<typeof ResumeRefusedError>;
     expect(refusal.refusal.kind).toBe('not_resumable');
     // Only the run id: nothing in the line needs quoting in any shell.
-    expect(refusal.message).toEndWith('Start it again with: archon workflow restart --run run-1');
+    expect(refusal.message).toEndWith(
+      'Start it again with runRestart (on the CLI: `archon workflow restart --run run-1`).'
+    );
     expect(refusal.message).not.toContain('secret-value');
   });
 
@@ -209,7 +211,9 @@ describe('resumeWorkflow', () => {
       message: expect.any(String),
       restartCommand: 'archon workflow restart --run run-1',
     });
-    expect(top.message).toEndWith('with: archon workflow restart --run run-1');
+    expect(top.message).toEndWith(
+      'with runRestart (on the CLI: `archon workflow restart --run run-1`).'
+    );
 
     // Deleting the parent clears parent_run_id; the spawning node's id stays.
     mockGetWorkflowRun.mockResolvedValueOnce(

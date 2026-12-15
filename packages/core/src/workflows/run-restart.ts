@@ -78,7 +78,7 @@ export function restartRefusalOf(
         `Run ${run.id} is a workflow: sub-run, and restarted alone it would run outside its parent. ` +
         (run.parent_run_id === null
           ? 'Restart its top run instead.'
-          : `Restart its parent instead: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'restart', run.parent_run_id)} (if the parent is a sub-run too, restart the top run).`),
+          : `Restart its parent instead with runRestart; if the parent is a sub-run too, restart the top run (on the CLI: \`${spellRunCommand(CLI_WORKFLOW_SURFACE, 'restart', run.parent_run_id)}\`).`),
     };
   if (restartFrom(run) === 'binding')
     return {

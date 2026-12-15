@@ -345,10 +345,7 @@
       "better-auth/api",
       "pg"
     ],
-    "packages/server/src/chat-host/inbound.test.ts": [
-      "../services/workflow-resume-service",
-      "@archon/core"
-    ],
+    "packages/server/src/chat-host/inbound.test.ts": ["@archon/core"],
     "packages/server/src/chat-host/supervisor.test.ts": ["@archon/paths"],
     "packages/server/src/exit-after-telemetry-flush.test.ts": ["@archon/paths"],
     "packages/server/src/index.boot.test.ts": [
@@ -1980,8 +1977,6 @@
     ],
     "packages/server/src/services/web-push.ts": ["loadVapidKeys"],
     "packages/server/src/services/workflow-resume-service.ts": [
-      "startWorkflowContinuationScheduler",
-      "stopWorkflowContinuationScheduler",
       "workflowResumeConversationId",
       "workflowResumeTargetForConversation"
     ],

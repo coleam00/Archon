@@ -9,7 +9,7 @@ import { StartHeldError } from '@archon/workflows/store';
 
 /**
  * The install hold and a resume, on each SQL dialect: a failed top-level run starts its work
- * again only after the lift; a paused run and a child are never held, on the resume or on the
+ * again only after the withdrawal; a paused run and a child are never held, on the resume or on the
  * slot a child takes.
  */
 export function describeInstallHoldResumeConformance(
@@ -20,7 +20,7 @@ export function describeInstallHoldResumeConformance(
     try {
       await body(harness.store);
     } finally {
-      await harness.store.liftHold({ scope: 'install' }).catch(() => undefined);
+      await harness.store.withdrawHold({ scope: 'install' }).catch(() => undefined);
       await harness.close();
     }
   };
@@ -34,7 +34,7 @@ export function describeInstallHoldResumeConformance(
     return run;
   };
 
-  test('under the install hold a failed run is not resumed, stays failed, and resumes after the lift', async () => {
+  test('under the install hold a failed run is not resumed, stays failed, and resumes after the withdrawal', async () => {
     await withStore(async store => {
       const failed = await running(store);
       await store.failWorkflowRun(failed.id, 'boom');
@@ -47,7 +47,7 @@ export function describeInstallHoldResumeConformance(
       expect(refused).toBeInstanceOf(StartHeldError);
       expect((refused as StartHeldError).holds).toEqual([hold]);
       expect((await store.getWorkflowRun(failed.id))?.status).toBe('failed');
-      await store.liftHold({ scope: 'install' });
+      await store.withdrawHold({ scope: 'install' });
       expect((await store.resumeWorkflowRun(failed.id)).status).toBe('running');
     });
   });
