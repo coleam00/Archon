@@ -50,6 +50,8 @@ const REFUSAL_STATUS = {
   unknown_link: 404,
   outside_project: 404,
   already_ended: 409,
+  unattributed: 400,
+  item_active: 409,
   project_ambiguous: 400,
   item_unreadable: 409,
   no_run: 409,

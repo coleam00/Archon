@@ -6,5 +6,5 @@ runOperatorConformance(
   'core',
   ({ deps, users }) => coreSurface(operatorOperations, deps, users),
   [],
-  { signsIn: true }
+  { signsIn: true, namesOperator: true }
 );

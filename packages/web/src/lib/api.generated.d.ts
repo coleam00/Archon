@@ -3907,6 +3907,109 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/api/item/end': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** End an item: nothing more will happen on it, so it rests and the refused starts already on it leave attention, until a new step, start or resume opens it */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          'application/json': components['schemas']['ItemEndInput'];
+        };
+      };
+      responses: {
+        /** @description Done, or nothing changed because it already was */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ItemEndResult'];
+          };
+        };
+        /** @description Nobody is named, the project name is shared by several projects, or the input is not a project, an item and a non-blank reason */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ItemEndRefusalError'];
+          };
+        };
+        /** @description Only the operator or an admin may end an item */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ItemEndRefusalError'];
+          };
+        };
+        /** @description No project matches the target, or the project has no item under the key */
+        404: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ItemEndRefusalError'];
+          };
+        };
+        /** @description Something on the item is active or waiting */
+        409: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ItemEndRefusalError'];
+          };
+        };
+        /** @description The body is not a JSON document */
+        415: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description Server error */
+        500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description The caller could not be looked up */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/api/ruling/record': {
     parameters: {
       query?: never;
@@ -5553,91 +5656,6 @@ export interface paths {
     };
     put?: never;
     post?: never;
-    delete?: never;
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
-  '/api/items/ends': {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    get?: never;
-    put?: never;
-    /** End an item: nothing more will happen on it, so it rests until a new run or start */
-    post: {
-      parameters: {
-        query?: never;
-        header?: never;
-        path?: never;
-        cookie?: never;
-      };
-      requestBody?: {
-        content: {
-          'application/json': components['schemas']['RecordItemEndBody'];
-        };
-      };
-      responses: {
-        /** @description The end as recorded */
-        201: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['ItemEnd'];
-          };
-        };
-        /** @description Bad request, an unknown project, or an operator request with no `as` */
-        400: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-        /** @description Only the operator or an admin may end an item */
-        403: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-        /** @description No item under that key in the project */
-        404: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-        /** @description Something on the item is still active or waiting; the blocker names it */
-        409: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['ItemEndRefused'];
-          };
-        };
-        /** @description Server error */
-        500: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-      };
-    };
     delete?: never;
     options?: never;
     head?: never;
@@ -12520,6 +12538,112 @@ export interface components {
       at: string;
       commit?: string;
     };
+    ItemEndResult: {
+      end: {
+        /** @enum {string} */
+        kind: 'ended';
+        id: string;
+        reason: string;
+        /** Format: date-time */
+        at: string;
+        via: string;
+        by:
+          | {
+              declared: string;
+            }
+          | {
+              userId: string;
+            }
+          | unknown;
+        fromRun: {
+          runId: string;
+          nodePath: string;
+        } | null;
+      };
+      item: {
+        projectKey: string;
+        key: string;
+      };
+      refusedStarts: {
+        ref: string;
+        receiptId: string;
+        bindingId: string;
+        workflow: string | null;
+        refusedAt: string;
+      }[];
+    };
+    ItemEndRefusalError: {
+      error: string;
+      refusal: components['schemas']['ItemEndRefusal'];
+    };
+    ItemEndRefusal:
+      | {
+          /** @enum {string} */
+          code: 'not_permitted';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'unknown_project';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'project_ambiguous';
+          message: string;
+          candidates: {
+            id: string;
+            name: string;
+          }[];
+        }
+      | {
+          /** @enum {string} */
+          code: 'unknown_item';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'unattributed';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'item_active';
+          message: string;
+          blocker:
+            | {
+                /** @enum {string} */
+                kind: 'run';
+                runId: string;
+                /** @enum {string} */
+                status: 'pending' | 'running' | 'completed' | 'failed' | 'cancelled' | 'paused';
+              }
+            | {
+                /** @enum {string} */
+                kind: 'queued_start';
+                requestId: string;
+              }
+            | {
+                /** @enum {string} */
+                kind: 'open_ask';
+                ref: string;
+              }
+            | {
+                /** @enum {string} */
+                kind: 'open_wait';
+                runId: string;
+              };
+        }
+      | {
+          /** @enum {string} */
+          code: 'input_invalid';
+          message: string;
+        };
+    ItemEndInput: {
+      project: string;
+      item: string;
+      reason: string;
+    };
     RulingRecordResult: {
       ruling: {
         /** @enum {string} */
@@ -15613,59 +15737,6 @@ export interface components {
             message: string;
           }
       )[];
-    };
-    ItemEnd: {
-      /** @enum {string} */
-      kind: 'ended';
-      id: string;
-      reason: string;
-      /** Format: date-time */
-      at: string;
-      via: string;
-      by:
-        | {
-            declared: string;
-          }
-        | {
-            userId: string;
-          }
-        | unknown;
-      fromRun: {
-        runId: string;
-        nodePath: string;
-      } | null;
-    };
-    ItemEndRefused: {
-      error: string;
-      blocker:
-        | {
-            /** @enum {string} */
-            kind: 'run';
-            runId: string;
-            /** @enum {string} */
-            status: 'pending' | 'running' | 'completed' | 'failed' | 'cancelled' | 'paused';
-          }
-        | {
-            /** @enum {string} */
-            kind: 'queued_start';
-            requestId: string;
-          }
-        | {
-            /** @enum {string} */
-            kind: 'open_ask';
-            ref: string;
-          }
-        | {
-            /** @enum {string} */
-            kind: 'open_wait';
-            runId: string;
-          };
-    };
-    RecordItemEndBody: {
-      project: string;
-      key: string;
-      reason: string;
-      as?: string;
     };
     AttentionStreamLine: (
       | {

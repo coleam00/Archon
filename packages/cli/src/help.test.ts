@@ -759,10 +759,11 @@ Commands:
                              Withdraw a ruling by its id; the record stays and says so. Lists the waiting starts that
                              will run with it still standing. Admin only
                              A refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }
-  workflow end --item <key> -- <reason>
-                             End an item of this project: nothing more will happen on it. Its stop leaves attention and
-                             reads show who ended it and why; a newer run or start opens it again. Refused while anything
-                             on the item is active or waiting, naming it
+  item end --project <id|name|key> --item <key> --reason <text> [--data-file <path|->] [--as <name>] [--json]
+                             End an item: nothing more will happen on it. Its stop, and the refused starts on it now,
+                             leave attention and reads show who ended it and why; a new step, start or resume opens it again.
+                             Refused while anything on the item is active or waiting, naming it; needs --as. Admin only
+                             A refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }
   link record --project <id|name|key> --item <key> --kind <depends_on|part_of|duplicate_of> --to <key> [--data-file <path|->] [--as <name>] [--json]
                              Record a link from one item to another of the same project: depends_on, part_of or
                              duplicate_of, read from --item to --to. Recording it again leaves one link. Admin only
@@ -912,8 +913,8 @@ Options:
   --verbose, -v              Show debug-level logs (on stderr; on stdout for serve)
   --json                     Output machine-readable JSON (list/status/get/artifacts/wait/attention/runs/answer/cancel/pause/abandon/resume, project list/add/config)
   --events                   For verbose JSON status/get: output raw event rows instead of node summaries
-  --as <name>                For 'workflow answer/end': the name the answerer declares for itself,
-                             recorded with an attention wait's answer or an end as a claim (never checked)
+  --as <name>                For 'workflow answer': the name the answerer declares for itself,
+                             recorded with an attention wait's answer as a claim (never checked)
   --detach                   Run 'workflow run' in a detached background child
   --no-wait                  For 'workflow run': refuse instead of waiting, naming the holding run when another run
                              holds the checkout or another run of the workflow on the same --item is not terminal,
@@ -921,7 +922,7 @@ Options:
   --lost                     For 'workflow status': show only active runs reported unreachable: their recorded owner on this host does not answer
   --all                      For 'workflow status/runs': list across all projects (ignore cwd scope)
   --status <status>          For 'workflow runs': filter to one status (running, completed, failed, ...)
-  --item <key>               The item a 'workflow run' or 'trigger fire' start belongs to; for 'workflow runs': read the item's runs, open questions and answers; for 'workflow end': the item to end; for 'workflow wait': the item whose runs to wait on
+  --item <key>               The item a 'workflow run' or 'trigger fire' start belongs to; for 'workflow runs': read the item's runs, open questions and answers; for 'workflow wait': the item whose runs to wait on
   --no-item                  For 'trigger fire': start the run on no item instead of inheriting the firing run's item
   --priority                 For 'trigger fire': give the start's item priority once, when the fire is accepted
   --open                     For 'workflow runs': the open-work inbox — failed runs nothing has adopted or superseded; items whose end holds are left out
