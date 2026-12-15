@@ -31,7 +31,7 @@ export const runTargetByRunSchema = z.strictObject({ run: z.string().min(1) });
 
 /**
  * One item, named by its project (codebase id, codebase name or project key) and its key: the
- * target every item operation takes, with its flags in `ITEM_TARGET` (`./operator-declarations`).
+ * target every item operation takes, with its flags in `ITEM_TARGET` (`./operator-declarations/item-target`).
  * The project resolves with `resolveTargetProject`. Whether a key that names no item is refused
  * (`unknownItemRefusal`) or written is each operation's own rule: a ruling writes it.
  */
