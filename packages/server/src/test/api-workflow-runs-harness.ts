@@ -637,7 +637,10 @@ import { NO_PLATFORM_ADAPTERS } from '../platform-adapters';
 import type { AttentionRouter } from '../services/attention-router';
 import { WebPushDestination } from '../services/web-push';
 import { serverOperatorDeps } from '../services/operator-deps';
-import type { WorkflowResumePlatforms } from '../services/workflow-resume-service';
+import type {
+  WorkflowResumePlatform,
+  WorkflowResumePlatforms,
+} from '../services/workflow-resume-service';
 
 // ---------------------------------------------------------------------------
 // Test fixtures
@@ -685,7 +688,10 @@ export function makeApp(
     webhookSources: undefined,
     drainQueuedStarts: async () => ({ hostIds: [], failures: [] }),
     operatorDeps: serverOperatorDeps({
-      platforms: new Map([...chatPlatforms, ['web', mockWebAdapter]]),
+      platforms: new Map<string, WorkflowResumePlatform>([
+        ...chatPlatforms,
+        ['web', mockWebAdapter],
+      ]),
       webAdapter: mockWebAdapter,
       drainQueuedStarts: async () => ({ hostIds: [], failures: [] }),
       wakes,
