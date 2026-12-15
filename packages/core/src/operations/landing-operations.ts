@@ -125,7 +125,13 @@ const operation = operationOver<LandingDeps>();
 const landingRecord = operation(operatorDeclarations.landingRecord, {
   input: itemTargetSchema.extend({
     branch: z.string().min(1),
-    from: z.string().min(1).optional(),
+    from: z
+      .string()
+      .min(1)
+      .optional()
+      .describe(
+        "Create the branch on the project's remote from this commit or branch (origin/main for that remote's tip) before recording it; a branch the remote already has is left where it is"
+      ),
   }),
   result: landingResultSchema,
   refusals: {

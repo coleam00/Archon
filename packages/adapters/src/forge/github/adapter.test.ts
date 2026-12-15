@@ -18,6 +18,7 @@
  * Both are stubbed below. The package-cwd test preload checks its own
  * temporary ARCHON_HOME after each test (src/test/no-archon-home-writes.ts).
  */
+import { unusedOperatorDeps } from '@archon/core/test/operator-deps';
 import {
   describe,
   test,
@@ -353,7 +354,8 @@ describe('GitHubAdapter', () => {
     adapter = new GitHubAdapter(
       { kind: 'pat', token: 'fake-token-for-testing' },
       'fake-webhook-secret',
-      mockLockManager
+      mockLockManager,
+      unusedOperatorDeps
     );
   });
 
@@ -369,7 +371,8 @@ describe('GitHubAdapter', () => {
       const enterprise = new GitHubAdapter(
         { kind: 'pat', token: 'fake-token-for-testing' },
         'fake-webhook-secret',
-        mockLockManager
+        mockLockManager,
+        unusedOperatorDeps
       );
       // @ts-expect-error - reading the private Octokit client
       expect(enterprise.octokit.request.endpoint.DEFAULTS.baseUrl).toBe(
@@ -390,6 +393,7 @@ describe('GitHubAdapter', () => {
         { kind: 'pat', token: 'fake-token-for-testing' },
         'fake-webhook-secret',
         mockLockManager,
+        unusedOperatorDeps,
         'archon'
       );
       installOctokitStubs(adapter);
@@ -489,6 +493,7 @@ describe('GitHubAdapter', () => {
         { kind: 'pat', token: 'fake-token-for-testing' },
         'fake-webhook-secret',
         mockLockManager,
+        unusedOperatorDeps,
         'archon'
       );
       installOctokitStubs(adapter);
@@ -599,7 +604,8 @@ describe('GitHubAdapter', () => {
       adapter = new GitHubAdapter(
         { kind: 'pat', token: 'fake-token-for-testing' },
         'check-secret',
-        mockLockManager
+        mockLockManager,
+        unusedOperatorDeps
       );
       listCandidatesSpy.mockReset();
       listCandidatesSpy.mockImplementation(async () => []);
@@ -631,7 +637,8 @@ describe('GitHubAdapter', () => {
         adapter = new GitHubAdapter(
           { kind: 'pat', token: 'fake-token-for-testing' },
           'check-secret',
-          mockLockManager
+          mockLockManager,
+          unusedOperatorDeps
         );
       } finally {
         delete process.env.GITHUB_URL;
@@ -748,6 +755,7 @@ describe('GitHubAdapter', () => {
         { kind: 'pat', token: 'fake-token-for-testing' },
         'fake-webhook-secret',
         mockLockManager,
+        unusedOperatorDeps,
         botMention
       );
       installOctokitStubs(adapter);
@@ -982,6 +990,7 @@ describe('GitHubAdapter', () => {
         { kind: 'pat', token: 'fake-token-for-testing' },
         'fake-webhook-secret',
         mockLockManager,
+        unusedOperatorDeps,
         'archon'
       );
       return { adapter, octokit: installOctokitStubs(adapter) };
@@ -1397,6 +1406,7 @@ describe('GitHubAdapter', () => {
         { kind: 'app', provider: provider.provider },
         'fake-webhook-secret',
         mockLockManager,
+        unusedOperatorDeps,
         'archon',
         { getUserToken: opts.getUserToken, retryDelayMs: () => 0 }
       );

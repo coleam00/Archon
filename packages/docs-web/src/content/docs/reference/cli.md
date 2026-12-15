@@ -2698,14 +2698,12 @@ to set or unset, a key both set and unset, or a malformed key such as `__proto__
 write changes nothing. A `--set` without `=`, or a key given twice, is a usage error (exit
 `1`). The HTTP equivalent is `POST /api/attention/label` with `{ ref, set?, unset? }`.
 
-In chat, the `attention` tool takes `action=label` with the ref in `item`. Its `set` and
-`unset` are strings: `set` holds a JSON object of labels, and `unset` a JSON array of keys.
+In chat, the `attentionLabel` tool takes the same input as `--data-file`, and replies with
+the same JSON this command prints with `--json`:
 
 ```json
-{ "action": "label", "item": "<ref>", "set": "{\"class\":\"ci-other\"}", "unset": "[\"urgency\"]" }
+{ "ref": "<ref>", "set": { "class": "ci-other" }, "unset": ["urgency"] }
 ```
-
-Its reply ends with a line holding the same JSON this command prints.
 
 ### `workflow pause`
 
@@ -2823,7 +2821,7 @@ work in the way ends.
 | `live_owner` | `false` | The process that executes the run still answers on this host. |
 | `owner_unreachable` | `false` | The recorded owner is on another host or user, or did not answer in time. |
 | `already_continuing` | `false` | Another process claimed the run first and is executing it. |
-| `resource_busy` | `false` | The run's resource is full; `holderRunId` when a run holds it. |
+| `resource_busy` | `false` | The run's resource is full; `holderRunId` when a run holds it. `state` is what the run stays as: `failed`, `paused`, or `waiting`, a paused run that keeps its place as a capacity waiter and continues once the resource has room. |
 | `item_held` | `false` | Another run of the same workflow holds the run's item; `holderRunId` names it. |
 | `checkout_held` | `false` | Another run took the failed run's checkout; `holderRunId` names it. |
 | `run_limit_full` | `false` | The install's run limit is full. |

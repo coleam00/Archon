@@ -382,6 +382,11 @@ mock.module('@archon/core/workflows/sql-host', () => ({
   },
 }));
 
+// The deps the server builds once at boot and hands every surface; no operation runs here.
+mock.module('./services/operator-deps', () => ({
+  serverOperatorDeps: () => ({}),
+}));
+
 const mockStartContinuationScheduler = mock(
   (_options: import('./services/workflow-resume-service').WorkflowContinuationSchedulerOptions) =>
     undefined

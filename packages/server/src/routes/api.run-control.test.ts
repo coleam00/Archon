@@ -22,7 +22,7 @@ import {
 } from '../test/api-workflow-runs-harness';
 import { RUN_ACTIONS, type RunAction } from '@archon/core/operations/run-authorization';
 import { operatorOperations } from '@archon/core/operations/operator-operations';
-import { describe, test, expect, beforeEach, afterEach, spyOn, type Mock } from 'bun:test';
+import { describe, test, expect, beforeEach, afterEach, mock, spyOn, type Mock } from 'bun:test';
 import { discoverWorkflowsWithConfig } from '@archon/workflows/workflow-discovery';
 import type { RunActor } from '@archon/core';
 import * as sqlHost from '@archon/core/workflows/sql-host';
@@ -149,7 +149,7 @@ describe('POST /api/run/resume continues the run on the server', () => {
   });
 
   test('resumes headlessly (no dispatch) when run has no parent_conversation_id (#2008)', async () => {
-    mockGetConversationById.mockResolvedValueOnce({
+    mockGetConversationById.mockResolvedValue({
       id: 'conv-uuid-1',
       platform_type: 'cli',
       platform_conversation_id: 'cli-thread',
@@ -175,7 +175,7 @@ describe('POST /api/run/resume continues the run on the server', () => {
   });
 
   test('resumes a running run whose owner is gone pinned to the claim it checked', async () => {
-    mockGetConversationById.mockResolvedValueOnce({
+    mockGetConversationById.mockResolvedValue({
       id: 'conv-uuid-1',
       platform_type: 'cli',
       platform_conversation_id: 'cli-thread',
@@ -225,6 +225,7 @@ describe('POST /api/run/resume continues the run on the server', () => {
           "Workflow run 'run-busy' cannot resume while resource owner 'holder' has priority.",
         final: false,
         holderRunId: 'holder',
+        state: 'failed',
       },
     });
     // A removed worktree is final; one still being removed may clear.
@@ -292,7 +293,7 @@ describe('POST /api/run/resume continues the run on the server', () => {
   });
 
   test('a run this server cannot continue is refused not_continuable_here, naming the CLI', async () => {
-    mockGetConversationById.mockResolvedValueOnce({
+    mockGetConversationById.mockResolvedValue({
       id: 'conv-uuid-1',
       platform_type: 'cli',
       platform_conversation_id: 'cli-thread',
@@ -315,7 +316,32 @@ describe('POST /api/run/resume continues the run on the server', () => {
     expect(mockExecuteWorkflow).not.toHaveBeenCalled();
   });
 
-  test('a run started from a conversation that is gone or not a web chat is not continued here', async () => {
+  test('a run started from a chat this server hosts continues in that chat', async () => {
+    mockGetWorkflowRun.mockResolvedValue({
+      ...MOCK_FAILED_RUN,
+      conversation_id: 'slack-parent-uuid',
+      parent_conversation_id: null,
+      working_path: TEST_WORKTREE,
+    });
+    mockGetConversationById.mockResolvedValue({
+      id: 'slack-parent-uuid',
+      platform_conversation_id: '1234567890.123456',
+      platform_type: 'slack',
+    });
+    // Only the platform's identity is read here; the run's execution is mocked.
+    const slack = {
+      getPlatformType: () => 'slack',
+      sendMessage: mock(async () => {}),
+    } as unknown as resumeService.WorkflowResumePlatform;
+    const { app, mockWebAdapter } = makeApp(undefined, false, new Map([['slack', slack]]));
+    const response = await resumeThroughApp(app, 'run-uuid-4');
+    expect(response.status).toBe(200);
+    expect(mockExecuteWorkflow.mock.calls[0]?.[1]).toBe(slack);
+    expect(mockExecuteWorkflow.mock.calls[0]?.[2]).toBe('1234567890.123456');
+    expect(mockWebAdapter.sendNotice).not.toHaveBeenCalled();
+  });
+
+  test('a run started from a conversation that is gone or on a chat this server does not host is not continued here', async () => {
     mockGetWorkflowRun.mockResolvedValue({
       ...MOCK_FAILED_RUN,
       parent_conversation_id: 'slack-parent-uuid',

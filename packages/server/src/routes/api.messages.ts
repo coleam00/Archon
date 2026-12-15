@@ -2,12 +2,7 @@ import { unlink } from 'fs/promises';
 import { type OpenAPIHono, createRoute } from '@hono/zod-openapi';
 import type { Context } from 'hono';
 import { streamSSE } from 'hono/streaming';
-import type {
-  AttachedFile,
-  Conversation,
-  ConversationLockManager,
-  HandleMessageContext,
-} from '@archon/core';
+import type { AttachedFile, Conversation, ConversationLockManager } from '@archon/core';
 import * as messageDb from '@archon/core/db/messages';
 import type { WebAdapter } from '../adapters/web';
 import { checkedSSEWriter } from '../adapters/web/sse-writer';
@@ -15,6 +10,7 @@ import { DASHBOARD_STREAM } from '../adapters/web/transport';
 import { installHasDistinctUsers } from '../auth';
 import {
   formEntries,
+  type DispatchContext,
   type OrchestratorDispatch,
   persistUploadedFiles,
 } from './api-message-dispatch';
@@ -191,7 +187,7 @@ export function registerMessageRoutes(
     // Pass savedFiles to dispatchToOrchestrator so cleanup happens inside the lock handler,
     // AFTER handleMessage completes — not in the HTTP handler's finally block where the
     // fire-and-forget lock callback may still be running and the AI has not yet read the files.
-    const extraContext: Omit<HandleMessageContext, 'isolationHints'> = {
+    const extraContext: DispatchContext = {
       actor,
       ...(savedFiles.length > 0 ? { attachedFiles: savedFiles } : {}),
     };

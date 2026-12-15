@@ -40,9 +40,19 @@ export const itemTargetSchema = z.strictObject({
   item: itemKeySchema,
 });
 
-/** An item target: without `all`, the item's one matching run; with it, each matching run. */
+/**
+ * An item target: without `all`, the item's one matching run; with it, each matching run.
+ * Its fields are described as a run operation takes them, beside `run`.
+ */
 export const runTargetByItemSchema = itemTargetSchema.extend({
-  all: z.literal(true).optional(),
+  project: itemTargetSchema.shape.project.describe(
+    'With item: the project the item is in, by id, name or key'
+  ),
+  item: itemTargetSchema.shape.item.describe('Instead of run: the item whose run to act on'),
+  all: z
+    .literal(true)
+    .optional()
+    .describe("With item: act on each of the item's matching runs, not only one"),
 });
 
 export const runTargetSchema = z.union([runTargetByRunSchema, runTargetByItemSchema], {
