@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import type { PreparedWorkflowLaunch, ResourceStartIntent } from './schemas/resource-start';
 import type { IWorkflowStore } from './store';
 import type { WorkflowStoreHarness } from './store-conformance';
+import { pauseAtAttention } from './store-conformance/fixtures';
 
 export function resourceStartFixtures(codebaseId: string, conversationId: string) {
   type Lane = PreparedWorkflowLaunch['execution']['isolation'];
@@ -59,12 +60,6 @@ export function describeForeignCheckoutAdmission(
     const drain = () => store.drainResourceStarts({ resource: 'resource', hostId: 'host' });
     const end = async (id: string) => {
       await store.completeWorkflowRun(id, { duration_ms: 1 });
-    };
-    const approval = {
-      nodeId: 'review',
-      message: 'Choose',
-      type: 'approval' as const,
-      pauseId: 'first',
     };
     for (const foreign of ['manual', 'other-resource'] as const) {
       test(`guarded starts queue and skip behind a ${foreign} checkout holder until it ends`, async () => {
@@ -154,19 +149,22 @@ export function describeForeignCheckoutAdmission(
         const shared = { cwd: '/conformance/foreign' };
         const manual = await store.createWorkflowRun(launch(undefined, shared).run);
         await store.claimPendingWorkflowRun(manual.id, shared.cwd);
-        await store.pauseWorkflowRun(manual.id, approval);
+        await pauseAtAttention(store, manual.id);
         const incoming = start('queue', 'host', 3, shared);
         if (guard !== undefined) incoming.launch.run.metadata.admission_checkout_guard = guard;
         expect(await store.admitResourceStart(incoming)).toMatchObject({
           status: guard === false ? 'admitted' : 'queued',
         });
         if (guard === false) {
-          const local = start('queue', 'host', 3, shared);
-          local.launch.run.metadata.admission_checkout_guard = false;
-          expect(await store.admitResourceStart(local)).toMatchObject({
+          // A start that may mutate waits for the admitted read-only one; a read-only start
+          // joins it.
+          expect(await store.admitResourceStart(start('queue', 'host', 3, shared))).toMatchObject({
             status: 'queued',
             blocker: { kind: 'run', id: incoming.launch.run.id },
           });
+          const local = start('queue', 'host', 3, shared);
+          local.launch.run.metadata.admission_checkout_guard = false;
+          expect(await store.admitResourceStart(local)).toMatchObject({ status: 'admitted' });
         }
         await store.cancelWorkflowRun(manual.id);
         if (guard !== false)

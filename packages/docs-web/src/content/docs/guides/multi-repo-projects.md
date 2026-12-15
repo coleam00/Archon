@@ -38,7 +38,7 @@ You can also register before the first run from the CLI (`archon project add ~/p
 
 ## When you want isolation for one service
 
-Folder projects intentionally run in the live checkout — `--branch` and `--from` are rejected, and `/worktree` reports "not applicable". If you want Archon-managed **worktree isolation** for a single service (an isolated branch per run, auto PR flow), register that service repo as its **own** project:
+Folder projects intentionally run in the live checkout — `--branch` and `--from` are rejected. If you want Archon-managed **worktree isolation** for a single service (an isolated branch per run, auto PR flow), register that service repo as its **own** project:
 
 ```bash
 cd ~/platform/auth-service       # a real git repo

@@ -129,7 +129,6 @@ export function makeStore(overrides: Partial<IWorkflowStore> = {}): IWorkflowSto
     getCodebaseEnvVars: async () => ({}),
     updateWorkflowActivity: noop,
     completeWorkflowRun: async () => ({ startReceipts: [] }),
-    pauseWorkflowRun: noop,
     pauseWorkflowRunForWait: noop,
     clearWorkflowWaitContext: async (id, _wait, completion) => ({
       cleared: true as const,

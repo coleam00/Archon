@@ -31,6 +31,7 @@ import {
   type NativeScheduleOptions,
 } from '../triggers/native-schedule';
 import { triggerCommand } from './trigger';
+import type { CheckedFireBinding } from '../triggers/fire-binding-check';
 import { wakeLastPassPath, writeWakeLastPass } from '@archon/core/workflows/wake-last-pass';
 import { workflowWakeScheduleConfig, workflowWakeScheduleTarget } from './wake-schedule';
 
@@ -82,12 +83,8 @@ function hostForTest(): Promise<WorkflowHost> {
 const WORKFLOW =
   'name: stage\ndescription: A stage\ninputs:\n  a: { required: true }\nnodes:\n  - id: one\n    bash: echo one\n';
 
-interface CheckedBinding {
-  file: string;
-  workflowName: string | null;
-  timer: string | null;
-  problems: string[];
-}
+/** A `bindings` entry as `trigger check` prints it. */
+type CheckedBinding = CheckedFireBinding;
 
 async function fixture() {
   const root = tempRoots(await realpath(await mkdtemp(join(tmpdir(), 'archon-trigger-check-'))));
@@ -147,6 +144,7 @@ async function fixture() {
         path: '/usr/bin:/bin',
         schedule: { intervalSeconds: 1800, runAtLoad: false },
         output: 'log',
+        keyed: false,
         removeCommand: `archon trigger schedule remove ${flag} ${path}`,
         installCommand: `archon trigger schedule install ${flag} ${path}`,
       },
@@ -309,6 +307,47 @@ describe('tells a missing triggers directory, an empty one and registered bindin
     ]);
   });
 
+  test('a file that does not read is listed under unread with its fix and fails the check, after the whole report', async () => {
+    const { archonHome, config, check } = await fixture();
+    delete process.env.ARCHON_WEBHOOK_SOURCES;
+    const broken = join(archonHome, 'triggers', 'broken.json');
+    await writeFile(broken, '{ not json');
+    await writeFile(
+      join(archonHome, 'triggers', 'fire-only.json'),
+      JSON.stringify(config({ a: 1 }, false))
+    );
+
+    const checked = await check();
+
+    expect(checked.exitCode).toBe(1);
+    expect((checked as unknown as { unread: unknown }).unread).toEqual([
+      {
+        file: broken,
+        reason: expect.stringContaining(`${broken} is not readable JSON`),
+        fix: `fix the JSON in ${broken} or delete it`,
+      },
+    ]);
+    // The rest of the report is still there.
+    expect(checked.bindings.map(binding => binding.file)).toEqual([
+      join(archonHome, 'triggers', 'fire-only.json'),
+    ]);
+    expect(checked.stderr).toContain('1 trigger file(s) do not read');
+  });
+
+  test('a listed file that cannot be opened is listed under unread too, and the report still prints', async () => {
+    const { archonHome, check } = await fixture();
+    delete process.env.ARCHON_WEBHOOK_SOURCES;
+    const unopenable = join(archonHome, 'triggers', 'broken.json');
+    await mkdir(unopenable);
+
+    const checked = await check();
+
+    expect(checked.exitCode).toBe(1);
+    expect((checked as unknown as { unread: unknown }).unread).toEqual([
+      { file: unopenable, reason: expect.stringContaining(unopenable), fix: expect.any(String) },
+    ]);
+  });
+
   test('a top-level key this binary does not read is a warning naming file and key, never a failure', async () => {
     const { archonHome, config, check } = await fixture();
     delete process.env.ARCHON_WEBHOOK_SOURCES;
@@ -402,7 +441,12 @@ test('reports a timer that omits a required input, naming it', async () => {
   await writeFile(path, JSON.stringify(config({})));
   await installTimer(path);
 
-  expect((await check()).bindings[0]?.problems).toEqual(["Workflow 'stage' requires input 'a'."]);
+  // A config outside the triggers directory is fixed in place or its timer removed, never
+  // by `trigger remove`, which reaches only the registered directory.
+  const [timer] = (await check()).bindings;
+  expect(timer?.problems).toEqual(["Workflow 'stage' requires input 'a'."]);
+  expect(timer?.fix).toStartWith(`fix ${path}, or remove its timer by hand: `);
+  expect(timer?.fix).not.toContain('archon trigger remove');
 });
 
 test('finds a timer when ARCHON_HOME reaches its home through a symlink', async () => {
@@ -454,9 +498,11 @@ test('a fire-only file may leave a required input to --inputs, but not pass an u
   expect(clean.exitCode).toBe(0);
 
   await writeFile(path, JSON.stringify(config({ b: 1 }, false)));
-  expect((await check()).bindings[0]?.problems).toEqual([
-    expect.stringContaining("does not declare input 'b'"),
-  ]);
+  // With a problem it carries the fix a binding with `on` does.
+  expect((await check()).bindings[0]).toMatchObject({
+    problems: [expect.stringContaining("does not declare input 'b'")],
+    fix: 'archon trigger remove timer',
+  });
 });
 
 test('refuses a run-failed file that restarts the workflow whose failure fires it', async () => {
@@ -614,6 +660,19 @@ test('names the observing sources nothing watches with the fix, and the watcher 
     'The wake watcher runs, but its last pass, at 2026-11-23T21:30:00.000Z, succeeded. A watcher (pid 42) exited with code 1 at 2026-11-23T21:29:00.000Z: uncaught exception: store closed.'
   );
 
+  // A watcher that could not write its record for a while and then wrote it again: the gap
+  // is history in the record, not a current problem.
+  const lastRecordFailure = {
+    since: '2026-11-23T21:20:00.000Z',
+    at: '2026-11-23T21:25:00.000Z',
+    path: lastPass,
+    error: 'ENOSPC: no space left on device',
+  };
+  await writeWakeLastPass(lastPass, { ...failed, ok: true, parts: {}, lastRecordFailure });
+  const recovered = (await check()).observing;
+  expect(recovered?.problem).toBeUndefined();
+  expect(recovered?.watcher).toMatchObject({ lastPass: { lastRecordFailure } });
+
   // A record that exists but fails validation is a problem, not "no pass recorded".
   await writeFile(lastPass, JSON.stringify({ ...failed, ok: 'yes' }));
   const unreadable = await check();
@@ -667,7 +726,8 @@ test('sees the wake watcher, and removes it, under another spelling of the home'
   });
 
   process.env.ARCHON_HOME = `${archonHome}${sep}`;
-  // The job records ARCHON_HOME as spelled: another spelling is refused, never a second job.
+  // The job records the resolved home: the symlink it was installed under and the home it
+  // points at are two paths, so the second is refused, never a second job.
   const installed = await jobs();
   const refusal = await installNativeSchedule(workflowWakeScheduleConfig(120), schedules).then(
     () => '',
@@ -832,23 +892,25 @@ describe('schedule finds the binding timer however ARCHON_HOME is spelled', () =
       expect(plist).toContain('<key>RunAtLoad</key>\n    <false/>');
     }
 
-    // The job records ARCHON_HOME as spelled, so another spelling is refused, never added,
-    // naming the spelling it was installed with and the commands that replace it.
-    for (const spelling of [archonHome, alias]) {
-      process.env.ARCHON_HOME = spelling;
-      const refusal = await schedule('install').then(
-        () => '',
-        (error: unknown) => (error as Error).message
-      );
-      expect(refusal).toContain(
-        `It was installed with ARCHON_HOME ${archonHome}${sep}; this install would record ${spelling}.`
-      );
-      expect(commandsIn(refusal).map(argumentsOf)).toEqual([
-        ['trigger', 'schedule', 'remove', '--config', path],
-        ['trigger', 'schedule', 'install', '--config', path],
-      ]);
-      expect(await timerFiles()).toEqual(installed);
-    }
+    // The job records the resolved home, so the plain spelling is the same job, and a
+    // symlink, which resolves to another path, is refused, never added, naming the home it
+    // was installed with and the commands that replace it.
+    process.env.ARCHON_HOME = archonHome;
+    await schedule('install');
+    expect(await timerFiles()).toEqual(installed);
+    process.env.ARCHON_HOME = alias;
+    const refusal = await schedule('install').then(
+      () => '',
+      (error: unknown) => (error as Error).message
+    );
+    expect(refusal).toContain(
+      `It was installed with ARCHON_HOME ${archonHome}; this install would record ${alias}.`
+    );
+    expect(commandsIn(refusal).map(argumentsOf)).toEqual([
+      ['trigger', 'schedule', 'remove', '--config', path],
+      ['trigger', 'schedule', 'install', '--config', path],
+    ]);
+    expect(await timerFiles()).toEqual(installed);
   });
 
   // A job an earlier release installed spells the binding file `--config`; `fire` also
@@ -913,6 +975,7 @@ describe('schedule finds the binding timer however ARCHON_HOME is spelled', () =
         path: '/usr/bin:/bin',
         schedule: { intervalSeconds: 1800, runAtLoad: false },
         output: 'log',
+        keyed: false,
         removeCommand: 'unused',
         installCommand: 'unused',
       },

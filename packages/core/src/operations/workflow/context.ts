@@ -21,10 +21,6 @@ export function getLog(): ReturnType<typeof createLogger> {
   return cachedLog;
 }
 
-export interface RunActionStore {
-  deleteWorkflowRun: (id: string) => Promise<void>;
-}
-
 export interface WorkflowOperationsDeps {
   getUserRole: (userId: string) => Promise<UserRole | undefined>;
   store: Pick<
@@ -35,18 +31,13 @@ export interface WorkflowOperationsDeps {
     | 'persistWorkflowEvent'
     | 'cancelWorkflowRun'
     | 'requestOperatorPause'
-    | 'resolveApprovalGate'
-    | 'resolveAndCancelApprovalGate'
     | 'answerAttentionWait'
-    | 'labelAttentionWait'
     | 'cancelResumableRunsForConversation'
     | 'deleteWorkflowNodeSessions'
     | 'listWorkflowRuns'
     | 'findWorkflowRunsByIdPrefix'
-    | 'signalWorkflowWait'
     | 'getCodebase'
-  > &
-    RunActionStore;
+  >;
   hostStore: { isolation: IIsolationStore };
   requestDetachedRunStop: typeof requestDetachedRunStop;
   isRunOwnedByThisProcess: typeof isRunOwnedByThisProcess;

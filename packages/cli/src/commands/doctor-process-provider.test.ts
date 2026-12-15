@@ -19,15 +19,19 @@ test('doctor gets credential status through a process-backed registration', asyn
   ]);
   const load = async () => ({
     assistant: registration.id,
-    model: 'openai/model',
-    vendor: 'openai',
+    targets: [{ model: 'openai/model', vendor: 'openai' }],
     connectedVendors: [],
     provider: registration.factory(),
   });
-  expect((await checkAssistantLogin({ TEST_CREDENTIAL: 'present-value' }, load)).status).toBe(
-    'pass'
+  const selection = { models: new Map(), unresolved: [] };
+  const [present] = await checkAssistantLogin(
+    { TEST_CREDENTIAL: 'present-value' },
+    selection,
+    load
   );
-  expect((await checkAssistantLogin({ TEST_CREDENTIAL: '' }, load)).status).toBe('fail');
+  expect(present.status).toBe('pass');
+  const [missing] = await checkAssistantLogin({ TEST_CREDENTIAL: '' }, selection, load);
+  expect(missing.status).toBe('fail');
 });
 
 test('doctor renders diagnostics returned by a registered process provider', async () => {

@@ -45,26 +45,31 @@ accepted messages without awaiting the full assistant turn. `ChatActor` contains
 only `user` and `unidentified`; it is a host type, never a plugin-supplied actor.
 Plugin message persistence is always owned by core.
 
-`ChatRunEvent` is a presentation projection: workflow start, node state, approval
-pending (including authored decisions and pause identity), and terminal status with
-outcome and cost. Engine events and database rows stay on the host.
+`ChatRunEvent` is a presentation projection: workflow start, node state and terminal status with outcome and cost. Engine events and database rows stay on the host.
 A terminal event or notice of a run that completed with a declared outcome carries
 `completedOutcome`: `succeeded` or `failed` for a boolean outcome, or the value of a
 named one. `authoredOutcome` carries the boolean form only, for plugins that predate
-`completedOutcome`. A paused run has no outcome, so `approval_pending` carries none.
+`completedOutcome`. 
 A failed `node_state` carries `failureKind`, the kind the engine recorded for that node
 (such as `schema_unmet`, the name a `retry.on_error` policy targets). A failed run's
 terminal event carries the kind of the node it failed at. The value is a display string
 read from the stored record, never derived from the error text; a plugin shows it as
 given, including kinds added after it was built.
 The host routes events only to the plugin owning the run's conversation.
+An inbound message may carry the platform's `messageId`; a run that message starts, by a
+typed command or through the assistant, carries it back as `triggerMessageId` on its first `workflow_started` event, so a plugin
+can mark the message that started each run. A message that continues a run is not its
+trigger: a later `workflow_started` of the same run carries none. The host keeps that link in memory only, so a
+run whose start event follows a host restart has none.
 
 `ChatAttentionNotice` goes to an install-level route the operator configured, not to
-a run's own conversation. `destination` is the route's opaque value. A `gate` notice
-carries the gate type, message and decisions; an `attention` notice carries the
+a run's own conversation. `destination` is the route's opaque value. An `attention` notice carries the
 attention wait's form (`message`, `approval`, `select` or `multi_select`), its
 options (each with an optional `does`) and an optional recommendation; an option's
-`value` is never sent to a plugin; a `terminal` notice closes a run the route was told about, with the
+`value` is never sent to a plugin. An `attention` notice carries `answerLines`: how to answer the pause from the CLI, one line per choice, each with
+the pause's ref and only the choices it accepts, as the host renders them. A plugin shows
+them as given, for example where no control fits, and a host from before the field sends
+none. A `terminal` notice closes a run the route was told about, with the
 `conversationId` the plugin returned for that run's earlier pause notice. A `stalled`
 notice says a running run's open tool calls report no progress: the node, the time of the
 last progress and the tool names, never a title or command line. It is sent once per stall,
@@ -72,24 +77,23 @@ only to a plugin that declares `stallNotices`; it takes no answer, and nothing f
 the stall clears or the run ends. A plugin that can
 thread a follow-up returns `conversationId`; otherwise it returns `{}`.
 
-Run actions are approve, reject, respond, answer, resume and cancel. An optional
-response carries node/pause identity and feedback; respond requires an explicit
-decision. Answer carries a typed answer to an attention wait: the required
-`nodeId` and `pauseId` of the occurrence it answers, the chosen option ids and
-optional text. The host refuses an answer to an occurrence that is no longer open.
-Resume continues a paused or failed run, such as an attention wait without a
-`pauseId`. `RunActionResult` carries the approval/rejection presentation facts and
-whether resume succeeded, an answer or resume and whether it resumed, cooperative
-cancellation (including already-finished), or a stopped live owner with cleanup
-warnings, cascade failures and a blocked parent.
+Run actions are answer, resume and cancel. Answer decides an attention wait by
+the ref a notice carries, with the chosen option ids (or the recommendation) and
+optional text. The host refuses an answer to a pause that is no longer open.
+Resume continues a paused or failed run; cancel cancels it. `RunActionResult`
+carries an answer or resume and whether it resumed, cooperative cancellation
+(including already-finished), or a stopped live owner with cleanup warnings,
+cascade failures and a blocked parent.
 Unexpected host operation failures should become RPC errors, not a successful
 action result.
 
 The descriptor declares retention, streaming defaults and their environment key,
 an optional allowlist environment key, optional footer, run-event, attention-notice
 and stall-notice support, and
-`workflowCommand.prefix`. Hosts format workflow commands as `prefix + command`;
-the prefix's trailing space is significant.
+`workflowCommand.prefix`. Hosts spell the chat `/workflow` commands (`list`, `run <name>`)
+as `prefix + command`; the prefix's trailing space is significant. A run operation
+(cancel, resume, approve and the rest) keeps the CLI spelling `archon workflow <command>`,
+because chat has no command that operates runs.
 
 ## Splitting a reply
 

@@ -45,7 +45,6 @@ test('source archon serve starts the server on the requested port and serves the
         GITEA_TOKEN: '',
         GITLAB_TOKEN: '',
         WEBHOOK_SECRET: '',
-        GITHUB_APP_ID: '',
         LOG_LEVEL: 'info',
         ARCHON_TELEMETRY_DISABLED: '1',
       },

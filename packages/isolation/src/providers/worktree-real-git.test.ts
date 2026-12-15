@@ -579,6 +579,48 @@ describe('WorktreeProvider against real git', () => {
     });
   });
 
+  describe('edits hidden by an index flag', () => {
+    const createOwned = async () => {
+      await git(repoPath, 'remote', 'add', 'origin', repoPath);
+      const created = await provider.create(ownedRequest('owned'));
+      if (created.metadata.provenance !== 'created') throw new Error('Expected fresh creation');
+      const options = {
+        canonicalRepoPath: request.canonicalRepoPath,
+        creationId: created.metadata.creationId,
+        branchName: created.branchName,
+      };
+      return { created, options };
+    };
+
+    test('an edited skip-worktree file keeps the worktree, merged cleanup or not', async () => {
+      const { created, options } = await createOwned();
+      const readme = join(created.workingPath, 'README.md');
+      await git(created.workingPath, 'update-index', '--skip-worktree', 'README.md');
+      await writeFile(readme, 'valuable work');
+      expect(await git(created.workingPath, 'status', '--porcelain')).toBe('');
+
+      await expect(provider.destroy(created.workingPath, options)).rejects.toBeInstanceOf(
+        WorktreeUncommittedChangesError
+      );
+      await expect(
+        provider.destroy(created.workingPath, { ...options, removeUntouchedCopies: true })
+      ).rejects.toBeInstanceOf(WorktreeUncommittedChangesError);
+      expect(await readFile(readme, 'utf8')).toBe('valuable work');
+      expect(await registeredWorktrees()).toContain(resolve(created.workingPath));
+    });
+
+    test("a sparse checkout's skipped files, absent from disk, keep nothing", async () => {
+      const { created, options } = await createOwned();
+      await git(created.workingPath, 'sparse-checkout', 'set', '--no-cone', '/nothing');
+      expect(await git(created.workingPath, 'ls-files', '-v', 'README.md')).toStartWith('S ');
+      expect(existsSync(join(created.workingPath, 'README.md'))).toBe(false);
+
+      const result = await provider.destroy(created.workingPath, options);
+      expect(result.worktreeRemoved).toBe(true);
+      expect(existsSync(created.workingPath)).toBe(false);
+    });
+  });
+
   describe('ordinary destruction', () => {
     test('refuses changes git status hides, then removes the checkout once they are gone', async () => {
       await git(repoPath, 'remote', 'add', 'origin', repoPath);

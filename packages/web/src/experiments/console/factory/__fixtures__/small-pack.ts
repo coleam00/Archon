@@ -403,4 +403,5 @@ export const smallGraph: PackGraph = {
   arrows: ARROWS,
   fanOutBlocks: [],
   discoveryErrors: [],
+  unreadTriggerFiles: [],
 };

@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { Octokit } from '@octokit/rest';
 import { splitMessage } from '@archon/chat-contract';
 import { toError } from '@archon/core';
@@ -77,24 +78,20 @@ export interface CommentDeliveryOptions {
 /** Posts comments to issues and PRs: chunking, retries and per-user attribution. */
 export class CommentDelivery {
   /**
-   * conversationId → originating Archon userId (the last human to trigger this
-   * thread). Read when posting to route the reply through that user's token.
-   * App mode only; lost on restart (graceful: falls back to the
-   * installation/bot identity).
+   * The Archon user a post is authored as (App mode): the author of the comment being handled,
+   * carried into the runs that handling starts. Scoped to that work, never to the thread, so
+   * a later comment by someone else cannot change who a run's posts come from. Outside it,
+   * posts come from the installation.
    */
-  private readonly actorByConversation = new Map<string, string>();
+  private readonly actor = new AsyncLocalStorage<string | undefined>();
   /** userId → short-lived Octokit built from the user's token (amortizes construction). */
   private readonly userOctokitCache = new Map<string, { octokit: Octokit; expiresAt: number }>();
 
   constructor(private readonly options: CommentDeliveryOptions) {}
 
-  /**
-   * Remember the triggering user so the reply on this thread is authored under their
-   * identity. Without one the thread's earlier user is forgotten and the bot replies.
-   */
-  rememberActor(conversationId: string, userId: string | undefined): void {
-    if (userId) this.actorByConversation.set(conversationId, userId);
-    else this.actorByConversation.delete(conversationId);
+  /** Run `body` with every post it makes, and every run it starts, authored as `userId`. */
+  asActor<T>(userId: string | undefined, body: () => Promise<T>): Promise<T> {
+    return this.actor.run(userId, body);
   }
 
   /**
@@ -152,9 +149,7 @@ export class CommentDelivery {
       issue_number: target.number,
       body: `${message}\n\n${BOT_RESPONSE_MARKER}`,
     };
-    const actorUserId = this.options.appMode
-      ? this.actorByConversation.get(conversationId)
-      : undefined;
+    const actorUserId = this.options.appMode ? this.actor.getStore() : undefined;
 
     for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
       try {

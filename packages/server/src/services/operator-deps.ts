@@ -1,0 +1,86 @@
+/**
+ * What the operator operations read on this server: built once at boot and shared by every
+ * surface the server hosts (the HTTP API, Web chat, chat plugins and GitHub comment chat), so
+ * an operation called from any of them runs over the same stores and continues a run the
+ * same way.
+ */
+import * as codebaseDb from '@archon/core/db/codebases';
+import { getUserById } from '@archon/core/db/users';
+import { operatorAttentionQueue } from '@archon/core/operations/attention-queue';
+import { homeBackupInstall } from '@archon/core/operations/home-backup';
+import type { OperatorDeps } from '@archon/core/operations/operator-operations';
+import { deleteProject } from '@archon/core/operations/project-delete';
+import type { QueuedStartDrain } from '@archon/core/operations/queued-start-drain';
+import { runRestartDeps } from '@archon/core/operations/run-restart-operation';
+import { triggerRetryDeps } from '@archon/core/operations/trigger-operations';
+import {
+  createSqlWorkflowOperations,
+  createWorkflowHostStore,
+} from '@archon/core/workflows/sql-host';
+import { createWorkflowDeps, createWorkflowStore } from '@archon/core/workflows/store-adapter';
+import { defaultTriggerHost } from '@archon/core/workflows/trigger-host';
+import type { WebAdapter } from '../adapters/web';
+import { serverContinueRun, type WorkflowResumePlatforms } from './workflow-resume-service';
+
+export interface ServerOperatorHost {
+  /** The platforms this server hosts, read when a run continues: a resumed run continues in its own. */
+  platforms: WorkflowResumePlatforms;
+  /** Told when a run started from Web chat resumes. */
+  webAdapter: WebAdapter;
+  /**
+   * Drain this server's resource-start host, for an operation that opens room for queued
+   * starts or writes one (`capacity set`, `run restart`). A server that hosts no starts (the
+   * API-types generator) drains nothing and says so.
+   */
+  drainQueuedStarts: () => Promise<QueuedStartDrain>;
+  /** Whether this server's continuation scheduler wakes due runs (false under `--no-wake`). */
+  wakes: boolean;
+  appVersion: string;
+}
+
+export function serverOperatorDeps(host: ServerOperatorHost): OperatorDeps {
+  const { drainQueuedStarts, wakes } = host;
+  const store = createWorkflowStore();
+  const records = createWorkflowHostStore();
+  return {
+    queue: operatorAttentionQueue(store, records.isolation),
+    operations: createSqlWorkflowOperations(),
+    // The one role lookup the table reads to check an admin-only operation's caller.
+    roleOf: async userId => (await getUserById(userId))?.role,
+    projects: { codebases: codebaseDb, deleteProject },
+    // A retry's start is prepared by its host's drain, as an answer's starts are: on this
+    // server's trigger host at its next continuation tick, or by another host's drain.
+    ...triggerRetryDeps({ deps: createWorkflowDeps(), records }),
+    // A restart is recorded for this server's trigger host (`createResourceStarts`, the
+    // install's default host), whose drain prepares and admits it before the operation reads
+    // it back, so the answer names the new run.
+    ...runRestartDeps(
+      { deps: createWorkflowDeps(), records },
+      {
+        hostId: defaultTriggerHost().hostId,
+        started: async () => {
+          await drainQueuedStarts();
+        },
+      }
+    ),
+    runTargets: { store, codebases: records.codebases },
+    continueRun: serverContinueRun(host.platforms, host.webAdapter),
+    // Reported, not run here: the scheduler admits a signalled wait as due on its next tick,
+    // so the request does not wait for the run.
+    continueSignaledWait: async (_ref, runId) => ({
+      runId,
+      kind: wakes ? 'scheduled' : 'not_scheduled',
+    }),
+    drainQueuedStarts,
+    capacity: { store },
+    itemConfig: { store },
+    items: { store },
+    itemRecords: { store },
+    landings: { store },
+    links: { store },
+    itemEnds: { store },
+    rulings: { store },
+    holds: { store, codebases: records.codebases },
+    install: homeBackupInstall(host.appVersion),
+  };
+}

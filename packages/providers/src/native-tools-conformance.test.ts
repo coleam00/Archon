@@ -50,7 +50,7 @@ describe('native tool input schema conformance', () => {
     const validatePi = new Ajv({ strict: false }).compile(nativeToolInputToTypeBox(SCHEMA));
     const codex = buildCodexNativeTools([
       {
-        name: 'manage_run',
+        name: 'sample_tool',
         description: 'fixture',
         inputSchema: SCHEMA,
         handler: () => Promise.resolve('ok'),
@@ -71,7 +71,7 @@ describe('native tool input schema conformance', () => {
           turnId: 'u',
           callId: 'c',
           namespace: null,
-          tool: 'manage_run',
+          tool: 'sample_tool',
           arguments: input,
         },
         't',
@@ -90,7 +90,7 @@ describe('native tool input schema conformance', () => {
   test('Claude MCP and Pi dispatch reject invalid arguments before the host handler', async () => {
     let handled = 0;
     const tool: NativeTool = {
-      name: 'manage_run',
+      name: 'sample_tool',
       description: 'fixture',
       inputSchema: SCHEMA,
       handler: async () => {

@@ -294,4 +294,31 @@ describe('SqliteAdapter upgrades from released schema vintages', () => {
       await upgraded.close();
     }
   });
+
+  // A wait written before `about_kind` existed was about the exact value it names.
+  test('a wait from v0.19.0 reads as about its exact value after the upgrade', async () => {
+    const dbPath = tempDbPath();
+    const raw = new Database(dbPath);
+    try {
+      raw.exec(readFileSync(join(FIXTURES_DIR, 'v0.19.0.sql'), 'utf8'));
+      raw.run(
+        "INSERT INTO remote_agent_items (id, project_key, key) VALUES ('item', 'owner/repo', 'pr-7')"
+      );
+      raw.run(
+        `INSERT INTO remote_agent_item_waits (item_id, run_id, workflow_name, position, event, about, deadline_at)
+         VALUES ('item', 'run', 'host', 0, 'checks', 'dev', '2026-01-01T00:00:00.000Z')`
+      );
+    } finally {
+      raw.close();
+    }
+    const upgraded = new SqliteAdapter(dbPath);
+    try {
+      const rows = await upgraded.query<{ about: string; about_kind: string }>(
+        'SELECT about, about_kind FROM remote_agent_item_waits'
+      );
+      expect(rows.rows).toEqual([{ about: 'dev', about_kind: 'commit' }]);
+    } finally {
+      await upgraded.close();
+    }
+  });
 });

@@ -777,7 +777,7 @@ process.exit(9);`,
       nodes: [
         {
           id: 'code',
-          bash: `printf '%s|%s|%s|%s|%s|%s|%s' "$WORKFLOW_ID" "$BASE_BRANCH" "$ARGUMENTS" "$LOG_DIR" "$LOOP_PREV_OUTPUT" "$REJECTION_REASON" "$ARCHON_RUN_ENV_KEYS"`,
+          bash: `printf '%s|%s|%s|%s|%s|%s' "$WORKFLOW_ID" "$BASE_BRANCH" "$ARGUMENTS" "$LOG_DIR" "$LOOP_PREV_OUTPUT" "$ARCHON_RUN_ENV_KEYS"`,
         },
       ],
     });
@@ -792,8 +792,8 @@ process.exit(9);`,
     expect(fields.slice(0, 3)).toEqual(['dry-run', 'dry-run-base', 'hello']);
     expect(fields[3]).toContain(`${sep}dry-run-`);
     expect(fields[3]).toEndWith(`${sep}logs`);
-    expect(fields.slice(4, 6)).toEqual(['', '']);
-    expect(JSON.parse(fields[6] ?? 'null')).toEqual([...EXEC_NODE_ENVIRONMENT_NAMES]);
+    expect(fields[4]).toBe('');
+    expect(JSON.parse(fields[5] ?? 'null')).toEqual([...EXEC_NODE_ENVIRONMENT_NAMES]);
   });
 
   test('a dry run that executes nothing creates no temp directory', async () => {

@@ -57,7 +57,7 @@ describe('workflow run credential launch refusal', () => {
       { detach, adopt: false },
       { detach, adopt: true },
     ])
-  )('blocks before isolation, title generation and spawning (%j)', async ({ detach, adopt }) => {
+  )('blocks before isolation and spawning (%j)', async ({ detach, adopt }) => {
     const host = createTestWorkflowHost();
     host.deps.getUserProviderCredential = async (_userId, vendor) => ({
       kind: 'api_key',
@@ -71,7 +71,6 @@ describe('workflow run credential launch refusal', () => {
             },
     });
     const isolation = await import('@archon/isolation');
-    const core = await import('@archon/core');
     const codebases = await import('@archon/core/db/codebases');
     const { executeWorkflow } = await import('@archon/workflows/executor');
     const discover = async (path: string | null) => ({
@@ -104,7 +103,6 @@ describe('workflow run credential launch refusal', () => {
       default_cwd: '/test/path',
       kind: 'repo',
     });
-    (core.generateAndSetTitle as ReturnType<typeof mock>).mockClear();
     (executeWorkflow as ReturnType<typeof mock>).mockClear();
     (isolation.getIsolationProvider as ReturnType<typeof mock>).mockClear();
     mockResolveFolderBackend.mockClear();
@@ -121,7 +119,6 @@ describe('workflow run credential launch refusal', () => {
       expect(codebases.findCodebaseByDefaultCwd).toHaveBeenCalledTimes(1);
       expect(isolation.getIsolationProvider).not.toHaveBeenCalled();
       expect(mockResolveFolderBackend).not.toHaveBeenCalled();
-      expect(core.generateAndSetTitle).not.toHaveBeenCalled();
       expect(executeWorkflow).not.toHaveBeenCalled();
       expect(spawn).not.toHaveBeenCalled();
     } finally {

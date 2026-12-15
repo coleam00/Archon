@@ -28,7 +28,7 @@ import type {
   TierName,
 } from './model-validation';
 import type { DagNode, EffortLevel } from './schemas';
-import { readComposedMeta } from './compiled-command';
+import { isWorkflowScoped, readComposedMeta } from './compiled-command';
 
 /**
  * Where a resolved value came from, most specific first.
@@ -124,6 +124,11 @@ export function attachAuthoredWorkflowModel(
   (workflow as WithAuthoredWorkflowModel)[AUTHORED_WORKFLOW_MODEL] = authored;
 }
 
+/** What the author wrote at workflow level: the collapsed record, else the fields themselves. */
+export function readAuthoredWorkflowModel(workflow: AuthoredWorkflowModel): AuthoredWorkflowModel {
+  return (workflow as WithAuthoredWorkflowModel)[AUTHORED_WORKFLOW_MODEL] ?? workflow;
+}
+
 /**
  * The workflow-level `provider:` its `model:` ref overrides, judged on what the author
  * wrote. A ref this profile does not resolve has no conflict to report: the run fails
@@ -134,8 +139,7 @@ export function workflowProviderConflict(
   aiProfile: ResolvedAiProfile | undefined
 ): NodeModelResolution['providerConflict'] {
   if (!aiProfile) return undefined;
-  const { provider, model } =
-    (workflow as WithAuthoredWorkflowModel)[AUTHORED_WORKFLOW_MODEL] ?? workflow;
+  const { provider, model } = readAuthoredWorkflowModel(workflow);
   try {
     const modelRef = selectModelRef(model, aiProfile);
     if (!modelRef) return undefined;
@@ -242,8 +246,19 @@ function modelRefChoice(node: DagNode, nodeModel: string, preset: ModelAliasPres
     model: preset.model,
     modelOrigin: 'model ref',
     preset,
-    ...providerConflict(node.provider, preset, nodeModel),
+    ...providerConflict(conflictingProvider(node), preset, nodeModel),
   };
+}
+
+/**
+ * The `provider:` a node's model ref can conflict with: one the node wrote, or one its
+ * workflow wrote together with the `model:` that overrides it (that workflow's own
+ * conflict, carried on each of its nodes). A provider the collapse pushed under the
+ * node's OWN model ref is no conflict: the author never wrote the two together.
+ */
+function conflictingProvider(node: DagNode): string | undefined {
+  if (!isWorkflowScoped(node, 'provider')) return node.provider;
+  return isWorkflowScoped(node, 'model') ? node.provider : undefined;
 }
 
 /** A declared `provider:` that the model ref's preset overrides, as a spreadable field. */

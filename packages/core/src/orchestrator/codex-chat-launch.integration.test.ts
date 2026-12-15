@@ -1,4 +1,5 @@
 // @archon-test-isolated
+import { unusedOperatorDeps } from '../test/operator-deps';
 import { afterEach, expect, spyOn, test } from 'bun:test';
 import { mkdir, mkdtemp, realpath, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -90,7 +91,7 @@ nodes:
   await updateConversationTitle(conversation.id, 'Launch proof');
   const backgroundDone = Promise.withResolvers<void>();
   const platform: IPlatformAdapter = {
-    capabilities: { messagePersistence: 'adapter', defaultWorkflowDispatch: 'background' },
+    capabilities: { messagePersistence: 'adapter' },
     sendMessage: async () => {},
     prepareBackgroundConversation: async () => async () => {
       backgroundDone.resolve();
@@ -103,6 +104,7 @@ nodes:
   };
   try {
     await handleMessage(platform, conversationId, 'Launch the harmless workflow', {
+      operatorDeps: unusedOperatorDeps,
       actor: { kind: 'operator' },
     });
     expect(server.processes[0].toolResponses[0].result.success).toBe(true);

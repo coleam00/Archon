@@ -146,21 +146,17 @@ function temporarySibling(path: string): string {
  * Write `value` to `path`, creating its parent. Under the scoped root a new file is
  * renamed over the leaf, so an existing link is replaced and its target untouched.
  */
-export async function writeArtifactFile(
-  path: string,
-  value: string,
-  options: { mode?: number } = {}
-): Promise<void> {
+export async function writeArtifactFile(path: string, value: string): Promise<void> {
   const contained = containedParent(path);
   if (contained === undefined) {
     await mkdir(dirname(path), { recursive: true });
-    await writeFile(path, value, { encoding: 'utf8', ...options });
+    await writeFile(path, value, 'utf8');
     return;
   }
   checkParents(contained, true);
   const temporary = temporarySibling(path);
   try {
-    await writeFile(temporary, value, { encoding: 'utf8', flag: 'wx', ...options });
+    await writeFile(temporary, value, { encoding: 'utf8', flag: 'wx' });
     await rename(temporary, path);
   } finally {
     await rm(temporary, { force: true });

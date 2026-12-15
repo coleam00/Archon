@@ -235,6 +235,27 @@ describe('git utilities', () => {
     });
   });
 
+  test('the branch label reads an unborn branch by name and marks a tag-shadowed one', async () => {
+    const root = trackTempRoot(await mkdtemp(join(tmpdir(), 'archon-branch-label-')));
+    const run = (...args: string[]) => git.execFileAsync('git', ['-C', root, ...args]);
+    await git.execFileAsync('git', ['init', '-q', '--initial-branch=main', root]);
+    expect(await git.getCurrentBranch(repo(root))).toBe(branch('main'));
+
+    await run(
+      '-c',
+      'user.name=t',
+      '-c',
+      'user.email=t@t',
+      'commit',
+      '-q',
+      '--allow-empty',
+      '-m',
+      'x'
+    );
+    await run('tag', 'main');
+    expect(await git.getCurrentBranch(repo(root))).toBe(branch('heads/main'));
+  });
+
   test('a worktree list waits out an entry another add is still writing', async () => {
     const root = await realpath(
       trackTempRoot(await mkdtemp(join(tmpdir(), 'archon-half-written-')))

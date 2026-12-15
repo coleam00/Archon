@@ -5,10 +5,8 @@
  * started. Chat surfaces do not ask for it; for them every report is a no-op. The route's
  * dispatch answers for a turn that ends without a report.
  *
- * A run is reported where the dispatch knows its id before any node runs: the background
- * path's pre-created row, and a continued run once the engine admits its resume. The route's
- * web platform starts every fresh run in the background, so a fresh foreground start, which
- * only chat platforms take, reports nothing.
+ * A run is reported where the dispatch knows its id before any node runs: a fresh run's
+ * pre-created row, and a continued run once the engine admits its resume.
  */
 import type { IPlatformAdapter } from '../../types';
 import { ForgeRequirementError } from '@archon/workflows/run-forge-access';

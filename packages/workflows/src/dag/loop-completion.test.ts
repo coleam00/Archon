@@ -1,12 +1,7 @@
 // @archon-test-isolated
 import { describe, expect, it } from 'bun:test';
 import type { LoopGroupNode } from '../schemas';
-import {
-  checkLoopCompletion,
-  completionEndsLoop,
-  exhaustLoop,
-  signaledCompletion,
-} from './loop-completion';
+import { checkLoopCompletion, exhaustLoop } from './loop-completion';
 import { createMockPlatform, makeWorkflowRun } from './test-utils';
 
 const group: LoopGroupNode = {
@@ -20,70 +15,32 @@ const group: LoopGroupNode = {
   },
 };
 
-describe('signaledCompletion', () => {
-  it('accepts a bare approval with its signaled output and tells the conversation', async () => {
-    const platform = createMockPlatform();
-    const signaled = await signaledCompletion(
-      { platform, conversationId: 'conv-1', workflowRun: makeWorkflowRun('run-1') },
-      group,
-      { nodeId: 'review', message: 'Approve?', completionSignaled: true, signaledOutput: '' },
-      false
-    );
-
-    expect(signaled).toEqual({ output: '', structuredOutput: undefined });
-    expect(platform.sendMessage).toHaveBeenCalledTimes(1);
-    expect(platform.sendMessage.mock.calls[0][0]).toBe('conv-1');
-  });
-
-  it('runs the iteration again when the approval carried feedback', async () => {
-    const platform = createMockPlatform();
-    const signaled = await signaledCompletion(
-      { platform, conversationId: 'conv-1', workflowRun: makeWorkflowRun('run-1') },
-      group,
-      { nodeId: 'review', message: 'Approve?', completionSignaled: true, signaledOutput: 'done' },
-      true
-    );
-
-    expect(signaled).toBeUndefined();
-    expect(platform.sendMessage).not.toHaveBeenCalled();
-  });
-});
-
 describe('checkLoopCompletion', () => {
   const noBash = (): Promise<boolean> => {
     throw new Error('until_bash must not run');
   };
 
-  it('reports field before signal and skips until_bash once a cheaper channel completed', async () => {
+  it('reports the field first and skips until_bash once the field completed', async () => {
     const result = await checkLoopCompletion(
-      { until: 'DONE', until_bash: 'exit 0', until_field: 'done' },
-      { outputs: ['DONE'], payload: { done: true }, runUntilBash: noBash }
+      { until_bash: 'exit 0', until_field: 'done' },
+      { payload: { done: true }, runUntilBash: noBash }
     );
 
     expect(result).toEqual({
       kind: 'checked',
       checks: [
         { channel: 'until_field', field: 'done', completed: true },
-        { channel: 'until', signal: 'DONE', completed: true },
         { channel: 'until_bash', completed: false },
       ],
     });
   });
 
-  it('detects the signal in any haystack and leaves an undeclared signal unevaluated', async () => {
-    const signaled = await checkLoopCompletion(
-      { until: 'DONE' },
-      { outputs: ['working', 'DONE'], runUntilBash: noBash }
-    );
+  it('evaluates only the declared channels', async () => {
     const bashOnly = await checkLoopCompletion<never>(
       { until_bash: 'exit 1' },
-      { outputs: [''], runUntilBash: () => Promise.resolve(false) }
+      { runUntilBash: () => Promise.resolve(false) }
     );
 
-    expect(signaled).toEqual({
-      kind: 'checked',
-      checks: [{ channel: 'until', signal: 'DONE', completed: true }],
-    });
     expect(bashOnly).toEqual({
       kind: 'checked',
       checks: [{ channel: 'until_bash', completed: false }],
@@ -92,29 +49,12 @@ describe('checkLoopCompletion', () => {
 
   it("passes the caller's until_bash failure through", async () => {
     const result = await checkLoopCompletion(
-      { until: 'DONE', until_bash: 'sleep 1' },
-      { outputs: ['working'], runUntilBash: () => Promise.resolve({ failed: 'cancelled' }) }
+      { until_bash: 'sleep 1' },
+      { runUntilBash: () => Promise.resolve({ failed: 'cancelled' }) }
     );
 
     expect(result).toEqual({ kind: 'failed', failure: 'cancelled' });
   });
-});
-
-describe('completionEndsLoop', () => {
-  it.each([
-    [false, false, false, false],
-    [true, false, false, true],
-    [true, true, false, false],
-    [true, true, true, true],
-    [false, true, true, false],
-  ])(
-    'completion %p, interactive first run %p, signal_completes %p ends the loop: %p',
-    (completionDetected, interactiveFirstRun, signalCompletes, ends) => {
-      expect(completionEndsLoop({ completionDetected, interactiveFirstRun, signalCompletes })).toBe(
-        ends
-      );
-    }
-  );
 });
 
 describe('exhaustLoop', () => {

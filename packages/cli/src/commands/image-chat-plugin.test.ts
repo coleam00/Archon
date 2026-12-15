@@ -18,7 +18,7 @@ const descriptor = chatReceiptSchema.shape.descriptor.parse({
   id: 'slack',
   displayName: 'Slack fixture',
   version: '1',
-  capabilities: { defaultWorkflowDispatch: 'background' },
+  capabilities: {},
   policy: { workspaceRetention: 'retain' },
 });
 const secret = 'SENTINEL-SLACK-SECRET';

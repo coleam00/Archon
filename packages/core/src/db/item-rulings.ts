@@ -5,11 +5,11 @@
  */
 import {
   ItemRulingNotFoundError,
-  ItemRulingOutsideProjectError,
   ItemRulingWithdrawnError,
   itemRulingSchema,
   type ItemRuling,
   type ItemRulingRead,
+  type ItemRulingWritten,
 } from '@archon/workflows/schemas/item-ruling';
 import type { ItemAct } from '@archon/workflows/schemas/item-act';
 import { getDatabase, pool } from './connection';
@@ -63,10 +63,17 @@ const RULINGS_SELECT = `SELECT r.*, w.id AS w_id, w.by_declared AS w_by_declared
   WHERE r.withdraws IS NULL`;
 
 export async function listItemRulings(itemId: string): Promise<ItemRulingRead[]> {
-  const result = await pool.query<RulingRow>(
-    `${RULINGS_SELECT} AND r.item_id = $1 ORDER BY r.seq`,
-    [itemId]
-  );
+  return readItemRulingsIn(pool.query, itemId);
+}
+
+/** Inside a transaction: the item's rulings, withdrawn ones included, in recording order. */
+export async function readItemRulingsIn(
+  query: TransactionQuery,
+  itemId: string
+): Promise<ItemRulingRead[]> {
+  const result = await query<RulingRow>(`${RULINGS_SELECT} AND r.item_id = $1 ORDER BY r.seq`, [
+    itemId,
+  ]);
   return result.rows.map(rulingRead);
 }
 
@@ -84,7 +91,7 @@ const INSERT_COLUMNS =
 
 export async function recordItemRuling(
   input: { projectKey: string; key: string; text: string } & ItemAct
-): Promise<ItemRuling> {
+): Promise<ItemRulingWritten> {
   if (input.text.trim() === '') throw new Error('A ruling needs text.');
   return getDatabase().withTransaction(async query => {
     const itemId = await ensureItemInProject(query, input.projectKey, input.key);
@@ -95,24 +102,29 @@ export async function recordItemRuling(
     );
     const id = inserted.rows[0]?.id;
     if (id === undefined) throw new Error('The ruling was not written');
-    return readRuling(query, id);
+    return {
+      ruling: await readRuling(query, id),
+      item: { id: itemId, projectKey: input.projectKey, key: input.key },
+    };
   });
 }
 
-/** With `projectKey`, a ruling on an item of another project is refused and not withdrawn. */
 export async function withdrawItemRuling(
-  input: { rulingId: string; projectKey?: string } & ItemAct
-): Promise<ItemRuling> {
+  input: { rulingId: string } & ItemAct
+): Promise<ItemRulingWritten> {
   return getDatabase().withTransaction(async query => {
-    const found = await query<{ item_id: string; withdraws: string | null; project_key: string }>(
-      `SELECT r.item_id, r.withdraws, i.project_key FROM remote_agent_item_rulings r
+    const found = await query<{
+      item_id: string;
+      withdraws: string | null;
+      project_key: string;
+      key: string;
+    }>(
+      `SELECT r.item_id, r.withdraws, i.project_key, i.key FROM remote_agent_item_rulings r
        JOIN remote_agent_items i ON i.id = r.item_id WHERE r.id = $1`,
       [input.rulingId]
     );
     const ruling = found.rows[0];
     if (!ruling || ruling.withdraws !== null) throw new ItemRulingNotFoundError(input.rulingId);
-    if (input.projectKey !== undefined && ruling.project_key !== input.projectKey)
-      throw new ItemRulingOutsideProjectError(input.rulingId, input.projectKey);
     // UNIQUE(withdraws) decides a race between two withdrawals: the loser inserts nothing.
     const inserted = await query(
       `INSERT INTO remote_agent_item_rulings (${INSERT_COLUMNS})
@@ -120,6 +132,9 @@ export async function withdrawItemRuling(
       [ruling.item_id, input.rulingId, ...actColumns(input)]
     );
     if (inserted.rowCount === 0) throw new ItemRulingWithdrawnError(input.rulingId);
-    return readRuling(query, input.rulingId);
+    return {
+      ruling: await readRuling(query, input.rulingId),
+      item: { id: ruling.item_id, projectKey: ruling.project_key, key: ruling.key },
+    };
   });
 }

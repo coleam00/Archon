@@ -10,7 +10,7 @@ import { WorkflowNotResumableError } from '../store';
 import { ADMISSION_CHECKOUT_GUARD_METADATA_KEY } from '../schemas/resource-start';
 import type { WorkflowRun } from '../schemas/workflow-run';
 import type { WorkflowStoreHarness } from '../store-conformance';
-import { approval, CONFORMANCE_CODEBASE_ID, CONFORMANCE_CONVERSATION_ID } from './fixtures';
+import { CONFORMANCE_CODEBASE_ID, CONFORMANCE_CONVERSATION_ID, pauseAtAttention } from './fixtures';
 
 /** Who may work in a checkout (`decideCheckout`), decided by the claim and the resume. */
 export function describeCheckoutConformance(getHarness: () => WorkflowStoreHarness): void {
@@ -122,7 +122,7 @@ export function describeCheckoutConformance(getHarness: () => WorkflowStoreHarne
     await store.failWorkflowRun(failed.id, 'failed');
     const holder = await running('/checkout/resume');
     for (const state of ['running', 'paused'] as const) {
-      if (state === 'paused') await store.pauseWorkflowRun(holder.id, approval);
+      if (state === 'paused') await pauseAtAttention(store, holder.id);
       const refusal = await store.resumeWorkflowRun(failed.id).catch((error: unknown) => error);
       expect(refusal).toBeInstanceOf(ResumeCheckoutHeldError);
       expect(refusal).toMatchObject({ holderRunId: holder.id, status: 'failed' });
@@ -253,7 +253,7 @@ export function describeCheckoutConformance(getHarness: () => WorkflowStoreHarne
       if (mode === 'failed') await store.failWorkflowRun(run.id, 'setup failed');
       else {
         await store.claimPendingWorkflowRun(run.id);
-        await store.pauseWorkflowRun(run.id, approval);
+        await pauseAtAttention(store, run.id);
       }
       return run;
     };
@@ -297,7 +297,7 @@ export function describeCheckoutConformance(getHarness: () => WorkflowStoreHarne
   test('a paused run keeps its checkout, so a run that joined it does not stop its resume', async () => {
     const { store } = getHarness();
     const paused = await running('/checkout/paused');
-    await store.pauseWorkflowRun(paused.id, approval);
+    await pauseAtAttention(store, paused.id);
     const reader = await create('/checkout/paused');
     await store.claimPendingWorkflowRun(reader.id, undefined, readOnly);
     expect((await store.resumeWorkflowRun(paused.id)).status).toBe('running');

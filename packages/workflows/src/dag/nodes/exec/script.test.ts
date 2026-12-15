@@ -308,6 +308,7 @@ describe('executeDagWorkflow -- script nodes', () => {
     mockGetAgentProviderDag.mockImplementation(() => ({
       sendQuery: mockSendQueryDag,
       checkCredential: async () => ({ state: 'not_checked' as const, source: 'native' as const }),
+      listModels: async () => ({ state: 'unsupported' as const }),
       getType: () => 'claude',
       getCapabilities: mockClaudeCapabilities,
     }));
@@ -837,7 +838,7 @@ describe('executeDagWorkflow -- script nodes', () => {
               depends_on: ['change-capture'],
               loop: {
                 command: 'iterate',
-                until: 'DONE',
+                until_bash: 'false',
                 max_iterations: 1,
                 fresh_context: false,
               },
@@ -919,6 +920,51 @@ describe('executeDagWorkflow -- script nodes', () => {
     );
 
     expect(await readFile(marker, 'utf-8')).toBe('1');
+  });
+
+  // Script nodes act on the install by design. The carrier case is a foreground run started
+  // from an agent's shell: the engine has ARCHON_HOME blank and the home in the carrier.
+  it.each([
+    ['the engine has it', false],
+    ['the engine runs on the carrier', true],
+  ] as const)("gives a script subprocess the install's ARCHON_HOME when %s", async (_, carried) => {
+    const home = process.env.ARCHON_HOME ?? '';
+    expect(home).toBeTruthy();
+    const marker = join(testDir, 'home-probe');
+    const deps = createMockDeps();
+    if (carried) {
+      process.env.ARCHON_HOME = '';
+      process.env.ARCHON_INSTALL_HOME = home;
+    }
+    try {
+      await executeDagWorkflow(
+        dagOptions({
+          deps,
+          cwd: testDir,
+          workflow: {
+            name: 'home-probe',
+            nodes: [
+              {
+                id: 'probe',
+                kind: 'exec',
+                runtime: 'bun',
+                script: `Bun.write(${JSON.stringify(marker)}, process.env.ARCHON_HOME ?? "unset")`,
+              },
+            ],
+          },
+          workflowRun: makeWorkflowRun('home-probe-run'),
+        })
+      );
+    } finally {
+      process.env.ARCHON_HOME = home;
+      process.env.ARCHON_INSTALL_HOME = '';
+    }
+    expect(
+      persistedEvents(deps.store).some(
+        event => event.event_type === 'node_completed' && event.step_name === 'probe'
+      )
+    ).toBe(true);
+    expect(await readFile(marker, 'utf-8')).toBe(home);
   });
 
   it('keeps inline scripts in memory even when an unrelated captured file changes', async () => {

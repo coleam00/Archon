@@ -155,7 +155,13 @@ describe('workflow run launch config', () => {
       writeFileSync(worktreeConfig, 'assistant: pi\n');
       writeFileSync(join(run.working_path, 'go'), '');
 
-      const resumed = await runCli(['workflow', 'resume', run.id], repo, archonHome);
+      // The process `workflow resume --run` starts to continue the run, run in the foreground
+      // so its output names the providers the continuation resolved.
+      const resumed = await runCli(
+        ['workflow', 'run', '--internal-resume-run', run.id],
+        repo,
+        archonHome
+      );
       expect(resolvedProviders(resumed)).toEqual(['codex']);
       expect(latestRun(archonHome).assistant).toBe('codex');
     },

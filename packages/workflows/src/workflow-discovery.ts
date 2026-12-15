@@ -22,7 +22,6 @@
  */
 import { type ProviderRegistry } from '@archon/provider-contract';
 import type { WorkflowLoadResult } from './schemas';
-import * as archonPaths from '@archon/paths';
 import {
   WorkflowSourceUnavailableError,
   assertCapturedFilesPresent,
@@ -42,6 +41,8 @@ import {
   type ScopeFiles,
 } from './workflow-discovery/scopes';
 import { getLog } from './workflow-discovery/log';
+import { liveFiles } from './workflow-discovery/files';
+import { configEnvVarNames, configuredEnvNames } from './workflow-discovery/env-names';
 // Re-exported here because this is the module callers already import to discover with.
 export { liveSourceRoots } from './workflow-source';
 export type { WorkflowSourceRoots } from './workflow-source';
@@ -101,19 +102,14 @@ export async function discoverWorkflows(
             roots.anchor.key
           )
         : undefined,
-    // Names the exec env-read checker treats as "supplied": .archon/.env + ~/.archon/.env
-    // (read fresh, not from the process's full ambient environment — see
-    // @archon/paths' getArchonEnvNames) plus config.yaml's env:.
-    configuredEnvNames: new Set([
-      ...archonPaths.getArchonEnvNames(cwd ?? process.cwd()),
-      ...(options.envVarNames ?? []),
-    ]),
+    configuredEnvNames: configuredEnvNames(cwd, options.envVarNames),
     commandScan: {
       commandFolder: options.commandFolder,
       loadDefaultCommands: options.loadDefaultCommands,
     },
     allErrors: [],
     admittedRun: options.admittedRun,
+    files: liveFiles,
   };
   // Map of filename -> workflow + source + parse warnings, for deduplication.
   // A later scope's `set()` replaces all three together, so a clean project file
@@ -224,7 +220,7 @@ export async function discoverWorkflowsWithConfig(
     loadDefaults = cfg.defaults?.loadDefaultWorkflows ?? true;
     commandFolder = cfg.commands?.folder;
     loadDefaultCommands = cfg.defaults?.loadDefaultCommands;
-    envVarNames = cfg.envVars && Object.keys(cfg.envVars);
+    envVarNames = configEnvVarNames(cfg);
   }
   return discoverWorkflows(cwd, {
     providers,

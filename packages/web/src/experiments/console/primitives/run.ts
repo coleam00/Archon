@@ -5,7 +5,6 @@ import type { components } from '@/lib/api.generated';
 /** How a run completed: `succeeded` or `failed` for the boolean form, or a named outcome. */
 export type RunOutcome = components['schemas']['WorkflowRun']['completed_outcome'];
 type WorkflowRunMetadata = components['schemas']['WorkflowRunMetadata'];
-type WorkflowApproval = NonNullable<WorkflowRunMetadata['approval']>;
 type WorkflowWait = NonNullable<WorkflowRunMetadata['wait']>;
 type WorkflowRunStopReason = NonNullable<WorkflowRunMetadata['stop_reason']>;
 type CancelledByNodeMetadata = components['schemas']['CancelledByNodeMetadata'];
@@ -110,34 +109,8 @@ export interface Run {
   /** The active nodes waiting for a provider slot, and whose (`provider_slot_wait`). */
   queuedNodes: NonNullable<components['schemas']['DashboardWorkflowRun']['queued_nodes']>;
   toolCallAttention?: NonNullable<WorkflowRunMetadata['tool_call_attention']>;
-  /**
-   * Pending human gate. Null once the gate is resolved (see gateResolved).
-   * `completionSignaled` is true when an interactive-loop gate paused on an
-   * iteration that emitted its completion signal (#2074) — a bare approve
-   * finalizes the node (no re-run); a comment runs another iteration.
-   * `decisions`/`decisionsAuthored` (#2707 step 2) are the gate's declared
-   * decision vocabulary, snapshotted at pause time — always populated
-   * (default `approve`/`reject` pair when the author wrote none explicitly);
-   * `decisionsAuthored` is the signal that the author declared a vocabulary
-   * beyond the default pair.
-   */
-  approval?: {
-    nodeId: string;
-    pauseId?: WorkflowApproval['pauseId'];
-    message: string;
-    completionSignaled: boolean;
-    decisions: NonNullable<WorkflowApproval['decisions']>;
-    decisionsAuthored: boolean;
-  } | null;
-  /** Active durable wait cursor. Mutually exclusive with approval metadata. */
+  /** Active durable wait cursor. */
   wait?: NormalizedWorkflowWait | null;
-  /**
-   * Set when a paused run's gate was already approved/rejected and the run is
-   * only awaiting auto-resume (server: metadata.approval.resolved). The
-   * approval surfaces hide (approval is null) and the card shows a
-   * "resuming" hint instead of stale approve/reject buttons.
-   */
-  gateResolved?: WorkflowApproval['resolved'];
   /**
    * Why the run stopped, as the owning process recorded it (#3479). Null when it
    * stopped without one, or has not stopped. The run's `status` is unaffected: a
@@ -174,16 +147,28 @@ export function runPhaseStart(run: Pick<Run, 'startedAt' | 'activePhaseStartedAt
   return run.activePhaseStartedAt ?? run.startedAt;
 }
 
+/** The views a project has, each a route under the project; `runs` is the project root. */
+export type ProjectView =
+  | 'runs'
+  | 'overview'
+  | 'board'
+  | 'needs-you'
+  | 'chat'
+  | 'metrics'
+  | 'forge';
+
+/** A project's view. The one place a project URL is built and its id encoded. */
+export function projectPath(projectId: string, view: ProjectView = 'runs'): string {
+  const root = `/console/p/${encodeURIComponent(projectId)}`;
+  return view === 'runs' ? root : `${root}/${view}`;
+}
+
+/** A run's page: under its project, or at `/console/r/` for a run with none. */
 export function runDetailPath(run: Pick<Run, 'id' | 'projectId'>): string {
   const runId = encodeURIComponent(run.id);
   return run.projectId === null
     ? `/console/r/${runId}`
-    : `/console/p/${encodeURIComponent(run.projectId)}/r/${runId}`;
-}
-
-/** A project's board. */
-export function boardPath(projectId: string): string {
-  return `/console/p/${encodeURIComponent(projectId)}/board`;
+    : `${projectPath(run.projectId)}/r/${runId}`;
 }
 
 type WorkflowRun = components['schemas']['WorkflowRun'];
@@ -275,24 +260,6 @@ export function runMessageConversationId(run: Run | undefined): string | null {
   return run.conversationPlatformId ?? run.workerPlatformId;
 }
 
-function readApproval(approval: WorkflowApproval | undefined): Run['approval'] {
-  return approval !== undefined && (approval.resolved ?? null) === null
-    ? {
-        nodeId: approval.nodeId,
-        pauseId: approval.pauseId,
-        message:
-          approval.type === 'child_workflow'
-            ? approval.childRunId
-              ? `Waiting on sub-run ${approval.childRunId}. Review the child run to continue.`
-              : 'Waiting on a sub-run. Review the child run to continue.'
-            : approval.message,
-        completionSignaled: approval.completionSignaled === true,
-        decisions: approval.decisions ?? [],
-        decisionsAuthored: approval.decisionsAuthored === true,
-      }
-    : null;
-}
-
 function readRunProvenance(raw: RawWorkflowRun) {
   return {
     projectId: raw.codebase_id,
@@ -320,21 +287,13 @@ export function readOutcome(
   return raw.completed_outcome ?? (raw.status === 'completed' ? (raw.outcome ?? null) : null);
 }
 
-/** The gate or wait the run is paused at; a gate or wait beside an operator pause is history. */
-function readCurrentPause(raw: RawWorkflowRun): Pick<Run, 'approval' | 'wait' | 'gateResolved'> {
-  if (raw.operator_pause?.state === 'paused')
-    return { approval: null, wait: null, gateResolved: null };
-  // The server could not read this pause, so there is no gate or wait here to draw from it.
-  if (raw.attention?.kind === 'unreadable')
-    return { approval: null, wait: null, gateResolved: null };
+/** The wait the run is paused at; a wait beside an operator pause is history. */
+function readCurrentWait(raw: RawWorkflowRun): NormalizedWorkflowWait | null {
+  if (raw.operator_pause?.state === 'paused') return null;
+  // The server could not read this pause, so there is no wait here to draw from it.
+  if (raw.attention?.kind === 'unreadable') return null;
   const wait = raw.metadata?.wait;
-  const parsedWait: NormalizedWorkflowWait | null =
-    wait === undefined ? null : normalizeWorkflowWait(wait);
-  return {
-    approval: parsedWait === null ? readApproval(raw.metadata?.approval) : null,
-    wait: parsedWait,
-    gateResolved: raw.metadata?.approval?.resolved ?? null,
-  };
+  return wait === undefined ? null : normalizeWorkflowWait(wait);
 }
 
 /** The run's queued nodes; a run from a server that predates them has none. */
@@ -375,7 +334,7 @@ export function toRun(raw: RawWorkflowRun): Run {
     activeNodes,
     queuedNodes: readQueuedNodes(raw),
     toolCallAttention: raw.status === 'running' ? (raw.metadata?.tool_call_attention ?? []) : [],
-    ...readCurrentPause(raw),
+    wait: readCurrentWait(raw),
     stopReason: raw.metadata?.stop_reason ?? null,
     cancelledByNode: readCancelledByNode(raw.metadata),
   };
@@ -522,30 +481,55 @@ export interface StalledEntry extends EntryFacts {
 
 /** Any other entry: its card draws what `archon workflow attention` prints under the heading. */
 export interface TextEntry extends EntryFacts {
-  kind: Exclude<EntryItem['kind'], 'stalled' | 'stopped' | 'run_failed'>;
+  kind: Exclude<EntryItem['kind'], 'stalled' | 'stopped' | 'run_failed' | 'refused_start'>;
   /** The server's own text, next step included. */
   lines: string[];
 }
 
-/** A stopped item: its card says why and links the run; the server's text holds the commands. */
+/**
+ * A stopped item: its card draws the server's text, links the run that stopped it, and offers
+ * its restart where the text does (`restartable`).
+ */
 export interface StoppedEntry extends EntryFacts {
   kind: 'stopped';
-  stop: Pick<
-    StoppedItem,
-    'stoppedIn' | 'summary' | 'checkout' | 'limit' | 'refused' | 'failed' | 'cancelled'
-  >;
+  lines: string[];
+  stoppedIn: Pick<StoppedItem['stoppedIn'], 'runId' | 'workflow'>;
+  /**
+   * The run failed with a known outcome, the stop whose text names `archon workflow restart`
+   * (`failedLines`); an unknown outcome is resumed or abandoned instead.
+   */
+  restartable: boolean;
 }
 
 /**
- * A failed run that stopped no item, one that observes its item or one on no item: its card says
- * why and offers resume and abandon.
+ * A failed run that stopped no item, one that observes its item or one on no item: its card
+ * draws the server's text, links the run and offers resume, restart from its record and
+ * abandon, as the entry allows.
  */
 export interface RunFailedEntry extends EntryFacts {
   kind: 'run_failed';
-  failure: Pick<RunFailedItem, 'failedIn' | 'failed' | 'restart' | 'resumable'>;
+  lines: string[];
+  failedIn: RunFailedItem['failedIn'];
+  resumable: RunFailedItem['resumable'];
+  restart: RunFailedItem['restart'];
 }
 
-export type AttentionEntry = StalledEntry | StoppedEntry | RunFailedEntry | TextEntry;
+/**
+ * A refused start: its card draws the server's text, and offers the restart again when the
+ * start was the restart of a run (`restartOf`).
+ */
+export interface RefusedStartEntry extends EntryFacts {
+  kind: 'refused_start';
+  lines: string[];
+  restartOf: Pick<StoppedItem['stoppedIn'], 'runId' | 'workflow'> | undefined;
+}
+
+export type AttentionEntry =
+  | StalledEntry
+  | StoppedEntry
+  | RunFailedEntry
+  | RefusedStartEntry
+  | TextEntry;
 
 export interface RunsAttention {
   runs: Run[];
@@ -563,7 +547,7 @@ export interface RunsAttention {
 }
 
 /**
- * The listed entries (`AttentionEntry`), with the server's text for each but a stall and a stop. An entry
+ * The listed entries (`AttentionEntry`), with the server's text for each but a stall. An entry
  * drawn from text the server did not send breaks the response's contract, so it throws rather
  * than vanish from the page.
  */
@@ -578,20 +562,36 @@ export function toAttentionEntries(
       const { run, quietSince, calls } = item;
       return { ...entry, kind: item.kind, stall: { run, quietSince, calls } };
     }
+    const text = lines[ref];
+    if (text === undefined) throw new Error(`Attention endpoint listed ${ref} without its text`);
     if (item.kind === 'stopped') {
-      const { stoppedIn, summary, checkout, limit, refused, failed, cancelled } = item;
+      const { runId, workflow } = item.stoppedIn;
+      const restartable = item.failed !== undefined && item.failed.outcomeUnknown === undefined;
       return {
         ...entry,
         kind: item.kind,
-        stop: { stoppedIn, summary, checkout, limit, refused, failed, cancelled },
+        lines: text,
+        stoppedIn: { runId, workflow },
+        restartable,
       };
     }
     if (item.kind === 'run_failed') {
-      const { failedIn, failed, restart, resumable } = item;
-      return { ...entry, kind: item.kind, failure: { failedIn, failed, restart, resumable } };
+      const { failedIn, resumable, restart } = item;
+      return { ...entry, kind: item.kind, lines: text, failedIn, resumable, restart };
     }
-    const text = lines[ref];
-    if (text === undefined) throw new Error(`Attention endpoint listed ${ref} without its text`);
+    if (item.kind === 'refused_start') {
+      const { restartOf, workflow } = item.start;
+      return {
+        ...entry,
+        kind: item.kind,
+        lines: text,
+        // The workflow names the run only in the confirmations restart never asks for.
+        restartOf:
+          restartOf === undefined
+            ? undefined
+            : { runId: restartOf, workflow: workflow ?? 'its workflow' },
+      };
+    }
     return { ...entry, kind: item.kind, lines: text };
   });
 }

@@ -1,3 +1,4 @@
+import { unusedOperatorDeps } from '@archon/core/test/operator-deps';
 import { afterAll, expect, mock, test } from 'bun:test';
 import { mkdir, mkdtemp, realpath, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -54,9 +55,14 @@ expect(
   ]).exited
 ).toBe(0);
 const registration = await registerRepository(repository);
-const adapter = new GitHubAdapter({ kind: 'pat', token: 'unused' }, 'test-secret', {
-  acquireLock: async () => ({ status: 'started' as const, turnId: 'turn-1' }),
-});
+const adapter = new GitHubAdapter(
+  { kind: 'pat', token: 'unused' },
+  'test-secret',
+  {
+    acquireLock: async () => ({ status: 'started' as const, turnId: 'turn-1' }),
+  },
+  unusedOperatorDeps
+);
 
 afterAll(async () => {
   await closeDatabase();

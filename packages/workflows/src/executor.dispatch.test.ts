@@ -11,7 +11,7 @@ import {
   mockCaptureWorkflowInvoked,
   mockExecuteDagWorkflow,
   mockGetDefaultBranch,
-  mockGetDefaultRemote,
+  mockChooseRemote,
   repoCodebase,
   recordedEvents,
   resetExecutorMocks,
@@ -89,7 +89,7 @@ describe('refusals before any side effect', () => {
       name: 'budgeted-loop',
       description: 'loop under a run budget',
       budget: { max_work_units: 5 },
-      nodes: [{ id: 'spin', loop: { until: 'done', max_iterations: 2, prompt: 'p' } }],
+      nodes: [{ id: 'spin', loop: { until_bash: 'false', max_iterations: 2, prompt: 'p' } }],
     });
     await expect(startWorkflow({ store, workflow, cwd: '/tmp/ops' })).rejects.toThrow(
       "node 'spin' is a loop node"
@@ -483,7 +483,7 @@ describe('base branch resolution ($BASE_BRANCH)', () => {
   });
 
   it('leaves the base empty without a warning in a repository with no remote (#5775)', async () => {
-    mockGetDefaultRemote.mockImplementation(async () => null);
+    mockChooseRemote.mockImplementation(async () => ({ kind: 'none' }));
     await startWorkflow({ cwd: '/tmp/local-repo' });
     expect(mockGetDefaultBranch).not.toHaveBeenCalled();
     expect(dagCall()?.baseBranch).toBe('');

@@ -3,8 +3,17 @@ import { skippedFireNotice } from '@archon/workflows/skipped-fire-notice';
 import { WORKFLOW_NOTICE_LIMITS } from '@archon/workflows/workflow-notice';
 import { insertWorkflowEvent } from './workflow-events';
 import { z } from 'zod';
-import { DIRECT_START_HOST_ID, preparedBindingStart } from '@archon/workflows/resource-start-store';
-import { decideStart, storedBlocker } from '@archon/workflows/start-admission';
+import {
+  DIRECT_START_HOST_ID,
+  admissionCapacity,
+  compareCodeUnits,
+  preparedBindingStart,
+} from '@archon/workflows/resource-start-store';
+import type { ResourceSlotInspection } from '@archon/workflows/schemas/resource-slot';
+import { PROVIDER_RESOURCE_PREFIX } from '@archon/workflows/schemas/resource-name';
+import { loadResourceCapacities } from '../config/concurrency-config';
+import { sqlInList } from './sql-in-list';
+import { decideStart, heldRequestStatus, storedBlocker } from '@archon/workflows/start-admission';
 import type {
   HeldPreparation,
   PreparedBindingInput,
@@ -39,7 +48,8 @@ import { workflowRunStatusSchema } from '@archon/workflows/schemas/workflow-run'
 import { getDatabase, getDialect } from './connection';
 import {
   addResourceSlotHolder,
-  admissionCapacity,
+  configuredAdmissionCapacity,
+  liveResourceSlotHolders,
   lockAdmission,
   lockResourceSlot,
   lockResourceSlotForAdmission,
@@ -48,7 +58,7 @@ import {
   type TransactionQuery as Query,
 } from './resource-slots';
 import { checkoutSharers } from './checkout-claim';
-import { readHoldCover } from './holds';
+import { type HoldCover, readHoldCover, readHoldsNow } from './holds';
 import { drainAdmits } from './run-room';
 import { newStartRunLimitFact, runLimitFact } from './start-facts';
 import { PromisedCheckoutError } from '@archon/isolation/types';
@@ -66,7 +76,7 @@ import { launchRunsStep } from './item-step';
 import { currentProcessOwner } from '@archon/paths/process-owner';
 import { readableLaunch, unreadableQueued } from './unreadable-queue';
 import { storableIntent } from './start-receipt-writes';
-import { parseStoredJson } from './stored-intent';
+import { parseStoredJson, storedWorkflowName } from './stored-intent';
 import { disposition, readStoredIntent, type RequestRow } from './start-receipt-reads';
 export {
   getStartReceipt,
@@ -118,19 +128,20 @@ async function admitResourceStartWithQuery(
 
   const launch = preparedWorkflowLaunchSchema.parse(intent.launch);
   const slot = await resourceStartOccupancy(query, intent.resource, capacity);
-  // The binding's caller checked the hold. `overlap` acts on whichever blocker holds the start.
+  // The binding's caller checked the hold. `overlap` acts on whichever blocker holds the start,
+  // except a usage limit (`heldRequestStatus`).
   // The run limit is read only when nothing else holds the start, as it decides only then:
   // its `ahead` reads the host's queue on every resource, which a burst of starts onto a busy
   // resource would otherwise pay once each. Unreadable, it is reported only then too.
   const resource = { slot, launch, hostId: intent.hostId, itemId };
-  const blocker = storedBlocker(
+  const held =
     decideStart({ resource }) ??
-      decideStart({
-        resource,
-        runLimit: await newStartRunLimitFact(query, intent.hostId, intent.resource),
-      })
-  );
-  const status = blocker && intent.overlap === 'skip' ? 'skipped' : 'queued';
+    decideStart({
+      resource,
+      runLimit: await newStartRunLimitFact(query, intent.hostId, intent.resource),
+    });
+  const blocker = storedBlocker(held);
+  const status = held && blocker ? heldRequestStatus(held, intent.overlap) : 'queued';
   await query(
     `INSERT INTO remote_agent_resource_start_requests
        (id, resource_key, host_id, overlap_policy, status, blocker_run_id, blocker_kind, launch, receipt_id, binding_id, item_id, start_limit, grants_limit)
@@ -222,7 +233,7 @@ export async function admitPendingRun(input: {
     await lockAdmission(query);
     // A hand start is checked against its own number and leaves the slot's recorded one.
     await lockResourceSlot(query, input.resource);
-    const capacity = await admissionCapacity(input.resource, input.capacity);
+    const capacity = await configuredAdmissionCapacity(input.resource, input.capacity);
     const existing = await query<RequestRow>(
       'SELECT * FROM remote_agent_resource_start_requests WHERE id = $1',
       [id]
@@ -240,7 +251,7 @@ export async function admitPendingRun(input: {
       [id]
     );
     const status = run.rows[0]?.status;
-    // Checked before the hold, so a start cancelled while it waits for the lift stops waiting.
+    // Checked before the hold, so a start cancelled while it waits for the withdrawal stops waiting.
     if (status !== 'pending') throw new Error(`Run '${id}' is ${status ?? 'missing'}, not pending`);
     const topLevel = run.rows[0]?.parent_run_id == null;
     const itemId = run.rows[0]?.item_id;
@@ -266,6 +277,9 @@ export async function admitPendingRun(input: {
     // Holds and the limit are thrown: the caller waits for them, not for a resource.
     if (held?.holds === 'hold') throw new StartHeldError(held.by);
     if (held?.holds === 'run-limit') throw new RunLimitError(held.runLimit);
+    // Only preparation records a start's providers, so a hand start is never held for one.
+    if (held?.holds === 'usage-limit')
+      throw new Error(`Hand start '${id}' records providers, which only a binding start does`);
     if (held) return held;
     await query(
       `INSERT INTO remote_agent_resource_start_requests
@@ -412,18 +426,96 @@ export async function listQueuedResourceStartsForHost(
   });
 }
 
-const storedWorkflowNameSchema = z.object({ run: z.object({ workflow_name: z.string() }) });
-
-/** The launch's workflow name, or null when the stored launch does not read. */
-export function storedWorkflowName(launch: unknown): string | null {
-  try {
-    const parsed = storedWorkflowNameSchema.safeParse(parseStoredJson(launch));
-    return parsed.success ? parsed.data.run.workflow_name : null;
-  } catch {
-    // Malformed JSON: the item read reports the start without its workflow.
-    return null;
-  }
+/**
+ * Every resource slot, or the named ones that exist, as admission reads them
+ * (`IResourceStartStore.listResourceSlots`): its limit, its live run holders and the queued
+ * starts a drain considers, in drain order. A start a hold keeps is left out, as
+ * `resourceStartOccupancy` leaves it out of the drain. Read in one read transaction
+ * (`readHoldsNow`), so it takes no writer lock and releases nothing; a holder whose run ended
+ * is skipped, not removed.
+ */
+export async function listResourceSlots({
+  resources,
+}: {
+  resources?: readonly string[];
+} = {}): Promise<ResourceSlotInspection[]> {
+  if (resources?.length === 0) return [];
+  const installed = await loadResourceCapacities();
+  return readHoldsNow(async query => {
+    const params: unknown[] = [`${PROVIDER_RESOURCE_PREFIX}%`];
+    const named =
+      resources === undefined ? '' : ` AND resource_key IN (${sqlInList(params, resources)})`;
+    const slots = await query<{ resource_key: string; capacity: number | string }>(
+      `SELECT resource_key, capacity FROM remote_agent_resource_slots
+        WHERE resource_key NOT LIKE $1${named}`,
+      params
+    );
+    const cover = await readHoldCover(query);
+    const inspected: ResourceSlotInspection[] = [];
+    for (const slot of [...slots.rows].sort((a, b) =>
+      compareCodeUnits(a.resource_key, b.resource_key)
+    )) {
+      const resource = slot.resource_key;
+      const holderIds = (await liveResourceSlotHolders(query, resource, { readOnly: true }))
+        .filter(holder => holder.kind === 'run')
+        .map(holder => holder.id);
+      const names = new Map<string, string>();
+      if (holderIds.length > 0) {
+        const runParams: unknown[] = [];
+        const runs = await query<{ id: string; workflow_name: string }>(
+          `SELECT id, workflow_name FROM remote_agent_workflow_runs
+            WHERE id IN (${sqlInList(runParams, holderIds)})`,
+          runParams
+        );
+        for (const run of runs.rows) names.set(String(run.id), run.workflow_name);
+      }
+      const queued = await query<Record<string, unknown>>(
+        `WITH RECURSIVE ${PRIORITY_ITEMS_CTE}
+         SELECT r.id, r.host_id, r.resource_key, r.status, r.launch, r.item_id
+           FROM remote_agent_resource_start_requests r
+          WHERE r.resource_key = $1 AND r.status = 'queued'
+          ORDER BY ${queueOrderSql('r')}`,
+        [resource]
+      );
+      const queue: ResourceSlotInspection['queued'] = [];
+      for (const row of queued.rows) {
+        if (await keptByHold(cover, row, resource)) continue;
+        queue.push({
+          requestId: String(row.id),
+          hostId: String(row.host_id),
+          workflowName: storedWorkflowName(row.launch),
+        });
+      }
+      inspected.push({
+        resource,
+        ...admissionCapacity(installed.get(resource), Number(slot.capacity)),
+        holders: holderIds.map(runId => ({ runId, workflowName: names.get(runId) ?? null })),
+        queued: queue,
+      });
+    }
+    return inspected;
+  });
 }
+
+/**
+ * Whether a hold keeps a queued start out of the drain. A row that does not parse is not
+ * kept: the drain stops at it (`queueError`), so it stays listed where it blocks.
+ */
+async function keptByHold(cover: HoldCover, row: unknown, resource: string): Promise<boolean> {
+  let start: ReturnType<typeof parseQueuedResourceStart>;
+  try {
+    start = parseQueuedResourceStart(row, resource);
+  } catch (error) {
+    if (!(error instanceof z.ZodError || error instanceof SyntaxError)) throw error;
+    return false;
+  }
+  const holds = await cover.keeping({
+    codebaseId: start.launch.run.codebase_id,
+    itemId: start.itemId,
+  });
+  return holds.length > 0;
+}
+
 export const queuedItemStartsSql = `WITH RECURSIVE ${PRIORITY_ITEMS_CTE}
      SELECT r.id, r.resource_key, r.host_id, r.launch, r.created_at, r.queue_position,
        ${queueRankSql('r')} AS queue_rank,

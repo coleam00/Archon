@@ -196,6 +196,7 @@ export async function getStartReceipt(id: string): Promise<StartReceiptInspectio
       parseStoredJson(row.source_actor)
     ),
     itemKey: typeof row.item_key === 'string' ? row.item_key : null,
+    retries: typeof row.retries_receipt_id === 'string' ? row.retries_receipt_id : null,
     outcome: row.outcome as StartReceiptInspection['outcome'],
     reason: typeof row.reason === 'string' ? row.reason : null,
     bindings: bindings.rows.map(inspectBinding),

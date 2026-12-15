@@ -19,7 +19,7 @@ export function apiHttpTypeChecks(): void {
     params: { id: 'web-1' },
     body: new FormData(),
   });
-  requestJson('/api/dashboard/runs', 'get', { query: { limit: '5', codebaseId: 'p1' } });
+  requestJson('/api/dashboard/runs', 'get', { query: { limit: 5, codebaseId: 'p1' } });
   // @ts-expect-error unknown route
   requestJson('/api/nope', 'get');
   // @ts-expect-error unsupported method
@@ -49,7 +49,7 @@ export function apiHttpTypeChecks(): void {
   // @ts-expect-error form unsupported
   requestJson('/api/codebases', 'post', { body: new FormData() });
   // @ts-expect-error arbitrary request body unsupported
-  requestJson('/api/workflows/runs/{runId}/cancel', 'post', { params: { runId: 'r1' }, body: {} });
+  requestJson('/api/providers/{id}/credential-check', 'post', { params: { id: 'p1' }, body: {} });
   void health;
   void conv;
 

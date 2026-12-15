@@ -2,6 +2,7 @@
  * Zod schemas for conversation and message API endpoints.
  */
 import { z } from '@hono/zod-openapi';
+import { pageLimitSchema } from './common.schemas';
 import { conversationRowSchema } from '@archon/core/schemas/conversation';
 import { messageRowSchema } from '@archon/core/schemas/message';
 import { MAX_FILES_PER_MESSAGE, MAX_UPLOAD_BYTES } from '../api-message-dispatch';
@@ -71,7 +72,7 @@ export const messageSchema = messageRowSchema
 
 /** GET /api/conversations/:id/messages query params. */
 export const listMessagesQuerySchema = z.object({
-  limit: z.string().optional(),
+  limit: pageLimitSchema({ fallback: 200, max: 500 }),
 });
 
 /** GET /api/conversations/:id/messages response. */

@@ -94,15 +94,11 @@ describe("the validating user's AI preferences", () => {
 
   const refusedNodes = async (definition: TestWorkflow) => {
     const error = new UserAiPrefsError('unreadable', new Error('read failed'));
-    const raw = makeTestWorkflow({ ...definition, name: 'w' });
-    const nodeIds = async (workflow: typeof raw) =>
-      (await validate(workflow, { userAiPrefs: error }))
-        .filter(issue => issue.level === 'error' && issue.message.includes(error.problem))
-        .map(issue => issue.nodeId);
-    const authored = await nodeIds(raw);
-    // The CLI validates the collapsed definition, the HTTP route the authored one.
-    expect(await nodeIds(collapseWorkflowScope(raw))).toEqual(authored);
-    return authored;
+    // Validated as discovery hands it over: the workflow's scope collapsed onto its nodes.
+    const workflow = collapseWorkflowScope(makeTestWorkflow({ ...definition, name: 'w' }));
+    return (await validate(workflow, { userAiPrefs: error }))
+      .filter(issue => issue.level === 'error' && issue.message.includes(error.problem))
+      .map(issue => issue.nodeId);
   };
 
   test.each<[string, TestWorkflow, string[]]>([

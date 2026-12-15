@@ -4,7 +4,9 @@ import type {
   ProviderAdmissionEvent,
   ProviderCapabilities,
   ProviderEvent,
+  SendQueryOptions,
 } from '@archon/provider-contract';
+import type { SessionResumeIntent } from './run-context';
 import { providerEventSchema, type ProviderFailure } from '@archon/provider-contract';
 import { nodeFailureKindOf } from '../executor-shared';
 import { getLog } from './log';
@@ -177,6 +179,23 @@ export function structuredOutputPass(
     threadsSession,
     continuesThread: false,
   };
+}
+
+/**
+ * How an attempt asks for the session it resumes, for an agent node and a loop iteration
+ * alike. A resume forks the session, so the attempt never changes the session it started
+ * from: a retry resumes that session exactly as the first attempt did, without the failed
+ * attempt's work or correction. An owner continuation (`context: same` in its own earlier
+ * round) is the exception: it continues its session in place by contract, so a retry there
+ * continues after the failed attempt. A provider that cannot fork (`sessionFork` absent)
+ * may also resume in place; the contract leaves that to the provider.
+ */
+export function attemptSessionRequest(
+  resumeSessionId: string | undefined,
+  intent: SessionResumeIntent
+): Pick<SendQueryOptions, 'forkSession'> {
+  if (intent === 'owner-continuation') return { forkSession: false };
+  return resumeSessionId !== undefined ? { forkSession: true } : {};
 }
 
 export type TurnCutOff =

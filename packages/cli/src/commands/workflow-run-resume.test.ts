@@ -8,12 +8,6 @@ import { WorkflowResourceBusyError } from '@archon/workflows/store';
 import { describe, it, expect, beforeEach, afterEach, spyOn, mock } from 'bun:test';
 import { mkdtempSync } from 'node:fs';
 
-import * as fs from 'node:fs';
-import {
-  DETACHED_RESUME_RECEIPT,
-  DETACHED_RESUME_RECEIPT_ENV,
-  DETACHED_RESUME_RECEIPT_FD,
-} from '../utils/detached-resume-receipt';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { removeTempTree } from '@archon/paths/test-utils';
@@ -40,36 +34,21 @@ describe('workflowRunCommand — resume of a prior run', () => {
   });
 
   /**
-   * Stub discovery and a dead prior run whose worktree survives. `status` drives the
-   * run's terminality; `running` is an ownerless run its killed process left behind.
+   * Stub discovery and a dead prior run. `status` drives the run's terminality;
+   * `running` is an ownerless run its killed process left behind.
+   *
+   * Queue only values the test's path consumes: the mocks are shared by every file in
+   * the grouped Bun process, so an unconsumed `mockResolvedValueOnce` is read by the
+   * next file's first call.
    */
-  async function stubFailedPriorRun(
+  async function stubPriorRun(
     status: 'failed' | 'running' | 'paused' = 'failed',
     requires?: ['github']
   ): Promise<void> {
-    const isolationEnvs = [
-      {
-        id: 'env-1',
-        codebase_id: 'cb-resume',
-        working_path: tempRoot,
-        branch_name: 'fix/issue-3124',
-      },
-    ];
     const { discoverWorkflowsWithConfig } = await import('@archon/workflows/workflow-discovery');
     (discoverWorkflowsWithConfig as ReturnType<typeof mock>).mockResolvedValueOnce({
       workflows: [makeTestWorkflowWithSource({ name: 'archon-ship', requires }, 'project')],
       errors: [],
-    });
-    const conversationDb = await import('@archon/core/db/conversations');
-    const codebaseDb = await import('@archon/core/db/codebases');
-    const isolationDb = await import('@archon/core/db/isolation-environments');
-    (conversationDb.getOrCreateConversation as ReturnType<typeof mock>).mockResolvedValueOnce({
-      id: 'conv-resume',
-    });
-    (codebaseDb.findCodebaseByDefaultCwd as ReturnType<typeof mock>).mockResolvedValueOnce({
-      id: 'cb-resume',
-      default_cwd: '/repo/root',
-      default_branch: 'main',
     });
     priorRun = makeContinuationRun({
       id: 'run-dead',
@@ -79,7 +58,28 @@ describe('workflowRunCommand — resume of a prior run', () => {
       user_id: 'run-starter',
       status,
     });
-    (isolationDb.listByCodebase as ReturnType<typeof mock>).mockResolvedValueOnce(isolationEnvs);
+  }
+
+  /** A dead prior run whose worktree survives, for a resume that reaches the launch. */
+  async function stubFailedPriorRun(
+    status: 'failed' | 'running' | 'paused' = 'failed'
+  ): Promise<void> {
+    await stubPriorRun(status);
+    const codebaseDb = await import('@archon/core/db/codebases');
+    const isolationDb = await import('@archon/core/db/isolation-environments');
+    (codebaseDb.findCodebaseByDefaultCwd as ReturnType<typeof mock>).mockResolvedValueOnce({
+      id: 'cb-resume',
+      default_cwd: '/repo/root',
+      default_branch: 'main',
+    });
+    (isolationDb.listByCodebase as ReturnType<typeof mock>).mockResolvedValueOnce([
+      {
+        id: 'env-1',
+        codebase_id: 'cb-resume',
+        working_path: tempRoot,
+        branch_name: 'fix/issue-3124',
+      },
+    ]);
   }
 
   it('reports a resume refused for capacity as a busy resource, not lost state', async () => {
@@ -101,55 +101,45 @@ describe('workflowRunCommand — resume of a prior run', () => {
     expect(executeWorkflow).not.toHaveBeenCalled();
   });
 
-  for (const brokenPipe of [false, true]) {
-    it(`notifies accepted resume before settlement (broken pipe: ${String(brokenPipe)})`, async () => {
-      const { executeWorkflow } = await import('@archon/workflows/executor');
-      const { hydrateResumableRun } = await import('@archon/workflows/run-resume');
-      await stubFailedPriorRun();
-      (hydrateResumableRun as ReturnType<typeof mock>).mockResolvedValueOnce({
-        preCreatedRun: { id: 'run-dead', workflow_name: 'archon-ship' },
-        priorCompletedNodes: new Map([['triage', 'done']]),
-      });
-      let settleExecution!: (result: { success: boolean; workflowRunId: string }) => void;
-      const execution = new Promise<{ success: boolean; workflowRunId: string }>(resolve => {
-        settleExecution = resolve;
-      });
-      (executeWorkflow as ReturnType<typeof mock>).mockReturnValueOnce(execution);
-      const write = spyOn(fs, 'writeFileSync').mockImplementation(() => {
-        if (brokenPipe) throw Object.assign(new Error('closed launcher'), { code: 'EPIPE' });
-      });
-      const close = spyOn(fs, 'closeSync').mockImplementation(() => {});
-      process.env[DETACHED_RESUME_RECEIPT_ENV] = '1';
-      try {
-        let finished = false;
-        const command = workflowRunCommand(
-          createTestWorkflowHost(),
-          '/repo/root',
-          'archon-ship',
-          'go',
-          { resume: true, continuationRun: priorRun }
-        );
-        void command.then(() => {
-          finished = true;
-        });
-        for (let attempt = 0; attempt < 100 && write.mock.calls.length === 0; attempt++) {
-          await Promise.resolve();
-        }
-        expect(write).toHaveBeenCalledWith(DETACHED_RESUME_RECEIPT_FD, DETACHED_RESUME_RECEIPT);
-        expect(finished).toBe(false);
-        expect(process.env[DETACHED_RESUME_RECEIPT_ENV]).toBeUndefined();
-        settleExecution({ success: true, workflowRunId: 'run-dead' });
-        await command;
-        expect(finished).toBe(true);
-        expect(write).toHaveBeenCalledTimes(1);
-      } finally {
-        settleExecution({ success: true, workflowRunId: 'run-dead' });
-        Reflect.deleteProperty(process.env, DETACHED_RESUME_RECEIPT_ENV);
-        write.mockRestore();
-        close.mockRestore();
-      }
+  it('notifies an accepted resume before the run settles', async () => {
+    const { executeWorkflow } = await import('@archon/workflows/executor');
+    const { hydrateResumableRun } = await import('@archon/workflows/run-resume');
+    await stubFailedPriorRun();
+    (hydrateResumableRun as ReturnType<typeof mock>).mockResolvedValueOnce({
+      preCreatedRun: { id: 'run-dead', workflow_name: 'archon-ship' },
+      priorCompletedNodes: new Map([['triage', 'done']]),
     });
-  }
+    let settleExecution!: (result: { success: boolean; workflowRunId: string }) => void;
+    const execution = new Promise<{ success: boolean; workflowRunId: string }>(resolve => {
+      settleExecution = resolve;
+    });
+    (executeWorkflow as ReturnType<typeof mock>).mockReturnValueOnce(execution);
+    const accepted = mock((_runId: string) => {});
+    try {
+      let finished = false;
+      const command = workflowRunCommand(
+        createTestWorkflowHost(),
+        '/repo/root',
+        'archon-ship',
+        'go',
+        { resume: true, continuationRun: priorRun },
+        accepted
+      );
+      void command.then(() => {
+        finished = true;
+      });
+      for (let attempt = 0; attempt < 100 && accepted.mock.calls.length === 0; attempt++) {
+        await Promise.resolve();
+      }
+      expect(accepted).toHaveBeenCalledWith('run-dead');
+      expect(finished).toBe(false);
+      settleExecution({ success: true, workflowRunId: 'run-dead' });
+      await command;
+      expect(finished).toBe(true);
+    } finally {
+      settleExecution({ success: true, workflowRunId: 'run-dead' });
+    }
+  });
 
   for (const status of ['failed', 'running'] as const) {
     it(`restarts a ${status} run with no completed node in place, under its own id`, async () => {
@@ -216,7 +206,7 @@ describe('workflowRunCommand — resume of a prior run', () => {
     it('the GitHub requirement gate, which needs that user, names the cause', async () => {
       const { executeWorkflow } = await import('@archon/workflows/executor');
       const { isPerUserGitHubEnabled } = await import('@archon/core');
-      await stubFailedPriorRun('failed', ['github']);
+      await stubPriorRun('failed', ['github']);
       (isPerUserGitHubEnabled as ReturnType<typeof mock>).mockReturnValueOnce(true);
       await expect(resume()).rejects.toBeInstanceOf(UserLookupFailedError);
       expect(executeWorkflow).not.toHaveBeenCalled();

@@ -608,7 +608,7 @@ describe('a pack graph', () => {
       { id: 'open', bash: 'true' },
       { id: 'publish', bash: 'true', depends_on: ['open'] },
     ]);
-    const loop = (nodes: unknown[]) => ({ until: 'DONE', max_iterations: 2, nodes });
+    const loop = (nodes: unknown[]) => ({ until_bash: 'false', max_iterations: 2, nodes });
     const deliver = wf('deliver', [
       { id: 'start', bash: 'true' },
       {
@@ -648,13 +648,16 @@ describe('a pack graph', () => {
       { id: 'ts', script: 'console.log(1)', runtime: 'bun' },
       { id: 'ask', prompt: 'hi' },
       { id: 'cmd', command: 'review' },
-      { id: 'gate', approval: { message: 'ok?' } },
       { id: 'stop', cancel: 'done' },
-      { id: 'pause', depends_on: ['gate'], wait: { until: '2030-01-01T00:00:00Z' } },
+      { id: 'pause', depends_on: ['stop'], wait: { until: '2030-01-01T00:00:00Z' } },
       { id: 'child', depends_on: ['pause'], workflow: 'other' },
       {
         id: 'rounds',
-        loop_group: { until: 'DONE', max_iterations: 2, nodes: [{ id: 'body', bash: 'true' }] },
+        loop_group: {
+          until_bash: 'false',
+          max_iterations: 2,
+          nodes: [{ id: 'body', bash: 'true' }],
+        },
       },
     ]);
     const graph = graphOf(stages(deliver), { declared: undefined, installed: [] });
@@ -663,7 +666,6 @@ describe('a pack graph', () => {
       ['ts', 'script'],
       ['ask', 'prompt'],
       ['cmd', 'command'],
-      ['gate', 'approval'],
       ['stop', 'cancel'],
       ['pause', 'wait'],
       ['child', 'workflow'],
@@ -827,6 +829,7 @@ describe('a pack graph', () => {
       capacity: [],
       settings: [],
       settingsFile: { path: '.archon/packs/chain.yaml', problems: [] },
+      unreadTriggerFiles: [],
       laterField: 1,
       stages: graph.stages.map(s => ({ ...s, laterField: true })),
     };

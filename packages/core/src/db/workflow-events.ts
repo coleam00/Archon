@@ -28,20 +28,21 @@ import {
   type ProviderEventRecord,
 } from '@archon/workflows/schemas/provider-event';
 import { toHydratedTimestamp, toIsoTimestamp } from './timestamps';
-import { runEventsSql } from './run-events-sql';
+import { EVENT_DATA_AS_TEXT, runEventsSql } from './run-events-sql';
 import { sqlInList } from './sql-in-list';
 import {
   PROVIDER_EVENT_ROW_TYPES,
-  NODE_LIFECYCLE_EVENT_TYPES,
+  NODE_STATE_EVENT_TYPES,
   foldActiveNodeIds,
   foldQueuedNodes,
   queuedNodesOf,
   PROVIDER_SLOT_WAIT_EVENT_TYPE,
   type QueuedNode,
-  type NodeLifecycleEventType,
+  type NodeStateEventType,
   type DagResumeSnapshot,
   type WorkflowEventInput,
   type ObservabilityEventInput,
+  type DagUsageEventRow,
   type IWorkflowStore,
   type WorkflowEventType,
 } from '@archon/workflows/store';
@@ -99,10 +100,9 @@ type EventInsertQuery = (sql: string, params?: unknown[]) => Promise<QueryResult
  * Insert one workflow-event row via `query` and THROW on failure. This is the
  * single source of truth for the event columns and dialect UUID; the autocommit
  * writers below queue it in run order, while callers that
- * need the write to be atomic with another mutation (the approval-gate CAS in
- * db/workflows.ts, #2146) pass a transaction-scoped query so a failed event
- * write rolls back the enclosing UPDATE instead of stranding a resolved gate
- * with no audit trail.
+ * need the write to be atomic with another mutation (a resume or wait CAS) pass a
+ * transaction-scoped query so a failed event write rolls back the enclosing UPDATE
+ * instead of leaving a transition with no audit trail.
  */
 export async function insertWorkflowEvent(
   query: EventInsertQuery,
@@ -285,7 +285,7 @@ interface NodeActivityEventRow {
   id: string;
   workflow_run_id: string;
   step_name: string | null;
-  event_type: NodeLifecycleEventType | typeof PROVIDER_SLOT_WAIT_EVENT_TYPE;
+  event_type: NodeStateEventType | typeof PROVIDER_SLOT_WAIT_EVENT_TYPE;
   data: unknown;
 }
 
@@ -296,7 +296,7 @@ export interface RunNodeActivity {
 }
 
 const NODE_ACTIVITY_EVENT_TYPES = [
-  ...NODE_LIFECYCLE_EVENT_TYPES,
+  ...NODE_STATE_EVENT_TYPES,
   PROVIDER_SLOT_WAIT_EVENT_TYPE,
 ] as const;
 
@@ -470,14 +470,43 @@ async function readLatestAgentMessage(runId: string): Promise<LatestAgentMessage
     : null;
 }
 
+/**
+ * Rows for a usage fold, with `data` as the backend stored it: text the fold cannot parse
+ * reaches the fold, which names the row unreadable, instead of failing or blanking the read.
+ */
+export async function listUsageHistories(
+  workflowRunIds: readonly string[],
+  eventTypes: readonly WorkflowEventType[]
+): Promise<Map<string, DagUsageEventRow[]>> {
+  const byRun = new Map<string, DagUsageEventRow[]>(workflowRunIds.map(id => [id, []]));
+  if (workflowRunIds.length === 0 || eventTypes.length === 0) return byRun;
+  const params: unknown[] = [];
+  const result = await pool.query<DagUsageEventRow & { workflow_run_id: string }>(
+    runEventsSql(
+      `workflow_run_id, step_name, event_type, ${EVENT_DATA_AS_TEXT}`,
+      params,
+      workflowRunIds,
+      eventTypes
+    ),
+    params
+  );
+  for (const { workflow_run_id, ...row } of result.rows) byRun.get(workflow_run_id)?.push(row);
+  return byRun;
+}
+
 export async function getDagResumeSnapshot(workflowRunId: string): Promise<DagResumeSnapshot> {
   const params: unknown[] = [];
   const result = await pool.query<{
     step_name: string | null;
     event_type: (typeof DAG_RESUME_EVENT_TYPES)[number];
-    data: string | Record<string, unknown>;
+    data: string;
   }>(
-    runEventsSql('step_name, event_type, data', params, [workflowRunId], DAG_RESUME_EVENT_TYPES),
+    runEventsSql(
+      `step_name, event_type, ${EVENT_DATA_AS_TEXT}`,
+      params,
+      [workflowRunId],
+      DAG_RESUME_EVENT_TYPES
+    ),
     params
   );
   return foldDagResumeSnapshot(result.rows, workflowRunId);

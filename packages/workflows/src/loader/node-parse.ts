@@ -7,12 +7,7 @@ import { ignoredFieldsForNode } from '../schemas/node-ignored-fields';
 import { nodeDisplaySchema } from '../schemas/display';
 import type { NodeLoadProblem } from '../schemas/workflow';
 import { getLog } from './log';
-import {
-  collectLoopUntilDeprecationWarnings,
-  collectSignalCompletesWithoutInteractiveWarnings,
-  collectUnknownNodeKeys,
-  nodeIdForMessages,
-} from './parse-warnings';
+import { collectUnknownNodeKeys, nodeIdForMessages } from './parse-warnings';
 
 /**
  * Format a Zod validation error issue into a human-readable string for a named node.
@@ -173,8 +168,6 @@ function parseDagNode(
     return null;
   }
   collectUnknownNodeKeys(raw, id, `Node '${id}'`, warnings);
-  collectLoopUntilDeprecationWarnings(node, id, warnings);
-  collectSignalCompletesWithoutInteractiveWarnings(node, id, warnings);
 
   collectIgnoredFieldWarnings(node, raw as Record<string, unknown>, id, warnings);
 

@@ -5,6 +5,7 @@ import { mkdtemp, readdir, readFile, writeFile, mkdir, unlink } from 'node:fs/pr
 import { join, win32, posix } from 'node:path';
 import * as pathModule from 'node:path';
 import { tmpdir } from 'node:os';
+import { setLogSink } from '@archon/paths';
 import { currentProcessOwner, ProcessOwnerRecordError } from '@archon/paths/process-owner';
 import { trackTempRoots } from '@archon/paths/test-utils';
 import { WorkflowResourceBusyError, WorkflowNotResumableError } from '../store';
@@ -375,7 +376,8 @@ test('admission cannot reuse a deleted run ID', async () => {
   const { store } = await fixture();
   const deleted = await store.createWorkflowRun({ workflow_name: 'test', user_message: '' });
   await store.cancelWorkflowRun(deleted.id);
-  await store.deleteWorkflowRun(deleted.id);
+  await Bun.sleep(2);
+  expect((await store.deleteOldWorkflowRuns(0)).runs.map(run => run.id)).toEqual([deleted.id]);
   const start = intent();
   start.launch.run.id = deleted.id;
   await expect(store.admitResourceStart(start)).rejects.toThrow(
@@ -625,9 +627,21 @@ test('a persisted malformed guard stays inspectable without stalling independent
   row.launch.run.metadata.admission_checkout_guard = 'false';
   await writeFile(path, JSON.stringify(row));
   await store.cancelWorkflowRun(holder.launch.run.id);
-  expect(await store.drainResourceStarts({ resource: 'resource', hostId: 'host' })).toMatchObject([
-    { runId: independent.launch.run.id },
-  ]);
+  const logs: { msg: string; requestId?: string; runId?: string }[] = [];
+  setLogSink(line => logs.push(JSON.parse(line)));
+  try {
+    expect(await store.drainResourceStarts({ resource: 'resource', hostId: 'host' })).toMatchObject(
+      [{ runId: independent.launch.run.id }]
+    );
+  } finally {
+    setLogSink(undefined);
+  }
+  // The queue reports the malformed request; nothing reads it as a holder.
+  const named = logs.filter(entry => entry.requestId === id || entry.runId === id);
+  expect(named.map(entry => entry.msg)).toEqual(
+    named.map(() => 'resource_start.invalid_queued_admission_metadata')
+  );
+  expect(named.length).toBeGreaterThan(0);
   expect(await store.getResourceStartRequest(id)).toMatchObject({
     status: 'queued',
     launch: { run: { metadata: { admission_checkout_guard: 'false' } } },

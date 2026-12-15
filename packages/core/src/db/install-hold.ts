@@ -3,15 +3,14 @@
  * the run limit, each as admission would decide it now. The holds themselves are in `holds.ts`.
  */
 import { z } from 'zod';
-import type { HeldStart } from '@archon/workflows/resource-start-store';
+import type { HeldStart, UsageLimitedStart } from '@archon/workflows/resource-start-store';
 import { resourceStartBindingIntentSchema } from '@archon/workflows/schemas/resource-start';
 import type { RunLimitState } from '@archon/workflows/schemas/run-limit';
 import { getDatabase } from './connection';
-import { lockAdmission } from './resource-slots';
+import { lockAdmission, type TransactionQuery } from './resource-slots';
 import { readHoldCover, readHoldsNow } from './holds';
-import { readRunLimitWaiting } from './run-room';
-import { parseStoredJson } from './stored-intent';
-import { storedWorkflowName } from './resource-starts';
+import { readRunLimitWaiting, readUsageLimitedStarts } from './run-room';
+import { parseStoredJson, storedWorkflowName } from './stored-intent';
 import { toIsoTimestamp } from './timestamps';
 import { PRIORITY_ITEMS_CTE, queueOrderSql } from './item-priorities';
 import { storedStartCause } from './item-step';
@@ -28,14 +27,27 @@ import { loadRunLimit } from '../config/concurrency-config';
  */
 export async function getRunLimit(): Promise<RunLimitState | null> {
   if ((await loadRunLimit()) === undefined) return null;
+  return readAdmissionReport(readRunLimitWaiting);
+}
+
+/** The queued starts a provider's usage limit holds now, read as `getRunLimit` reads. */
+export function listUsageLimitedStarts(): Promise<UsageLimitedStart[]> {
+  return readAdmissionReport(readUsageLimitedStarts);
+}
+
+/**
+ * A report read from the admission decision: under `lockAdmission` on PostgreSQL, a read-only
+ * snapshot on SQLite (see `getRunLimit`).
+ */
+function readAdmissionReport<T>(
+  read: (query: TransactionQuery, options: { readOnly?: boolean }) => Promise<T>
+): Promise<T> {
   const db = getDatabase();
   if (db.dialect === 'sqlite')
-    return db.withTransaction(query => readRunLimitWaiting(query, { readOnly: true }), {
-      readOnly: true,
-    });
+    return db.withTransaction(query => read(query, { readOnly: true }), { readOnly: true });
   return db.withTransaction(async query => {
     await lockAdmission(query);
-    return readRunLimitWaiting(query);
+    return read(query, {});
   });
 }
 
@@ -134,6 +146,8 @@ export async function listUnpreparedStarts(itemKey: string): Promise<
   {
     receiptId: string;
     bindingId: string;
+    workflow: string | null;
+    receivedAt: string;
     cwd: string | null;
     cause: ReturnType<typeof storedStartCause>;
   }[]
@@ -142,11 +156,12 @@ export async function listUnpreparedStarts(itemKey: string): Promise<
     receipt_id: string;
     binding_id: string;
     intent: unknown;
+    received_at: string | Date;
     source_instance_id: string;
     source_actor: unknown;
   }>(
     `SELECT CAST(b.receipt_id AS TEXT) AS receipt_id, b.binding_id, b.intent,
-            r.source_instance_id, r.source_actor
+            r.received_at, r.source_instance_id, r.source_actor
        FROM remote_agent_start_receipt_bindings b
        JOIN remote_agent_start_receipts r ON r.id = b.receipt_id
       WHERE r.outcome = 'matched'
@@ -155,16 +170,21 @@ export async function listUnpreparedStarts(itemKey: string): Promise<
       ORDER BY b.created_at, b.binding_id`,
     [itemKey]
   );
-  return rows.rows.map(row => ({
-    receiptId: row.receipt_id,
-    bindingId: row.binding_id,
-    cwd: heldIntent(row.intent)?.cwd ?? null,
-    cause: storedStartCause({
-      id: row.receipt_id,
-      sourceInstanceId: row.source_instance_id,
-      sourceActor: row.source_actor,
-    }),
-  }));
+  return rows.rows.map(row => {
+    const intent = heldIntent(row.intent);
+    return {
+      receiptId: row.receipt_id,
+      bindingId: row.binding_id,
+      workflow: intent?.workflow ?? null,
+      receivedAt: toIsoTimestamp(row.received_at),
+      cwd: intent?.cwd ?? null,
+      cause: storedStartCause({
+        id: row.receipt_id,
+        sourceInstanceId: row.source_instance_id,
+        sourceActor: row.source_actor,
+      }),
+    };
+  });
 }
 
 /** Every start waiting to be prepared, oldest first; exported for the index test. */

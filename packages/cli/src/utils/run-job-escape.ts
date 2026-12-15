@@ -7,7 +7,6 @@ import { resolve } from 'node:path';
 import { parseArgs } from 'util';
 import { BUNDLED_IS_BINARY, createLogger } from '@archon/paths';
 import { cliArgOptions } from '../args';
-import type { runDetachedControlCommand } from '../commands/workflow-detach';
 import { withDrainedExit } from './exit-with-drain';
 import { writeStderr, writeStdout } from './stdout';
 
@@ -459,15 +458,10 @@ export async function escapeRunJobIfRequested(
   );
 }
 
-const detachedWorkflowActions = {
-  run: true,
-  resume: true,
-  approve: true,
-  reject: true,
-  respond: true,
-} satisfies Record<'run' | Parameters<typeof runDetachedControlCommand>[1], true>;
-
-/** Whether `args` launch a detached run owner (`--detach`). */
+/**
+ * Whether `args` launch a detached run owner: `workflow run --detach`, or `workflow resume`,
+ * whose run always continues in one.
+ */
 export function isDetachedLaunch(args: readonly string[]): boolean {
   // Lenient: the strict parse in the relayed process reports a malformed command.
   const { values, positionals } = parseArgs({
@@ -476,12 +470,8 @@ export function isDetachedLaunch(args: readonly string[]): boolean {
     allowPositionals: true,
     strict: false,
   });
-  return (
-    positionals[0] === 'workflow' &&
-    positionals[1] !== undefined &&
-    Object.hasOwn(detachedWorkflowActions, positionals[1]) &&
-    values.detach === true
-  );
+  if (positionals[0] !== 'workflow') return false;
+  return positionals[1] === 'resume' || (positionals[1] === 'run' && values.detach === true);
 }
 
 interface RelayOutput {

@@ -1,8 +1,7 @@
 /**
  * Helpers shared by the `archon workflow` command modules: the logger, run options,
- * run destination, run-id resolution and the CLI's refusal spelling.
+ * run destination and run-id resolution.
  */
-import { CLI_WORKFLOW_SURFACE } from '@archon/workflows/deps';
 import { isFullRunId, resolveProjectRun } from '@archon/core/workflows/run-id';
 import { readChatProjectScope } from '../workflow-scope';
 
@@ -10,15 +9,12 @@ import type { Conversation } from '@archon/core/schemas/conversation';
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
 import { findCodebaseForCheckoutPath } from '@archon/core/services/codebase-checkout-resolver';
 import {
-  ChildRunRedirectError,
-  resumeRefusalOf,
   workflowOperationErrorMessage,
   type ResumeRefusal,
 } from '@archon/core/operations/workflow-operations';
 import * as archonPaths from '@archon/paths';
 import { createLogger } from '@archon/paths';
 import type { ResumeRequestCursor } from '@archon/workflows/store';
-import type { CheckoutHandoffRunMetadata } from '@archon/workflows/schemas/resource-start';
 import type { JsonValue } from '@archon/workflows/output-ref';
 import type { WorkflowRunConfigInput } from '@archon/workflows/schemas/run-config';
 import {
@@ -46,7 +42,7 @@ export function getLog(): ReturnType<typeof createLogger> {
  *
  * Mutually exclusive: --branch + --no-worktree, --base + --no-worktree.
  *
- * `resume` with `continuationRun` is internal: `resume <id>`, approve, reject and answer
+ * `resume` with `continuationRun` is internal: `resume --run <id>` and a continuation host's wake
  * continue the run they name through this command; no flag sets it.
  */
 export interface WorkflowRunOptions {
@@ -75,7 +71,7 @@ export interface WorkflowRunOptions {
   resume?: boolean;
   /** The item this run belongs to (`--item <key>`), written once on the run row. */
   item?: string;
-  codebaseId?: string; // Skips path-based codebase lookup when resume/approve/reject already resolved it
+  codebaseId?: string; // Skips path-based codebase lookup when resume already resolved it
   /**
    * Override the directory used for workflow YAML discovery — and, for a fresh run,
    * the source the run captures.
@@ -83,13 +79,13 @@ export interface WorkflowRunOptions {
    * Pass `codebase.default_cwd` here so the source repo is searched even when
    * `working_path` is a worktree or workspace clone that lacks the file. The public
    * `--workflow-source <path>` flag sets the same field, which is why one concept
-   * covers both the internal resume/approve lookups and the user-facing split.
+   * covers both the internal resume lookup and the user-facing split.
    */
   discoveryCwd?: string;
   /**
    * The run being continued, when this invocation continues one.
    *
-   * Resume, approve, and reject re-enter through this command, and they must execute the
+   * Resume and a wait's continuation re-enter through this command, and they must execute the
    * source the run FROZE — a workflow that lives only in the authoring checkout is not in
    * the target at all, and even when it is, re-discovering live resumes the run against a
    * different graph. The whole run is passed, not just its capture path, because
@@ -128,8 +124,6 @@ export interface WorkflowRunOptions {
   defaultStubs?: boolean;
   /** Execute reached unstubbed bash/script nodes locally, even with defaultStubs; explicit stubs win. */
   execCode?: boolean;
-  /** Stop at the first approval gate instead of auto-approving it. */
-  pauseAtGates?: boolean;
   /**
    * Raw `--input name=value` assignments (#2554), one per occurrence of the flag.
    * Parsed and validated against the workflow's declared `inputs:` at the invocation
@@ -187,13 +181,6 @@ export interface WorkflowRunOptions {
    * no-adopter query. Provenance only — NO lane inheritance.
    */
   supersedesRunId?: string;
-  /**
-   * @internal The copy hand-off a nameless `--supersedes` restart keeps from the run it
-   * replaces, recorded on the new run's row as its first start recorded it. A run that
-   * ended on a copy hands on the checkout it was given (`ended-checkout.ts`), so without
-   * it a later hand-off would select the restart's throwaway worktree.
-   */
-  checkoutHandoff?: CheckoutHandoffRunMetadata;
 }
 
 export type RunDestination =
@@ -262,32 +249,6 @@ export async function resolveRunTranscriptPath(
 }
 
 /**
- * How this surface states a refusal. Core keeps a child-run redirect free of any command
- * spelling, so the command is written here, where `archon workflow …` is what the operator
- * can actually type.
- */
-export function cliRefusalText(error: unknown): string {
-  return workflowOperationErrorMessage(error, CLI_WORKFLOW_SURFACE);
-}
-
-/**
- * Run a gate operation, re-throwing a child-run redirect with this surface's spelling.
- * The human path reports an error by propagating it, so the spelling has to be attached
- * before it leaves. Every other error passes through untouched, keeping the type the exit
- * code is derived from.
- */
-export async function spelledForCli<T>(op: () => Promise<T>): Promise<T> {
-  try {
-    return await op();
-  } catch (error) {
-    if (error instanceof ChildRunRedirectError) {
-      throw new Error(cliRefusalText(error), { cause: error });
-    }
-    throw error;
-  }
-}
-
-/**
  * How this surface names an item. The engine refuses a continuation that cannot stay on
  * the continued run's item without naming a flag, because chat and the API reach the same
  * refusal; the CLI adds its flag where it reports one.
@@ -352,26 +313,9 @@ export function printJsonWriteError(runId: string, action: string, error: unknow
   return writeJsonLine(jsonWriteError(runId, action, error));
 }
 
-/**
- * The `{ ok: false }` value a write command reports for a run it could not act on. A resume
- * refusal that names a restart command carries it as `restartCommand`, so an agent need
- * not read it out of the error text.
- */
+/** The `{ ok: false }` value a write command reports for a run it could not act on. */
 export function jsonWriteError(runId: string, action: string, error: unknown) {
-  const refusal = resumeRefusalOf(error);
-  const restartCommand =
-    refusal?.kind === 'not_resumable' ||
-    refusal?.kind === 'checkout_released' ||
-    refusal?.kind === 'checkout_missing'
-      ? refusal.restartCommand
-      : undefined;
-  return {
-    ok: false,
-    runId,
-    action,
-    error: cliRefusalText(error),
-    ...(restartCommand ? { restartCommand } : {}),
-  } as const;
+  return { ok: false, runId, action, error: workflowOperationErrorMessage(error) } as const;
 }
 
 export async function inheritedWorkflowCodebase(host: WorkflowHost, all?: boolean) {
@@ -478,8 +422,7 @@ async function resolveProjectScopedRunId(
 export async function resolveDiscoveryCwdForCodebase(
   host: WorkflowHost,
   runId: string,
-  codebaseId: string,
-  action: 'resume' | 'approve' | 'reject' | 'respond' | 'answer'
+  codebaseId: string
 ): Promise<string> {
   try {
     const codebase = await host.records.codebases.getCodebase(codebaseId);
@@ -498,7 +441,7 @@ export async function resolveDiscoveryCwdForCodebase(
     }
     getLog().error(
       { err, errorType: err.constructor.name, runId, codebaseId },
-      `cli.workflow_${action}_codebase_lookup_failed`
+      'cli.workflow_resume_codebase_lookup_failed'
     );
     throw new Error(
       `Failed to load codebase '${codebaseId}' for workflow run '${runId}': ${err.message}\n` +

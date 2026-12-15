@@ -22,7 +22,6 @@ export type TerminalWriters = Pick<
   | 'failWorkflowRun'
   | 'cancelWorkflowRun'
   | 'cancelFanOutRun'
-  | 'resolveAndCancelApprovalGate'
   | 'cancelResumableRunsForConversation'
   | 'answerItemAsk'
   | 'withdrawItemAsk'
@@ -71,11 +70,6 @@ export function drainAfterRunEnds<S extends TerminalWriters>(
     cancelFanOutRun: async (id, ...rest) => {
       const result = await store.cancelFanOutRun(id, ...rest);
       if (result.cancelled) await after(id);
-      return result;
-    },
-    resolveAndCancelApprovalGate: async (id, ...rest) => {
-      const result = await store.resolveAndCancelApprovalGate(id, ...rest);
-      if (result.resolved) await after(id);
       return result;
     },
     cancelResumableRunsForConversation: async (...args) => {

@@ -1,12 +1,21 @@
 /**
  * What a `workflow wake --watch` started by the installed wake job knows about that job: the
- * job's definition file it follows, the sources file it loaded, and the record of its passes.
- * The job discards the watch's output, so this record is what `wake schedule status` and
- * `trigger check` read. A watch started with no job installed follows nothing and records
- * nothing.
+ * job's definition file it follows, the sources and env files it loaded, and the record of
+ * its passes.
+ * The job discards the watch's output, so this record is what `wake schedule status`,
+ * `trigger check` and `archon update` read. The job's definition sets its launch key in the
+ * watch's environment (`SCHEDULE_KEY_ENV`), and only a watch whose key is the installed
+ * definition's follows the job: a watch started by hand, a copy of the job's command line,
+ * or a watch an earlier definition started follows nothing and records nothing here. The key
+ * guards against those accidents, not against someone who sets it on purpose.
  */
 import { statSync } from 'node:fs';
-import { nativeScheduleDefinition } from '../triggers/native-schedule';
+import {
+  installedScheduleKey,
+  nativeScheduleDefinition,
+  SCHEDULE_KEY_ENV,
+  type NativeScheduleOptions,
+} from '../triggers/native-schedule';
 import {
   readWakeLastPass,
   recordWakeLastExit,
@@ -15,20 +24,33 @@ import {
   type WakeLastPass,
   type WakeRetentionResult,
 } from '@archon/core/workflows/wake-last-pass';
+import { createLogger } from '@archon/paths';
+import { archonEnvFiles } from '@archon/paths/env-loader';
 import { currentProcessOwner } from '@archon/paths/process-owner';
-import { drainFailureReasons } from '../utils/install-hosts';
+import { cliProgramArguments, installationOf } from '../utils/cli-program-arguments';
+import { engineFingerprint } from '../utils/engine-fingerprint';
+import { drainFailureReasons } from '@archon/core/operations/queued-start-drain';
 import { workflowWakeScheduleTarget } from './wake-schedule';
 
 /**
  * The wake job's definition file as this watch found it: its path and the file's identity.
  * `sources` is the sources file the watch loaded, when it names one, so an edit to it
- * restarts the watcher on the new configuration; `lastPass` is where each pass is recorded.
+ * restarts the watcher on the new configuration. `env` is the install's env files as the watch
+ * loaded them at boot: the continuations it resumes run in this process on that env, so an
+ * edit to either file, such as a rotated credential, restarts the watcher to load it again.
+ * `lastPass` is where each pass is recorded. Every pass names its writer: `key`, the launch
+ * key of the installed definition that started this watch, `installation` (`installationOf`) and
+ * `revision`, the engine it loaded (`engineFingerprint`).
  */
 export interface FollowedWakeJob {
   path: string;
   identity: string;
   sources?: { path: string; identity: string | undefined };
+  env: { path: string; identity: string | undefined }[];
   lastPass: string;
+  key: string;
+  installation: string | undefined;
+  revision: string | undefined;
 }
 
 /** Which file is at `path` now; a file written again in its place is another one. */
@@ -37,52 +59,102 @@ function fileIdentity(path: string): string | undefined {
   return found && `${String(found.ino)}:${String(found.mtimeMs)}:${String(found.ctimeMs)}`;
 }
 
+// Read once: the route's exit record, a start failure and the watch each ask for it.
+let launch: { key: string | undefined } | undefined;
+
 /**
- * The wake job's definition file, when the job is installed as this watch starts. Only
- * launchd stops a running watcher when its job is removed, so the watch stops itself once
- * that file is gone or is another file: `remove` deletes it, and an `install` after a
- * `remove` writes a new one, even before this watch next looks. A watch started with no job
- * installed has nothing to follow and never stops for this.
+ * The launch key this process was started with, taken out of its environment on the first
+ * read so nothing it starts, such as a workflow run, inherits it. Set again (even to '')
+ * before a later read, it is read again.
  */
-export function followedWakeJob(watch: boolean): FollowedWakeJob | undefined {
+function launchKey(): string | undefined {
+  if (launch === undefined || SCHEDULE_KEY_ENV in process.env) {
+    launch = { key: process.env[SCHEDULE_KEY_ENV] || undefined };
+    delete process.env[SCHEDULE_KEY_ENV];
+  }
+  return launch.key;
+}
+
+/**
+ * The wake job's definition file, when this watch was started by the definition installed as
+ * it starts: its launch key is that definition's. Only launchd stops a running watcher when
+ * its job is removed, so the watch stops itself once that file is gone or is another file:
+ * `remove` deletes it, and an `install` after a `remove` writes a new one, even before this
+ * watch next looks. Any other watch has nothing to follow and never stops for this.
+ * `revision` is the engine the watch loaded; `scheduler` reaches a scheduler's files elsewhere.
+ */
+export async function followedWakeJob(
+  watch: boolean,
+  revision: string | undefined,
+  scheduler: NativeScheduleOptions = {}
+): Promise<FollowedWakeJob | undefined> {
   if (!watch) return undefined;
+  const launched = launchKey();
   const target = workflowWakeScheduleTarget();
-  const path = nativeScheduleDefinition(target);
+  const path = nativeScheduleDefinition(target, scheduler);
   const identity = path === undefined ? undefined : fileIdentity(path);
   if (path === undefined || identity === undefined) return undefined;
+  const key = await installedScheduleKey(target, scheduler);
+  // The one rule that decides who writes the job's record: a watch the installed definition
+  // started. Every pass it writes carries that definition's key.
+  if (key === undefined || launched !== key) return undefined;
   const sources = process.env.ARCHON_WEBHOOK_SOURCES?.trim();
+  const { user, repo } = archonEnvFiles();
   return {
     path,
     identity,
     ...(sources ? { sources: { path: sources, identity: fileIdentity(sources) } } : {}),
+    // A file absent at boot has no identity, so creating it later is a change too.
+    env: [user, repo].map(file => ({ path: file, identity: fileIdentity(file) })),
     lastPass: wakeLastPassPath(target),
+    key,
+    installation: installationOf(cliProgramArguments()),
+    revision,
   };
 }
 
 /**
- * Why the watch must stop for its job: the job was removed or replaced, or the sources file
- * it loaded changed. The job starts a new watch on its interval, which loads the file again.
+ * Why the watch must stop for its job: the job was removed or replaced, or the sources file or
+ * an env file it loaded changed. The job starts a new watch on its interval, which loads the
+ * file again. Only the file's path is reported, never its contents.
  */
-export function wakeJobChange(
-  job: FollowedWakeJob
-): { reason: 'job removed' | 'job replaced' | 'sources changed'; definition: string } | undefined {
+export function wakeJobChange(job: FollowedWakeJob):
+  | {
+      reason: 'job removed' | 'job replaced' | 'sources changed' | 'env changed';
+      definition: string;
+    }
+  | undefined {
   const now = fileIdentity(job.path);
   if (now === undefined) return { reason: 'job removed', definition: job.path };
   if (now !== job.identity) return { reason: 'job replaced', definition: job.path };
   if (job.sources && fileIdentity(job.sources.path) !== job.sources.identity)
     return { reason: 'sources changed', definition: job.sources.path };
+  const env = job.env.find(file => fileIdentity(file.path) !== file.identity);
+  if (env) return { reason: 'env changed', definition: env.path };
   return undefined;
+}
+
+/** What a failed write of the record is logged with: its path and the filesystem's error. */
+export interface RecordWriteFailure {
+  path: string;
+  code: string | undefined;
+  error: string;
 }
 
 /**
  * Records each loop's latest pass for the installed job. Nothing is recorded by a watch that
  * follows no job, nor once the job was removed or replaced, so a pass that ends after
- * `remove` leaves no record behind. A record that cannot be written never fails the pass.
- * `write` stores one record; it is a parameter so a test can hold a write and see the queue.
+ * `remove` leaves no record behind. A record that cannot be written never fails the pass:
+ * the failure is logged once per distinct error, through `warn`, and carried as
+ * `lastRecordFailure` into the next record that is written, so `status` shows the gap.
+ * `write` stores one record and `warn` logs a failed write; they are parameters so a test can
+ * hold a write and see the queue, or fail one and see what is logged.
  */
 export function lastPassRecorder(
   job: FollowedWakeJob | undefined,
-  write: (path: string, pass: WakeLastPass) => Promise<void> = writeWakeLastPass
+  write: (path: string, pass: WakeLastPass) => Promise<void> = writeWakeLastPass,
+  warn: (failure: RecordWriteFailure) => void = failure =>
+    createLogger('cli.wake').warn(failure, 'wake.last_pass_record_failed')
 ): (
   part: keyof WakeLastPass['parts'],
   ok: boolean,
@@ -92,6 +164,10 @@ export function lastPassRecorder(
 ) => Promise<void> {
   const parts: WakeLastPass['parts'] = {};
   let lastFailure: WakeLastPass['lastFailure'];
+  let lastRecordFailure: WakeLastPass['lastRecordFailure'];
+  // The errors (each its code, or its message without one) logged in the run of failed writes
+  // going on now, each once; emptied when a write succeeds, so a recurrence logs again.
+  const logged = new Set<string>();
   // The exit of an earlier watcher, kept: this watcher's records replace the file whole.
   const lastExit =
     job === undefined
@@ -99,6 +175,28 @@ export function lastPassRecorder(
       : readWakeLastPass(job.lastPass).then(read =>
           read.kind === 'read' ? read.pass.lastExit : undefined
         );
+  // One write, which never throws. The failure is read as the write runs, not as the record
+  // was built, so a record queued behind a failed write still carries it.
+  const attempt = async (path: string, pass: WakeLastPass): Promise<void> => {
+    try {
+      await write(path, lastRecordFailure ? { ...pass, lastRecordFailure } : pass);
+      logged.clear();
+    } catch (error) {
+      const at = new Date().toISOString();
+      const code = (error as NodeJS.ErrnoException).code;
+      // Node's filesystem message names the code, the call and the path, and nothing else.
+      const text = error instanceof Error ? error.message : String(error);
+      lastRecordFailure = {
+        since: logged.size > 0 && lastRecordFailure ? lastRecordFailure.since : at,
+        at,
+        path,
+        error: text,
+      };
+      const key = code ?? text;
+      if (!logged.has(key)) warn({ path, code, error: text });
+      logged.add(key);
+    }
+  };
   // The watch's loops record concurrently, and every write goes through one temporary
   // path, so writes take turns.
   let writing: Promise<void> = Promise.resolve();
@@ -119,8 +217,11 @@ export function lastPassRecorder(
       ...(lastFailure ? { lastFailure } : {}),
       ...(exited ? { lastExit: exited } : {}),
       ...(job.sources ? { sources: job.sources.path } : {}),
+      key: job.key,
+      ...(job.installation ? { installation: job.installation } : {}),
+      ...(job.revision ? { revision: job.revision } : {}),
     };
-    writing = writing.then(() => write(job.lastPass, pass).catch(() => undefined));
+    writing = writing.then(() => attempt(job.lastPass, pass));
     await writing;
   };
 }
@@ -131,7 +232,9 @@ export function lastPassRecorder(
  * healthy watcher wrote while every new one fails at start.
  */
 export async function recordWakeStartFailure(error: string): Promise<void> {
-  await lastPassRecorder(followedWakeJob(true))('observe', false, [error]);
+  await lastPassRecorder(await followedWakeJob(true, engineFingerprint()))('observe', false, [
+    error,
+  ]);
 }
 
 /**
@@ -169,8 +272,11 @@ export function recordFatalWakeExit(
         code,
         reason,
       });
-    } catch {
-      // Nothing is left to report it to: the process is exiting and its output is discarded.
+    } catch (error) {
+      // The process is exiting, so stderr is the only channel left: the logger may not flush
+      // and is silent under --json. The installed job discards it; a watch run by hand shows it.
+      const text = error instanceof Error ? error.message : String(error);
+      process.stderr.write(`Could not record the watch's exit in ${job.lastPass}: ${text}\n`);
     }
   });
   return { failed: text => void (reason = drainFailureReasons([text])) };

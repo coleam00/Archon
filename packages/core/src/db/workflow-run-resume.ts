@@ -37,6 +37,7 @@ import {
   ResumeCheckoutReleasedError,
   ResumeOutcomeUnknownError,
   movedCheckoutRefusal,
+  type LiveUnknownOutcome,
   pauseCursorMatches,
   requireOwnerlessLease,
   resumeCursorMatches,
@@ -60,7 +61,7 @@ import {
 } from './resource-slots';
 import { readItemHold, runLimitFact } from './start-facts';
 import { insertWorkflowEvent } from './workflow-events';
-import { runEventsSql } from './run-events-sql';
+import { EVENT_DATA_AS_TEXT, runEventsSql } from './run-events-sql';
 import { sqlInList } from './sql-in-list';
 import {
   isAutomaticClaim,
@@ -157,19 +158,21 @@ async function liveUnknownOutcomesOf(
   query: TransactionQuery,
   id: string,
   prior: PriorRunRow
-): Promise<string[]> {
+): Promise<LiveUnknownOutcome[]> {
+  // The rule reads each row once (`readNodeRow`): a node whose latest row is unreadable is live.
   const params: unknown[] = [];
-  const { rows } = await query<{ event_type: string; step_name: string | null; data: unknown }>(
-    runEventsSql('event_type, step_name, data', params, [id], UNKNOWN_OUTCOME_EVENT_TYPES),
+  const { rows } = await query<{ event_type: string; step_name: string | null; data: string }>(
+    runEventsSql(
+      `event_type, step_name, ${EVENT_DATA_AS_TEXT}`,
+      params,
+      [id],
+      UNKNOWN_OUTCOME_EVENT_TYPES
+    ),
     params
   );
-  const events = rows.map(row => ({
-    ...row,
-    data: typeof row.data === 'string' ? (JSON.parse(row.data) as unknown) : row.data,
-  }));
   return liveUnknownOutcomes(
     { id, metadata: normalizeMetadata(prior.metadata, { workflowRunId: id }) },
-    events
+    rows
   );
 }
 
@@ -279,8 +282,7 @@ async function admitResume(
  * transaction as the clear, so the audit trail can never lose it. The stop reason
  * needs no such preservation: `failWorkflowRun` wrote the same category onto the
  * terminal `workflow_failed` event, which a resume never touches. The read,
- * the CAS and the event INSERT are one transaction (mirroring
- * resolveApprovalGate, #2146): the row is pinned by dialect.rowLock() so the
+ * the CAS and the event INSERT are one transaction (#2146): the row is pinned by dialect.rowLock() so the
  * value read is the value cleared, and the event is written ONLY by the
  * caller whose CAS matched — a losing concurrent resumer writes nothing.
  * Read-then-UPDATE rather than UPDATE…RETURNING because the SQLite adapter

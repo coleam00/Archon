@@ -29,6 +29,7 @@ mock.module('@archon/core', () => ({
   handleMessage: mockHandleMessage,
 }));
 
+import { unusedOperatorDeps } from '@archon/core/test/operator-deps';
 import { chatCommand } from './chat';
 import { CLIAdapter } from '../adapters/cli-adapter';
 
@@ -39,7 +40,7 @@ describe('chatCommand', () => {
   });
 
   test('should call handleMessage with a CLIAdapter, unique conversationId, and the message', async () => {
-    await chatCommand('Hello, agent!');
+    await chatCommand('Hello, agent!', unusedOperatorDeps);
 
     expect(mockHandleMessage).toHaveBeenCalledTimes(1);
 
@@ -50,9 +51,31 @@ describe('chatCommand', () => {
     expect(message).toBe('Hello, agent!');
   });
 
+  test('returns only once every run the message detached has settled', async () => {
+    let settle: () => void = () => {};
+    const run = new Promise<void>(resolve => {
+      settle = resolve;
+    });
+    mockHandleMessage.mockImplementationOnce(async (_adapter, _id, _message, context) => {
+      context.onRunDetached?.({ kind: 'started', runId: 'run-1', settled: run });
+    });
+    let returned = false;
+    const chat = chatCommand('run the workflow', unusedOperatorDeps).then(() => {
+      returned = true;
+    });
+
+    await Bun.sleep(10);
+    expect(returned).toBe(false);
+    settle();
+    await chat;
+    expect(returned).toBe(true);
+  });
+
   test('should propagate errors thrown by handleMessage', async () => {
     mockHandleMessage.mockRejectedValueOnce(new Error('Orchestrator unavailable'));
 
-    await expect(chatCommand('will fail')).rejects.toThrow('Orchestrator unavailable');
+    await expect(chatCommand('will fail', unusedOperatorDeps)).rejects.toThrow(
+      'Orchestrator unavailable'
+    );
   });
 });

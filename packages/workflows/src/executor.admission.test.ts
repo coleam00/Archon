@@ -96,7 +96,7 @@ describe('concurrent-run guard', () => {
       store.cancelFanOutRun,
       store.failWorkflowRun,
       store.completeWorkflowRun,
-      store.pauseWorkflowRun,
+      store.pauseWorkflowRunForWait,
     ]) {
       expect(write).not.toHaveBeenCalled();
     }
@@ -337,9 +337,9 @@ describe('checkout-in-use message', () => {
     expect(message).toContain('abc12345');
     expect(message).toContain('2m5s');
     expect(message).toContain('Wait for it to finish');
-    expect(message).toContain('/workflow status');
-    expect(message).toContain('/workflow cancel abc12345');
-    expect(message).toContain('/workflow abandon abc12345');
+    expect(message).toContain('archon workflow status');
+    expect(message).toContain('archon workflow cancel --run abc12345-rest-of-uuid');
+    expect(message).toContain('archon workflow abandon --run abc12345-rest-of-uuid');
     expect(message).toContain('--branch');
   });
 
@@ -371,6 +371,7 @@ describe('checkout-in-use message', () => {
               owner: 'node',
               nodeId: 'wait-for-checks',
               kind,
+              pauseId: 'checks-1',
               waitingSince: '2026-10-05T12:00:00.000Z',
               resumeAt,
               ...(kind === 'event' ? { event: 'checks.complete' } : {}),
@@ -381,15 +382,15 @@ describe('checkout-in-use message', () => {
       expect(message).toContain('This worktree is in use');
       expect(message).toContain(resumeAt);
       expect(message).toContain('Wait until');
-      expect(message).toContain('/workflow status');
-      expect(message).toContain('/workflow abandon abc12345');
+      expect(message).toContain('archon workflow status');
+      expect(message).toContain('archon workflow abandon --run abc12345-rest-of-uuid');
       expect(message).toContain('--branch <other>');
       for (const absent of [
         'user input',
         'Approve',
         'Reject',
-        '/workflow approve',
-        '/workflow reject',
+        'archon workflow approve',
+        'archon workflow reject',
       ])
         expect(message).not.toContain(absent);
       if (kind === 'event') {
@@ -403,52 +404,53 @@ describe('checkout-in-use message', () => {
     }
   );
 
-  it.each(['node', 'loop_group'] as const)(
-    'describes a legacy %s attention wait with answer and resume guidance',
-    async owner => {
-      const message = await blockedBy(
-        blocker({
-          status: 'paused',
-          metadata: {
-            wait: {
-              owner,
-              nodeId: 'wait-for-access',
-              kind: 'attention',
-              waitingSince: '2026-10-05T12:00:00.000Z',
-              message: 'Restore repository access',
-              ...(owner === 'loop_group'
-                ? { bodyWaitId: 'access', iteration: 1, sessionId: null, sessionProvider: null }
-                : {}),
-            },
-          },
-        })
-      );
-      expect(message).toContain('needs attention');
-      expect(message).toContain('Restore repository access');
-      expect(message).toContain('/workflow resume abc12345');
-      expect(message).toContain('/workflow abandon abc12345');
-      expect(message).toContain('--branch <other>');
-      for (const absent of ['user input', '/workflow approve', '/workflow reject'])
-        expect(message).not.toContain(absent);
-    }
-  );
-
-  it('preserves human-pause wording and actions for an approval gate', async () => {
+  it('offers only inspect and abandon for a wait an older version recorded without a pause id', async () => {
     const message = await blockedBy(
       blocker({
         status: 'paused',
-        metadata: { approval: { type: 'approval', nodeId: 'review', message: 'Approve?' } },
+        metadata: {
+          wait: {
+            owner: 'node',
+            nodeId: 'wait-for-access',
+            kind: 'attention',
+            waitingSince: '2026-10-05T12:00:00.000Z',
+            message: 'Restore repository access',
+          },
+        },
       })
     );
-    expect(message).toContain('paused waiting for user input');
-    expect(message).toContain('/workflow approve abc12345');
-    expect(message).toContain('/workflow reject abc12345');
-    expect(message).toContain('/workflow abandon abc12345');
+    expect(message).toContain('archon workflow get abc12345');
+    expect(message).toContain('archon workflow abandon --run abc12345-rest-of-uuid');
+    for (const absent of ['answer --ref', 'workflow resume', 'legacy:'])
+      expect(message).not.toContain(absent);
+  });
+
+  it('names an approval wait and how to answer it', async () => {
+    const message = await blockedBy(
+      blocker({
+        status: 'paused',
+        metadata: {
+          wait: {
+            owner: 'node',
+            nodeId: 'review',
+            kind: 'attention',
+            form: 'approval',
+            pauseId: 'review-1',
+            waitingSince: '2026-10-05T12:00:00.000Z',
+            message: 'Approve?',
+          },
+        },
+      })
+    );
+    expect(message).toContain('paused, needs attention');
+    expect(message).toMatch(/archon workflow answer --ref abc12345\S*:review-1 --choose approve/);
+    expect(message).toMatch(/archon workflow answer --ref abc12345\S*:review-1 --choose reject/);
+    expect(message).toContain('archon workflow abandon --run abc12345-rest-of-uuid');
     expect(message).toContain('--branch <other>');
     expect(message).not.toContain('Wait for it to finish');
   });
 
-  it('offers resume, not approve or reject, for an operator-paused run with a stale gate', async () => {
+  it('offers resume, not an answer, for an operator-paused run with a stale wait', async () => {
     const message = await blockedBy(
       blocker({
         status: 'paused',
@@ -458,55 +460,58 @@ describe('checkout-in-use message', () => {
             requested: { by: null, via: 'cli', at: '2026-10-05T12:00:00.000Z' },
             pausedAt: '2026-10-05T12:01:00.000Z',
           },
-          approval: { type: 'approval', nodeId: 'review', message: 'Approve?', resolved: true },
+          wait: {
+            owner: 'node',
+            nodeId: 'review',
+            kind: 'attention',
+            form: 'approval',
+            pauseId: 'review-1',
+            waitingSince: '2026-10-05T12:00:00.000Z',
+            message: 'Approve?',
+          },
         },
       })
     );
     expect(message).toContain('paused by an operator');
-    expect(message).toContain('/workflow resume abc12345');
-    expect(message).toContain('/workflow abandon abc12345');
-    for (const absent of ['user input', '/workflow approve', '/workflow reject'])
+    expect(message).not.toContain('answer --ref');
+    expect(message).toContain('archon workflow resume --run abc12345-rest-of-uuid');
+    expect(message).toContain('archon workflow abandon --run abc12345-rest-of-uuid');
+    for (const absent of ['user input', 'archon workflow approve', 'archon workflow reject'])
       expect(message).not.toContain(absent);
   });
 
-  it.each([
-    [
-      'child_workflow',
-      { type: 'child_workflow', nodeId: 'sub', childRunId: 'child-1' },
-      ['child-1'],
-    ],
-    [
-      'fan_out',
-      { type: 'fan_out', nodeId: 'work', childRunIds: ['child-1', 'child-2'] },
-      ['child-1', 'child-2'],
-    ],
-  ] as const)(
-    'names the sub-runs of a %s gate instead of offering approve or reject',
-    async (_type, approval, childRunIds) => {
-      const message = await blockedBy(
-        blocker({
-          status: 'paused',
-          metadata: { approval: { ...approval, message: 'Waiting on sub-runs' } },
-        })
-      );
-      expect(message).toContain('paused waiting on sub-runs');
-      for (const id of childRunIds) expect(message).toContain(`\`${id}\``);
-      expect(message).toContain('/workflow status`');
-      expect(message).toContain('/workflow abandon abc12345');
-      for (const absent of ['user input', '/workflow approve', '/workflow reject'])
-        expect(message).not.toContain(absent);
-    }
-  );
+  it('names the sub-runs a parent waits on instead of offering an answer', async () => {
+    const message = await blockedBy(
+      blocker({
+        status: 'paused',
+        metadata: {
+          wait: {
+            owner: 'node',
+            nodeId: 'work',
+            kind: 'children',
+            pauseId: 'work-1',
+            waitingSince: '2026-10-05T12:00:00.000Z',
+            childRunIds: ['child-1', 'child-2'],
+            unspawnedItems: 0,
+          },
+        },
+      })
+    );
+    expect(message).toContain('paused waiting on sub-runs');
+    for (const id of ['child-1', 'child-2']) expect(message).toContain(`\`${id}\``);
+    expect(message).toContain('archon workflow status`');
+    expect(message).toContain('archon workflow abandon --run abc12345-rest-of-uuid');
+    for (const absent of ['user input', 'answer --ref']) expect(message).not.toContain(absent);
+  });
 
   it('spells commands the way the platform says (the CLI adapter)', async () => {
     const message = await blockedBy(
       blocker({ started_at: new Date(Date.now() - 125000) }),
       makeCliPlatform()
     );
-    expect(message).toContain('archon workflow cancel abc12345');
-    expect(message).toContain('archon workflow abandon abc12345');
-    expect(message).not.toContain('/workflow cancel');
-    expect(message).not.toContain('/workflow status');
+    expect(message).toContain('archon workflow cancel --run abc12345-rest-of-uuid');
+    expect(message).toContain('archon workflow abandon --run abc12345-rest-of-uuid');
+    expect(message).not.toContain('/workflow ');
   });
 
   it('offers no cancel for a pending blocker, which has nothing executing yet', async () => {
@@ -515,16 +520,16 @@ describe('checkout-in-use message', () => {
       makeCliPlatform()
     );
     expect(message).toContain('starting');
-    expect(message).toContain('archon workflow abandon abc12345');
+    expect(message).toContain('archon workflow abandon --run abc12345-rest-of-uuid');
     expect(message).not.toContain('workflow cancel');
   });
 
-  it('offers approve, reject and abandon but no cancel for a paused blocker', async () => {
+  it('offers inspect and abandon but no answer or cancel for a pause nothing describes', async () => {
     const message = await blockedBy(blocker({ status: 'paused' }), makeCliPlatform());
-    expect(message).toContain('archon workflow approve abc12345');
-    expect(message).toContain('archon workflow reject abc12345');
+    expect(message).toContain('archon workflow get abc12345');
+    expect(message).not.toContain('answer --ref');
     // A paused run has no live work for cancel to stop; abandon discards it.
-    expect(message).toContain('archon workflow abandon abc12345');
+    expect(message).toContain('archon workflow abandon --run abc12345-rest-of-uuid');
     expect(message).not.toContain('workflow cancel');
   });
 });
@@ -720,25 +725,37 @@ describe('run checkout baseline (#3305)', () => {
   });
 });
 
-describe('run-ended binding refusal', () => {
-  /** Starts a pre-created row whose run-ended check fails after `beforeThrow` runs. */
-  async function refused(beforeThrow: (store: IWorkflowStore, runId: string) => Promise<void>) {
-    const root = await mkdtemp(join(tmpdir(), 'run-ended-refusal-'));
+describe('a refused pending start on a real store', () => {
+  /** Starts a pre-created row a refusal turns away, after `beforeStart` runs on it. */
+  async function refused(beforeStart: (store: IWorkflowStore, runId: string) => Promise<void>) {
+    const root = await mkdtemp(join(tmpdir(), 'start-refusal-'));
     try {
       const store = await createFileWorkflowStore({ root });
       const run = await store.createWorkflowRun({
-        workflow_name: 'plan',
+        workflow_name: 'decide',
         user_message: '',
         working_path: '/tmp',
       });
-      const deps = {
-        ...makeDeps(store),
-        checkRunEndedBindings: async () => {
-          await beforeThrow(store, run.id);
-          throw new Error('Trigger file /home/triggers/build.json: workflow build is missing');
-        },
-      };
-      const result = await startWorkflow({ deps, options: { preCreatedRun: run } });
+      await beforeStart(store, run.id);
+      // A workflow that leaves asks, started with no item: refused before the claim.
+      const workflow = makeWorkflow({
+        name: 'decide',
+        nodes: [
+          {
+            id: 'decide',
+            kind: 'agent',
+            source: { kind: 'inline', prompt: 'Decide' },
+            output_format: { type: 'object', properties: {} },
+          },
+        ],
+        returns: 'decide',
+        result: { asks: 'asks' },
+      });
+      const result = await startWorkflow({
+        deps: makeDeps(store),
+        workflow,
+        options: { preCreatedRun: run },
+      });
       expect(result.success).toBe(false);
       expect(mockExecuteDagWorkflow).not.toHaveBeenCalled();
       return (await store.getWorkflowRun(run.id))?.status;
@@ -1073,6 +1090,8 @@ describe('a start on a held checkout', () => {
   async function startHeld(input: {
     holders: { id: string; heldByCaller?: boolean }[];
     status?: (id: string) => Status;
+    /** The status a holder's record reads with when the wait describes it. */
+    holderRecord?: 'running' | 'paused';
     onPoll?: (poll: number) => void;
     options?: ExecuteWorkflowOptions;
     platform?: IWorkflowPlatform;
@@ -1095,7 +1114,9 @@ describe('a start on a held checkout', () => {
       createWorkflowRun: mock(async () => run),
       claimPendingWorkflowRun,
       getWorkflowRun: mock(async (id: string) =>
-        id === run.id ? run : makeRun({ id, workflow_name: 'holding', status: 'running' })
+        id === run.id
+          ? run
+          : makeRun({ id, workflow_name: 'holding', status: input.holderRecord ?? 'running' })
       ),
       getWorkflowRunStatus: mock(async (id: string) => input.status?.(id) ?? 'pending'),
       cancelWorkflowRun: mock(async () => ({ cancelled: true })),
@@ -1124,12 +1145,30 @@ describe('a start on a held checkout', () => {
     expect(sleeps).toHaveLength(3);
     expect(claimPendingWorkflowRun).toHaveBeenCalledTimes(2);
     expect(messages[0]).toContain("held by run holder-run of workflow 'holding'");
-    expect(messages[0]).toContain('archon workflow cancel starting-run');
+    expect(messages[0]).toContain('archon workflow cancel --run starting-run');
     expect(messages[0]).toContain('--no-wait');
     expect(store.updateWorkflowRunMetadataIfPending).toHaveBeenCalledWith('starting-run', {
       start_wait: { kind: 'checkout', heldBy: 'holder-run', since: expect.any(String) },
     });
     expect(store.cancelWorkflowRun).not.toHaveBeenCalled();
+  });
+
+  it('a paused holder: the wait says how to answer it', async () => {
+    let holder: Status = 'running';
+    const { messages } = await startHeld({
+      holders: [{ id: 'holder-run' }],
+      holderRecord: 'paused',
+      status: id => (id === 'holder-run' ? holder : 'pending'),
+      onPoll: () => {
+        holder = 'completed';
+      },
+    });
+    expect(mockExecuteDagWorkflow).toHaveBeenCalledTimes(1);
+    expect(messages[0]).toStartWith(
+      "⏳ Waiting for this checkout, held by run holder-run of workflow 'holding'"
+    );
+    expect(messages[0]).toContain('That run is paused; to let it continue:');
+    expect(messages[0]).toContain('archon workflow get holder-run');
   });
 
   it('says so again when another run takes the checkout while it waits', async () => {
@@ -1161,25 +1200,6 @@ describe('a start on a held checkout', () => {
     // The claim the cancel sends it back to finds the run no longer pending.
     expect(result.success).toBe(false);
     expect(mockExecuteDagWorkflow).not.toHaveBeenCalled();
-  });
-
-  it('a chat start is refused at once instead, with what can be done about the holder', async () => {
-    const { result, store, sleeps, messages } = await startHeld({
-      holders: [{ id: 'holder-run' }],
-      options: { refuseHeldCheckout: true },
-    });
-    expect(result).toMatchObject({
-      success: false,
-      error:
-        'Workflow already active on this path (running): holding, run holder-run. Start again once it ends, or stop it: `/workflow cancel holder-run`',
-    });
-    expect(sleeps).toEqual([]);
-    expect(messages[0]).toContain('This worktree is in use');
-    expect(store.cancelWorkflowRun).toHaveBeenCalledWith(
-      'starting-run',
-      { cancel_reason: 'precondition_failed', held_by_run_id: 'holder-run' },
-      { pendingOnly: true }
-    );
   });
 
   it.each([

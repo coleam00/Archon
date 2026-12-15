@@ -9,7 +9,7 @@
  * The ledger is rebuilt from the run's own durable rows on every pass
  * (`foldDagResumeSnapshot`), so a resumed run continues from the same totals.
  */
-import { reportedCostUsd } from '@archon/provider-contract';
+import { type ProviderCapabilities, reportedCostUsd } from '@archon/provider-contract';
 import type { WorkflowRunBudget } from './schemas/workflow';
 import type { NodeExecutionMetadata } from './schemas/node-execution';
 
@@ -86,6 +86,29 @@ export function addAttemptSpend(
   if (spend.kind === 'known') usage.spendUsd += spend.usd;
   else usage.costUnavailable ??= { path, reason: spend.reason };
   return spend;
+}
+
+/**
+ * A spend ceiling needs every node that can call a provider to run on one that reports
+ * cost; otherwise the ceiling cannot be enforced and the run would spend before learning
+ * that. Run start (`assertRunCapabilities`), dispatch (`assertDispatchCapabilities`) and
+ * `archon validate` refuse with this message. Every node counts, including one on a
+ * `when:` branch the run may not take: such a branch is a defect in the workflow for that
+ * provider whether or not this run takes it (ruled 2026-12-08, #6745).
+ */
+export function spendCeilingCapabilityProblem(
+  budget: WorkflowRunBudget | undefined,
+  nodeId: string,
+  provider: string,
+  caps: Pick<ProviderCapabilities, 'costReporting'>
+): string | undefined {
+  if (budget?.max_spend_usd === undefined || caps.costReporting) return undefined;
+  return (
+    `Workflow declares budget.max_spend_usd, but node '${nodeId}' runs on provider ` +
+    `'${provider}', which does not report cost (costReporting capability). The ceiling ` +
+    'cannot be enforced, so the run is refused before any node spends. Run the node on a ' +
+    'provider that reports cost, or use budget.max_work_units alone.'
+  );
 }
 
 export type RunBudgetRefusal =

@@ -1,0 +1,158 @@
+import { afterAll, beforeEach, describe, expect, mock, test } from 'bun:test';
+import { chmod, mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { trackTempRoots } from '@archon/paths/test-utils';
+
+// The launcher is faked: what the hand-off passes it is the subject, not the spawn itself.
+const launched: { program: readonly string[]; args: readonly string[] }[] = [];
+let launchFails = false;
+const realRunJobEscape = await import('./run-job-escape');
+mock.module('./run-job-escape', () => ({
+  ...realRunJobEscape,
+  startTriggerExecutor: async (
+    launch: { args: readonly string[] },
+    program: readonly [string, ...string[]]
+  ) => {
+    launched.push({ program, args: launch.args });
+    if (launchFails) throw new Error('spawn failed');
+    return 1;
+  },
+}));
+const logged: { level: string; fields: unknown }[] = [];
+const logger = {
+  trace: () => undefined,
+  debug: () => undefined,
+  info: () => undefined,
+  warn: (fields: unknown) => logged.push({ level: 'warn', fields }),
+  error: (fields: unknown) => logged.push({ level: 'error', fields }),
+  fatal: (fields: unknown) => logged.push({ level: 'fatal', fields }),
+  child: () => logger,
+};
+const realPaths = await import('@archon/paths');
+mock.module('@archon/paths', () => ({
+  ...realPaths,
+  createLogger: () => logger,
+}));
+// The engine this process recorded loading: the fixture's, since this test runs from source.
+const realEngineFingerprint = await import('./engine-fingerprint');
+type LoadedEngine = import('./engine-fingerprint').LoadedEngine;
+let recorded: LoadedEngine | null = null;
+mock.module('./engine-fingerprint', () => ({
+  ...realEngineFingerprint,
+  loadedEngine: () => recorded,
+}));
+const { loadEngine } = realEngineFingerprint;
+const { createCliWorkflowHost } = await import('./workflow-host');
+const { cliProgramArguments } = await import('./cli-program-arguments');
+
+const track = trackTempRoots();
+const testOnPosixHost = test.skipIf(process.platform === 'win32');
+const saved = {
+  ARCHON_HOME: process.env.ARCHON_HOME,
+  DATABASE_URL: process.env.DATABASE_URL,
+  PATH: process.env.PATH,
+};
+afterAll(() => {
+  for (const [key, value] of Object.entries(saved))
+    if (value === undefined) Reflect.deleteProperty(process.env, key);
+    else process.env[key] = value;
+});
+
+async function scratch(): Promise<string> {
+  return realpath(track(await mkdtemp(join(tmpdir(), 'archon-hand-off-'))));
+}
+
+/** A stand-in executable: a script, never a copied system binary. */
+async function stub(path: string): Promise<string> {
+  await mkdir(dirname(path), { recursive: true });
+  await writeFile(path, '#!/bin/sh\nexit 0\n');
+  await chmod(path, 0o755);
+  return path;
+}
+
+/**
+ * End a run on `engine` through the store a `trigger execute --host host` process's CLI host
+ * returns: the terminal write is what hands off.
+ */
+async function endRun(engine: LoadedEngine): Promise<void> {
+  recorded = engine;
+  const { store } = (await createCliWorkflowHost(undefined, 'host')).deps;
+  const run = await store.createWorkflowRun({ workflow_name: 'w', user_message: '' });
+  await store.claimPendingWorkflowRun(run.id);
+  await store.completeWorkflowRun(run.id, { duration_ms: 1 });
+}
+
+/** Install a new release over a real-file binary, as the quick installer does. */
+async function replace(file: string): Promise<void> {
+  await writeFile(file, '#!/bin/sh\n# 2.0\nexit 0\n');
+}
+
+beforeEach(async () => {
+  launched.length = 0;
+  logged.length = 0;
+  launchFails = false;
+  // A scratch home on the file store, with no trigger files: the run end drains only `host`.
+  process.env.ARCHON_HOME = await scratch();
+  process.env.DATABASE_URL = '';
+  await writeFile(realPaths.getArchonConfigPath(), 'store: files\n');
+});
+
+describe('a run end on a replaced engine', () => {
+  testOnPosixHost(
+    'after a Homebrew upgrade, drains through the prefix link, not the deleted versioned file',
+    async () => {
+      const root = await scratch();
+      const loadedFile = await stub(join(root, 'Cellar', 'archon', '1.0', 'bin', 'archon'));
+      const link = join(root, 'bin', 'archon');
+      await mkdir(join(root, 'bin'));
+      await symlink(loadedFile, link);
+      // Another archon first on PATH must not be the one the hand-off runs.
+      const elsewhere = await stub(join(await scratch(), 'archon'));
+      process.env.PATH = `${dirname(elsewhere)}:${saved.PATH ?? ''}`;
+
+      const engine = loadEngine(loadedFile, true);
+      // The upgrade installs 2.0, repoints the link and deletes the loaded file.
+      const installedFile = await stub(join(root, 'Cellar', 'archon', '2.0', 'bin', 'archon'));
+      await rm(link);
+      await symlink(installedFile, link);
+      await rm(loadedFile);
+      expect(engine.changed()).toBe(true);
+
+      await endRun(engine);
+
+      expect(launched).toEqual([{ program: [link], args: ['trigger', 'drain', '--host', 'host'] }]);
+      expect(await realpath(link)).toBe(installedFile);
+    }
+  );
+
+  testOnPosixHost('a real-file binary drains through the file it loaded', async () => {
+    const file = await stub(join(await scratch(), '.archon', 'bin', 'archon'));
+    const engine = loadEngine(file, true);
+    await replace(file);
+    await endRun(engine);
+    expect(launched.map(launch => launch.program)).toEqual([[file]]);
+  });
+
+  test('a source install drains through the runtime and cli.ts it runs', async () => {
+    // A checkout's commit does not move under this test, so only its argv comes from the load.
+    const { programArguments } = loadEngine(process.execPath, false);
+    await endRun({ programArguments, changed: () => true });
+    expect(launched).toEqual([
+      { program: cliProgramArguments(), args: ['trigger', 'drain', '--host', 'host'] },
+    ]);
+    expect(launched[0]?.program[0]).toBe(process.execPath);
+  });
+
+  testOnPosixHost('a drain that cannot start is logged', async () => {
+    const file = await stub(join(await scratch(), '.archon', 'bin', 'archon'));
+    const engine = loadEngine(file, true);
+    await replace(file);
+    launchFails = true;
+    await endRun(engine);
+    expect(launched).toHaveLength(1);
+    expect(logged).toEqual([
+      { level: 'error', fields: expect.objectContaining({ hostId: 'host' }) },
+    ]);
+  });
+});

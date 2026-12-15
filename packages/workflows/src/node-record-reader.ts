@@ -22,11 +22,12 @@ import {
 } from './node-record-serialization';
 import { outputPathsFromRootFields } from './output-ref';
 
+/** A stored row whose data is already decoded to a record (`decodeEventData`). */
 export interface NodeRecordEventEnvelope {
   workflow_run_id: string;
   step_name?: string | null;
   event_type: string;
-  data?: unknown;
+  data?: Record<string, unknown>;
 }
 
 export interface ReadNodeRecordEvent {
@@ -118,10 +119,10 @@ export function readableRequestEvidence(
 const recordUsageKeys = { tokens: ['tokens'], spend: ['spend', 'loopBaseline'] };
 
 /**
- * The provider a usage-limit wait on `nodeId` waits for: the provider the node's latest
- * `node_failed` record was bound to. A loop group or composed fan-out is bound to none, and
- * no record says which descendant's limit it forwarded, so its wait names no provider
- * rather than a guessed one.
+ * The provider a usage-limit wait on `nodeId` waits for, from the node's latest `node_failed`
+ * record: the provider a loop group recorded for the body failure it forwarded
+ * (`failure_provider`), else the provider the node was bound to. A composed fan-out records
+ * neither, so its wait names no provider rather than a guessed one.
  */
 export function limitFailureProvider(
   events: ReadonlyMap<
@@ -132,41 +133,136 @@ export function limitFailureProvider(
   nodeId: string
 ): string | undefined {
   const latest = (events.get(runId) ?? []).filter(event => event.step_name === nodeId).at(-1);
-  return serializedNodeDataSchema.shape.provider.safeParse(latest?.data.provider).data;
+  const { failure_provider: forwarded, provider: bound } = serializedNodeDataSchema.shape;
+  return (
+    forwarded.safeParse(latest?.data.failure_provider).data ??
+    bound.safeParse(latest?.data.provider).data
+  );
 }
 
+/** A stored row's `data` decoded once, or why it holds no record. */
+export type DecodedEventData =
+  | { readable: true; data: Record<string, unknown> }
+  | { readable: false; failure: 'not_json' | 'not_record'; error: Error };
+
+/**
+ * Decode a stored row's `data`: the one place that tells encoded text from a decoded value.
+ * Text is what a SQL read returns (they select `data` as text) and is parsed once; anything
+ * else is already decoded. A decoded value that is not a record, a JSON string included, is
+ * `not_record` and is never parsed again. The errors carry no row text.
+ */
+export function decodeEventData(value: unknown): DecodedEventData {
+  let decoded: unknown = value ?? {};
+  if (typeof decoded === 'string') {
+    try {
+      decoded = JSON.parse(decoded);
+    } catch {
+      // The parser's own error is dropped: its message quotes the rejected text.
+      return {
+        readable: false,
+        failure: 'not_json',
+        error: new SyntaxError('event data is not JSON'),
+      };
+    }
+  }
+  const parsed = eventDataSchema.safeParse(decoded);
+  return parsed.success
+    ? { readable: true, data: parsed.data }
+    : {
+        readable: false,
+        failure: 'not_record',
+        error: new TypeError('event data is not a record'),
+      };
+}
+
+/** A stored row's data as a record (`decodeEventData`); throws when it holds none. */
 export function readNodeRecordData(value: unknown): Record<string, unknown> {
-  return eventDataSchema.parse(typeof value === 'string' ? JSON.parse(value) : (value ?? {}));
+  const decoded = decodeEventData(value);
+  if (!decoded.readable) throw decoded.error;
+  return decoded.data;
+}
+
+/** Why a node-state row's data holds no record its readers can use. */
+export type NodeRowFailure = 'not_json' | 'not_record' | 'invalid';
+
+/**
+ * A node-state row read by {@link readNodeRow}. A readable row carries its record, or none when
+ * it is not a node record at all (no step name, or another event type). An unreadable row says
+ * only which node it was for.
+ */
+export type NodeRowRead =
+  | { readable: true; record: ReadNodeRecordEvent | undefined }
+  | { readable: false; path: string; failure: NodeRowFailure };
+
+/**
+ * Warn that a stored row's data could not be read. It carries the error's name and the data's
+ * length, never the data or the error's message: a parse or validation message can quote the
+ * row's text, which may be a user's. The length is of the stored text: as read, or as the JSON
+ * a store that hands back decoded data (the file store) holds it as.
+ */
+export function warnUnreadableEventData(entry: {
+  errorName: string;
+  runId: string;
+  stepName: string | null | undefined;
+  data: unknown;
+}): void {
+  getLog().warn(
+    {
+      errorName: entry.errorName,
+      runId: entry.runId,
+      stepName: entry.stepName,
+      dataLength:
+        typeof entry.data === 'string' ? entry.data.length : JSON.stringify(entry.data)?.length,
+    },
+    'workflow.event_data_unreadable'
+  );
 }
 
 /**
- * A stored row's data, or undefined after a warning when it is not JSON. Every fold of a
- * run's node rows treats such a row the same way: unreadable, so it folds by its type only
- * and the rows after it still count. A JSON.parse error message quotes the rejected input,
- * which may hold user text, so the warning carries the error's name and the data's length,
- * never the error or the data.
+ * Read one node-state row: the one place that decides whether its data holds a record, for
+ * every fold that decides a node's state or outcome: the terminal record and run views, the
+ * unknown-outcome rule, the resume snapshot and usage. One row means the same thing to each.
+ * (A reader that only looks one record up, such as a skip's cause or a loop's previous
+ * iteration, reads it with `readNodeRecordEvent` and keeps its own handling of a row that does
+ * not read.)
+ *
+ * Data that is not JSON, that decodes to something other than a record, or whose record fails
+ * its check is unreadable, and all three get one policy. Each says only the row's type, so none
+ * can show what the node did: the engine does not know whether the node's side effect happened.
+ * A node whose latest row is unreadable is therefore a failure of kind `outcome_unknown` in the
+ * terminal fold, whatever the row's type: nothing continues the run by itself
+ * (`unknownOutcomes`), and an operator's resume by hand runs the node again. An unreadable row
+ * a later readable one supersedes only marks cost partial. Telling the three apart would need a
+ * reason a corrupt record differs from a corrupt document; there is none.
+ *
+ * Warns once each time it reads an unreadable row ({@link warnUnreadableEventData}); a reader
+ * that folds a row twice passes the read on rather than reading it again.
  */
-export function readNodeRowData(
+export function readNodeRow(
   runId: string,
-  row: { step_name?: string | null; data?: unknown }
-): Record<string, unknown> | undefined {
-  if (typeof row.data !== 'string') return readNodeRecordData(row.data);
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(row.data);
-  } catch (parseErr) {
-    getLog().warn(
-      {
-        errorName: (parseErr as Error).name,
-        dataLength: row.data.length,
-        runId,
-        stepName: row.step_name,
-      },
-      'db.workflow_dag_node_output_parse_failed'
-    );
-    return undefined;
+  row: { step_name?: string | null; event_type: string; data?: unknown }
+): NodeRowRead {
+  const path = row.step_name;
+  const eventType = NODE_STATE_EVENT_TYPES.find(type => type === row.event_type);
+  if (!path || !eventType) return { readable: true, record: undefined };
+  const decoded = decodeEventData(row.data);
+  let failure: NodeRowFailure;
+  let errorName: string;
+  if (decoded.readable) {
+    try {
+      const envelope = { workflow_run_id: runId, step_name: path, event_type: eventType };
+      return { readable: true, record: readNodeRecordEvent({ ...envelope, data: decoded.data }) };
+    } catch (error) {
+      // Only the name is kept: a validation message can quote the values it rejected.
+      failure = 'invalid';
+      errorName = error instanceof Error ? error.name : typeof error;
+    }
+  } else {
+    failure = decoded.failure;
+    errorName = decoded.error.name;
   }
-  return readNodeRecordData(parsed);
+  warnUnreadableEventData({ errorName, runId, stepName: path, data: row.data });
+  return { readable: false, path, failure };
 }
 
 function projectSerializedData(raw: Record<string, unknown>): SerializedNodeData {
@@ -199,6 +295,7 @@ function failedLifecycle(
         ...(data.retryable === false ? { retryable: false } : {}),
         ...(data.failure_kind !== undefined ? { failureKind: data.failure_kind } : {}),
         ...(data.provider_failure !== undefined ? { providerFailure: data.provider_failure } : {}),
+        ...(data.failure_provider !== undefined ? { failureProvider: data.failure_provider } : {}),
       }
     : undefined;
 }
@@ -230,12 +327,17 @@ function lifecycleFor(
   return eventType satisfies never;
 }
 
+/**
+ * The node record in a row whose data is decoded; undefined for a row that is not a node record.
+ * Throws when the record fails its check. A fold of a run's node rows reads through
+ * {@link readNodeRow}, which owns what such a row means.
+ */
 export function readNodeRecordEvent(
   envelope: NodeRecordEventEnvelope
 ): ReadNodeRecordEvent | undefined {
   if (!envelope.step_name || !eventTypes.has(envelope.event_type)) return undefined;
   const eventType = envelope.event_type as SerializedNodeEvent['event_type'];
-  const raw = readableRequestEvidence(readNodeRecordData(envelope.data), recordUsageKeys, {
+  const raw = readableRequestEvidence(envelope.data ?? {}, recordUsageKeys, {
     runId: envelope.workflow_run_id,
     path: envelope.step_name,
   });
@@ -294,7 +396,7 @@ export function readDeferredNodeUsageEvent(envelope: NodeRecordEventEnvelope):
   | undefined {
   if (!envelope.step_name || envelope.event_type !== DEFERRED_NODE_USAGE_EVENT_TYPE)
     return undefined;
-  const raw = readableRequestEvidence(readNodeRecordData(envelope.data), recordUsageKeys, {
+  const raw = readableRequestEvidence(envelope.data ?? {}, recordUsageKeys, {
     runId: envelope.workflow_run_id,
     path: envelope.step_name,
   });

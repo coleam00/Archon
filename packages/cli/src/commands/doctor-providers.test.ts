@@ -92,3 +92,40 @@ it('a diagnostic deadline fails with the caller evidence', async () => {
     { label: 'custom diagnostics', status: 'fail', message: 'diagnostic deadline' },
   ]);
 });
+
+it('rows name what selection could not read only when no model resolved', async () => {
+  const diagnose = async (request: { model?: string }) => ({
+    checks: [
+      {
+        id: 'credentials',
+        label: 'credentials',
+        status: request.model ? ('ok' as const) : ('fail' as const),
+        message: request.model ? 'usable' : 'requires a model',
+        ...(request.model ? {} : { remedy: 'set a model' }),
+      },
+    ],
+  });
+  const load = async () => ({ assistants: { claude: {}, codex: {} } });
+  const unresolved = ['broken.yaml did not load', 'stored AI settings cannot be used'];
+  expect(
+    await checkProviderDiagnostics('pi', { provider: { diagnose }, load, unresolved })
+  ).toEqual([
+    {
+      label:
+        'pi (model not resolved: broken.yaml did not load; stored AI settings cannot be used): credentials',
+      status: 'fail',
+      message: 'requires a model Remedy: set a model',
+    },
+  ]);
+  expect(
+    await checkProviderDiagnostics('pi', {
+      provider: { diagnose },
+      load,
+      unresolved,
+      models: ['x'],
+    })
+  ).toEqual([{ label: 'pi (x): credentials', status: 'pass', message: 'usable' }]);
+  expect((await checkProviderDiagnostics('pi', { provider: { diagnose }, load }))[0].label).toBe(
+    'pi: credentials'
+  );
+});

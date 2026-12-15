@@ -87,6 +87,7 @@ function item(key: string, runs: ItemRead['runs']): ItemRead {
             fromRun: null,
           },
     landing: null,
+    runConfig: null,
     priority: null,
     ended: null,
     workOrder: null,
@@ -184,6 +185,30 @@ const READS = [
   ]),
   item('issue-48', []),
 ];
+
+test("a card shows the size of the item's change its newest sizing run recorded", async () => {
+  const size = (files: number, added: number, removed: number) => ({
+    base: 'a'.repeat(40),
+    commit: 'b'.repeat(40),
+    files,
+    added,
+    removed,
+  });
+  const view = await mount([
+    item('issue-2', [
+      { ...run('run-build', '2026-11-19T10:00:00.000Z'), changeSize: size(2, 40, 1) },
+      { ...run('run-merge', '2026-11-20T10:00:00.000Z'), changeSize: size(3, 52, 4) },
+      run('run-review', '2026-11-21T10:00:00.000Z'),
+    ]),
+  ]);
+  try {
+    const meta = view.container.querySelector('[data-item="issue-2"] [data-card-meta]');
+    expect(meta?.textContent).toContain('3 files, +52 -4');
+    expect(meta?.textContent).not.toContain('+40');
+  } finally {
+    await view.unmount();
+  }
+});
 
 test('a card with an open ask has one Needs you button, and shows its state label but not the ask', async () => {
   const view = await mount(READS);
@@ -298,7 +323,7 @@ test('a card links to each run nothing moves, a sub-run too, and offers no answe
     item: { ...base.item, id: 'id-issue-13', key: 'issue-13' },
     standing: { runId: 'broken', state: 'waiting', pack: base.standing.pack },
     questions: [
-      { kind: 'unreadable', reason: 'malformed_gate', run: { id: 'broken' } },
+      { kind: 'unreadable', reason: 'paused_without_wait', run: { id: 'broken' } },
       { kind: 'unreadable', reason: 'continuation_given_up', run: { id: 'given-up-child' } },
       { kind: 'owner_lost', run: { id: 'lost-child' }, observedStatus: 'running' },
     ],

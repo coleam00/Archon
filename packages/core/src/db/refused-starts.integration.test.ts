@@ -14,7 +14,6 @@ import { readItem } from '@archon/workflows/item-read';
 import { resourceStartFixtures } from '@archon/workflows/store-conformance';
 import type { ResourceStartBindingIntent } from '@archon/workflows/schemas/resource-start';
 import { RUN_ENDED_SOURCE_ACTOR } from '@archon/workflows/schemas/resource-start';
-import { deleteWorkflowRun } from './workflow-run-writes';
 import { closeDatabase, getDatabase, resetDatabase } from './connection';
 import { createWorkflowStore } from '../workflows/store-adapter';
 import { attentionQueueSource } from '../operations/attention-queue';
@@ -163,7 +162,12 @@ test('a start refused in preparation names its reason and detail until the bindi
   });
   expect(await refused()).toEqual([
     expect.objectContaining({
-      start: expect.objectContaining({ reason: 'file_setting_missing', fileSetting }),
+      // A fire records the start it would have made, so a retry can start it again.
+      start: expect.objectContaining({
+        reason: 'file_setting_missing',
+        fileSetting,
+        retryable: true,
+      }),
     }),
   ]);
   expect(JSON.stringify(await refused())).not.toContain('checkoutHeld');
@@ -290,8 +294,12 @@ test('a linked refusal outlives the causing stop, keeps no cause once that run i
   );
   expect(await refused()).toEqual([listed({ runId: causing.id, workflow: 'deliver' })]);
 
-  // Deleting the causing run drops only the cause.
-  await deleteWorkflowRun(causing.id);
+  // Cleaning up the causing run, the only old one, drops only the cause.
+  await getDatabase().query(
+    "UPDATE remote_agent_workflow_runs SET started_at = datetime(started_at, '-30 days'), active_phase_started_at = NULL WHERE id = $1",
+    [causing.id]
+  );
+  expect((await store().deleteOldWorkflowRuns(7)).runs.map(run => run.id)).toEqual([causing.id]);
   expect(await refused()).toEqual([listed()]);
 
   // The same binding preparing a step on the item later clears it by itself: the run it
@@ -418,6 +426,8 @@ test('a source rejection that names its item is listed on it, with no project to
         itemKey: 'issue-8',
         workflow: null,
         reason: 'rejected_by_source',
+        // Refused while mapping: no start was recorded for a retry to start again.
+        retryable: false,
       }),
     }),
   ]);

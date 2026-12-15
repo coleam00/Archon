@@ -25,7 +25,12 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { removeTempTree } from '@archon/paths/test-utils';
 import { captureWorkflowCommand } from '../test-support/command';
-import { workflowAnswerCommand, workflowGetCommand, workflowRunCommand } from './workflow';
+import {
+  operatorOperationCommand,
+  workflowGetCommand,
+  continueResumedRun,
+  workflowRunCommand,
+} from './workflow';
 import { workflowAttentionCommand, type WorkflowAttentionOptions } from './workflow-attention';
 import { attentionStreamText } from './workflow-attention-text';
 
@@ -422,15 +427,24 @@ test('a run started and answered by another process reaches the watch from the s
       expect(await quiet.stop()).toBe(0);
     }
 
-    const occurrence = (opened.item as { run: { occurrence: string } }).run.occurrence;
-    expect(await workflowAnswerCommand(host, runId, occurrence, { choose: [] }, 'yes', false)).toBe(
-      0
-    );
+    const { ref, run } = opened.item as { ref: string; run: { occurrence: string } };
+    const { occurrence } = run;
+    expect(
+      await operatorOperationCommand(
+        host,
+        'attentionAnswer',
+        { ref, text: 'yes' },
+        false,
+        process.env
+      )
+    ).toBe(0);
     expect(await watch.next('resolved', ofRun(runId, 'resolved'))).toMatchObject({
       occurrence,
       reason: 'answered',
       answeredVia: 'cli',
     });
+    // An answer only records; the resume continues the run.
+    await continueResumedRun(host, runId);
     const terminal = await watch.next('terminal', ofRun(runId, 'terminal'));
     stdout.take();
     expect(await workflowGetCommand(host, runId, true)).toBe(0);
@@ -518,20 +532,20 @@ test('fan-out questions have independent stream identities and resolve second fi
       const answer = async (item: typeof first, choose: string) => {
         if (item.kind !== 'attention') throw new Error('Expected attention');
         expect(
-          await workflowAnswerCommand(
+          await operatorOperationCommand(
             host,
-            item.run.id,
-            item.run.occurrence,
-            { choose: [choose] },
-            undefined,
+            'attentionAnswer',
+            { ref: item.ref, choose: [choose] },
             false,
-            fixture.projectRoot
+            process.env
           )
         ).toBe(0);
         expect(await watch.next('resolved', ofRun(item.run.id, 'resolved'))).toMatchObject({
           occurrence: item.run.occurrence,
           reason: 'answered',
         });
+        // An answer only records; the resume continues the sub-run.
+        await continueResumedRun(host, item.run.id);
       };
       await answer(second, 'defer');
       stdout.take();

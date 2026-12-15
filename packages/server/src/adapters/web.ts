@@ -22,7 +22,6 @@ export class WebAdapter implements IPlatformAdapter {
   readonly capabilities = {
     canDetachProject: true as const,
     messagePersistence: 'adapter',
-    defaultWorkflowDispatch: 'background',
   } as const;
   /**
    * Per-conversation running tool stack for SSE duration tracking.
@@ -91,7 +90,7 @@ export class WebAdapter implements IPlatformAdapter {
 
     await this.transport.emit(conversationId, event);
 
-    // Workflow result arrives after the parent lock is released (background dispatch),
+    // A workflow result arrives after the parent lock is released (the run is detached),
     // so it would never be flushed. Force persistence flush for these messages.
     if (metadata?.category === 'workflow_result') {
       this.persistence.flush(conversationId).catch((e: unknown) => {

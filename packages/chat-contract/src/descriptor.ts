@@ -28,7 +28,6 @@ export const chatPluginDescriptorSchema = z.object({
   capabilities: z.object({
     attentionNotices: z.literal(true).optional(),
     canDetachProject: z.literal(true).optional(),
-    defaultWorkflowDispatch: z.enum(['foreground', 'background']),
     resultFooter: z.literal(true).optional(),
     runEvents: z.literal(true).optional(),
     /** Takes the `stalled` attention notice; needs `attentionNotices`. */

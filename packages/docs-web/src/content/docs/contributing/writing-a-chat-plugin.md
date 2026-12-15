@@ -99,7 +99,7 @@ export const descriptor = {
   id: 'example',
   displayName: 'Example Chat',
   version: '0.1.0',
-  capabilities: { defaultWorkflowDispatch: 'foreground' },
+  capabilities: {},
   policy: { workspaceRetention: 'age-based' },
   allowlist: { envVar: 'EXAMPLE_CHAT_ALLOWED_USER_IDS' },
 } satisfies ChatPluginDescriptor;
@@ -182,7 +182,7 @@ export class ExampleChatPlugin implements ChatPlugin {
 The descriptor tells the host what the plugin is. `archon plugin add` records it, and the server refuses a plugin whose descriptor later differs, so it must not depend on the environment.
 
 - `id` is the platform's name in Archon: lowercase words joined by hyphens. `RESERVED_CHAT_PLATFORMS` in [`descriptor.ts`](https://github.com/coleam00/Archon/blob/dev/packages/chat-contract/src/descriptor.ts) lists the ids you cannot use.
-- `defaultWorkflowDispatch` says whether a workflow started from a conversation runs in that conversation (`foreground`, as Slack does) or in the background.
+- `capabilities` declares the optional operations the plugin implements; an empty object declares none. A workflow started from a conversation always returns the conversation at once: the run works in that conversation's checkout, posts its questions and progress there, and ends with a result card. A descriptor from an older plugin may still carry `defaultWorkflowDispatch`; the host ignores it.
 - `workspaceRetention` says whether Archon may clean up this platform's worktrees by age (`age-based`) or keeps them (`retain`).
 - `allowlist.envVar` names the variable that holds the allowed user ids, separated by commas.
 
@@ -207,6 +207,8 @@ Throw `ChatStartError(message, retryable)` when you cannot start. Pass `false` f
 `conversationId` is yours to choose. Archon sends replies back to the same value, so put in it what `send` needs to find the place, such as a channel and a thread. `platformUserId` must be the platform's stable, authenticated user id, never a display name: the allowlist and the user's identity depend on it.
 
 `inbound` returns when the host accepts the message. The reply comes later through `send`.
+
+Pass the platform's id for the message as `messageId` when you render run events against it, such as a reaction on the message that started a run. A run the message starts, by a typed command or through the assistant, carries it back as `triggerMessageId` on its first `workflow_started` event. A message that continues a run, such as a typed answer, is not its trigger, and a `workflow_started` event without the field keeps the trigger you already have for that run.
 
 Pass the text on whole. Archon's agent reads what the user means, so do not look for commands or intent in it.
 
@@ -404,12 +406,12 @@ Each optional feature is a capability in the descriptor plus a method on the plu
 
 | Capability | Method | What it adds |
 | --- | --- | --- |
-| `runEvents` | `onRunEvent` | Workflow progress, approval requests and results for runs started in one of your conversations |
+| `runEvents` | `onRunEvent` | Workflow progress and results for runs started in one of your conversations |
 | `attentionNotices` | `attentionNotice` | A message to a place the operator chose when any run needs attention |
 | `stallNotices` | `attentionNotice` | Also a `stalled` notice when a running run's tool calls report no progress; needs `attentionNotices` |
 | `resultFooter` | `resultFooter` | Cost and token use after a reply |
 
-To render an approval request, offer each of its decisions as a control and send the click with `ctx.runAction`. Include the `nodeId` and `pauseId` you were given, so a click on an old message cannot answer a newer question. Show the `message` of a `forbidden` or `refused` answer only to the person who clicked.
+To render an attention notice, offer each of its options as a control and send the click with `ctx.runAction` as `{ action: 'answer', ref, sender, choose: [<id>], text? }`, or `recommended: true` in place of `choose`. Every `attention` notice carries the pause's `ref`. The ref names one pause, so a click on an old message cannot answer a newer question. `answer` is the only action that decides a pause: the other run actions are `resume` and `cancel`. The result is `{ kind: 'answered', resumed }`. Show the `message` of a `forbidden` or `refused` answer only to the person who clicked.
 
 An attention notice goes to a [route the operator configures](/guides/workflow-triggers/#get-notified-in-chat). You receive the route's `destination` unchanged and decide what it means. Return a `conversationId` if you can post the follow-up in the same thread. Slack's [`attention.ts`](https://github.com/coleam00/Archon/blob/dev/packages/chat-slack/src/attention.ts) shows every form.
 

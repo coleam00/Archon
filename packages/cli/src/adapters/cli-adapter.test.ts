@@ -97,13 +97,13 @@ describe('CLIAdapter', () => {
 
   describe('formatWorkflowCommand', () => {
     it('spells workflow commands as archon CLI subcommands', () => {
-      expect(adapter.formatWorkflowCommand('abandon abc12345')).toBe(
-        'archon workflow abandon abc12345'
+      expect(adapter.formatWorkflowCommand('abandon --run abc12345')).toBe(
+        'archon workflow abandon --run abc12345'
       );
     });
 
     it('spells chat commands in the chat grammar that archon chat accepts', () => {
-      expect(adapter.formatWorkflowChatCommand('cancel [id]')).toBe('/workflow cancel [id]');
+      expect(adapter.formatWorkflowChatCommand('list')).toBe('/workflow list');
     });
   });
 });

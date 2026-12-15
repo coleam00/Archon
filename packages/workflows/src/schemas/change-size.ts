@@ -9,8 +9,10 @@ export const CHANGE_SIZE_METADATA_KEY = 'change_size';
 
 /**
  * How large an item run's change is at the clean commit its checkout ended on: the files
- * changed and lines added and removed from `base`, the commit the item's work was cut from,
- * to `commit`. Absent means unknown, never zero. Renames are detected, as `git diff` does by
+ * changed and lines added and removed from `base`, the merge base of `commit` with the run's
+ * landing branch, to `commit`: the change's own diff, which a merge of the landing branch does
+ * not grow. Sizes older binaries recorded measured from the commit the work was cut from.
+ * Absent means unknown, never zero. Renames are detected, as `git diff` does by
  * default. A binary file counts as a file with no lines.
  */
 export const changeSizeSchema = z.object({

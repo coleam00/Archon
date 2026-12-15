@@ -2,14 +2,14 @@ import { expect, test } from 'bun:test';
 import { z } from 'zod';
 import type { ProviderChunk } from '../events';
 import { connectProvider } from './connect';
-import baseline from './fixtures/protocol-5-baseline.schema.json';
+import baseline from './fixtures/protocol-8-baseline.schema.json';
 import { descriptor, fixtureProvider } from './fixtures/provider';
 import { streamPair } from './fixtures/streams';
 import { PluginProtocolMismatchError, PluginRpc } from './rpc';
 import { serveProvider } from './serve';
 import { PROVIDER_PLUGIN_PROTOCOL, type ProviderSessionRequest } from './wire';
 
-// The published schema at the first protocol-5 release. Every protocol-5 peer must keep
+// The published schema at the first protocol-8 release. Every protocol-8 peer must keep
 // speaking with the current code; a protocol bump replaces this snapshot.
 function baselineDef(name: keyof typeof baseline.$defs): z.ZodType {
   // JSON imports widen literal schema keywords such as type to string.
@@ -38,6 +38,10 @@ const sessionRequest = {
   outputFormat: { type: 'json_schema', schema: { type: 'object' } },
   protectedEnvKeys: ['SECRET'],
   userCredentialEnvKeys: ['USER_SECRET'],
+  userCredentials: [
+    { vendor: 'anthropic', kind: 'api_key', key: 'user-key' },
+    { vendor: 'openai', kind: 'oauth', grant: { access: 'a', refresh: 'r', expires: 1 } },
+  ],
   maxBudgetUsd: 1,
   fallbackModel: 'fallback-model',
   forkSession: true,
@@ -71,6 +75,12 @@ test.each([
   [3, 'minimal'],
   [4, 'full'],
   [4, 'minimal'],
+  [5, 'full'],
+  [5, 'minimal'],
+  [6, 'full'],
+  [6, 'minimal'],
+  [7, 'full'],
+  [7, 'minimal'],
 ] as const)(
   'a protocol-%s host with a %s envelope gets the current descriptor and cannot start a session',
   async (protocol, envelope) => {
@@ -147,7 +157,12 @@ test('baseline-shaped requests reach the current plugin', async () => {
   const received: unknown[] = [];
   const provider = fixtureProvider({
     async *sendQuery(prompt, cwd, resumeSessionId, options): AsyncGenerator<ProviderChunk> {
-      const { abortSignal: _abortSignal, nativeTools, ...rest } = options ?? {};
+      const {
+        abortSignal: _abortSignal,
+        currentUserCredential: _current,
+        nativeTools,
+        ...rest
+      } = options ?? {};
       received.push({
         prompt,
         cwd,
@@ -158,7 +173,7 @@ test('baseline-shaped requests reach the current plugin', async () => {
       yield { type: 'settled' };
     },
     diagnose: async () => ({ checks: [] }),
-    listModels: async () => ({ models: [] }),
+    listModels: async () => ({ state: 'unsupported' }),
   });
   const pair = streamPair();
   const serving = serveProvider({ descriptor, create: () => provider }, pair.provider);
@@ -202,7 +217,16 @@ test('baseline-shaped requests reach the current plugin', async () => {
     await send('_archon/diagnose', 'ProviderDiagnoseRequest', {
       assistantConfig: { model: 'test-model' },
     });
-    await send('_archon/list_models', 'ProviderListModelsRequest', {});
+    for (const request of [
+      { scope: 'install' },
+      {
+        scope: 'user',
+        assistantConfig: { model: 'test-model' },
+        userCredentialEnvKeys: ['USER_SECRET'],
+        userCredentials: [{ vendor: 'anthropic', kind: 'api_key', key: 'user-key' }],
+      },
+    ])
+      await send('_archon/list_models', 'ProviderListModelsRequest', request);
     const cancelled = z.object({ sessionId: z.string() }).parse(
       await send('session/new', 'ProviderNewSessionRequest', {
         cwd: '/workspace',
@@ -253,7 +277,7 @@ function pinnedPlugin(io: ReturnType<typeof streamPair>['provider']): {
   });
   handle('_archon/resolve_credential_model', 'ProviderResolveCredentialModelRequest', {});
   handle('_archon/diagnose', 'ProviderDiagnoseRequest', { checks: [] });
-  handle('_archon/list_models', 'ProviderListModelsRequest', { models: [] });
+  handle('_archon/list_models', 'ProviderListModelsRequest', { state: 'not_connected' });
   return { agent, requests };
 }
 
@@ -278,7 +302,16 @@ test('current requests reach a plugin pinned to the baseline', async () => {
     });
     expect(await client.resolveCredentialModel({ cwd: '/workspace' })).toBeUndefined();
     expect(await client.diagnose({ signal })).toEqual({ checks: [] });
-    expect(await client.listModels({ signal })).toEqual({ models: [] });
+    expect(
+      await client.listModels({
+        scope: 'user',
+        assistantConfig: { model: 'test-model' },
+        env: { USER_SECRET: 'user-secret' },
+        userCredentialEnvKeys: ['USER_SECRET'],
+        userCredentials: [{ vendor: 'anthropic', kind: 'api_key', key: 'user-key' }],
+        signal,
+      })
+    ).toEqual({ state: 'not_connected' });
   } finally {
     await client.close();
     await agent.close();

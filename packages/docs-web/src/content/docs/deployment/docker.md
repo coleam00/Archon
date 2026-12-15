@@ -188,7 +188,9 @@ A Web UI on a public domain needs a login. Choose one of these:
 - **Caddy basic auth:** the browser's own login prompt, with no extra container.
 - **Form login sidecar:** a styled login page and a session cookie, served by the `auth-service` container.
 
-Use one Caddy option at a time, not both. Caddy always leaves `/webhooks/*` and `/api/health` open, and webhooks verify their own signatures. Caddy answers `/internal/*` with a 404 and never forwards it.
+Use one Caddy option at a time, not both. Caddy always leaves `/webhooks/*` and `/api/health` open, and webhooks verify their own signatures.
+
+A Caddy login protects only requests that pass through Caddy. The base Compose file publishes the app port on every interface, so before you start the stack with either Caddy option, replace that mapping with the loopback-only one in [Upstream and route contract](/deployment/reverse-proxy/#upstream-and-route-contract). Otherwise clients can reach the app port directly and skip the login.
 
 ### Caddy basic auth
 

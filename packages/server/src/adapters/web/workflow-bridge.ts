@@ -125,21 +125,6 @@ export function mapWorkflowEvent(event: WorkflowEmitterEvent): string | null {
       // The engine's record, unchanged: only the frame's type names the SSE channel.
       return JSON.stringify({ ...event, type: 'workflow_provider_event' });
 
-    case 'approval_pending':
-      return JSON.stringify({
-        type: 'workflow_status',
-        runId: event.runId,
-        workflowName: '',
-        status: 'paused',
-        timestamp: Date.now(),
-        approval: {
-          nodeId: event.nodeId,
-          message: event.message,
-          decisions: event.decisions,
-          pauseId: event.pauseId,
-        },
-      } satisfies WorkflowStatusSsePayload);
-
     case 'workflow_cancelled':
       return JSON.stringify({
         type: 'workflow_status',
@@ -283,11 +268,6 @@ function rowNodeStatus(eventType: string): RowNodeStatus | undefined {
   return state === 'pending' ? undefined : state;
 }
 
-const ROW_APPROVAL_STATUS: Partial<Record<string, 'paused' | 'running'>> = {
-  approval_requested: 'paused',
-  approval_received: 'running',
-} satisfies Partial<Record<WorkflowEventType, RowWorkflowStatus>>;
-
 /** SSE payload shapes the console dashboard reacts to — a typed contract for the hand-built JSON. */
 interface WorkflowStatusSsePayload {
   type: 'workflow_status';
@@ -295,10 +275,6 @@ interface WorkflowStatusSsePayload {
   workflowName: string;
   status: RowWorkflowStatus;
   error?: string;
-  approval?: Pick<
-    Extract<WorkflowEmitterEvent, { type: 'approval_pending' }>,
-    'nodeId' | 'message' | 'decisions' | 'pauseId'
-  >;
   timestamp: number;
 }
 
@@ -309,10 +285,7 @@ interface WorkflowStatusSsePayload {
  */
 export const DASHBOARD_SOURCE_EVENT_TYPES: readonly WorkflowEventType[] =
   WORKFLOW_EVENT_TYPES.filter(
-    type =>
-      type in ROW_WORKFLOW_STATUS ||
-      type in ROW_APPROVAL_STATUS ||
-      rowNodeStatus(type) !== undefined
+    type => type in ROW_WORKFLOW_STATUS || rowNodeStatus(type) !== undefined
   );
 
 /**
@@ -333,8 +306,6 @@ export function mapWorkflowEventRow(row: WorkflowEventRow): string | null {
   const timestamp = Date.now();
   const workflowStatus = ROW_WORKFLOW_STATUS[row.event_type];
   if (workflowStatus) return mapWorkflowStatusRow(row, workflowStatus, timestamp);
-  const approvalStatus = ROW_APPROVAL_STATUS[row.event_type];
-  if (approvalStatus) return mapApprovalRow(row, approvalStatus, timestamp);
   const nodeStatus = rowNodeStatus(row.event_type);
   if (nodeStatus) return mapNodeRow(row, nodeStatus, timestamp);
   return null;
@@ -354,30 +325,6 @@ function mapWorkflowStatusRow(
     status: workflowStatus,
     error: row.event_type === TERMINAL_RUN_EVENT_TYPE.failed ? dataStr(data, 'error') : undefined,
     timestamp,
-  };
-  return JSON.stringify(payload);
-}
-
-function mapApprovalRow(
-  row: WorkflowEventRow,
-  approvalStatus: NonNullable<(typeof ROW_APPROVAL_STATUS)[string]>,
-  timestamp: number
-): string {
-  const runId = row.workflow_run_id;
-  const data = row.data;
-  const payload: WorkflowStatusSsePayload = {
-    type: 'workflow_status',
-    runId,
-    workflowName: '',
-    status: approvalStatus,
-    timestamp,
-    approval:
-      approvalStatus === 'paused'
-        ? {
-            nodeId: row.step_name ?? dataStr(data, 'nodeId', 'node_id') ?? '',
-            message: dataStr(data, 'message') ?? '',
-          }
-        : undefined,
   };
   return JSON.stringify(payload);
 }

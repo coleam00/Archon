@@ -97,7 +97,7 @@ async function landingAtDepth(
   const other = found.find(entry => entry.branch !== first.branch);
   if (other !== undefined)
     throw new ItemLandingUnresolvedError(
-      `Item '${item.key}' is part of '${first.item.key}', which lands on '${first.branch}', and of '${other.item.key}', which lands on '${other.branch}'. Record the branch on '${item.key}' itself with 'archon workflow landing'.`
+      `Item '${item.key}' is part of '${first.item.key}', which lands on '${first.branch}', and of '${other.item.key}', which lands on '${other.branch}'. Record the branch on '${item.key}' itself with 'archon landing record --project ${item.projectKey} --item ${item.key} --branch <branch>'.`
     );
   return { branch: first.branch, from: { kind: 'part_of', item: first.item } };
 }
