@@ -1974,6 +1974,7 @@ export interface paths {
     get: {
       parameters: {
         query: {
+          /** @description The open attention item to read, by the ref the attention queue lists */
           ref: string;
         };
         header?: never;
@@ -10248,8 +10249,12 @@ export interface components {
         };
     AttentionAnswerInput: {
       ref: string;
+      /** @description The option ids to choose: one, or several at a multi_select item; omit for a message form */
       choose?: string[];
-      /** @enum {boolean} */
+      /**
+       * @description Accept the option the wait or ask recommends, instead of choose
+       * @enum {boolean}
+       */
       recommended?: true;
       text?: string;
     };
@@ -10328,6 +10333,7 @@ export interface components {
       item: components['schemas']['AttentionQueueItem'];
     };
     AttentionWithdrawInput: {
+      /** @description The ask's ref, or wait: followed by a completed run's id, for that run's open waits */
       ref: string;
     };
     AttentionLabelResult: {
@@ -10342,9 +10348,11 @@ export interface components {
     };
     AttentionLabelInput: {
       ref: string;
+      /** @description The labels to set, each replacing any value its key had */
       set?: {
         [key: string]: string;
       };
+      /** @description The label keys to remove */
       unset?: string[];
     };
     AttentionFeedResult:
@@ -10397,11 +10405,18 @@ export interface components {
           message: string;
         };
     AttentionFeedInput: {
+      /** @description The cursor the last batch returned: the batch waits for what changed since it. Without it, the batch is the current set, at once */
       after?: string;
+      /** @description With after: how many seconds to wait for a change, at most 240 (the default) */
       timeout?: number;
+      /** @description One project, by id, name or key; without it, the whole install */
       project?: string;
-      /** @enum {boolean} */
+      /**
+       * @description The whole install
+       * @enum {boolean}
+       */
       all?: true;
+      /** @description Exact label matches; every one must hold */
       label?: {
         [key: string]: string;
       };
@@ -10541,7 +10556,9 @@ export interface components {
           };
     };
     WaitSignalInput: {
+      /** @description The event wait to signal, by the ref the run shows for it */
       ref: string;
+      /** @description The event data the wait's node reads as its payload */
       data?: unknown;
     };
     ProjectSetResult: {
@@ -10920,10 +10937,12 @@ export interface components {
         };
     TriggerRetryInput:
       | {
+          /** @description The refused receipt, as the attention queue or the trigger list names it */
           receipt: string;
           binding?: string;
         }
       | {
+          /** @description Instead of receipt: the stopped item whose hand-off is incomplete, by the ref the attention queue lists */
           ref: string;
         };
     RunCancelResult: {
@@ -11118,9 +11137,14 @@ export interface components {
           run: string;
         }
       | {
+          /** @description With item: the project the item is in, by id, name or key */
           project: string;
+          /** @description Instead of run: the item whose run to act on */
           item: string;
-          /** @enum {boolean} */
+          /**
+           * @description With item: act on each of the item's matching runs, not only one
+           * @enum {boolean}
+           */
           all?: true;
         };
     RunAbandonResult: {
@@ -11297,9 +11321,14 @@ export interface components {
           run: string;
         }
       | {
+          /** @description With item: the project the item is in, by id, name or key */
           project: string;
+          /** @description Instead of run: the item whose run to act on */
           item: string;
-          /** @enum {boolean} */
+          /**
+           * @description With item: act on each of the item's matching runs, not only one
+           * @enum {boolean}
+           */
           all?: true;
         };
     RunPauseResult: {
@@ -11442,9 +11471,14 @@ export interface components {
           run: string;
         }
       | {
+          /** @description With item: the project the item is in, by id, name or key */
           project: string;
+          /** @description Instead of run: the item whose run to act on */
           item: string;
-          /** @enum {boolean} */
+          /**
+           * @description With item: act on each of the item's matching runs, not only one
+           * @enum {boolean}
+           */
           all?: true;
         };
     RunResumeResult: {
@@ -11560,6 +11594,8 @@ export interface components {
           /** @enum {boolean} */
           final: false;
           holderRunId?: string;
+          /** @enum {string} */
+          state: 'failed' | 'paused' | 'waiting';
         }
       | {
           /** @enum {string} */
@@ -11718,6 +11754,8 @@ export interface components {
                   /** @enum {boolean} */
                   final: false;
                   holderRunId?: string;
+                  /** @enum {string} */
+                  state: 'failed' | 'paused' | 'waiting';
                 }
               | {
                   /** @enum {string} */
@@ -11827,9 +11865,14 @@ export interface components {
           run: string;
         }
       | {
+          /** @description With item: the project the item is in, by id, name or key */
           project: string;
+          /** @description Instead of run: the item whose run to act on */
           item: string;
-          /** @enum {boolean} */
+          /**
+           * @description With item: act on each of the item's matching runs, not only one
+           * @enum {boolean}
+           */
           all?: true;
         };
     RunRestartResult: {
@@ -12065,7 +12108,9 @@ export interface components {
           run: string;
         }
       | {
+          /** @description With item: the project the item is in, by id, name or key */
           project: string;
+          /** @description Instead of run: the item whose run to act on */
           item: string;
         };
     ItemConfigSetResult: {
@@ -12948,6 +12993,7 @@ export interface components {
       };
     };
     IsolationCleanupStaleInput: {
+      /** @description Remove worktrees inactive for this many days or more, and containers created that long ago */
       days: number;
     };
     IsolationCleanupMergedResult: {
@@ -13179,7 +13225,10 @@ export interface components {
         };
     BackupCreateInput: {
       to: string;
-      /** @enum {boolean} */
+      /**
+       * @description Allow a destination inside the home, which deleting the home would delete too
+       * @enum {boolean}
+       */
       insideHome?: true;
     };
     BackupListResult: {
@@ -13250,6 +13299,7 @@ export interface components {
       };
     };
     BackupRestoreInput: {
+      /** @description The absolute path of a backup directory, as the backup list names it */
       backup: string;
     };
     HoldSetResult: {
@@ -13333,6 +13383,7 @@ export interface components {
         };
     HoldSetInput: {
       project?: string;
+      /** @description With project: the item in it, and the items part_of it */
       item?: string;
       reason?: string;
     };
@@ -13473,6 +13524,7 @@ export interface components {
     };
     HoldAllowInput: {
       project: string;
+      /** @description With project: the item in it, and the items part_of it */
       item?: string;
       reason?: string;
     };
@@ -13778,6 +13830,7 @@ export interface components {
         };
     HoldLiftInput: {
       project?: string;
+      /** @description With project: the item in it, and the items part_of it */
       item?: string;
     };
     HoldListResult: {

@@ -239,10 +239,15 @@ async function startOpened(deps: HoldDeps, before: readonly HeldStart[]) {
   };
 }
 
+/** A hold's item: with `project`, the item in it, and the items part_of it. */
+const holdItemField = itemKeySchema
+  .optional()
+  .describe('With project: the item in it, and the items part_of it');
+
 export const setHoldInputSchema = z
   .strictObject({
     project: projectField.optional(),
-    item: itemKeySchema.optional(),
+    item: holdItemField,
     reason: z.string().optional(),
   })
   .refine(itemHasProject, ITEM_NEEDS_PROJECT);
@@ -281,7 +286,7 @@ export const allowHoldInputSchema = z.strictObject({
         'nothing is broader than the install, so an allow names --project, or --project and --item',
     })
     .min(1),
-  item: itemKeySchema.optional(),
+  item: holdItemField,
   reason: z.string().optional(),
 });
 export const allowHoldResultSchema = z.object({
@@ -322,7 +327,7 @@ const holdAllow = operation(operatorDeclarations.holdAllow, {
 });
 
 export const liftHoldInputSchema = z
-  .strictObject({ project: projectField.optional(), item: itemKeySchema.optional() })
+  .strictObject({ project: projectField.optional(), item: holdItemField })
   .refine(itemHasProject, ITEM_NEEDS_PROJECT);
 
 /**

@@ -164,12 +164,21 @@ const { refuse } = triggerRetryRefusals;
 export const triggerRetryInputSchema = z.union(
   [
     z.strictObject({
-      receipt: z.string().min(1),
+      receipt: z
+        .string()
+        .min(1)
+        .describe('The refused receipt, as the attention queue or the trigger list names it'),
       /** The refused binding to retry; needed only when the receipt refused several. */
       binding: z.string().min(1).optional(),
     }),
-    /** A stopped item whose hand-off is incomplete, by the ref attention lists it under. */
-    z.strictObject({ ref: z.string().min(1) }),
+    z.strictObject({
+      ref: z
+        .string()
+        .min(1)
+        .describe(
+          'Instead of receipt: the stopped item whose hand-off is incomplete, by the ref the attention queue lists'
+        ),
+    }),
   ],
   {
     error:

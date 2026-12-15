@@ -1,0 +1,73 @@
+import { describe, expect, test } from 'bun:test';
+import { nativeToolInputParser } from '@archon/provider-contract';
+import { echoOperations } from '../operations/operation.test-fixture';
+import { operationNames } from '../operations/operation';
+import { operatorOperations, type OperatorDeps } from '../operations/operator-operations';
+import { operationTools } from './operation-tools';
+
+const operator = { kind: 'operator' } as const;
+
+describe('operationTools', () => {
+  test('a table entry no chat code names is a chat tool that runs and refuses with its own code', async () => {
+    const [echo] = operationTools(echoOperations, {}, operator, 'chat_tool');
+    expect(echo?.name).toBe('testEcho');
+    expect(echo?.description).toStartWith('Echo a value.');
+    expect(echo?.inputSchema).toMatchObject({
+      jsonSchema: {
+        type: 'object',
+        required: ['value'],
+        properties: { value: { type: 'string', description: 'The value to echo' } },
+      },
+    });
+    if (echo === undefined) throw new Error('no testEcho tool');
+    const call = async (input: Record<string, unknown>) =>
+      JSON.parse(await echo.handler(nativeToolInputParser(echo.inputSchema).parse(input)));
+    expect(await call({ value: 'ab', times: 2 })).toEqual({ ok: true, value: 'abab' });
+    expect(await call({ value: 'no' })).toMatchObject({
+      ok: false,
+      refusal: { code: 'echo_refused' },
+    });
+    expect(await call({ times: 2 })).toMatchObject({
+      ok: false,
+      refusal: { code: 'input_invalid' },
+    });
+  });
+
+  test('every operator operation is a tool named as its entry, with an object schema every provider takes', () => {
+    // Building the tools reads no deps; only a call does.
+    const tools = operationTools(operatorOperations, {} as OperatorDeps, operator, 'chat_tool');
+    expect(tools.map(tool => tool.name)).toEqual(operationNames(operatorOperations));
+    for (const tool of tools) {
+      expect(nativeToolInputParser(tool.inputSchema)).toBeDefined();
+      expect(tool.inputSchema).toMatchObject({ jsonSchema: { type: 'object' } });
+    }
+  });
+
+  test('no tool or input description is CLI text: no flag, placeholder, exit code or command', () => {
+    const tools = operationTools(operatorOperations, {} as OperatorDeps, operator, 'chat_tool');
+    const texts = tools.flatMap(tool => {
+      const { properties } = (tool.inputSchema as { jsonSchema: { properties: object } })
+        .jsonSchema;
+      return [
+        `${tool.name}: ${tool.description}`,
+        ...Object.entries(properties as Record<string, { description?: string }>).map(
+          ([key, prop]) => `${tool.name}.${key}: ${prop.description ?? ''}`
+        ),
+      ];
+    });
+    expect(texts.filter(text => /--[a-z]|<[a-z-]+>|\bexit \d|`archon /.test(text))).toEqual([]);
+  });
+
+  test("a union input's variants merge into one object that requires only what every variant requires", () => {
+    const tools = operationTools(operatorOperations, {} as OperatorDeps, operator, 'chat_tool');
+    const cancel = tools.find(tool => tool.name === 'runCancel');
+    expect(cancel?.inputSchema).toMatchObject({
+      jsonSchema: {
+        type: 'object',
+        required: [],
+        properties: { run: { type: 'string' }, project: {}, item: {}, all: {} },
+        additionalProperties: false,
+      },
+    });
+  });
+});

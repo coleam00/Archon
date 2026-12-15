@@ -6,16 +6,9 @@ import { webPushPayloadSchema } from '@archon/core/schemas/web-push';
 import {
   createSqlWorkflowHost,
   createSqlWorkflowOperations,
-  createWorkflowHostStore,
 } from '@archon/core/workflows/sql-host';
-import { createWorkflowDeps, createWorkflowStore } from '@archon/core/workflows/store-adapter';
-import { triggerRetryDeps } from '@archon/core/operations/trigger-operations';
-import { runRestartDeps } from '@archon/core/operations/run-restart-operation';
-import { defaultTriggerHost } from '@archon/core/workflows/trigger-host';
+import { createWorkflowStore } from '@archon/core/workflows/store-adapter';
 import * as codebaseDb from '@archon/core/db/codebases';
-import { getUserById } from '@archon/core/db/users';
-import { homeBackupInstall } from '@archon/core/operations/home-backup';
-import { operatorAttentionQueue } from '@archon/core/operations/attention-queue';
 import { changeMergeState, forgePluginsOnce, viewWorkItem } from '@archon/adapters/forge-host';
 import { getArchonHome } from '@archon/paths/archon-paths';
 import {
@@ -39,7 +32,8 @@ import {
 } from '../services/project-forge';
 import type { ItemTracker } from '@archon/adapters/item-tracker/item-tracker';
 import type { WebPushDestination } from '../services/web-push';
-import { serverContinueRun } from '../services/workflow-resume-service';
+import { serverOperatorDeps } from '../services/operator-deps';
+import type { OperatorDeps } from '@archon/core/operations/operator-operations';
 import { createOrchestratorDispatch } from './api-message-dispatch';
 import { identifyOptionalWebUser, requireWebUser, resolveAuthContext } from './api-request-auth';
 import { registerArtifactRoutes } from './api.artifacts';
@@ -62,8 +56,6 @@ import { registerProviderKeyRoutes } from './api.provider-keys';
 import { registerProviderRoutes } from './api.providers';
 import { registerAttentionStreamRoute, registerRunAttentionRoutes } from './api.run-attention';
 import { registerOperatorOperationRoutes } from './api.operator-operations';
-import { deleteProject } from '@archon/core/operations/project-delete';
-import type { QueuedStartDrain } from '@archon/core/operations/queued-start-drain';
 import { registerRunCleanupRoutes, registerRunControlRoutes } from './api.run-control';
 import { registerUserAiPrefsRoutes } from './api.user-ai-prefs';
 import { registerWebPushRoutes } from './api.web-push';
@@ -112,26 +104,25 @@ export function registerApiRoutes(
   host: {
     observing?: readonly ObservingSource[];
     /**
-     * Drain this server's resource-start host, for an operation that opens room for queued
-     * starts (`capacity set`). Without one (a server
-     * that hosts no starts, the API-types generator) a set drains nothing and says so.
+     * What the operator operations read on this server (`serverOperatorDeps`), shared with its
+     * chat surfaces. Without them (the API-types generator, route tests) the routes run over
+     * deps for a server that hosts only Web chat, drains no queued starts and wakes no run.
      */
-    drainQueuedStarts?: () => Promise<QueuedStartDrain>;
-    /**
-     * Whether this server's continuation scheduler wakes due runs (false under `--no-wake`).
-     * Without it (the API-types generator, route tests) a signal reports that this server
-     * does not continue the run.
-     */
-    wakes?: boolean;
+    operatorDeps?: OperatorDeps;
   } = {}
 ): ApiRoutes {
-  const {
-    observing = [],
-    drainQueuedStarts = async () => ({ hostIds: [], failures: [] }),
-    wakes = false,
-  } = host;
+  const { observing = [] } = host;
+  const operatorDeps =
+    host.operatorDeps ??
+    serverOperatorDeps({
+      platforms: new Map([['web', webAdapter]]),
+      webAdapter,
+      drainQueuedStarts: async () => ({ hostIds: [], failures: [] }),
+      wakes: false,
+      appVersion,
+    });
   const operations = createSqlWorkflowOperations();
-  const dispatchToOrchestrator = createOrchestratorDispatch(webAdapter, lockManager);
+  const dispatchToOrchestrator = createOrchestratorDispatch(webAdapter, lockManager, operatorDeps);
 
   app.openAPIRegistry.register('DagNodeSseEvent', dagNodeSseEventSchema);
   app.openAPIRegistry.register('WorkflowEventType', workflowEventTypeSchema);
@@ -184,50 +175,8 @@ export function registerApiRoutes(
 
   registerWorkflowListRoute(app);
   registerWorkflowRunLaunchRoute(app, { dispatchToOrchestrator });
-  // One queue for the attention routes and the forge routes' delivered-run reads.
-  const workflowStore = createWorkflowStore();
-  const hostStore = createWorkflowHostStore();
-  const queueSource = operatorAttentionQueue(workflowStore, hostStore.isolation);
-  const attentionItems = { queue: queueSource, operations };
-  registerRunAttentionRoutes(app, attentionItems);
-  registerOperatorOperationRoutes(app, {
-    ...attentionItems,
-    // The one role lookup the table reads to check an admin-only operation's caller.
-    roleOf: async userId => (await getUserById(userId))?.role,
-    projects: { codebases: codebaseDb, deleteProject },
-    // A retry's start is prepared by its host's drain, as an answer's starts are: on this
-    // server's trigger host at its next continuation tick, or by another host's drain.
-    ...triggerRetryDeps({ deps: createWorkflowDeps(), records: createWorkflowHostStore() }),
-    // A restart is recorded for this server's trigger host (`createResourceStarts`, the
-    // install's default host), whose drain prepares and admits it before the operation reads
-    // it back, so the answer names the new run.
-    ...runRestartDeps(
-      { deps: createWorkflowDeps(), records: createWorkflowHostStore() },
-      {
-        hostId: defaultTriggerHost().hostId,
-        started: async () => {
-          await drainQueuedStarts();
-        },
-      }
-    ),
-    runTargets: { store: workflowStore, codebases: hostStore.codebases },
-    continueRun: serverContinueRun(webAdapter),
-    // Reported, not run here: the scheduler admits a signalled wait as due on its next tick,
-    // so the request does not wait for the run.
-    continueSignaledWait: async (_ref, runId) => ({
-      runId,
-      kind: wakes ? 'scheduled' : 'not_scheduled',
-    }),
-    drainQueuedStarts,
-    capacity: { store: createWorkflowStore() },
-    itemConfig: { store: workflowStore },
-    items: { store: workflowStore },
-    rulings: { store: workflowStore },
-    itemRecords: { store: workflowStore },
-    links: { store: workflowStore },
-    holds: { store: workflowStore, codebases: hostStore.codebases },
-    install: homeBackupInstall(appVersion),
-  });
+  registerRunAttentionRoutes(app, operatorDeps);
+  registerOperatorOperationRoutes(app, operatorDeps);
   registerItemRoutes(app);
   // A host per stream keeps registration free of I/O; the API-types generator registers too.
   registerAttentionStreamRoute(app, (listener, options) =>
@@ -256,7 +205,7 @@ export function registerApiRoutes(
       const codebase = await codebaseDb.getCodebase(id);
       return codebase === null ? undefined : codebase.repository_url;
     },
-    deliveredRun: deliveredRunFrom(createWorkflowStore(), run => queueSource.branchOf(run)),
+    deliveredRun: deliveredRunFrom(createWorkflowStore(), run => operatorDeps.queue.branchOf(run)),
     changeMergeState: (lookup, branches) => changeMergeState(lookup, branches, forgeOptions),
     viewWorkItem: (number, remote) => viewWorkItem(number, remote, forgeOptions),
     answerFile: forgeAnswerFile(() => join(getArchonHome(), 'cache', 'forge-subjects.json')),

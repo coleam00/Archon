@@ -62,8 +62,9 @@ const RESTORES_DIR = 'restores';
 const DATABASE_FILES = [DATABASE_FILE, `${DATABASE_FILE}-wal`, `${DATABASE_FILE}-shm`] as const;
 
 export const restoreHomeInputSchema = z.strictObject({
-  /** The backup directory, as `archon home backups` lists it. */
-  backup: absolutePath,
+  backup: absolutePath.describe(
+    'The absolute path of a backup directory, as the backup list names it'
+  ),
 });
 
 export const restoreHomeResultSchema = z.object({

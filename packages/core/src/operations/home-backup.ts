@@ -233,8 +233,10 @@ const fileSummarySchema = z.object({ name: z.string(), secret: z.boolean(), byte
 
 export const backupHomeInputSchema = z.strictObject({
   to: absolutePath,
-  /** Allow a destination inside the home, which deleting the home would delete too. */
-  insideHome: z.literal(true).optional(),
+  insideHome: z
+    .literal(true)
+    .optional()
+    .describe('Allow a destination inside the home, which deleting the home would delete too'),
 });
 type BackupHomeInput = z.infer<typeof backupHomeInputSchema>;
 
