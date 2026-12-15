@@ -20,7 +20,7 @@ import {
   MOCK_PAUSED_RUN,
   TEST_WORKTREE,
 } from '../test/api-workflow-runs-harness';
-import { RUN_ACTIONS } from '@archon/core/operations/run-authorization';
+import { RUN_ACTIONS, type RunAction } from '@archon/core/operations/run-authorization';
 import { operatorOperations } from '@archon/core/operations/operator-operations';
 import { describe, test, expect, beforeEach, afterEach, spyOn, type Mock } from 'bun:test';
 import { discoverWorkflowsWithConfig } from '@archon/workflows/workflow-discovery';
@@ -599,16 +599,14 @@ describe('starter or admin authorization on every HTTP run action', () => {
     expect(mockRequestDetachedRunStop).not.toHaveBeenCalled();
   });
 
-  // `approve`, `reject` and `respond` authorize a gate answer, which `/api/attention/answer`
-  // carries, and `signal` an event wait's signal, which `/api/wait/signal` carries.
+  // `answer` authorizes an attention answer, which `/api/attention/answer` carries, and
+  // `signal` an event wait's signal, which `/api/wait/signal` carries.
   // `cancel`, `abandon`, `pause`, `resume` and `restart` are operator-table routes; the
   // conformance suite proves their refusal of a caller.
   // `end-turn` authorizes as a cancel-level run action but is not in RUN_ACTIONS.
-  const noRunRoute: readonly string[] = [
+  const noRunRoute: readonly RunAction[] = [
     'pause',
-    'approve',
-    'reject',
-    'respond',
+    'answer',
     'signal',
     'cancel',
     'abandon',

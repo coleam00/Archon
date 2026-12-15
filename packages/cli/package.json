@@ -228,6 +228,7 @@
       "src/commands/workflow-item-text.test.ts",
       "src/commands/run-operation-text.test.ts",
       "src/commands/ruling-operation-text.test.ts",
+      "src/commands/item-operation-text.test.ts",
       "src/commands/landing-operation-text.test.ts"
     ],
     [

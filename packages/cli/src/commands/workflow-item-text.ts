@@ -25,8 +25,16 @@ import { landingSourceText } from '@archon/workflows/item-landing';
 import { formatUsageReport } from '@archon/workflows/run-usage-format';
 import { handOffIncompleteLines } from '@archon/workflows/attention-text';
 import type { ItemRunConfigView } from '@archon/workflows/schemas/item-run-config';
-import { prioritySourceText } from './workflow-priority';
+import type { ItemPriority } from '@archon/workflows/schemas/item-priority';
 import { answererText, attentionItemLines } from './workflow-attention-text';
+
+/** How the CLI names where an item's priority comes from: `own`, `part_of <key>`, or both. */
+export function prioritySourceText(priority: ItemPriority): string {
+  return [
+    ...(priority.own ? ['own'] : []),
+    ...priority.inheritedFrom.map(item => `part_of ${item.key}`),
+  ].join(', ');
+}
 
 /** A recorded time to the minute, or the stored text when it does not parse. */
 function minute(at: string): string {

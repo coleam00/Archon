@@ -191,8 +191,10 @@ Two pauses are created by the engine, not authored:
   to the live folder and `discard` drops it. See
   [Container isolation](/guides/container-isolation/).
 - **A parent blocked on a `workflow:` child**: the child run pauses with its own
-  question. Answer the child by its run id; answering the parent is refused with
-  a redirect to the child, and the parent continues when the child finishes.
+  question. Answer the child by its own ref (`archon workflow answer --ref <ref>`,
+  with the ref `archon workflow attention` lists for the child); answering the
+  parent is refused with a redirect to the child, and the parent continues when
+  the child finishes.
 
 ## The removed approval gate
 

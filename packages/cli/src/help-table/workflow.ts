@@ -296,20 +296,6 @@ export const workflowHelp: HelpGroup = {
         { spec: '--commit <sha>', description: 'The merge commit, when the forge reported one' },
       ],
     },
-    {
-      command: 'workflow',
-      subcommand: 'title',
-      spec: 'workflow title --item <key> --text <title>',
-      description:
-        'Set what an item is called. Every read of the item returns it beside the key.\nSetting it again replaces it',
-      scopedFlags: [
-        {
-          spec: '--item-of <run-id>',
-          description: 'In place of --item: the item the run is on, in its own project',
-        },
-        { spec: '--text <title>', description: 'The title' },
-      ],
-    },
     operationEntry(
       'landingRecord',
       "Record the branch an item's change lands on. Every fresh run on the item, and on\nan item part_of it that records none, is cut from it and proposes against it.\nRecording again replaces it. With --from, first create the branch on the remote. Admin only\nA refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }"
@@ -317,6 +303,18 @@ export const workflowHelp: HelpGroup = {
     operationEntry(
       'itemConfigSet',
       'Set the run config an item runs on from its next start; without --item, every open item\nof the project. Runs in progress and queued starts keep theirs, and are listed. Admin only\nA refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }'
+    ),
+    operationEntry(
+      'itemTitleSet',
+      'Set what an item is called, writing the item on first use. Every read of the item returns\nit beside the key. Setting it again replaces it. Admin only\nA refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }'
+    ),
+    operationEntry(
+      'itemPrioritySet',
+      'Give an item priority, writing the item on first use. Its queued starts, and those of items\npart_of it, go ahead of ordinary queued starts on each resource at the next drain; a held\nslot is never taken. Admin only\nA refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }'
+    ),
+    operationEntry(
+      'itemPriorityClear',
+      "Remove an item's own priority; one it has from a work order it is part_of stays until\ncleared there. Admin only\nA refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }"
     ),
     {
       command: 'workflow',
@@ -330,24 +328,6 @@ export const workflowHelp: HelpGroup = {
           description: 'In place of --item: the item the run is on, in its own project',
         },
         { spec: '--change <ref>', description: 'The change, such as its pull request URL' },
-      ],
-    },
-    {
-      command: 'workflow',
-      subcommand: 'priority',
-      spec: 'workflow priority --item <key> [--clear]',
-      description:
-        'Give an item priority. Its queued starts, and those of items part_of it, go ahead of\nordinary queued starts on each resource at the next drain; a held slot is never taken',
-      scopedFlags: [
-        {
-          spec: '--item-of <run-id>',
-          description: 'In place of --item: the item the run is on, in its own project',
-        },
-        {
-          spec: '--clear',
-          description:
-            "Remove the item's own priority; one it has from a work order stays until\ncleared there",
-        },
       ],
     },
     {
