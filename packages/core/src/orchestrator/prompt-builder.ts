@@ -122,8 +122,8 @@ const PAUSED_RUN_HEADER = '## Paused run\n\n';
  *
  * This is the ONLY thing that tells the chat agent a pause is open. It states the
  * facts of the pause; it does NOT name a tool, because the answer reaches different
- * providers by different routes (the `attention` native tool on Claude/Codex/Pi, the
- * `archon workflow answer --ref` CLI section on the others). Both routes are described
+ * providers by different routes (the `attentionAnswer` operation tool on Claude/Codex/Pi,
+ * the `archon workflow answer --ref` CLI section on the others). Both routes are described
  * elsewhere in the same prompt.
  *
  * Returns '' when there is nothing for the agent to decide: an answered wait is

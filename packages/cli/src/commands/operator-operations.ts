@@ -38,6 +38,7 @@ import {
 } from '@archon/core/operations/operation';
 import {
   operatorOperations,
+  type OperatorDeps,
   type OperatorOperationName,
   type OperatorOperations,
 } from '@archon/core/operations/operator-operations';
@@ -386,19 +387,16 @@ function startedHere(
 }
 
 /**
- * Operator operation `name` from the CLI, over the CLI's workflow host. `cwd` is the directory
- * the command runs in, the process's own unless `--cwd` names another; a resumed run continues
- * in a detached owner process started there.
+ * What the operator operations read from the CLI, over the CLI's workflow host: the deps an
+ * operation command and `archon chat`'s operation tools run over. `cwd` is the directory the
+ * CLI runs in; a resumed run continues in a detached owner process started there.
  */
-export async function operatorOperationCommand(
+export async function cliOperatorDeps(
   host: WorkflowHost,
-  name: OperatorOperationName,
-  flags: OperationFlags,
-  json: boolean | undefined,
-  forgeTrustedEnv: NodeJS.ProcessEnv,
-  cwd: string = process.cwd()
-): Promise<number> {
-  const deps = {
+  cwd: string,
+  forgeTrustedEnv: NodeJS.ProcessEnv
+): Promise<OperatorDeps> {
+  return {
     queue: operatorAttentionQueue(host.deps.store, host.records.isolation),
     operations: host.operations,
     projects: {
@@ -421,7 +419,6 @@ export async function operatorOperationCommand(
     rulings: { store: host.deps.store },
     itemRecords: { store: host.deps.store },
     ...(await cliInstallDeps()),
-    store: host.deps.store,
     // A retry's starts are prepared here, before the operation reads them back.
     ...triggerRetryDeps(host, startedHere(host, 'trigger_retry')),
     // A restart is recorded for the host this install's starts default to, and prepared here,
@@ -431,6 +428,22 @@ export async function operatorOperationCommand(
       started: startedHere(host, 'run_restart'),
     }),
   };
+}
+
+/**
+ * Operator operation `name` from the CLI, over the CLI's workflow host. `cwd` is the directory
+ * the command runs in, the process's own unless `--cwd` names another.
+ */
+export async function operatorOperationCommand(
+  host: WorkflowHost,
+  name: OperatorOperationName,
+  flags: OperationFlags,
+  json: boolean | undefined,
+  forgeTrustedEnv: NodeJS.ProcessEnv,
+  cwd: string = process.cwd()
+): Promise<number> {
+  // The store the command's text reads beside what the operations read.
+  const deps = { ...(await cliOperatorDeps(host, cwd, forgeTrustedEnv)), store: host.deps.store };
   return runOperationCommand(
     operatorOperations,
     deps,

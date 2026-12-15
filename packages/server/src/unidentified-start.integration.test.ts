@@ -4,6 +4,7 @@
  * when the user could not be looked up. Real core and real SQLite, so the failure is the
  * store's and what was written is what the store holds.
  */
+import { unusedOperatorDeps } from '@archon/core/test/operator-deps';
 import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { RunTriggers } from './chat-host/run-triggers';
 import { existsSync } from 'node:fs';
@@ -103,7 +104,7 @@ beforeEach(async () => {
     parseAllowlist(undefined),
     platform,
     lock,
-    new Map([[descriptor.id, platform]]),
+    unusedOperatorDeps,
     new RunTriggers()
   );
 });

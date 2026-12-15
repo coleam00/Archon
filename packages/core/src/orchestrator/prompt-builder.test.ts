@@ -423,12 +423,12 @@ describe('formatPausedGateSection', () => {
   });
 
   test('names no tool, so the section stays usable by every provider', () => {
-    // Claude/Codex/Pi answer through the `attention` tool; OpenCode/Copilot through
+    // Claude/Codex/Pi answer through the `attentionAnswer` tool; OpenCode/Copilot through
     // the CLI section. Naming either here advertises the wrong route to half the
     // providers. The commands the user can type themselves are named.
     const section = formatPausedGateSection(pausedRun(attentionWait()));
 
-    expect(section).not.toContain('`attention`');
+    expect(section).not.toContain('attentionAnswer');
     expect(section).not.toContain('--chat-project-id');
   });
 
