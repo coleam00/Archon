@@ -3081,6 +3081,7 @@ declare module 'archon:script' {
       readonly failed?: {
         readonly error: string | null;
         readonly outcomeUnknown?: ReadonlyArray<string>;
+        readonly resumeAfterFix?: true;
       };
       readonly cancelled?: true;
       readonly checkout: string | null;
@@ -3109,6 +3110,7 @@ declare module 'archon:script' {
       readonly failed: {
         readonly error: string | null;
         readonly outcomeUnknown?: ReadonlyArray<string>;
+        readonly resumeAfterFix?: true;
       };
       readonly checkout: string | null;
       readonly restart: 'record' | 'binding';
@@ -4165,6 +4167,7 @@ declare module 'archon:script' {
         readonly failed?: {
           readonly error: string | null;
           readonly outcomeUnknown?: ReadonlyArray<string>;
+          readonly resumeAfterFix?: true;
         };
         readonly cancelled?: true;
         readonly checkout: string | null;
@@ -4193,6 +4196,7 @@ declare module 'archon:script' {
         readonly failed: {
           readonly error: string | null;
           readonly outcomeUnknown?: ReadonlyArray<string>;
+          readonly resumeAfterFix?: true;
         };
         readonly checkout: string | null;
         readonly restart: 'record' | 'binding';
