@@ -584,6 +584,9 @@ started it, whichever surface answered; a container run is the exception, and th
 | POST | `/api/ruling/withdraw` | Withdraw a ruling by its id, from `{ ruling }`. The ruling stays in the item read with `withdrawn` set. 200 with `{ ruling, item, unreached }`, as `archon ruling withdraw --json` prints it, `unreached` naming the waiting starts caused after the ruling was recorded and before it was withdrawn, which still carry it. A refusal otherwise, as below |
 | POST | `/api/items/ends` | [End](/reference/cli/#workflow-end) the item named by `key` in `project`, from `{ project, key, reason, as? }`: nothing more will happen on it, so its stop leaves the attention queue and the item read shows the end under `ended` until a run created or resumed on the item since, or a waiting start, opens it again. Never writes an item. 201 with the end; 400 for a blank reason, an unknown project, or an operator request without `as`; 403 unless the caller is the operator or an admin; 404 when nothing has named the key; 409 with `{ error, blocker }` while a run, a start, an ask or a wait on the item is active or waiting, `blocker` naming the first one; `as` declares the operator's name and is ignored for an identified user |
 | POST | `/api/item/config-set` | Set the [run config](/reference/cli/#workflow-config) an item runs on from its next start, from `{ project, item?, config }`: the item `item` names, or without it every open item of `project`. `config` is an absolute path to a run config file, read where the server runs. Runs in progress and queued starts keep theirs. 200 with `{ items, unread }`, as `archon workflow config --json` prints it; a refusal otherwise, as below |
+| POST | `/api/item/title-set` | Set what an [item](/reference/cli/#item) is called, from `{ project, item, title }`; setting it again replaces it. Writes the item if nothing named it yet. 200 with `{ item }`, the item as `{ id, projectKey, key, title }`, as `archon item title-set --json` prints it; a refusal otherwise, as below |
+| POST | `/api/item/priority-set` | Give an [item](/reference/cli/#item) priority, from `{ project, item }`: its queued starts, and those of items `part_of` it, go ahead of ordinary queued starts at the next drain. Writes the item if nothing named it yet. 200 with `{ item, priority }`, as `archon item priority-set --json` prints it; a refusal otherwise, as below |
+| POST | `/api/item/priority-clear` | Clear an [item](/reference/cli/#item)'s own priority, from `{ project, item }`. 200 with `{ item, priority }`, `priority` what it still has through the items it is `part_of`, or null; a refusal otherwise, as below |
 
 `GET /api/attention/get`, `POST /api/attention/answer`, `POST /api/attention/withdraw` and
 `POST /api/attention/label` are the attention operations `archon workflow attention --ref`,
@@ -616,6 +619,13 @@ way: 404 for `unknown_project` and `unknown_item` (a key that names no item is n
 400 for `project_ambiguous`, `config_invalid` (the file does not read or is not a run config;
 nothing was written) and `input_invalid` (a `config` that is not an absolute path included);
 403 for `not_permitted` (a signed-in user who is not an admin).
+
+`POST /api/item/title-set`, `POST /api/item/priority-set` and `POST /api/item/priority-clear` are
+the operations `archon item title-set`, `item priority-set` and `item priority-clear` call, and
+refuse the same way: 404 for `unknown_project`, and for `unknown_item` on a clear (a clear never
+writes an item); 400 for `project_ambiguous` and `input_invalid` (a blank or too long title
+included); 403 for `not_permitted` (only the operator side or an admin may write an item, since
+it has no starter).
 
 `POST /api/ruling/record` and `POST /api/ruling/withdraw` are the operations `archon ruling record`
 and `ruling withdraw` call, and refuse the same way: 404 for `unknown_project` and `unknown_ruling`;
@@ -704,7 +714,7 @@ the next attempt. A node in backoff holds no provider slot, so it is not in `que
 
 Each run also includes `item_key`, the key of the item the run is on exactly as recorded, or
 `null` for a run on none, and `item_title`, what that item is called, or `null` when nothing
-has titled it (`archon workflow title` sets it). The key is opaque: nothing derives a title or
+has titled it (`archon item title-set` sets it). The key is opaque: nothing derives a title or
 a link from it, and the title is served as it was recorded. A `workflow:` child run records no
 item of its own, so both fields are `null` on it even though it works on its root run's item;
 read them from the root run.

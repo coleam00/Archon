@@ -21,6 +21,7 @@ import {
   attentionLabelsSchema,
 } from '@archon/workflows/schemas/wait-node';
 import {
+  resourceStartDispositionSchema,
   sourceReceiptOutcomeSchema,
   startBindingPreparationStatusSchema,
   type SourceReceiptAcceptance,
@@ -279,6 +280,13 @@ export const attentionStartSchema = z.object({
        * (`refusedStartRetryable`).
        */
       retryable: z.boolean(),
+      /**
+       * What admission decided for a `complete` binding, as its start request reads now:
+       * `admitted` with the run, `queued` or `skipped` with what it waits behind. Preparing a
+       * start is not running it. Null before admission, and when the request was withdrawn
+       * or does not read.
+       */
+      disposition: resourceStartDispositionSchema.nullable(),
     })
   ),
   unread: z.string().optional(),
@@ -295,6 +303,7 @@ export function startBindingsOf(inspected: StartReceiptInspection): AttentionSta
     error: binding.error,
     retryable:
       binding.status === 'rejected' && refusedStartRetryable(binding.intent, binding.refusal),
+    disposition: binding.disposition,
   }));
 }
 

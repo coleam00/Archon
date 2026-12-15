@@ -62,7 +62,7 @@ export function answererOf(actor: RunActor): AttentionAnswerer | undefined {
 }
 
 export const RUN_ACTIONS = [
-  'respond',
+  'answer',
   'cancel',
   'pause',
   'abandon',
@@ -102,7 +102,7 @@ export class RunActionForbiddenError extends Error {
   constructor(
     readonly action: RunAction,
     starterUserId: string | null | undefined,
-    verb: string = action === 'respond' ? 'respond to' : action
+    verb: string = action
   ) {
     super(
       (starterUserId === null

@@ -45,7 +45,7 @@ function containerRunText(c: EnvironmentList['containers'][number]): string {
   return c.runId ? `run ${c.runId.slice(0, 8)} (${String(c.runStatus)})` : 'no run (orphan)';
 }
 
-// A paused run's container shows here (awaiting approve/resume) and is never auto-pruned.
+// A paused run's container shows here (awaiting answer/resume) and is never auto-pruned.
 function listedContainerLines(containers: EnvironmentList['containers']): string[] {
   if (containers.length === 0) return [];
   return [
