@@ -605,6 +605,8 @@ The binding's `launch.isolation` must be `{ "kind": "default" }`; the engine pic
 - A workflow that changes its checkout (the default) continues in the ended run's worktree, on its branch. If that worktree is gone and the branch survives, the branch is checked out again in a new worktree. Admission keys the start by the branch, so it waits for or is skipped behind another run on that branch by its overlap policy, as with an explicit `branch`.
 - A workflow with `mutates_checkout: false` gets a worktree of its own on a new branch cut at the ended run's commit. Checks run beside each other, and none of them is on the build's branch. When such a run ends, a binding with `checkout: "ended-run"` on its outcome hands on the branch and commit it was given, not its own branch.
 
+A run that changes its checkout must [end on its own branch](/guides/worktrees/#a-run-ends-on-its-own-branch): one that leaves its worktree on another branch fails with `checkout_off_branch`, and nothing it would hand on starts. The next start's hand-off still refuses a checkout off its branch, or one that cannot be read, as `checkout_refused`.
+
 This loop uses three bindings in `ARCHON_HOME/triggers/`, each added with `archon trigger add`. `check` declares `mutates_checkout: false` and completes with `pass` or `return`:
 
 ```json

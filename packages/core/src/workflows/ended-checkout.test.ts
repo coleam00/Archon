@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { trackTempRoots } from '@archon/paths/test-utils';
 import type { IsolationEnvironmentRow } from '@archon/isolation/types';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
-import { createEndedCheckout } from './ended-checkout';
+import { createEndedCheckout, createEndedOffBranch } from './ended-checkout';
 
 const track = trackTempRoots();
 
@@ -84,5 +84,72 @@ describe('the checkout an ended run left', () => {
     git(worktree, 'switch', '-q', '--detach');
     const ended = await resolver(env({ working_path: worktree }))(run({ working_path: worktree }));
     expect(ended).toMatchObject({ refused: expect.stringContaining('ended-run') });
+  });
+});
+
+const offBranch = (found: IsolationEnvironmentRow | null) =>
+  createEndedOffBranch({ findEnvironmentByPath: async () => found });
+
+describe('whether a completing run left its worktree off its branch', () => {
+  test('a worktree on its branch is not', async () => {
+    const { worktree } = fixture();
+    const ended = run({ working_path: worktree });
+    expect(await offBranch(env({ working_path: worktree }))(ended)).toBeUndefined();
+  });
+
+  test('a worktree on another branch names both', async () => {
+    const { worktree } = fixture();
+    git(worktree, 'checkout', '-qb', 'work');
+    const ended = run({ working_path: worktree });
+    expect(await offBranch(env({ working_path: worktree }))(ended)).toEqual({
+      path: worktree,
+      branch: 'lane',
+      current: 'work',
+    });
+  });
+
+  test('a detached worktree is on no branch', async () => {
+    const { worktree } = fixture();
+    git(worktree, 'switch', '-q', '--detach');
+    const ended = run({ working_path: worktree });
+    expect(await offBranch(env({ working_path: worktree }))(ended)).toMatchObject({
+      current: null,
+    });
+  });
+
+  // Each of these is off `lane` on disk, so only the skip keeps it from being reported.
+  test.each([
+    [
+      'a run on a copy',
+      {
+        checkout_handoff: { runId: 'build', branch: 'lane', commit: 'b'.repeat(40), lane: 'copy' },
+      },
+      env({}),
+    ],
+    [
+      'a run on a pull request head',
+      {
+        pr_head: {
+          pr: { repo: { host: 'github.com', path: 'o/r' }, number: 1 },
+          commit: 'c'.repeat(40),
+          ref: 'refs/pull/1/head',
+        },
+      },
+      env({}),
+    ],
+    ['a run in place', {}, null],
+    ['a run whose worktree was removed', {}, env({ status: 'destroyed' })],
+  ])('%s holds no branch', async (_label, metadata, found) => {
+    const { worktree } = fixture();
+    git(worktree, 'switch', '-q', '--detach');
+    const ended = run({ working_path: worktree, metadata });
+    expect(await offBranch(found)(ended)).toBeUndefined();
+  });
+
+  test('a worktree whose HEAD cannot be read throws', async () => {
+    const { worktree } = fixture();
+    writeFileSync(join(worktree, '.git'), 'gitdir: /nowhere\n');
+    const ended = run({ working_path: worktree });
+    await expect(offBranch(env({ working_path: worktree }))(ended)).rejects.toThrow();
   });
 });

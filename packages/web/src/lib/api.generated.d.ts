@@ -9082,7 +9082,8 @@ export interface components {
         | 'process_terminated'
         | 'launch_failed'
         | 'run_not_created'
-        | 'outcome_unknown';
+        | 'outcome_unknown'
+        | 'checkout_off_branch';
       /** @enum {string} */
       signal?: 'SIGINT' | 'SIGTERM';
     };

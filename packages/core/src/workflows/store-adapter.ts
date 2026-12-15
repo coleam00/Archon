@@ -85,7 +85,7 @@ import {
   type RunEndedStartsDependencies,
 } from './run-ended';
 import { createAsksCheckout, createAsksSettledStarts } from './asks-settled';
-import { createEndedCheckout } from './ended-checkout';
+import { createEndedCheckout, createEndedOffBranch } from './ended-checkout';
 import { heldStartReads } from './held-item-starts';
 import { readItemAnswers } from './item-answers';
 import {
@@ -628,6 +628,9 @@ export function createWorkflowDeps(
     ...(credentialStore === 'database'
       ? {
           completedRunWorktree: sqlCompletedRunWorktree,
+          endedOffBranch: createEndedOffBranch({
+            findEnvironmentByPath: isolationEnvironmentsDb.findLatestByCodebaseAndWorkingPath,
+          }),
           isPerUserGitHubEnabled: () => isPerUserGitHubEnabled(),
           getUserGithubAuthor,
           getUserGithubToken: async (userId: string): Promise<string | undefined> => {
