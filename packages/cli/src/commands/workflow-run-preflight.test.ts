@@ -197,6 +197,37 @@ describe('workflowRunCommand — requires: [github] gate', () => {
     expect(executeWorkflow).not.toHaveBeenCalled();
   });
 
+  it('reports a failed lookup for a known CLI identity before starting the workflow', async () => {
+    const { discoverWorkflowsWithConfig } = await import('@archon/workflows/workflow-discovery');
+    const { getDecryptedAccessToken } = await import('@archon/core');
+    const { executeWorkflow } = await import('@archon/workflows/executor');
+    const usersDb = await import('@archon/core/db/users');
+    const underlying = new Error('database unavailable');
+    (discoverWorkflowsWithConfig as ReturnType<typeof mock>).mockResolvedValueOnce({
+      workflows: [makeTestWorkflowWithSource({ name: 'ship', requires: ['github'] }, 'project')],
+      errors: [],
+    });
+    (usersDb.findOrCreateUserByPlatformIdentity as ReturnType<typeof mock>).mockRejectedValueOnce(
+      underlying
+    );
+
+    await expect(
+      workflowRunCommand(createTestWorkflowHost(), '/repo/root', 'ship', 'go', { noWorktree: true })
+    ).rejects.toMatchObject({
+      name: 'UserLookupFailedError',
+      message: expect.stringContaining('nothing was started'),
+      cause: underlying,
+    });
+
+    expect(usersDb.findOrCreateUserByPlatformIdentity).toHaveBeenCalledWith(
+      'cli',
+      'cli-tester',
+      'cli-tester'
+    );
+    expect(getDecryptedAccessToken).not.toHaveBeenCalled();
+    expect(executeWorkflow).not.toHaveBeenCalled();
+  });
+
   it('reads a failed token lookup as not connected', async () => {
     const { discoverWorkflowsWithConfig } = await import('@archon/workflows/workflow-discovery');
     const { isPerUserGitHubEnabled, getDecryptedAccessToken } = await import('@archon/core');

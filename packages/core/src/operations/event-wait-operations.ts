@@ -21,7 +21,7 @@ import { readAttentionItem, type AttentionItemDeps } from './attention-items';
 import { operationOver } from './operation';
 import { operatorDeclarations } from './operator-declarations';
 import { settledOutcomeSchema } from '../workflows/continuation-outcome';
-import { RunActionForbiddenError, UserLookupFailedError, type RunActor } from './run-authorization';
+import { RunActionForbiddenError, type RunActor } from './run-authorization';
 import type { WorkflowOperations } from './workflow-operations';
 
 /**
@@ -75,8 +75,6 @@ type AttentionItemRead = Awaited<ReturnType<typeof readAttentionItem>>;
 
 /** Why `actor` may not signal `run`'s wait, or undefined when they may. */
 async function signalRefusedFor(deps: SignalDeps, run: WorkflowRun, actor: RunActor, ref: string) {
-  // Not knowing who asks is a failure to report, never a refusal.
-  if (actor.kind === 'unresolved') throw new UserLookupFailedError(actor.error);
   try {
     await deps.operations.assertRunActionAllowed(run, actor, 'signal');
     return undefined;

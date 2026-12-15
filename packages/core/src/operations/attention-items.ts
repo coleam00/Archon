@@ -34,7 +34,7 @@ import {
 import type { IWorkflowStore } from '@archon/workflows/store';
 import { z } from 'zod';
 import { itemAct } from './item-act';
-import { RunActionForbiddenError, UserLookupFailedError, type RunActor } from './run-authorization';
+import { requireResolvedActor, RunActionForbiddenError, type RunActor } from './run-authorization';
 import {
   AttentionAnswerInvalidError,
   expectedPauseForOccurrence,
@@ -234,12 +234,12 @@ async function runPermission(
   runId: string,
   actor: RunActor
 ): Promise<AnswerPermission> {
-  // Not knowing who asks is a failure to report, never a refusal.
-  if (actor.kind === 'unresolved') throw new UserLookupFailedError(actor.error);
+  // Resolve failure takes precedence even if the run has disappeared.
+  const known = requireResolvedActor(actor);
   const run = await deps.queue.store.getWorkflowRun(runId);
   if (run === null) return { kind: 'run_deleted' };
   try {
-    await deps.operations.assertRunActionAllowed(run, actor, 'respond');
+    await deps.operations.assertRunActionAllowed(run, known, 'respond');
     return { kind: 'allowed', run };
   } catch (error) {
     if (error instanceof RunActionForbiddenError)

@@ -49,19 +49,19 @@ export const operatorCliOperations: CliOperations<OperatorDeclarations> = {
     ),
 };
 
-/** The flags every operation takes besides its input flags: its input as JSON, and the answerer. */
+/** The flags an operation takes besides its input flags: its input as JSON, and the answerer (`takesAs`). */
 export const OPERATION_FLAGS = ['data-file', 'as'] as const satisfies readonly CliFlag[];
 type OperationFlag = (typeof OPERATION_FLAGS)[number];
 
-/** The value placeholder of each flag every operation takes. */
+/** The value placeholder of each of those flags. */
 export const OPERATION_FLAG_VALUES: Readonly<Record<OperationFlag, string>> = {
   'data-file': '<path|->',
   as: '<name>',
 };
 
-/** The operation flags `cli` takes: without `--as` when it records no declared name (`refusesAs`). */
+/** The operation flags `cli` takes: without `--as` unless it records the declared name (`takesAs`). */
 function takenOperationFlags(cli: CliAddress): readonly OperationFlag[] {
-  return cli.refusesAs ? OPERATION_FLAGS.filter(flag => flag !== 'as') : OPERATION_FLAGS;
+  return cli.takesAs ? OPERATION_FLAGS : OPERATION_FLAGS.filter(flag => flag !== 'as');
 }
 
 /**

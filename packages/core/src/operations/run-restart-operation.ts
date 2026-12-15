@@ -221,7 +221,7 @@ const runRestart = operation(operatorDeclarations.runRestart, {
     const { runRestart } = deps;
     const target = await resolveRunTarget(deps, input, {
       applies: run => isListedStop(runRestart.store, run),
-      statePhrase: 'stopped, as attention lists them',
+      statePhrase: 'listed in attention as stopped',
       takesAll: false,
     });
     if (!target.ok) return refuse(target.refusal);
@@ -247,7 +247,8 @@ const runRestart = operation(operatorDeclarations.runRestart, {
     if (refused !== undefined)
       return refuse({
         code: 'refused',
-        message: `The restart of run ${run.id} was refused: ${refused.reason}. Fix it, then restart it again: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'restart', run.id)}`,
+        // The cause comes last, so nothing is appended to text that may end in its own period.
+        message: `The restart of run ${run.id} was refused. Fix the cause, then restart it again with ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'restart', run.id)}. The cause: ${refused.reason}`,
         receiptId,
         ...refused,
       });

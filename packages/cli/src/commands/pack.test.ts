@@ -2045,7 +2045,7 @@ describe('archon pack: a pack folder as the workflow source', () => {
     expect(refused).toContain("name 'fixture'");
     expect(refused).toContain('Discovery reported these load errors:\n');
     expect(refused).toContain('fixture-build');
-    expect(refused).not.toContain("is not in the binding's workflow source");
+    expect(refused).not.toContain('is not in the workflow source');
   });
 
   it('keeps the per-binding refusal when the folder declares another owner than the installed key', async () => {
@@ -2057,7 +2057,7 @@ describe('archon pack: a pack folder as the workflow source', () => {
 
     const refused = await bindInstalledKey(source);
 
-    expect(refused).toContain("is not in the binding's workflow source");
+    expect(refused).toContain('is not in the workflow source');
     expect(refused).not.toContain('is the folder of pack');
   });
 
@@ -2073,7 +2073,7 @@ describe('archon pack: a pack folder as the workflow source', () => {
     const refused = await bindInstalledKey(source);
 
     expect(refused).toContain("Binding 'build'");
-    expect(refused).toContain("is not in the binding's workflow source");
+    expect(refused).toContain('is not in the workflow source');
     expect(refused).not.toContain('is the folder of pack');
   });
 });

@@ -158,8 +158,8 @@ export interface CliAddress<Input = FlaggedInput> {
    * The flags that carry the input, each keyed by the input key it fills, with the kind its
    * value's type allows and its help. The CLI spells a key's flag in kebab case
    * (`includeClosed` is `--include-closed`), and parses, accepts and prints help for them
-   * from here; they, the mode flag, `--data-file`, `--as` and the global flags are all the
-   * operation takes.
+   * from here; they, the mode flag, `--data-file`, `--as` when `takesAs` is set and the global
+   * flags are all the operation takes.
    */
   input: {
     readonly [K in InputKey<Input>]?: CliInputFlag<CliFlagOf<NonNullable<InputValue<Input, K>>>>;
@@ -170,10 +170,10 @@ export interface CliAddress<Input = FlaggedInput> {
    */
   selectedBy?: InputKey<Input>;
   /**
-   * Set when the operation records no declared name, so its command refuses `--as` rather
-   * than accept a name it would drop. Absent: `--as` is taken, as every operation took it.
+   * Set when the operation records the declared name (`RunActor.declared`), so its command
+   * takes `--as`. Absent: the command refuses `--as` rather than take a name it would drop.
    */
-  refusesAs?: true;
+  takesAs?: true;
   /**
    * When the command has another mode, a boolean flag that selects this operation and
    * carries no input (`isolation cleanup --merged`). Only that flag selects it, ahead of any

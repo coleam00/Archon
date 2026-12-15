@@ -105,8 +105,6 @@ export const operatorDeclarations = declareOperations({
           description: 'Exact label match; repeat to require several',
         },
       },
-      // A read records nothing, so a declared name would be dropped.
-      refusesAs: true,
       noProjectScope:
         "this command: its scope is --project, --all, or the working directory's project.",
     },
@@ -123,6 +121,7 @@ export const operatorDeclarations = declareOperations({
     action: 'answer',
     permission: 'runStarter',
     cli: {
+      takesAs: true,
       command: ['workflow', 'answer'],
       input: {
         ref: {
@@ -160,6 +159,7 @@ export const operatorDeclarations = declareOperations({
     action: 'withdraw',
     permission: 'runStarter',
     cli: {
+      takesAs: true,
       command: ['workflow', 'withdraw'],
       input: {
         ref: {
@@ -193,7 +193,6 @@ export const operatorDeclarations = declareOperations({
         set: { kind: 'pairs', value: '<k=v>', description: 'Set a label; repeatable' },
         unset: { kind: 'strings', value: '<k>', description: 'Remove a label; repeatable' },
       },
-      refusesAs: true,
       noProjectScope: REF_SCOPE,
     },
     http: {
@@ -463,6 +462,7 @@ export const operatorDeclarations = declareOperations({
     action: 'pause',
     permission: 'runStarter',
     cli: {
+      takesAs: true,
       command: ['workflow', 'pause'],
       input: {
         run: {
@@ -570,6 +570,7 @@ export const operatorDeclarations = declareOperations({
     // The config decides which providers and accounts the items' runs spend.
     permission: 'admin',
     cli: {
+      takesAs: true,
       command: ['workflow', 'config'],
       input: {
         project: {
@@ -697,6 +698,7 @@ export const operatorDeclarations = declareOperations({
     action: 'restore',
     permission: 'admin',
     cli: {
+      takesAs: true,
       command: ['home', 'restore'],
       input: {
         backup: {
@@ -721,6 +723,7 @@ export const operatorDeclarations = declareOperations({
     // A hold has no starter: it keeps every run in its scope.
     permission: 'admin',
     cli: {
+      takesAs: true,
       input: { ...HOLD_TARGET, ...HOLD_REASON },
       noProjectScope: HOLD_SCOPE,
     },
@@ -735,6 +738,7 @@ export const operatorDeclarations = declareOperations({
     action: 'allow',
     permission: 'admin',
     cli: {
+      takesAs: true,
       // An allow names the project it lets through; a set or lift with none names the install.
       input: {
         ...HOLD_TARGET,
@@ -755,8 +759,6 @@ export const operatorDeclarations = declareOperations({
     permission: 'admin',
     cli: {
       input: HOLD_TARGET,
-      // A lift records only what it removed, not who removed it.
-      refusesAs: true,
       noProjectScope: HOLD_SCOPE,
     },
     http: {
@@ -771,7 +773,6 @@ export const operatorDeclarations = declareOperations({
     permission: 'anyone',
     cli: {
       input: {},
-      refusesAs: true,
       noProjectScope: HOLD_SCOPE,
     },
     http: {
