@@ -28,6 +28,7 @@ import { heldRunOf, isHeldByRun } from '@archon/workflows/attention-queue';
 import { attentionItemWithoutRunLines } from '@archon/workflows/attention-text';
 import { itemReadSchema } from '@archon/workflows/item-read';
 import { itemWindowSchema } from '@archon/workflows/item-window';
+import { unknownProjectRefusal } from '@archon/core/operations/run-target';
 import type { StoredItemAsk } from '@archon/workflows/schemas/item-ask';
 import type {
   WorkflowAttentionWaitContext,
@@ -468,18 +469,32 @@ describe('reading an item over HTTP', () => {
     expect((await app.request('/api/items?key=nope')).status).toBe(400);
   });
 
-  test('a project key no codebase is registered as is 400 naming it, not "no item"', async () => {
+  test('a project nothing matches is refused as the item operations refuse it: 404 unknown_project, 400 project_ambiguous', async () => {
     const { app } = makeApp();
     for (const path of [
       '/api/items?project=acem/web&key=x',
       '/api/items/window?project=acem/web',
     ]) {
       const response = await app.request(path);
-      expect(response.status).toBe(400);
-      expect(JSON.stringify(await response.json())).toContain(
-        "No registered project matches 'acem/web'"
-      );
+      expect(response.status).toBe(404);
+      const refusal = unknownProjectRefusal('acem/web', { byKey: true });
+      expect(await response.json()).toEqual({ error: refusal.message, refusal });
     }
+
+    mockListCodebases.mockImplementationOnce(async () => [widgets, { ...widgets, id: 'twin-id' }]);
+    const ambiguous = await app.request(
+      `/api/items/window?project=${encodeURIComponent(widgets.name)}`
+    );
+    expect(ambiguous.status).toBe(400);
+    expect(await ambiguous.json()).toMatchObject({
+      refusal: {
+        code: 'project_ambiguous',
+        candidates: [
+          { id: 'widgets-id', name: widgets.name },
+          { id: 'twin-id', name: widgets.name },
+        ],
+      },
+    });
   });
 
   test('a window read answers a page or, with all=true, the whole window; a bad cursor or all beside a limit is 400', async () => {
@@ -503,10 +518,9 @@ describe('reading an item over HTTP', () => {
     }
     expect((await app.request(`${window}&after=nope`)).status).toBe(400);
     expect((await app.request(`${window}&all=true&limit=5`)).status).toBe(400);
-    expect((await app.request('/api/items/window?project=no-such')).status).toBe(400);
   });
 
-  test('a database failure while resolving the project is an opaque 500, not a 400', async () => {
+  test('a database failure while resolving the project is an opaque 500, not a refusal', async () => {
     mockListCodebases.mockImplementationOnce(async () => {
       throw new Error('connection refused at 10.0.0.5:5432');
     });

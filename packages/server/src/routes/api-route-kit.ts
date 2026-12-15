@@ -1,5 +1,6 @@
 import type { OpenAPIHono, createRoute, z } from '@hono/zod-openapi';
 import type { Context } from 'hono';
+import type { RefusalKind } from '@archon/core/operations/operation';
 import { createLogger } from '@archon/paths';
 // Imported from the pure config module rather than the barrel: route tests mock
 // '../auth', and the header name must stay the real implementation under them.
@@ -25,6 +26,23 @@ export function jsonError(description: string): {
 export const WEB_AUTH_REQUIRED = jsonError(
   `Web auth required (${DEFAULT_WEB_AUTH_HEADER} header missing)`
 );
+
+export type RefusalStatus = 400 | 403 | 404 | 409 | 500;
+
+/**
+ * The status of each refusal kind: 404 when nothing has what the input names, 403 when the
+ * caller may not act, 409 when the state refuses the request, 400 when the request itself
+ * does not fit, 500 when part of the work was done or could not be done. A caller who cannot
+ * be looked up is not a refusal: 503. Every route that answers a core refusal reads its status
+ * here, so one refusal has one status on every route.
+ */
+export const REFUSAL_KIND_STATUS = {
+  unknown: 404,
+  forbidden: 403,
+  conflict: 409,
+  invalid: 400,
+  failed: 500,
+} as const satisfies Record<RefusalKind, RefusalStatus>;
 
 export function apiError(
   c: Context,
