@@ -1,8 +1,7 @@
 /**
  * Ending an item, shared by the CLI and the API. The surface resolves who acts, and an end
- * must say who: one with nobody named is refused. The API authorizes the caller as for a
- * ruling (`assertMayRule`): an end changes how every reader sees an item other users' runs
- * are on. The store refuses while a step, a queued start of a step, an ask or a wait on the
+ * must say who: one with nobody named is refused. The API lets the operator or an admin end
+ * one (`adminMay`): an end changes how every reader sees an item other users' runs are on. The store refuses while a step, a queued start of a step, an ask or a wait on the
  * item is live. A trigger start not yet prepared has no role (`ItemStart`), so it refuses
  * nothing; once it is prepared as a step it opens the end as any new step does.
  */

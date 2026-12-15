@@ -25,6 +25,7 @@ import { holdDeclarations } from './operator-declarations/hold';
 import { isolationDeclarations } from './operator-declarations/isolation';
 import { itemConfigDeclarations } from './operator-declarations/item-config';
 import { projectDeclarations } from './operator-declarations/project';
+import { rulingDeclarations } from './operator-declarations/ruling';
 import { runDeclarations } from './operator-declarations/run';
 import { triggerDeclarations } from './operator-declarations/trigger';
 import { waitDeclarations } from './operator-declarations/wait';
@@ -37,6 +38,7 @@ export const operatorDeclarations = joinDeclarations(
   triggerDeclarations,
   runDeclarations,
   itemConfigDeclarations,
+  rulingDeclarations,
   capacityDeclarations,
   backupDeclarations,
   holdDeclarations

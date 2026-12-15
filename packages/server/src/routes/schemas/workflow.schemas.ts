@@ -22,7 +22,6 @@ import { runUsageReportSchema } from '@archon/workflows/schemas/run-usage-report
 import { RUN_RECORDS_MAX, runRecordSchema } from '@archon/workflows/run-records';
 import { ITEM_STANDING_STATES } from '@archon/workflows/item-standing';
 import { packGraphSchema } from '@archon/workflows/pack-graph';
-import { itemRulingSchema } from '@archon/workflows/schemas/item-ruling';
 import { itemEndBlockerSchema, itemEndSchema } from '@archon/workflows/schemas/item-end';
 import {
   attentionWatchLevelSchema,
@@ -476,28 +475,6 @@ export const itemWindowQuerySchema = z.object({
       'true answers every item of the window in one answer, with next null. With states or pack, each page places every item of the window again, so a reader that wants them all reads them this way to place each once. Not with after or limit.',
   }),
 });
-
-/** POST /api/items/rulings body: the item, by project and key, and the ruling's text. */
-export const recordItemRulingBodySchema = z
-  .object({
-    project: z.string().min(1),
-    key: itemKeySchema,
-    text: z.string().refine(text => text.trim() !== '', 'A ruling needs text'),
-    /** The name the operator declares for itself; ignored for an identified user. */
-    as: declaredAnswererNameSchema.optional(),
-  })
-  .openapi('RecordItemRulingBody');
-
-/**
- * POST /api/items/rulings/{rulingId}/withdraw body. With `project`, a ruling on another
- * project's item is refused; without it the id alone names the ruling.
- */
-export const withdrawItemRulingBodySchema = z
-  .object({ project: z.string().min(1).optional(), as: declaredAnswererNameSchema.optional() })
-  .openapi('WithdrawItemRulingBody');
-
-/** A ruling as recorded on its item, withdrawn or not. */
-export const itemRulingResponseSchema = itemRulingSchema.meta({ id: 'ItemRuling' });
 
 /** POST /api/items/ends body: the item, by project and key, and why nothing more will happen on it. */
 export const recordItemEndBodySchema = z

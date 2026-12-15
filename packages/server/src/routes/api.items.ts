@@ -1,9 +1,8 @@
 /**
  * GET /api/items: read one item, its runs, open questions, and answers with rulings
  * (`readItem`). GET /api/items/window: a page of the project's items with a run started in
- * a window, or all of them (`readItemWindow`). POST /api/items/rulings records a ruling on an
- * item; POST /api/items/rulings/{rulingId}/withdraw withdraws one. POST /api/items/ends ends
- * an item.
+ * a window, or all of them (`readItemWindow`). POST /api/items/ends ends an item. Rulings are
+ * operator operations, served from the table (`/api/ruling/record`, `/api/ruling/withdraw`).
  */
 import { type OpenAPIHono, createRoute, z } from '@hono/zod-openapi';
 import * as codebaseDb from '@archon/core/db/codebases';
@@ -12,14 +11,8 @@ import {
   attentionQueueSource,
   resolveAttentionProject,
 } from '@archon/core/operations/attention-queue';
-import {
-  assertMayRule,
-  ItemRulingForbiddenError,
-  recordItemRuling,
-  withdrawItemRuling,
-} from '@archon/core/operations/item-rulings';
 import { recordItemEnd } from '@archon/core/operations/item-ends';
-import type { RunActor } from '@archon/core/operations/run-authorization';
+import { adminMay, type RunActor } from '@archon/core/operations/run-authorization';
 import { createWorkflowHostStore } from '@archon/core/workflows/sql-host';
 import { createWorkflowStore } from '@archon/core/workflows/store-adapter';
 import { readItem, windowItemSchema } from '@archon/workflows/item-read';
@@ -28,11 +21,6 @@ import {
   itemWindowSchema,
   readItemWindow,
 } from '@archon/workflows/item-window';
-import {
-  ItemRulingNotFoundError,
-  ItemRulingOutsideProjectError,
-  ItemRulingWithdrawnError,
-} from '@archon/workflows/schemas/item-ruling';
 import {
   ItemEndNotFoundError,
   ItemEndRefusedError,
@@ -52,12 +40,9 @@ import {
   itemReadQuerySchema,
   itemReadResponseSchema,
   itemWindowQuerySchema,
-  itemRulingResponseSchema,
   itemEndRefusedResponseSchema,
   itemEndResponseSchema,
   recordItemEndBodySchema,
-  recordItemRulingBodySchema,
-  withdrawItemRulingBodySchema,
 } from './schemas/workflow.schemas';
 
 /** GET /api/items/window response: a page of items, as `archon workflow items --json`. */
@@ -100,47 +85,6 @@ const getItemWindowRoute = createRoute({
   },
 });
 
-const recordRulingRoute = createRoute({
-  method: 'post',
-  path: '/api/items/rulings',
-  tags: ['Workflows'],
-  summary: 'Record a ruling on an item: a decision made without a question being asked',
-  request: {
-    body: { content: { 'application/json': { schema: recordItemRulingBodySchema } } },
-  },
-  responses: {
-    201: {
-      content: { 'application/json': { schema: itemRulingResponseSchema } },
-      description: 'The ruling as recorded',
-    },
-    400: jsonError('Bad request'),
-    403: jsonError('Only the operator or an admin may record a ruling'),
-    500: jsonError('Server error'),
-  },
-});
-
-const withdrawRulingRoute = createRoute({
-  method: 'post',
-  path: '/api/items/rulings/{rulingId}/withdraw',
-  tags: ['Workflows'],
-  summary: 'Withdraw a ruling; the record stays and says it was withdrawn',
-  request: {
-    params: z.object({ rulingId: z.string() }),
-    body: { content: { 'application/json': { schema: withdrawItemRulingBodySchema } } },
-  },
-  responses: {
-    200: {
-      content: { 'application/json': { schema: itemRulingResponseSchema } },
-      description: 'The ruling, now withdrawn',
-    },
-    400: jsonError('Bad request, an unknown project, or a ruling outside the named project'),
-    403: jsonError('Only the operator or an admin may withdraw a ruling'),
-    404: jsonError('No ruling with that id'),
-    409: jsonError('The ruling was already withdrawn'),
-    500: jsonError('Server error'),
-  },
-});
-
 const recordEndRoute = createRoute({
   method: 'post',
   path: '/api/items/ends',
@@ -166,14 +110,15 @@ const recordEndRoute = createRoute({
 });
 
 /**
- * Who records or withdraws a ruling, or ends an item, checked against the ruling rule. `as`
- * names only the operator; a request that carries a user keeps the user, as an answer does.
+ * Who ends an item, or undefined when the caller may not: the operator or an admin, as for
+ * anything with no starter (`adminMay`), since an end changes how every reader sees an item
+ * other users' runs are on. `as` names only the operator; a request that carries a user keeps
+ * the user, as an answer does.
  */
-async function rulingActor(c: Context, as: string | undefined): Promise<RunActor> {
+async function endActor(c: Context, as: string | undefined): Promise<RunActor | undefined> {
   const requester = await resolveRunActor(c);
-  const role =
-    requester.kind === 'user' ? (await userDb.getUserById(requester.userId))?.role : undefined;
-  assertMayRule(requester, role);
+  if (!(await adminMay(requester, async userId => (await userDb.getUserById(userId))?.role)))
+    return undefined;
   return requester.kind === 'operator' && as !== undefined
     ? { ...requester, declared: as }
     : requester;
@@ -226,31 +171,16 @@ export function registerItemRoutes(app: OpenAPIHono): void {
     }
   });
 
-  registerOpenApiRoute(recordRulingRoute, async c => {
-    const body = getValidatedBody(c, recordItemRulingBodySchema);
-    try {
-      const actor = await rulingActor(c, body.as);
-      const project = await projectKeyOf(body.project);
-      if ('refusal' in project) return apiError(c, 400, project.refusal);
-      const ruling = await recordItemRuling(
-        source.store,
-        { projectKey: project.key, key: body.key, text: body.text },
-        actor,
-        'api'
-      );
-      return c.json(ruling, 201);
-    } catch (error) {
-      if (error instanceof ItemRulingForbiddenError) return apiError(c, 403, error.message);
-      // No log line repeats the ruling's text.
-      getLog().error({ err: error }, 'api.item_ruling_record_failed');
-      return apiError(c, 500, 'Failed to record the ruling');
-    }
-  });
-
   registerOpenApiRoute(recordEndRoute, async c => {
     const body = getValidatedBody(c, recordItemEndBodySchema);
     try {
-      const actor = await rulingActor(c, body.as);
+      const actor = await endActor(c, body.as);
+      if (actor === undefined)
+        return apiError(
+          c,
+          403,
+          'Only the operator or an admin can end an item. An operator can grant admin with `archon user role <user-id> admin`.'
+        );
       const project = await projectKeyOf(body.project);
       if ('refusal' in project) return apiError(c, 400, project.refusal);
       const end = await recordItemEnd(
@@ -261,7 +191,6 @@ export function registerItemRoutes(app: OpenAPIHono): void {
       );
       return c.json(end, 201);
     } catch (error) {
-      if (error instanceof ItemRulingForbiddenError) return apiError(c, 403, error.message);
       if (error instanceof ItemEndUnattributedError) return apiError(c, 400, error.message);
       if (error instanceof ItemEndNotFoundError) return apiError(c, 404, error.message);
       if (error instanceof ItemEndRefusedError)
@@ -269,29 +198,6 @@ export function registerItemRoutes(app: OpenAPIHono): void {
       // No log line repeats the reason.
       getLog().error({ err: error }, 'api.item_end_record_failed');
       return apiError(c, 500, 'Failed to end the item');
-    }
-  });
-
-  registerOpenApiRoute(withdrawRulingRoute, async c => {
-    const rulingId = c.req.param('rulingId') ?? '';
-    const body = getValidatedBody(c, withdrawItemRulingBodySchema);
-    try {
-      const actor = await rulingActor(c, body.as);
-      let projectKey: string | undefined;
-      if (body.project !== undefined) {
-        const project = await projectKeyOf(body.project);
-        if ('refusal' in project) return apiError(c, 400, project.refusal);
-        projectKey = project.key;
-      }
-      const target = projectKey === undefined ? { rulingId } : { rulingId, projectKey };
-      return c.json(await withdrawItemRuling(source.store, target, actor, 'api'), 200);
-    } catch (error) {
-      if (error instanceof ItemRulingOutsideProjectError) return apiError(c, 400, error.message);
-      if (error instanceof ItemRulingForbiddenError) return apiError(c, 403, error.message);
-      if (error instanceof ItemRulingNotFoundError) return apiError(c, 404, error.message);
-      if (error instanceof ItemRulingWithdrawnError) return apiError(c, 409, error.message);
-      getLog().error({ err: error, rulingId }, 'api.item_ruling_withdraw_failed');
-      return apiError(c, 500, 'Failed to withdraw the ruling');
     }
   });
 }

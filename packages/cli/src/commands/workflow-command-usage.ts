@@ -8,10 +8,6 @@ import { itemLinkKindSchema } from '@archon/workflows/schemas/item-link';
 export const WORKFLOW_NOTICE_USAGE =
   'Usage: archon workflow notice <text> [--label k=v]... [--json]';
 
-export const WORKFLOW_RULE_USAGE =
-  'Usage: archon workflow rule --item <key> [--as <name>] [--json] -- <text>\n' +
-  '       archon workflow rule --withdraw <ruling-id> [--as <name>] [--json]';
-
 export const WORKFLOW_END_USAGE =
   'Usage: archon workflow end --item <key> [--as <name>] [--json] -- <reason>';
 

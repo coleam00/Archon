@@ -25,6 +25,8 @@ import {
 } from '@archon/workflows/schemas/resource-start';
 import { getDatabaseType, getDialect } from './connection';
 import type { TransactionQuery } from './resource-slots';
+import { storedWorkflowName } from './stored-intent';
+import { toIsoTimestamp } from './timestamps';
 
 /**
  * SQL true when run `alias` is a step of its item, not a run that observes it. On SQLite the
@@ -101,11 +103,12 @@ export async function queuedItemStarts(
     id: string;
     launch: unknown;
     receipt_id: string | null;
+    received_at: string | Date | null;
     source_instance_id: string | null;
     source_actor: unknown;
   }>(
     `SELECT CAST(q.id AS TEXT) AS id, q.launch, CAST(r.id AS TEXT) AS receipt_id,
-            r.source_instance_id, r.source_actor
+            r.received_at, r.source_instance_id, r.source_actor
        FROM remote_agent_resource_start_requests q
        LEFT JOIN remote_agent_start_receipts r ON r.id = q.receipt_id
       WHERE q.item_id = $1 AND q.status = 'queued'
@@ -115,6 +118,8 @@ export async function queuedItemStarts(
   return queued.rows.map(row => ({
     phase: 'queued',
     requestId: row.id,
+    workflow: storedWorkflowName(row.launch),
+    receivedAt: row.received_at === null ? null : toIsoTimestamp(row.received_at),
     cause: storedStartCause({
       id: row.receipt_id,
       sourceInstanceId: row.source_instance_id,

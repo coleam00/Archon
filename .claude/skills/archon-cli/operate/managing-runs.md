@@ -77,6 +77,7 @@ For reusable alternate setups, prefer a config layer instead of long flag lists
 | Mark paused/failed/orphaned run cancelled | `archon workflow abandon --run <run-id>` (or `--project <p> --item <key> [--all]`) |
 | Resume a failed, paused or killed `running` run from completed nodes | `archon workflow resume --run <run-id>` (or `--project <p> --item <key>`) |
 | Start a stopped run again from its record, as a new run that replaces it | `archon workflow restart --run <run-id>` (or `--project <p> --item <key>`) |
+| Record a decision on an item with no question asked (later stages read it with the answers) | `archon ruling record --project <p> --item <key> --text "<decision>" --json`; read `unreached`: starts already waiting on the item that run without it. `archon ruling withdraw --ruling <id>` withdraws one |
 | End an item: nothing more happens on it | `archon workflow end --item <key> -- "<reason>"` |
 | Put an item's queued starts ahead of ordinary ones | `archon workflow priority --item <key>` (`--clear` removes it) |
 | Record a merge of an item's change that Archon did not see | `archon workflow merged --item <key> --change <ref> --at <ISO>` |

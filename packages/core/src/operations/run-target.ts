@@ -5,6 +5,9 @@
  * target, its refusals, and which of an item's runs a verb applies to have one owner.
  * Restart takes the same target without `all` (`runTargetByRunSchema`, `runTargetByItemSchema`).
  *
+ * It also owns how an operation names one item, `itemTargetSchema`: every item operation takes
+ * it, as a run target by item extends it.
+ *
  * This module also owns the refusals for a project or item an operator names, for every
  * operation that names one (projects, holds, item config and the attention feed too): their
  * schemas, their kinds, and the ambiguous-project refusal value. Each operation resolves the
@@ -15,7 +18,7 @@
  */
 import { readItemRuns } from '@archon/workflows/item-read';
 import type { ProjectRef } from '@archon/workflows/project-ref';
-import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
+import { itemKeySchema, type WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import type { IWorkflowStore } from '@archon/workflows/store';
 import { z } from 'zod';
 import type { IWorkflowHostStore } from '../workflows/host-store';
@@ -27,12 +30,18 @@ import type { RefusalKind } from './operation';
 export const runTargetByRunSchema = z.strictObject({ run: z.string().min(1) });
 
 /**
- * An item named by its project (codebase id, codebase name or project key) and key. Without
- * `all`, the item's one matching run; with it, each matching run.
+ * One item, named by its project (codebase id, codebase name or project key) and its key: the
+ * target every item operation takes, with its flags in `ITEM_TARGET` (`./operator-declarations/item-target`).
+ * The project resolves with `resolveTargetProject`. Whether a key that names no item is refused
+ * (`unknownItemRefusal`) or written is each operation's own rule: a ruling writes it.
  */
-export const runTargetByItemSchema = z.strictObject({
+export const itemTargetSchema = z.strictObject({
   project: z.string().min(1),
-  item: z.string().min(1),
+  item: itemKeySchema,
+});
+
+/** An item target: without `all`, the item's one matching run; with it, each matching run. */
+export const runTargetByItemSchema = itemTargetSchema.extend({
   all: z.literal(true).optional(),
 });
 

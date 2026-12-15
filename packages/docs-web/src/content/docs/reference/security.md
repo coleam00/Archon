@@ -242,6 +242,8 @@ A caller who may not is refused with `not_permitted` and nothing is written (for
 | `runResume` | `archon workflow resume` | `POST /api/run/resume` | The run's starter or an admin |
 | `runRestart` | `archon workflow restart` | `POST /api/run/restart` | The run's starter or an admin |
 | `itemConfigSet` | `archon workflow config` | `POST /api/item/config-set` | Admin only |
+| `rulingRecord` | `archon ruling record` | `POST /api/ruling/record` | Admin only |
+| `rulingWithdraw` | `archon ruling withdraw` | `POST /api/ruling/withdraw` | Admin only |
 | `capacityList` | `archon capacity list` | `GET /api/capacity/list` | Anyone who reaches the install |
 | `capacitySet` | `archon capacity set` | `POST /api/capacity/set` | Admin only |
 | `backupCreate` | `archon home backup` | `POST /api/backup/create` | Admin only |

@@ -61,7 +61,7 @@ const commandArgOptions = {
   choose: { type: 'string', multiple: true },
   // `workflow answer --recommended`: answer with the option the pause recommends.
   recommended: { type: 'boolean' },
-  // `workflow answer|rule|end|link|pause --as <name>`: the name the answerer declares.
+  // `workflow answer|end|link|pause --as <name>`: the name the answerer declares.
   as: { type: 'string' },
   // Repeatable attention-queue filter: `--label k=v`.
   label: { type: 'string', multiple: true },
@@ -153,8 +153,6 @@ const commandArgOptions = {
   'item-of': { type: 'string' },
   // `workflow result <run-id> --project-of <run-id>`: read a run only in the project of this run.
   'project-of': { type: 'string' },
-  // `workflow rule --withdraw <ruling-id>`.
-  withdraw: { type: 'string' },
   // `workflow merged --change <ref> --at <ISO> --commit <sha>`: the merge the forge reported;
   // `workflow change --change <ref>`: the change proposed for the item.
   change: { type: 'string' },

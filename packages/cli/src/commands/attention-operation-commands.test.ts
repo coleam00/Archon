@@ -55,7 +55,6 @@ test.each(names)('the %s command routes to its operation', async name => {
 test.each([
   [['workflow', 'withdraw', '--ref', 'ask:a1', '--choose', 'keep'], '--choose'],
   [['workflow', 'withdraw', '--ref', 'ask:a1', '--text', 'why'], '--text'],
-  [['workflow', 'answer', '--ref', 'ask:a1', '--withdraw', 'ask:a2'], '--withdraw'],
   [['workflow', 'attention', '--ref', 'ask:a1', '--all'], '--all'],
   [['workflow', 'answer', '--ref', 'ask:a1', '--occurrence', 'p1'], '--occurrence'],
   // A ref is read across the install: a project scope would be silently ignored.

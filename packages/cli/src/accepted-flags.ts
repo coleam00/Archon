@@ -174,7 +174,6 @@ export const COMMAND_FLAGS: Readonly<Record<string, Flags>> = {
   'workflow priority': [...ITEM_TARGET, 'clear'],
   'workflow reset-sessions': ['scope', 'node', 'yes'],
   'workflow result': [CHAT, 'project-of'],
-  'workflow rule': [CHAT, 'item', 'withdraw', 'as'],
   'workflow run': WORKFLOW_RUN_FLAGS,
   'workflow runs': [CHAT, 'all', 'status', 'limit', 'open', 'item', 'item-of', 'throughput'],
   'workflow status': [CHAT, 'events', 'all', 'lost'],

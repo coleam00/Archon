@@ -1,7 +1,7 @@
 // @archon-test-isolated
 /**
  * The item commands against a real SQLite store, in-process: `workflow run --item` and
- * `--supersedes`, `workflow runs --item` and `--item-of`, `workflow rule`, `workflow end`,
+ * `--supersedes`, `workflow runs --item` and `--item-of` with the rulings they carry, `workflow end`,
  * `workflow merged`,
  * the merge record an applied forge `pr.merge` writes,
  * `workflow items` and `workflow link`. The store's conformance tests prove what is
@@ -32,7 +32,6 @@ import { type AttentionStreamLine, watchAttentionQueue } from '@archon/workflows
 import { itemReadSchema } from '@archon/workflows/item-read';
 import { itemWindowSchema } from '@archon/workflows/item-window';
 import { itemLinkSchema } from '@archon/workflows/schemas/item-link';
-import { itemRulingSchema } from '@archon/workflows/schemas/item-ruling';
 import { itemEndSchema } from '@archon/workflows/schemas/item-end';
 import { itemStoppedMetadata } from '@archon/workflows/schemas/run-metadata';
 import { RUN_ENDED_SOURCE_ACTOR } from '@archon/workflows/schemas/resource-start';
@@ -50,7 +49,6 @@ import { workflowLandingCommand } from './workflow-landing';
 import { workflowTitleCommand } from './workflow-title';
 import { workflowMergedCommand } from './workflow-merged';
 import { workflowRunsCommand } from './workflow-query';
-import { workflowRuleCommand } from './workflow-rule';
 import { runWorkflowEnd, runWorkflowPriority } from '../routes/workflow';
 import * as workflowCommands from './workflow';
 import { operatorOperationCommand } from './operator-operations';
@@ -961,106 +959,38 @@ test.serial(
   }
 );
 
-test.serial(
-  'workflow rule records and withdraws rulings, and an item read and --item-of carry them',
-  async () => {
-    // A ruling is recorded with no question asked, here on a key nothing has named yet.
-    const ruling = itemRulingSchema.parse(
-      await readJson(host =>
-        workflowRuleCommand(
-          host,
-          projectRoot,
-          { item: 'item-new', text: 'leave the chat readers for a follow-up', as: 'triage-agent' },
-          true,
-          callerEnv
-        )
-      )
-    );
-    expect(ruling).toMatchObject({
-      text: 'leave the chat readers for a follow-up',
-      by: { declared: 'triage-agent' },
+test.serial('an item read and --item-of carry the rulings on the item', async () => {
+  // Any run of an item reads the item's rulings by its own id, as `archon:script` item() does.
+  const onItem = runsWithItems().find(row => row.item_key === 'item-1');
+  const bare = runsWithItems().find(row => row.item_key === null);
+  if (!onItem || !bare) throw new Error('Expected a run on item-1 and a run with no item');
+  const { projectKey } = (await readItemJson('item-1')).item;
+  const recorded = await invoke(async host => {
+    await host.deps.store.recordItemRuling({
+      projectKey,
+      key: 'item-1',
+      text: 'do not accept an empty outcome',
       via: 'cli',
-      withdrawn: null,
+      by: null,
+      fromRun: null,
     });
-    const fresh = await readItemJson('item-new');
-    expect(fresh.runs).toEqual([]);
-    expect(fresh.answers).toEqual([ruling]);
-
-    // Any run of an item reads the item's rulings by its own id, as `archon:script` item() does.
-    const onItem = runsWithItems().find(row => row.item_key === 'item-1');
-    const bare = runsWithItems().find(row => row.item_key === null);
-    if (!onItem || !bare) throw new Error('Expected a run on item-1 and a run with no item');
-    const recorded = await invoke(host =>
-      workflowRuleCommand(
-        host,
-        projectRoot,
-        { item: 'item-1', text: 'do not accept an empty outcome' },
-        undefined,
-        callerEnv
-      )
-    );
-    expect(recorded.exitCode, recorded.stderr).toBe(0);
-    expect(recorded.stdout).toMatch(/Ruling \S+ recorded\./);
-    const ofRun = itemReadSchema.parse(
-      await readJson(host =>
-        workflowRunsCommand(host, projectRoot, { itemOf: onItem.id, json: true })
-      )
-    );
-    expect(ofRun.item.key).toBe('item-1');
-    expect(
-      ofRun.answers.flatMap(answer => (answer.kind === 'ruling' ? [answer.text] : []))
-    ).toEqual(['do not accept an empty outcome']);
-    const noItem = await invoke(host =>
-      workflowRunsCommand(host, projectRoot, { itemOf: bare.id, json: true })
-    );
-    expect(noItem.exitCode).toBe(1);
-    expect(JSON.parse(noItem.stdout)).toMatchObject({ ok: false, error: 'not_found' });
-
-    // Withdrawn once; the record stays and says so.
-    const withdraw = (id: string) =>
-      invoke(host => workflowRuleCommand(host, projectRoot, { withdraw: id }, true, callerEnv));
-    const withdrawn = itemRulingSchema.parse(succeeded(await withdraw(ruling.id)));
-    expect(withdrawn.withdrawn).toMatchObject({ via: 'cli', by: null });
-    for (const [id, error] of [
-      [ruling.id, 'already_withdrawn'],
-      ['no-such-ruling', 'not_found'],
-    ] as const) {
-      const refused = await withdraw(id);
-      expect(refused.exitCode).toBe(1);
-      expect(JSON.parse(refused.stdout)).toMatchObject({ ok: false, error });
-    }
-    expect((await readItemJson('item-new')).answers).toEqual([withdrawn]);
-
-    // Under a selected project, a ruling on another project's item is not withdrawn.
-    const scratch = new Database(database);
-    let codebaseId: string;
-    try {
-      scratch.run(
-        "INSERT INTO remote_agent_items (project_key, key) VALUES ('other/project', 'x')"
-      );
-      scratch.run(
-        `INSERT INTO remote_agent_item_rulings (id, item_id, text, via)
-       SELECT 'foreign-ruling', id, 'not yours', 'cli' FROM remote_agent_items WHERE key = 'x'`
-      );
-      codebaseId =
-        scratch.query<{ id: string }, []>('SELECT id FROM remote_agent_codebases').get()?.id ?? '';
-    } finally {
-      scratch.close();
-    }
-    scopeSpy.mockReturnValue(codebaseId);
-    try {
-      const outside = await withdraw('foreign-ruling');
-      expect(outside.exitCode).toBe(1);
-      expect(JSON.parse(outside.stdout)).toMatchObject({ ok: false, error: 'outside_project' });
-    } finally {
-      scopeSpy.mockReturnValue(undefined);
-    }
-    // Without a selected project, a withdrawal by id is not scoped.
-    expect(
-      itemRulingSchema.parse(succeeded(await withdraw('foreign-ruling'))).withdrawn
-    ).not.toBeNull();
-  }
-);
+  });
+  expect(recorded.exitCode, recorded.stderr).toBe(0);
+  const ofRun = itemReadSchema.parse(
+    await readJson(host =>
+      workflowRunsCommand(host, projectRoot, { itemOf: onItem.id, json: true })
+    )
+  );
+  expect(ofRun.item.key).toBe('item-1');
+  expect(ofRun.answers.flatMap(answer => (answer.kind === 'ruling' ? [answer.text] : []))).toEqual([
+    'do not accept an empty outcome',
+  ]);
+  const noItem = await invoke(host =>
+    workflowRunsCommand(host, projectRoot, { itemOf: bare.id, json: true })
+  );
+  expect(noItem.exitCode).toBe(1);
+  expect(JSON.parse(noItem.stdout)).toMatchObject({ ok: false, error: 'not_found' });
+});
 
 test.serial(
   'workflow merged records once and workflow items pages the items it reads',

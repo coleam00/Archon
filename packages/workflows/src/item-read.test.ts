@@ -664,7 +664,14 @@ describe('reading an item', () => {
       store: {
         ...ended.store,
         listItemStarts: async () => [
-          { phase: 'queued', requestId: 'request-1', cause: null, role },
+          {
+            phase: 'queued',
+            requestId: 'request-1',
+            workflow: 'build',
+            receivedAt: null,
+            cause: null,
+            role,
+          },
         ],
       },
     });
@@ -1245,7 +1252,14 @@ describe('reading a work order', () => {
 
   test('an ended member whose end no longer holds makes the order open again', async () => {
     // A step queued on the member reopens it; the store's newer-run rule is `getHoldingItemEnd`'s.
-    const queued = { phase: 'queued', requestId: 'request-a', cause: null, role: 'step' } as const;
+    const queued = {
+      phase: 'queued',
+      requestId: 'request-a',
+      workflow: 'build',
+      receivedAt: null,
+      cause: null,
+      role: 'step',
+    } as const;
     const read = await readOrder({
       links: [partOf(a, order)],
       ended: [a.id],
