@@ -436,8 +436,9 @@ function stoppedItemLines(item: StoppedItem): string[] {
 }
 
 /**
- * A failed run that is the newest on its item: its error, and the restarts. A restart from
- * the run's record repeats its inputs; naming the workflow passes others. A run that failed
+ * A failed run that is the newest on its item: its error, the restarts and the item's end. A
+ * restart from the run's record repeats its inputs; naming the workflow passes others; ending
+ * the item leaves it resting on the failed run. A run that failed
  * with an unknown outcome, on an item or not, is resumed or abandoned once its operator
  * checked what the node did; a restart would not close it.
  */
@@ -461,6 +462,9 @@ function failedLines(
     failed,
     `start it again from its record, which closes this: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'restart', runId)}`,
     `or with other inputs: ${command(`run ${shellWord(workflow)} --supersedes ${runId} --input <name>=<value>`)}`,
+    ...(item.item === undefined
+      ? []
+      : [`or end the item, which closes this: ${endItemCommand({ ...item, item: item.item })}`]),
     show,
     readItem,
   ];
