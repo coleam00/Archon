@@ -10,8 +10,9 @@
  *
  * This module also owns the refusals for a project or item an operator names, for every
  * operation that names one (projects, holds, item config and the attention feed too): their
- * schemas, their kinds, and the ambiguous-project refusal value. Each operation resolves the
- * spec by its own rule and refuses with these, so one decision has one code and one shape.
+ * schemas, their kinds, and the unknown- and ambiguous-project refusal values. Each operation
+ * resolves the spec by its own rule and refuses with these, so one decision has one code, one
+ * shape and one message.
  *
  * The engine never chooses between runs: an item with no matching run, or several without
  * `all`, is refused with its runs listed.
@@ -22,8 +23,8 @@ import { itemKeySchema, type WorkflowRun } from '@archon/workflows/schemas/workf
 import type { IWorkflowStore } from '@archon/workflows/store';
 import { z } from 'zod';
 import type { IWorkflowHostStore } from '../workflows/host-store';
-import { ambiguousProjectNameMessage } from '../services/project-reference';
-import { projectRefOf, unknownProjectMessage } from './attention-queue';
+import { ambiguousProjectNameMessage, unknownProjectMessage } from '../services/project-reference';
+import { projectRefOf } from './attention-queue';
 import type { RefusalKind } from './operation';
 
 /** A run named by its exact id. */
@@ -108,6 +109,17 @@ export const itemTargetRefusalKinds = {
   unknown_item: 'unknown',
 } as const satisfies Record<z.infer<typeof unknownItemRefusalSchema>['code'], RefusalKind>;
 
+/**
+ * The refusal for a project spec that names no project. `accepts.byKey` is whether the
+ * operation's selector takes a project key (see {@link unknownProjectMessage}).
+ */
+export function unknownProjectRefusal(
+  spec: string,
+  accepts: { byKey: boolean }
+): z.infer<typeof unknownProjectRefusalSchema> {
+  return { code: 'unknown_project', message: unknownProjectMessage(spec, accepts) };
+}
+
 /** The refusal for a project name `candidates` all share. */
 export function projectAmbiguousRefusal(
   spec: string,
@@ -180,10 +192,7 @@ export async function resolveTargetProject(
 ): Promise<{ ok: true; project: ProjectRef } | Refused<'unknown_project' | 'project_ambiguous'>> {
   const project = await projectRefOf(codebases, spec);
   if (project.kind === 'not_found')
-    return {
-      ok: false,
-      refusal: { code: 'unknown_project', message: unknownProjectMessage(spec) },
-    };
+    return { ok: false, refusal: unknownProjectRefusal(spec, { byKey: true }) };
   if (project.kind === 'ambiguous')
     return { ok: false, refusal: projectAmbiguousRefusal(spec, project.candidates) };
   return { ok: true, project: project.project };
@@ -201,15 +210,7 @@ export async function resolveItemProject(
 ): ReturnType<typeof resolveTargetProject> {
   const resolved = await resolveTargetProject(codebases, spec);
   if (!resolved.ok || resolved.project.codebaseId !== null) return resolved;
-  return {
-    ok: false,
-    refusal: {
-      code: 'unknown_project',
-      message:
-        `No registered project matches '${spec}'. An item is only ever in a registered project: ` +
-        'name it by its codebase id, codebase name or project key.',
-    },
-  };
+  return { ok: false, refusal: unknownProjectRefusal(spec, { byKey: true }) };
 }
 
 /** The refusal for a key that names no item in `project`. */

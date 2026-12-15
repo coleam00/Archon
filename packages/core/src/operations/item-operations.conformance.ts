@@ -8,6 +8,7 @@
 import { describe, expect, test } from 'bun:test';
 import { ITEM_TITLE_MAX_LENGTH } from '@archon/workflows/schemas/workflow-run';
 import type { ConformanceHost } from './operation.conformance';
+import { unknownProjectRefusal } from './run-target';
 
 export function itemConformance(host: ConformanceHost): void {
   describe('item title and priority operations', () => {
@@ -51,7 +52,11 @@ export function itemConformance(host: ConformanceHost): void {
 
     test('a project key no codebase is registered as is refused on a write and a read, writing nothing', async () => {
       const target = { project: 'acem/web', item: 'issue-1' };
-      expect(await call('itemPrioritySet', target)).toEqual(refused('unknown_project'));
+      // The one unknown_project refusal every surface answers, the HTTP item reads too.
+      expect(await call('itemPrioritySet', target)).toEqual({
+        ok: false,
+        refusal: unknownProjectRefusal('acem/web', { byKey: true }),
+      });
       expect(await call('itemPriorityWithdraw', target)).toEqual(refused('unknown_project'));
       // The item read behind every run verb: a typo is not "no item".
       expect(await call('runCancel', target)).toEqual(refused('unknown_project'));

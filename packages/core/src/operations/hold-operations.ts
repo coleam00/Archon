@@ -44,6 +44,7 @@ import {
   projectAmbiguousRefusal,
   projectAmbiguousRefusalSchema,
   projectTargetRefusalKinds,
+  unknownProjectRefusal,
   unknownProjectRefusalSchema,
 } from './run-target';
 
@@ -142,11 +143,7 @@ async function projectTarget(
       : codebases.some(codebase => projectRefForCodebase(codebase).key === project)
         ? project
         : undefined;
-  if (projectKey === undefined)
-    return refuse({
-      code: 'unknown_project',
-      message: `No registered project matches '${project}'. Pass a codebase id, a codebase name, or a project key.`,
-    });
+  if (projectKey === undefined) return refuse(unknownProjectRefusal(project, { byKey: true }));
   return {
     ok: true,
     target:

@@ -5559,22 +5559,44 @@ export interface paths {
             'application/json': components['schemas']['ItemRead'];
           };
         };
-        /** @description Bad request, or a project no codebase is registered as */
+        /** @description Bad request, or a project name several projects share (`refusal.candidates`) */
         400: {
           headers: {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['Error'];
+            'application/json':
+              | {
+                  error: string;
+                  refusal: {
+                    /** @enum {string} */
+                    code: 'project_ambiguous';
+                    message: string;
+                    candidates: {
+                      id: string;
+                      name: string;
+                    }[];
+                  };
+                }
+              | components['schemas']['Error'];
           };
         };
-        /** @description No item under that key in the project */
+        /** @description No project matches `project` (`refusal`), or no item under that key in it */
         404: {
           headers: {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['Error'];
+            'application/json':
+              | {
+                  error: string;
+                  refusal: {
+                    /** @enum {string} */
+                    code: 'unknown_project';
+                    message: string;
+                  };
+                }
+              | components['schemas']['Error'];
           };
         };
         /** @description Server error */
@@ -5634,13 +5656,42 @@ export interface paths {
             'application/json': components['schemas']['ItemWindow'];
           };
         };
-        /** @description Bad request, an unregistered project, or a window or cursor that does not resolve */
+        /** @description Bad request, a window or cursor that does not resolve, or a project name several projects share (`refusal.candidates`) */
         400: {
           headers: {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['Error'];
+            'application/json':
+              | {
+                  error: string;
+                  refusal: {
+                    /** @enum {string} */
+                    code: 'project_ambiguous';
+                    message: string;
+                    candidates: {
+                      id: string;
+                      name: string;
+                    }[];
+                  };
+                }
+              | components['schemas']['Error'];
+          };
+        };
+        /** @description No project matches `project` */
+        404: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': {
+              error: string;
+              refusal: {
+                /** @enum {string} */
+                code: 'unknown_project';
+                message: string;
+              };
+            };
           };
         };
         /** @description Server error */
