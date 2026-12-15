@@ -117,6 +117,18 @@ describe('parseWorkflow', () => {
     }
   );
 
+  it('names every removed loop field once and states the replacement once', () => {
+    const error = parseError(
+      withNodes(
+        `  - id: iterate\n${loopBodies[0][1]}      interactive: true\n      gate_message: Feedback?\n`
+      )
+    );
+    expect(error).toContain(
+      "Node 'iterate': 'loop.interactive' and 'loop.gate_message' were removed in 0.20"
+    );
+    expect(error.split("'$LOOP_PREV.<id>.output.text'").length - 1).toBe(1);
+  });
+
   // The loader and the HTTP routes share `isValidWorkflowName`: a name the routes refuse does not load.
   it.each(['v1..2', '.hidden', 'a/b/c', 'a\\b'])('refuses the unaddressable name %s', name => {
     const result = parseWorkflow(

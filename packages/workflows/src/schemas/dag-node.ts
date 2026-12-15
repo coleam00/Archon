@@ -238,11 +238,11 @@ const LAUNCH_ONLY_ON_INCLUDE: ReadonlyMap<string, string> = new Map([
   ],
 ]);
 
-/** `a`, `a or b`, `a, b or c`. */
-function joinOr(items: readonly string[]): string {
+/** `a`, `a <word> b`, `a, b <word> c`. */
+function joinList(items: readonly string[], word: 'or' | 'and'): string {
   return items.length <= 1
     ? (items[0] ?? '')
-    : `${items.slice(0, -1).join(', ')} or ${items[items.length - 1]}`;
+    : `${items.slice(0, -1).join(', ')} ${word} ${items[items.length - 1]}`;
 }
 
 /**
@@ -567,33 +567,40 @@ const INTERACTIVE_LOOP_REPLACEMENT =
   'node with when: "$<id>.output.decision == \'reject\'".';
 
 /**
- * Removed fields, each with what replaces it. They are refused here, on the raw node,
+ * Removed fields, grouped by what replaces them. They are refused here, on the raw node,
  * because the node and loop schemas' `.shape` feed the known-keys tables and the OpenAPI
  * rendering, so a removed field cannot carry a refusing schema of its own; without this
  * check it would only warn as an unknown key and the node would load as something else.
+ * A node declaring several fields of one group gets one issue naming them all, so the
+ * replacement is stated once.
  */
 const REMOVED_NODE_FIELDS: readonly {
-  path: readonly [string] | readonly [string, string];
-  message: string;
+  owner?: 'loop' | 'loop_group';
+  fields: readonly [string, ...string[]];
+  message: (names: string, plural: boolean) => string;
 }[] = [
-  { path: ['approval'], message: `was removed in 0.20; ${ATTENTION_WAIT_REPLACEMENT}` },
-  { path: ['interactive'], message: `was removed in 0.20; ${ATTENTION_WAIT_REPLACEMENT}` },
-  ...(['loop', 'loop_group'] as const).flatMap(owner =>
-    (['interactive', 'gate_message', 'signal_completes'] as const).map(field => ({
-      path: [owner, field] as const,
-      message: `was removed in 0.20; ${INTERACTIVE_LOOP_REPLACEMENT}`,
-    }))
-  ),
+  ...(['approval', 'interactive'] as const).map(field => ({
+    fields: [field] as const,
+    message: (names: string) => `${names} was removed in 0.20; ${ATTENTION_WAIT_REPLACEMENT}`,
+  })),
+  ...(['loop', 'loop_group'] as const).map(owner => ({
+    owner,
+    fields: ['interactive', 'gate_message', 'signal_completes'] as const,
+    message: (names: string, plural: boolean) =>
+      `${names} ${plural ? 'were' : 'was'} removed in 0.20; ${INTERACTIVE_LOOP_REPLACEMENT}`,
+  })),
   {
-    path: ['loop', 'until'],
-    message:
-      "the prose completion signal has been removed; declare 'loop.until_bash' (a deterministic " +
+    owner: 'loop',
+    fields: ['until'],
+    message: names =>
+      `${names} the prose completion signal has been removed; declare 'loop.until_bash' (a deterministic ` +
       "check, exit 0 = complete) or 'loop.until_field' (a declared boolean in output_format) instead.",
   },
   {
-    path: ['loop_group', 'until'],
-    message:
-      "the prose completion signal has been removed; declare 'loop_group.until_bash' instead; it " +
+    owner: 'loop_group',
+    fields: ['until'],
+    message: names =>
+      `${names} the prose completion signal has been removed; declare 'loop_group.until_bash' instead; it ` +
       "can read a body node's structured output, e.g. 'clean=$check.output.clean; [ \"$clean\" = true ]'.",
   },
 ];
@@ -603,15 +610,22 @@ function rejectRemovedFields(
   id: string,
   ctx: z.RefinementCtx
 ): void {
-  for (const { path, message } of REMOVED_NODE_FIELDS) {
-    const [key, child] = path;
-    const value = node[key];
-    const present =
-      child === undefined
-        ? Object.hasOwn(node, key)
-        : typeof value === 'object' && value !== null && Object.hasOwn(value, child);
-    if (!present) continue;
-    ctx.addIssue({ code: z.ZodIssueCode.custom, path: [...path], message, params: { nodeId: id } });
+  for (const { owner, fields, message } of REMOVED_NODE_FIELDS) {
+    const holder = owner === undefined ? node : node[owner];
+    if (typeof holder !== 'object' || holder === null) continue;
+    const present = fields.filter(field => Object.hasOwn(holder, field));
+    if (present.length === 0) continue;
+    const names = joinList(
+      present.map(field => `'${owner === undefined ? '' : `${owner}.`}${field}'`),
+      'and'
+    );
+    // The names lead the message, so the issue carries no path of its own.
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: [],
+      message: message(names, present.length > 1),
+      params: { nodeId: id },
+    });
   }
 }
 
@@ -630,7 +644,7 @@ function rejectForeignModeKeys(
       message:
         launchOnly !== undefined
           ? `is not supported on an include node: ${launchOnly}. Use a 'workflow:' node instead when you want a separate governed run.`
-          : `is only supported on ${joinOr(owners)} nodes, not on ${mode} nodes.`,
+          : `is only supported on ${joinList(owners, 'or')} nodes, not on ${mode} nodes.`,
       path: [key],
       params: { nodeId: id },
     });
@@ -648,7 +662,10 @@ function rejectTopLevelLoopSettings(
     ctx.addIssue({
       code: z.ZodIssueCode.custom,
       path: [key],
-      message: `is only honoured inside ${joinOr(owners.map(o => `'${o}:'`))}; at the top level nothing reads it.`,
+      message: `is only honoured inside ${joinList(
+        owners.map(o => `'${o}:'`),
+        'or'
+      )}; at the top level nothing reads it.`,
       params: { nodeId: id },
     });
   }

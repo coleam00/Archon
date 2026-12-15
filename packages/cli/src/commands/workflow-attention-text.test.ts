@@ -127,10 +127,10 @@ test('the list shows one entry per provider limit, naming each run it holds and 
 
 test('an unreadable item, a failed run and a lost owner say which run and what shows more', () => {
   const more = 'archon workflow get run-1';
-  const unreadable = (reason: 'malformed_gate' | 'removed_approval_gate') =>
+  const unreadable = (reason: 'paused_without_wait' | 'removed_approval_gate') =>
     opened({ ...base, kind: 'unreadable', ref: 'run-1', run: held, reason, detail: 'detail' });
-  expect(unreadable('malformed_gate')).toContain('archon workflow resume --run run-1');
-  expect(unreadable('malformed_gate')).toContain('archon workflow abandon --run run-1');
+  expect(unreadable('paused_without_wait')).toContain('archon workflow resume --run run-1');
+  expect(unreadable('paused_without_wait')).toContain('archon workflow abandon --run run-1');
   // A run an older version paused at a removed pause is offered only abandon.
   expect(unreadable('removed_approval_gate')).toContain('archon workflow abandon --run run-1');
   expect(unreadable('removed_approval_gate')).not.toContain('resume');
