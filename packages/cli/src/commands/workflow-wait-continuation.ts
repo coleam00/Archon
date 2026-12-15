@@ -142,7 +142,7 @@ export async function buildWaitResumeAttempt(
  * status also counts: another actor completed, failed, cancelled or re-paused the run after
  * this loop's last poll. The poll returns `'stop'` for the same moved row, and the loop must
  * exit the same way whichever of the two notices first. An attempt the operator asked for
- * (a fresh run, a hand `workflow resume`, an approve) has no own wait: a claim lost to a
+ * (a fresh run or a hand `workflow resume`) has no own wait: a claim lost to a
  * cancel, failure or completion leaves nothing continuing it, so it stays an error.
  */
 export function supersedingRefusal(
