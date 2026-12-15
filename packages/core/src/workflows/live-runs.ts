@@ -79,7 +79,7 @@ async function listAllRuns(
 
 /**
  * The install's runs that go on with no one answering: running, and pending ones about to
- * start. A start a hold keeps is not live, as it starts only after the lift: a waiting hand
+ * start. A start a hold keeps is not live, as it starts only after the withdrawal: a waiting hand
  * start, and a queued start, whose request id is its run's id. Paused runs are counted apart:
  * they go on only when answered.
  */

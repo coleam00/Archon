@@ -175,7 +175,7 @@ describe('resolveWorkflowAdoption', () => {
           },
         },
       })
-    ).rejects.toThrow(/recorded on branch 'impl-branch' but is now on 'other-branch'/);
+    ).rejects.toThrow(/is on 'other-branch', not its branch 'impl-branch'/);
     expect(inspectedPaths).toEqual(['/ws/repo/.worktrees/run-1']);
   });
 

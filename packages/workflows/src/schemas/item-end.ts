@@ -67,22 +67,3 @@ export class ItemEndRefusedError extends Error {
     this.name = 'ItemEndRefusedError';
   }
 }
-
-/** No item has the key in the project; ending never creates one. */
-export class ItemEndNotFoundError extends Error {
-  constructor(
-    readonly projectKey: string,
-    readonly key: string
-  ) {
-    super(`Project ${projectKey} has no item '${key}'.`);
-    this.name = 'ItemEndNotFoundError';
-  }
-}
-
-/** Nobody said who ends the item; an end records who said it. */
-export class ItemEndUnattributedError extends Error {
-  constructor() {
-    super('Say who ends the item: pass --as <name> on the CLI, or `as` in an operator request.');
-    this.name = 'ItemEndUnattributedError';
-  }
-}

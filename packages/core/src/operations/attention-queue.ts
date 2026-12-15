@@ -34,6 +34,7 @@ import { resolveCodebaseForPath } from '../services/codebase-checkout-resolver';
 import {
   ambiguousProjectNameMessage,
   resolveProjectReference,
+  unknownProjectMessage,
 } from '../services/project-reference';
 import { observeRunOwner, observeStartExecutor } from '../services/run-attention-watch';
 import {
@@ -158,9 +159,9 @@ async function unreadTriggerFiles(): Promise<TriggerFileReport[]> {
 }
 
 /**
- * The queue every operator surface lists and reads through: the CLI's attention list, the
- * operator table's deps on the CLI, the server and the chat host, and the chat attention
- * tool. It is {@link attentionQueueSource} with the install's `no_waker` item among the items
+ * The queue every operator surface lists and reads through: the CLI's attention list and the
+ * operator table's deps on the CLI and the server, which the chat agent's operation tools run
+ * over too. It is {@link attentionQueueSource} with the install's `no_waker` item among the items
  * no run holds: the due continuations a wake pass would take, while the wakers' records
  * prove none can pass (`wakerAbsence`). So a ref one surface lists, every other reads. The
  * attention stream (`--watch`) reads `attentionQueueSource` and carries no `no_waker`.
@@ -210,26 +211,26 @@ export type ProjectSpecLookup =
   | { kind: 'not_found' };
 
 /**
- * What `--project <id|name|key>` names: a registered codebase by id, then by name, then a
- * project key with no codebase row, which is how an unregistered directory's project is
- * named. A name two codebases share is ambiguous rather than guessed.
+ * What `--project <id|name|key>` names: a registered codebase by id, then by name, then by its
+ * own project key (which differs from its name for a folder or `_local` project, and is what
+ * Archon prints back as `--project`), then a project key with no codebase row, which is how an
+ * unregistered directory's project is named. A name or key two codebases share is ambiguous
+ * rather than guessed.
  */
 export async function projectRefOf(
   codebases: Pick<IWorkflowHostStore['codebases'], 'listCodebases'>,
   spec: string
 ): Promise<ProjectSpecLookup> {
-  const reference = resolveProjectReference(await codebases.listCodebases(), spec);
+  const registered = await codebases.listCodebases();
+  const reference = resolveProjectReference(registered, spec);
   if (reference.kind === 'found')
     return { kind: 'found', project: projectRefForCodebase(reference.project) };
   if (reference.kind === 'ambiguous') return reference;
-  if (stateProjectKeySchema.safeParse(spec).success)
-    return { kind: 'found', project: projectRef(spec, null) };
-  return { kind: 'not_found' };
-}
-
-/** The message for a project spec that names no project. */
-export function unknownProjectMessage(spec: string): string {
-  return `No project matches '${spec}'. Pass a codebase id, a codebase name, or a project key.`;
+  if (!stateProjectKeySchema.safeParse(spec).success) return { kind: 'not_found' };
+  const byKey = registered.filter(codebase => projectRefForCodebase(codebase).key === spec);
+  if (byKey.length > 1) return { kind: 'ambiguous', candidates: byKey };
+  const [keyed] = byKey;
+  return { kind: 'found', project: keyed ? projectRefForCodebase(keyed) : projectRef(spec, null) };
 }
 
 /** {@link projectRefOf}, throwing when the spec names no one project. */
@@ -242,7 +243,7 @@ export async function resolveAttentionProject(
   throw new Error(
     lookup.kind === 'ambiguous'
       ? ambiguousProjectNameMessage(spec, lookup.candidates)
-      : unknownProjectMessage(spec)
+      : unknownProjectMessage(spec, { byKey: true })
   );
 }
 

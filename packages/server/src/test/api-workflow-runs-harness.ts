@@ -367,7 +367,7 @@ type MockCodebase = {
 export const mockGetCodebase = mock(async (_id: string) => null as null | MockCodebase);
 
 export const mockListCodebases = mock(
-  async (): Promise<unknown[]> => [{ default_cwd: '/tmp/project' }]
+  async (): Promise<unknown[]> => [{ name: 'project', default_cwd: '/tmp/project' }]
 );
 mock.module('@archon/core/db/codebases', () => ({
   listCodebases: mockListCodebases,
@@ -501,17 +501,9 @@ mock.module('@archon/core/db/holds', () => ({
 }));
 type ItemRulingsDb = typeof import('@archon/core/db/item-rulings');
 export const mockListItemRulings = mock<ItemRulingsDb['listItemRulings']>(async () => []);
-export const mockRecordItemRuling = mock<ItemRulingsDb['recordItemRuling']>(
-  unexpected('recordItemRuling')
-);
-export const mockWithdrawItemRuling = mock<ItemRulingsDb['withdrawItemRuling']>(
-  unexpected('withdrawItemRuling')
-);
 mock.module('@archon/core/db/item-rulings', () => ({
   ...unusedItemRulings,
   listItemRulings: mockListItemRulings,
-  recordItemRuling: mockRecordItemRuling,
-  withdrawItemRuling: mockWithdrawItemRuling,
 }));
 mock.module('@archon/core/db/item-merges', () => ({
   ...unusedItemMerges,
@@ -522,12 +514,10 @@ mock.module('@archon/core/db/item-landings', () => ({
   getItemLanding: mock(async () => null),
 }));
 type ItemEndsDb = typeof import('@archon/core/db/item-ends');
-export const mockRecordItemEnd = mock<ItemEndsDb['recordItemEnd']>(unexpected('recordItemEnd'));
 export const mockGetHoldingItemEnd = mock<ItemEndsDb['getHoldingItemEnd']>(async () => null);
 mock.module('@archon/core/db/item-ends', () => ({
   ...unusedItemEnds,
   getHoldingItemEnd: mockGetHoldingItemEnd,
-  recordItemEnd: mockRecordItemEnd,
 }));
 
 type ItemLinksDb = typeof import('@archon/core/db/item-links');
@@ -644,6 +634,11 @@ import { registerServerRoutes } from '../server-routes';
 import { NO_PLATFORM_ADAPTERS } from '../platform-adapters';
 import type { AttentionRouter } from '../services/attention-router';
 import { WebPushDestination } from '../services/web-push';
+import { serverOperatorDeps } from '../services/operator-deps';
+import type {
+  WorkflowResumePlatform,
+  WorkflowResumePlatforms,
+} from '../services/workflow-resume-service';
 
 // ---------------------------------------------------------------------------
 // Test fixtures
@@ -654,7 +649,9 @@ export * from './api-workflow-runs-fixtures';
 export function makeApp(
   lockManager?: ConversationLockManager,
   /** Whether the server's continuation scheduler wakes due runs, as `--no-wake` unsets it. */
-  wakes = false
+  wakes = false,
+  /** The chat platforms the server hosts besides Web chat. */
+  chatPlatforms: WorkflowResumePlatforms = new Map()
 ): {
   app: OpenAPIHono;
   mockWebAdapter: WebAdapter;
@@ -688,7 +685,16 @@ export function makeApp(
     githubAppAuthProvider: null,
     webhookSources: undefined,
     drainQueuedStarts: async () => ({ hostIds: [], failures: [] }),
-    wakes,
+    operatorDeps: serverOperatorDeps({
+      platforms: new Map<string, WorkflowResumePlatform>([
+        ...chatPlatforms,
+        ['web', mockWebAdapter],
+      ]),
+      webAdapter: mockWebAdapter,
+      drainQueuedStarts: async () => ({ hostIds: [], failures: [] }),
+      wakes,
+      appVersion: 'test',
+    }),
     webDistPath: join(TEST_WORKTREE, 'no-web-ui'),
     commit: undefined,
   });

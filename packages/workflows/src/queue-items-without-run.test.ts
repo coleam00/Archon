@@ -5,6 +5,7 @@ import {
   askQueueItem,
   noWakerItems,
   refusedStartItems,
+  runFailedItems,
   stoppedQueueItem,
   unreadTriggerFilesItems,
 } from './queue-items-without-run';
@@ -13,6 +14,9 @@ import { attentionItemWithoutRunLines } from './attention-text';
 import { projectRef } from './project-ref';
 import { itemStoppedMetadata } from './schemas/run-metadata';
 import type { StoredItemAsk } from './schemas/item-ask';
+import type { ItemEnd } from './schemas/item-end';
+import type { ItemStart } from './schemas/item-role';
+import type { RefusedStart } from './resource-start-store';
 import type { WorkflowRun } from './schemas/workflow-run';
 
 describe('an ask as a queue item', () => {
@@ -213,6 +217,8 @@ describe('a refused restart', () => {
         },
       ],
       getItemPriority: async () => null,
+      getHoldingItemEnd: async () => null,
+      listItemStarts: async () => [],
     });
     if (item === undefined) throw new Error('The refused restart is not listed.');
     expect(item.start.reasonText).toBe(`preparing its launch failed: ${problem}`);
@@ -223,5 +229,134 @@ describe('a refused restart', () => {
     expect(lines).toContain('restart it again: archon workflow restart --run run-1');
     for (const trigger of ['trigger retry', 'binding restart', 'trigger file', 'fires again'])
       expect(lines).not.toContain(trigger);
+  });
+});
+
+describe('a refused start on an ended item', () => {
+  const refused = (receiptId: string, item: RefusedStart['item']): RefusedStart => ({
+    receiptId,
+    bindingId: 'build',
+    hostId: 'host',
+    workflow: 'build',
+    itemKey: item?.key ?? 'ITEM-0',
+    refusal: { reason: 'no_default_provider' },
+    refusedAt: '2026-12-14T10:00:00.000Z',
+    causedBy: null,
+    restartOf: null,
+    retryable: true,
+    codebase: null,
+    item,
+  });
+  const ended = { id: 'item-1', projectKey: 'acme/web', key: 'ITEM-1' };
+  const end: ItemEnd = {
+    kind: 'ended',
+    id: 'end-1',
+    reason: 'Nothing more.',
+    at: '2026-12-14T11:00:00.000Z',
+    via: 'cli',
+    by: { declared: 'ops' },
+    fromRun: null,
+  };
+  const step: ItemStart = {
+    phase: 'queued',
+    requestId: 'request-1',
+    workflow: 'build',
+    receivedAt: null,
+    cause: null,
+    role: 'step',
+  };
+
+  test('leaves attention while the end that saw it holds, and shows again once a step opens the item', async () => {
+    let starts: ItemStart[] = [];
+    const store = {
+      listRefusedStarts: async () => [refused('on-ended', ended), refused('on-none', null)],
+      getItemPriority: async () => null,
+      getHoldingItemEnd: async (itemId: string) => (itemId === ended.id ? end : null),
+      listItemStarts: async () => starts,
+    };
+    const refs = async (): Promise<string[]> =>
+      (await refusedStartItems(store)).map(item => item.start.receiptId);
+    // A start on no item record has no end, so it stays.
+    expect(await refs()).toEqual(['on-none']);
+    // A start refused after the end is news the end did not see: it is listed.
+    const after = { ...refused('after-end', ended), refusedAt: '2026-12-15T09:00:00.000Z' };
+    store.listRefusedStarts = async () => [refused('on-ended', ended), after];
+    expect(await refs()).toEqual(['after-end']);
+    store.listRefusedStarts = async () => [refused('on-ended', ended), refused('on-none', null)];
+    starts = [step];
+    expect(await refs()).toEqual(['on-ended', 'on-none']);
+  });
+
+  test("offers the end that hides it, naming the item's project and key", async () => {
+    const [item] = await refusedStartItems({
+      listRefusedStarts: async () => [refused('receipt-1', ended)],
+      getItemPriority: async () => null,
+      getHoldingItemEnd: async () => null,
+      listItemStarts: async () => [],
+    });
+    if (item === undefined) throw new Error('The refused start is not listed.');
+    expect(attentionItemWithoutRunLines(item).join('\n')).toContain(
+      'or, when nothing more will happen on item ITEM-1, end it, which takes this out of attention until work opens the item: archon item end --project acme/web --item ITEM-1 --reason <why> --as <name>'
+    );
+  });
+});
+
+describe('a failed run whose stop reason asks for a fix and a resume', () => {
+  const failedRun = (
+    reason: string,
+    record: Pick<WorkflowRun, 'working_path' | 'files_retired_at'>
+  ): WorkflowRun => ({
+    origin: null,
+    id: 'run-9',
+    workflow_name: 'build',
+    conversation_id: null,
+    parent_conversation_id: null,
+    codebase_id: null,
+    status: 'failed',
+    outcome: null,
+    completed_outcome: null,
+    user_message: '',
+    // The error says nothing of a resume: only the recorded stop reason decides.
+    metadata: { error: 'boom', stop_reason: { reason } },
+    active_phase_started_at: null,
+    started_at: new Date('2026-12-14T10:00:00.000Z'),
+    completed_at: new Date('2026-12-14T11:00:00.000Z'),
+    last_activity_at: null,
+    user_id: null,
+    parent_run_id: null,
+    adopted_from_run_id: null,
+    output_root: null,
+    checkout_baseline: null,
+    item_id: null,
+    ...record,
+  });
+  const failedOf = async (run: WorkflowRun) => {
+    const [item] = await runFailedItems({
+      listRunFailures: async () => [run],
+      listEventsForRuns: async () => new Map(),
+      getItem: async () => null,
+      getItemPriority: async () => null,
+      getCodebase: async () => null,
+      getHoldingItemEnd: async () => null,
+      listItemLinks: async () => [],
+      getItemMerge: async () => null,
+      listItemStarts: async () => [],
+    });
+    if (item === undefined || !('kind' in item)) throw new Error('The failed run is not listed.');
+    return item.failed;
+  };
+  const kept = { working_path: '/w/run-9', files_retired_at: null };
+
+  test('is marked when its record accepts a resume', async () => {
+    expect(await failedOf(failedRun('checkout_off_branch', kept))).toEqual({
+      error: 'boom',
+      resumeAfterFix: true,
+    });
+  });
+
+  test('is not marked once its files are retired, nor for another stop reason', async () => {
+    const retired = { ...kept, files_retired_at: new Date('2026-12-15T00:00:00.000Z') };
+    expect(await failedOf(failedRun('checkout_off_branch', retired))).toEqual({ error: 'boom' });
+    expect(await failedOf(failedRun('unhandled_error', kept))).toEqual({ error: 'boom' });
   });
 });

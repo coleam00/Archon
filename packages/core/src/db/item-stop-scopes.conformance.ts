@@ -205,7 +205,7 @@ export function describeSqlItemStopScopeConformance(makeHarness: () => Promise<H
         kind: 'depends_on',
         ...byCli,
       });
-      await harness.store.endItemLink({ linkId: ended.link.id, projectKey, ...byCli });
+      await harness.store.withdrawItemLink({ linkId: ended.link.id, projectKey, ...byCli });
       await harness.store.recordItemLink({
         projectKey,
         fromKey: 'pr-1',
@@ -275,7 +275,7 @@ export function describeSqlItemStopScopeConformance(makeHarness: () => Promise<H
       expect(await affected(f)).toEqual([c, d, e, f].sort());
       // An ended link reaches nothing: g once depended on b.
       const ended = await link('g', 'b', 'depends_on');
-      await harness.store.endItemLink({
+      await harness.store.withdrawItemLink({
         linkId: ended.id,
         projectKey,
         via: 'cli',

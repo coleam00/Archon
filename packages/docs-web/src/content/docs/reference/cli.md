@@ -15,7 +15,7 @@ sidebar:
 
 Install Archon and add a provider; see the [Quickstart](/getting-started/quick-start/). From a source checkout, run `bun run cli` in the repository, or `bun link` inside `packages/cli` to put `archon` on your PATH; see [Installation](/getting-started/installation/#from-source).
 
-The `workflow` subcommands, except `attention`, `answer`, `withdraw`, `cancel`, `resume`, `notice`, `test`, `types`, `wake`, `signal`, the run reads `get`, `logs`, `artifacts` and `wait <run-id>`, and the `--item-of` forms of `runs`, `link`, `merged`, `landing` and `title`, plus `complete`, `validate` and `setup --scope project`, run inside a git repository; a subdirectory resolves to the repository root. A non-git directory also works when it is a registered [folder project](/guides/multi-repo-projects/), or on first use with `--folder`, which registers it and runs in place. The run reads take a full run id from any directory; a short id prefix resolves only in the directory's registered project or the one `--chat-project-id` selects. `wait --item` still needs a project. Every other command works from any directory. See [Working directory](#working-directory) for how the project is resolved.
+The `workflow` subcommands, except `attention`, `answer`, `withdraw`, `cancel`, `resume`, `notice`, `test`, `types`, `wake`, `signal`, the run reads `get`, `logs`, `artifacts` and `wait <run-id>`, and the `--item-of` form of `runs`, plus `complete`, `validate` and `setup --scope project`, run inside a git repository; a subdirectory resolves to the repository root. A non-git directory also works when it is a registered [folder project](/guides/multi-repo-projects/), or on first use with `--folder`, which registers it and runs in place. The run reads take a full run id from any directory; a short id prefix resolves only in the directory's registered project or the one `--chat-project-id` selects. `wait --item` still needs a project. Every other command works from any directory. See [Working directory](#working-directory) for how the project is resolved.
 
 ## Setup and maintenance
 
@@ -290,7 +290,7 @@ the store open comes last, and it changes neither `archon.db` nor its write-ahea
 | `copy_failed` | The backup's database does not copy, or its copy's `quick_check` did not print `ok` (`verdict` holds what it found): pick another backup |
 | `server_running` | `archon serve` runs for this home (`pid`, `port`): stop it, wait 10 seconds for its waker to count as gone, then run restore again |
 | `waker_may_run` | A waker may still open the store; `record` says which record keeps it possible (`job`, `once`, `watch`, `unreadable`) and `path` where it is |
-| `install_held` | The install hold is set (`setBy`, `setAt`) and restore cannot tell whether its setter still runs; once it does not, run `archon hold lift` |
+| `install_held` | The install hold is set (`setBy`, `setAt`) and restore cannot tell whether its setter still runs; once it does not, run `archon hold withdraw` |
 | `runs_live` | Runs go on in a process that holds the store; `runs` names each, `live` or `waiting` on a hold. Wait for them, or settle a run whose process is gone with `archon workflow abandon` |
 | `store_in_use` | A process has the store open that no server, waker or run record names, such as a server whose record did not write or a command still running: stop it |
 | `store_unreadable` | The home's database does not open, so restore cannot read its runs: move `archon.db`, `archon.db-wal` and `archon.db-shm` aside yourself, then run again |
@@ -522,12 +522,12 @@ Update a source, quick-installer or Homebrew install without breaking running wo
 
 Run it on a source install from its checkout: Archon reads its settings from the directory you run it in, so from anywhere else it refuses. On a quick-installer or Homebrew install, run it where you run archon; the checks run in that directory.
 
-1. **preflight** only reads: it opens the database read-only (a SQLite database that does not exist yet stays absent) and writes no startup files in the home. It resolves the target first: an install already there is reported as such and nothing more is asked or done, except on a Homebrew install whose install hold is set. Then an earlier update may have stopped after the code changed (brew can relink archon and then fail) without its recovery having run, so the update changes nothing, leaves the hold, and prints that recovery (the move's own steps at the target, such as the plugin commands, every check and the wake job's status) and the lift, as a stopped update does. Otherwise it refuses PostgreSQL without `--database-backed-up`, a wake job the scheduler has not loaded, a wake job whose definition runs another installation than the one being updated (the job belongs to the home, so another copy of Archon sharing it, such as a second checkout at the same commit, can own it: remove it, then install it from this archon), and a trigger file that does not read. A database last opened by another Archon version is refused rather than upgraded. Last, it reads the install hold, the live runs and a running `archon serve`.
+1. **preflight** only reads: it opens the database read-only (a SQLite database that does not exist yet stays absent) and writes no startup files in the home. It resolves the target first: an install already there is reported as such and nothing more is asked or done, except on a Homebrew install whose install hold is set. Then an earlier update may have stopped after the code changed (brew can relink archon and then fail) without its recovery having run, so the update changes nothing, leaves the hold, and prints that recovery (the move's own steps at the target, such as the plugin commands, every check and the wake job's status) and the withdrawal, as a stopped update does. Otherwise it refuses PostgreSQL without `--database-backed-up`, a wake job the scheduler has not loaded, a wake job whose definition runs another installation than the one being updated (the job belongs to the home, so another copy of Archon sharing it, such as a second checkout at the same commit, can own it: remove it, then install it from this archon), and a trigger file that does not read. A database last opened by another Archon version is refused rather than upgraded. Last, it reads the install hold, the live runs and a running `archon serve`.
    - Source: it reads git status without refreshing the index and moves no git ref or object into the checkout, and refuses a checkout with local changes. `--ref` names a commit the checkout already knows; without it, the upstream of the checkout's branch is read from its remote with `git ls-remote`, and its objects are fetched into a scratch object directory that is removed afterwards, so the checkout gets them, with its remote-tracking ref, only in the **fast-forward** step. A detached HEAD, or a branch with no upstream, needs `--ref`. A target that is not a fast-forward of the checkout is refused.
    - Quick installer: `--ref` names a release tag such as `v0.20.0`; without it, the latest release is read from GitHub. A release older than the running binary is refused: `archon update` does not go back. `archon update` never elevates: a directory the binary sits in that this user cannot write, such as `/usr/local/bin` from the installer's `sudo` path, is refused before anything is held or downloaded, and the refusal names the installer at the target release (`VERSION`, `INSTALL_DIR`, `SKIP_CHECKSUM=false` and the installed providers, an empty selection included, so nothing the shell inherited skips verification or adds providers), which asks for `sudo` itself, followed by the first-party plugin updates. It reads the installed plugins: the maintained providers and the other `coleam00/Archon` binary plugins (the GitHub forge, Slack) are brought to the new release, and any other plugin is listed and left as it is.
    - Homebrew: it reads the formula `coleam00/archon/archon` with `brew info --json=v2`, using the `brew` of the Homebrew prefix archon is installed under, and refuses a prefix without `brew`, a pinned formula, a running archon Homebrew does not link, `--ref` (Homebrew installs only its formula's version), and a wake job that runs the versioned file the upgrade removes rather than `<prefix>/bin/archon`. Then it runs `brew update`, a dry run included, and reads the target from the refreshed formula: the install is current when the keg brew links is the keg of the formula's stable version, so a formula revision of the same release (keg `<version>_<revision>`) is upgraded too. `brew update` refreshes Homebrew's formula data and changes nothing installed; when it fails, the update stops with nothing changed. Brew's outcome is read from its exit status and its JSON, never from its text. It reads the installed plugins as the quick installer does.
 2. **download** (quick installer) downloads the release's archon asset for this machine, checks it against the release's `checksums.txt`, writes it beside the executable as `.archon-update-<pid>` and runs its `version` with a scratch `ARCHON_HOME`, so the live home's `install.json` never names a binary that was not swapped in. A missing asset, a checksum that does not match, or a binary that does not run here stops the update with nothing changed: no hold, no backup, the executable as it was. Nothing skips the check.
-3. **hold** opens the install for writes and sets the install hold, like `archon hold set`. A hold that is already set is kept, and this update will not lift it.
+3. **hold** opens the install for writes and sets the install hold, like `archon hold set`. A hold that is already set is kept, and this update will not withdraw it.
 4. **drain** waits up to `--wait-minutes` for live runs to end on their own. A run is live while it is `running` or `pending`; a start the hold keeps, such as a waiting hand start or a queued start, is not. Paused runs stay paused. Nothing is cancelled.
 5. **backup** backs up the install into `--backup-dir` as [`archon home backup`](#home-backup) does: a new `archon-backup-<time>/` directory with the database copy, the operator-owned files and a manifest, which records the version the update started from. A copy whose `PRAGMA quick_check` does not print `ok`, or a backup the operation refuses (a `--backup-dir` inside the home among them), stops the update. Then the update checks once more that no run is live.
 6. The code moves.
@@ -537,10 +537,10 @@ Run it on a source install from its checkout: Archon reads its settings from the
 7. **doctor**, **trigger-check** and **validate** run `archon doctor`, `archon trigger check` and `archon validate workflows` on the new code: in the checkout (source) or the directory you ran the update from (quick installer, Homebrew), and, for each pack source, in the project its binding launches in. A source install also validates the checkout's own workflows. Every check runs; its exit code decides it.
 8. **wake-definition** runs only for a wake job whose definition an earlier version installed, without a launch key ([wake timers](#wake-timers)): it runs the new code's `workflow wake schedule install --interval <the job's interval>`, which adds the key and keeps the job's command, `PATH` and interval. Its watch could otherwise never write a record the update counts.
 9. **wake-restart** waits until the installed job's own watch passes a wake on the updated archon: its watch exits when the code changes, its scheduler starts it again, and the new watch's record names the definition's launch key, this installation and the new revision. A watch started by hand, a pass of a definition since replaced, a failed wake pass, or a record that shows only the watch's retention pass keeps it waiting, up to two minutes from when the code moved or the definition was upgraded. `workflow wake schedule status` gives the same verdict as `passesHere`.
-10. **lift** lifts the hold, only when this update set it, every step passed, and the hold is still the one it set (by the set id the hold recorded when this update set it). The lift is the update's last write.
-11. **start-held** starts what the hold kept, like `archon hold lift`. If a host does not drain, the hold is already lifted; the step names the `archon trigger drain` command to run.
+10. **withdraw** withdraws the hold, only when this update set it, every step passed, and the hold is still the one it set (by the set id the hold recorded when this update set it). The withdrawal is the update's last write.
+11. **start-held** starts what the hold kept, like `archon hold withdraw`. If a host does not drain, the hold is already withdrawn; the step names the `archon trigger drain` command to run.
 
-When a step before the lift fails, the hold this update set stays set, and the report names the step and what to do next. Every command it names is the argv the update ran, in the directory it ran in, quoted for your shell (sh, or PowerShell on Windows); on a source install that argv is Bun running the checkout's `packages/cli/src/cli.ts`, on a quick-installer install the updated executable by its path, and on a Homebrew install `<prefix>/bin/archon`, so another archon on `PATH` cannot stand in for it. Whether the code moved is read from the installed revision (the checkout's commit, or the file the executable path leads to), not from which step failed: brew can relink archon and then fail. If the code did not move, fix the failure, lift the hold with `archon hold lift`, and run `archon update` again (an update run under a hold it did not set keeps that hold). If it already moved, the report prints what is left to run as one block (the dependency install, `brew upgrade` again when it did not pass, or the plugin commands, each check that did not pass, the wake job's definition upgrade, the wake job's status), and on a quick-installer install a second block that goes back to the old version (the old binary back over the executable, then the plugins at its version). Each block runs its commands in order and stops at the first that fails: an `&&` chain in sh, and in PowerShell a script block that stops on a cmdlet's error or a nonzero exit code. Lift the hold only once each passes, and only once `workflow wake schedule status` says the job's own watch passed a wake on this archon; the report prints the lift, too, as a block that runs in the update's directory, because the CLI reads its project's settings, `DATABASE_URL` included, from where it runs. `archon update` never restarts `archon serve` or an archon process you started by hand, such as `workflow wake --watch`; it names them so you can restart them.
+When a step before the withdrawal fails, the hold this update set stays set, and the report names the step and what to do next. Every command it names is the argv the update ran, in the directory it ran in, quoted for your shell (sh, or PowerShell on Windows); on a source install that argv is Bun running the checkout's `packages/cli/src/cli.ts`, on a quick-installer install the updated executable by its path, and on a Homebrew install `<prefix>/bin/archon`, so another archon on `PATH` cannot stand in for it. Whether the code moved is read from the installed revision (the checkout's commit, or the file the executable path leads to), not from which step failed: brew can relink archon and then fail. If the code did not move, fix the failure, withdraw the hold with `archon hold withdraw`, and run `archon update` again (an update run under a hold it did not set keeps that hold). If it already moved, the report prints what is left to run as one block (the dependency install, `brew upgrade` again when it did not pass, or the plugin commands, each check that did not pass, the wake job's definition upgrade, the wake job's status), and on a quick-installer install a second block that goes back to the old version (the old binary back over the executable, then the plugins at its version). Each block runs its commands in order and stops at the first that fails: an `&&` chain in sh, and in PowerShell a script block that stops on a cmdlet's error or a nonzero exit code. Withdraw the hold only once each passes, and only once `workflow wake schedule status` says the job's own watch passed a wake on this archon; the report prints the withdrawal, too, as a block that runs in the update's directory, because the CLI reads its project's settings, `DATABASE_URL` included, from where it runs. `archon update` never restarts `archon serve` or an archon process you started by hand, such as `workflow wake --watch`; it names them so you can restart them.
 
 On a Docker install, `archon update` reads and changes nothing and prints the commands that update it, from [Updating Archon](/getting-started/updating/#docker), for both Compose and a container started with `docker run`. Archon's image is recognised by `ARCHON_INSTALL_KIND=docker`, which its Dockerfile sets.
 
@@ -561,7 +561,7 @@ archon update --ref v0.20.0                               # quick installer: a n
 | `--workflow-source <path>` | Also validate the workflows of this pack source |
 | `--json` | Print the report as one JSON object |
 
-It exits 0 when the install was updated and every step passed, or was already at the target (on Homebrew, with no hold set), and 1 otherwise. With `--json` the report has `ok`, `dryRun`, `installKind`, `from` and `target` (commits on a source install, versions on a quick-installer install, and on a Homebrew install keg versions, `<version>` or `<version>_<revision>`), `targetRef` (the ref or upstream, or the release tag), `hold` (`before`, `setByThisUpdate` and `liftedByThisUpdate`), `steps` (each with `name`, `status` of `done`, `failed`, `skipped` or `planned`, `summary`, and for a command the tail of its output as `output`), `restart` (`{ "kind": "serve", "pid", "port" }` for a running server, and always `{ "kind": "hand-started" }` for the archon processes you started yourself) and `message`. A source install's report adds `checkout`; a quick-installer install's adds `executable` and `previous` (where the old binary is kept, `null` until the swap); a Homebrew install's adds `executable` (`<prefix>/bin/archon`) and `formula`. Once the code moved and the update stopped, or a Homebrew install is at the target under a hold, `recovery` holds the blocks the message prints, as data: `retry` and `back` (`null` on a source or Homebrew install), each an ordered list of `{ "argv", "cwd" }` (every step names its directory), with `"kind": "cmdlet"` on a PowerShell cmdlet step; it is `null` otherwise. On a Docker install it has `ok: false`, `installKind`, `instead` (the commands to run) and `message`. The report is printed only.
+It exits 0 when the install was updated and every step passed, or was already at the target (on Homebrew, with no hold set), and 1 otherwise. With `--json` the report has `ok`, `dryRun`, `installKind`, `from` and `target` (commits on a source install, versions on a quick-installer install, and on a Homebrew install keg versions, `<version>` or `<version>_<revision>`), `targetRef` (the ref or upstream, or the release tag), `hold` (`before`, `setByThisUpdate` and `withdrawnByThisUpdate`), `steps` (each with `name`, `status` of `done`, `failed`, `skipped` or `planned`, `summary`, and for a command the tail of its output as `output`), `restart` (`{ "kind": "serve", "pid", "port" }` for a running server, and always `{ "kind": "hand-started" }` for the archon processes you started yourself) and `message`. A source install's report adds `checkout`; a quick-installer install's adds `executable` and `previous` (where the old binary is kept, `null` until the swap); a Homebrew install's adds `executable` (`<prefix>/bin/archon`) and `formula`. Once the code moved and the update stopped, or a Homebrew install is at the target under a hold, `recovery` holds the blocks the message prints, as data: `retry` and `back` (`null` on a source or Homebrew install), each an ordered list of `{ "argv", "cwd" }` (every step names its directory), with `"kind": "cmdlet"` on a PowerShell cmdlet step; it is `null` otherwise. On a Docker install it has `ok: false`, `installKind`, `instead` (the commands to run) and `message`. The report is printed only.
 
 ### `telemetry`
 
@@ -794,11 +794,11 @@ A real run prints a JSON payload only with `--detach`. Without it, `--json` supp
 | `--branch`, `-b <name>` | Branch name for the worktree; reuses a healthy active task worktree registered in Archon for the project and branch, or a usable checkout at the configured target path. If another path holds the branch and was not reused, check for a live Archon run before freeing it and retrying. A worktree created for a named branch is never removed when the run ends; `isolation cleanup --merged` removes it |
 | `--from <branch>`, `--from-branch <branch>` | Start point for the new worktree only. An existing worktree whose history lacks it is refused, not reused; see [Where the run executes](#where-the-run-executes). Unlike `--base`, it does not change the PR target. |
 | `--base-branch <name>` | Choose the project base branch on first registration; [`project set`](#project-set) changes it on a registered project. Omit to follow the remote default at use time; no prompt. Rejected for folder projects, existing projects, adoption/supersedes, dry runs, and every subcommand other than `workflow run`, [`project add`](#project-add) and `project set`. A reachable remote must advertise the branch. With `--base`, this flag stores the project choice while `--base` overrides only this dispatch. |
-| `--base <branch>` | Per-dispatch base override, inherited by fresh shared-checkout children. Sets **both** the worktree cut-from **and** the PR target (`$BASE_BRANCH`), and outranks the item's [landing branch](#workflow-landing), `worktree.baseBranch` in config and the codebase default; see [Base branch precedence](#base-branch-precedence) below. The branch **must already exist on the remote** (in a repository with no remote, as a local branch); a missing one is a hard error, not a fallback. Combine with `--from` to drive the two separately. Rejected with `--no-worktree`, `--folder`, and workflows pinning `worktree.enabled: false`. |
+| `--base <branch>` | Per-dispatch base override, inherited by fresh shared-checkout children. Sets **both** the worktree cut-from **and** the PR target (`$BASE_BRANCH`), and outranks the item's [landing branch](#landing), `worktree.baseBranch` in config and the codebase default; see [Base branch precedence](#base-branch-precedence) below. The branch **must already exist on the remote** (in a repository with no remote, as a local branch); a missing one is a hard error, not a fallback. Combine with `--from` to drive the two separately. Rejected with `--no-worktree`, `--folder`, and workflows pinning `worktree.enabled: false`. |
 | `--project <id\|name>` | Bind a fresh run to an existing registered repository by ID or exact name (for example `owner/repo`); see `archon project list`. Folder projects are unsupported. See `archon workflow run --help` for incompatible flags. |
 | `--no-worktree` | Run directly in the live checkout, without isolation |
 | `--folder` | Register the current directory, git or not, as a folder project on first use and run in place, without a worktree. Rejects `--branch`, `--from` and `--base`. |
-| `--container` | Run a **folder project** inside an overlay-isolated Docker container instead of in place (writes land in an overlay, not the live root, until the run's [write-back attention wait](/guides/container-isolation/#running) is answered `apply` and the run resumes). Folder-only; a repo project errors. Requires the runner image (`bun run build:runner-image`). Normal gate pauses `docker stop` the container; `workflow answer --ref` records the decision, and `workflow resume` rediscovers and restarts it after resume admission. Failed resume setup marks the run failed. Failed setup or suspension can leave its container running and consuming resources; see [Pause economics](/guides/container-isolation/#pause-economics). See the [Container isolation guide](/guides/container-isolation/) and [configuration](/reference/configuration/#container-isolation-folder-projects). |
+| `--container` | Run a **folder project** inside an overlay-isolated Docker container instead of in place (writes land in an overlay, not the live root, until the run's [write-back attention wait](/guides/container-isolation/#running) is answered `apply` and the run resumes). Folder-only; a repo project errors. Requires the runner image (`bun run build:runner-image`). Normal pauses `docker stop` the container; `workflow answer --ref` records the decision, and `workflow resume` rediscovers and restarts it after resume admission. Failed resume setup marks the run failed. Failed setup or suspension can leave its container running and consuming resources; see [Pause economics](/guides/container-isolation/#pause-economics). See the [Container isolation guide](/guides/container-isolation/) and [configuration](/reference/configuration/#container-isolation-folder-projects). |
 | `--input <name>=<value>` | Supply one value for the workflow's declared `inputs:`. **Repeat the flag per input.** Splits on the first `=`, so the value may itself contain `=`; `--input name=` supplies an empty string. Omitted inputs take their declared `default:`. A missing **required** input or an **undeclared** name is refused before any worktree, clone, or AI cost, through the same contract a composing `with:` map goes through. Works with `--dry-run` (inputs resolve exactly as in a real run). A continuation (`workflow resume`, `answer`) keeps the inputs recorded on the run and refuses `--input`. A value that looks like a path stays that string; for a large value, use `--input-file`. See [Running a workflow that declares inputs](/reference/workflow-language/#running-a-workflow-that-declares-inputs). |
 | `--input-file <name>=<path>` | Supply one declared input from a file. **Repeat the flag per input.** The value is the file's exact contents read as UTF-8, trailing newline included (unlike `$(cat file)`), and the run records it exactly as it would record the same value given with `--input`. A relative path resolves from `--cwd`, like `--config`. A missing or unreadable file is refused before any worktree, clone, or AI cost, naming the input and the path; so is a name given by both `--input` and `--input-file`, naming the input. Only `workflow run` takes it; any other command refuses it. The launching command reads the file once: a `--detach` child takes the inputs recorded on its run, so the file may be removed as soon as the command returns. Works with `--dry-run`; continuations refuse it like `--input`. Use it for a large value: on Linux a single command-line argument over 128 KiB fails with "Argument list too long", and an argument shows in process listings and shell history. `trigger fire --inputs <file>` takes a different shape on purpose: one JSON object of event inputs that the binding maps onto its workflow, not the workflow's declared inputs; `trigger fire --input` sets those event inputs too. |
 | `--model <name>=<spec>` | Rebind one `small`, `medium`, `large`, or `@alias` for this run. **Repeat the flag per binding.** An Archon agent prefix selects that agent (`codex/gpt-6.1-sol`); another valid vendor/model ref selects Pi (`openai/gpt-5.6`); an unqualified model keeps the binding's current provider, so binding an `@alias` no config defines (one a workflow's model preference list names, such as `@reviewer`) needs a prefixed model, a tier, or another alias; a tier or alias RHS copies that preset. Unspecified names keep their user → repo → global → built-in values. Literal `model:` pins and nodes that never reference the rebound name do not change. Bare `--model <spec>` is invalid and there is no run-wide `--provider`. A resume keeps the run's own bindings. Works with `--dry-run`. |
@@ -990,7 +990,7 @@ bash nodes pass to `gh pr create --base`). Five sources can supply it, highest f
 | Precedence | Source | Scope |
 |------------|--------|-------|
 | 1 | `--base <branch>` | one dispatch |
-| 2 | The item's [landing branch](#workflow-landing): its own, else that of the nearest item it is `part_of` | every fresh run on the item |
+| 2 | The item's [landing branch](#landing): its own, else that of the nearest item it is `part_of` | every fresh run on the item |
 | 3 | `worktree.baseBranch` in `.archon/config.yaml` | the repo |
 | 4 | The registered codebase's stored default branch | the repo |
 | 5 | Live symbolic HEAD advertised by the selected remote; with no remote, the checkout's current branch | the repo |
@@ -1184,11 +1184,11 @@ started; `cause` is the receipt's cause as `--item` reports it, or null when the
 gone. `start_origin` is read for display only; nothing that admits or queues a start reads it.
 `--open` rows do not show it.
 
-`--item <key>` reads one [item](#items) in the current project and ignores the other filters. Under its name it prints the merge recorded on it, if any, its work order state when items are part of it (`Work order: open, 1 of 2 members open: issue-43`), the items it depends on with their states (`Depends on: issue-17 (open)`), and the branch it lands on with where that came from (`Lands on: feat/order (own)`, or `(part_of WO-12)` when it is the branch of an item it is part of), the [run config](#workflow-config) it carries with the key paths it sets and who set it when (`Run config: claude.yaml (aliases.reviewer), set 2026-12-14T10:58Z via cli by ops (self-declared)`; `--json` gives it as `runConfig`, `{ source, keys, at, via, by, fromRun }`, or null when it records none, and a record that does not read as `Run config: unknown.` and the `run_config_unreadable` degraded reason), and its [priority](#workflow-priority) when it has one (`Priority: own`, or `Priority: part_of WO-12`). Then it prints these sections: the item's runs (id, workflow, status, authored outcome, start and end, and for a start waiting behind another run of its workflow on the item, that run), oldest first; its starts still waiting to start, in queue order, each with its full request id (what `trigger inspect` and `trigger withdraw` take), workflow, resource, and what it waits behind: how many queued starts of that resource and host are ahead of it in queue order (starts of items with priority first, then the rest, each group oldest first), or, with none ahead, a free slot on the resource; the host that drains it; when it queued; the run of its workflow on the item it waits behind, when one holds it; and what will admit it: the next run end or [`workflow wake`](#workflow-wake) pass on this install, with `trigger drain --host` to try it now (a drain admits it only once its slot, checkout and item are free), or, for a host no trigger file on this install names, the wake watcher's next pass for a start from an observed label while the label is on the item, and otherwise that host's own drain. When a request queued ahead of it on that resource and host has a stored start that does not read, admission, which keeps queue order, admits nothing behind it: the line names that request and `archon trigger withdraw <request-id>` instead, and `--json` gives its id as the start's `blockedBy` (null otherwise). `trigger withdraw` withdraws such a request too, printing `launch: "unreadable"`, and removes no source for it. Trigger starts not yet prepared are listed first by receipt, waiting for the install hold or for their host's drain the same way; its refused starts when there are any (starts its binding's `overlap: skip` refused, with the run each was refused for); the item's start limits when a binding counted any, each with its starts used of those allowed, what was granted, since when it counts and how many are left; its [links](#workflow-link), active ones first, each with its id, its kind and an arrow for its direction (`this item depends_on → issue-3` for a link from this item, `← issue-9 duplicate_of this item` for a link to it), and ended ones after them, marked with who ended them and when; then, oldest first, the questions open in those runs or their sub-runs and the asks open on the item, and the answers recorded in them (attention answers and gate decisions, with the run, node, time and surface) together with the item's [rulings](#workflow-rule) (text, time, surface, who when they said, and when it was withdrawn). A sub-run is not listed as a run; its question or answer names its own run id, and `workflow get` on the parent shows it. The read reports recorded facts, and the work order state its members' facts give; it computes no stage for the item. A start's count ahead is queue order, not a promise: a start whose checkout or item is held, or whose provider waits for a usage limit, is passed over. It needs a registered project.
+`--item <key>` reads one [item](#items) in the current project and ignores the other filters. Under its name it prints the merge recorded on it, if any, its work order state when items are part of it (`Work order: open, 1 of 2 members open: issue-43`), the items it depends on with their states (`Depends on: issue-17 (open)`), and the branch it lands on with where that came from (`Lands on: feat/order (own)`, or `(part_of WO-12)` when it is the branch of an item it is part of), the [run config](#workflow-config) it carries with the key paths it sets and who set it when (`Run config: claude.yaml (aliases.reviewer), set 2026-12-14T10:58Z via cli by ops (self-declared)`; `--json` gives it as `runConfig`, `{ source, keys, at, via, by, fromRun }`, or null when it records none, and a record that does not read as `Run config: unknown.` and the `run_config_unreadable` degraded reason), and its [priority](#item) when it has one (`Priority: own`, or `Priority: part_of WO-12`). Then it prints these sections: the item's runs (id, workflow, status, authored outcome, start and end, and for a start waiting behind another run of its workflow on the item, that run), oldest first; its starts still waiting to start, in queue order, each with its full request id (what `trigger inspect` and `trigger withdraw` take), workflow, resource, and what it waits behind: how many queued starts of that resource and host are ahead of it in queue order (starts of items with priority first, then the rest, each group oldest first), or, with none ahead, a free slot on the resource; the host that drains it; when it queued; the run of its workflow on the item it waits behind, when one holds it; and what will admit it: the next run end or [`workflow wake`](#workflow-wake) pass on this install, with `trigger drain --host` to try it now (a drain admits it only once its slot, checkout and item are free), or, for a host no trigger file on this install names, the wake watcher's next pass for a start from an observed label while the label is on the item, and otherwise that host's own drain. When a request queued ahead of it on that resource and host has a stored start that does not read, admission, which keeps queue order, admits nothing behind it: the line names that request and `archon trigger withdraw <request-id>` instead, and `--json` gives its id as the start's `blockedBy` (null otherwise). `trigger withdraw` withdraws such a request too, printing `launch: "unreadable"`, and removes no source for it. Trigger starts not yet prepared are listed first by receipt, waiting for the install hold or for their host's drain the same way; its refused starts when there are any (starts its binding's `overlap: skip` refused, with the run each was refused for); the item's start limits when a binding counted any, each with its starts used of those allowed, what was granted, since when it counts and how many are left; its [links](#link), active ones first, each with its id, its kind and an arrow for its direction (`this item depends_on → issue-3` for a link from this item, `← issue-9 duplicate_of this item` for a link to it), and ended ones after them, marked with who ended them and when; then, oldest first, the questions open in those runs or their sub-runs and the asks open on the item, and the answers recorded in them (attention answers and gate decisions, with the run, node, time and surface) together with the item's [rulings](#ruling) (text, time, surface, who when they said, and when it was withdrawn). A sub-run is not listed as a run; its question or answer names its own run id, and `workflow get` on the parent shows it. The read reports recorded facts, and the work order state its members' facts give; it computes no stage for the item. A start's count ahead is queue order, not a promise: a start whose checkout or item is held, or whose provider waits for a usage limit, is passed over. It needs a registered project.
 
 While a [hold](#hold) keeps the item's new starts, a `Held:` line under its name names each one, and the waiting section says so and lists first the item's trigger starts the holds keep before they are prepared, each with its receipt, binding, workflow and when it was received. While the install's [run limit](/reference/configuration/#run-limit) is full, the waiting section says so with how many run trees count against it. A queued start that only the limit holds now (the next drain of its host would admit it on its resource) says `waits for the run limit` with the count in place of its place in the queue.
 
-`--json` prints `{ spend, item, standing, runs, queued, skipped, holds, held, preparing, runLimit, startLimits, waits, questions, answers, links, merged, landing, runConfig, priority, ended, workOrder, dependsOn, degraded }`: `standing` is where the item stands, derived on each read and stored nowhere, as `{ runId, state, pack }`. `runId` is the run that says which workflow the item is on: the latest started of its steps that have not ended, else the latest started of all its steps, or null with no step; a run of a workflow that declares `observes: true` is no step, so standing reads past it. `pack` is the key of the pack the item counts for: the pack that run recorded at dispatch, else the one the newest of its other runs, observers included, recorded, or null when none did. The item's parts are the items an active `part_of` link joins to it, and what it depends on are the items its own active `depends_on` links point at. A part is done when it merged, an [end](#workflow-end) holds on it, or it reads `done`; an item it depends on is open until it merged or an end holds on it, an operator's included, or, for a work order, until every member is closed: the same rule attention reads, under `dependsOn` below. `state` is the first that holds of `stopped` when attention lists work on the item that nothing moves: its owner is provably gone (`owner_lost`, `preparation_lost`), or a continuation host gave up on its paused run (`unreadable` with reason `continuation_given_up`); `runId` then names that run when the question names one, even beside a lost preparation or a newer healthy run, `running` (a step of the item is running), `waiting` (a step is paused, a question is open, or the item waits for an event), `queued` (a start is admitted or waits for admission; a queued start of a workflow that observes the item does not count, as its run would not), `done` (its change merged, whatever its last run did, or it has parts and every one merged or is done), `stopped` when it has parts not all done and a start was refused on it before launch (a `refused_start` for any reason but `start_limit`: nothing starts its own next stage), `resting` when it has parts (it goes on in them, so it needs no decision of its own), `done` when the end that holds is the engine's, recorded for an outcome that finishes the item (`returns.ends`), `resting` when the end that holds is an operator's (the decision a failed or stopped item waited for), `failed` (the attention queue holds a stop for a failed run of the item; a failed run it does not list, because a later run moved the item on, even one deleted since, does not fail the item; `runId` then names the run whose failure attention lists, which can be older than the run the item is on, or one that observes it), `waiting` when the step the item is on failed with a scheduled resume still to come, `waiting` when an item it depends on is open, `stopped` (the engine's own stop rule, and nothing wider: the attention queue holds a `stopped` item for it: a run completed after which the engine recorded the stop or refused the next start, the asks or waits its last step left all closed with no step after them, or its last step was a top-level run that was cancelled or abandoned; or a start no run caused was refused on the item and nothing started since, the attention queue's `refused_start`) and `resting` (none of these: the last run completed with no stop recorded and left no ask or wait, as only a run from a build before stops were recorded does, failed with no stop listed, or there is no run). A `failed` or `stopped` item stays so while attention lists its stop. For an ordinary stop, a newer run starting on it, its change merging or its end closes that, except that a run that failed with an unknown outcome stays listed until it is resumed or abandoned. A loss of ownership (`owner_lost`, `preparation_lost`) and a give-up (`continuation_given_up`) are the exception: a newer run, a merge or an end does not close them; only resuming, abandoning, executing or recovering that work does. An item reads `done` only when the engine knows it is. `holds` lists the [holds](#hold) that keep a new start on the item now, on the install, its project, the item or an item it is `part_of`, that no allow excepts (empty when none does), and `held` lists the item's trigger starts not yet prepared as `{ receiptId, bindingId, hostId, workflow, receivedAt }`: kept by those holds, otherwise waiting for their host's next drain; `preparing` lists the item's trigger starts a process is preparing now, as `{ receiptId, bindingId, hostId, workflow, ownerId, claimedAt }`: nothing else prepares one until that process finishes, and if it stopped, `trigger recover-preparation <receiptId> <bindingId> --owner <ownerId> --yes` returns it to pending. A start in `held` or `preparing` makes the item `queued` when nothing on it runs or waits and no `owner_lost` or `preparation_lost` question applies. The read never decides that a preparer stopped: once this process can prove it gone, the start is also among `questions` as `preparation_lost`, and the item stands `stopped`. A run or admitted start whose owner is provably gone is among `questions` as `owner_lost`, with its resume, abandon or execute command; `runLimit` is the [run limit](/reference/configuration/#run-limit) with how many run trees count against it now, `{ limit, live }`, full when `live` reaches `limit`, or null when none is set; `startLimits` lists each [start limit](/guides/workflow-triggers/#limit-how-often-a-stage-starts-on-an-item) a binding counted on the item, `{ name, starts, resetOn, since, granted, used, left, bindings }`: `since` is when its `resetOn` workflow last completed on the item, or null, at `left: 0` the binding's next start on the item is refused, and `bindings` lists the trigger files on this install that count under it as `{ bindingId, workflow, runEnded }` (`runEnded` is `{ workflowName, outcome }`, or null for an asks-settled binding), or is null when the trigger files did not read; `item` is `{ id, projectKey, key }`; each run is `{ id, workflow, status, outcome, startedAt, completedAt, cancelledByNode, cause, awaitingExecution, startLimit, heldBehind, operatorPause, spend }`, where `cancelledByNode` is `{ nodeId, reason }` for a run ended by its own `cancel:` node, or is null, where `startLimit` names the start limit its start counted under, or is null, where `awaitingExecution` is null unless the run's start is admitted and no executor has claimed it, and then `{ requestId, hostId, state, executor }`: `state` is `starting` when its executor answers as the run's owner, `unowned` when nothing can be running it (its hand-off started nothing, or the process it was handed to is gone from this host; run it once with `archon trigger execute <requestId> --host <hostId>`), or `unknown` when this process cannot tell, and `executor` is the process the start was recorded as handed to, `{ host, pid, uid }`, or null; `spend` at the top is the item's own runs added up, `{ usd, inputTokens, outputTokens, coverage }`: each total is the sum of the own runs that recorded it, null when none did, so a run that recorded only one token field still contributes the one it recorded. `coverage` carries the state and counts a run report does, over all of them; its `gaps` name only the item's own runs that could not be read, by `runId`, and every other gap stands under its run. Each run's `spend` is `{ usd, inputTokens, outputTokens, coverage }` as recorded on that run, each total null when the run recorded none, with the coverage of the AI nodes it certified, and `operatorPause` is null, or `{ state, requested, pausedAt }` for a [pause](#workflow-pause): `state` is `requested` while the run finishes its running nodes and `paused` once it stopped, `requested` is `{ at, via, by, fromRun }`; each queued start is `{ requestId, workflow, role, resource, hostId, queuedAt, ahead, blockedBy, heldBehind, waitsForRunLimit, movesItem }`, where `ahead` is read when the item is read, `workflow` is null when the stored launch does not read, `role` is `step` or `observer` as its prepared launch recorded, `blockedBy` is the first request ahead of it whose stored launch does not read, or null, `waitsForRunLimit` is true when only the run limit holds the start now, and `movesItem` is false for an observer's start, which `standing` does not count; each skipped start is `{ requestId, workflow, resource, heldBehind }`. `heldBehind` is null, or the run of the same workflow on the item that the start waits behind, was skipped for, or was refused for (a cancelled `--no-wait` start keeps it after that run ends): `{ runId, workflow, status, owner }`, where `owner` is what this process observes about that run's execution owner while it is running (`reachable`, `unreachable` when it is gone and only `workflow resume` or `workflow abandon` moves it, or `unknown`), and null otherwise. A queued start with a null `heldBehind` waits for capacity, its checkout or a provider's usage limit (`trigger inspect <requestId>` names the limit); each question is the attention queue item `workflow attention --json` lists; each answer has `kind` `attention` (with `answer`, `by`, `fromRun`) or `gate` (with `decision`, and `text` for its comment or rejection reason), and `runId`, `node`, `occurrence`, `at`, `via`, null where the row does not record them; or `kind` `ruling`, with `id`, `text`, `at`, `via`, `by`, `fromRun` and `withdrawn` (null, or `{ at, via, by, fromRun }`), and no run. Each link is `{ id, kind, direction, other, at, via, by, fromRun, ended }` in recording order: `direction` is `outgoing` when this item is the one that depends on, is part of, or is a duplicate of `other`, and `incoming` when `other` points at this item; `other` is `{ id, projectKey, key }`; `ended` is null while the link is active, or `{ at, via, by, fromRun }`. An [ask](/reference/workflow-language/#asks-decisions-a-run-leaves-on-its-item) a completed run left reads as `kind` `ask`, with its `ref`, the `question` it asked, `answer` (null for a withdrawal), `chosen` (the chosen option's `id` and what it `does`, or null), `withdrawn`, `by` and `fromRun`, and `runId` naming the run that left it; `kind` `asks_settled` records that the last open ask of that run's set closed, with `answered` and `withdrawn` counts, at the time of that close; a set with an ask row that could not be read does not settle, and `degraded` names its run. Both are read from the item's asks, so they stay after the run that left them is deleted. Open asks on the item are among its questions. `merged` is the merge [recorded on the item](#workflow-merged), `{ change, commit, at, recordedAt, via, fromRun }`, or null. `landing` is the branch a fresh run on the item is cut from and proposes against, `{ branch, from }`, where `from` is `{ kind: "own" }` for the item's own [landing branch](#workflow-landing) or `{ kind: "part_of", item }` for that of the nearest item it is part of; null when neither records one. `runConfig` is the [run config](#workflow-config) the item carries, `{ source, keys, at, via, by, fromRun }`: the file's label and the key paths it sets, never their values, and who set it, through which surface and when; null when it records none. The read does not check that the branch is on the remote; a run does when it starts. `priority` is `{ own, inheritedFrom }` when the item has [priority](#workflow-priority): `own` is true when the item records it itself, and `inheritedFrom` lists the items it is `part_of`, directly or further up, that record it, as `{ id, projectKey, key }`; null when it has none. `ended` is the [end](#workflow-end) of the item while it holds, `{ kind, id, reason, at, via, by, fromRun }`; null when the item was not ended, a step created or resumed on it since, or a start of a step queued on it, opened it again, or its row could not be read. `workOrder` is null unless items are `part_of` this one through an active link; then it is `{ state, members }`, derived on each read from the members and stored nowhere. Each member is `{ item, state }`, where `state` is `merged` (a merge is recorded on it), `ended` (its end holds), `done` (items are part of it in turn and its work order is done), `open`, or `unknown` (a part it depends on could not be read, or its `part_of` links form a cycle). A member that is a work order itself takes its state from its own members, whatever merge or end is recorded on it. `state` is `open` while any member is open, `done` once every member is merged, ended or done, and `unknown` when none is open but a member, or a link of this item, could not be read. No stage ends a work order, and its own `ended` stays a separate fact. `dependsOn` lists the items this one depends on through an active `depends_on` link, each `{ item, state }` with `state` read as a work-order member's, except that the item's own merge or end makes it `merged` or `ended` even when it is a work order with an open member. While one is `open`, a stop of the item's last step that completed or was cancelled is not listed in `workflow attention`, whether or not it names a refused start or start limit; a failed run is listed either way. This closes a dependency on any end that holds, an operator's included, and `standing` (above) reads the same rule: an operator's end of the item depended on releases this one, so it needs a decision rather than waiting on an item nothing more will happen on. `degraded` names each part that could not be read: a run in the item's tree, one of its own runs or a paused child (`reason: "run_unreadable"`, `runId`), a ruling (`reason: "ruling_unreadable"`, `rulingId`), a link (`reason: "link_unreadable"`, `linkId`), the merge (`reason: "merge_unreadable"`, `itemId`), the end (`reason: "end_unreadable"`, `endId`), a merge, end or link of a member (`reason: "member_unreadable"`, `member`, and the member's own report as `report`), or where the item lands (`reason: "landing_unresolved"`, `message`: a landing or link row on the way could not be read, or two items it is part of at the same distance land on different branches; a run on the item is refused for the same reason), its run config (`reason: "run_config_unreadable"`, `itemId`; a start on the item that names no config is refused for the same reason), or a held trigger start naming the item's key whose checkout matches more than one registered project, so it could not be placed in one (`reason: "held_start_unplaced"`, `receiptId`, `workflow`, `message`; it is not in `held` and does not make the item `queued`, and every item with that key reports it); the rest of the item still reads. An item named with no run yet reads with empty sections but for its queued and skipped starts, rulings and links; a key nothing has named exits 1, and with `--json` prints `{ "ok": false, "error": "not_found", "item": "<key>", "refused": [...] }`. `refused` lists, as `refused_start` attention items, the starts on that key in this project that were refused before any start made the item (empty when none); the text names them with what to do.
+`--json` prints `{ spend, item, standing, runs, queued, skipped, holds, held, preparing, runLimit, startLimits, waits, questions, answers, links, merged, landing, runConfig, priority, ended, workOrder, dependsOn, degraded }`: `standing` is where the item stands, derived on each read and stored nowhere, as `{ runId, state, pack }`. `runId` is the run that says which workflow the item is on: the latest started of its steps that have not ended, else the latest started of all its steps, or null with no step; a run of a workflow that declares `observes: true` is no step, so standing reads past it. `pack` is the key of the pack the item counts for: the pack that run recorded at dispatch, else the one the newest of its other runs, observers included, recorded, or null when none did. The item's parts are the items an active `part_of` link joins to it, and what it depends on are the items its own active `depends_on` links point at. A part is done when it merged, an [end](#item-end) holds on it, or it reads `done`; an item it depends on is open until it merged or an end holds on it, an operator's included, or, for a work order, until every member is closed: the same rule attention reads, under `dependsOn` below. `state` is the first that holds of `stopped` when attention lists work on the item that nothing moves: its owner is provably gone (`owner_lost`, `preparation_lost`), or a continuation host gave up on its paused run (`unreadable` with reason `continuation_given_up`); `runId` then names that run when the question names one, even beside a lost preparation or a newer healthy run, `running` (a step of the item is running), `waiting` (a step is paused, a question is open, or the item waits for an event), `queued` (a start is admitted or waits for admission; a queued start of a workflow that observes the item does not count, as its run would not), `done` (its change merged, whatever its last run did, or it has parts and every one merged or is done), `stopped` when it has parts not all done and a start was refused on it before launch (a `refused_start` for any reason but `start_limit`: nothing starts its own next stage), `resting` when it has parts (it goes on in them, so it needs no decision of its own), `done` when the end that holds is the engine's, recorded for an outcome that finishes the item (`returns.ends`), `resting` when the end that holds is an operator's (the decision a failed or stopped item waited for), `failed` (the attention queue holds a stop for a failed run of the item; a failed run it does not list, because a later run moved the item on, even one deleted since, does not fail the item; `runId` then names the run whose failure attention lists, which can be older than the run the item is on, or one that observes it), `waiting` when the step the item is on failed with a scheduled resume still to come, `waiting` when an item it depends on is open, `stopped` (the engine's own stop rule, and nothing wider: the attention queue holds a `stopped` item for it: a run completed after which the engine recorded the stop or refused the next start, the asks or waits its last step left all closed with no step after them, or its last step was a top-level run that was cancelled or abandoned; or a start no run caused was refused on the item and nothing started since, the attention queue's `refused_start`) and `resting` (none of these: the last run completed with no stop recorded and left no ask or wait, as only a run from a build before stops were recorded does, failed with no stop listed, or there is no run; or its stop is held back because a step of an item it depends on is pending, running or paused, as while a merged item's landing run is live, until that step's end records the item's next start and it reads `queued`, or records none and it reads `stopped`). A `failed` or `stopped` item stays so while attention lists its stop. For an ordinary stop, a newer run starting on it, its change merging or its end closes that, except that a run that failed with an unknown outcome stays listed until it is resumed or abandoned. A loss of ownership (`owner_lost`, `preparation_lost`) and a give-up (`continuation_given_up`) are the exception: a newer run, a merge or an end does not close them; only resuming, abandoning, executing or recovering that work does. An item reads `done` only when the engine knows it is. `holds` lists the [holds](#hold) that keep a new start on the item now, on the install, its project, the item or an item it is `part_of`, that no allow excepts (empty when none does), and `held` lists the item's trigger starts not yet prepared as `{ receiptId, bindingId, hostId, workflow, receivedAt }`: kept by those holds, otherwise waiting for their host's next drain; `preparing` lists the item's trigger starts a process is preparing now, as `{ receiptId, bindingId, hostId, workflow, ownerId, claimedAt }`: nothing else prepares one until that process finishes, and if it stopped, `trigger recover-preparation <receiptId> <bindingId> --owner <ownerId> --yes` returns it to pending. A start in `held` or `preparing` makes the item `queued` when nothing on it runs or waits and no `owner_lost` or `preparation_lost` question applies. The read never decides that a preparer stopped: once this process can prove it gone, the start is also among `questions` as `preparation_lost`, and the item stands `stopped`. A run or admitted start whose owner is provably gone is among `questions` as `owner_lost`, with its resume, abandon or execute command; `runLimit` is the [run limit](/reference/configuration/#run-limit) with how many run trees count against it now, `{ limit, live }`, full when `live` reaches `limit`, or null when none is set; `startLimits` lists each [start limit](/guides/workflow-triggers/#limit-how-often-a-stage-starts-on-an-item) a binding counted on the item, `{ name, starts, resetOn, since, granted, used, left, bindings }`: `since` is when its `resetOn` workflow last completed on the item, or null, at `left: 0` the binding's next start on the item is refused, and `bindings` lists the trigger files on this install that count under it as `{ bindingId, workflow, runEnded }` (`runEnded` is `{ workflowName, outcome }`, or null for an asks-settled binding), or is null when the trigger files did not read; `item` is `{ id, projectKey, key }`; each run is `{ id, workflow, status, outcome, startedAt, completedAt, cancelledByNode, cause, awaitingExecution, startLimit, heldBehind, operatorPause, spend }`, where `cancelledByNode` is `{ nodeId, reason }` for a run ended by its own `cancel:` node, or is null, where `startLimit` names the start limit its start counted under, or is null, where `awaitingExecution` is null unless the run's start is admitted and no executor has claimed it, and then `{ requestId, hostId, state, executor }`: `state` is `starting` when its executor answers as the run's owner, `unowned` when nothing can be running it (its hand-off started nothing, or the process it was handed to is gone from this host; run it once with `archon trigger execute <requestId> --host <hostId>`), or `unknown` when this process cannot tell, and `executor` is the process the start was recorded as handed to, `{ host, pid, uid }`, or null; `spend` at the top is the item's own runs added up, `{ usd, inputTokens, outputTokens, coverage }`: each total is the sum of the own runs that recorded it, null when none did, so a run that recorded only one token field still contributes the one it recorded. `coverage` carries the state and counts a run report does, over all of them; its `gaps` name only the item's own runs that could not be read, by `runId`, and every other gap stands under its run. Each run's `spend` is `{ usd, inputTokens, outputTokens, coverage }` as recorded on that run, each total null when the run recorded none, with the coverage of the AI nodes it certified, and `operatorPause` is null, or `{ state, requested, pausedAt }` for a [pause](#workflow-pause): `state` is `requested` while the run finishes its running nodes and `paused` once it stopped, `requested` is `{ at, via, by, fromRun }`; each queued start is `{ requestId, workflow, role, resource, hostId, queuedAt, ahead, blockedBy, heldBehind, waitsForRunLimit, movesItem }`, where `ahead` is read when the item is read, `workflow` is null when the stored launch does not read, `role` is `step` or `observer` as its prepared launch recorded, `blockedBy` is the first request ahead of it whose stored launch does not read, or null, `waitsForRunLimit` is true when only the run limit holds the start now, and `movesItem` is false for an observer's start, which `standing` does not count; each skipped start is `{ requestId, workflow, resource, heldBehind }`. `heldBehind` is null, or the run of the same workflow on the item that the start waits behind, was skipped for, or was refused for (a cancelled `--no-wait` start keeps it after that run ends): `{ runId, workflow, status, owner }`, where `owner` is what this process observes about that run's execution owner while it is running (`reachable`, `unreachable` when it is gone and only `workflow resume` or `workflow abandon` moves it, or `unknown`), and null otherwise. A queued start with a null `heldBehind` waits for capacity, its checkout or a provider's usage limit (`trigger inspect <requestId>` names the limit); each question is the attention queue item `workflow attention --json` lists; each answer has `kind` `attention` (with `answer`, `by`, `fromRun`) or `gate` (with `decision`, and `text` for its comment or rejection reason), and `runId`, `node`, `occurrence`, `at`, `via`, null where the row does not record them; or `kind` `ruling`, with `id`, `text`, `at`, `via`, `by`, `fromRun` and `withdrawn` (null, or `{ at, via, by, fromRun }`), and no run. Each link is `{ id, kind, direction, other, at, via, by, fromRun, ended }` in recording order: `direction` is `outgoing` when this item is the one that depends on, is part of, or is a duplicate of `other`, and `incoming` when `other` points at this item; `other` is `{ id, projectKey, key }`; `ended` is null while the link is active, or `{ at, via, by, fromRun }`. An [ask](/reference/workflow-language/#asks-decisions-a-run-leaves-on-its-item) a completed run left reads as `kind` `ask`, with its `ref`, the `question` it asked, `answer` (null for a withdrawal), `chosen` (the chosen option's `id` and what it `does`, or null), `withdrawn`, `by` and `fromRun`, and `runId` naming the run that left it; `kind` `asks_settled` records that the last open ask of that run's set closed, with `answered` and `withdrawn` counts, at the time of that close; a set with an ask row that could not be read does not settle, and `degraded` names its run. Both are read from the item's asks, so they stay after the run that left them is deleted. Open asks on the item are among its questions. `merged` is the merge [recorded on the item](#item-merge-record), `{ change, commit, at, recordedAt, via, fromRun }`, or null. `landing` is the branch a fresh run on the item is cut from and proposes against, `{ branch, from }`, where `from` is `{ kind: "own" }` for the item's own [landing branch](#landing) or `{ kind: "part_of", item }` for that of the nearest item it is part of; null when neither records one. `runConfig` is the [run config](#workflow-config) the item carries, `{ source, keys, at, via, by, fromRun }`: the file's label and the key paths it sets, never their values, and who set it, through which surface and when; null when it records none. The read does not check that the branch is on the remote; a run does when it starts. `priority` is `{ own, inheritedFrom }` when the item has [priority](#item): `own` is true when the item records it itself, and `inheritedFrom` lists the items it is `part_of`, directly or further up, that record it, as `{ id, projectKey, key }`; null when it has none. `ended` is the [end](#item-end) of the item while it holds, `{ kind, id, reason, at, via, by, fromRun }`; null when the item was not ended, a step created or resumed on it since, or a start of a step queued on it, opened it again, or its row could not be read. `workOrder` is null unless items are `part_of` this one through an active link; then it is `{ state, members }`, derived on each read from the members and stored nowhere. Each member is `{ item, state }`, where `state` is `merged` (a merge is recorded on it), `ended` (its end holds), `done` (items are part of it in turn and its work order is done), `open`, or `unknown` (a part it depends on could not be read, or its `part_of` links form a cycle). A member that is a work order itself takes its state from its own members, whatever merge or end is recorded on it. `state` is `open` while any member is open, `done` once every member is merged, ended or done, and `unknown` when none is open but a member, or a link of this item, could not be read. No stage ends a work order, and its own `ended` stays a separate fact. `dependsOn` lists the items this one depends on through an active `depends_on` link, each `{ item, state }` with `state` read as a work-order member's, except that the item's own merge or end makes it `merged` or `ended` even when it is a work order with an open member. While one is `open`, a stop of the item's last step that completed or was cancelled is not listed in `workflow attention`, whether or not it names a refused start or start limit; a failed run is listed either way. The same stop is also not listed while a step of an item it depends on is pending, running or paused, even when that item reads `merged`: a landing run records the merge before its end records the starts that wake the items depending on it, so the item stands `resting` until then. This closes a dependency on any end that holds, an operator's included, and `standing` (above) reads the same rule: an operator's end of the item depended on releases this one, so it needs a decision rather than waiting on an item nothing more will happen on. `degraded` names each part that could not be read: a run in the item's tree, one of its own runs or a paused child (`reason: "run_unreadable"`, `runId`), a ruling (`reason: "ruling_unreadable"`, `rulingId`), a link (`reason: "link_unreadable"`, `linkId`), the merge (`reason: "merge_unreadable"`, `itemId`), the end (`reason: "end_unreadable"`, `endId`), a merge, end or link of a member (`reason: "member_unreadable"`, `member`, and the member's own report as `report`), or where the item lands (`reason: "landing_unresolved"`, `message`: a landing or link row on the way could not be read, or two items it is part of at the same distance land on different branches; a run on the item is refused for the same reason), its run config (`reason: "run_config_unreadable"`, `itemId`; a start on the item that names no config is refused for the same reason), or a held trigger start naming the item's key whose checkout matches more than one registered project, so it could not be placed in one (`reason: "held_start_unplaced"`, `receiptId`, `workflow`, `message`; it is not in `held` and does not make the item `queued`, and every item with that key reports it); the rest of the item still reads. An item named with no run yet reads with empty sections but for its queued and skipped starts, rulings and links; a key nothing has named exits 1, and with `--json` prints `{ "ok": false, "error": "not_found", "item": "<key>", "refused": [...] }`. `refused` lists, as `refused_start` attention items, the starts on that key in this project that were refused before any start made the item (empty when none); the text names them with what to do.
 
 `--item-of <run-id>` reads the item a run belongs to, the item of its top-level run when it is a `workflow:` sub-run, in whichever project the run is, from any directory. It prints the same read as `--item`. A run on no item, or one the store does not know, exits 1, and with `--json` prints `{ "ok": false, "error": "not_found", "run": "<run-id>" }`. It is the host command behind the `archon:script` [`item()`](/reference/workflow-language/#reading-the-item-a-run-belongs-to) export.
 
@@ -1680,7 +1680,7 @@ the host the run recorded and says when it is not this one. The console applies 
   its retries. Nothing needs an answer: the run continues by itself at `resumeAt`. Resume
   it to try sooner, or cancel or abandon it to stop it.
 - `unreadable`: the run is parked but nothing here can describe or continue it. `reason`
-  says why and `detail` says what: `malformed_gate` (paused with nothing recorded),
+  says why and `detail` says what: `paused_without_wait` (paused with nothing recorded),
   `child_run_missing` or `child_chain_too_deep` (a sub-run it waits on cannot be followed),
   `continuation_given_up`, or a pause an older version recorded that this version does not
   interpret: `removed_approval_gate` (an approval gate, interactive loop gate, old sub-run
@@ -1731,10 +1731,11 @@ no ask or wait, left asks or waits that have all closed with no step after them,
 top-level run that was cancelled or abandoned (`cancelled: true`). Nothing is listed while
 anything on the item still moves it (an open ask or wait, a queued or unprepared step start,
 or another step pending, running or paused), and an item with parts, or one that depends on
-an open item, is not listed for a quiet stop. It takes no
+an open item or on an item with a step pending, running or paused, is not listed for a quiet
+stop. It takes no
 answer, and its text gives the two actions that close it: a new step on the item (not a run
-of a workflow that observes it), or [ending the item](#workflow-end); so does
-[recording its merge](#workflow-merged) ([kinds](/getting-started/operate/)). A run
+of a workflow that observes it), or [ending the item](#item-end); so does
+[recording its merge](#item-merge-record) ([kinds](/getting-started/operate/)). A run
 that failed with stop reason
 [`outcome_unknown`](/reference/workflow-language/#a-failure-whose-outcome-is-unknown) is a
 `stopped` item too, also as a child run or with no item; it names the nodes whose outcome is
@@ -1946,80 +1947,152 @@ it is not called from a workflow node: it reads
 `WORKFLOW_ID` and `ARCHON_NODE_EXECUTION` from the node's environment, and the two must
 name the same run. Put the text after `--` when it may start with a dash.
 
-### `workflow rule`
+### `ruling`
 
-Record a ruling on an item of the current project: a decision made about the item without
-a question having been asked, such as "leave the chat readers for a follow-up". Every later
-read of the item shows it with the answers, and a run on the item can read it through
+Record a ruling on an item: a decision made about the item without a question having been
+asked, such as "leave the chat readers for a follow-up". Every later read of the item shows it
+with the answers, and a run on the item can read it through
 [`item()`](/reference/workflow-language/#reading-the-item-a-run-belongs-to). The engine
 stores the text and never reads it.
 
 ```bash
-archon workflow rule --item issue-42 --as triage-agent -- "Leave the chat readers for a follow-up"
-archon workflow rule --withdraw <ruling-id>
+archon ruling record --project acme/widgets --item issue-42 --text "Leave the chat readers for a follow-up" --as triage-agent
+archon ruling withdraw --ruling <ruling-id>
+archon ruling record --data-file <path|-> [--as <name>] [--json]
 ```
+
+`ruling record` and `ruling withdraw` are operator operations: the CLI and the HTTP API
+([`POST /api/ruling/record`](/reference/api/) and [`POST /api/ruling/withdraw`](/reference/api/))
+reach the same `rulingRecord` and `rulingWithdraw` entries, take the same input and give the
+same result and refusals. They take no positional and no `--chat-project-id`: a record names
+its project itself, and a ruling id names one ruling across the install. `--data-file` takes
+the same input as JSON: `{ "project", "item", "text" }` to record, `{ "ruling" }` to withdraw.
+Only the operator or an admin may record or withdraw a ruling, since a ruling reaches every
+later run on the item. Rulings need the database store.
 
 | Flag | Effect |
 | --- | --- |
-| `--item <key>` | The item the ruling is on, in the project the working directory belongs to, as [`runs --item`](#workflow-runs) finds it. A key nothing has named yet is written as a new item, as a start would write it |
-| `--withdraw <ruling-id>` | Withdraw a ruling instead. The ruling stays in the item read with `withdrawn` set; a ruling is withdrawn once. Under [`--chat-project-id`](#global-options) the ruling must be on an item of the selected project; without it the id alone names the ruling, in any project |
+| `--project <id\|name\|key>` | Record: the project the item is in, by codebase id, codebase name or project key |
+| `--item <key>` | Record: the item the ruling is on. A key nothing has named yet is written as a new item, as a start would write it |
+| `--text <text>` | Record: the decision, as the stages that read the item's answers will see it; not blank |
+| `--ruling <id>` | Withdraw: the ruling, by its id. The ruling stays in the item read with `withdrawn` set; a ruling is withdrawn once |
 | `--as <name>` | The name you declare for yourself, recorded as a claim nothing checks |
-| `--json` | Print the ruling as the item read lists it, or `{ ok: false, error }` |
 
-The text goes after `--`, and must not be blank. Called from inside a workflow node, the
-ruling records the node's run and node as `fromRun`, read from the node's environment. The
-command prints the ruling's id. It exits 1 for blank text, for a directory with no
-registered project, for a ruling id that names no ruling (`error: "not_found"`), for one
-already withdrawn (`error: "already_withdrawn"`), and under `--chat-project-id` for one on
-another project's item (`error: "outside_project"`), which stays as it was. Rulings need the database store.
-`POST /api/items/rulings` and `POST /api/items/rulings/{rulingId}/withdraw` do the same over
-HTTP; see the [API reference](/reference/api/).
+Called from inside a workflow node, a ruling or a withdrawal records the node's run and node as
+`fromRun`, read from the node's environment.
 
-### `workflow end`
+A stage whose binding takes the item's answers as an input
+([`{ "item": "answers" }`](/guides/workflow-triggers/#start-a-stage-again-when-its-asks-are-answered))
+receives them when its start is caused, fixed in the start. So the change does not reach a
+start already waiting on the item, queued or not yet prepared, and the result names each one:
 
-End an item of the current project: say that nothing more will happen on it, such as a
-duplicate, work done by hand elsewhere, or an experiment. An item that [stopped](/getting-started/operate/)
-or whose last run failed then rests: its stop leaves [`workflow attention`](#workflow-attention),
-and [`runs --item`](#workflow-runs) shows who ended it, when and why. Nothing ends an item by
-age. A workflow ends one when a run completes with an outcome it lists in
-[`returns.ends`](/reference/workflow-language/#workflow-signature-inputs-returns-and-inputs):
+- `ruling record` lists every start a trigger receipt caused before the ruling. It runs without
+  the ruling.
+- `ruling withdraw` lists every start a trigger receipt caused after the ruling was recorded and
+  before it was withdrawn. It runs with the withdrawn ruling still in its inputs. A start caused
+  before the ruling never had it, so it is not listed.
+
+A start you queued by hand is not listed: it takes no item answers. The report changes no start.
+A queued one is stopped with [`archon trigger withdraw <request-id>`](#trigger); nothing
+withdraws one not yet prepared, but a [hold](#hold) on the item
+(`archon hold set --project <p> --item <key>`) keeps it from starting. A start whose trigger file
+changes before it runs is built again from the item as it then stands, so it carries the change
+even when it is listed: the report reads when the start was caused, which a rebuild does not
+move. A stage that reads the item live through `item()` sees the change either way.
+
+The text output names the ruling, then each such start with how to stop it, or says that no
+start waiting on the item was caused before the ruling (for a withdrawal, while it stood). Under `--json` both print
+`{ "ok": true, "ruling", "item": { "projectKey", "key" }, "unreached": [...] }`, `ruling` as
+the item read lists it. Each `unreached` entry is
+`{ "phase": "queued", "requestId", "workflow", "receivedAt" }` or
+`{ "phase": "unprepared", "receiptId", "bindingId", "workflow", "receivedAt" }`; `workflow` is
+`null` when the start's stored launch does not read.
+
+A refusal exits `2` and writes nothing. Under `--json` it prints
+`{ "ok": false, "refusal": { "code", "message", ... } }`:
+
+| `code` | Meaning |
+| --- | --- |
+| `unknown_project` | Record: no project matches `--project`. |
+| `project_ambiguous` | Record: several projects share the name; `candidates` lists each `{ id, name }`, to name one by ID. |
+| `unknown_ruling` | Withdraw: no ruling has the id. A withdrawal's own record is not a ruling either. |
+| `already_withdrawn` | Withdraw: the ruling was already withdrawn. |
+| `not_permitted` | Only the operator or an admin may record or withdraw a ruling. |
+| `input_invalid` | The input is not a project, an item and non-blank text, or not a ruling id. |
+
+### `item end`
+
+End an item: say that nothing more will happen on it, such as a duplicate, work done by hand
+elsewhere, or an experiment. An item that [stopped](/getting-started/operate/) or whose last
+run failed then rests: its stop leaves [`workflow attention`](#workflow-attention), and so do
+the refused starts already on it, and [`runs --item`](#workflow-runs) shows who ended it, when and why.
+Nothing ends an item by age. A workflow ends one when a run completes with an outcome it lists
+in [`returns.ends`](/reference/workflow-language/#workflow-signature-inputs-returns-and-inputs):
 the engine records the same end, `via engine`, naming the workflow and the outcome.
 
 ```bash
-archon workflow end --item issue-42 --as triage-agent -- "Folded into issue-40"
+archon item end --project acme/widgets --item issue-42 --reason "Folded into issue-40" --as triage-agent
+archon item end --data-file <path|-> --as <name> [--json]
 ```
+
+`item end` is an operator operation: the CLI and the HTTP API
+([`POST /api/item/end`](/reference/api/)) reach the same `itemEnd` entry, take the same input
+and give the same result and refusals. It takes no positional and no `--chat-project-id`: it
+names its project itself. `--data-file` takes the same input as JSON:
+`{ "project", "item", "reason" }`. Only the operator or an admin may end an item, since an end
+changes how every reader sees an item other users' runs are on. Ends need the database store.
 
 | Flag | Effect |
 | --- | --- |
-| `--item <key>` | The item to end, in the project the working directory belongs to, as [`runs --item`](#workflow-runs) finds it. A key nothing has named is refused; an end never writes an item |
-| `--as <name>` | Who ends the item, recorded as a claim nothing checks. Without it the CLI identity is recorded (`ARCHON_USER_ID`, else `$USER`); with neither, the end is refused |
-| `--json` | Print the end as the item read shows it under `ended`, or `{ ok: false, error }` |
+| `--project <id\|name\|key>` | The project the item is in, by codebase id, codebase name or project key |
+| `--item <key>` | The item to end. A key nothing has named is refused; an end never writes an item |
+| `--reason <text>` | Why nothing more will happen on the item; not blank |
+| `--as <name>` | Who ends the item, recorded as a claim nothing checks. Required: an end with nobody named is refused. Over HTTP only a signed-in user is recorded, so on an install without web auth items are ended here |
 
-The reason goes after `--`, and must not be blank. The end changes no run. It holds until
-a step starts on the item again: a new step or a queued start of one on the item, or a
-[resume](#workflow-resume) of one of its steps or a run below one, opens the item, with no
-further command, and the item's next stop is listed as usual. A run of a workflow that
-declares [`observes: true`](/reference/workflow-language/#workflow-fields), and a queued start
-of one, is not a step: it neither opens the end nor keeps it from holding. A trigger start not
-yet prepared, while a [hold](#hold) keeps it or before its host's next drain, has no role
-yet: it opens the end only once it is prepared and queued as a step, or its run exists. The rule reads the runs that exist now: deleting
-runs the end saw ([`workflow cleanup`](#workflow-cleanup)) leaves it holding, and deleting the
-run that opened the item lets the end hold again. Ending the item again records a new end.
+Called from inside a workflow node, an end records the node's run and node as `fromRun`, read
+from the node's environment.
 
-The command is refused, with exit 1, while anything on the item is still active or waiting,
-and names the first it finds: a step on the item, or a run below one of its steps, that is
-pending, running or paused (`error: "run"`), a queued start of a step (`error: "queued_start"`),
-an open ask (`error: "open_ask"`), or an open wait (`error: "open_wait"`). A trigger start not
-yet prepared refuses nothing. With `--json` the refusal also carries `blocker`, such as
-`{ kind: "run", runId, status }`, and `message`. Let what it names end, or cancel, abandon,
-withdraw or answer it, then end the item. It also exits 1 when nobody is named
-(`error: "unattributed"`), for a key nothing has named (`error: "not_found"`) and for a
-directory with no registered project. Ends need the database store.
-`POST /api/items/ends` does the same over HTTP; see the [API reference](/reference/api/).
+The end changes no run. It holds until a step starts on the item again: a new step or a queued
+start of one on the item, or a [resume](#workflow-resume) of one of its steps or a run below
+one, opens the item, with no further command, and the item's next stop is listed as usual. A
+run of a workflow that declares [`observes: true`](/reference/workflow-language/#workflow-fields),
+and a queued start of one, is not a step: it neither opens the end nor keeps it from holding. A
+trigger start not yet prepared, while a [hold](#hold) keeps it or before its host's next drain,
+has no role yet: it opens the end only once it is prepared and queued as a step, or its run
+exists. The rule reads the runs that exist now: deleting runs the end saw
+([`workflow cleanup`](#workflow-cleanup)) leaves it holding, and deleting the run that opened
+the item lets the end hold again. Ending the item again records a new end.
 
-### `workflow link`
+While the end holds, the [refused starts](#workflow-attention) (`refused_start`) on the item
+that were refused before it leave attention: those are the ones the end names. The end hides
+them and does not clear them: once a step, start or resume opens the item, any refused start
+that step does not itself clear shows again. A start refused after the end is listed as usual,
+since the end did not see it; ending the item again hides it too. A refused start whose key
+names no item has no end to hide it.
 
-Record a link from one item of the current project to another, or end one. A link is a
+The text output says the item ended, then lists each refused start on it that leaves attention,
+with its ref, workflow and when it was refused, or says there is none. Under `--json` it prints
+`{ "ok": true, "end", "item": { "projectKey", "key" }, "refusedStarts": [...] }`: `end` as the
+item read shows it under `ended`, and each refused start as
+`{ "ref", "receiptId", "bindingId", "workflow", "refusedAt" }`, `workflow` null when its stored
+intent does not read.
+
+A refusal exits `2` and writes nothing. Under `--json` it prints
+`{ "ok": false, "refusal": { "code", "message", ... } }`:
+
+| `code` | Meaning |
+| --- | --- |
+| `unattributed` | Nobody is named: pass `--as <name>`. Over HTTP only a signed-in user names who ends it; on an install without web auth, end the item on the CLI. |
+| `unknown_project` | No project matches `--project`. |
+| `project_ambiguous` | Several projects share the name; `candidates` lists each `{ id, name }`, to name one by ID. |
+| `unknown_item` | The project has no item under the key. |
+| `item_active` | Something on the item is still active or waiting; `blocker` names the first found: a step on the item, or a run below one of its steps, that is pending, running or paused (`{ kind: "run", runId, status }`), a queued start of a step (`{ kind: "queued_start", requestId }`), an open ask (`{ kind: "open_ask", ref }`), or an open wait (`{ kind: "open_wait", runId }`). A trigger start not yet prepared refuses nothing. Let what it names end, or cancel, abandon, withdraw or answer it, then end the item. |
+| `not_permitted` | Only the operator or an admin may end an item. |
+| `input_invalid` | The input is not a project, an item and a non-blank reason. |
+
+### `link`
+
+Record a link from one item of a project to another, or end one. A link is a
 directed relation the engine stores and reports; it ranks or starts nothing because of a
 link by itself. An active `depends_on` to an open item keeps a stop of the item that is no failure, a refused
 start or start limit included, out of [`workflow attention`](#workflow-attention) while it
@@ -2027,7 +2100,7 @@ waits; a failed run stays listed. See [when nothing follows
 a run](/guides/workflow-triggers/#when-nothing-follows-a-run). A trigger file can start a stage on an item when the items linked to it
 end a workflow; see [start a stage on an item when the items
 it links to end](/guides/workflow-triggers/#start-a-stage-on-an-item-when-the-items-it-links-to-end).
-An active `part_of` gives an item that records no [landing branch](#workflow-landing) the
+An active `part_of` gives an item that records no [landing branch](#landing) the
 branch of the item it is part of, and makes the item it points at a work order, whose state
 the read derives from its members: open while one is open, done once every one has merged,
 ended, or is a work order that is done. Both items' reads show it
@@ -2035,10 +2108,24 @@ ended, or is a work order that is done. Both items' reads show it
 [`item()`](/reference/workflow-language/#reading-the-item-a-run-belongs-to).
 
 ```bash
-archon workflow link --item issue-42 --kind depends_on --to issue-17
-archon workflow link --item issue-42 --kind part_of --to order-3 --as triage-agent
-archon workflow link --end <link-id>
+archon link record --project acme/widgets --item issue-42 --kind depends_on --to issue-17
+archon link record --project acme/widgets --item issue-42 --kind part_of --to order-3 --as triage-agent
+archon link withdraw --link <link-id>
+archon link record --data-file <path|-> [--as <name>] [--json]
 ```
+
+`link record` and `link withdraw` are operator operations: the CLI and the HTTP API
+([`POST /api/link/record`](/reference/api/) and [`POST /api/link/withdraw`](/reference/api/))
+reach the same `linkRecord` and `linkWithdraw` entries, take the same input and give the same
+result and refusals. They take no positional and no `--chat-project-id`: a record names its
+project itself, and a link id names one link across the install. `--data-file` takes the same
+input as JSON: `{ "project", "item", "kind", "to" }` to record, `{ "link", "project"? }` to
+withdraw. Only the operator or an admin may record or withdraw a link, since a link reaches other items.
+`--json` prints `{ ok, link, created }` for a record (`created` is false when the same active
+link was already recorded, and nothing is written) and `{ ok, link }` for a withdrawal. A refusal
+exits 2 with its code: `unknown_project`, `project_ambiguous`, `self_link` (both keys name one
+item), `unknown_link`, `outside_project`, `already_ended` or `input_invalid` (a kind that is not
+one of the three included). Links need the database store.
 
 | Kind | Read from `--item` to `--to` |
 | --- | --- |
@@ -2048,25 +2135,16 @@ archon workflow link --end <link-id>
 
 | Flag | Effect |
 | --- | --- |
-| `--item <key>` | The item the link is from, in the project the working directory belongs to, as [`runs --item`](#workflow-runs) finds it |
-| `--item-of <run-id>` | In place of `--item`: the item the run is on (its root run's, for a `workflow:` child), in that item's project whatever the working directory. With `--to` the link is from it; with `--from <key>` it is to it, from that item of the same project |
-| `--kind <kind>` | `depends_on`, `part_of` or `duplicate_of` |
-| `--to <key>` | The item the link points at, in the same project |
-| `--end <link-id>` | End a link instead. The link stays in both items' reads with `ended` set; a link is ended once. Under [`--chat-project-id`](#global-options) the link must be from an item of the selected project; without it the id alone names the link, in any project |
+| `--project <id\|name\|key>` | Record: the project both items are in, by codebase id, codebase name or project key. Withdraw: refuse with `outside_project` unless the link is from an item of this project |
+| `--item <key>` | Record: the item the link is from. A key nothing has named yet is written as a new item, as a start would write it |
+| `--kind <kind>` | Record: `depends_on`, `part_of` or `duplicate_of` |
+| `--to <key>` | Record: the item the link points at, in the same project; written too when nothing has named it |
+| `--link <id>` | Withdraw: the link, by its id. The link stays in both items' reads with `ended` set; a link is withdrawn once |
 | `--as <name>` | The name you declare for yourself, recorded as a claim nothing checks |
-| `--json` | Print the link as `{ id, kind, from, to, at, via, by, fromRun, ended, created }`, or `{ ok: false, error }` |
 
-A key nothing has named yet is written as a new item, as a start would write it. Recording a
-link that is already active, with the same kind from the same item to the same item, leaves
-the one link and prints `already recorded` (`created: false`); the opposite direction is a
-different link. Once a link is ended, recording it again writes a new link. Called from
-inside a workflow node, the link records the node's run and node as `fromRun`. The command
-prints the link's id. It exits 1 for a kind outside the three (`error: "unknown_kind"`), for
-a link from an item to itself (`error: "self_link"`), for a directory with no registered
-project, for a link id that names no link (`error: "not_found"`), for one already ended
-(`error: "already_ended"`), and under `--chat-project-id` for one from another project's
-item (`error: "outside_project"`), which stays as it was. With `--item-of` it exits 1 for a
-run on no item (`error: "no_item"`) before writing anything. Links need the database store.
+Called from inside a workflow node, a record or a withdrawal records the node's run and node as
+`fromRun`, read from the node's environment. A script links its run's own item with
+[`linkItem`](/guides/script-nodes/) in `archon:script`.
 
 ### `workflow items`
 
@@ -2126,39 +2204,50 @@ It is the host command behind the `archon:script`
 [`runResult()`](/reference/workflow-language/#reading-another-runs-result) export; to read any
 project's run by id, use [`workflow get`](#workflow-get).
 
-### `workflow merged`
+### `item merge-record`
 
 Record that an item's change merged, as the forge reported it. The caller decides which
 change belongs to which item, typically the step that merged the pull request or read it
-back from the forge, and the engine stores the fact. An item with a recorded
-[change](#workflow-change) needs no such call: a run's end on it reads the merge itself.
+back from the forge, or an operator who merged by hand, and the engine stores the fact. An
+item with a recorded [change](#item-change-record) needs no such call: a run's end on it reads
+the merge itself. A workflow script records its own item's merge with `recordMerge` in
+[`archon:script`](/guides/script-nodes/).
 
 ```bash
-archon workflow merged --item issue-42 --change https://github.com/acme/web/pull/12 \
-  --at 2026-11-02T10:00:00Z --commit <sha> --json
+archon item merge-record --project acme/web --item issue-42 \
+  --change https://github.com/acme/web/pull/12 --at 2026-11-02T10:00:00Z --commit <sha> --json
+archon item merge-record --data-file <path|-> [--json]
 ```
+
+`item merge-record` is an operator operation: the CLI and the HTTP API
+([`POST /api/item/merge-record`](/reference/api/)) reach the same `itemMergeRecord` entry,
+take the same input and give the same result and refusals. It takes no positional and no
+`--chat-project-id`: it names its project itself. `--data-file` takes the same input as JSON:
+`{ "project", "item", "change", "at", "commit" }`. Only the operator or an admin may record a
+merge.
 
 | Flag | Effect |
 | --- | --- |
-| `--item <key>` | The item whose change merged, in the project the working directory belongs to |
-| `--item-of <run-id>` | In place of `--item`: the item the run is on (its root run's, for a `workflow:` child), in that item's project whatever the working directory |
+| `--project <id\|name\|key>` | The project the item is in, by codebase id, codebase name or project key |
+| `--item <key>` | The item whose change merged |
 | `--change <ref>` | The merged change as the forge names it, such as its pull request URL; 1 to 2048 characters, never parsed |
-| `--at <ISO>` | When the forge says it merged, with an offset |
+| `--at <ISO time>` | When the forge says it merged, with an offset |
 | `--commit <sha>` | The merge commit, a full lowercase hash, when the forge reported one |
-| `--json` | Print `{ merge, recorded }`, or `{ ok: false, error }` |
+| `--json` | Print `{ ok: true, merge, recorded }`, or `{ ok: false, refusal: { code, message } }` |
 
 The fact is recorded once. A second report keeps the first and prints it with
 `recorded: false`, so a caller can see a different `change`. Called from inside a workflow
-node, it records the node's run and node as `fromRun`. It exits 1 for a key no run or ruling
-has named in the project (`error: "not_found"`: a merge never creates an item), a run on no
-item under `--item-of` (`error: "no_item"`), a malformed flag, or a directory with no
-registered project. Every later item read carries the fact as
-`merged`, and [`workflow attention`](#workflow-attention) no longer lists the item as
-stopped, whatever its runs did before or after the merge. It needs the database store.
+node, it records the node's run and node as `fromRun`. A refusal exits 2: `unknown_item` for a
+key nothing has named in the project (a merge never creates an item), `unknown_project`,
+`project_ambiguous` for a project name several projects share, and `input_invalid` for a
+malformed flag. Every later item read carries the fact as `merged`, and
+[`workflow attention`](#workflow-attention) no longer lists the item as stopped, whatever its
+runs did before or after the merge. It records only the merge: an item's landing branch stays
+as it was, or absent. It needs the database store.
 
 A run that merges through [`archon forge pr.merge`](/reference/forge/#workflow-host-integration-and-audit)
 records the merge on its item by itself (`via: forge`) when the forge plugin reports the
-merge time (`merged_at`), so a later `workflow merged` for that item keeps the forge's
+merge time (`merged_at`), so a later `item merge-record` for that item keeps the forge's
 record. So does one the forge refuses because the pull request is already merged, from the
 facts of the earlier merge the refusal carries. An item that already has a merge keeps it;
 for that same change it only gains the landing branch when it has none.
@@ -2168,51 +2257,103 @@ have been: 0 for an applied merge, 1 for an already-merged refusal (on which `fo
 
 A change merged any other way, such as with `gh pr merge`, the forge's web UI or a merge
 queue, is recorded when a run on the item ends, once the item has a
-[change](#workflow-change) on record and no merge (`via: engine`, `fromRun: null`).
+[change](#item-change-record) on record and no merge (`via: engine`, `fromRun: null`).
 
-### `workflow title`
+### `item`
 
-Set what an item is called. Every read of the item returns the title beside the key:
-`workflow runs --item`, `workflow items`, the attention queue and the API. The engine gives
-it no meaning and never derives it from the key; whoever knows the title sets it, such as a
-pack's first stage from the issue it read.
+Set what an item is called, and give an item priority or clear it.
 
 ```bash
-archon workflow title --item issue-42 --text "Checkout fails for saved cards"
+archon item title-set --project acme/widgets --item issue-42 --title "Checkout fails for saved cards"
+archon item priority-set --project acme/widgets --item WO-12     # WO-12 and every item part_of it
+archon item priority-withdraw --project acme/widgets --item WO-12
+archon item title-set --data-file <path|-> [--json]
 ```
+
+`item title-set`, `item priority-set` and `item priority-withdraw` are operator operations: the
+CLI and the HTTP API ([`POST /api/item/title-set`](/reference/api/),
+[`POST /api/item/priority-set`](/reference/api/) and
+[`POST /api/item/priority-withdraw`](/reference/api/)) reach the same `itemTitleSet`,
+`itemPrioritySet` and `itemPriorityWithdraw` entries, take the same input and give the same result
+and refusals. They take no positional and no `--chat-project-id`: each names its project
+itself. `--data-file` takes the same input as JSON: `{ "project", "item" }`, with `"title"` to
+set a title. Only the operator or an admin may use them, since an item has no starter and its
+priority reorders everyone's queued starts. A workflow node calling them through the CLI acts
+as the operator. They need the database store.
 
 | Flag | Effect |
 | --- | --- |
-| `--item <key>` | The item, in the project the working directory belongs to. A key nothing has named yet writes the item, so a title can be set before the item has a run |
-| `--item-of <run-id>` | In place of `--item`: the item the run is on (its root run's, for a `workflow:` child), in that item's project whatever the working directory. A run on no item exits 1 with `error: "no_item"` |
-| `--text <title>` | The title: one to 300 characters after trimming |
-| `--json` | Print the item as `{ id, projectKey, key, title }` |
+| `--project <id\|name\|key>` | The project the item is in, by codebase id, codebase name or project key |
+| `--item <key>` | The item. A title or a priority set on a key nothing has named yet writes the item, so a title can be set, or a work order given priority, before the item has a run |
+| `--title <title>` | `title-set`: the title, one to 300 characters after trimming |
 
-Setting it again replaces it. An item no one titled reads `title: null`. It exits 1 for an
-empty or too long title, a run on no item under `--item-of`, or a directory with no
-registered project. It needs the database store.
+**Title.** Every read of the item returns the title beside the key: `workflow runs --item`,
+`workflow items`, the attention queue and the API. The engine gives it no meaning and never
+derives it from the key; whoever knows the title sets it, such as a pack's first stage from
+the issue it read (`recordTitle` in `archon:script` sets the run's own item's). Setting it
+again replaces it. An item no one titled reads `title: null`. Under `--json` it prints
+`{ "ok": true, "item": { "id", "projectKey", "key", "title" } }`.
 
-### `workflow landing`
+**Priority.** At each resource, a queued start of an item with priority goes ahead of every
+ordinary queued start of the same host, and so does a queued start of any item `part_of` it
+through an active link, at any depth. Within each group the queue stays first in, first out.
+A slot a run already holds, running or paused, is never taken: priority only reorders starts
+still waiting, and the next drain of the host (at a run end, a
+[`workflow wake`](#workflow-wake) pass, or `trigger drain`) admits in that order. A new start
+of a priority item may also pass an ordinary start of its host that is still queued while
+there is room for it. Ordinary starts wait as long as runnable priority starts are queued
+ahead of them; a priority start whose checkout or item another run holds is passed over like
+any held start.
+
+Priority is recorded on the item, so every later start of it honours it without its trigger
+binding passing anything. [`trigger fire --priority`](#items) gives a start's item priority as
+part of the fire. Setting it again changes nothing. `priority-withdraw` removes the item's own
+priority; priority it has from an item it is `part_of` stays, and the text output names that
+item: withdraw it there. Under `--json` both print
+`{ "ok": true, "item": { "projectKey", "key" }, "priority" }`, `priority` as the
+[item read](#workflow-runs) gives it (`null` after a withdrawal that leaves none). An older Archon
+binary that opens the same database ignores priority and admits in the order starts queued.
+
+A refusal exits `2` and writes nothing. Under `--json` it prints
+`{ "ok": false, "refusal": { "code", "message", ... } }`:
+
+| `code` | Meaning |
+| --- | --- |
+| `unknown_project` | No project matches `--project`. |
+| `project_ambiguous` | Several projects share the name; `candidates` lists each `{ id, name }`, to name one by ID. |
+| `unknown_item` | `priority-withdraw`: the project has no item under the key. A withdrawal never creates one. |
+| `not_permitted` | Only the operator or an admin may set a title or a priority. |
+| `input_invalid` | The input is not a project and an item key, or the title is blank or longer than 300 characters. |
+
+### `landing`
 
 Record the branch an item's change lands on. Every fresh run on the item is then cut from
 that branch and proposes against it (`$BASE_BRANCH`), as [`--base`](#base-branch-precedence)
-makes one run do, and so is every fresh run on an item that is [`part_of`](#workflow-link)
+makes one run do, and so is every fresh run on an item that is [`part_of`](#link)
 it and records no branch of its own. A work order made of several items records its branch
 once, links its members to it, and their changes land together on that branch.
 
 ```bash
 # The project's remote is origin here; name your remote's tracking branch.
-archon workflow landing --item WO-12 --branch feat/checkout-redesign --from origin/main
-archon workflow link --item issue-42 --kind part_of --to WO-12
+archon landing record --project acme/widgets --item WO-12 --branch feat/checkout-redesign --from origin/main
+archon link record --project acme/widgets --item issue-42 --kind part_of --to WO-12
+archon landing record --data-file <path|-> [--json]
 ```
+
+`landing record` is an operator operation: the CLI and the HTTP API
+([`POST /api/landing/record`](/reference/api/)) reach the same `landingRecord` entry, take the
+same input and give the same result and refusals. It takes no positional and no
+`--chat-project-id`: it names its project itself. `--data-file` takes the same input as JSON:
+`{ "project", "item", "branch", "from" }`. Only the operator or an admin may record a landing
+branch, since it reaches every later run on the item. It needs the database store.
 
 | Flag | Effect |
 | --- | --- |
-| `--item <key>` | The item, in the project the working directory belongs to. A key nothing has named yet writes the item |
-| `--item-of <run-id>` | In place of `--item`: the item the run is on (its root run's, for a `workflow:` child), in that item's project whatever the working directory. A run on no item exits 1 with `error: "no_item"` |
+| `--project <id\|name\|key>` | The project the item is in, by codebase id, codebase name or project key |
+| `--item <key>` | The item. A key nothing has named yet writes the item |
 | `--branch <name>` | The branch it lands on; must be a valid branch name |
-| `--from <start-point>` | Create the branch on the project's remote from this start point before recording it (alias `--from-branch`) |
-| `--json` | Print `{ branch, recordedAt, fromRun }`, with `create` added when `--from` is given, or `{ ok: false, error }` |
+| `--from <start-point>` | Create the branch on the project's remote from this start point before recording it |
+| `--json` | Print `{ ok: true, landing: { branch, recordedAt, fromRun }, item: { projectKey, key }, create }`; `create` is null without `--from` |
 
 Recording again replaces the branch. A run already started keeps the base it recorded. A
 run that merges through `archon forge pr.merge` records the merged pull request's base
@@ -2224,25 +2365,25 @@ with this command before the merge, is never replaced this way.
 
 Without `--from`, the command only records, and does not check the remote, so a branch may
 be recorded before it exists. With `--from`, it creates the branch on the remote first and
-records it second. The item key and the calling node are checked before the push, so a
-create that fails, or a record that would be refused, leaves the remote and the item as they
-were. The remote is the one runs use: `worktree.remote`, else the automatically selected one.
-A folder project, or a project with no remote, is refused. The start point resolves in the
-project's repository after a fetch of that remote, as
-[`workflow run --from`](#workflow-run-name-message) does: a commit, a local branch, or a
-remote-tracking branch. Name `<remote>/main` for that remote's tip of `main`, such as
+records it second. The branch name, the project and the calling node are checked before the
+push, so a create that fails, or a record that would be refused, leaves the remote and the
+item as they were. The branch is created in the project's registered checkout, on the remote
+runs use: `worktree.remote`, else the automatically selected one. Over HTTP the push runs as
+the server process, with its git credentials. A folder project, or a project with no remote,
+is refused. The start point resolves in the project's repository after a fetch of that
+remote, as [`workflow run --from`](#workflow-run-name-message) does: a commit, a local branch,
+or a remote-tracking branch. Name `<remote>/main` for that remote's tip of `main`, such as
 `origin/main`, or `upstream/main` when `worktree.remote` is `upstream`. Only that remote is
-fetched, so another remote's tracking branch may be stale. There is no implicit default. A branch the remote already has is left where it is, never moved, and is
-still recorded. `create` in the JSON output is `{ remote, status: "created", commit }` or
-`{ remote, status: "exists" }`. Nothing else creates a landing branch: a start never does.
+fetched, so another remote's tracking branch may be stale. There is no implicit default. A
+branch the remote already has is left where it is, never moved, and is still recorded.
+`create` is `{ remote, status: "created", commit }` or `{ remote, status: "exists" }`.
+Nothing else creates a landing branch: a start never does.
 
 A run checks the branch when it starts: a branch the project's remote does not have refuses
 the run before its first node, naming the branch, the remote, where the branch came from, and
-the command that creates it (`archon workflow landing --cwd <checkout> --item <key> --branch
-<name> --from <start-point>`, filled in with the project's checkout and the item that records
-it, each value shell-quoted when it needs quoting). `--cwd` keeps the command on that project
-when it is run from another directory, as after a `--project` start. It never falls back to
-the base branch.
+the command that creates it (`archon landing record --project <key> --item <key> --branch
+<name> --from <start-point>`, filled in with the project and the item that records it, each
+value shell-quoted when it needs quoting). It never falls back to the base branch.
 
 The branch a run takes is found in this order: `--base` on the dispatch; the item's own
 branch; the branch of the item it is `part_of` through an active link, nearest first (a
@@ -2251,10 +2392,22 @@ Two items at the same distance with different branches refuse the run, naming bo
 the branch on the item itself to settle it. Then come the existing sources: a trigger
 binding's `launch.isolation.baseOverride`, `worktree.baseBranch`, the codebase default and
 the remote's HEAD. Called from inside a workflow node, it records the node's run and node as
-`fromRun`. It exits 1 for an invalid branch name, a directory with no registered project, a
-`--from` that names no commit, or a create the remote refused.
-`workflow runs --item <key>` shows the branch and where it came from. It needs the database store;
-with `store: files`, `--from` is refused before anything is pushed.
+`fromRun`, read from the node's environment. `workflow runs --item <key>` shows the branch
+and where it came from.
+
+A refusal exits `2` and records nothing. Under `--json` it prints
+`{ "ok": false, "refusal": { "code", "message", ... } }`:
+
+| `code` | Meaning |
+| --- | --- |
+| `input_invalid` | The branch is not a valid branch name, or the input is not a project, an item and a branch. |
+| `unknown_project` | No project matches `--project`. |
+| `project_ambiguous` | Several projects share the name; `candidates` lists each `{ id, name }`, to name one by ID. |
+| `unknown_start_point` | `--from` names no commit in the project. Nothing was created or recorded. |
+| `create_failed` | The branch could not be created: the project has no registered checkout, is a folder, has no remote, its remote could not be read, or the push failed. Nothing was recorded. |
+| `not_permitted` | Only the operator or an admin may record a landing branch. |
+
+With `store: files`, `--from` fails before anything is pushed.
 
 ### `workflow config`
 
@@ -2278,7 +2431,7 @@ same input and give the same result and refusals. It takes no positional and no
 | Flag | Effect |
 | --- | --- |
 | `--project <project>` | The project, by codebase id, codebase name or project key |
-| `--item <key>` | The item to set. A key that names no item is refused, never written. Without it, every open item of the project: each one neither merged nor ended, by the rule [`depends_on`](#workflow-link) and the item read use |
+| `--item <key>` | The item to set. A key that names no item is refused, never written. Without it, every open item of the project: each one neither merged nor ended, by the rule [`depends_on`](#link) and the item read use |
 | `--config <absolute path>` | The run config file. The whole file is the item's config; it is read and sealed once, where the operation runs, so later edits of the file change nothing |
 | `--as <name>` | Record the name you declare as who set it; a claim, never checked |
 
@@ -2317,12 +2470,12 @@ A refusal exits `2` and writes nothing. Under `--json` it prints
 | `not_permitted` | Only the operator or an admin may change the config items run on. |
 | `input_invalid` | The input is not a project, an optional item and an absolute path. |
 
-### `workflow change`
+### `item change-record`
 
 Record the change proposed for an item, such as its pull request URL. When a run on the item
 ends and the item has no merge on record, the engine reads the change's merge from the forge
 and records a merge the forge reports, with its landing branch, under the rules
-[`workflow merged`](#workflow-merged) and [`workflow landing`](#workflow-landing) describe
+[`item merge-record`](#item-merge-record) and [`landing record`](#landing) describe
 for `archon forge pr.merge`, however the change was merged. A completing run reads it before
 its completion write, so a stage that run's end starts sees the merge; a run that fails or is
 cancelled while it executes reads it after its terminal write. A paused run is not read,
@@ -2336,17 +2489,26 @@ read, is not read either, rather than read with the host's own credential. An it
 this change is on record without its landing branch is read again, and gets the landing.
 
 ```bash
-archon workflow change --item issue-42 --change https://github.com/acme/web/pull/12
+archon item change-record --project acme/web --item issue-42 --change https://github.com/acme/web/pull/12
+archon item change-record --data-file <path|-> [--json]
 ```
+
+`item change-record` is an operator operation: the CLI and the HTTP API
+([`POST /api/item/change-record`](/reference/api/)) reach the same `itemChangeRecord` entry,
+take the same input and give the same result and refusals. It takes no positional and no
+`--chat-project-id`. `--data-file` takes the same input as JSON: `{ "project", "item",
+"change" }`. Only the operator or an admin may record a change. A workflow script records its
+own item's change with `recordChange` in [`archon:script`](/guides/script-nodes/).
 
 | Flag | Effect |
 | --- | --- |
-| `--item <key>` | The item, in the project the working directory belongs to. A key nothing has named yet writes the item |
-| `--item-of <run-id>` | In place of `--item`: the item the run is on (its root run's, for a `workflow:` child), in that item's project whatever the working directory. A run on no item exits 1 with `error: "no_item"` |
+| `--project <id\|name\|key>` | The project the item is in, by codebase id, codebase name or project key |
+| `--item <key>` | The item. A key nothing has named yet writes the item |
 | `--change <ref>` | The change as the forge names it, such as its pull request URL; 1 to 2048 characters, never parsed |
-| `--json` | Print `{ change, recordedAt, fromRun }`, or `{ ok: false, error }` |
+| `--json` | Print `{ ok: true, change, recordedAt, fromRun }`, or `{ ok: false, refusal: { code, message } }` |
 
-Recording again replaces it. A run that opens a pull request through
+A refusal exits 2: `unknown_project`, `project_ambiguous` or `input_invalid`. Recording again
+replaces it. A run that opens a pull request through
 [`archon forge pr.create`](/reference/forge/#workflow-host-integration-and-audit) records it
 as its item's change by itself. The read at the run's end is `resolve` of the change with
 `web: true`, then `pr.view`, which reports whether it merged, its merge commit and its merge
@@ -2360,37 +2522,6 @@ reads again. A change the forge reports open, or closed without merging, records
 writes no event. A merge made after the item's last run ended is not read until another run
 on the item ends. Called from inside a workflow node, it records the node's run and node as
 `fromRun`. It needs the database store.
-
-### `workflow priority`
-
-Give an item priority. At each resource, a queued start of an item with priority goes ahead
-of every ordinary queued start of the same host, and so does a queued start of any item
-`part_of` it through an active link, at any depth. Within each group the queue stays first
-in, first out. A slot a run already holds, running or paused, is never taken: priority only
-reorders starts still waiting, and the next drain of the host (at a run end, a
-[`workflow wake`](#workflow-wake) pass, or `trigger drain`) admits in that order. A new start
-of a priority item may also pass an ordinary start of its host that is still queued while
-there is room for it. Ordinary starts wait as long as runnable priority starts are queued
-ahead of them; a priority start whose checkout or item another run holds is passed over like
-any held start.
-
-```bash
-archon workflow priority --item WO-12             # WO-12 and every item part_of it
-archon workflow priority --item WO-12 --clear
-```
-
-| Flag | Effect |
-| --- | --- |
-| `--item <key>` | The item, in the project the working directory belongs to. A key nothing has named yet writes the item, so a work order can be given priority before its members have runs |
-| `--item-of <run-id>` | In place of `--item`: the item the run is on (its root run's, for a `workflow:` child), in that item's project whatever the working directory. A run on no item exits 1 with `error: "no_item"` |
-| `--clear` | Remove the item's own priority. Priority it has from an item it is `part_of` stays, and the output names that item: clear it there. A key nothing has named exits 1 |
-| `--json` | Print `{ priority }`, the item's priority after the write as the [item read](#workflow-runs) gives it (null when it has none), or `{ ok: false, error }` |
-
-Priority is recorded on the item, so every later start of it honours it without its trigger
-binding passing anything. [`trigger fire --priority`](#items) gives a start's item priority as
-part of the fire. Setting it again changes nothing. It needs the database store. An older
-Archon binary that opens the same database ignores priority and admits in the order starts
-queued.
 
 ### `workflow answer`
 
@@ -2497,11 +2628,16 @@ write settled the set, and `nothingStarted: true` when it settled the set and no
 matched, so nothing was started (the text says so too). `starts` lists each start the
 settlement wrote, as `{ receiptId, outcome, reason?, bindings, unread? }`: `outcome` is
 `matched` when a binding matched, and otherwise `reason` says why not; each binding is
-`{ bindingId, hostId, workflow, status, error, retryable }`, with `status` where its preparation
-stood when the answer returned: `complete` (prepared), `pending` or `preparing` (waiting for its
-host's next drain), or `failed`, `rejected` or `unmatched` (not started, `error` says why), and
-`retryable` true for a `rejected` binding that recorded its start, which
-[`trigger retry`](#trigger) can start again. The CLI prepares
+`{ bindingId, hostId, workflow, status, error, retryable, disposition }`, with `status` where its
+preparation stood when the answer returned: `complete` (prepared), `pending` or `preparing`
+(waiting for its host's next drain), or `failed`, `rejected` or `unmatched` (not started, `error`
+says why), and `retryable` true for a `rejected` binding that recorded its start, which
+[`trigger retry`](#trigger) can start again. Prepared is not run: `disposition` is what admission
+then decided for a `complete` binding, as its start request reads now, `{ status: "admitted",
+requestId, runId }`, `{ status: "queued", requestId, blocker }` or `{ status: "skipped",
+requestId, blocker }` (under `overlap: skip` it will not run), with `blocker` the
+`{ kind: "run" | "request", id }` it waits behind; null before admission, or when the request
+was withdrawn or does not read. The CLI prepares
 the starts on its own install's hosts before it returns; a server prepares only those on its
 trigger host, so through the API a start on another host reads `pending`. `unread` holds the
 error when a start was written but where it stands could not be read back; the answer still
@@ -2596,14 +2732,12 @@ to set or unset, a key both set and unset, or a malformed key such as `__proto__
 write changes nothing. A `--set` without `=`, or a key given twice, is a usage error (exit
 `1`). The HTTP equivalent is `POST /api/attention/label` with `{ ref, set?, unset? }`.
 
-In chat, the `attention` tool takes `action=label` with the ref in `item`. Its `set` and
-`unset` are strings: `set` holds a JSON object of labels, and `unset` a JSON array of keys.
+In chat, the `attentionLabel` tool takes the same input as `--data-file`, and replies with
+the same JSON this command prints with `--json`:
 
 ```json
-{ "action": "label", "item": "<ref>", "set": "{\"class\":\"ci-other\"}", "unset": "[\"urgency\"]" }
+{ "ref": "<ref>", "set": { "class": "ci-other" }, "unset": ["urgency"] }
 ```
-
-Its reply ends with a line holding the same JSON this command prints.
 
 ### `workflow pause`
 
@@ -2721,7 +2855,7 @@ work in the way ends.
 | `live_owner` | `false` | The process that executes the run still answers on this host. |
 | `owner_unreachable` | `false` | The recorded owner is on another host or user, or did not answer in time. |
 | `already_continuing` | `false` | Another process claimed the run first and is executing it. |
-| `resource_busy` | `false` | The run's resource is full; `holderRunId` when a run holds it. |
+| `resource_busy` | `false` | The run's resource is full; `holderRunId` when a run holds it. `state` is what the run stays as: `failed`, `paused`, or `waiting`, a paused run that keeps its place as a capacity waiter and continues once the resource has room. |
 | `item_held` | `false` | Another run of the same workflow holds the run's item; `holderRunId` names it. |
 | `checkout_held` | `false` | Another run took the failed run's checkout; `holderRunId` names it. |
 | `run_limit_full` | `false` | The install's run limit is full. |
@@ -2742,7 +2876,7 @@ A `cancelled` run, such as one [`workflow abandon`](#workflow-abandon) ended, is
 
 A run whose worktree directory is gone is refused as `checkout_missing` before anything is admitted, and keeps its status: resume reports that the run's working path no longer exists. The server and chat refuse it the same way. The continuation host leaves such a run as it is and tries again on a later pass: no record says which host's disk holds a checkout, so the directory may exist on the host that owns the run. A failed run whose worktree records were removed, or are being removed (for example by worktree cleanup) when the resume is admitted, is refused as `checkout_released` and stays failed. Both refusals name the same `workflow restart` command and carry it as `restartCommand`. For a `workflow:` sub-run they name its parent's commands instead: abandon the parent, then `archon workflow restart --run <parent-run-id>` (with the top run if the parent is a sub-run too), since resuming the parent does not continue the sub-run; `restartCommand` is then the parent's. While a removal still holds the checkout, the refusal has `final: false`, and its message says a retry can work if the removal fails and leaves the checkout in place.
 
-A failed run whose checkout another run has taken since, and still holds, is refused as `checkout_held` and stays failed. The refusal names that run; resume again once it ends. While a [hold](#hold) keeps it, a failed top-level run is refused as `held`, naming who set the hold; resume it after `archon hold lift`.
+A failed run whose checkout another run has taken since, and still holds, is refused as `checkout_held` and stays failed. The refusal names that run; resume again once it ends. While a [hold](#hold) keeps it, a failed top-level run is refused as `held`, naming who set the hold; resume it after `archon hold withdraw`.
 
 **A run still marked `running`.** A process that is killed (a closed terminal, a `kill`, a crashed server) leaves its run `running`. Resume asks whether the process that executes it still answers, and acts on the answer rather than on how old the run's activity is:
 
@@ -2956,7 +3090,7 @@ A usage error, such as no input at all, exits `1`.
 A cancel, or an [abandon](#workflow-abandon), ends the run and decides nothing about its
 item: when the cancelled run is a top-level step and still the item's last, nothing moves
 the item, and [`workflow attention`](#workflow-attention) lists it as `stopped` with
-`cancelled: true` until a new step starts on it or it is [ended](#workflow-end).
+`cancelled: true` until a new step starts on it or it is [ended](#item-end).
 
 Refusing a running run with no answering owner is deliberate: `cancelled` releases the
 run's worktree lock and resource slot, and a database transition cannot prove that host
@@ -4386,7 +4520,7 @@ To undo an install by hand: `launchctl bootout gui/$(id -u) ~/Library/LaunchAgen
 
 An item is the durable thing runs are about: a key within a project, such as an issue reference. The engine gives the key no meaning and never parses it; it is 1 to 200 characters. The one reader that does is the [item tracker](/guides/workflow-triggers/#show-progress-on-the-items-tracker), and only by the key rules the deployment configures. `trigger fire --item <key>` and `workflow run --item <key>` name the item of the run they start, and that run's `item_id` points at it. The item is created the first time a start or run names it, before a queued start is admitted; naming the same key again in the same project is the same item, and the same key in another project is a different one.
 
-A `trigger fire` from inside a run that names no item inherits that run's item, so follow-up starts stay on it; from inside a `workflow:` sub-run it inherits the item of the top-level run. Inheritance stays inside the item's project. When the binding starts its run in another project, the fire is refused before anything is recorded or started, with a message that names both projects: pass `--item <key>` to name the item in that project, or `--no-item` to start it on none. A named item is always accepted, and names the item with that key in the started run's own project. `--no-item` starts the run on no item, from inside a run or outside one; it cannot be combined with `--item`. `--priority` gives the start's item [priority](#workflow-priority) in the same write that records the fire, once, so the start queues ahead of ordinary ones. It registers the start's checkout first when it is not yet a project, as preparation would. Nothing applies it again later: a `workflow priority --clear` made after the fire holds, and a replay of a recorded delivery gives nothing. A new fire with no item is refused with `--priority` before anything is recorded. A [script](/guides/script-nodes/#the-script-api) passes the same choice as `trigger.fire`'s `item` option.
+A `trigger fire` from inside a run that names no item inherits that run's item, so follow-up starts stay on it; from inside a `workflow:` sub-run it inherits the item of the top-level run. Inheritance stays inside the item's project. When the binding starts its run in another project, the fire is refused before anything is recorded or started, with a message that names both projects: pass `--item <key>` to name the item in that project, or `--no-item` to start it on none. A named item is always accepted, and names the item with that key in the started run's own project. `--no-item` starts the run on no item, from inside a run or outside one; it cannot be combined with `--item`. `--priority` gives the start's item [priority](#item) in the same write that records the fire, once, so the start queues ahead of ordinary ones. It registers the start's checkout first when it is not yet a project, as preparation would. Nothing applies it again later: an `item priority-withdraw` made after the fire holds, and a replay of a recorded delivery gives nothing. A new fire with no item is refused with `--priority` before anything is recorded. A [script](/guides/script-nodes/#the-script-api) passes the same choice as `trigger.fire`'s `item` option.
 
 A binding can also [map its item from its event](/guides/workflow-triggers/#put-a-start-on-the-item-its-event-names): a field of the fire's `--inputs` or `--input`, or of a webhook event, with an optional fixed prefix. A fire's item is chosen in this order: `--item`, then the binding's mapping, then the calling run's item. A binding that maps its item never inherits one, and a fire whose inputs lack the mapped field is refused before anything is recorded, naming the binding and the field.
 
@@ -4398,47 +4532,47 @@ A run started with no item, and no run to inherit one from, has none. One item i
 
 `archon workflow items` reads every item of the project that had a run in a window, a page at a time ([`workflow items`](#workflow-items)).
 
-The merge of an item's change is the one fact about it that comes from outside the engine. The caller that saw the forge report it records it once with [`workflow merged`](#workflow-merged), and every read of the item carries it as `merged`. A merge a run on the item makes through `archon forge pr.merge` is recorded by itself, with its landing branch, when the forge plugin reports the merge time.
+The merge of an item's change is the one fact about it that comes from outside the engine. The caller that saw the forge report it records it once with [`item merge-record`](#item-merge-record), and every read of the item carries it as `merged`. A merge a run on the item makes through `archon forge pr.merge` is recorded by itself, with its landing branch, when the forge plugin reports the merge time.
 
-A ruling is a decision recorded on the item without a question having been asked ([`workflow rule`](#workflow-rule)). It is a fact about the item, like an answer, and needs no run: recording one on a key nothing has named writes the item. Withdrawing a ruling keeps the record and marks it withdrawn. A workflow reads its item's answers and rulings through `archon:script` [`item()`](/reference/workflow-language/#reading-the-item-a-run-belongs-to); the engine passes them to no node on its own.
+A ruling is a decision recorded on the item without a question having been asked ([`ruling record`](#ruling)). It is a fact about the item, like an answer, and needs no run: recording one on a key nothing has named writes the item. Withdrawing a ruling keeps the record and marks it withdrawn. A workflow reads its item's answers and rulings through `archon:script` [`item()`](/reference/workflow-language/#reading-the-item-a-run-belongs-to); the engine passes them to no node on its own.
 
-The branch an item's change lands on is a fact of the item too, recorded with [`workflow landing`](#workflow-landing). Every fresh run on the item, and on an item `part_of` it that records none, is cut from that branch and proposes against it.
+The branch an item's change lands on is a fact of the item too, recorded with [`landing record`](#landing). Every fresh run on the item, and on an item `part_of` it that records none, is cut from that branch and proposes against it.
 
-A link is a directed relation from one item to another: `depends_on`, `part_of` or `duplicate_of` ([`workflow link`](#workflow-link)). Only accepted links are recorded. Both items' reads show it, with its direction. Ending a link keeps the record with who ended it and when. The engine acts on a link only as [`workflow link`](#workflow-link) describes. Otherwise what a link means for an item is for a reading node to judge.
+A link is a directed relation from one item to another: `depends_on`, `part_of` or `duplicate_of` ([`link record`](#link)). Only accepted links are recorded. Both items' reads show it, with its direction. Ending a link keeps the record with who ended it and when. The engine acts on a link only as [`link`](#link) describes. Otherwise what a link means for an item is for a reading node to judge.
 
 Items need the database store and a registered project. With `store: files`, or in a directory with no project, naming, reading or listing an item fails; it is never read as empty.
 
 ### `hold`
 
-Hold new work on the install, one project or one item, let a project or item through a broader hold, and lift either. A hold is a row in the install's database, so every process that uses that database sees it, and it stays set through restarts until someone lifts it. Nothing lifts it on a timer.
+Hold new work on the install, one project or one item, let a project or item through a broader hold, and withdraw either. A hold is a row in the install's database, so every process that uses that database sees it, and it stays set through restarts until someone withdraws it. Nothing withdraws it on a timer.
 
 ```bash
 archon hold set                                   # no new run starts on the install
 archon hold set --project archon                  # none in one project
 archon hold set --project archon --item WO-12     # none on an item, or on any item part_of it
 archon hold allow --project sasha                 # sasha starts despite the install hold
-archon hold lift [--project <p> [--item <k>]]     # remove what that scope has set
+archon hold withdraw [--project <p> [--item <k>]]     # remove what that scope has set
 archon hold list                                  # every hold and allow
 ```
 
-Each is an operator operation: the CLI, `POST /api/hold/set`, `/allow`, `/lift` and `GET /api/hold/list` ([API](/reference/api/#attention-queue)) run the same one, with the same results and refusals.
+Each is an operator operation: the CLI, `POST /api/hold/set`, `/allow`, `/withdraw` and `GET /api/hold/list` ([API](/reference/api/#attention-queue)) run the same one, with the same results and refusals.
 
 | Flag | Effect |
 | --- | --- |
-| `--project <id\|name\|key>` | The registered project to hold, allow or lift, by its codebase id, its name, or its project key (the key a hold names it by). Without it, `set` and `lift` act on the install; `allow` requires it, since nothing is broader than the install |
-| `--item <key>` | With `--project`: the item in that project. Its hold covers every item `part_of` it through active links, at any depth, as [priority](#workflow-priority) is inherited. An item nothing has named yet is written by `set` or `allow`, so a work order can be held before its members have runs |
+| `--project <id\|name\|key>` | The registered project to hold, allow or withdraw, by its codebase id, its name, or its project key (the key a hold names it by). Without it, `set` and `withdraw` act on the install; `allow` requires it, since nothing is broader than the install |
+| `--item <key>` | With `--project`: the item in that project. Its hold covers every item `part_of` it through active links, at any depth, as [priority](#item) is inherited. An item nothing has named yet is written by `set` or `allow`, so a work order can be held before its members have runs |
 | `--reason <text>` | Why, recorded with a `set` or `allow` and shown wherever the hold is read |
 | `--data-file <path\|->` | Instead of the flags: `{ project?, item?, reason? }` as JSON, from a file or stdin |
 | `--as <name>` | The name a `set` or `allow` records as who set it |
-| `--json` | `{ ok: true, ... }` with the result beside `ok`: `set` gives `{ hold, alreadySet }`; `allow` gives `{ allows, alreadySet, stillHeld, waitingHosts, drainedHosts, failures, undrainedHosts }`; `lift` gives `{ lifted: "hold", hold, allows, ... }` or `{ lifted: "allow", allows, ... }`, each with `stillHeld`, `waitingHosts`, `drainedHosts`, `failures` and `undrainedHosts`; `list` gives `{ holds, allows }` |
+| `--json` | `{ ok: true, ... }` with the result beside `ok`: `set` gives `{ hold, alreadySet }`; `allow` gives `{ allows, alreadySet, stillHeld, waitingHosts, drainedHosts, failures, undrainedHosts }`; `withdraw` gives `{ withdrawn: "hold", hold, allows, ... }` or `{ withdrawn: "allow", allows, ... }`, each with `stillHeld`, `waitingHosts`, `drainedHosts`, `failures` and `undrainedHosts`; `list` gives `{ holds, allows }` |
 
-A refusal exits 2 and, with `--json`, prints `{ ok: false, refusal: { code, message, ... } }`: `unknown_project` (no registered project matches `--project`), `project_ambiguous` (a name two projects share; `candidates` lists each `{ id, name }`, to name one by ID), `allowed`, `held` and `not_held` (below), `nothing_to_lift` (the scope has no hold and no allow), and `input_invalid` (an `--item` without `--project`, an item key over 200 characters, an `allow` without `--project`, or a `--data-file` key it does not take); the text names the usage after an `input_invalid`. `not_permitted` is refused only over HTTP, to a caller who is neither the operator nor an admin. `--chat-project-id` does not apply: a hold's scope is its `--project` and `--item`.
+A refusal exits 2 and, with `--json`, prints `{ ok: false, refusal: { code, message, ... } }`: `unknown_project` (no registered project matches `--project`), `project_ambiguous` (a name or project key two projects share, as every item operation refuses it; `candidates` lists each `{ id, name }`, to name one by ID), `allowed`, `held` and `not_held` (below), `nothing_to_withdraw` (the scope has no hold and no allow), and `input_invalid` (an `--item` without `--project`, an item key over 200 characters, an `allow` without `--project`, or a `--data-file` key it does not take). Without `--json` a refusal prints `Error: <message>`. `hold allow` with no flags is a usage error instead: it exits 1 and prints what is missing followed by the command's usage. `not_permitted` is refused only over HTTP, to a caller who is neither the operator nor an admin. `--chat-project-id` does not apply: a hold's scope is its `--project` and `--item`.
 
 Each hold is `{ id, target, setBy, setAt, reason }`: `target` is `{ scope: "install" }`, `{ scope: "project", projectKey }` or `{ scope: "item", item }`. `setBy` is the name `--as` declares, else `cli`; over HTTP it is the caller's user id, or `api` for the operator. The install hold's `id` is `install`. Setting a hold again keeps the first one and says who set it.
 
-**Which holds keep a start.** A start's chain is the install, its project, its item and every item that item is `part_of`. Every hold on that chain keeps the start, unless an allow on the chain excepts that hold. A start two holds keep stays held until both are lifted or excepted.
+**Which holds keep a start.** A start's chain is the install, its project, its item and every item that item is `part_of`. Every hold on that chain keeps the start, unless an allow on the chain excepts that hold. A start two holds keep stays held until both are withdrawn or excepted.
 
-**Allows.** `hold allow --project <p>` or `--item <k>` excepts that scope from every broader hold that keeps it now: each allow is `{ target, setBy, setAt, reason, excepts }`, one per hold it excepts. It ends with the hold it excepts: lifting that hold removes it, and a hold set later, the install hold set again included, covers the scope again. An allow is refused (`not_held`) when no broader hold keeps the scope, and `--project` is required, since nothing is broader than the install. A scope is held or allowed, not both: `allow` on a held scope is refused (`held`), and `set` on an allowed scope is refused (`allowed`); lift it first.
+**Allows.** `hold allow --project <p>` or `--project <p> --item <k>` excepts that scope from every broader hold that keeps it now: each allow is `{ target, setBy, setAt, reason, excepts }`, one per hold it excepts. It ends with the hold it excepts: withdrawing that hold removes it, and a hold set later, the install hold set again included, covers the scope again. An allow is refused (`not_held`) when no broader hold keeps the scope, and `--project` is required, since nothing is broader than the install. A scope is held or allowed, not both: `allow` on a held scope is refused (`held`), and `set` on an allowed scope is refused (`allowed`); withdraw it first.
 
 While a hold keeps a start:
 
@@ -4448,7 +4582,7 @@ While a hold keeps a start:
 
 Runs already running or paused are not touched: they finish, pause, resume and take answers as usual. A run admitted before the hold, and a `workflow:` child of a running run, still start and take their resource slot. A failed run starts its work again, so its resume is held: `workflow resume`, the API and chat refuse it (`held`, HTTP 409, with the `holds` that keep it), and it stays `failed` until no hold keeps it. A due scheduled retry of a failed run waits the same way: `workflow wake` reports it `not-accepted` and tries again on later passes. A failed `workflow:` child resumes under a hold, through its parent or by its own id.
 
-`hold lift` removes what the scope has set: its hold, with the allows that except it, or its allows. `stillHeld` lists each waiting start the lift (or an allow) took a hold from that another hold still keeps, each with its `holds`, and `waitingHosts` each host that has a start no hold keeps. A lift or an allow then drains every host this install serves (the hosts its trigger files name), as [`trigger drain`](#trigger) and `capacity set` do: each held binding no other hold keeps is prepared in arrival order (its workflow source and run configuration are captured now, not when it fired) and then admitted, queued or skipped by its binding's `overlap`, so an `overlap: skip` start is skipped only for capacity, its item or its checkout, never for a hold. Each start is admitted at most once. Waiting hand starts start on their next poll, and a server hosting triggers picks the rest up on its next pass. `drainedHosts` names each host whose drain ran, and the text says "Drained" only for those. A waiting host the drain neither drained nor failed is in `undrainedHosts`: no trigger file on this install names it, so it is another machine's; the text names it, and that host's own drain starts its work. A host whose drain fails is listed in `failures`, not in `drainedHosts`; the text output names it with the `archon trigger drain --host` command to retry, and with `--json` it is only in `failures`. The lift stands and the command exits 0. Over HTTP the server drains its own trigger host at once, the same way.
+`hold withdraw` removes what the scope has set: its hold, with the allows that except it, or its allows. `stillHeld` lists each waiting start the withdrawal (or an allow) took a hold from that another hold still keeps, each with its `holds`, and `waitingHosts` each host that has a start no hold keeps. A withdrawal or an allow then drains every host this install serves (the hosts its trigger files name), as [`trigger drain`](#trigger) and `capacity set` do: each held binding no other hold keeps is prepared in arrival order (its workflow source and run configuration are captured now, not when it fired) and then admitted, queued or skipped by its binding's `overlap`, so an `overlap: skip` start is skipped only for capacity, its item or its checkout, never for a hold. Each start is admitted at most once. Waiting hand starts start on their next poll, and a server hosting triggers picks the rest up on its next pass. `drainedHosts` names each host whose drain ran, and the text says "Drained" only for those. A waiting host the drain neither drained nor failed is in `undrainedHosts`: no trigger file on this install names it, so it is another machine's; the text names it, and that host's own drain starts its work. A host whose drain fails is listed in `failures`, not in `drainedHosts`; the text output names it with the `archon trigger drain --host` command to retry, and with `--json` it is only in `failures`. The withdrawal stands and the command exits 0. Over HTTP the server drains its own trigger host at once, the same way.
 
 Holds are read wherever an operator looks: `hold list`, [`workflow status`](#workflow-status), the [item read](#workflow-runs) (`holds`), [`workflow attention`](#workflow-attention) (`holds` and `allows` beside its items), `trigger list` and `trigger fire` (`holds`), and `GET /api/hold/list`, the HTTP form of `hold list`.
 
@@ -4467,7 +4601,7 @@ Either takes its whole input as JSON with `--data-file <path|->` instead of the 
 
 `capacity list` prints one line per resource: how many runs hold it of its limit, where the limit comes from, and how many starts are queued on it. `--json` prints `{ resources }`, each `{ resource, limit, source, holders, queued }`: `source` is `install_config` when [`concurrency.resources.<resource>`](/reference/configuration/#resource-capacity) sets the limit, and `start` when it is the slot's recorded fallback, from its starts (what they declare, or the default). `holders` are the live runs holding a slot, oldest first, each `{ runId, workflowName }`, and `queued` the starts a drain considers, in the order it admits them, each `{ requestId, hostId, workflowName }`. A start a [hold](#hold) keeps is out of the queue while it is held, so it is not in `queued`. A resource the install config names that no start has used yet is listed with its number and nothing held. This is the read admission makes; provider caps are `ai capacity`'s.
 
-`capacity set` writes `concurrency.resources.<resource>` in the install config, the one place the number lives, keeping the rest of the file and its comments, and then drains every host this install's trigger files name, as `hold lift` does. A start queued on the resource that now fits starts at once, with no run ending first. Lowering the number ends nothing: running and paused runs keep their slots, and admission only admits less until the holders fall under it. `--json` prints `{ resource, limit, previous, drainedHosts, failures, slot, undrainedHosts }`: `previous` is the number it replaced (null when none was set), and `slot` is the resource read after the drain (null for a resource no start has used yet). `undrainedHosts` names each host with a start still in `slot.queued` that the set neither drained nor failed to drain (empty when `slot` is null); its starts wait for that host's own drain: a server drains its host, and a watch the hosts its trigger files name, on every pass (every 5 seconds). A host whose drain failed is named with the `trigger drain --host` command to retry; the number is set either way, and the command exits 0.
+`capacity set` writes `concurrency.resources.<resource>` in the install config, the one place the number lives, keeping the rest of the file and its comments, and then drains every host this install's trigger files name, as `hold withdraw` does. A start queued on the resource that now fits starts at once, with no run ending first. Lowering the number ends nothing: running and paused runs keep their slots, and admission only admits less until the holders fall under it. `--json` prints `{ resource, limit, previous, drainedHosts, failures, slot, undrainedHosts }`: `previous` is the number it replaced (null when none was set), and `slot` is the resource read after the drain (null for a resource no start has used yet). `undrainedHosts` names each host with a start still in `slot.queued` that the set neither drained nor failed to drain (empty when `slot` is null); its starts wait for that host's own drain: a server drains its host, and a watch the hosts its trigger files name, on every pass (every 5 seconds). A host whose drain failed is named with the `trigger drain --host` command to retry; the number is set either way, and the command exits 0.
 
 A `--limit` that is not a whole number (`--limit 2.5`, `--limit 0x10`) is a usage error naming the flag, and exits 1. A name that is not a resource name (`provider:` names are reserved for provider caps) or a limit that is not positive (`--limit 0`, or any bad limit in `--data-file`) is refused as `input_invalid`, and an install config that reads but cannot take the change (a write is checked against the whole file, a provider cap naming no registered provider included) as `config_refused`; either way nothing is written, and the command exits 2. A config file that does not read at all fails the command before it runs, with exit 1 and the file's error, as it fails every command. Over HTTP the same operations are `GET /api/capacity/list` and `POST /api/capacity/set`, where only the operator or an admin may set a number, and a file that does not read is refused as `config_refused`. The console's pack setup page shows the same read for the pack's resources and the install's others, with a control that sets the number.
 
@@ -4593,7 +4727,7 @@ These flags apply to every command, except `--chat-project-id`, which the `workf
 | `--help`, `-h` | Show help, scoped to the command and subcommand you name |
 | `--version`, `-V` | Show version information (`-v` also works when it is the only argument) |
 
-`--chat-project-id <registered-project-id>` scopes every run lookup to that project, for example `archon workflow get <run-id> --chat-project-id <id> --json`. A chat assistant without native run tools receives it in its CLI instructions. Every full ID or prefix must match exactly one run in the project before the command reads or changes it, and launches and continuations must belong to it; use `/setproject` to change projects. Run lists, status, open work and attention list, count and watch use the project, subject to each command's directory check, and reject `--all` or an attention `--project` naming another project. `workflow rule` records on the selected project's items, and `--withdraw` refuses a ruling on another project's item. An empty or unregistered scope fails instead of falling back to install-wide queries. The scope comes only from the argument, so the working directory and Archon env files cannot change, clear or supply it; `ARCHON_WORKFLOW_CODEBASE_ID` no longer selects a project. Without the argument, full run IDs keep their install-wide operator behavior and short prefixes resolve from the current project. It scopes run lookup, not process permissions.
+`--chat-project-id <registered-project-id>` scopes every run lookup to that project, for example `archon workflow get <run-id> --chat-project-id <id> --json`. A chat assistant without native run tools receives it in its CLI instructions. Every full ID or prefix must match exactly one run in the project before the command reads or changes it, and launches and continuations must belong to it; use `/setproject` to change projects. Run lists, status, open work and attention list, count and watch use the project, subject to each command's directory check, and reject `--all` or an attention `--project` naming another project. An empty or unregistered scope fails instead of falling back to install-wide queries. The scope comes only from the argument, so the working directory and Archon env files cannot change, clear or supply it; `ARCHON_WORKFLOW_CODEBASE_ID` no longer selects a project. Without the argument, full run IDs keep their install-wide operator behavior and short prefixes resolve from the current project. It scopes run lookup, not process permissions.
 
 ### Operator operation input
 

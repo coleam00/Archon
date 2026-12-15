@@ -1,4 +1,5 @@
 // @archon-test-isolated
+import { unusedOperatorDeps } from '../test/operator-deps';
 import type * as WorkflowRunSource from '@archon/workflows/run-source';
 import { testRunOwnerLease } from '@archon/workflows/store-conformance';
 import type { RunActor } from '../operations/run-authorization';
@@ -757,7 +758,10 @@ describe('orchestrator-agent handleMessage', () => {
         success: true,
       });
 
-      await handleMessage(platform, 'chat-456', '/status', { actor: operator });
+      await handleMessage(platform, 'chat-456', '/status', {
+        operatorDeps: unusedOperatorDeps,
+        actor: operator,
+      });
 
       expect(mockHandleCommand).toHaveBeenCalled();
       expect(platform.sendMessage).toHaveBeenCalledWith('chat-456', 'Status info');
@@ -779,6 +783,7 @@ describe('orchestrator-agent handleMessage', () => {
 
       const detached: Promise<void>[] = [];
       await handleMessage(platform, 'chat-456', '/workflow run test-workflow payload', {
+        operatorDeps: unusedOperatorDeps,
         actor: operator,
         onRunDetached: ({ settled }) => {
           detached.push(settled);
@@ -801,7 +806,10 @@ describe('orchestrator-agent handleMessage', () => {
 
       for (const { name } of commands) {
         mockHandleCommand.mockClear();
-        await handleMessage(platform, 'chat-456', `/${name}`, { actor: operator });
+        await handleMessage(platform, 'chat-456', `/${name}`, {
+          operatorDeps: unusedOperatorDeps,
+          actor: operator,
+        });
         expect(mockHandleCommand).toHaveBeenCalledWith(
           expect.anything(),
           `/${name}`,
@@ -813,7 +821,10 @@ describe('orchestrator-agent handleMessage', () => {
     });
 
     test('runs /detach-project before any conversation row is created', async () => {
-      await handleMessage(platform, 'chat-456', '/detach-project "my-app"', { actor: operator });
+      await handleMessage(platform, 'chat-456', '/detach-project "my-app"', {
+        operatorDeps: unusedOperatorDeps,
+        actor: operator,
+      });
 
       expect(mockGetOrCreateConversation).not.toHaveBeenCalled();
       expect(mockHandleCommand).not.toHaveBeenCalled();
@@ -828,7 +839,10 @@ describe('orchestrator-agent handleMessage', () => {
         yield { type: 'result', sessionId: 'session-id' };
       });
 
-      await handleMessage(platform, 'chat-456', '/unknown-command', { actor: operator });
+      await handleMessage(platform, 'chat-456', '/unknown-command', {
+        operatorDeps: unusedOperatorDeps,
+        actor: operator,
+      });
 
       expect(mockHandleCommand).not.toHaveBeenCalled();
       // Should go through AI path
@@ -844,7 +858,10 @@ describe('orchestrator-agent handleMessage', () => {
         yield { type: 'result', sessionId: 'session-id' };
       });
 
-      await handleMessage(platform, 'chat-456', 'hello', { actor: operator });
+      await handleMessage(platform, 'chat-456', 'hello', {
+        operatorDeps: unusedOperatorDeps,
+        actor: operator,
+      });
 
       expect(mockTouchConversation).toHaveBeenCalledWith('conv-123');
     });
@@ -859,7 +876,10 @@ describe('orchestrator-agent handleMessage', () => {
         yield { type: 'result', sessionId: 'session-id' };
       });
 
-      await handleMessage(platform, 'chat-456', 'hello', { actor: operator });
+      await handleMessage(platform, 'chat-456', 'hello', {
+        operatorDeps: unusedOperatorDeps,
+        actor: operator,
+      });
 
       expect(mockTransitionSession).toHaveBeenCalledWith('conv-123', 'first-message', {
         ai_assistant_type: 'claude',
@@ -872,7 +892,10 @@ describe('orchestrator-agent handleMessage', () => {
         yield { type: 'result', sessionId: 'new-ai-session' };
       });
 
-      await handleMessage(platform, 'chat-456', 'hello', { actor: operator });
+      await handleMessage(platform, 'chat-456', 'hello', {
+        operatorDeps: unusedOperatorDeps,
+        actor: operator,
+      });
 
       expect(mockTransitionSession).not.toHaveBeenCalled();
       // Should pass existing assistant_session_id to AI provider
@@ -890,7 +913,10 @@ describe('orchestrator-agent handleMessage', () => {
         yield { type: 'result', sessionId: 'new-ai-session-456' };
       });
 
-      await handleMessage(platform, 'chat-456', 'hello', { actor: operator });
+      await handleMessage(platform, 'chat-456', 'hello', {
+        operatorDeps: unusedOperatorDeps,
+        actor: operator,
+      });
 
       expect(mockUpdateSession).toHaveBeenCalledWith('session-abc', 'new-ai-session-456');
     });
@@ -909,7 +935,10 @@ describe('orchestrator-agent handleMessage', () => {
         yield { type: 'result', sessionId: 'session-id' };
       });
 
-      await handleMessage(platform, 'chat-456', 'hello', { actor: operator });
+      await handleMessage(platform, 'chat-456', 'hello', {
+        operatorDeps: unusedOperatorDeps,
+        actor: operator,
+      });
 
       expect(mockClient.sendQuery).toHaveBeenCalledWith(
         expect.any(String),
@@ -945,7 +974,10 @@ describe('orchestrator-agent handleMessage', () => {
       } satisfies IAgentProvider;
       mockGetAgentProvider.mockReturnValueOnce(codexClient);
 
-      await handleMessage(platform, 'chat-456', 'hello', { actor: operator });
+      await handleMessage(platform, 'chat-456', 'hello', {
+        operatorDeps: unusedOperatorDeps,
+        actor: operator,
+      });
 
       // Should pass codex assistantConfig, not claude's
       const callArgs = codexClient.sendQuery.mock.calls[0];
@@ -968,7 +1000,10 @@ describe('orchestrator-agent handleMessage', () => {
         yield { type: 'result', sessionId: 'session-id' };
       });
 
-      await handleMessage(platform, 'chat-456', 'hello', { actor: operator });
+      await handleMessage(platform, 'chat-456', 'hello', {
+        operatorDeps: unusedOperatorDeps,
+        actor: operator,
+      });
 
       expect(mockGetAgentProvider).toHaveBeenCalledWith('codex');
       expect(mockClient.sendQuery).toHaveBeenCalledWith(
@@ -1007,7 +1042,10 @@ describe('orchestrator-agent handleMessage', () => {
         yield { type: 'result', sessionId: 'session-id' };
       });
 
-      await handleMessage(platform, 'chat-456', 'help', { actor: operator });
+      await handleMessage(platform, 'chat-456', 'help', {
+        operatorDeps: unusedOperatorDeps,
+        actor: operator,
+      });
 
       expect(platform.sendMessage).toHaveBeenCalledWith('chat-456', 'First chunk');
       expect(platform.sendMessage).toHaveBeenCalledWith('chat-456', 'Second chunk');
@@ -1025,7 +1063,10 @@ describe('orchestrator-agent handleMessage', () => {
         yield { type: 'result', sessionId: 'session-id' };
       });
 
-      await handleMessage(platform, 'chat-456', 'list files', { actor: operator });
+      await handleMessage(platform, 'chat-456', 'list files', {
+        operatorDeps: unusedOperatorDeps,
+        actor: operator,
+      });
 
       // The formatter mock uppercases whatever it receives as the tool name: the title must
       // not reach that argument, or the command shows up uppercased in chat.
@@ -1052,7 +1093,10 @@ describe('orchestrator-agent handleMessage', () => {
         yield { type: 'result', sessionId: 'session-id' };
       });
 
-      await handleMessage(platform, 'chat-456', 'help', { actor: operator });
+      await handleMessage(platform, 'chat-456', 'help', {
+        operatorDeps: unusedOperatorDeps,
+        actor: operator,
+      });
 
       // Batch mode should send ONE combined message
       expect(platform.sendMessage).toHaveBeenCalledTimes(1);
@@ -1073,7 +1117,10 @@ describe('orchestrator-agent handleMessage', () => {
         yield { type: 'result', sessionId: 'session-id' };
       });
 
-      await handleMessage(platform, 'chat-456', 'run tests', { actor: operator });
+      await handleMessage(platform, 'chat-456', 'run tests', {
+        operatorDeps: unusedOperatorDeps,
+        actor: operator,
+      });
 
       expect(platform.sendMessage).toHaveBeenCalledTimes(1);
       expect(platform.sendMessage.mock.calls[0][1]).toBe('🔍 Findings\n\nClean summary here');
@@ -1084,7 +1131,10 @@ describe('orchestrator-agent handleMessage', () => {
         yield { type: 'result', sessionId: 'session-id' };
       });
 
-      await handleMessage(platform, 'chat-456', 'hello', { actor: operator });
+      await handleMessage(platform, 'chat-456', 'hello', {
+        operatorDeps: unusedOperatorDeps,
+        actor: operator,
+      });
 
       expect(platform.sendMessage).not.toHaveBeenCalled();
     });
@@ -1113,7 +1163,10 @@ describe('orchestrator-agent handleMessage', () => {
         return { workflows: [], errors: [] };
       });
 
-      await handleMessage(platform, 'chat-456', 'help', { actor: operator });
+      await handleMessage(platform, 'chat-456', 'help', {
+        operatorDeps: unusedOperatorDeps,
+        actor: operator,
+      });
 
       expect(mockResolveWorkflowSourceRoot).toHaveBeenCalledWith('/workspace/project');
       // Discovery is pointed at the canonical repo's source, not the worktree's.
@@ -1128,7 +1181,10 @@ describe('orchestrator-agent handleMessage', () => {
       });
 
       // Should not throw
-      await handleMessage(platform, 'chat-456', 'help me', { actor: operator });
+      await handleMessage(platform, 'chat-456', 'help me', {
+        operatorDeps: unusedOperatorDeps,
+        actor: operator,
+      });
 
       // AI should still be called, just without workflows
       expect(mockClient.sendQuery).toHaveBeenCalled();
@@ -1141,7 +1197,10 @@ describe('orchestrator-agent handleMessage', () => {
     test('sends classified error message on failure', async () => {
       mockGetOrCreateConversation.mockRejectedValue(new Error('Database error'));
 
-      await handleMessage(platform, 'chat-456', 'hello', { actor: operator });
+      await handleMessage(platform, 'chat-456', 'hello', {
+        operatorDeps: unusedOperatorDeps,
+        actor: operator,
+      });
 
       expect(platform.sendMessage).toHaveBeenCalledWith('chat-456', '⚠️ Error: Database error');
     });
@@ -1151,7 +1210,10 @@ describe('orchestrator-agent handleMessage', () => {
       platform.sendMessage.mockRejectedValueOnce(new Error('Send failed'));
 
       // Should not throw
-      await handleMessage(platform, 'chat-456', 'hello', { actor: operator });
+      await handleMessage(platform, 'chat-456', 'hello', {
+        operatorDeps: unusedOperatorDeps,
+        actor: operator,
+      });
 
       expect(mockLogger.error).toHaveBeenCalled();
     });
@@ -1205,6 +1267,7 @@ describe('orchestrator-agent handleMessage', () => {
       });
 
       await handleMessage(platform, 'thread-123', 'hello', {
+        operatorDeps: unusedOperatorDeps,
         actor: operator,
         parentConversationId: 'channel-456',
       });
@@ -1229,6 +1292,7 @@ describe('orchestrator-agent handleMessage', () => {
       });
 
       await handleMessage(platform, 'thread-123', 'hello', {
+        operatorDeps: unusedOperatorDeps,
         actor: operator,
         parentConversationId: 'channel-456',
       });
@@ -1244,6 +1308,7 @@ describe('orchestrator-agent handleMessage', () => {
       });
 
       await handleMessage(platform, 'thread-123', 'hello', {
+        operatorDeps: unusedOperatorDeps,
         actor: operator,
         parentConversationId: 'channel-456',
       });
@@ -1261,6 +1326,7 @@ describe('orchestrator-agent handleMessage', () => {
       });
 
       await handleMessage(platform, 'thread-123', 'hello', {
+        operatorDeps: unusedOperatorDeps,
         actor: operator,
         parentConversationId: 'channel-456',
       });
@@ -1304,6 +1370,7 @@ describe('orchestrator-agent handleMessage', () => {
               : []
           );
           await handleMessage(platform, 'chat-456', `/register-project my-app ${projectPath}`, {
+            operatorDeps: unusedOperatorDeps,
             actor: operator,
           });
           expect(platform.sendMessage).toHaveBeenCalledWith(
@@ -1329,6 +1396,7 @@ describe('orchestrator-agent handleMessage', () => {
         mockExistsSync.mockReturnValue(true);
         mockListCodebases.mockResolvedValue([]);
         await handleMessage(platform, 'chat-456', '/register-project my-app /vanished/path', {
+          operatorDeps: unusedOperatorDeps,
           actor: operator,
         });
         expect(platform.sendMessage).toHaveBeenCalledWith(
@@ -1369,6 +1437,7 @@ describe('orchestrator-agent handleMessage', () => {
           mockListCodebases.mockResolvedValue([]);
 
           await handleMessage(platform, 'chat-456', `/register-project my-app ${projectPath}`, {
+            operatorDeps: unusedOperatorDeps,
             actor: operator,
           });
 
@@ -1395,6 +1464,7 @@ describe('orchestrator-agent handleMessage', () => {
         mockExistsSync.mockReturnValue(true);
         mockListCodebases.mockResolvedValue([]);
         await handleMessage(platform, 'chat-456', '/register-project my-app /work/app/pkg', {
+          operatorDeps: unusedOperatorDeps,
           actor: operator,
         });
         expect(mockRegisterRepository).toHaveBeenCalledWith(root, { name: 'my-app' });
@@ -1413,6 +1483,7 @@ describe('orchestrator-agent handleMessage', () => {
           { ...mockCodebase, name: 'my-app', default_cwd: 'legacy/path', kind: 'repo' },
         ]);
         await handleMessage(platform, 'chat-456', '/register-project my-app /work/app/pkg', {
+          operatorDeps: unusedOperatorDeps,
           actor: operator,
         });
         expect(mockRepairCodebaseRegistration).toHaveBeenCalledWith(mockCodebase.id, {
@@ -1436,6 +1507,7 @@ describe('orchestrator-agent handleMessage', () => {
       });
       try {
         await handleMessage(platform, 'chat-456', '/register-project my-app /gone/app', {
+          operatorDeps: unusedOperatorDeps,
           actor: operator,
         });
         expect(platform.sendMessage).toHaveBeenCalledWith(
@@ -1452,6 +1524,7 @@ describe('orchestrator-agent handleMessage', () => {
       mockExistsSync.mockReturnValue(false);
 
       await handleMessage(platform, 'chat-456', '/register-project my-app /nonexistent/path', {
+        operatorDeps: unusedOperatorDeps,
         actor: operator,
       });
 
@@ -1463,7 +1536,10 @@ describe('orchestrator-agent handleMessage', () => {
     });
 
     test('/register-project shows usage for missing args', async () => {
-      await handleMessage(platform, 'chat-456', '/register-project', { actor: operator });
+      await handleMessage(platform, 'chat-456', '/register-project', {
+        operatorDeps: unusedOperatorDeps,
+        actor: operator,
+      });
 
       expect(platform.sendMessage).toHaveBeenCalledWith(
         'chat-456',
@@ -1492,7 +1568,7 @@ describe('orchestrator-agent handleMessage', () => {
           platform,
           'chat-456',
           `/register-project --folder my-app ${suppliedPath}`,
-          { actor: operator }
+          { operatorDeps: unusedOperatorDeps, actor: operator }
         );
 
         expect(mockRegisterFolder).toHaveBeenCalledWith(canonicalPath, 'my-app');
@@ -1518,9 +1594,7 @@ describe('orchestrator-agent handleMessage', () => {
           platform,
           'chat-456',
           '/register-project --folder my-app ~/some-project',
-          {
-            actor: operator,
-          }
+          { operatorDeps: unusedOperatorDeps, actor: operator }
         );
 
         expect(mockRegisterFolder).toHaveBeenCalledWith(realPath, 'my-app');
@@ -1542,7 +1616,7 @@ describe('orchestrator-agent handleMessage', () => {
           platform,
           'chat-456',
           `/update-project ${mockCodebase.name} ${suppliedPath}`,
-          { actor: operator }
+          { operatorDeps: unusedOperatorDeps, actor: operator }
         );
 
         expect(mockUpdateCodebase).toHaveBeenCalledWith(
@@ -1568,6 +1642,7 @@ describe('orchestrator-agent handleMessage', () => {
       });
 
       await handleMessage(platform, 'chat-456', 'fix this', {
+        operatorDeps: unusedOperatorDeps,
         actor: operator,
         issueContext: 'Issue #42: "Login bug"\nLabels: bug',
       });
@@ -1584,6 +1659,7 @@ describe('orchestrator-agent handleMessage', () => {
       });
 
       await handleMessage(platform, 'chat-456', 'continue', {
+        operatorDeps: unusedOperatorDeps,
         actor: operator,
         threadContext: 'Previous: user said hello\nAssistant: Hi there!',
       });
@@ -1602,7 +1678,10 @@ describe('orchestrator-agent handleMessage', () => {
         yield { type: 'result', sessionId: 'session-id' };
       });
 
-      await handleMessage(platform, 'chat-456', 'Hello world', { actor: operator });
+      await handleMessage(platform, 'chat-456', 'Hello world', {
+        operatorDeps: unusedOperatorDeps,
+        actor: operator,
+      });
 
       expect(mockGenerateAndSetTitle).toHaveBeenCalledTimes(1);
       expect(mockGenerateAndSetTitle).toHaveBeenCalledWith(
@@ -1625,7 +1704,10 @@ describe('orchestrator-agent handleMessage', () => {
         success: true,
       });
 
-      await handleMessage(platform, 'chat-456', '/status', { actor: operator });
+      await handleMessage(platform, 'chat-456', '/status', {
+        operatorDeps: unusedOperatorDeps,
+        actor: operator,
+      });
 
       expect(mockGenerateAndSetTitle).not.toHaveBeenCalled();
     });
@@ -1640,7 +1722,10 @@ describe('orchestrator-agent handleMessage', () => {
         yield { type: 'result', sessionId: 'session-id' };
       });
 
-      await handleMessage(platform, 'chat-456', 'Hello world', { actor: operator });
+      await handleMessage(platform, 'chat-456', 'Hello world', {
+        operatorDeps: unusedOperatorDeps,
+        actor: operator,
+      });
 
       expect(mockGenerateAndSetTitle).not.toHaveBeenCalled();
     });

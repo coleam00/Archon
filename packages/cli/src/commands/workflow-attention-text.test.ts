@@ -127,10 +127,10 @@ test('the list shows one entry per provider limit, naming each run it holds and 
 
 test('an unreadable item, a failed run and a lost owner say which run and what shows more', () => {
   const more = 'archon workflow get run-1';
-  const unreadable = (reason: 'malformed_gate' | 'removed_approval_gate') =>
+  const unreadable = (reason: 'paused_without_wait' | 'removed_approval_gate') =>
     opened({ ...base, kind: 'unreadable', ref: 'run-1', run: held, reason, detail: 'detail' });
-  expect(unreadable('malformed_gate')).toContain('archon workflow resume --run run-1');
-  expect(unreadable('malformed_gate')).toContain('archon workflow abandon --run run-1');
+  expect(unreadable('paused_without_wait')).toContain('archon workflow resume --run run-1');
+  expect(unreadable('paused_without_wait')).toContain('archon workflow abandon --run run-1');
   // A run an older version paused at a removed pause is offered only abandon.
   expect(unreadable('removed_approval_gate')).toContain('archon workflow abandon --run run-1');
   expect(unreadable('removed_approval_gate')).not.toContain('resume');
@@ -518,9 +518,9 @@ test('a stopped item names its stage and outcome, and its commands work from any
   expect(block).toContain(
     "archon workflow run <workflow> --item 'release 1' --cwd '/srv/acme web'"
   );
-  // Or the operator ends it, which is the other decision that closes it.
+  // Or the operator ends it, which is the other decision that closes it, naming its project.
   expect(block).toContain(
-    "archon workflow end --item 'release 1' --cwd '/srv/acme web' -- <reason>"
+    "archon item end --project acme/web --item 'release 1' --reason <why> --as <name>"
   );
 
   // A run whose asks or waits closed with nothing after it recorded no summary and no outcome.
@@ -542,7 +542,7 @@ test('a stopped item names its stage and outcome, and its commands work from any
     'brief'
   ).join('\n');
   expect(cancelled).toContain('build was cancelled; no step followed it');
-  expect(cancelled).toContain("archon workflow end --item 'release 1'");
+  expect(cancelled).toContain("archon item end --project acme/web --item 'release 1'");
 
   // A failed run: its error, and the restart from its record that closes it.
   const failed = attentionItemLines(

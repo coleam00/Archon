@@ -107,7 +107,7 @@ export async function workflowStatusCommand(
 
   if (holds.holds.length > 0) {
     console.log(
-      `Holds: ${describeHolds(holds.holds)}. Running runs continue; see archon hold list, lift with archon hold lift.`
+      `Holds: ${describeHolds(holds.holds)}. Running runs continue; see archon hold list, withdraw with archon hold withdraw.`
     );
     console.log(`\nHeld starts (${String(heldStarts.length)}):`);
     if (heldStarts.length === 0) console.log('  none');

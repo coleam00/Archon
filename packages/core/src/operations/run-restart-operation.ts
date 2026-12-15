@@ -248,7 +248,7 @@ const runRestart = operation(operatorDeclarations.runRestart, {
       return refuse({
         code: 'refused',
         // The cause comes last, so nothing is appended to text that may end in its own period.
-        message: `The restart of run ${run.id} was refused. Fix the cause, then restart it again with ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'restart', run.id)}. The cause: ${refused.reason}`,
+        message: `The restart of run ${run.id} was refused. Fix the cause, then restart it again with runRestart (on the CLI: \`${spellRunCommand(CLI_WORKFLOW_SURFACE, 'restart', run.id)}\`). The cause: ${refused.reason}`,
         receiptId,
         ...refused,
       });

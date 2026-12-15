@@ -21,6 +21,7 @@ import {
   attentionLabelsSchema,
 } from '@archon/workflows/schemas/wait-node';
 import {
+  resourceStartDispositionSchema,
   sourceReceiptOutcomeSchema,
   startBindingPreparationStatusSchema,
   type SourceReceiptAcceptance,
@@ -215,7 +216,9 @@ export function itemMoved(ref: string, movedTo: string) {
   });
 }
 
-export const getAttentionItemInputSchema = z.strictObject({ ref: refSchema });
+export const getAttentionItemInputSchema = z.strictObject({
+  ref: refSchema.describe('The open attention item to read, by the ref the attention queue lists'),
+});
 export const getAttentionItemResultSchema = z.object({ item: attentionQueueItemSchema });
 
 /** Read the open item a ref names. */
@@ -244,10 +247,16 @@ const attentionGet = operation(operatorDeclarations.attentionGet, {
 export const answerAttentionItemInputSchema = z
   .strictObject({
     ref: refSchema,
-    /** The option ids to choose: one, except at a multi_select item. */
-    choose: z.array(z.string().min(1)).optional(),
-    /** Accept the item's recommendation instead of choosing. */
-    recommended: z.literal(true).optional(),
+    choose: z
+      .array(z.string().min(1))
+      .optional()
+      .describe(
+        'The option ids to choose: one, or several at a multi_select item; omit for a message form'
+      ),
+    recommended: z
+      .literal(true)
+      .optional()
+      .describe('Accept the option the wait or ask recommends, instead of choose'),
     text: z.string().optional(),
   })
   .refine(body => !(body.recommended === true && (body.choose?.length ?? 0) > 0), {
@@ -279,6 +288,13 @@ export const attentionStartSchema = z.object({
        * (`refusedStartRetryable`).
        */
       retryable: z.boolean(),
+      /**
+       * What admission decided for a `complete` binding, as its start request reads now:
+       * `admitted` with the run, `queued` or `skipped` with what it waits behind. Preparing a
+       * start is not running it. Null before admission, and when the request was withdrawn
+       * or does not read.
+       */
+      disposition: resourceStartDispositionSchema.nullable(),
     })
   ),
   unread: z.string().optional(),
@@ -295,6 +311,7 @@ export function startBindingsOf(inspected: StartReceiptInspection): AttentionSta
     error: binding.error,
     retryable:
       binding.status === 'rejected' && refusedStartRetryable(binding.intent, binding.refusal),
+    disposition: binding.disposition,
   }));
 }
 
@@ -461,7 +478,11 @@ const attentionAnswer = operation(operatorDeclarations.attentionAnswer, {
   },
 });
 
-export const withdrawAttentionItemInputSchema = z.strictObject({ ref: refSchema });
+export const withdrawAttentionItemInputSchema = z.strictObject({
+  ref: refSchema.describe(
+    "The ask's ref, or wait: followed by a completed run's id, for that run's open waits"
+  ),
+});
 
 /** A withdrawal's result: `unchanged` when it was already withdrawn. */
 export const withdrawAttentionItemResultSchema = z.object({
@@ -524,10 +545,10 @@ const attentionWithdraw = operation(operatorDeclarations.attentionWithdraw, {
 export const labelAttentionItemInputSchema = z
   .strictObject({
     ref: refSchema,
-    /** The labels to set, each replacing any value the key had. */
-    set: attentionLabelsSchema.optional(),
-    /** The label keys to remove. */
-    unset: z.array(attentionLabelKeySchema).optional(),
+    set: attentionLabelsSchema
+      .optional()
+      .describe('The labels to set, each replacing any value its key had'),
+    unset: z.array(attentionLabelKeySchema).optional().describe('The label keys to remove'),
   })
   .refine(body => Object.keys(body.set ?? {}).length > 0 || (body.unset?.length ?? 0) > 0, {
     message: 'A label write needs at least one key to set or unset',
@@ -640,16 +661,29 @@ export const ATTENTION_FEED_INTERVAL_MS = 2000;
  */
 export const attentionFeedInputSchema = z
   .strictObject({
-    /** The cursor the last batch returned; without it the batch is the current set, at once. */
-    after: z.string().min(1).optional(),
-    /** With `after`: how long to wait, in seconds. */
-    timeout: z.number().int().min(0).max(FEED_MAX_WAIT_SECONDS).optional(),
-    /** One project, by id, name or key. */
-    project: z.string().min(1).optional(),
-    /** The whole install. */
-    all: z.literal(true).optional(),
-    /** Exact label matches; every one must hold. */
-    label: attentionLabelsSchema.optional(),
+    after: z
+      .string()
+      .min(1)
+      .optional()
+      .describe(
+        'The cursor the last batch returned: the batch waits for what changed since it. Without it, the batch is the current set, at once'
+      ),
+    timeout: z
+      .number()
+      .int()
+      .min(0)
+      .max(FEED_MAX_WAIT_SECONDS)
+      .optional()
+      .describe(
+        `With after: how many seconds to wait for a change, at most ${FEED_MAX_WAIT_SECONDS} (the default)`
+      ),
+    project: z
+      .string()
+      .min(1)
+      .optional()
+      .describe('One project, by id, name or key; without it, the whole install'),
+    all: z.literal(true).optional().describe('The whole install'),
+    label: attentionLabelsSchema.optional().describe('Exact label matches; every one must hold'),
   })
   .refine(input => !(input.project !== undefined && input.all === true), {
     message: 'Use project or all, not both',
@@ -696,7 +730,7 @@ const attentionFeed = operationOver<{
       return attentionFeedRefusals.refuse({
         code: 'cursor_invalid',
         message:
-          'The cursor is not one this install handed out. Start again without --after to get the current set and a new cursor.',
+          'The cursor is not one this install handed out. Start again without after (--after) to get the current set and a new cursor.',
       });
     const waited = await waitForAttentionChange(
       () => readAttentionList(deps.queue, { scope, labels: label, order: { by: 'age' } }),

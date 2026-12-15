@@ -68,7 +68,7 @@ export function answererOf(actor: RunActor): AttentionAnswerer | undefined {
 }
 
 export const RUN_ACTIONS = [
-  'respond',
+  'answer',
   'cancel',
   'pause',
   'abandon',
@@ -117,17 +117,20 @@ export async function adminMay(actor: RunActor, roleOf: RoleOf): Promise<boolean
   return authorizeRunAction(actor, null, role);
 }
 
+/** How a refused caller gets admin; every `not_permitted` refusal for want of it ends with this. */
+export const ADMIN_GRANT =
+  'An operator can make a user an admin (on the CLI: `archon user role <user-id> admin`).';
+
 export class RunActionForbiddenError extends Error {
   constructor(
     readonly action: RunAction,
     starterUserId: string | null | undefined,
-    verb: string = action === 'respond' ? 'respond to' : action
+    verb: string = action
   ) {
     super(
       (starterUserId === null
         ? `This run has no recorded starter; only an admin can ${verb} it.`
-        : `Only the user who started this run or an admin can ${verb} it.`) +
-        ' An operator can grant admin with `archon user role <user-id> admin`.'
+        : `Only the user who started this run or an admin can ${verb} it.`) + ` ${ADMIN_GRANT}`
     );
     this.name = 'RunActionForbiddenError';
   }

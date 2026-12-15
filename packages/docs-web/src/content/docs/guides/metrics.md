@@ -553,7 +553,7 @@ cards still show.
 A figure about a project's items, such as lead time, review rounds, answers per item or
 the share of items that merged, comes from the engine's own record: the [items with a run
 in the window](/reference/cli/#workflow-items), each with all its runs, its answers and its
-[recorded merge](/reference/cli/#workflow-merged). A pack declares what each figure means in
+[recorded merge](/reference/cli/#item-merge-record). A pack declares what each figure means in
 `<pack>/.shared/item-metrics.json`, and `archon metrics --project <project>` evaluates it over
 the same window as the records. No script computes it and the pack keeps no second record.
 

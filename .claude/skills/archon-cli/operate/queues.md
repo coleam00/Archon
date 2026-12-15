@@ -293,11 +293,12 @@ run on the item yourself.
 To stop new queue runs without cancelling work in flight, hold the project:
 `archon hold set --project <name> --reason "<why>"`. Timers, webhooks and hand-offs
 still record their starts, but nothing is admitted until
-`archon hold lift --project <name>`, which starts what the hold kept. Running and paused
+`archon hold withdraw --project <name>`, which starts what the hold kept. Running and paused
 runs finish and take answers as usual. `--item issue-<issue>` holds one issue (and the
 items `part_of` it) instead, and `archon hold list` shows every hold. To move one issue
-ahead of ordinary queued starts, run `archon workflow priority --item issue-<issue>`
-(`--clear` removes it).
+ahead of ordinary queued starts, run
+`archon item priority-set --project <name> --item issue-<issue>`
+(`archon item priority-withdraw` with the same flags removes it).
 
 ## Merging by hand
 

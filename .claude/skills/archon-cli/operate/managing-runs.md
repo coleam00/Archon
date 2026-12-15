@@ -77,10 +77,15 @@ For reusable alternate setups, prefer a config layer instead of long flag lists
 | Mark paused/failed/orphaned run cancelled | `archon workflow abandon --run <run-id>` (or `--project <p> --item <key> [--all]`) |
 | Resume a failed, paused or killed `running` run from completed nodes | `archon workflow resume --run <run-id>` (or `--project <p> --item <key>`) |
 | Start a stopped run again from its record, as a new run that replaces it | `archon workflow restart --run <run-id>` (or `--project <p> --item <key>`) |
-| End an item: nothing more happens on it | `archon workflow end --item <key> -- "<reason>"` |
-| Put an item's queued starts ahead of ordinary ones | `archon workflow priority --item <key>` (`--clear` removes it) |
-| Record a merge of an item's change that Archon did not see | `archon workflow merged --item <key> --change <ref> --at <ISO>` |
-| Stop new runs starting on the install, a project or an item | `archon hold set [--project <p>] [--item <key>] --reason "<why>"`; `archon hold lift` starts what it kept |
+| Record a decision on an item with no question asked (later stages read it with the answers) | `archon ruling record --project <p> --item <key> --text "<decision>" --json`; read `unreached`: starts already waiting on the item that run without it. `archon ruling withdraw --ruling <id>` withdraws one |
+| Record the branch an item lands on (create it first with `--from`) | `archon landing record --project <p> --item <key> --branch <name> [--from <remote>/main] --json`; every later fresh run on the item, and on its `part_of` members that record none, is cut from it |
+| Link two items of a project (`depends_on`, `part_of`, `duplicate_of`, read from `--item` to `--to`) | `archon link record --project <p> --item <key> --kind <kind> --to <key> --json`; `archon link withdraw --link <id>` withdraws one |
+| End an item: nothing more happens on it (its stop and the refused starts already on it leave attention) | `archon item end --project <p> --item <key> --reason "<reason>" --as <you>`; `--as` is required. A refusal `item_active` names what is still live on it |
+| Put an item's queued starts ahead of ordinary ones | `archon item priority-set --project <p> --item <key>`; `archon item priority-withdraw --project <p> --item <key>` removes it |
+| Set what an item is called | `archon item title-set --project <p> --item <key> --title "<title>"` |
+| Record the change (pull request) proposed for an item, so a run's end reads its merge from the forge | `archon item change-record --project <p> --item <key> --change <ref>` |
+| Record a merge of an item's change that Archon did not see | `archon item merge-record --project <p> --item <key> --change <ref> --at <ISO>` |
+| Stop new runs starting on the install, a project or an item | `archon hold set [--project <p>] [--item <key>] --reason "<why>"`; `archon hold withdraw` starts what it kept |
 
 `--item <key>` on `wait`, and `--project <p> --item <key>` on `cancel`, `abandon`, `pause`,
 `resume` and `restart`, refuse when several runs match; `--all` acts on all of them

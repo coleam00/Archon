@@ -10,17 +10,9 @@ import { writeStdout } from '../utils/stdout';
 import { getLog, resolveRunIdArg } from './workflow-shared';
 
 export {
-  WORKFLOW_CHANGE_USAGE,
-  WORKFLOW_END_USAGE,
   WORKFLOW_ITEMS_USAGE,
-  WORKFLOW_LANDING_USAGE,
-  WORKFLOW_LINK_USAGE,
-  WORKFLOW_MERGED_USAGE,
   WORKFLOW_NOTICE_USAGE,
-  WORKFLOW_PRIORITY_USAGE,
   WORKFLOW_RESULT_USAGE,
-  WORKFLOW_RULE_USAGE,
-  WORKFLOW_TITLE_USAGE,
 } from './workflow-command-usage';
 
 // Each subcommand loads its own module on first call. A static re-export would make
@@ -33,16 +25,8 @@ type QueryModule = typeof import('./workflow-query');
 type ItemRunsModule = typeof import('./workflow-item-runs');
 type AttentionModule = typeof import('./workflow-attention');
 type NoticeModule = typeof import('./workflow-notice');
-type RuleModule = typeof import('./workflow-rule');
-type EndModule = typeof import('./workflow-end');
 type ItemsModule = typeof import('./workflow-items');
 type ResultModule = typeof import('./workflow-result');
-type MergedModule = typeof import('./workflow-merged');
-type LandingModule = typeof import('./workflow-landing');
-type ChangeModule = typeof import('./workflow-change');
-type TitleModule = typeof import('./workflow-title');
-type PriorityModule = typeof import('./workflow-priority');
-type LinkModule = typeof import('./workflow-link');
 type OperatorOperationsModule = typeof import('./operator-operations');
 type ControlModule = typeof import('./workflow-control');
 
@@ -106,16 +90,6 @@ export async function workflowNoticeCommand(
 ): ReturnType<NoticeModule['workflowNoticeCommand']> {
   return (await import('./workflow-notice')).workflowNoticeCommand(...args);
 }
-export async function workflowRuleCommand(
-  ...args: Parameters<RuleModule['workflowRuleCommand']>
-): ReturnType<RuleModule['workflowRuleCommand']> {
-  return (await import('./workflow-rule')).workflowRuleCommand(...args);
-}
-export async function workflowEndCommand(
-  ...args: Parameters<EndModule['workflowEndCommand']>
-): ReturnType<EndModule['workflowEndCommand']> {
-  return (await import('./workflow-end')).workflowEndCommand(...args);
-}
 export async function workflowItemsCommand(
   ...args: Parameters<ItemsModule['workflowItemsCommand']>
 ): ReturnType<ItemsModule['workflowItemsCommand']> {
@@ -125,36 +99,6 @@ export async function workflowResultCommand(
   ...args: Parameters<ResultModule['workflowResultCommand']>
 ): ReturnType<ResultModule['workflowResultCommand']> {
   return (await import('./workflow-result')).workflowResultCommand(...args);
-}
-export async function workflowMergedCommand(
-  ...args: Parameters<MergedModule['workflowMergedCommand']>
-): ReturnType<MergedModule['workflowMergedCommand']> {
-  return (await import('./workflow-merged')).workflowMergedCommand(...args);
-}
-export async function workflowLandingCommand(
-  ...args: Parameters<LandingModule['workflowLandingCommand']>
-): ReturnType<LandingModule['workflowLandingCommand']> {
-  return (await import('./workflow-landing')).workflowLandingCommand(...args);
-}
-export async function workflowChangeCommand(
-  ...args: Parameters<ChangeModule['workflowChangeCommand']>
-): ReturnType<ChangeModule['workflowChangeCommand']> {
-  return (await import('./workflow-change')).workflowChangeCommand(...args);
-}
-export async function workflowTitleCommand(
-  ...args: Parameters<TitleModule['workflowTitleCommand']>
-): ReturnType<TitleModule['workflowTitleCommand']> {
-  return (await import('./workflow-title')).workflowTitleCommand(...args);
-}
-export async function workflowPriorityCommand(
-  ...args: Parameters<PriorityModule['workflowPriorityCommand']>
-): ReturnType<PriorityModule['workflowPriorityCommand']> {
-  return (await import('./workflow-priority')).workflowPriorityCommand(...args);
-}
-export async function workflowLinkCommand(
-  ...args: Parameters<LinkModule['workflowLinkCommand']>
-): ReturnType<LinkModule['workflowLinkCommand']> {
-  return (await import('./workflow-link')).workflowLinkCommand(...args);
 }
 export async function operatorOperationCommand(
   ...args: Parameters<OperatorOperationsModule['operatorOperationCommand']>

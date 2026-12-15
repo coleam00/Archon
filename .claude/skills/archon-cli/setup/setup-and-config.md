@@ -332,14 +332,14 @@ Follow the update guide at https://archon.diy/getting-started/updating/. It upda
 without breaking running work: hold new runs (`archon hold set`), wait until no run
 is live, update with the method Archon was installed with, update the packs and
 re-apply their bindings, check the install with `archon doctor` and `archon trigger
-check`, lift the hold (`archon hold lift`), and resume the runs that stopped. A
+check`, withdraw the hold (`archon hold withdraw`), and resume the runs that stopped. A
 release binary also needs its providers added again (`archon provider add <ids>`)
 and its forge plugin updated (`archon plugin update <id>`); the guide says when.
 
 Before updating to a given release, read its page in the "Upgrading" section of the
 docs (https://archon.diy/upgrading/, which lists each release's page). It lists the
 breaking changes that need an action from the operator; do each one it names before
-lifting the hold.
+withdrawing the hold.
 
 ## Project initialization for workflow authoring
 

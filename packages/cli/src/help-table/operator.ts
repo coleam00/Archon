@@ -50,8 +50,8 @@ export const operatorHelp: HelpGroup = {
       'Allow a project, or an --item in it, through every broader hold that keeps it,\nthen drain, so what that opens starts'
     ),
     operationEntry(
-      'holdLift',
-      'Lift the hold, or the allows, on the install, a --project or an --item in it,\nthen drain, so what it kept starts'
+      'holdWithdraw',
+      'Withdraw the hold, or the allows, on the install, a --project or an --item in it,\nthen drain, so what it kept starts'
     ),
     operationEntry('holdList', 'List every hold and every allow through one'),
     operationEntry(
@@ -239,7 +239,7 @@ export const operatorHelp: HelpGroup = {
     },
     operationEntry(
       'triggerRetry',
-      'Start a refused start again from the start it recorded, once its cause is fixed'
+      "Start a refused start again from the start it recorded once its cause is fixed (--receipt), or finish a stopped run's hand-off once its trigger files read (--ref)"
     ),
     {
       command: 'trigger',

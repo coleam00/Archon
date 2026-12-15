@@ -85,7 +85,7 @@ import {
   type RunEndedStartsDependencies,
 } from './run-ended';
 import { createAsksCheckout, createAsksSettledStarts } from './asks-settled';
-import { createEndedCheckout } from './ended-checkout';
+import { createEndedCheckout, createEndedOffBranch } from './ended-checkout';
 import { heldStartReads } from './held-item-starts';
 import { readItemAnswers } from './item-answers';
 import {
@@ -183,7 +183,7 @@ async function listHeldItemStarts(itemId: string): Promise<HeldItemStart[]> {
  * Every start on item `itemId` that has no run yet (`ItemStart`): its queued requests, and
  * its unprepared bindings, those naming its key whose checkout is in its project, matched as
  * `listHeldItemStarts` matches them. The one reader of an item's starts for the end rule,
- * `workflow end` and the stop rule.
+ * `item end`, the stop rule, and the starts a ruling does not reach (`unreachedBy`).
  *
  * Unprepared bindings are read before queued requests: a start moves forward from
  * unprepared to queued to run, each move in one transaction, so a start that moves forward
@@ -327,7 +327,7 @@ export function createWorkflowStore(): IWorkflowStore {
     listHolds: holdsDb.listHolds,
     setHold: holdsDb.setHold,
     allowHold: holdsDb.allowHold,
-    liftHold: holdsDb.liftHold,
+    withdrawHold: holdsDb.withdrawHold,
     holdsKeeping: holdsDb.holdsKeeping,
     listHeldStarts,
     listHeldItemStarts,
@@ -386,10 +386,10 @@ export function createWorkflowStore(): IWorkflowStore {
     recordItemTitle: itemsDb.recordItemTitle,
     getItemPriority: itemPrioritiesDb.getItemPriority,
     setItemPriority: itemPrioritiesDb.setItemPriority,
-    clearItemPriority: itemPrioritiesDb.clearItemPriority,
+    withdrawItemPriority: itemPrioritiesDb.withdrawItemPriority,
     listItemLinks: itemLinksDb.listItemLinks,
     recordItemLink: itemLinksDb.recordItemLink,
-    endItemLink: itemLinksDb.endItemLink,
+    withdrawItemLink: itemLinksDb.withdrawItemLink,
     listOpenItemAsks: itemAsksDb.listOpenItemAsks,
     listItemAsks: itemAsksDb.listItemAsks,
     getItemAsk: itemAsksDb.getItemAsk,
@@ -628,6 +628,9 @@ export function createWorkflowDeps(
     ...(credentialStore === 'database'
       ? {
           completedRunWorktree: sqlCompletedRunWorktree,
+          endedOffBranch: createEndedOffBranch({
+            findEnvironmentByPath: isolationEnvironmentsDb.findLatestByCodebaseAndWorkingPath,
+          }),
           isPerUserGitHubEnabled: () => isPerUserGitHubEnabled(),
           getUserGithubAuthor,
           getUserGithubToken: async (userId: string): Promise<string | undefined> => {

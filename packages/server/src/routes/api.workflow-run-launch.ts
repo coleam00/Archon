@@ -7,7 +7,7 @@ import {
 import { unlink } from 'fs/promises';
 import { type OpenAPIHono, createRoute, z } from '@hono/zod-openapi';
 import type { Context } from 'hono';
-import type { AttachedFile, Conversation, HandleMessageContext, StartActor } from '@archon/core';
+import type { AttachedFile, Conversation, StartActor } from '@archon/core';
 import { executionUserIdOf } from '@archon/core/operations/run-authorization';
 import { generateTitleForUser, resolveTitleRequest, createWorkflowDeps } from '@archon/core';
 import { workflowStartRefusal } from '@archon/core/operations/workflow-start-admission';
@@ -20,6 +20,7 @@ import type { RunModelOverrides } from '@archon/workflows/model-validation';
 import type { WorkflowRunConfigInput } from '@archon/workflows/schemas/run-config';
 import {
   formEntries,
+  type DispatchContext,
   type OrchestratorDispatch,
   persistUploadedFiles,
 } from './api-message-dispatch';
@@ -275,7 +276,7 @@ async function recordLaunchMessage(conv: Conversation, launch: RunLaunch): Promi
 function launchContext(
   launch: RunLaunch,
   onLaunchOutcome: (outcome: LaunchOutcome) => void
-): Omit<HandleMessageContext, 'isolationHints'> {
+): DispatchContext {
   const { request, savedFiles } = launch;
   const { workflowInputs, workflowModelOverrides, workflowRunConfig } = request;
   return {

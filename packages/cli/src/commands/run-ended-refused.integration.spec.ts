@@ -253,7 +253,18 @@ describe('a start refused before launch', () => {
       ...['--input', 'plan=p', '--input', 'issue=i'],
     ]);
     await cli(route.link, [
-      ...['workflow', 'link', '--item', 'm1', '--kind', 'part_of', '--to', 'order-1'],
+      ...[
+        'link',
+        'record',
+        '--project',
+        'project',
+        '--item',
+        'm1',
+        '--kind',
+        'part_of',
+        '--to',
+        'order-1',
+      ],
     ]);
     await cli(route.run, runOn('stage-a', 'm1', 'm1'));
     const member = fixture.rows<RunRow>(RUNS_SQL).find(run => run.workflow_name === 'stage-a');
@@ -309,7 +320,18 @@ describe('a start refused before launch', () => {
       ...['--input', 'plan=p', '--input', 'issue=i'],
     ]);
     await cli(route.link, [
-      ...['workflow', 'link', '--item', 'm1', '--kind', 'part_of', '--to', 'order-1'],
+      ...[
+        'link',
+        'record',
+        '--project',
+        'project',
+        '--item',
+        'm1',
+        '--kind',
+        'part_of',
+        '--to',
+        'order-1',
+      ],
     ]);
     const ended = await cli(route.run, runOn('stage-a', 'm1', 'm1'));
     const member = fixture.rows<RunRow>(RUNS_SQL).find(run => run.workflow_name === 'stage-a');

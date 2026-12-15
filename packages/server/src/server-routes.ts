@@ -14,6 +14,7 @@ import type { WebPushDestination } from './services/web-push';
 import { registerGithubWebhookRoute, registerWebhookSourceRoutes } from './routes/webhooks';
 import type { WebhookSourcePluginHost } from '@archon/core/workflows/source-plugins';
 import type { QueuedStartDrain } from '@archon/core/operations/queued-start-drain';
+import type { OperatorDeps } from '@archon/core/operations/operator-operations';
 import { getAuth, getSignupMode, isArchonOwnedAuthPath } from './auth';
 import type { PlatformAdapters } from './platform-adapters';
 import { getLog } from './server-log';
@@ -31,13 +32,10 @@ export interface ServerRouteDeps {
   /** Present whenever GitHub App credentials are configured, webhooks or not. */
   githubAppAuthProvider: IGitHubAppAuthProvider | null;
   webhookSources: WebhookSourcePluginHost | undefined;
-  /**
-   * Drain this server's resource-start host and report how it went: a webhook receipt
-   * requests one without waiting, `capacity set` waits for its outcome.
-   */
+  /** Drain this server's resource-start host: a webhook receipt requests one without waiting. */
   drainQueuedStarts: () => Promise<QueuedStartDrain>;
-  /** Whether this server's continuation scheduler wakes due runs (false under `--no-wake`). */
-  wakes: boolean;
+  /** What the operator operations read on this server (`serverOperatorDeps`). */
+  operatorDeps: OperatorDeps;
   webDistPath: string | undefined;
   commit: AppCommit | undefined;
 }
@@ -59,11 +57,7 @@ export function registerServerRoutes(app: OpenAPIHono, deps: ServerRouteDeps): A
     deps.attention,
     { githubAppAuth: deps.githubAppAuthProvider ?? undefined },
     deps.commit,
-    {
-      observing: deps.webhookSources?.observing,
-      drainQueuedStarts: deps.drainQueuedStarts,
-      wakes: deps.wakes,
-    }
+    { observing: deps.webhookSources?.observing, operatorDeps: deps.operatorDeps }
   );
 
   // GitHub webhook endpoint

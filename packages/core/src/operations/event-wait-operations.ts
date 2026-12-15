@@ -52,9 +52,8 @@ export interface SignalDeps {
 }
 
 export const signalEventWaitInputSchema = z.strictObject({
-  ref: z.string().min(1),
-  /** What the wait's node reads as the event's payload. */
-  data: z.unknown().optional(),
+  ref: z.string().min(1).describe('The event wait to signal, by the ref the run shows for it'),
+  data: z.unknown().optional().describe("The event data the wait's node reads as its payload"),
 });
 
 export const signalEventWaitResultSchema = z.object({

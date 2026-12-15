@@ -1230,7 +1230,7 @@ nodes:
       'child-gated-spelling',
       `
 name: child-gated-spelling
-description: child with an approval gate
+description: child with an approval wait
 nodes:
   - id: review-gate
     wait:
@@ -1292,7 +1292,7 @@ nodes:
       'child-gated',
       `
 name: child-gated
-description: child with an approval gate
+description: child with an approval wait
 nodes:
   - id: implement
     prompt: "implement $ARGUMENTS"
@@ -1490,7 +1490,7 @@ nodes:
       'child-gated',
       `
 name: child-gated
-description: child with an approval gate
+description: child with an approval wait
 nodes:
   - id: implement
     prompt: "implement $ARGUMENTS"
@@ -1928,7 +1928,7 @@ nodes:
       'child-gated',
       `
 name: child-gated
-description: child with an approval gate
+description: child with an approval wait
 nodes:
   - id: implement
     prompt: "implement $ARGUMENTS"
@@ -1994,7 +1994,7 @@ nodes:
       'child-held',
       `
 name: child-held
-description: child with an approval gate
+description: child with an approval wait
 nodes:
   - id: review-gate
     wait:

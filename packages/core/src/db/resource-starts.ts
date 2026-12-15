@@ -76,7 +76,7 @@ import { launchRunsStep } from './item-step';
 import { currentProcessOwner } from '@archon/paths/process-owner';
 import { readableLaunch, unreadableQueued } from './unreadable-queue';
 import { storableIntent } from './start-receipt-writes';
-import { parseStoredJson } from './stored-intent';
+import { parseStoredJson, storedWorkflowName } from './stored-intent';
 import { disposition, readStoredIntent, type RequestRow } from './start-receipt-reads';
 export {
   getStartReceipt,
@@ -251,7 +251,7 @@ export async function admitPendingRun(input: {
       [id]
     );
     const status = run.rows[0]?.status;
-    // Checked before the hold, so a start cancelled while it waits for the lift stops waiting.
+    // Checked before the hold, so a start cancelled while it waits for the withdrawal stops waiting.
     if (status !== 'pending') throw new Error(`Run '${id}' is ${status ?? 'missing'}, not pending`);
     const topLevel = run.rows[0]?.parent_run_id == null;
     const itemId = run.rows[0]?.item_id;
@@ -424,19 +424,6 @@ export async function listQueuedResourceStartsForHost(
       };
     }
   });
-}
-
-const storedWorkflowNameSchema = z.object({ run: z.object({ workflow_name: z.string() }) });
-
-/** The launch's workflow name, or null when the stored launch does not read. */
-export function storedWorkflowName(launch: unknown): string | null {
-  try {
-    const parsed = storedWorkflowNameSchema.safeParse(parseStoredJson(launch));
-    return parsed.success ? parsed.data.run.workflow_name : null;
-  } catch {
-    // Malformed JSON: the item read reports the start without its workflow.
-    return null;
-  }
 }
 
 /**

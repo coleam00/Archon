@@ -1,6 +1,6 @@
 /**
- * How the hold operations (`archon hold set|allow|lift|list`) read as CLI text. The commands
- * are the operator table's (`./operator-operations`); a lift or allow reports the drain it
+ * How the hold operations (`archon hold set|allow|withdraw|list`) read as CLI text. The commands
+ * are the operator table's (`./operator-operations`); a withdrawal or allow reports the drain it
  * ran, and a failed drain is advice, never 'drained'.
  */
 import type { holdOperationEntries } from '@archon/core/operations/hold-operations';
@@ -29,7 +29,7 @@ function allowLine(allow: HoldAllow): string {
 }
 
 /**
- * What a lift or allow left and started: the hosts the drain after it drained, each drain
+ * What a withdrawal or allow left and started: the hosts the drain after it drained, each drain
  * that failed with what to run, the hosts it did not cover, and each start still held.
  */
 function openedLines(
@@ -71,7 +71,7 @@ export const HOLD_OPERATION_TEXT: {
       const scope = describeHoldScope(hold.target);
       return alreadySet
         ? `New runs on ${scope} were already held: ${describeHold(hold)}.`
-        : `New runs on ${scope} are held: ${describeHold(hold)}. Running runs continue. Lift with: archon hold lift${scopeFlags(hold.target)}`;
+        : `New runs on ${scope} are held: ${describeHold(hold)}. Running runs continue. Withdraw with: archon hold withdraw${scopeFlags(hold.target)}`;
     },
   },
   holdAllow: {
@@ -84,12 +84,12 @@ export const HOLD_OPERATION_TEXT: {
         ...openedLines(result, 'The allow is set'),
       ].join('\n'),
   },
-  holdLift: {
+  holdWithdraw: {
     text: async result => {
       const lines =
-        result.lifted === 'hold'
+        result.withdrawn === 'hold'
           ? [
-              `Lifted ${describeHold(result.hold)}. Waiting hand starts start on their own.`,
+              `Withdrew ${describeHold(result.hold)}. Waiting hand starts start on their own.`,
               ...(result.allows.length === 0
                 ? []
                 : [
@@ -100,7 +100,7 @@ export const HOLD_OPERATION_TEXT: {
               allow =>
                 `Removed the allow: ${describeHold(allow.excepts)} keeps ${describeHoldScope(allow.target)} again.`
             );
-      return [...lines, ...openedLines(result, 'The hold is lifted')].join('\n');
+      return [...lines, ...openedLines(result, 'The hold is withdrawn')].join('\n');
     },
   },
   holdList: {

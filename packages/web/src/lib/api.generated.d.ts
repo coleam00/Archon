@@ -1974,6 +1974,7 @@ export interface paths {
     get: {
       parameters: {
         query: {
+          /** @description The open attention item to read, by the ref the attention queue lists */
           ref: string;
         };
         header?: never;
@@ -3436,6 +3437,1069 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/api/item/title-set': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Set what an item is called, writing the item on first use */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          'application/json': components['schemas']['ItemTitleSetInput'];
+        };
+      };
+      responses: {
+        /** @description Done, or nothing changed because it already was */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ItemTitleSetResult'];
+          };
+        };
+        /** @description The project name is shared by several projects, or the input is not valid */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ItemRefusalError'];
+          };
+        };
+        /** @description Only the operator or an admin may write an item */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ItemRefusalError'];
+          };
+        };
+        /** @description No project matches the target */
+        404: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ItemRefusalError'];
+          };
+        };
+        /** @description The body is not a JSON document */
+        415: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description Server error */
+        500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description The caller could not be looked up */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/item/priority-set': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Give an item priority, writing the item on first use: its queued starts, and those of items part_of it, go first */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          'application/json': components['schemas']['ItemPrioritySetInput'];
+        };
+      };
+      responses: {
+        /** @description Done, or nothing changed because it already was */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ItemPrioritySetResult'];
+          };
+        };
+        /** @description The project name is shared by several projects, or the input is not valid */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ItemRefusalError'];
+          };
+        };
+        /** @description Only the operator or an admin may write an item */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ItemRefusalError'];
+          };
+        };
+        /** @description No project matches the target */
+        404: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ItemRefusalError'];
+          };
+        };
+        /** @description The body is not a JSON document */
+        415: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description Server error */
+        500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description The caller could not be looked up */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/item/priority-withdraw': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Withdraw an item's own priority, and read what it still has through the items it is part_of */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          'application/json': components['schemas']['ItemPriorityWithdrawInput'];
+        };
+      };
+      responses: {
+        /** @description Done, or nothing changed because it already was */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ItemPriorityWithdrawResult'];
+          };
+        };
+        /** @description The project name is shared by several projects, or the input is not an item target */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ItemPriorityWithdrawRefusalError'];
+          };
+        };
+        /** @description Only the operator or an admin may withdraw an item priority */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ItemPriorityWithdrawRefusalError'];
+          };
+        };
+        /** @description No project, or no item in it, matches the target */
+        404: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ItemPriorityWithdrawRefusalError'];
+          };
+        };
+        /** @description The body is not a JSON document */
+        415: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description Server error */
+        500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description The caller could not be looked up */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/item/change-record': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Record the change proposed for an item, such as its pull request URL, writing the item on first use; recording again replaces it */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          'application/json': components['schemas']['ItemChangeRecordInput'];
+        };
+      };
+      responses: {
+        /** @description Done, or nothing changed because it already was */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ItemChangeRecordResult'];
+          };
+        };
+        /** @description The project name is shared by several projects, or the input is not a project, an item and a change of 1 to 2048 characters */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ItemChangeRecordRefusalError'];
+          };
+        };
+        /** @description Only the operator or an admin may record an item's change */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ItemChangeRecordRefusalError'];
+          };
+        };
+        /** @description No project matches the target */
+        404: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ItemChangeRecordRefusalError'];
+          };
+        };
+        /** @description The body is not a JSON document */
+        415: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description Server error */
+        500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description The caller could not be looked up */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/item/merge-record': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Record that an item's change merged, as the forge reported it; recorded once, a second report keeps the first */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          'application/json': components['schemas']['ItemMergeRecordInput'];
+        };
+      };
+      responses: {
+        /** @description Done, or nothing changed because it already was */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ItemMergeRecordResult'];
+          };
+        };
+        /** @description The project name is shared by several projects, or the input is not a project, an item, a change, an ISO time with an offset and a full lowercase commit hash */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ItemMergeRecordRefusalError'];
+          };
+        };
+        /** @description Only the operator or an admin may record an item's merge */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ItemMergeRecordRefusalError'];
+          };
+        };
+        /** @description No project matches the target, or the project has no item under the key */
+        404: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ItemMergeRecordRefusalError'];
+          };
+        };
+        /** @description The body is not a JSON document */
+        415: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description Server error */
+        500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description The caller could not be looked up */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/item/end': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** End an item: nothing more will happen on it, so it rests and the refused starts already on it leave attention, until a new step, start or resume opens it */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          'application/json': components['schemas']['ItemEndInput'];
+        };
+      };
+      responses: {
+        /** @description Done, or nothing changed because it already was */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ItemEndResult'];
+          };
+        };
+        /** @description Nobody is named, the project name is shared by several projects, or the input is not a project, an item and a non-blank reason */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ItemEndRefusalError'];
+          };
+        };
+        /** @description Only the operator or an admin may end an item */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ItemEndRefusalError'];
+          };
+        };
+        /** @description No project matches the target, or the project has no item under the key */
+        404: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ItemEndRefusalError'];
+          };
+        };
+        /** @description Something on the item is active or waiting */
+        409: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ItemEndRefusalError'];
+          };
+        };
+        /** @description The body is not a JSON document */
+        415: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description Server error */
+        500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description The caller could not be looked up */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/ruling/record': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Record a ruling on an item, a decision made without a question being asked, and name the waiting starts it will not reach */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          'application/json': components['schemas']['RulingRecordInput'];
+        };
+      };
+      responses: {
+        /** @description Done, or nothing changed because it already was */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['RulingRecordResult'];
+          };
+        };
+        /** @description The project name is shared by several projects, or the input is not a project, an item and non-blank text */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['RulingRecordRefusalError'];
+          };
+        };
+        /** @description Only the operator or an admin may record a ruling */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['RulingRecordRefusalError'];
+          };
+        };
+        /** @description No project matches the target */
+        404: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['RulingRecordRefusalError'];
+          };
+        };
+        /** @description The body is not a JSON document */
+        415: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description Server error */
+        500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description The caller could not be looked up */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/ruling/withdraw': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Withdraw a ruling, keeping its record, and name the waiting starts the withdrawal will not reach */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          'application/json': components['schemas']['RulingWithdrawInput'];
+        };
+      };
+      responses: {
+        /** @description Done, or nothing changed because it already was */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['RulingWithdrawResult'];
+          };
+        };
+        /** @description The input is not a ruling id */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['RulingWithdrawRefusalError'];
+          };
+        };
+        /** @description Only the operator or an admin may withdraw a ruling */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['RulingWithdrawRefusalError'];
+          };
+        };
+        /** @description No ruling has the id */
+        404: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['RulingWithdrawRefusalError'];
+          };
+        };
+        /** @description The ruling was already withdrawn */
+        409: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['RulingWithdrawRefusalError'];
+          };
+        };
+        /** @description The body is not a JSON document */
+        415: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description Server error */
+        500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description The caller could not be looked up */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/landing/record': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Record the branch an item's change lands on, first creating it on the project's remote from a start point when one is given */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          'application/json': components['schemas']['LandingRecordInput'];
+        };
+      };
+      responses: {
+        /** @description Done, or nothing changed because it already was */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['LandingRecordResult'];
+          };
+        };
+        /** @description The project name is shared by several projects, the branch is not a valid branch name, the start point names no commit, or the input is not a project, an item and a branch */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['LandingRecordRefusalError'];
+          };
+        };
+        /** @description Only the operator or an admin may record a landing branch */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['LandingRecordRefusalError'];
+          };
+        };
+        /** @description No project matches the target */
+        404: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['LandingRecordRefusalError'];
+          };
+        };
+        /** @description The body is not a JSON document */
+        415: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description The branch could not be created on the project's remote: the project has no registered checkout or no remote, or the push failed; nothing was recorded; or a server error */
+        500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json':
+              | components['schemas']['LandingRecordRefusalError']
+              | components['schemas']['Error'];
+          };
+        };
+        /** @description The caller could not be looked up */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/link/record': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Record a directed link from one item of a project to another */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          'application/json': components['schemas']['LinkRecordInput'];
+        };
+      };
+      responses: {
+        /** @description Done, or nothing changed because it already was */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['LinkRecordResult'];
+          };
+        };
+        /** @description The project name is shared by several projects, the link is from an item to itself, or the input is not a project, two item keys and a link kind */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['LinkRecordRefusalError'];
+          };
+        };
+        /** @description Only the operator or an admin may record a link */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['LinkRecordRefusalError'];
+          };
+        };
+        /** @description No project matches the target */
+        404: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['LinkRecordRefusalError'];
+          };
+        };
+        /** @description The body is not a JSON document */
+        415: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description Server error */
+        500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description The caller could not be looked up */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/link/withdraw': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Withdraw a link between items, keeping its record */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          'application/json': components['schemas']['LinkWithdrawInput'];
+        };
+      };
+      responses: {
+        /** @description Done, or nothing changed because it already was */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['LinkWithdrawResult'];
+          };
+        };
+        /** @description The project name is shared by several projects, or the input is not a link id */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['LinkWithdrawRefusalError'];
+          };
+        };
+        /** @description Only the operator or an admin may withdraw a link */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['LinkWithdrawRefusalError'];
+          };
+        };
+        /** @description No project matches the target, or no link has the id in it */
+        404: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['LinkWithdrawRefusalError'];
+          };
+        };
+        /** @description The link was already ended */
+        409: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['LinkWithdrawRefusalError'];
+          };
+        };
+        /** @description The body is not a JSON document */
+        415: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description Server error */
+        500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description The caller could not be looked up */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/api/capacity/list': {
     parameters: {
       query?: never;
@@ -4144,7 +5208,7 @@ export interface paths {
             'application/json': components['schemas']['HoldRefusalError'];
           };
         };
-        /** @description Only the operator or an admin may set, allow or lift a hold */
+        /** @description Only the operator or an admin may set, allow or withdraw a hold */
         403: {
           headers: {
             [name: string]: unknown;
@@ -4162,7 +5226,7 @@ export interface paths {
             'application/json': components['schemas']['HoldRefusalError'];
           };
         };
-        /** @description The holds refuse the request: the scope is allowed, held itself, kept by no broader hold, or has nothing to lift */
+        /** @description The holds refuse the request: the scope is allowed, held itself, kept by no broader hold, or has nothing to withdraw */
         409: {
           headers: {
             [name: string]: unknown;
@@ -4247,7 +5311,7 @@ export interface paths {
             'application/json': components['schemas']['HoldRefusalError'];
           };
         };
-        /** @description Only the operator or an admin may set, allow or lift a hold */
+        /** @description Only the operator or an admin may set, allow or withdraw a hold */
         403: {
           headers: {
             [name: string]: unknown;
@@ -4265,7 +5329,7 @@ export interface paths {
             'application/json': components['schemas']['HoldRefusalError'];
           };
         };
-        /** @description The holds refuse the request: the scope is allowed, held itself, kept by no broader hold, or has nothing to lift */
+        /** @description The holds refuse the request: the scope is allowed, held itself, kept by no broader hold, or has nothing to withdraw */
         409: {
           headers: {
             [name: string]: unknown;
@@ -4309,7 +5373,7 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
-  '/api/hold/lift': {
+  '/api/hold/withdraw': {
     parameters: {
       query?: never;
       header?: never;
@@ -4318,7 +5382,7 @@ export interface paths {
     };
     get?: never;
     put?: never;
-    /** Lift the hold, or the allows, set on the install, a project or an item */
+    /** Withdraw the hold, or the allows, set on the install, a project or an item */
     post: {
       parameters: {
         query?: never;
@@ -4328,7 +5392,7 @@ export interface paths {
       };
       requestBody: {
         content: {
-          'application/json': components['schemas']['HoldLiftInput'];
+          'application/json': components['schemas']['HoldWithdrawInput'];
         };
       };
       responses: {
@@ -4338,7 +5402,7 @@ export interface paths {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['HoldLiftResult'];
+            'application/json': components['schemas']['HoldWithdrawResult'];
           };
         };
         /** @description The request does not fit: the input does not match, or the project name is ambiguous */
@@ -4350,7 +5414,7 @@ export interface paths {
             'application/json': components['schemas']['HoldRefusalError'];
           };
         };
-        /** @description Only the operator or an admin may set, allow or lift a hold */
+        /** @description Only the operator or an admin may set, allow or withdraw a hold */
         403: {
           headers: {
             [name: string]: unknown;
@@ -4368,7 +5432,7 @@ export interface paths {
             'application/json': components['schemas']['HoldRefusalError'];
           };
         };
-        /** @description The holds refuse the request: the scope is allowed, held itself, kept by no broader hold, or has nothing to lift */
+        /** @description The holds refuse the request: the scope is allowed, held itself, kept by no broader hold, or has nothing to withdraw */
         409: {
           headers: {
             [name: string]: unknown;
@@ -4495,22 +5559,44 @@ export interface paths {
             'application/json': components['schemas']['ItemRead'];
           };
         };
-        /** @description Bad request */
+        /** @description Bad request, or a project name several projects share (`refusal.candidates`) */
         400: {
           headers: {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['Error'];
+            'application/json':
+              | {
+                  error: string;
+                  refusal: {
+                    /** @enum {string} */
+                    code: 'project_ambiguous';
+                    message: string;
+                    candidates: {
+                      id: string;
+                      name: string;
+                    }[];
+                  };
+                }
+              | components['schemas']['Error'];
           };
         };
-        /** @description No item under that key in the project */
+        /** @description No project matches `project` (`refusal`), or no item under that key in it */
         404: {
           headers: {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['Error'];
+            'application/json':
+              | {
+                  error: string;
+                  refusal: {
+                    /** @enum {string} */
+                    code: 'unknown_project';
+                    message: string;
+                  };
+                }
+              | components['schemas']['Error'];
           };
         };
         /** @description Server error */
@@ -4570,13 +5656,42 @@ export interface paths {
             'application/json': components['schemas']['ItemWindow'];
           };
         };
-        /** @description Bad request, an unknown project, or a window or cursor that does not resolve */
+        /** @description Bad request, a window or cursor that does not resolve, or a project name several projects share (`refusal.candidates`) */
         400: {
           headers: {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['Error'];
+            'application/json':
+              | {
+                  error: string;
+                  refusal: {
+                    /** @enum {string} */
+                    code: 'project_ambiguous';
+                    message: string;
+                    candidates: {
+                      id: string;
+                      name: string;
+                    }[];
+                  };
+                }
+              | components['schemas']['Error'];
+          };
+        };
+        /** @description No project matches `project` */
+        404: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': {
+              error: string;
+              refusal: {
+                /** @enum {string} */
+                code: 'unknown_project';
+                message: string;
+              };
+            };
           };
         };
         /** @description Server error */
@@ -4592,245 +5707,6 @@ export interface paths {
     };
     put?: never;
     post?: never;
-    delete?: never;
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
-  '/api/items/rulings': {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    get?: never;
-    put?: never;
-    /** Record a ruling on an item: a decision made without a question being asked */
-    post: {
-      parameters: {
-        query?: never;
-        header?: never;
-        path?: never;
-        cookie?: never;
-      };
-      requestBody?: {
-        content: {
-          'application/json': components['schemas']['RecordItemRulingBody'];
-        };
-      };
-      responses: {
-        /** @description The ruling as recorded */
-        201: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['ItemRuling'];
-          };
-        };
-        /** @description Bad request */
-        400: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-        /** @description Only the operator or an admin may record a ruling */
-        403: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-        /** @description Server error */
-        500: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-      };
-    };
-    delete?: never;
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
-  '/api/items/ends': {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    get?: never;
-    put?: never;
-    /** End an item: nothing more will happen on it, so it rests until a new run or start */
-    post: {
-      parameters: {
-        query?: never;
-        header?: never;
-        path?: never;
-        cookie?: never;
-      };
-      requestBody?: {
-        content: {
-          'application/json': components['schemas']['RecordItemEndBody'];
-        };
-      };
-      responses: {
-        /** @description The end as recorded */
-        201: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['ItemEnd'];
-          };
-        };
-        /** @description Bad request, an unknown project, or an operator request with no `as` */
-        400: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-        /** @description Only the operator or an admin may end an item */
-        403: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-        /** @description No item under that key in the project */
-        404: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-        /** @description Something on the item is still active or waiting; the blocker names it */
-        409: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['ItemEndRefused'];
-          };
-        };
-        /** @description Server error */
-        500: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-      };
-    };
-    delete?: never;
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
-  '/api/items/rulings/{rulingId}/withdraw': {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    get?: never;
-    put?: never;
-    /** Withdraw a ruling; the record stays and says it was withdrawn */
-    post: {
-      parameters: {
-        query?: never;
-        header?: never;
-        path: {
-          rulingId: string;
-        };
-        cookie?: never;
-      };
-      requestBody?: {
-        content: {
-          'application/json': components['schemas']['WithdrawItemRulingBody'];
-        };
-      };
-      responses: {
-        /** @description The ruling, now withdrawn */
-        200: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['ItemRuling'];
-          };
-        };
-        /** @description Bad request, an unknown project, or a ruling outside the named project */
-        400: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-        /** @description Only the operator or an admin may withdraw a ruling */
-        403: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-        /** @description No ruling with that id */
-        404: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-        /** @description The ruling was already withdrawn */
-        409: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-        /** @description Server error */
-        500: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-      };
-    };
     delete?: never;
     options?: never;
     head?: never;
@@ -5620,7 +6496,7 @@ export interface paths {
     };
     /**
      * What the project's forge says of some issues and delivered changes
-     * @description Each issue's title, state and URL, and for each change a run delivered: its URL, pull request number and whether it merged. A change its item recorded as merged (a land run, or `archon workflow merged`) is merged at the recorded time without asking the forge. Otherwise answers are cached on the server, in memory and in a file under its home so a restarted server keeps them (a change that has not merged for 60 s, an issue for 6 h and an issue the forge could not read for 10 min, a stale answer served while it refreshes); a change URL is looked up only in the repository the project's registered remote resolves to, and one elsewhere answers `unknown` with a `reason`, without the forge being asked about it; a first lookup slower than a few seconds answers `pending` (a change) or `pending: true` (an issue) for that read only, so read again shortly.
+     * @description Each issue's title, state and URL, and for each change a run delivered: its URL, pull request number and whether it merged. A change its item recorded as merged (a land run, or `archon item merge-record`) is merged at the recorded time without asking the forge. Otherwise answers are cached on the server, in memory and in a file under its home so a restarted server keeps them (a change that has not merged for 60 s, an issue for 6 h and an issue the forge could not read for 10 min, a stale answer served while it refreshes); a change URL is looked up only in the repository the project's registered remote resolves to, and one elsewhere answers `unknown` with a `reason`, without the forge being asked about it; a first lookup slower than a few seconds answers `pending` (a change) or `pending: true` (an issue) for that read only, so read again shortly.
      */
     get: {
       parameters: {
@@ -7371,7 +8247,7 @@ export interface components {
           /** @enum {string} */
           reason:
             | 'malformed_tool_call_attention'
-            | 'malformed_gate'
+            | 'paused_without_wait'
             | 'removed_approval_gate'
             | 'wait_without_pause_id'
             | 'child_run_missing'
@@ -8568,7 +9444,8 @@ export interface components {
         | 'process_terminated'
         | 'launch_failed'
         | 'run_not_created'
-        | 'outcome_unknown';
+        | 'outcome_unknown'
+        | 'checkout_off_branch';
       /** @enum {string} */
       signal?: 'SIGINT' | 'SIGTERM';
     };
@@ -8848,7 +9725,7 @@ export interface components {
       /** @enum {string} */
       reason:
         | 'malformed_tool_call_attention'
-        | 'malformed_gate'
+        | 'paused_without_wait'
         | 'removed_approval_gate'
         | 'wait_without_pause_id'
         | 'child_run_missing'
@@ -9023,6 +9900,8 @@ export interface components {
       failed?: {
         error: string | null;
         outcomeUnknown?: string[];
+        /** @enum {boolean} */
+        resumeAfterFix?: true;
       };
       /** @enum {boolean} */
       cancelled?: true;
@@ -9060,6 +9939,8 @@ export interface components {
       failed: {
         error: string | null;
         outcomeUnknown?: string[];
+        /** @enum {boolean} */
+        resumeAfterFix?: true;
       };
       checkout: string | null;
       /** @enum {string} */
@@ -9468,6 +10349,54 @@ export interface components {
               status: 'pending' | 'preparing' | 'failed' | 'rejected' | 'unmatched' | 'complete';
               error: string | null;
               retryable: boolean;
+              disposition:
+                | {
+                    /** @enum {string} */
+                    status: 'admitted';
+                    /** Format: uuid */
+                    requestId: string;
+                    /** Format: uuid */
+                    runId: string;
+                  }
+                | {
+                    /** @enum {string} */
+                    status: 'queued';
+                    /** Format: uuid */
+                    requestId: string;
+                    blocker:
+                      | {
+                          /** @enum {string} */
+                          kind: 'run';
+                          /** Format: uuid */
+                          id: string;
+                        }
+                      | {
+                          /** @enum {string} */
+                          kind: 'request';
+                          /** Format: uuid */
+                          id: string;
+                        };
+                  }
+                | {
+                    /** @enum {string} */
+                    status: 'skipped';
+                    /** Format: uuid */
+                    requestId: string;
+                    blocker:
+                      | {
+                          /** @enum {string} */
+                          kind: 'run';
+                          /** Format: uuid */
+                          id: string;
+                        }
+                      | {
+                          /** @enum {string} */
+                          kind: 'request';
+                          /** Format: uuid */
+                          id: string;
+                        };
+                  }
+                | unknown;
             }[];
             unread?: string;
           }[];
@@ -9490,8 +10419,12 @@ export interface components {
         };
     AttentionAnswerInput: {
       ref: string;
+      /** @description The option ids to choose: one, or several at a multi_select item; omit for a message form */
       choose?: string[];
-      /** @enum {boolean} */
+      /**
+       * @description Accept the option the wait or ask recommends, instead of choose
+       * @enum {boolean}
+       */
       recommended?: true;
       text?: string;
     };
@@ -9514,6 +10447,54 @@ export interface components {
           status: 'pending' | 'preparing' | 'failed' | 'rejected' | 'unmatched' | 'complete';
           error: string | null;
           retryable: boolean;
+          disposition:
+            | {
+                /** @enum {string} */
+                status: 'admitted';
+                /** Format: uuid */
+                requestId: string;
+                /** Format: uuid */
+                runId: string;
+              }
+            | {
+                /** @enum {string} */
+                status: 'queued';
+                /** Format: uuid */
+                requestId: string;
+                blocker:
+                  | {
+                      /** @enum {string} */
+                      kind: 'run';
+                      /** Format: uuid */
+                      id: string;
+                    }
+                  | {
+                      /** @enum {string} */
+                      kind: 'request';
+                      /** Format: uuid */
+                      id: string;
+                    };
+              }
+            | {
+                /** @enum {string} */
+                status: 'skipped';
+                /** Format: uuid */
+                requestId: string;
+                blocker:
+                  | {
+                      /** @enum {string} */
+                      kind: 'run';
+                      /** Format: uuid */
+                      id: string;
+                    }
+                  | {
+                      /** @enum {string} */
+                      kind: 'request';
+                      /** Format: uuid */
+                      id: string;
+                    };
+              }
+            | unknown;
         }[];
         unread?: string;
       }[];
@@ -9522,6 +10503,7 @@ export interface components {
       item: components['schemas']['AttentionQueueItem'];
     };
     AttentionWithdrawInput: {
+      /** @description The ask's ref, or wait: followed by a completed run's id, for that run's open waits */
       ref: string;
     };
     AttentionLabelResult: {
@@ -9536,9 +10518,11 @@ export interface components {
     };
     AttentionLabelInput: {
       ref: string;
+      /** @description The labels to set, each replacing any value its key had */
       set?: {
         [key: string]: string;
       };
+      /** @description The label keys to remove */
       unset?: string[];
     };
     AttentionFeedResult:
@@ -9591,11 +10575,18 @@ export interface components {
           message: string;
         };
     AttentionFeedInput: {
+      /** @description The cursor the last batch returned: the batch waits for what changed since it. Without it, the batch is the current set, at once */
       after?: string;
+      /** @description With after: how many seconds to wait for a change, at most 240 (the default) */
       timeout?: number;
+      /** @description One project, by id, name or key; without it, the whole install */
       project?: string;
-      /** @enum {boolean} */
+      /**
+       * @description The whole install
+       * @enum {boolean}
+       */
       all?: true;
+      /** @description Exact label matches; every one must hold */
       label?: {
         [key: string]: string;
       };
@@ -9735,7 +10726,9 @@ export interface components {
           };
     };
     WaitSignalInput: {
+      /** @description The event wait to signal, by the ref the run shows for it */
       ref: string;
+      /** @description The event data the wait's node reads as its payload */
       data?: unknown;
     };
     ProjectSetResult: {
@@ -9835,6 +10828,54 @@ export interface components {
               status: 'pending' | 'preparing' | 'failed' | 'rejected' | 'unmatched' | 'complete';
               error: string | null;
               retryable: boolean;
+              disposition:
+                | {
+                    /** @enum {string} */
+                    status: 'admitted';
+                    /** Format: uuid */
+                    requestId: string;
+                    /** Format: uuid */
+                    runId: string;
+                  }
+                | {
+                    /** @enum {string} */
+                    status: 'queued';
+                    /** Format: uuid */
+                    requestId: string;
+                    blocker:
+                      | {
+                          /** @enum {string} */
+                          kind: 'run';
+                          /** Format: uuid */
+                          id: string;
+                        }
+                      | {
+                          /** @enum {string} */
+                          kind: 'request';
+                          /** Format: uuid */
+                          id: string;
+                        };
+                  }
+                | {
+                    /** @enum {string} */
+                    status: 'skipped';
+                    /** Format: uuid */
+                    requestId: string;
+                    blocker:
+                      | {
+                          /** @enum {string} */
+                          kind: 'run';
+                          /** Format: uuid */
+                          id: string;
+                        }
+                      | {
+                          /** @enum {string} */
+                          kind: 'request';
+                          /** Format: uuid */
+                          id: string;
+                        };
+                  }
+                | unknown;
             }[];
             unread?: string;
           };
@@ -9866,6 +10907,54 @@ export interface components {
                       | 'complete';
                     error: string | null;
                     retryable: boolean;
+                    disposition:
+                      | {
+                          /** @enum {string} */
+                          status: 'admitted';
+                          /** Format: uuid */
+                          requestId: string;
+                          /** Format: uuid */
+                          runId: string;
+                        }
+                      | {
+                          /** @enum {string} */
+                          status: 'queued';
+                          /** Format: uuid */
+                          requestId: string;
+                          blocker:
+                            | {
+                                /** @enum {string} */
+                                kind: 'run';
+                                /** Format: uuid */
+                                id: string;
+                              }
+                            | {
+                                /** @enum {string} */
+                                kind: 'request';
+                                /** Format: uuid */
+                                id: string;
+                              };
+                        }
+                      | {
+                          /** @enum {string} */
+                          status: 'skipped';
+                          /** Format: uuid */
+                          requestId: string;
+                          blocker:
+                            | {
+                                /** @enum {string} */
+                                kind: 'run';
+                                /** Format: uuid */
+                                id: string;
+                              }
+                            | {
+                                /** @enum {string} */
+                                kind: 'request';
+                                /** Format: uuid */
+                                id: string;
+                              };
+                        }
+                      | unknown;
                   }[];
                   unread?: string;
                 }[];
@@ -10018,10 +11107,12 @@ export interface components {
         };
     TriggerRetryInput:
       | {
+          /** @description The refused receipt, as the attention queue or the trigger list names it */
           receipt: string;
           binding?: string;
         }
       | {
+          /** @description Instead of receipt: the stopped item whose hand-off is incomplete, by the ref the attention queue lists */
           ref: string;
         };
     RunCancelResult: {
@@ -10216,9 +11307,14 @@ export interface components {
           run: string;
         }
       | {
+          /** @description With item: the project the item is in, by id, name or key */
           project: string;
+          /** @description Instead of run: the item whose run to act on */
           item: string;
-          /** @enum {boolean} */
+          /**
+           * @description With item: act on each of the item's matching runs, not only one
+           * @enum {boolean}
+           */
           all?: true;
         };
     RunAbandonResult: {
@@ -10395,9 +11491,14 @@ export interface components {
           run: string;
         }
       | {
+          /** @description With item: the project the item is in, by id, name or key */
           project: string;
+          /** @description Instead of run: the item whose run to act on */
           item: string;
-          /** @enum {boolean} */
+          /**
+           * @description With item: act on each of the item's matching runs, not only one
+           * @enum {boolean}
+           */
           all?: true;
         };
     RunPauseResult: {
@@ -10540,9 +11641,14 @@ export interface components {
           run: string;
         }
       | {
+          /** @description With item: the project the item is in, by id, name or key */
           project: string;
+          /** @description Instead of run: the item whose run to act on */
           item: string;
-          /** @enum {boolean} */
+          /**
+           * @description With item: act on each of the item's matching runs, not only one
+           * @enum {boolean}
+           */
           all?: true;
         };
     RunResumeResult: {
@@ -10658,6 +11764,8 @@ export interface components {
           /** @enum {boolean} */
           final: false;
           holderRunId?: string;
+          /** @enum {string} */
+          state: 'failed' | 'paused' | 'waiting';
         }
       | {
           /** @enum {string} */
@@ -10816,6 +11924,8 @@ export interface components {
                   /** @enum {boolean} */
                   final: false;
                   holderRunId?: string;
+                  /** @enum {string} */
+                  state: 'failed' | 'paused' | 'waiting';
                 }
               | {
                   /** @enum {string} */
@@ -10925,9 +12035,14 @@ export interface components {
           run: string;
         }
       | {
+          /** @description With item: the project the item is in, by id, name or key */
           project: string;
+          /** @description Instead of run: the item whose run to act on */
           item: string;
-          /** @enum {boolean} */
+          /**
+           * @description With item: act on each of the item's matching runs, not only one
+           * @enum {boolean}
+           */
           all?: true;
         };
     RunRestartResult: {
@@ -10949,6 +12064,54 @@ export interface components {
             status: 'pending' | 'preparing' | 'failed' | 'rejected' | 'unmatched' | 'complete';
             error: string | null;
             retryable: boolean;
+            disposition:
+              | {
+                  /** @enum {string} */
+                  status: 'admitted';
+                  /** Format: uuid */
+                  requestId: string;
+                  /** Format: uuid */
+                  runId: string;
+                }
+              | {
+                  /** @enum {string} */
+                  status: 'queued';
+                  /** Format: uuid */
+                  requestId: string;
+                  blocker:
+                    | {
+                        /** @enum {string} */
+                        kind: 'run';
+                        /** Format: uuid */
+                        id: string;
+                      }
+                    | {
+                        /** @enum {string} */
+                        kind: 'request';
+                        /** Format: uuid */
+                        id: string;
+                      };
+                }
+              | {
+                  /** @enum {string} */
+                  status: 'skipped';
+                  /** Format: uuid */
+                  requestId: string;
+                  blocker:
+                    | {
+                        /** @enum {string} */
+                        kind: 'run';
+                        /** Format: uuid */
+                        id: string;
+                      }
+                    | {
+                        /** @enum {string} */
+                        kind: 'request';
+                        /** Format: uuid */
+                        id: string;
+                      };
+                }
+              | unknown;
           }[];
           unread?: string;
         };
@@ -11115,7 +12278,9 @@ export interface components {
           run: string;
         }
       | {
+          /** @description With item: the project the item is in, by id, name or key */
           project: string;
+          /** @description Instead of run: the item whose run to act on */
           item: string;
         };
     ItemConfigSetResult: {
@@ -11212,6 +12377,777 @@ export interface components {
       project: string;
       item?: string;
       config: string;
+    };
+    ItemTitleSetResult: {
+      item: {
+        id: string;
+        projectKey: string;
+        key: string;
+        title?: string | null;
+      };
+    };
+    ItemRefusalError: {
+      error: string;
+      refusal: components['schemas']['ItemRefusal'];
+    };
+    ItemRefusal:
+      | {
+          /** @enum {string} */
+          code: 'not_permitted';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'unknown_project';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'project_ambiguous';
+          message: string;
+          candidates: {
+            id: string;
+            name: string;
+          }[];
+        }
+      | {
+          /** @enum {string} */
+          code: 'input_invalid';
+          message: string;
+        };
+    ItemTitleSetInput: {
+      project: string;
+      item: string;
+      title: string;
+    };
+    ItemPrioritySetResult: {
+      item: {
+        projectKey: string;
+        key: string;
+      };
+      priority: {
+        own: boolean;
+        inheritedFrom: {
+          id: string;
+          projectKey: string;
+          key: string;
+          title?: string | null;
+        }[];
+      };
+    };
+    ItemPrioritySetInput: {
+      project: string;
+      item: string;
+    };
+    ItemPriorityWithdrawResult: {
+      item: {
+        projectKey: string;
+        key: string;
+      };
+      priority: {
+        own: boolean;
+        inheritedFrom: {
+          id: string;
+          projectKey: string;
+          key: string;
+          title?: string | null;
+        }[];
+      } | null;
+    };
+    ItemPriorityWithdrawRefusalError: {
+      error: string;
+      refusal: components['schemas']['ItemPriorityWithdrawRefusal'];
+    };
+    ItemPriorityWithdrawRefusal:
+      | {
+          /** @enum {string} */
+          code: 'not_permitted';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'unknown_project';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'project_ambiguous';
+          message: string;
+          candidates: {
+            id: string;
+            name: string;
+          }[];
+        }
+      | {
+          /** @enum {string} */
+          code: 'unknown_item';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'input_invalid';
+          message: string;
+        };
+    ItemPriorityWithdrawInput: {
+      project: string;
+      item: string;
+    };
+    ItemChangeRecordResult: {
+      change: string;
+      /** Format: date-time */
+      recordedAt: string;
+      fromRun: {
+        runId: string;
+        nodePath: string;
+      } | null;
+    };
+    ItemChangeRecordRefusalError: {
+      error: string;
+      refusal: components['schemas']['ItemChangeRecordRefusal'];
+    };
+    ItemChangeRecordRefusal:
+      | {
+          /** @enum {string} */
+          code: 'not_permitted';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'unknown_project';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'project_ambiguous';
+          message: string;
+          candidates: {
+            id: string;
+            name: string;
+          }[];
+        }
+      | {
+          /** @enum {string} */
+          code: 'input_invalid';
+          message: string;
+        };
+    ItemChangeRecordInput: {
+      project: string;
+      item: string;
+      change: string;
+    };
+    ItemMergeRecordResult: {
+      merge: {
+        change: string;
+        commit: string | null;
+        /** Format: date-time */
+        at: string;
+        /** Format: date-time */
+        recordedAt: string;
+        via: string;
+        fromRun: {
+          runId: string;
+          nodePath: string;
+        } | null;
+      };
+      recorded: boolean;
+    };
+    ItemMergeRecordRefusalError: {
+      error: string;
+      refusal: components['schemas']['ItemMergeRecordRefusal'];
+    };
+    ItemMergeRecordRefusal:
+      | {
+          /** @enum {string} */
+          code: 'not_permitted';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'unknown_project';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'project_ambiguous';
+          message: string;
+          candidates: {
+            id: string;
+            name: string;
+          }[];
+        }
+      | {
+          /** @enum {string} */
+          code: 'unknown_item';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'input_invalid';
+          message: string;
+        };
+    ItemMergeRecordInput: {
+      project: string;
+      item: string;
+      change: string;
+      /** Format: date-time */
+      at: string;
+      commit?: string;
+    };
+    ItemEndResult: {
+      end: {
+        /** @enum {string} */
+        kind: 'ended';
+        id: string;
+        reason: string;
+        /** Format: date-time */
+        at: string;
+        via: string;
+        by:
+          | {
+              declared: string;
+            }
+          | {
+              userId: string;
+            }
+          | unknown;
+        fromRun: {
+          runId: string;
+          nodePath: string;
+        } | null;
+      };
+      item: {
+        projectKey: string;
+        key: string;
+      };
+      refusedStarts: {
+        ref: string;
+        receiptId: string;
+        bindingId: string;
+        workflow: string | null;
+        refusedAt: string;
+      }[];
+    };
+    ItemEndRefusalError: {
+      error: string;
+      refusal: components['schemas']['ItemEndRefusal'];
+    };
+    ItemEndRefusal:
+      | {
+          /** @enum {string} */
+          code: 'not_permitted';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'unknown_project';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'project_ambiguous';
+          message: string;
+          candidates: {
+            id: string;
+            name: string;
+          }[];
+        }
+      | {
+          /** @enum {string} */
+          code: 'unknown_item';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'unattributed';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'item_active';
+          message: string;
+          blocker:
+            | {
+                /** @enum {string} */
+                kind: 'run';
+                runId: string;
+                /** @enum {string} */
+                status: 'pending' | 'running' | 'completed' | 'failed' | 'cancelled' | 'paused';
+              }
+            | {
+                /** @enum {string} */
+                kind: 'queued_start';
+                requestId: string;
+              }
+            | {
+                /** @enum {string} */
+                kind: 'open_ask';
+                ref: string;
+              }
+            | {
+                /** @enum {string} */
+                kind: 'open_wait';
+                runId: string;
+              };
+        }
+      | {
+          /** @enum {string} */
+          code: 'input_invalid';
+          message: string;
+        };
+    ItemEndInput: {
+      project: string;
+      item: string;
+      reason: string;
+    };
+    RulingRecordResult: {
+      ruling: {
+        /** @enum {string} */
+        kind: 'ruling';
+        id: string;
+        text: string;
+        /** Format: date-time */
+        at: string;
+        via: string;
+        by:
+          | {
+              declared: string;
+            }
+          | {
+              userId: string;
+            }
+          | unknown;
+        fromRun: {
+          runId: string;
+          nodePath: string;
+        } | null;
+        withdrawn: {
+          /** Format: date-time */
+          at: string;
+          via: string;
+          by:
+            | {
+                declared: string;
+              }
+            | {
+                userId: string;
+              }
+            | unknown;
+          fromRun: {
+            runId: string;
+            nodePath: string;
+          } | null;
+        } | null;
+      };
+      item: {
+        projectKey: string;
+        key: string;
+      };
+      unreached: (
+        | {
+            /** @enum {string} */
+            phase: 'queued';
+            requestId: string;
+            workflow: string | null;
+            receivedAt: string;
+          }
+        | {
+            /** @enum {string} */
+            phase: 'unprepared';
+            receiptId: string;
+            bindingId: string;
+            workflow: string | null;
+            receivedAt: string;
+          }
+      )[];
+    };
+    RulingRecordRefusalError: {
+      error: string;
+      refusal: components['schemas']['RulingRecordRefusal'];
+    };
+    RulingRecordRefusal:
+      | {
+          /** @enum {string} */
+          code: 'not_permitted';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'unknown_project';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'project_ambiguous';
+          message: string;
+          candidates: {
+            id: string;
+            name: string;
+          }[];
+        }
+      | {
+          /** @enum {string} */
+          code: 'input_invalid';
+          message: string;
+        };
+    RulingRecordInput: {
+      project: string;
+      item: string;
+      text: string;
+    };
+    RulingWithdrawResult: {
+      ruling: {
+        /** @enum {string} */
+        kind: 'ruling';
+        id: string;
+        text: string;
+        /** Format: date-time */
+        at: string;
+        via: string;
+        by:
+          | {
+              declared: string;
+            }
+          | {
+              userId: string;
+            }
+          | unknown;
+        fromRun: {
+          runId: string;
+          nodePath: string;
+        } | null;
+        withdrawn: {
+          /** Format: date-time */
+          at: string;
+          via: string;
+          by:
+            | {
+                declared: string;
+              }
+            | {
+                userId: string;
+              }
+            | unknown;
+          fromRun: {
+            runId: string;
+            nodePath: string;
+          } | null;
+        } | null;
+      };
+      item: {
+        projectKey: string;
+        key: string;
+      };
+      unreached: (
+        | {
+            /** @enum {string} */
+            phase: 'queued';
+            requestId: string;
+            workflow: string | null;
+            receivedAt: string;
+          }
+        | {
+            /** @enum {string} */
+            phase: 'unprepared';
+            receiptId: string;
+            bindingId: string;
+            workflow: string | null;
+            receivedAt: string;
+          }
+      )[];
+    };
+    RulingWithdrawRefusalError: {
+      error: string;
+      refusal: components['schemas']['RulingWithdrawRefusal'];
+    };
+    RulingWithdrawRefusal:
+      | {
+          /** @enum {string} */
+          code: 'not_permitted';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'unknown_ruling';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'already_withdrawn';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'input_invalid';
+          message: string;
+        };
+    RulingWithdrawInput: {
+      ruling: string;
+    };
+    LandingRecordResult: {
+      landing: {
+        branch: string;
+        /** Format: date-time */
+        recordedAt: string;
+        fromRun: {
+          runId: string;
+          nodePath: string;
+        } | null;
+      };
+      item: {
+        projectKey: string;
+        key: string;
+      };
+      create:
+        | {
+            remote: string;
+            /** @enum {string} */
+            status: 'created';
+            commit: string;
+          }
+        | {
+            remote: string;
+            /** @enum {string} */
+            status: 'exists';
+          }
+        | unknown;
+    };
+    LandingRecordRefusalError: {
+      error: string;
+      refusal: components['schemas']['LandingRecordRefusal'];
+    };
+    LandingRecordRefusal:
+      | {
+          /** @enum {string} */
+          code: 'not_permitted';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'unknown_project';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'project_ambiguous';
+          message: string;
+          candidates: {
+            id: string;
+            name: string;
+          }[];
+        }
+      | {
+          /** @enum {string} */
+          code: 'input_invalid';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'unknown_start_point';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'create_failed';
+          message: string;
+        };
+    LandingRecordInput: {
+      project: string;
+      item: string;
+      branch: string;
+      /** @description Create the branch on the project's remote from this commit or branch (origin/main for that remote's tip) before recording it; a branch the remote already has is left where it is */
+      from?: string;
+    };
+    LinkRecordResult: {
+      link: {
+        id: string;
+        /** @enum {string} */
+        kind: 'depends_on' | 'part_of' | 'duplicate_of';
+        from: {
+          id: string;
+          projectKey: string;
+          key: string;
+          title?: string | null;
+        };
+        to: {
+          id: string;
+          projectKey: string;
+          key: string;
+          title?: string | null;
+        };
+        /** Format: date-time */
+        at: string;
+        via: string;
+        by:
+          | {
+              declared: string;
+            }
+          | {
+              userId: string;
+            }
+          | unknown;
+        fromRun: {
+          runId: string;
+          nodePath: string;
+        } | null;
+        ended: {
+          /** Format: date-time */
+          at: string;
+          via: string;
+          by:
+            | {
+                declared: string;
+              }
+            | {
+                userId: string;
+              }
+            | unknown;
+          fromRun: {
+            runId: string;
+            nodePath: string;
+          } | null;
+        } | null;
+      };
+      created: boolean;
+    };
+    LinkRecordRefusalError: {
+      error: string;
+      refusal: components['schemas']['LinkRecordRefusal'];
+    };
+    LinkRecordRefusal:
+      | {
+          /** @enum {string} */
+          code: 'not_permitted';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'unknown_project';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'project_ambiguous';
+          message: string;
+          candidates: {
+            id: string;
+            name: string;
+          }[];
+        }
+      | {
+          /** @enum {string} */
+          code: 'self_link';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'input_invalid';
+          message: string;
+        };
+    LinkRecordInput: {
+      project: string;
+      item: string;
+      /** @enum {string} */
+      kind: 'depends_on' | 'part_of' | 'duplicate_of';
+      to: string;
+    };
+    LinkWithdrawResult: {
+      link: {
+        id: string;
+        /** @enum {string} */
+        kind: 'depends_on' | 'part_of' | 'duplicate_of';
+        from: {
+          id: string;
+          projectKey: string;
+          key: string;
+          title?: string | null;
+        };
+        to: {
+          id: string;
+          projectKey: string;
+          key: string;
+          title?: string | null;
+        };
+        /** Format: date-time */
+        at: string;
+        via: string;
+        by:
+          | {
+              declared: string;
+            }
+          | {
+              userId: string;
+            }
+          | unknown;
+        fromRun: {
+          runId: string;
+          nodePath: string;
+        } | null;
+        ended: {
+          /** Format: date-time */
+          at: string;
+          via: string;
+          by:
+            | {
+                declared: string;
+              }
+            | {
+                userId: string;
+              }
+            | unknown;
+          fromRun: {
+            runId: string;
+            nodePath: string;
+          } | null;
+        } | null;
+      };
+    };
+    LinkWithdrawRefusalError: {
+      error: string;
+      refusal: components['schemas']['LinkWithdrawRefusal'];
+    };
+    LinkWithdrawRefusal:
+      | {
+          /** @enum {string} */
+          code: 'not_permitted';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'unknown_project';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'project_ambiguous';
+          message: string;
+          candidates: {
+            id: string;
+            name: string;
+          }[];
+        }
+      | {
+          /** @enum {string} */
+          code: 'unknown_link';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'outside_project';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'already_ended';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'input_invalid';
+          message: string;
+        };
+    LinkWithdrawInput: {
+      link: string;
+      project?: string;
     };
     CapacityListResult: {
       resources: {
@@ -11407,6 +13343,7 @@ export interface components {
       };
     };
     IsolationCleanupStaleInput: {
+      /** @description Remove worktrees inactive for this many days or more, and containers created that long ago */
       days: number;
     };
     IsolationCleanupMergedResult: {
@@ -11638,7 +13575,10 @@ export interface components {
         };
     BackupCreateInput: {
       to: string;
-      /** @enum {boolean} */
+      /**
+       * @description Allow a destination inside the home, which deleting the home would delete too
+       * @enum {boolean}
+       */
       insideHome?: true;
     };
     BackupListResult: {
@@ -11709,6 +13649,7 @@ export interface components {
       };
     };
     BackupRestoreInput: {
+      /** @description The absolute path of a backup directory, as the backup list names it */
       backup: string;
     };
     HoldSetResult: {
@@ -11782,7 +13723,7 @@ export interface components {
         }
       | {
           /** @enum {string} */
-          code: 'nothing_to_lift';
+          code: 'nothing_to_withdraw';
           message: string;
         }
       | {
@@ -11792,6 +13733,7 @@ export interface components {
         };
     HoldSetInput: {
       project?: string;
+      /** @description With project: the item in it, and the items part_of it */
       item?: string;
       reason?: string;
     };
@@ -11932,13 +13874,14 @@ export interface components {
     };
     HoldAllowInput: {
       project: string;
+      /** @description With project: the item in it, and the items part_of it */
       item?: string;
       reason?: string;
     };
-    HoldLiftResult:
+    HoldWithdrawResult:
       | {
           /** @enum {string} */
-          lifted: 'hold';
+          withdrawn: 'hold';
           hold: {
             id: string;
             target:
@@ -12101,7 +14044,7 @@ export interface components {
         }
       | {
           /** @enum {string} */
-          lifted: 'allow';
+          withdrawn: 'allow';
           allows: {
             target:
               | {
@@ -12235,8 +14178,9 @@ export interface components {
           }[];
           undrainedHosts: string[];
         };
-    HoldLiftInput: {
+    HoldWithdrawInput: {
       project?: string;
+      /** @description With project: the item in it, and the items part_of it */
       item?: string;
     };
     HoldListResult: {
@@ -13848,107 +15792,6 @@ export interface components {
             message: string;
           }
       )[];
-    };
-    ItemRuling: {
-      /** @enum {string} */
-      kind: 'ruling';
-      id: string;
-      text: string;
-      /** Format: date-time */
-      at: string;
-      via: string;
-      by:
-        | {
-            declared: string;
-          }
-        | {
-            userId: string;
-          }
-        | unknown;
-      fromRun: {
-        runId: string;
-        nodePath: string;
-      } | null;
-      withdrawn: {
-        /** Format: date-time */
-        at: string;
-        via: string;
-        by:
-          | {
-              declared: string;
-            }
-          | {
-              userId: string;
-            }
-          | unknown;
-        fromRun: {
-          runId: string;
-          nodePath: string;
-        } | null;
-      } | null;
-    };
-    RecordItemRulingBody: {
-      project: string;
-      key: string;
-      text: string;
-      as?: string;
-    };
-    ItemEnd: {
-      /** @enum {string} */
-      kind: 'ended';
-      id: string;
-      reason: string;
-      /** Format: date-time */
-      at: string;
-      via: string;
-      by:
-        | {
-            declared: string;
-          }
-        | {
-            userId: string;
-          }
-        | unknown;
-      fromRun: {
-        runId: string;
-        nodePath: string;
-      } | null;
-    };
-    ItemEndRefused: {
-      error: string;
-      blocker:
-        | {
-            /** @enum {string} */
-            kind: 'run';
-            runId: string;
-            /** @enum {string} */
-            status: 'pending' | 'running' | 'completed' | 'failed' | 'cancelled' | 'paused';
-          }
-        | {
-            /** @enum {string} */
-            kind: 'queued_start';
-            requestId: string;
-          }
-        | {
-            /** @enum {string} */
-            kind: 'open_ask';
-            ref: string;
-          }
-        | {
-            /** @enum {string} */
-            kind: 'open_wait';
-            runId: string;
-          };
-    };
-    RecordItemEndBody: {
-      project: string;
-      key: string;
-      reason: string;
-      as?: string;
-    };
-    WithdrawItemRulingBody: {
-      project?: string;
-      as?: string;
     };
     AttentionStreamLine: (
       | {

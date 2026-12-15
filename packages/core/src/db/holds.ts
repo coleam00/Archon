@@ -1,12 +1,12 @@
 /**
- * Holds (`archon hold set|allow|lift`) as stored: the install hold in its own one-row table
+ * Holds (`archon hold set|allow|withdraw`) as stored: the install hold in its own one-row table
  * (`remote_agent_install_hold`, which older binaries read too), holds on a project or item in
  * `remote_agent_holds`, and allows in `remote_agent_hold_allows`, each naming the one hold it
  * excepts. The rule that decides a start is `keepingHolds`; this module reads its facts.
  *
  * Every write takes `lockAdmission`, and every admission reads the holds under the same lock
  * (`readHoldCover`), so an admission and a hold write are ordered: none commits after a hold
- * that keeps it, and a start a hold turned back is pending again before the lift commits.
+ * that keeps it, and a start a hold turned back is pending again before the withdrawal commits.
  */
 import { projectKeyForCodebase } from '@archon/paths/archon-paths';
 import {
@@ -22,7 +22,7 @@ import {
   type HoldStart,
   type HoldTarget,
 } from '@archon/workflows/schemas/hold';
-import type { HoldLift } from '@archon/workflows/resource-start-store';
+import type { HoldWithdrawal } from '@archon/workflows/resource-start-store';
 import { HoldRefusedError } from '@archon/workflows/store';
 import { getDatabase } from './connection';
 import { ensureItemInProject } from './items';
@@ -292,7 +292,7 @@ export async function setHold(input: {
     if (before.allows.some(allow => sameScope(allow.target, scope)))
       throw new HoldRefusedError(
         'allowed',
-        `${describeHoldTarget(target)} is allowed through a broader hold; lift the allow first: archon hold lift ${holdFlag(target)}`
+        `${describeHoldTarget(target)} is allowed through a broader hold; withdraw the allow first with holdWithdraw (on the CLI: \`archon hold withdraw ${holdFlag(target)}\`)`
       );
     const id = crypto.randomUUID();
     await query(
@@ -330,7 +330,7 @@ export async function allowHold(input: {
     if (holds.some(hold => sameScope(hold.target, scope)))
       throw new HoldRefusedError(
         'held',
-        `${describeHoldTarget(target)} is held itself; lift its hold instead: archon hold lift ${holdFlag(target)}`
+        `${describeHoldTarget(target)} is held itself; withdraw its hold instead with holdWithdraw (on the CLI: \`archon hold withdraw ${holdFlag(target)}\`)`
       );
     // What keeps the scope from above: its chain without itself, and without its own allows.
     const own = allows.filter(allow => sameScope(allow.target, scope));
@@ -378,51 +378,51 @@ export async function allowHold(input: {
   });
 }
 
-/** See `IResourceStartStore.liftHold`. */
-export async function liftHold(
+/** See `IResourceStartStore.withdrawHold`. */
+export async function withdrawHold(
   target: HoldTarget,
   expected?: { setId: string }
-): Promise<HoldLift> {
-  return getDatabase().withTransaction(async (query): Promise<HoldLift> => {
+): Promise<HoldWithdrawal> {
+  return getDatabase().withTransaction(async (query): Promise<HoldWithdrawal> => {
     await lockAdmission(query);
     const { holds, allows } = await readHolds(query);
     if (target.scope === 'install') {
       const hold = holds.find(entry => entry.id === INSTALL_HOLD_ID);
       // A row an older binary set has no set id, so it is never the expected set: it stays.
       if (!hold || (expected && (await installSetId(query)) !== expected.setId))
-        return { lifted: null };
-      // Every allow of an install hold, also one an older binary's lift left behind.
+        return { withdrawn: null };
+      // Every allow of an install hold, also one an older binary's withdrawal left behind.
       await query('DELETE FROM remote_agent_hold_allows WHERE excepts_install_at IS NOT NULL');
       await query('DELETE FROM remote_agent_install_hold WHERE id = $1', [INSTALL_HOLD_ID]);
       return {
-        lifted: 'hold',
+        withdrawn: 'hold',
         hold,
         allows: allows.filter(allow => allow.excepts.id === INSTALL_HOLD_ID),
       };
     }
     const scope = await resolveTarget(query, target, false);
-    if (scope === null) return { lifted: null };
+    if (scope === null) return { withdrawn: null };
     const hold = holds.find(entry => sameScope(entry.target, scope));
-    if (expected && hold?.id !== expected.setId) return { lifted: null };
+    if (expected && hold?.id !== expected.setId) return { withdrawn: null };
     if (hold) {
       // The allows go with the hold they except, so a hold set later covers their scopes again.
       await query('DELETE FROM remote_agent_hold_allows WHERE excepts_hold_id = $1', [hold.id]);
       await query('DELETE FROM remote_agent_holds WHERE id = $1', [hold.id]);
       return {
-        lifted: 'hold',
+        withdrawn: 'hold',
         hold,
         allows: allows.filter(allow => allow.excepts.id === hold.id),
       };
     }
     const own = allows.filter(allow => sameScope(allow.target, scope));
-    if (own.length === 0) return { lifted: null };
+    if (own.length === 0) return { withdrawn: null };
     await query(
       scope.itemId === null
         ? "DELETE FROM remote_agent_hold_allows WHERE scope = 'project' AND project_key = $1"
         : "DELETE FROM remote_agent_hold_allows WHERE scope = 'item' AND item_id = $1",
       [scope.itemId ?? scope.projectKey]
     );
-    return { lifted: 'allow', allows: own };
+    return { withdrawn: 'allow', allows: own };
   });
 }
 

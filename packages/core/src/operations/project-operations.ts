@@ -26,6 +26,7 @@ import {
   projectAmbiguousRefusalSchema,
   projectTargetRefusalKinds,
   targetProjectSchema,
+  unknownProjectRefusal,
   unknownProjectRefusalSchema,
 } from './run-target';
 import {
@@ -123,11 +124,7 @@ async function findProject(
     return refuse(projectAmbiguousRefusal(selector, reference.candidates));
   const project =
     reference.kind === 'found' ? await codebases.getCodebase(reference.project.id) : null;
-  if (project === null)
-    return refuse({
-      code: 'unknown_project',
-      message: `No project is registered as '${selector}'. archon project list shows them.`,
-    });
+  if (project === null) return refuse(unknownProjectRefusal(selector, { byKey: false }));
   return { ok: true, project };
 }
 

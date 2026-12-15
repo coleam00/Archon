@@ -33,7 +33,7 @@ import { RunLiveOwnerAlreadyOwnedError } from '../../services/run-live-owner';
  * `checkout_held`: another run took the run's checkout after it failed.
  * `run_limit_full`: the install's run limit is full.
  * `held`: holds keep the run (`holds`), and a failed run starts its work again only after they
- *   are lifted or an allow excepts them. A paused run, and a child, are never held.
+ *   are withdrawn or an allow excepts them. A paused run, and a child, are never held.
  * `run_files_retired`: retention retired the run's source snapshot, artifacts and log.
  * `checkout_released`: the run's worktree was removed (`gone`), or is being removed, which
  *   may still clear; once it is gone the run can only be restarted from its record.
@@ -118,7 +118,7 @@ export function resumeRefusalOf(error: unknown): ResumeRefusal | undefined {
   if (error instanceof StartHeldError)
     return {
       kind: 'held',
-      message: `${error.message} The run stays failed; resume it once no hold keeps it (\`archon hold lift\` or \`archon hold allow\`).`,
+      message: `${error.message} The run stays failed; resume it once no hold keeps it: holdWithdraw or holdAllow (on the CLI: \`archon hold withdraw\` or \`archon hold allow\`).`,
       holds: error.holds,
     };
   if (error instanceof RunFilesRetiredError)

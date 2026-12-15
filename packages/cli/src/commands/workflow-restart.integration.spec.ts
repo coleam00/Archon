@@ -288,7 +288,8 @@ async function restartFromSh(setup: Sandbox, line: string, cwd?: string): Promis
 
 const restartCommand = (runId: string) => `archon workflow restart --run ${runId}`;
 
-const restartLine = /with: (archon workflow restart --run \S+)$/m;
+// Abandon prints the command on its own line; a resume refusal spells it in its CLI aside.
+const restartLine = /(archon workflow restart --run [^\s`]+)/;
 
 test.skipIf(process.platform === 'win32')(
   'the line resume prints for a run with no checkout starts it again from its record, pasted into sh',

@@ -315,7 +315,7 @@ describe('dagNodeSchema — loop completion channel (#2563)', () => {
         })
       );
       const issue = error.issues.find(i => i.message.includes('prose completion signal'));
-      expect(issue?.path).toEqual([mode, 'until']);
+      expect(issue?.message).toContain(`'${mode}.until' the prose completion signal`);
       expect(issue?.message).toContain(`'${mode}.until_bash'`);
     }
   );

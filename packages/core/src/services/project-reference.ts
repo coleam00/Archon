@@ -26,6 +26,19 @@ export function resolveProjectReference<T extends { id: string; name: string }>(
 }
 
 /**
+ * The one message for a project spec that names no project: the `unknown_project` operation
+ * refusal (on every operation and HTTP route that takes a project) and the attention-feed
+ * project lookup the CLI throws. `byKey` says whether the selector also accepts a project key:
+ * the project operations resolve only an id or a name, so offering a key there would be false.
+ */
+export function unknownProjectMessage(spec: string, { byKey }: { byKey: boolean }): string {
+  const selectors = byKey
+    ? 'project id, project name or project key'
+    : 'project id or project name';
+  return `No project matches '${spec}'. Name a project by its ${selectors} (on the CLI: \`archon project list\` shows them).`;
+}
+
+/**
  * The one message for a project name several projects share, naming each candidate id: the
  * `project_ambiguous` operation refusal, the attention-feed project lookup, and the CLI
  * `--project` selectors.

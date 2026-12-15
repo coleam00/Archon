@@ -53,7 +53,7 @@ describe('workflow: fan-out children that pause (#4044)', () => {
     else process.env.ARCHON_HOME = originalArchonHome;
   });
 
-  /** A fan-out child that pauses at an approval gate only for items where `item <op> askFor`. */
+  /** A fan-out child that pauses at an approval wait only for items where `item <op> askFor`. */
   const fanAskChild = (name: string, askFor: string, op: '==' | '!=' = '=='): string => `
 name: ${name}
 description: asks for review on one item only
@@ -529,7 +529,7 @@ nodes:
         workflow_run_id: parentRun.id,
         event_type: 'node_failed',
         step_name: 'work',
-        data: { error: 'paused at an approval gate' },
+        data: { error: 'paused at an approval wait' },
       }
     );
     await store.failWorkflowRun(parentRun.id, 'fan-out gate rejected');

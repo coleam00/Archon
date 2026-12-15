@@ -916,7 +916,7 @@ test('a recorded ruling gets one new comment with its text; a withdrawn one gets
     text: 'Ship it behind the flag.',
     ...act,
   });
-  const withdrawn = await recordItemRuling({
+  const { ruling: withdrawn } = await recordItemRuling({
     projectKey: PROJECT,
     key: 'issue-7',
     text: 'Never mind.',

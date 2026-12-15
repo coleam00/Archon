@@ -35,5 +35,6 @@ runOperatorConformance(
   'the CLI',
   ({ home, deps, store }) =>
     cliSurface(operatorOperations, { ...deps, store }, home, track, OPERATOR_TEXT),
-  [operatorCaller]
+  [operatorCaller],
+  { namesOperator: true }
 );

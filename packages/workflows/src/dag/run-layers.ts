@@ -761,7 +761,7 @@ async function stopsBetweenLayers(ctx: RunLayersContext, layerIdx: number): Prom
     },
     'dag.stop_detected_between_layers'
   );
-  // Paused is intentional (approval gate) — the approval message was already sent
+  // Paused is intentional (a wait): its notice was already sent
   if (effectiveStatus !== 'paused') {
     await safeSendMessage(
       ctx.platform,

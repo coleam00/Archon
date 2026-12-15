@@ -111,7 +111,7 @@ surface and the run stays paused.
   ```
 
 - **Chat**: say what you want in the conversation. The chat agent reads the
-  open question and your full message, and answers through its `attention` tool
+  open question and your full message, and answers through its `attentionAnswer` tool
   only when your message clearly is one. A continuation host (the server, or
   `archon workflow wake`) then continues the run. Slack's decision buttons answer
   by the same ref. A question or an
@@ -191,8 +191,10 @@ Two pauses are created by the engine, not authored:
   to the live folder and `discard` drops it. See
   [Container isolation](/guides/container-isolation/).
 - **A parent blocked on a `workflow:` child**: the child run pauses with its own
-  question. Answer the child by its run id; answering the parent is refused with
-  a redirect to the child, and the parent continues when the child finishes.
+  question. Answer the child by its own ref (`archon workflow answer --ref <ref>`,
+  with the ref `archon workflow attention` lists for the child); answering the
+  parent is refused with a redirect to the child, and the parent continues when
+  the child finishes.
 
 ## The removed approval gate
 

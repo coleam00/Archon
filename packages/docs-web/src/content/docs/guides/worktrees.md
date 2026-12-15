@@ -13,6 +13,10 @@ A run against a repository works in its own git worktree by default: a separate 
 
 A worktree separates checkouts. It is not an execution or security sandbox: commands a run executes can still affect files outside it. For an isolated execution environment on a folder project, see [Container isolation](/guides/container-isolation/).
 
+## A run ends on its own branch
+
+A run that changes its checkout must end with its worktree on the run's own branch. When it ends on another branch or a detached HEAD, as when a node ran `git checkout -b work`, the run fails with stop reason `checkout_off_branch`. Its error names the branch it should be on and the one it is on, and nothing it would hand on starts. Nothing is moved: put the work on the run's branch, switch the worktree back to it, then resume the run. A workflow with `mutates_checkout: false` is not checked, nor is a run on a copy of another run's checkout, a run on a pull request's head, or a run in place or in a container. A checkout that cannot be read at the end does not fail the run.
+
 ## Choose how a run is isolated
 
 | Command | Behavior |

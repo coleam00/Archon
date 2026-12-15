@@ -1,3 +1,4 @@
+import { unusedOperatorDeps } from '../../test/operator-deps';
 import { expect, mock, test } from 'bun:test';
 import type { WorkflowExecutionResult } from '@archon/workflows/schemas/workflow';
 import {
@@ -46,6 +47,7 @@ export function registerThreadTests(fixture: ReturnType<typeof setupRoutingTests
       locks
         .acquireLock(conversationId, async () => {
           await handleMessage(platform, conversationId, message, {
+            operatorDeps: unusedOperatorDeps,
             actor: operator,
             onRunDetached: ({ settled }) => detached.push(settled),
           });
