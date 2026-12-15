@@ -623,6 +623,7 @@ export const operatorDeclarations = declareOperations({
     // A ruling has no starter: it reaches every later run on the item.
     permission: 'admin',
     cli: {
+      takesAs: true,
       input: {
         ...ITEM_TARGET,
         text: {
@@ -646,6 +647,7 @@ export const operatorDeclarations = declareOperations({
     action: 'withdraw',
     permission: 'admin',
     cli: {
+      takesAs: true,
       input: {
         ruling: {
           kind: 'string',
