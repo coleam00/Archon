@@ -62,18 +62,40 @@ function handOffText(result: Extract<TriggerRetryResult, { ref: string }>): stri
   ];
 }
 
-/** Where one start stands, binding by binding, and why it was refused when it was. */
+/** Where one start stands, a sentence per binding, and why it was not started when it was not. */
 function startLines(start: AttentionStart): string[] {
   return [
     ...(start.outcome === 'unmatched' && start.reason !== undefined
       ? [`Not started: ${start.reason}`]
       : []),
-    ...start.bindings.map(
-      binding =>
-        `The start of ${binding.workflow ?? 'its workflow'} (binding ${binding.bindingId}) is ${binding.status}${binding.status === 'pending' ? `; host '${binding.hostId ?? 'none'}' prepares it on its next drain` : ''}${binding.retryable ? `; once its cause is fixed: ${retryCommand({ receipt: start.receiptId, binding: binding.bindingId })}` : ''}.`
-    ),
+    ...start.bindings.map(binding => bindingLine(start.receiptId, binding)),
     ...(start.unread === undefined
       ? []
       : [`Where the start stands could not be read: ${start.unread}.`]),
   ];
+}
+
+/**
+ * Where one binding's start stands, as its receipt records it and no further: `complete`
+ * means prepared and admitted, not that the run ran. The switch has no default, so a new
+ * preparation status fails the type-check until it has its sentence.
+ */
+function bindingLine(receiptId: string, binding: AttentionStart['bindings'][number]): string {
+  const subject = `The start of ${binding.workflow ?? 'its workflow'} (binding ${binding.bindingId})`;
+  switch (binding.status) {
+    case 'complete':
+      return `${subject} was prepared and admitted to run; it has not necessarily run yet, and its run may still be queued.`;
+    case 'pending':
+      return binding.hostId === null
+        ? `${subject} waits to be prepared, but its binding names no host.`
+        : `${subject} waits for host '${binding.hostId}' to prepare it on its next drain.`;
+    case 'preparing':
+      return `${subject} is being prepared.`;
+    case 'failed':
+      return `${subject} failed in preparation: ${binding.error ?? 'no reason was recorded'}. Its host's next drain prepares it again.`;
+    case 'rejected':
+      return `${subject} was refused${binding.error === null ? '' : `: ${binding.error}`}${binding.retryable ? `; once its cause is fixed: ${retryCommand({ receipt: receiptId, binding: binding.bindingId })}` : ''}.`;
+    case 'unmatched':
+      return `${subject} was not started: no binding matched.`;
+  }
 }
