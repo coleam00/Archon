@@ -308,7 +308,7 @@ export function wakeAdmission(admission: ContinuationAdmission): WakeAdmission {
     // Reported failed: the pass fails the run (`stopOnUnknownOutcome`).
     case 'outcome_unknown':
       return { kind: 'failed', error: new Error(refusal.message, { cause: admission.error }) };
-    // Clears when the holder ends, or the hold is lifted, so a later pass retries it as it does
+    // Clears when the holder ends, or the hold is withdrawn, so a later pass retries it as it does
     // a busy resource.
     case 'item_held':
     case 'checkout_held':

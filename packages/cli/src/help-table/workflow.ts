@@ -242,8 +242,8 @@ export const workflowHelp: HelpGroup = {
       'Record a link from one item to another of the same project: depends_on, part_of or\nduplicate_of, read from --item to --to. Recording it again leaves one link. Admin only\nA refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }'
     ),
     operationEntry(
-      'linkEnd',
-      'End a link by its id; the record stays and says who ended it and when. Admin only\nA refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }'
+      'linkWithdraw',
+      'Withdraw a link by its id; the record stays and says who withdrew it and when. Admin only\nA refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }'
     ),
     {
       command: 'workflow',
@@ -288,8 +288,8 @@ export const workflowHelp: HelpGroup = {
       'Give an item priority, writing the item on first use. Its queued starts, and those of items\npart_of it, go ahead of ordinary queued starts on each resource at the next drain; a held\nslot is never taken. Admin only\nA refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }'
     ),
     operationEntry(
-      'itemPriorityClear',
-      "Remove an item's own priority; one it has from a work order it is part_of stays until\ncleared there. Admin only\nA refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }"
+      'itemPriorityWithdraw',
+      "Remove an item's own priority; one it has from a work order it is part_of stays until\nwithdrawn there. Admin only\nA refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }"
     ),
     operationEntry(
       'itemChangeRecord',

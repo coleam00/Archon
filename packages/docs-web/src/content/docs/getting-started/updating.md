@@ -49,7 +49,7 @@ you update, and resume what waited afterward.
 
 On a source, quick-installer or Homebrew install, `archon update`
 ([from source](#from-source), [quick installer](#quick-installer),
-[Homebrew](#homebrew)) holds, waits, backs up, updates, checks and lifts for
+[Homebrew](#homebrew)) holds, waits, backs up, updates, checks and withdraws for
 you; you restart the server, and resume what failed (step 10). Its wake watcher
 restarts on the new code by itself. On a Docker install, or a Homebrew install
 whose `archon update` still refuses Homebrew (an older release), follow these
@@ -117,15 +117,15 @@ steps by hand:
    archon trigger check
    ```
 
-9. Lift the hold. Every start that waited under it begins now.
+9. Withdraw the hold. Every start that waited under it begins now.
 
    ```bash
-   archon hold lift
+   archon hold withdraw
    ```
 
 10. Resume what stopped. Paused runs continue when they are answered or when
     their wait ends, as usual. A run that failed because it lost access needs
-    `archon workflow resume --run <run-id>`. Lift the hold first: under the hold, a
+    `archon workflow resume --run <run-id>`. Withdraw the hold first: under the hold, a
     failed run's resume is refused (`held`).
 
     ```bash
@@ -250,7 +250,7 @@ while:
   counts as gone;
 - the install hold is set: an `archon update`, another restore or you hold
   the install, and restore cannot tell whether that process still runs. If
-  none does, run `archon hold lift`;
+  none does, run `archon hold withdraw`;
 - any run is live or waiting on a hold in its own process. Wait for it to end;
   if its process is gone, settle it with `archon workflow abandon --run <id>`.
   Restore never marks a run;
@@ -278,7 +278,7 @@ moves the home's database and every entry a backup copies into
 entry the backup does not hold, such as a `workflows/` directory added after
 it was taken, is moved aside too, so the home's files are the backup's. To go
 back, move the entries from `replaced/` into the home. The replaced database
-still records the install hold restore set: run `archon hold lift` if you put
+still records the install hold restore set: run `archon hold withdraw` if you put
 it back. Delete `restores/` once you no longer need it. If restore stops in the
 middle of the swap, run it again: what was already replaced is in the first
 `replaced/` directory.
@@ -289,7 +289,7 @@ After a restore:
   ran it is gone. Restore lists these runs; settle each with
   `archon workflow abandon --run <id>`.
 - A backup `archon update` took records the install hold the update set.
-  Restore reports it and leaves it set; run `archon hold lift` when you are
+  Restore reports it and leaves it set; run `archon hold withdraw` when you are
   ready for runs to start.
 - A file the backup holds from outside the home, such as a GitHub App key
   file, goes back to its original path only when nothing is there. An inline
@@ -429,7 +429,7 @@ starts, waits for live runs to end, backs up a SQLite install
 ([what it holds](#back-up-the-install)), reinstalls the
 providers you had installed and updates the GitHub forge and other
 `coleam00/Archon` plugins to the new release, checks the install on the new
-code, waits for the wake job to pass again on it, and lifts the hold, only if
+code, waits for the wake job to pass again on it, and withdraws the hold, only if
 it set the hold and every step passed. Homebrew keeps owning the files: in
 place of replacing the binary, `archon update` runs
 `brew upgrade coleam00/archon/archon` with
@@ -456,7 +456,7 @@ archon version
 - When `brew upgrade` fails, the hold the update set stays set, and the report
   carries brew's output and the commands to run once you fixed it. If brew had
   already moved archon to the new version, those commands finish the update
-  (`brew upgrade` again, the plugins, the checks) before you lift the hold. Run
+  (`brew upgrade` again, the plugins, the checks) before you withdraw the hold. Run
   again while the hold is set, `archon update` says it is already at the new
   version but held, and prints the same commands instead of reporting success.
 - It does not go back to an older release: Homebrew removes the old version
@@ -482,7 +482,7 @@ From then on, `archon update` does this for you.
 Run `archon update`. It does what a source install's update does: holds new
 starts, waits for live runs to end, backs up a SQLite install
 ([what it holds](#back-up-the-install)), checks the
-install on the new code, waits for the wake job to pass again on it, and lifts
+install on the new code, waits for the wake job to pass again on it, and withdraws
 the hold, only if it set the hold and every step passed. In place of the git
 fast-forward it:
 
@@ -521,7 +521,7 @@ archon version
 - On PostgreSQL, take a backup with your provider's tools or `pg_dump`, then
   run `archon update --database-backed-up`.
 - A wake job installed by an earlier version is upgraded by the update on the
-  new code, so its own watch records its passes, and the hold lifts only once
+  new code, so its own watch records its passes, and the hold withdraws only once
   that watch passes on the new code. If the update stops,
   `archon workflow wake schedule status` says whether it has.
 
@@ -577,7 +577,7 @@ directory). It holds new starts, waits for live runs to end, backs up a SQLite
 install, fast-forwards the checkout to the upstream of its branch, installs
 dependencies, runs `archon doctor`, `archon trigger check` and
 `archon validate workflows` on the new code, waits for the wake job to pass
-again on it, and lifts the hold, only if it set the hold and every step passed.
+again on it, and withdraws the hold, only if it set the hold and every step passed.
 Read the plan first:
 
 ```bash
@@ -591,14 +591,14 @@ archon update
 - On PostgreSQL, take a backup with your provider's tools or `pg_dump`, then
   run `archon update --database-backed-up`.
 - A wake job installed by an earlier version is upgraded by the update on the
-  new code, so its own watch records its passes, and the hold lifts only once
+  new code, so its own watch records its passes, and the hold withdraws only once
   that watch passes on the new code. If the update stops,
   `archon workflow wake schedule status` says whether it has.
-- A step that fails before the lift leaves the hold set and names what to do
-  next. If the checkout did not move, fix the failure, lift the hold with
-  `archon hold lift` and run `archon update` again. If it already moved, run
+- A step that fails before the withdrawal leaves the hold set and names what to do
+  next. If the checkout did not move, fix the failure, withdraw the hold with
+  `archon hold withdraw` and run `archon update` again. If it already moved, run
   what the report lists as left (the dependency install and the checks that did
-  not pass) and lift the hold only once each passes. Restart a running
+  not pass) and withdraw the hold only once each passes. Restart a running
   `archon serve`, and any archon process you started yourself, afterward; the
   report names them. If you serve the console from source, rebuild it with
   `bun run build:web` first.

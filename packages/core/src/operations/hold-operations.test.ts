@@ -68,7 +68,7 @@ describe('who a hold records as its setter', () => {
             return { hold: { ...hold('install'), setBy }, alreadySet: false, setId: 'set' };
           },
           allowHold: async () => ({ allows: [], alreadySet: true }),
-          liftHold: async () => ({ lifted: null }),
+          withdrawHold: async () => ({ withdrawn: null }),
           listHolds: async () => ({ holds: [], allows: [] }),
           listHeldStarts: async () => [],
         },
@@ -101,11 +101,13 @@ describe('who a hold records as its setter', () => {
   });
 });
 
-describe('a lift drains the queued starts after the write', () => {
-  const lift = holdOperationEntries.holdLift;
+describe('a withdrawal drains the queued starts after the write', () => {
+  const withdraw = holdOperationEntries.holdWithdraw;
   const install = hold('install');
 
-  function deps(lifted: boolean): HoldDeps & { calls: string[]; roleOf: () => Promise<undefined> } {
+  function deps(
+    withdrawn: boolean
+  ): HoldDeps & { calls: string[]; roleOf: () => Promise<undefined> } {
     const calls: string[] = [];
     return {
       calls,
@@ -117,9 +119,11 @@ describe('a lift drains the queued starts after the write', () => {
             throw new Error('not called');
           },
           allowHold: async () => ({ allows: [], alreadySet: true }),
-          liftHold: async () => {
-            calls.push('lift');
-            return lifted ? { lifted: 'hold', hold: install, allows: [] } : { lifted: null };
+          withdrawHold: async () => {
+            calls.push('withdraw');
+            return withdrawn
+              ? { withdrawn: 'hold', hold: install, allows: [] }
+              : { withdrawn: null };
           },
           listHolds: async () => ({ holds: [], allows: [] }),
           // Unheld starts on three hosts; the drain covers h1 and h2 but not h3.
@@ -133,12 +137,12 @@ describe('a lift drains the queued starts after the write', () => {
     };
   }
 
-  test('and reports the hosts it drained, the drains that failed and the hosts it did not cover; the lift stands', async () => {
+  test('and reports the hosts it drained, the drains that failed and the hosts it did not cover; the withdrawal stands', async () => {
     const fake = deps(true);
-    expect(await invokeOperation(lift, fake, {}, { kind: 'operator' }, 'cli')).toEqual({
+    expect(await invokeOperation(withdraw, fake, {}, { kind: 'operator' }, 'cli')).toEqual({
       ok: true,
       result: {
-        lifted: 'hold',
+        withdrawn: 'hold',
         hold: install,
         allows: [],
         stillHeld: [],
@@ -148,15 +152,15 @@ describe('a lift drains the queued starts after the write', () => {
         undrainedHosts: ['h3'],
       },
     });
-    expect(fake.calls).toEqual(['lift', 'drain']);
+    expect(fake.calls).toEqual(['withdraw', 'drain']);
   });
 
-  test('a refused lift drains nothing', async () => {
+  test('a refused withdrawal drains nothing', async () => {
     const fake = deps(false);
-    expect(await invokeOperation(lift, fake, {}, { kind: 'operator' }, 'cli')).toMatchObject({
+    expect(await invokeOperation(withdraw, fake, {}, { kind: 'operator' }, 'cli')).toMatchObject({
       ok: false,
-      refusal: { code: 'nothing_to_lift' },
+      refusal: { code: 'nothing_to_withdraw' },
     });
-    expect(fake.calls).toEqual(['lift']);
+    expect(fake.calls).toEqual(['withdraw']);
   });
 });

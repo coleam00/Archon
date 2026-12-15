@@ -358,9 +358,9 @@ export interface IWorkflowStore
   ): Promise<import('./schemas/item-priority').ItemPriority>;
   /**
    * Remove the item's own priority and return what it still has through items it is
-   * `part_of`. Null when the project has no item under the key; clearing never creates one.
+   * `part_of`. Null when the project has no item under the key; withdrawing never creates one.
    */
-  clearItemPriority(
+  withdrawItemPriority(
     input: import('./schemas/item-priority').ItemPriorityTarget
   ): Promise<{ priority: import('./schemas/item-priority').ItemPriority | null } | null>;
   /**
@@ -390,7 +390,7 @@ export interface IWorkflowStore
    * Throws `ItemLinkNotFoundError`, `ItemLinkOutsideProjectError` with `projectKey`, or
    * `ItemLinkEndedError` for a link already ended.
    */
-  endItemLink(
+  withdrawItemLink(
     input: { linkId: string; projectKey?: string } & ItemAct
   ): Promise<import('./schemas/item-link').ItemLink>;
   /**

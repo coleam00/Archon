@@ -4,7 +4,7 @@
  * of a `trigger execute --host <hostId>` process, which also drains `<hostId>`: a drain of
  * that host handed it its run. A host known only from the store, or from a setting such as
  * `ARCHON_TRIGGER_HOST`, belongs to another machine or process and is left to its drain.
- * A run end, each `workflow wake` pass, `archon update` and a hold lift or allow all drain
+ * A run end, each `workflow wake` pass, `archon update` and a hold withdrawal or allow all drain
  * through here, so a policy on who may drain a host has one place to apply.
  */
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
@@ -78,7 +78,7 @@ export async function drainInstallHosts(
 
 /**
  * What the operator runs when a drain after a change that opened room failed. `done` says
- * what the change did; it stands either way. A hold lift or allow, `capacity set` and
+ * what the change did; it stands either way. A hold withdrawal or allow, `capacity set` and
  * `archon update` name it.
  */
 export function drainFailureAdvice(

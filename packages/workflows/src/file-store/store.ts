@@ -488,7 +488,7 @@ export async function createFileWorkflowStore(
     setItemPriority: async () => {
       throw new FileStoreUnsupportedError('items');
     },
-    clearItemPriority: async () => {
+    withdrawItemPriority: async () => {
       throw new FileStoreUnsupportedError('items');
     },
     listItemLinks: async () => {
@@ -497,7 +497,7 @@ export async function createFileWorkflowStore(
     recordItemLink: async () => {
       throw new FileStoreUnsupportedError('items');
     },
-    endItemLink: async () => {
+    withdrawItemLink: async () => {
       throw new FileStoreUnsupportedError('items');
     },
     // An ask belongs to an item, and this store holds none, so it holds no asks: the

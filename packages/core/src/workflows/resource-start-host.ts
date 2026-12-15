@@ -220,7 +220,7 @@ interface BindingLane {
 /**
  * Freeze one binding's workflow source, inputs and run configuration, then commit it to
  * admission. The capture is kept only when admission keeps a promise to run it: a start
- * a hold turned back is prepared again, from a fresh capture, after the lift.
+ * a hold turned back is prepared again, from a fresh capture, after the withdrawal.
  */
 async function prepareBinding(
   host: WorkflowHost,
