@@ -1,6 +1,6 @@
 // @archon-test-isolated
 import { afterEach, beforeEach, expect, test } from 'bun:test';
-import { mkdtemp, readFile, writeFile, readdir } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, writeFile, readdir, symlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { execFileAsync } from '@archon/git';
@@ -30,6 +30,54 @@ afterEach(async () => {
 async function git(args: string[]) {
   return (await execFileAsync('git', args, { cwd: root })).stdout;
 }
+
+async function addDefinitions(config = 'worktree:\n  baseBranch: main\n') {
+  await git(['checkout', '-q', 'adopted']);
+  await mkdir(join(root, '.archon'));
+  await writeFile(join(root, '.archon/config.yaml'), config);
+}
+
+async function prepareBranch(check: (snapshot: string) => Promise<void>) {
+  await git(['add', '.']);
+  await git(['-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'definitions']);
+  await git(['checkout', '-q', 'main']);
+  await withBranchLaunchSource(root, 'adopted', check);
+}
+
+test('standard branch admission omits unrelated tracked files', async () => {
+  await addDefinitions();
+  await mkdir(join(root, '.archon/commands'));
+  await writeFile(join(root, '.archon/commands/test.md'), 'command');
+  await prepareBranch(async snapshot => {
+    expect(await readdir(snapshot)).toEqual(['.archon']);
+    expect(await readFile(join(snapshot, '.archon/commands/test.md'), 'utf8')).toBe('command');
+  });
+});
+
+test('the adopted config can name a command folder outside .archon', async () => {
+  await addDefinitions('commands:\n  folder: custom\n');
+  await mkdir(join(root, 'custom'));
+  await writeFile(join(root, 'custom/test.md'), 'command');
+  await prepareBranch(async snapshot => {
+    expect(await readFile(join(snapshot, 'custom/test.md'), 'utf8')).toBe('command');
+  });
+});
+
+test('a root pack retains its whole source tree', async () => {
+  await addDefinitions();
+  await writeFile(join(root, 'archon-plugin.json'), '{}');
+  await prepareBranch(async snapshot => {
+    expect(await readFile(join(snapshot, 'model.txt'), 'utf8')).toBe('provider-b');
+  });
+});
+
+test.skipIf(process.platform === 'win32')('links under .archon retain their targets', async () => {
+  await addDefinitions();
+  await symlink('../model.txt', join(root, '.archon/link'));
+  await prepareBranch(async snapshot => {
+    expect(await readFile(join(snapshot, '.archon/link'), 'utf8')).toBe('provider-b');
+  });
+});
 
 test.each([false, true])(
   'exports the adopted graph without changing refs or worktrees and cleans up (failure=%s)',
