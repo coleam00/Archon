@@ -1,5 +1,4 @@
-import { BUNDLED_IS_BINARY } from '@archon/paths/bundled-build';
-import { scriptInvocation } from '../../../script-invocation';
+import { MissingCliCommandError, scriptInvocation } from '../../../script-invocation';
 import { subprocessCredentialValues } from '../../../subprocess';
 import { finishNodeExecution } from '../../../node-execution';
 import { type NodeExecutionResult } from '../../../node-record-serialization';
@@ -221,13 +220,7 @@ function resolveScriptInvocation(
 ): ScriptInvocation | { errorMsg: string } {
   if (isInlineScript(finalScript)) {
     const runtime = node.runtime === 'bun' ? 'bun' : 'uv';
-    return scriptInvocation(
-      runtime,
-      { kind: 'inline', code: finalScript },
-      node.deps,
-      ctx.artifactsDir,
-      hostRun(ctx)
-    );
+    return invoke(node, runtime, { kind: 'inline', code: finalScript }, ctx);
   }
   if (namedScripts instanceof Error) {
     const err = namedScripts;
@@ -248,18 +241,22 @@ function resolveScriptInvocation(
       errorMsg: `Script node '${node.id}': named script '${finalScript}' not found in .archon/scripts/ or ~/.archon/scripts/`,
     };
   }
-  return scriptInvocation(
-    resolved.script.runtime,
-    { kind: 'file', path: resolved.script.path },
-    node.deps,
-    ctx.artifactsDir,
-    hostRun(ctx)
-  );
+  return invoke(node, resolved.script.runtime, { kind: 'file', path: resolved.script.path }, ctx);
 }
 
-/** A compiled Archon's own Bun exists on the host only; a container runs its image's `bun`. */
-function hostRun(ctx: RunLayersContext): boolean {
-  return BUNDLED_IS_BINARY && ctx.execContext.kind !== 'container';
+/** The command for a script, or the config failure that says why it cannot start. */
+function invoke(
+  node: ExecNode,
+  runtime: Parameters<typeof scriptInvocation>[0],
+  source: Parameters<typeof scriptInvocation>[1],
+  ctx: RunLayersContext
+): ScriptInvocation | { errorMsg: string } {
+  try {
+    return scriptInvocation(runtime, source, node.deps, ctx.artifactsDir, ctx.execContext.kind);
+  } catch (error) {
+    if (!(error instanceof MissingCliCommandError)) throw error;
+    return { errorMsg: `Script node '${node.id}': ${error.message}` };
+  }
 }
 
 async function recordScriptConfigFailure(

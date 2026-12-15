@@ -883,6 +883,11 @@ jobs:
         shell: bash
         run: |
           bun scripts/smoke-serve.ts dist/${{ matrix.binary }} dist/${{ matrix.server }} archon-web.tar.gz
+      # The binary carries Bun. The script removes every directory holding a `bun` from the PATH
+      # it gives the binary, so a step that still spawned `bun` would fail.
+      - name: Smoke-test bun script steps with no bun on PATH
+        shell: bash
+        run: bun scripts/smoke-script-steps.ts dist/${{ matrix.binary }}
       # `dist/archon-provider-*-<target>` names the provider executables: dist/ also holds
       # their companion files.
       - name: Smoke-test provider plugins initialize

@@ -74,7 +74,7 @@ Run locally on the native target. This takes ~15-30s and is cheaper than discove
 
 ```bash
 # Guard: only run this for Node/Bun projects with a CLI entry point + build-binaries script.
-if [ -f scripts/build-binaries.sh ] && [ -f packages/cli/src/cli.ts ]; then
+if [ -f scripts/build-binaries.sh ] && [ -f packages/cli/src/entry.ts ]; then
   TMP_BINARY=$(mktemp)
   trap "rm -f $TMP_BINARY" EXIT
 
@@ -85,7 +85,7 @@ if [ -f scripts/build-binaries.sh ] && [ -f packages/cli/src/cli.ts ]; then
     --minify \
     --target=bun \
     --outfile="$TMP_BINARY" \
-    packages/cli/src/cli.ts
+    packages/cli/src/entry.ts
 
   # Smoke test: the binary must start and exit 0 on a safe, non-interactive command.
   # Use `--help` (NOT `version`). The `version` command's compiled-binary code

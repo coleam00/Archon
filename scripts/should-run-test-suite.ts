@@ -327,6 +327,9 @@ const PUSH_ONLY_MODES = {
     'scripts/build-binaries.sh',
     'scripts/plugin-companion-sources.ts',
     'scripts/smoke-serve.ts',
+    'scripts/smoke-script-steps.ts',
+    'packages/cli/src/entry.ts',
+    'packages/cli/src/embedded-script.ts',
     'packages/core/src/test/provider-plugin-smoke.ts',
   ],
 } as const satisfies Record<string, readonly string[]>;

@@ -192,6 +192,10 @@ jobs:
           RAW_VERSION: ${{ github.event_name == 'workflow_dispatch' && inputs.version || github.ref_name }}
         run: bun scripts/smoke-serve.ts dist/archon-linux-x64 dist/archon-server-linux-x64 archon-web.tar.gz "${RAW_VERSION#v}"
 
+      - name: Smoke-test bun script steps with no bun on PATH
+        if: matrix.target == 'bun-linux-x64' && runner.os == 'Linux'
+        run: bun scripts/smoke-script-steps.ts dist/archon-linux-x64
+
       - name: Smoke-test built binary
         if: matrix.target == 'bun-linux-x64' && runner.os == 'Linux'
         env:
