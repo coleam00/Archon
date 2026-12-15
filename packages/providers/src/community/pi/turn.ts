@@ -483,11 +483,19 @@ function piCustomTools(
       ? nativeTools.buildPiNativeToolDefinitions(requestOptions.nativeTools)
       : [];
   const addedTools = [...declaredTools, ...(structuredOutputTool ? [structuredOutputTool] : [])];
-  const baseTools =
+  const declaredNames = new Set(declaredTools.map(tool => tool.name));
+  // A shell registered inactive only stands in for Pi's own on a later activation. A tool the node
+  // declares under that name replaces Pi's anyway, so the inactive shell steps aside rather than
+  // clash; a built-in the node selected still clashes below.
+  const baseTools = (
     filteredTools ??
     (addedTools.length > 0
       ? optionsTranslator.buildDefaultPiTools(cwd, requestOptions?.env, toolSettings)
-      : undefined);
+      : undefined)
+  )?.filter(
+    tool =>
+      !('defaultActive' in tool && tool.defaultActive === false && declaredNames.has(tool.name))
+  );
   // Pi resolves a call by name alone, so a declared tool that shares a name with a
   // built-in or the structured-output tool would silently run the wrong one.
   const takenNames = new Set(

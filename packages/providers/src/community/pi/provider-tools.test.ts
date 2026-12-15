@@ -455,6 +455,58 @@ describe('PiProvider tools', () => {
     expect(typeof powershellOptions?.spawnHook).toBe('function');
   });
 
+  // The inactive shells Archon adds only stand in for Pi's own on a later activation. A tool the
+  // node declares under a shell's name replaces Pi's anyway, so it wins without a clash; a shell
+  // the node selected is a real built-in and still clashes.
+  const declaredBash = {
+    name: 'bash',
+    description: 'A declared tool',
+    inputSchema: { jsonSchema: { type: 'object' } },
+    handler: async () => 'ran',
+  };
+
+  test('a declared tool named like an inactive shell replaces it instead of clashing', async () => {
+    process.env.GEMINI_API_KEY = 'sk-test';
+    resetScript(scriptedAgentEnd());
+    mockCreateAgentSession.mockClear();
+
+    const { failure } = await consume(
+      new PiProvider().sendQuery('hi', '/tmp', undefined, {
+        model: 'google/gemini-2.5-pro',
+        env: { DATABASE_URL: 'postgres://managed' },
+        nodeConfig: { allowed_tools: ['read'] },
+        nativeTools: [declaredBash],
+      })
+    );
+
+    expect(failure).toBeUndefined();
+    const [callArgs] = mockCreateAgentSession.mock.calls[0] as [Record<string, unknown>];
+    const tools = callArgs.customTools as { name: string; defaultActive?: boolean }[];
+    expect(tools.map(tool => [tool.name, tool.defaultActive])).toEqual([
+      ['read', undefined],
+      ['powershell', false],
+      ['bash', undefined],
+    ]);
+  });
+
+  test('a declared tool named like a selected shell is still refused', async () => {
+    process.env.GEMINI_API_KEY = 'sk-test';
+    resetScript(scriptedAgentEnd());
+    mockCreateAgentSession.mockClear();
+
+    const { failure } = await consume(
+      new PiProvider().sendQuery('hi', '/tmp', undefined, {
+        model: 'google/gemini-2.5-pro',
+        env: { DATABASE_URL: 'postgres://managed' },
+        nodeConfig: { allowed_tools: ['bash'] },
+        nativeTools: [declaredBash],
+      })
+    );
+
+    expect(failure?.class).toBe('misconfigured');
+    expect(mockCreateAgentSession).not.toHaveBeenCalled();
+  });
+
   test.each(['read', 'structured_output'])(
     'a declared tool named %s is refused before a session starts',
     async name => {
