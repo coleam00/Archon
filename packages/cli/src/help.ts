@@ -183,26 +183,28 @@ interface HelpSlice {
  * The slice CLI positionals and the flags given with them name. A multi-word subcommand such
  * as `cleanup schedule` spans its words; otherwise the second positional is it. A flag beyond
  * the global ones, or a positional beyond the command's words, selects a mode as dispatch
- * selects it (`modeOf`); with neither, the help is the command's overview. A second word that
- * names no help entry is a positional of the command, not a subcommand, and an unknown command
- * names the global index, so a slice always has entries.
+ * selects it (`modeOf`); with neither, the help is the command's overview. So a slice always
+ * has entries: an unknown command names the global index; a word that names none of a command's
+ * subcommands names its overview and selects no mode; a command with no subcommands reads the
+ * word as its positional (`chat <message>`).
  */
 function sliceOf(
   positionals: readonly string[],
   values: Readonly<Record<string, unknown>>
 ): HelpSlice {
   const [command, ...rest] = positionals;
-  if (!helpEntries.some(e => e.command === command))
+  const entries = helpEntries.filter(e => e.command === command);
+  if (entries.length === 0)
     return { command: undefined, subcommand: undefined, selected: undefined };
   const words = `${rest.join(' ')} `;
-  const spanned = helpEntries.find(
-    e =>
-      e.command === command && e.subcommand?.includes(' ') && words.startsWith(`${e.subcommand} `)
+  const spanned = entries.find(
+    e => e.subcommand?.includes(' ') && words.startsWith(`${e.subcommand} `)
   );
   const word = spanned?.subcommand ?? rest[0];
-  const subcommand = helpEntries.some(e => e.command === command && e.subcommand === word)
-    ? word
-    : undefined;
+  const hasSubcommands = entries.some(e => e.subcommand !== undefined);
+  if (hasSubcommands && word !== undefined && !entries.some(e => e.subcommand === word))
+    return { command, subcommand: undefined, selected: undefined };
+  const subcommand = hasSubcommands ? word : undefined;
   const named = 1 + (subcommand?.split(' ').length ?? 0);
   const globals: readonly string[] = GLOBAL_FLAGS;
   const selects =
@@ -212,14 +214,11 @@ function sliceOf(
 }
 
 function optionGroups(entries: HelpEntry[], { command, selected }: HelpSlice): FlagGroup[] {
-  // The global index lists every flag; a group of commands, every flag its commands read, or
-  // with a mode selected (`workflow <unknown word>`), only those the mode accepts.
+  // The global index lists every flag; a group of commands, every flag its commands read.
   const [entry] = entries;
   if (command === undefined) return [{ title: 'Options:', flags: orderedFlags }];
-  if (entry === undefined || new Set(entries.map(ownerKey)).size !== 1) {
-    const rows = selectFlagsFor(entries);
-    return [{ title: 'Options:', flags: selected ? acceptedBy(selected, rows) : rows }];
-  }
+  if (entry === undefined || new Set(entries.map(ownerKey)).size !== 1)
+    return [{ title: 'Options:', flags: selectFlagsFor(entries) }];
   const path = [entry.command, ...(entry.subcommand?.split(' ') ?? [])];
   return flagGroupsFor(path, entries, selected);
 }

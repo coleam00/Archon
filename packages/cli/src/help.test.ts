@@ -187,10 +187,16 @@ describe('help shows only flags the command accepts', () => {
     for (const entry of helpEntries) {
       const base = [entry.command, ...(entry.subcommand?.split(' ') ?? [])];
       const shown = new Set([...optionBlocks(base).values()].flat());
-      const selectors: [string[], Record<string, unknown>][] = [
-        [[...base, 'scratch'], {}],
-        ...[...shown].map((flag): [string[], Record<string, unknown>] => [base, { [flag]: 'x' }]),
-      ];
+      // A word after a command that has subcommands is an unknown subcommand, which dispatch
+      // refuses and which selects no mode (`trigger scratch`); elsewhere it is a positional.
+      const positional =
+        entry.subcommand !== undefined ||
+        !helpEntries.some(e => e.command === entry.command && e.subcommand !== undefined);
+      const selectors = [...shown].map((flag): [string[], Record<string, unknown>] => [
+        base,
+        { [flag]: 'x' },
+      ]);
+      if (positional) selectors.push([[...base, 'scratch'], {}]);
       for (const [argv, values] of selectors) {
         if (modeOf(argv, values) === undefined || rejectFlags(argv, values) !== undefined) continue;
         const accepted = acceptedOf(argv, values);
@@ -314,18 +320,18 @@ describe('CLI help output', () => {
     });
   }
 
-  it('reads a word that names no help entry as a positional, never as an empty slice', () => {
-    expect(renderHelpFor(['bogus'])).toBe(renderHelp());
+  it('widens a word that names no help entry to a slice that has entries', () => {
     const cases: [readonly string[], Record<string, unknown>, string][] = [
-      [['workflow', 'bogus'], {}, 'workflow answer --ref <ref>'],
-      [['workflow', 'bogus'], { input: ['a=b'] }, 'workflow answer --ref <ref>'],
-      [['isolation', 'bogus'], {}, 'isolation list'],
-      // `chat` has no subcommands: its message is not one.
-      [['chat', 'hello'], {}, 'chat <message>'],
+      [['workflow', 'bogus'], {}, renderHelp('workflow')],
+      // A flag beside the unknown subcommand selects no mode.
+      [['workflow', 'bogus'], { input: ['a=b'] }, renderHelp('workflow')],
+      [['bogus'], {}, renderHelp()],
+      // `chat` has no subcommands: its message is its positional.
+      [['chat', 'hello'], {}, renderHelp('chat')],
     ];
-    for (const [positionals, values, specLine] of cases) {
+    for (const [positionals, values, expected] of cases) {
       const rendered = renderHelpFor(positionals, values);
-      expect(rendered).toContain(specLine);
+      expect(rendered).toBe(expected);
       expect(rendered).not.toMatch(/Commands:\n\n/);
     }
   });
