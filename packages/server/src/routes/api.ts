@@ -222,6 +222,7 @@ export function registerApiRoutes(
     capacity: { store: createWorkflowStore() },
     itemConfig: { store: workflowStore },
     rulings: { store: workflowStore },
+    landings: { store: workflowStore },
     holds: { store: workflowStore, codebases: hostStore.codebases },
     install: homeBackupInstall(appVersion),
   });

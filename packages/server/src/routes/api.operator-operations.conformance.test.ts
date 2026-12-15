@@ -43,6 +43,8 @@ const REFUSAL_STATUS = {
   unknown_project: 404,
   unknown_item: 404,
   unknown_ruling: 404,
+  unknown_start_point: 400,
+  create_failed: 500,
   already_withdrawn: 409,
   project_ambiguous: 400,
   item_unreadable: 409,

@@ -149,7 +149,7 @@ const commandArgOptions = {
   'delivery-id': { type: 'string' },
   item: { type: 'string' },
   // `workflow runs --item-of <run-id>`: read the item a run belongs to; `workflow link`,
-  // `merged`, `landing` and `change` write on it.
+  // `merged`, `change`, `title` and `priority` write on it.
   'item-of': { type: 'string' },
   // `workflow result <run-id> --project-of <run-id>`: read a run only in the project of this run.
   'project-of': { type: 'string' },

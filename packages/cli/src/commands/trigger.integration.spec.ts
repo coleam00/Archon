@@ -27,16 +27,35 @@ import {
   tempRoots,
   workflow,
 } from '../test-support/trigger-scratch';
+import type { WorkflowHost } from '@archon/core/workflows/host-store';
+import { operatorOperationCommand } from './operator-operations';
 import { triggerCommand } from './trigger';
 import {
   workflowGetCommand,
-  workflowLandingCommand,
   workflowLinkCommand,
   workflowRunCommand,
   workflowRunsCommand,
 } from './workflow';
 
 registerTriggerScratch();
+
+/** `landing record` on the project at `projectRoot`, which a fire has registered. */
+async function recordLanding(
+  host: WorkflowHost,
+  projectRoot: string,
+  item: string,
+  branch: string
+): Promise<number> {
+  const codebase = await host.records.codebases.findCodebaseByDefaultCwd(projectRoot);
+  if (!codebase) throw new Error('No fire has registered the project');
+  return operatorOperationCommand(
+    host,
+    'landingRecord',
+    { project: codebase.id, item, branch },
+    false,
+    process.env
+  );
+}
 
 async function publishProject(projectRoot: string): Promise<void> {
   const remote = join(projectRoot, '..', 'origin.git');
@@ -306,14 +325,7 @@ describe('trigger durable execution', () => {
     expect(readFileSync(out, 'utf8').trim()).toBe('main from-base');
 
     await inProcess(fixture.archonHome, async host => {
-      expect(
-        await workflowLandingCommand(
-          host,
-          fixture.projectRoot,
-          { item: 'WO-1', branch: 'feat/order' },
-          false
-        )
-      ).toBe(0);
+      expect(await recordLanding(host, fixture.projectRoot, 'WO-1', 'feat/order')).toBe(0);
       expect(
         await workflowLinkCommand(
           host,
@@ -344,14 +356,7 @@ describe('trigger durable execution', () => {
     // A branch the remote does not have refuses the run before its node.
     writeFileSync(out, 'untouched');
     await inProcess(fixture.archonHome, async host => {
-      expect(
-        await workflowLandingCommand(
-          host,
-          fixture.projectRoot,
-          { item: 'lonely', branch: 'feat/missing' },
-          false
-        )
-      ).toBe(0);
+      expect(await recordLanding(host, fixture.projectRoot, 'lonely', 'feat/missing')).toBe(0);
     });
     expect((await fireAndRun('lonely')).value).toBe(false);
     const failed = fixture.runs().find(run => run.status === 'failed');
@@ -399,9 +404,7 @@ describe('trigger durable execution', () => {
     });
     const land = (branch: string) =>
       inProcess(fixture.archonHome, async host => {
-        expect(
-          await workflowLandingCommand(host, fixture.projectRoot, { item: 'WO-1', branch }, false)
-        ).toBe(0);
+        expect(await recordLanding(host, fixture.projectRoot, 'WO-1', branch)).toBe(0);
       });
     // A first fire registers the project the landing command resolves the item in.
     await inProcess(fixture.archonHome, async host => {

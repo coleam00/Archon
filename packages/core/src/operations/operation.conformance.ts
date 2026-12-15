@@ -26,6 +26,7 @@ import { homeBackupConformance } from './home-backup.conformance';
 import { itemConfigConformance } from './item-config-operations.conformance';
 import { holdConformance } from './hold-operations.conformance';
 import { rulingConformance } from './ruling-operations.conformance';
+import { landingConformance } from './landing-operations.conformance';
 import {
   depsOf,
   invokeOperation,
@@ -98,6 +99,7 @@ const FIXTURES: readonly ((host: ConformanceHost) => void)[] = [
   isolationConformance,
   itemConfigConformance,
   rulingConformance,
+  landingConformance,
   homeBackupConformance,
   holdConformance,
   permissionConformance,
@@ -264,6 +266,7 @@ export function runOperatorConformance(
         capacity: { store },
         itemConfig: { store },
         rulings: { store },
+        landings: { store },
         holds: { store, codebases: records.codebases },
         install: {
           engineVersion: 'conformance',

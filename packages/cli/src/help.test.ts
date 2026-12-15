@@ -777,10 +777,11 @@ Commands:
   workflow title --item <key> --text <title>
                              Set what an item is called. Every read of the item returns it beside the key.
                              Setting it again replaces it
-  workflow landing --item <key> --branch <name> [--from <start-point>]
+  landing record --project <id|name|key> --item <key> --branch <name> [--from <start-point>] [--data-file <path|->] [--json]
                              Record the branch an item's change lands on. Every fresh run on the item, and on
                              an item part_of it that records none, is cut from it and proposes against it.
-                             Recording again replaces it. With --from, first create the branch on the remote
+                             Recording again replaces it. With --from, first create the branch on the remote. Admin only
+                             A refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }
   workflow config --project <project> [--item <key>] --config <absolute path> [--data-file <path|->] [--as <name>] [--json]
                              Set the run config an item runs on from its next start; without --item, every open item
                              of the project. Runs in progress and queued starts keep theirs, and are listed. Admin only
@@ -907,7 +908,7 @@ Options:
   --lost                     For 'workflow status': show only active runs reported unreachable: their recorded owner on this host does not answer
   --all                      For 'workflow status/runs': list across all projects (ignore cwd scope)
   --status <status>          For 'workflow runs': filter to one status (running, completed, failed, ...)
-  --item <key>               The item a 'workflow run' or 'trigger fire' start belongs to; for 'workflow runs': read the item's runs, open questions and answers; for 'workflow end': the item to end; for 'workflow merged': the item whose change merged; for 'workflow landing': the item whose landing branch is recorded; for 'workflow change': the item whose change is recorded; for 'workflow title': the item the title is set on; for 'workflow priority': the item to give priority or clear it on; for 'workflow link': the item the link is from; for 'workflow wait': the item whose runs to wait on
+  --item <key>               The item a 'workflow run' or 'trigger fire' start belongs to; for 'workflow runs': read the item's runs, open questions and answers; for 'workflow end': the item to end; for 'workflow merged': the item whose change merged; for 'workflow change': the item whose change is recorded; for 'workflow title': the item the title is set on; for 'workflow priority': the item to give priority or clear it on; for 'workflow link': the item the link is from; for 'workflow wait': the item whose runs to wait on
   --no-item                  For 'trigger fire': start the run on no item instead of inheriting the firing run's item
   --priority                 For 'trigger fire': give the start's item priority once, when the fire is accepted
   --open                     For 'workflow runs': the open-work inbox — failed runs nothing has adopted or superseded; items whose end holds are left out

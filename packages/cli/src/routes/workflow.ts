@@ -432,21 +432,6 @@ function itemTarget(values: WorkflowRoute['values']): ItemTarget | undefined {
   return undefined;
 }
 
-export async function runWorkflowLanding(route: WorkflowRoute): Promise<number> {
-  const { positionals, values, json, commands, effectiveCwd } = route;
-  const target = itemTarget(values);
-  const branch = values.branch as string | undefined;
-  const from = (values.from ?? values['from-branch']) as string | undefined;
-  if (target === undefined || branch === undefined || positionals[2] !== undefined)
-    return await fail(json, commands.WORKFLOW_LANDING_USAGE);
-  return await commands.workflowLandingCommand(
-    route.host,
-    effectiveCwd,
-    { ...target, branch, ...(from === undefined ? {} : { from }) },
-    json
-  );
-}
-
 export async function runWorkflowChange(route: WorkflowRoute): Promise<number> {
   const { positionals, values, json, commands, effectiveCwd } = route;
   const target = itemTarget(values);

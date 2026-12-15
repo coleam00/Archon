@@ -63,6 +63,7 @@ import { HOLD_OPERATION_TEXT } from './hold-operation-text';
 import { ISOLATION_OPERATION_TEXT } from './isolation-operation-text';
 import { ITEM_CONFIG_OPERATION_TEXT } from './item-config-operation-text';
 import { RULING_OPERATION_TEXT } from './ruling-operation-text';
+import { LANDING_OPERATION_TEXT } from './landing-operation-text';
 import { getArchonVersion } from './version';
 
 /** The parsed flags of one invocation, as the CLI's `parseArgs` gives them. */
@@ -111,6 +112,7 @@ export const OPERATOR_TEXT: OperationTexts<OperatorOperations> = {
   ...ISOLATION_OPERATION_TEXT,
   ...ITEM_CONFIG_OPERATION_TEXT,
   ...RULING_OPERATION_TEXT,
+  ...LANDING_OPERATION_TEXT,
 };
 
 const string = (value: unknown): string | undefined =>
@@ -414,6 +416,7 @@ export async function operatorOperationCommand(
     holds: { store: host.deps.store, codebases: host.records.codebases },
     itemConfig: { store: host.deps.store },
     rulings: { store: host.deps.store },
+    landings: { store: host.deps.store },
     ...(await cliInstallDeps()),
     store: host.deps.store,
     // A retry's starts are prepared here, before the operation reads them back.

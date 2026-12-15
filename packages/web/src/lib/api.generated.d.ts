@@ -3633,6 +3633,102 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/api/landing/record': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Record the branch an item's change lands on, first creating it on the project's remote from a start point when one is given */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          'application/json': components['schemas']['LandingRecordInput'];
+        };
+      };
+      responses: {
+        /** @description Done, or nothing changed because it already was */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['LandingRecordResult'];
+          };
+        };
+        /** @description The project name is shared by several projects, the branch is not a valid branch name, the start point names no commit, or the input is not a project, an item and a branch */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['LandingRecordRefusalError'];
+          };
+        };
+        /** @description Only the operator or an admin may record a landing branch */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['LandingRecordRefusalError'];
+          };
+        };
+        /** @description No project matches the target */
+        404: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['LandingRecordRefusalError'];
+          };
+        };
+        /** @description The body is not a JSON document */
+        415: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description The branch could not be created on the project's remote: the project has no registered checkout or no remote, or the push failed; nothing was recorded; or a server error */
+        500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json':
+              | components['schemas']['LandingRecordRefusalError']
+              | components['schemas']['Error'];
+          };
+        };
+        /** @description The caller could not be looked up */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/api/capacity/list': {
     parameters: {
       query?: never;
@@ -11439,6 +11535,79 @@ export interface components {
         };
     RulingWithdrawInput: {
       ruling: string;
+    };
+    LandingRecordResult: {
+      landing: {
+        branch: string;
+        /** Format: date-time */
+        recordedAt: string;
+        fromRun: {
+          runId: string;
+          nodePath: string;
+        } | null;
+      };
+      item: {
+        projectKey: string;
+        key: string;
+      };
+      create:
+        | {
+            remote: string;
+            /** @enum {string} */
+            status: 'created';
+            commit: string;
+          }
+        | {
+            remote: string;
+            /** @enum {string} */
+            status: 'exists';
+          }
+        | unknown;
+    };
+    LandingRecordRefusalError: {
+      error: string;
+      refusal: components['schemas']['LandingRecordRefusal'];
+    };
+    LandingRecordRefusal:
+      | {
+          /** @enum {string} */
+          code: 'not_permitted';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'unknown_project';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'project_ambiguous';
+          message: string;
+          candidates: {
+            id: string;
+            name: string;
+          }[];
+        }
+      | {
+          /** @enum {string} */
+          code: 'input_invalid';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'unknown_start_point';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'create_failed';
+          message: string;
+        };
+    LandingRecordInput: {
+      project: string;
+      item: string;
+      branch: string;
+      from?: string;
     };
     CapacityListResult: {
       resources: {

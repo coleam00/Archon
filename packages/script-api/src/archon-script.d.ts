@@ -4869,12 +4869,14 @@ declare module 'archon:script' {
       command: string, exitCode: number | null, detail: string);
   }
   /**
-   * The host refused an item write and wrote nothing. `reason` is the CLI's `error`: a fixed
-   * code (`no_item` when the run is on no item, `self_link`, `unknown_kind`) or its message.
+   * The host refused an item write and wrote nothing. `reason` is a fixed code (`no_item`
+   * when the run is on no item, `self_link`, `unknown_kind`, or the code of an operator
+   * operation's refusal such as `not_permitted`) or the CLI's message. The error's message
+   * carries the refusal's own message when the host gave one.
    */
   export class ItemWriteError extends HostCommandError {
       readonly reason: string;
-      constructor(command: string, exitCode: number, reason: string);
+      constructor(command: string, exitCode: number, reason: string, detail?: string);
   }
   /**
    * The host answered that a forge operation failed. `kind` is the typed reason. `mutation`
@@ -5023,10 +5025,11 @@ declare module 'archon:script' {
       readonly commit?: string | null;
   }): ItemMergeRecorded;
   /**
-   * Record the branch this run's own item's change lands on (`archon workflow landing`);
+   * Record the branch this run's own item's change lands on (`archon landing record`);
    * recording again replaces it. Throws {@link ItemWriteError} on a refusal (`no_item` when
-   * the run is on no item), and {@link HostCommandError} when the host gives no answer, in
-   * which case the branch may or may not have been recorded.
+   * the run is on no item, or the operation's refusal code, such as `not_permitted`), and
+   * {@link HostCommandError} when the host gives no answer, in which case the branch may or
+   * may not have been recorded.
    * A container run cannot call it, as it has no host CLI.
    * A `pr.merge` through {@link forge} on a run with an item records the merged pull
    * request's base branch by itself, with the merge, when the forge plugin reports its merge
