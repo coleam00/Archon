@@ -1,5 +1,6 @@
 import {
   mockGetWorkflowRun,
+  mockGetUserById,
   mockObserveRunOwner,
   mockListAttentionQueueRows,
   mockListWorkflowEvents,
@@ -733,6 +734,28 @@ describe('asks answered and withdrawn by ref over HTTP', () => {
       expect(await refusals()).toEqual({});
       setSessionUserId('member');
       expect((await refusals())['ask:a1']).toContain('admin can answer it.');
+    } finally {
+      setSessionUserId(undefined);
+      mockListOpenItemAsks.mockImplementation(async () => []);
+      mockListAttentionQueueRows.mockReset();
+    }
+  });
+
+  test('the attention list returns 503 and logs the original role lookup failure', async () => {
+    const cause = new Error('synthetic role lookup failed');
+    withAsk(open);
+    mockListOpenItemAsks.mockImplementation(async () => [open]);
+    mockListAttentionQueueRows.mockImplementation(async () => []);
+    mockGetUserById.mockRejectedValueOnce(cause);
+    setSessionUserId('member');
+    try {
+      const response = await makeApp().app.request('/api/runs/attention');
+      expect(response.status).toBe(503);
+      expect(await response.text()).not.toContain(cause.message);
+      expect(mockLogger.error).toHaveBeenCalledWith(
+        { err: cause },
+        'list_runs_needing_attention_failed'
+      );
     } finally {
       setSessionUserId(undefined);
       mockListOpenItemAsks.mockImplementation(async () => []);

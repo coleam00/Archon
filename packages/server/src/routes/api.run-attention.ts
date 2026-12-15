@@ -269,9 +269,14 @@ export function registerRunAttentionRoutes(app: OpenAPIHono, attention: Attentio
       });
     } catch (error) {
       // `answerRefusals` needs the caller; one who cannot be looked up is a 503, not a 500.
-      if (error instanceof UserLookupFailedError) return apiError(c, 503, error.message);
-      getLog().error({ err: error }, 'list_runs_needing_attention_failed');
-      return apiError(c, 500, 'Failed to list runs needing attention');
+      const lookupFailed = error instanceof UserLookupFailedError;
+      getLog().error(
+        { err: lookupFailed ? error.cause : error },
+        'list_runs_needing_attention_failed'
+      );
+      return lookupFailed
+        ? apiError(c, 503, error.message)
+        : apiError(c, 500, 'Failed to list runs needing attention');
     }
   });
 }
