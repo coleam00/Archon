@@ -20,7 +20,7 @@ export class MissingCliCommandError extends Error {
 
 export function scriptInvocation(
   runtime: ScriptRuntime,
-  source: { kind: 'inline'; code: string } | { kind: 'file'; path: string },
+  source: ScriptSource,
   deps: readonly string[] = [],
   /** The run's artifact directory; the engine keeps the files the runtime needs in its part of it. */
   artifactsDir: string,
@@ -30,40 +30,12 @@ export function scriptInvocation(
    * image's `bun`, because the host executable does not exist there.
    */
   execKind: ExecutionContext['kind'] = 'host'
-): { command: string; args: string[]; input?: string } {
+): Invocation {
   if (runtime === 'bun') {
-    // Preserve Archon's environment boundary when Bun runs in a repository with .env.
-    // Bun reads --preload only where it is placed here: before `-`, and after `run`.
     const preload = scriptApiPreload(artifactsDir);
-    if (BUNDLED_IS_BINARY && execKind === 'host') {
-      // A compiled server's own executable cannot run the mode, so the launching CLI's command
-      // (which the server inherits) is used; a compiled CLI publishes its own.
-      const cliCommand = readArchonCliCommand();
-      if (!cliCommand) throw new MissingCliCommandError();
-      const [command, ...cliArgs] = cliCommand;
-      return {
-        command,
-        args: [
-          ...cliArgs,
-          EMBEDDED_BUN_SCRIPT_FLAG,
-          preload,
-          source.kind === 'inline' ? '-' : source.path,
-        ],
-        ...(source.kind === 'inline' ? { input: source.code } : {}),
-      };
-    }
-    const preloadFlag = `--preload=${preload}`;
-    if (source.kind === 'inline') {
-      return {
-        command: runtime,
-        args: ['--no-env-file', preloadFlag, '-'],
-        input: source.code,
-      };
-    }
-    return {
-      command: runtime,
-      args: ['--no-env-file', 'run', preloadFlag, source.path],
-    };
+    return BUNDLED_IS_BINARY && execKind === 'host'
+      ? embeddedBunInvocation(preload, source)
+      : bunInvocation(preload, source);
   }
   // Keep the checkout's uv project out of the script. --project moves project, config and
   // .python-version discovery from the checkout to an empty engine-owned directory, so the
@@ -83,6 +55,39 @@ export function scriptInvocation(
       ...deps.flatMap(dep => ['--with', dep]),
       ...(source.kind === 'inline' ? ['python', '-c', source.code] : [source.path]),
     ],
+  };
+}
+
+type ScriptSource = { kind: 'inline'; code: string } | { kind: 'file'; path: string };
+type Invocation = { command: string; args: string[]; input?: string };
+
+/** The `bun` on PATH. */
+function bunInvocation(preload: string, source: ScriptSource): Invocation {
+  // Preserve Archon's environment boundary when Bun runs in a repository with .env.
+  // Bun reads --preload only where it is placed here: before `-`, and after `run`.
+  const preloadFlag = `--preload=${preload}`;
+  if (source.kind === 'inline') {
+    return { command: 'bun', args: ['--no-env-file', preloadFlag, '-'], input: source.code };
+  }
+  return { command: 'bun', args: ['--no-env-file', 'run', preloadFlag, source.path] };
+}
+
+/** This executable's own Bun, through the hidden argument and nothing in the environment. */
+function embeddedBunInvocation(preload: string, source: ScriptSource): Invocation {
+  // A compiled server's own executable cannot run the mode, so the launching CLI's command
+  // (which the server inherits) is used; a compiled CLI publishes its own.
+  const cliCommand = readArchonCliCommand();
+  if (!cliCommand) throw new MissingCliCommandError();
+  const [command, ...cliArgs] = cliCommand;
+  return {
+    command,
+    args: [
+      ...cliArgs,
+      EMBEDDED_BUN_SCRIPT_FLAG,
+      preload,
+      source.kind === 'inline' ? '-' : source.path,
+    ],
+    ...(source.kind === 'inline' ? { input: source.code } : {}),
   };
 }
 
