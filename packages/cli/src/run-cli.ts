@@ -397,7 +397,7 @@ const NO_GIT_COMMANDS = [
 ];
 
 /** Item reads and writes that take their item and project from `--item-of <run-id>`. */
-const ITEM_OF_SUBCOMMANDS = ['runs', 'link', 'landing'];
+const ITEM_OF_SUBCOMMANDS = ['runs', 'landing'];
 
 /**
  * Reads of one run by id. A full run id names one run in the whole store, and
@@ -585,8 +585,6 @@ async function dispatchGatedCommand(
           return await workflowRoutes.runWorkflowResult(route);
         case 'landing':
           return await workflowRoutes.runWorkflowLanding(route);
-        case 'link':
-          return await workflowRoutes.runWorkflowLink(route);
         default:
           return await workflowRoutes.runUnknownWorkflowSubcommand(route);
       }

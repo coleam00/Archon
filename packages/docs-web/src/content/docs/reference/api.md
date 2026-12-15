@@ -584,6 +584,8 @@ started it, whichever surface answered; a container run is the exception, and th
 | POST | `/api/item/merge-record` | Record that an item's change [merged](/reference/cli/#item-merge-record), from `{ project, item, change, at, commit? }`. Recorded once: a second report keeps the first. Never writes an item. 200 with `{ merge, recorded }`, as `archon item merge-record --json` prints it, `recorded` false when the item already carried a merge; a refusal otherwise, as below |
 | POST | `/api/ruling/record` | Record a [ruling](/reference/cli/#ruling) on an item, from `{ project, item, text }`: a decision made without a question, which every later read of the item shows with the answers. Writes the item if nothing named it yet. 200 with `{ ruling, item, unreached }`, as `archon ruling record --json` prints it: `unreached` lists each start already waiting on the item that a trigger receipt caused before the ruling, and so runs without it. A refusal otherwise, as below |
 | POST | `/api/ruling/withdraw` | Withdraw a ruling by its id, from `{ ruling }`. The ruling stays in the item read with `withdrawn` set. 200 with `{ ruling, item, unreached }`, as `archon ruling withdraw --json` prints it, `unreached` naming the waiting starts caused after the ruling was recorded and before it was withdrawn, which still carry it. A refusal otherwise, as below |
+| POST | `/api/link/record` | Record a [link](/reference/cli/#link) from one item of a project to another, from `{ project, item, kind, to }`: `kind` is `depends_on`, `part_of` or `duplicate_of`, read from `item` to `to`. Writes either item if nothing named it yet. 200 with `{ link, created }`, as `archon link record --json` prints it; `created` is false when the same active link was already recorded. A refusal otherwise, as below |
+| POST | `/api/link/end` | End a link by its id, from `{ link, project? }`; with `project`, only a link from an item of that project. The link stays in both items' reads with `ended` set. 200 with `{ link }`, as `archon link end --json` prints it; a refusal otherwise, as below |
 | POST | `/api/items/ends` | [End](/reference/cli/#workflow-end) the item named by `key` in `project`, from `{ project, key, reason, as? }`: nothing more will happen on it, so its stop leaves the attention queue and the item read shows the end under `ended` until a run created or resumed on the item since, or a waiting start, opens it again. Never writes an item. 201 with the end; 400 for a blank reason, an unknown project, or an operator request without `as`; 403 unless the caller is the operator or an admin; 404 when nothing has named the key; 409 with `{ error, blocker }` while a run, a start, an ask or a wait on the item is active or waiting, `blocker` naming the first one; `as` declares the operator's name and is ignored for an identified user |
 | POST | `/api/item/config-set` | Set the [run config](/reference/cli/#workflow-config) an item runs on from its next start, from `{ project, item?, config }`: the item `item` names, or without it every open item of `project`. `config` is an absolute path to a run config file, read where the server runs. Runs in progress and queued starts keep theirs. 200 with `{ items, unread }`, as `archon workflow config --json` prints it; a refusal otherwise, as below |
 | POST | `/api/item/title-set` | Set what an [item](/reference/cli/#item) is called, from `{ project, item, title }`; setting it again replaces it. Writes the item if nothing named it yet. 200 with `{ item }`, the item as `{ id, projectKey, key, title }`, as `archon item title-set --json` prints it; a refusal otherwise, as below |
@@ -642,6 +644,14 @@ and `ruling withdraw` call, and refuse the same way: 404 for `unknown_project` a
 included); 403 for `not_permitted` (only the operator side or an admin may rule, since a ruling
 reaches every later run on the item). The body takes no `as`: a signed-in user is recorded as
 themselves, and an operator request records no name.
+
+`POST /api/link/record` and `POST /api/link/end` are the operations `archon link record` and
+`link end` call, and refuse the same way: 404 for `unknown_project`, `unknown_link` and
+`outside_project` (the link is from an item of another project than the one named); 409 for
+`already_ended`; 400 for `project_ambiguous`, `self_link` (both keys name one item) and
+`input_invalid` (a kind that is not one of the three included); 403 for `not_permitted` (only
+the operator side or an admin may link, since a link reaches other items). The body takes no
+`as`, as for rulings.
 
 The `/api/hold/*` routes are the hold operations `archon hold list`, `hold set`, `hold allow` and
 `hold lift` call, with the same results ([fields](/reference/cli/#hold)). `project` takes a codebase

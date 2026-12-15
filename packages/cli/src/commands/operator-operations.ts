@@ -65,6 +65,7 @@ import { ISOLATION_OPERATION_TEXT } from './isolation-operation-text';
 import { ITEM_CONFIG_OPERATION_TEXT } from './item-config-operation-text';
 import { ITEM_OPERATION_TEXT } from './item-operation-text';
 import { ITEM_RECORD_OPERATION_TEXT } from './item-record-operation-text';
+import { LINK_OPERATION_TEXT } from './link-operation-text';
 import { RULING_OPERATION_TEXT } from './ruling-operation-text';
 import { getArchonVersion } from './version';
 
@@ -116,6 +117,7 @@ export const OPERATOR_TEXT: OperationTexts<OperatorOperations> = {
   ...ITEM_OPERATION_TEXT,
   ...ITEM_RECORD_OPERATION_TEXT,
   ...RULING_OPERATION_TEXT,
+  ...LINK_OPERATION_TEXT,
 };
 
 const string = (value: unknown): string | undefined =>
@@ -418,6 +420,7 @@ export async function cliOperatorDeps(
     items: { store: host.deps.store },
     rulings: { store: host.deps.store },
     itemRecords: { store: host.deps.store },
+    links: { store: host.deps.store },
     ...(await cliInstallDeps()),
     // A retry's starts are prepared here, before the operation reads them back.
     ...triggerRetryDeps(host, startedHere(host, 'trigger_retry')),

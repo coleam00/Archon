@@ -27,11 +27,11 @@ import {
   tempRoots,
   workflow,
 } from '../test-support/trigger-scratch';
+import { operatorOperationCommand } from './operator-operations';
 import { triggerCommand } from './trigger';
 import {
   workflowGetCommand,
   workflowLandingCommand,
-  workflowLinkCommand,
   workflowRunCommand,
   workflowRunsCommand,
 } from './workflow';
@@ -314,12 +314,14 @@ describe('trigger durable execution', () => {
           false
         )
       ).toBe(0);
+      const codebase = await host.records.codebases.findCodebaseByDefaultCwd(fixture.projectRoot);
       expect(
-        await workflowLinkCommand(
+        await operatorOperationCommand(
           host,
-          fixture.projectRoot,
-          { item: 'member', kind: 'part_of', to: 'WO-1' },
-          false
+          'linkRecord',
+          { project: codebase?.id, item: 'member', kind: 'part_of', to: 'WO-1' },
+          false,
+          process.env
         )
       ).toBe(0);
     });

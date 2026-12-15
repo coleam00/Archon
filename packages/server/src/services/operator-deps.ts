@@ -76,6 +76,7 @@ export function serverOperatorDeps(host: ServerOperatorHost): OperatorDeps {
     itemConfig: { store },
     items: { store },
     itemRecords: { store },
+    links: { store },
     rulings: { store },
     holds: { store, codebases: records.codebases },
     install: homeBackupInstall(host.appVersion),

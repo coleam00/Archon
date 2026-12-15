@@ -1933,7 +1933,6 @@ mock.module(bundledPath, () => ({ ...bundled, BUNDLED_IS_BINARY: true }));
     try {
       const forms: [string[], string][] = [
         [['runs'], 'not_found'],
-        [['link', '--kind', 'part_of', '--to', 'parent'], 'no_item'],
         [['landing', '--branch', 'feat/x'], 'no_item'],
       ];
       for (const [[subcommand, ...rest], error] of forms) {

@@ -105,7 +105,7 @@ export class HostCommandError extends Error {
  * The host refused an item write and wrote nothing. `reason` is a fixed code: `no_item` when
  * the run is on no item (`exitCode` null: nothing was sent), a refusal's code from an operator
  * operation (`input_invalid`, `not_permitted`, ...; exit 2), or the CLI's `error` from a
- * hand-written command (`self_link`, `unknown_kind`, or its message; exit 1).
+ * hand-written command (its message; exit 1).
  */
 export class ItemWriteError extends HostCommandError {
   constructor(
@@ -425,14 +425,23 @@ function itemWrite(command: string, args: readonly string[]): Record<string, unk
 /**
  * Write on this run's own item through an operator operation, which names its item by project
  * and key: the item is the one {@link item} reads, so neither a key nor the script's directory
- * can point elsewhere. The one way a script writes on its own item through the operator table;
- * the writes still on `itemWrite` move here as their commands join the table.
+ * can point elsewhere. `args` gets that item's key and returns the operation's flags after
+ * `--project`: usually `--item` with the key, though a link to the run's item names it `--to`.
+ * The one way a script writes on its own item through the operator table; the writes still on
+ * `itemWrite` move here as their commands join the table.
  */
-function ownItemWrite(command: string, args: readonly string[]): Record<string, unknown> {
+function ownItemWrite(
+  command: string,
+  args: (ownKey: string) => readonly string[]
+): Record<string, unknown> {
   const own = item();
   if (own === null) throw new ItemWriteError(command, null, 'no_item');
-  const target = ['--project', own.item.projectKey, '--item', own.item.key];
-  const answer = archon(command, [...target, ...args, '--json']);
+  const answer = archon(command, [
+    '--project',
+    own.item.projectKey,
+    ...args(own.item.key),
+    '--json',
+  ]);
   const value = isRecord(answer.value) ? answer.value : {};
   if (answer.code === 0 && value.ok === true) {
     // The table's envelope; the result is the rest.
@@ -459,18 +468,20 @@ export type ItemLinkRequest =
   | { readonly kind: ItemLink['kind']; readonly from: string; readonly to?: never };
 
 /**
- * Record a link (`archon workflow link`) from this run's own item, the one `item()` reads,
- * to the item `to` names, or to it from the item `from` names. `created` is false when the
- * same active link was already recorded. Throws {@link ItemWriteError} on a refusal
- * (`no_item` when the run is on no item), and {@link HostCommandError} when the host gives
- * no answer, in which case the link may or may not have been recorded.
+ * Record a link (`archon link record`) from this run's own item, the one `item()` reads, to
+ * the item `to` names, or to it from the item `from` names, in the own item's project.
+ * `created` is false when the same active link was already recorded. Throws
+ * {@link ItemWriteError} on a refusal (`no_item` when the run is on no item, `self_link`,
+ * `input_invalid` for a kind that is not one), and {@link HostCommandError} when the host
+ * gives no answer, in which case the link may or may not have been recorded.
  * A container run cannot call it, as it has no host CLI.
  */
 export function linkItem(request: ItemLinkRequest): ItemLink & { readonly created: boolean } {
-  const end = request.to !== undefined ? ['--to', request.to] : ['--from', request.from];
-  return itemWrite('workflow link', ['--kind', request.kind, ...end]) as ItemLink & {
-    readonly created: boolean;
-  };
+  const { link, created } = ownItemWrite('link record', key => {
+    const [from, to] = request.to !== undefined ? [key, request.to] : [request.from, key];
+    return ['--item', from, '--kind', request.kind, '--to', to];
+  }) as { link: ItemLink; created: boolean };
+  return { ...link, created };
 }
 
 /**
@@ -493,7 +504,7 @@ export function recordMerge(merge: {
 }): ItemMergeRecorded {
   const args = ['--change', merge.change, '--at', merge.at];
   if (typeof merge.commit === 'string') args.push('--commit', merge.commit);
-  return ownItemWrite('item merge-record', args) as ItemMergeRecorded;
+  return ownItemWrite('item merge-record', key => ['--item', key, ...args]) as ItemMergeRecorded;
 }
 
 /**
@@ -522,7 +533,12 @@ export function recordLanding(branch: string): ItemLanding {
  * or may not have been recorded. A container run cannot call it, as it has no host CLI.
  */
 export function recordChange(change: string): ItemChange {
-  return ownItemWrite('item change-record', ['--change', change]) as ItemChange;
+  return ownItemWrite('item change-record', key => [
+    '--item',
+    key,
+    '--change',
+    change,
+  ]) as ItemChange;
 }
 
 /**
@@ -534,7 +550,8 @@ export function recordChange(change: string): ItemChange {
  * A container run cannot call it, as it has no host CLI.
  */
 export function recordTitle(title: string): ItemRead['item'] {
-  return ownItemWrite('item title-set', ['--title', title]).item as ItemRead['item'];
+  return ownItemWrite('item title-set', key => ['--item', key, '--title', title])
+    .item as ItemRead['item'];
 }
 
 /**
