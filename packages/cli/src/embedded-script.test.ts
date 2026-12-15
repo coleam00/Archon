@@ -19,7 +19,7 @@ afterAll(() => {
   for (const dir of roots) removeTempTree(dir);
 });
 
-interface Options {
+interface RunOptions {
   cwd?: string;
   input?: string;
   env?: NodeJS.ProcessEnv;
@@ -27,7 +27,7 @@ interface Options {
   tmp?: string;
 }
 
-function childEnv(options: Options): NodeJS.ProcessEnv {
+function childEnv(options: RunOptions): NodeJS.ProcessEnv {
   const env = { ...(options.env ?? process.env) };
   if (options.tmp) {
     env.TMPDIR = options.tmp;
@@ -46,7 +46,7 @@ const entryArgs = (script: string): string[] => [
 ];
 
 /** Starts the entry as a compiled Archon would (it autoloads no .env), in the Bun running this test. */
-function run(script: string, options: Options = {}) {
+function run(script: string, options: RunOptions = {}) {
   return spawnSync(process.execPath, entryArgs(script), {
     cwd: options.cwd ?? tempRoot(),
     input: options.input,
@@ -58,7 +58,7 @@ function run(script: string, options: Options = {}) {
 /** Starts the entry, waits for its first output, sends `signal`, and reports how it ended. */
 async function runAndSignal(
   script: string,
-  options: Options,
+  options: RunOptions,
   signal: NodeJS.Signals
 ): Promise<{ code: number | null; signal: NodeJS.Signals | null }> {
   const child = spawn(process.execPath, entryArgs(script), {
