@@ -5,7 +5,14 @@
  * nothing but the declaration file.
  */
 import { afterAll, beforeAll, expect, spyOn, test } from 'bun:test';
-import { mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import ts from 'typescript';
@@ -78,7 +85,7 @@ if (command === 'forge') {
   else writeFileSync(${JSON.stringify(join(root, 'notice.json'))}, JSON.stringify(args.slice(2)));
 } else if (command === 'workflow' && sub === 'runs') {
   const runId = args[args.indexOf('--item-of') + 1];
-  if (runId === 'on-item') answer({ item: { key: 'issue-7' }, answers: [{ kind: 'ruling' }] });
+  if (runId === 'on-item') answer({ item: { projectKey: 'acme/web', key: 'issue-7' }, answers: [{ kind: 'ruling' }] });
   else if (runId === 'no-item') answer({ ok: false, error: 'not_found', run: runId }, 1);
   else answer({ ok: false, error: 'database locked' }, 1);
 } else if (command === 'workflow' && sub === 'items') {
@@ -87,7 +94,12 @@ if (command === 'forge') {
 } else if (command === 'workflow' && sub === 'result') {
   if (args[2] === 'elsewhere') answer({ ok: false, runId: args[2], error: 'other_project' }, 1);
   else answer({ id: args[2], result: { kind: 'none', reason: 'it is running' }, args: args.slice(3) });
-} else if (command === 'workflow' && ['link', 'merged', 'landing', 'change', 'title'].includes(sub)) {
+} else if (command === 'item' && sub === 'title-set') {
+  writeFileSync(${JSON.stringify(join(root, 'write.json'))}, JSON.stringify(args));
+  const title = args[args.indexOf('--title') + 1];
+  if (title === '') answer({ ok: false, refusal: { code: 'input_invalid', message: 'A title needs text' } }, 2);
+  else answer({ ok: true, item: { id: 'i-7', projectKey: 'acme/web', key: args[args.indexOf('--item') + 1], title } });
+} else if (command === 'workflow' && ['link', 'merged', 'landing', 'change'].includes(sub)) {
   writeFileSync(${JSON.stringify(join(root, 'write.json'))}, JSON.stringify(args.slice(1)));
   if (args.includes('missing')) answer({ ok: false, error: 'not_found' }, 1);
   else answer({ answered: sub });
@@ -273,7 +285,10 @@ test('notice sends its text after the labels, and a refusal is the host error', 
 
 test("item reads this run's item, null when the run is on none, and a host failure throws", () => {
   process.env.WORKFLOW_ID = 'on-item';
-  expect(item()).toEqual({ item: { key: 'issue-7' }, answers: [{ kind: 'ruling' }] } as never);
+  expect(item()).toEqual({
+    item: { projectKey: 'acme/web', key: 'issue-7' },
+    answers: [{ kind: 'ruling' }],
+  } as never);
   process.env.WORKFLOW_ID = 'no-item';
   expect(item()).toBeNull();
   process.env.WORKFLOW_ID = 'broken';
@@ -351,13 +366,6 @@ test('item writes name the run, not an item, and return what the host printed', 
     commit,
     '--json',
   ]);
-  expect(sent(() => recordTitle('Ship the order'))).toEqual([
-    'title',
-    ...own,
-    '--text',
-    'Ship the order',
-    '--json',
-  ]);
   expect(sent(() => recordLanding('feature/x'))).toEqual([
     'landing',
     ...own,
@@ -372,6 +380,45 @@ test('item writes name the run, not an item, and return what the host printed', 
     'https://forge/pr/7',
     '--json',
   ]);
+});
+
+test('recordTitle titles the item item() reads, by its project and key, and returns the item', () => {
+  process.env.WORKFLOW_ID = 'on-item';
+  expect(recordTitle('Ship the order')).toEqual({
+    id: 'i-7',
+    projectKey: 'acme/web',
+    key: 'issue-7',
+    title: 'Ship the order',
+  } as never);
+  expect(JSON.parse(readFileSync(join(root, 'write.json'), 'utf8'))).toEqual([
+    'item',
+    'title-set',
+    '--project',
+    'acme/web',
+    '--item',
+    'issue-7',
+    '--title',
+    'Ship the order',
+    '--json',
+  ]);
+  // The operation's refusal is the typed error with its code.
+  const invalid = thrownBy(() => recordTitle(''));
+  expect(invalid).toBeInstanceOf(ItemWriteError);
+  expect(invalid).toMatchObject({
+    command: 'item title-set',
+    exitCode: 2,
+    reason: 'input_invalid',
+  });
+  expect((invalid as Error).message).toContain('A title needs text');
+  // A run on no item sends no write.
+  rmSync(join(root, 'write.json'));
+  process.env.WORKFLOW_ID = 'no-item';
+  expect(thrownBy(() => recordTitle('Ship the order'))).toMatchObject({
+    command: 'item title-set',
+    exitCode: null,
+    reason: 'no_item',
+  });
+  expect(existsSync(join(root, 'write.json'))).toBe(false);
 });
 
 test("a refused item write is the typed error with the host's reason", () => {
