@@ -1,7 +1,7 @@
 // @archon-test-isolated
 /**
  * The item commands against a real SQLite store, in-process: `workflow run --item` and
- * `--supersedes`, `workflow runs --item` and `--item-of` with the rulings they carry, `workflow end`,
+ * `--supersedes`, `workflow runs --item` and `--item-of` with the rulings they carry,
  * `workflow merged`,
  * the merge record an applied forge `pr.merge` writes,
  * `workflow items` and `workflow link`. The store's conformance tests prove what is
@@ -32,7 +32,6 @@ import { type AttentionStreamLine, watchAttentionQueue } from '@archon/workflows
 import { itemReadSchema } from '@archon/workflows/item-read';
 import { itemWindowSchema } from '@archon/workflows/item-window';
 import { itemLinkSchema } from '@archon/workflows/schemas/item-link';
-import { itemEndSchema } from '@archon/workflows/schemas/item-end';
 import { itemStoppedMetadata } from '@archon/workflows/schemas/run-metadata';
 import { RUN_ENDED_SOURCE_ACTOR } from '@archon/workflows/schemas/resource-start';
 import {
@@ -49,7 +48,7 @@ import { workflowLandingCommand } from './workflow-landing';
 import { workflowTitleCommand } from './workflow-title';
 import { workflowMergedCommand } from './workflow-merged';
 import { workflowRunsCommand } from './workflow-query';
-import { runWorkflowEnd, runWorkflowPriority } from '../routes/workflow';
+import { runWorkflowPriority } from '../routes/workflow';
 import * as workflowCommands from './workflow';
 import { operatorOperationCommand } from './operator-operations';
 import { workflowAttentionCommand } from './workflow-attention';
@@ -669,26 +668,25 @@ async function unpreparedStart(
   expect(result.status, result.stderr).toBe(0);
 }
 
+/** `archon item end` on item `key` of the project, as `triage-agent`. */
+function endItem(key: string, reason: string) {
+  return invoke(async host => {
+    const codebase = await host.records.codebases.findCodebaseByDefaultCwd(projectRoot);
+    if (!codebase) throw new Error('The seed run did not register the project');
+    return operatorOperationCommand(
+      host,
+      'itemEnd',
+      { project: codebase.id, item: key, reason, as: 'triage-agent' },
+      true,
+      callerEnv
+    );
+  });
+}
+
 test.serial(
   'a start not yet prepared neither reopens an ended item nor refuses its end, as during a hold',
   async () => {
-    const end = () =>
-      invoke(host =>
-        runWorkflowEnd({
-          commands: workflowCommands,
-          host,
-          positionals: ['workflow', 'end', 'Done by hand.'],
-          values: { item: 'item-held', as: 'triage-agent', json: true },
-          command: 'workflow',
-          subcommand: 'end',
-          cwd: projectRoot,
-          effectiveCwd: projectRoot,
-          json: true,
-          detachedRunConfig: undefined,
-          inheritedEnv: callerEnv,
-          forgeTrustedEnv: callerEnv,
-        })
-      );
+    const end = () => endItem('item-held', 'Done by hand.');
     const stopped = await seedEnded('item-held', 'stopped');
     succeeded(await end());
     // What the install hold keeps waiting: a fire of an observing workflow onto the item.
@@ -777,24 +775,7 @@ test.serial(
     }
 
     // The blocker is ended and nothing starts on the waiting item: it is stopped again.
-    succeeded(
-      await invoke(host =>
-        runWorkflowEnd({
-          commands: workflowCommands,
-          host,
-          positionals: ['workflow', 'end', 'Nothing more on the blocker.'],
-          values: { item: 'item-blocker', as: 'triage-agent', json: true },
-          command: 'workflow',
-          subcommand: 'end',
-          cwd: projectRoot,
-          effectiveCwd: projectRoot,
-          json: true,
-          detachedRunConfig: undefined,
-          inheritedEnv: callerEnv,
-          forgeTrustedEnv: callerEnv,
-        })
-      )
-    );
+    succeeded(await endItem('item-blocker', 'Nothing more on the blocker.'));
     expect((await readItemJson('item-blocker')).workOrder).toMatchObject({ state: 'open' });
     expect((await readItemJson('item-waiting')).dependsOn).toMatchObject([{ state: 'ended' }]);
     expect(await stoppedRefs()).toContain(`stopped:${waiting}`);
@@ -863,99 +844,6 @@ test.serial(
       );
     for (const key of ['item-cancel', 'item-abandon'])
       expect((await readItemJson(key)).standing.state).toBe('stopped');
-  }
-);
-
-test.serial(
-  'workflow end takes a stopped item out of attention, and the item read says who ended it and why',
-  async () => {
-    const attention = async () =>
-      (
-        await invoke(host =>
-          workflowAttentionCommand(host, projectRoot, undefined, { json: true, labels: [] })
-        )
-      ).stdout;
-    // `archon workflow end --item <key> [--as <name>] --json -- <reason>`, as argv routes it.
-    const end = (key: string, as: string | undefined, env: NodeJS.ProcessEnv = callerEnv) =>
-      invoke(host =>
-        runWorkflowEnd({
-          commands: workflowCommands,
-          host,
-          positionals: ['workflow', 'end', 'A duplicate of item-2.'],
-          values: { item: key, ...(as === undefined ? {} : { as }), json: true },
-          command: 'workflow',
-          subcommand: 'end',
-          cwd: projectRoot,
-          effectiveCwd: projectRoot,
-          json: true,
-          detachedRunConfig: undefined,
-          inheritedEnv: env,
-          forgeTrustedEnv: env,
-        })
-      );
-    const stopped = await seedEnded('item-stop', 'stopped');
-    expect(await attention()).toContain(`stopped:${stopped}`);
-    // The real command, through the CLI's own dispatch and argument parsing.
-    const child = Bun.spawn(
-      [
-        process.execPath,
-        join(import.meta.dir, '..', 'cli.ts'),
-        ...['workflow', 'end', '--item', 'item-stop', '--as', 'triage-agent', '--json'],
-        ...['--', 'A duplicate of item-2.'],
-      ],
-      {
-        cwd: projectRoot,
-        env: {
-          ...process.env,
-          ...callerEnv,
-          ARCHON_HOME: archonHome,
-          DATABASE_URL: '',
-          ARCHON_TELEMETRY_DISABLED: '1',
-        },
-        stdout: 'pipe',
-        stderr: 'pipe',
-      }
-    );
-    const [code, out, err] = await Promise.all([
-      child.exited,
-      new Response(child.stdout).text(),
-      new Response(child.stderr).text(),
-    ]);
-    expect(code, err || out).toBe(0);
-    itemEndSchema.parse(JSON.parse(out));
-    expect(await attention()).not.toContain(`stopped:${stopped}`);
-    expect((await readItemJson('item-stop')).ended).toMatchObject({
-      reason: 'A duplicate of item-2.',
-      by: { declared: 'triage-agent' },
-      via: 'cli',
-    });
-
-    // A failed item is ended by its key alone, and without --as the CLI identity says who.
-    await seedEnded('item-fail', 'failed');
-    succeeded(await end('item-fail', undefined, { ...callerEnv, ARCHON_USER_ID: 'ops' }));
-    expect((await readItemJson('item-fail')).ended).toMatchObject({
-      by: { declared: 'ops' },
-    });
-
-    // Refusals exit 1 with a code: a live run named, nobody named, an unknown key.
-    const running = await seedEnded('item-live', 'running');
-    const refusal = async (result: Promise<{ exitCode: number; stdout: string }>) => {
-      const { exitCode, stdout } = await result;
-      expect(exitCode).toBe(1);
-      return JSON.parse(stdout) as unknown;
-    };
-    expect(await refusal(end('item-live', 'triage-agent'))).toMatchObject({
-      error: 'run',
-      blocker: { kind: 'run', runId: running, status: 'running' },
-    });
-    const nobody = { ...callerEnv, ARCHON_USER_ID: '', USER: '', USERNAME: '' };
-    expect(await refusal(end('item-stop', undefined, nobody))).toMatchObject({
-      error: 'unattributed',
-    });
-    expect(await refusal(end('item-none', 'triage-agent'))).toEqual({
-      ok: false,
-      error: 'not_found',
-    });
   }
 );
 

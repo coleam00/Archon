@@ -348,7 +348,7 @@ The tables defined in `migrations/000_combined.sql` are prefixed with `remote_ag
   - `item_id`, `text`, `by_declared` or `by_user_id` (who, when they said), `via` (the surface), `from_run_id` and `from_node_path` (the calling run and node, unverified, with no foreign key) and `created_at`
   - `UNIQUE(withdraws)` refuses a second withdrawal. `id` is text in both dialects. The engine stores the text and never reads it
 
-- **`remote_agent_item_ends`** - Ends of an item: a statement that nothing more will happen on it, by an operator (`archon workflow end`) or by the engine when a run completes with an outcome its workflow lists in [`returns.ends`](/reference/workflow-language/#workflow-signature-inputs-returns-and-inputs) (`via` `engine`, `from_run_id` the run, `from_node_path` its `returns:` node, no `by_*`)
+- **`remote_agent_item_ends`** - Ends of an item: a statement that nothing more will happen on it, by an operator (`archon item end`) or by the engine when a run completes with an outcome its workflow lists in [`returns.ends`](/reference/workflow-language/#workflow-signature-inputs-returns-and-inputs) (`via` `engine`, `from_run_id` the run, `from_node_path` its `returns:` node, no `by_*`)
   - Append-only: no row is updated or deleted. `seq` is the recording order and `id` is text in both dialects
   - `item_id`, `reason`, `by_declared` or `by_user_id`, `via`, `from_run_id`, `from_node_path` and `created_at`, as for rulings
   - A binary that predates the table never reads it and shows the item as before

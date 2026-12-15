@@ -500,7 +500,7 @@ describe('attention tool', () => {
     expect(answered).toContain(`archon workflow restart --run ${mine.id}`);
   });
 
-  test("a stopped item's end command names the item's checkout and quotes its key", async () => {
+  test("a stopped item's end command names the item's project and quotes its key", async () => {
     const mine = { ...webReview, user_id: 'user-1' };
     const stopped: AttentionQueueItemWithoutRun = {
       kind: 'stopped',
@@ -522,7 +522,7 @@ describe('attention tool', () => {
     expect(answered).toContain('(build) was cancelled');
     // An item key is unique only within its project: the command ends it in its own.
     expect(answered).toContain(
-      "archon workflow end --item 'release 1' --cwd '/srv/acme web' -- <reason>"
+      "archon item end --project acme/web --item 'release 1' --reason <why> --as <name>"
     );
   });
 

@@ -518,9 +518,9 @@ test('a stopped item names its stage and outcome, and its commands work from any
   expect(block).toContain(
     "archon workflow run <workflow> --item 'release 1' --cwd '/srv/acme web'"
   );
-  // Or the operator ends it, which is the other decision that closes it.
+  // Or the operator ends it, which is the other decision that closes it, naming its project.
   expect(block).toContain(
-    "archon workflow end --item 'release 1' --cwd '/srv/acme web' -- <reason>"
+    "archon item end --project acme/web --item 'release 1' --reason <why> --as <name>"
   );
 
   // A run whose asks or waits closed with nothing after it recorded no summary and no outcome.
@@ -542,7 +542,7 @@ test('a stopped item names its stage and outcome, and its commands work from any
     'brief'
   ).join('\n');
   expect(cancelled).toContain('build was cancelled; no step followed it');
-  expect(cancelled).toContain("archon workflow end --item 'release 1'");
+  expect(cancelled).toContain("archon item end --project acme/web --item 'release 1'");
 
   // A failed run: its error, and the restart from its record that closes it.
   const failed = attentionItemLines(

@@ -61,7 +61,7 @@ const commandArgOptions = {
   choose: { type: 'string', multiple: true },
   // `workflow answer --recommended`: answer with the option the pause recommends.
   recommended: { type: 'boolean' },
-  // `workflow answer|end|link|pause --as <name>`: the name the answerer declares.
+  // `workflow answer|link|pause --as <name>`: the name the answerer declares.
   as: { type: 'string' },
   // Repeatable attention-queue filter: `--label k=v`.
   label: { type: 'string', multiple: true },

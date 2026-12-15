@@ -313,7 +313,7 @@ function stoppedText(ref: string, item: Extract<AttentionQueueItem, { kind: 'sto
   const end =
     item.item === undefined
       ? ''
-      : `, or, when nothing more will happen on it, end it with ${endItemCommand({ ...item, item: item.item })}`;
+      : `, or, when nothing more will happen on it, end it with ${endItemCommand(item.item)}`;
   return `attention: item '${ref}' stopped: run ${runId} (${workflow}) ${how}, ${after}.${item.summary === null ? '' : ` Summary: ${item.summary}`} It takes no answer: start a new step on the item to move it on (a workflow that observes the item does not)${end}.`;
 }
 

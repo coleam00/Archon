@@ -355,23 +355,6 @@ export async function runWorkflowNotice(route: WorkflowRoute): Promise<number> {
   );
 }
 
-export async function runWorkflowEnd(route: WorkflowRoute): Promise<number> {
-  const { positionals, values, json, commands, effectiveCwd } = route;
-  const item = values.item as string | undefined;
-  const as = values.as as string | undefined;
-  const reason = positionals[2];
-  if (item === undefined || !reason?.trim() || positionals[3] !== undefined)
-    return await fail(json, commands.WORKFLOW_END_USAGE);
-  const request = { item, reason, as };
-  return await commands.workflowEndCommand(
-    route.host,
-    effectiveCwd,
-    request,
-    json,
-    route.inheritedEnv
-  );
-}
-
 export async function runWorkflowItems(route: WorkflowRoute): Promise<number> {
   const { positionals, values, json, commands, effectiveCwd } = route;
   if (positionals[2] !== undefined) return await fail(json, commands.WORKFLOW_ITEMS_USAGE);

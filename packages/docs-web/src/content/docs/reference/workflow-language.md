@@ -2667,7 +2667,7 @@ nodes:
 
   A top-level run on an item that completes with one of these outcomes ends the item. The
   write that completes the run records the same end
-  [`archon workflow end`](/reference/cli/#workflow-end) records, `via: engine`, from the run
+  [`archon item end`](/reference/cli/#item-end) records, `via: engine`, from the run
   and its `returns:` node, with the reason `Workflow '<name>' ended the item with outcome
   '<value>'`, followed by the `returns.summary` value when the run gave one. It does so even
   when the run also leaves an ask or a wait. The item leaves the attention queue, the asks
@@ -2889,7 +2889,7 @@ What the engine does with them:
 - **A newer set replaces the open one.** A later completed run of the same workflow on the same
   item closes that workflow's open asks as `replaced`, even when it leaves none itself. While
   an end holds on the item ([`returns.ends`](#workflow-signature-inputs-returns-and-inputs), or
-  `archon workflow end`), its open asks stay open and out of the attention queue.
+  `archon item end`), its open asks stay open and out of the attention queue.
 - **They are answered by ref.** Open asks are listed in the attention queue with no run behind
   them, next to paused runs, and answered or withdrawn by their ref (`archon workflow answer
   --ref`, `archon workflow withdraw --ref`, `POST /api/attention/answer`,

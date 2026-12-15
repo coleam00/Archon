@@ -10,8 +10,8 @@
  * observes it is no step), the item's end does not hold (`item-end.ts`) and no merge is
  * recorded on it (`getItemMerge`); a stop that is no failure is also left out while the item
  * depends on an open item (`item-depends-on.ts`), and a quiet one while it has parts. It takes
- * no answer. Asks and waits on an item whose end holds are left out too: an item at rest asks
- * nothing. A failed run no stop shows, one that observes its item, one on no item or one that
+ * no answer. Asks, waits and refused starts on an item whose end holds are left out too: an
+ * item at rest asks nothing. A failed run no stop shows, one that observes its item, one on no item or one that
  * failed at launch, is listed apart from the stops (`runFailedItems`); one that failed at
  * launch is listed whatever its item's state.
  */
@@ -653,19 +653,23 @@ export async function usageLimitedStartItems(
   return items;
 }
 
-/** The store read a refused start's queue item needs. */
-export type RefusedStartItemStore = Pick<IWorkflowStore, 'listRefusedStarts' | 'getItemPriority'>;
+/** The store reads a refused start's queue item needs. */
+export type RefusedStartItemStore = Pick<IWorkflowStore, 'listRefusedStarts' | 'getItemPriority'> &
+  ItemEndStore;
 
 /**
  * The refused starts listed on their own item (`RefusedStart`) that no step on it has answered
  * since, as queue items, for `AttentionQueueSource.itemsWithoutRun`. The store decides which
- * those are; nothing here changes them.
+ * those are; nothing here changes them. Those on an item whose end holds are left out, as its
+ * asks are: an item at rest asks nothing, and the start shows again once work opens the item.
  */
 export async function refusedStartItems(
   store: RefusedStartItemStore
 ): Promise<RefusedStartQueueItem[]> {
+  const ended = endHoldsOn(store);
   const items: RefusedStartQueueItem[] = [];
   for (const start of await store.listRefusedStarts()) {
+    if (start.item !== null && (await ended(start.item.id))) continue;
     const { receiptId, bindingId, hostId, workflow, itemKey, refusal, codebase } = start;
     items.push({
       kind: 'refused_start',

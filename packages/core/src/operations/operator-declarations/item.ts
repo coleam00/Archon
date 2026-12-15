@@ -1,8 +1,9 @@
-/** The `itemConfig` operator operations, joined into the one table in `../operator-declarations`. */
+/** The `item` operator operations, joined into the one table in `../operator-declarations`. */
 import { declareOperations } from '../operation-names';
+import { ITEM_SCOPE, ITEM_TARGET } from './item-target';
 import { RUN_TARGET_SCOPE } from './scopes';
 
-export const itemConfigDeclarations = declareOperations({
+export const itemDeclarations = declareOperations({
   itemConfigSet: {
     resource: 'item',
     action: 'configSet',
@@ -37,6 +38,32 @@ export const itemConfigDeclarations = declareOperations({
       summary:
         'Set the run config one item, or every open item of a project, runs on from its next start',
       failure: 'Failed to set the item config',
+    },
+  },
+  itemEnd: {
+    resource: 'item',
+    action: 'end',
+    // An end has no starter, and it changes how every reader sees an item other users' runs
+    // are on.
+    permission: 'admin',
+    cli: {
+      takesAs: true,
+      input: {
+        ...ITEM_TARGET,
+        reason: {
+          kind: 'string',
+          required: true,
+          value: '<text>',
+          description: 'Why nothing more will happen on the item',
+        },
+      },
+      noProjectScope: ITEM_SCOPE,
+    },
+    http: {
+      method: 'post',
+      summary:
+        'End an item: nothing more will happen on it, so it rests and its refused starts leave attention, until a new step, start or resume opens it',
+      failure: 'Failed to end the item',
     },
   },
 });

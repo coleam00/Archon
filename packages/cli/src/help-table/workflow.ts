@@ -233,13 +233,10 @@ export const workflowHelp: HelpGroup = {
       'rulingWithdraw',
       'Withdraw a ruling by its id; the record stays and says so. Lists the waiting starts that\nwill run with it still standing. Admin only\nA refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }'
     ),
-    {
-      command: 'workflow',
-      subcommand: 'end',
-      spec: 'workflow end --item <key> -- <reason>',
-      description:
-        'End an item of this project: nothing more will happen on it. Its stop leaves attention and\nreads show who ended it and why; a newer run or start opens it again. Refused while anything\non the item is active or waiting, naming it',
-    },
+    operationEntry(
+      'itemEnd',
+      'End an item: nothing more will happen on it. Its stop, and its refused starts, leave\nattention and reads show who ended it and why; a new step, start or resume opens it again.\nRefused while anything on the item is active or waiting, naming it; needs --as. Admin only\nA refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }'
+    ),
     {
       command: 'workflow',
       subcommand: 'link',

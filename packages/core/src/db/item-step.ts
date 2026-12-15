@@ -6,7 +6,7 @@
  * from its prepared launch (`launchRunsStep`, through `queuedItemStarts`). An unprepared
  * binding has no record yet, so its role is `unprepared` (`ItemStart`); nothing reads its
  * target's definition to guess it. The consumers decide from the role:
- * - End: only a step opens an end or refuses `workflow end`. An unprepared start opens it once
+ * - End: only a step opens an end or refuses `item end`. An unprepared start opens it once
  *   it is prepared and queued as a step, or once its run exists.
  * - Stop: a queued start on the item holds the stop back while it is a step, whoever caused
  *   it; an observer holds nothing. An unprepared start on the item holds the stop back too.

@@ -11,7 +11,6 @@ import { getLog, resolveRunIdArg } from './workflow-shared';
 
 export {
   WORKFLOW_CHANGE_USAGE,
-  WORKFLOW_END_USAGE,
   WORKFLOW_ITEMS_USAGE,
   WORKFLOW_LANDING_USAGE,
   WORKFLOW_LINK_USAGE,
@@ -32,7 +31,6 @@ type QueryModule = typeof import('./workflow-query');
 type ItemRunsModule = typeof import('./workflow-item-runs');
 type AttentionModule = typeof import('./workflow-attention');
 type NoticeModule = typeof import('./workflow-notice');
-type EndModule = typeof import('./workflow-end');
 type ItemsModule = typeof import('./workflow-items');
 type ResultModule = typeof import('./workflow-result');
 type MergedModule = typeof import('./workflow-merged');
@@ -103,11 +101,6 @@ export async function workflowNoticeCommand(
   ...args: Parameters<NoticeModule['workflowNoticeCommand']>
 ): ReturnType<NoticeModule['workflowNoticeCommand']> {
   return (await import('./workflow-notice')).workflowNoticeCommand(...args);
-}
-export async function workflowEndCommand(
-  ...args: Parameters<EndModule['workflowEndCommand']>
-): ReturnType<EndModule['workflowEndCommand']> {
-  return (await import('./workflow-end')).workflowEndCommand(...args);
 }
 export async function workflowItemsCommand(
   ...args: Parameters<ItemsModule['workflowItemsCommand']>
