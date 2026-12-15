@@ -24,9 +24,7 @@ import type { RecordSurface } from '@archon/workflows/schemas/record-surface';
 import { itemKeySchema } from '@archon/workflows/schemas/workflow-run';
 import { HoldRefusedError, type IWorkflowStore } from '@archon/workflows/store';
 import { z } from 'zod';
-import { resolveProjectReference } from '../services/project-reference';
 import type { IWorkflowHostStore } from '../workflows/host-store';
-import { projectRefForCodebase } from './attention-queue';
 import {
   inputInvalidRefusalSchema,
   operationOver,
@@ -41,9 +39,9 @@ import {
 } from './queued-start-drain';
 import { notPermittedRefusalSchema, requireStartActor, type RunActor } from './run-authorization';
 import {
-  projectAmbiguousRefusal,
   projectAmbiguousRefusalSchema,
   projectTargetRefusalKinds,
+  resolveItemProject,
   unknownProjectRefusalSchema,
 } from './run-target';
 
@@ -121,32 +119,22 @@ type Resolved<T> =
   | RefusedOutcome<Extract<HoldRefusal, { code: 'unknown_project' | 'project_ambiguous' }>>;
 
 /**
- * The project and item an operator named, as the target the store writes. `project` is a
- * registered project's id, its name, or its project key, which is how a hold names its
- * project (`project <key>`) and how the commands a hold prints spell it. An item key the
- * store does not know yet is not refused: a set or allow creates it, so an item can be held
- * before its work arrives.
+ * The project and item an operator named, as the target the store writes. `project` resolves
+ * exactly as an item operation's does (`resolveItemProject`): a registered project's id, its
+ * name, or its project key, which is how a hold names its project (`project <key>`) and how
+ * the commands a hold prints spell it. A name or key two projects share is refused as
+ * ambiguous, and a key no codebase is registered as is refused. An item key the store does
+ * not know yet is not refused: a set or allow creates it, so an item can be held before its
+ * work arrives.
  */
 async function projectTarget(
   deps: HoldDeps,
   project: string,
   item: string | undefined
 ): Promise<Resolved<AllowTarget>> {
-  const codebases = await deps.holds.codebases.listCodebases();
-  const reference = resolveProjectReference(codebases, project);
-  if (reference.kind === 'ambiguous')
-    return refuse(projectAmbiguousRefusal(project, reference.candidates));
-  const projectKey =
-    reference.kind === 'found'
-      ? projectRefForCodebase(reference.project).key
-      : codebases.some(codebase => projectRefForCodebase(codebase).key === project)
-        ? project
-        : undefined;
-  if (projectKey === undefined)
-    return refuse({
-      code: 'unknown_project',
-      message: `No registered project matches '${project}'. Pass a codebase id, a codebase name, or a project key.`,
-    });
+  const resolved = await resolveItemProject(deps.holds.codebases, project);
+  if (!resolved.ok) return refuse(resolved.refusal);
+  const projectKey = resolved.project.key;
   return {
     ok: true,
     target:

@@ -190,10 +190,11 @@ export async function resolveTargetProject(
 }
 
 /**
- * The project an item target names: {@link resolveTargetProject}, refusing a project key no
- * registered codebase has. Admission registers a project before it writes an item, so an item
- * is only ever in a registered project; a key with no codebase is a mistake, and acting on it
- * would read as "no item" or write an item nothing ever reads.
+ * The project an item target or a hold names: {@link resolveTargetProject}, refusing a
+ * project key no registered codebase has. Admission registers a project before it writes an
+ * item, so an item is only ever in a registered project, and a hold keeps starts in one; a
+ * key with no codebase is a mistake, and acting on it would read as "no item" or write an
+ * item or hold nothing ever reads.
  */
 export async function resolveItemProject(
   codebases: RunTargetDeps['runTargets']['codebases'],
@@ -206,8 +207,8 @@ export async function resolveItemProject(
     refusal: {
       code: 'unknown_project',
       message:
-        `No registered project matches '${spec}'. An item is only ever in a registered project: ` +
-        'name it by its codebase id, codebase name or project key.',
+        `No registered project matches '${spec}'. Name a registered project by its codebase id, ` +
+        'codebase name or project key.',
     },
   };
 }
