@@ -153,7 +153,7 @@ test('a script from stdin is the [stdin] module of the working directory, as und
       '}));',
     ].join('\n'),
   });
-  const seen = JSON.parse(result.stdout) as { dir: string };
+  const seen = JSON.parse(result.stdout) as Record<string, unknown> & { dir: string };
   // The directory as the script reports it, which may be the real path of a symlinked cwd.
   expect(seen).toEqual({
     value: 'from cwd',
@@ -229,7 +229,7 @@ test('the script keeps the environment it was given, and what it starts inherits
     join(cwd, '.env'),
     'ARCHON_EMBEDDED_ENV_CANARY=from-dotenv\nARCHON_EMBEDDED_DOTENV_ONLY=1\n'
   );
-  const given = { ...process.env, ARCHON_EMBEDDED_ENV_CANARY: 'inherited' };
+  const given: NodeJS.ProcessEnv = { ...process.env, ARCHON_EMBEDDED_ENV_CANARY: 'inherited' };
   delete given.BUN_BE_BUN;
   // The script starts a child, as a script that runs `archon` or `git` does, and reports what
   // the child inherited.
