@@ -288,10 +288,12 @@ test('starter cancel succeeds; another member is forbidden; admins can act', asy
       result: {
         kind: 'cooperative',
         cancelled: true,
-        // Cooperative cancellation reports possible host-command leftovers only on POSIX hosts.
-        ...(process.platform === 'win32'
-          ? {}
-          : { cleanupWarnings: [expect.stringContaining('untracked background work')] }),
+        // Cooperative cancellation reports possible host-command leftovers only on POSIX hosts;
+        // the result always carries the list.
+        cleanupWarnings:
+          process.platform === 'win32'
+            ? []
+            : [expect.stringContaining('untracked background work')],
       },
     });
   } finally {
