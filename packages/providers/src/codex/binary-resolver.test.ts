@@ -231,16 +231,20 @@ describe('resolveCodexBinaryPath (binary mode)', () => {
     });
   });
 
-  test('an existing fixed install path wins over ~/.local/bin/codex', async () => {
-    const localBin = join(homedir(), '.local', 'bin', 'codex');
-    const fixed = '/usr/local/bin/codex';
-    onlyFiles(localBin, fixed);
+  // The POSIX probes; Windows probes the npm folders instead.
+  test.skipIf(process.platform === 'win32')(
+    'an existing fixed install path wins over ~/.local/bin/codex',
+    async () => {
+      const localBin = join(homedir(), '.local', 'bin', 'codex');
+      const fixed = '/usr/local/bin/codex';
+      onlyFiles(localBin, fixed);
 
-    expect(await resolver.resolveCodexBinaryWithSource()).toEqual({
-      path: fixed,
-      source: 'autodetect',
-    });
-  });
+      expect(await resolver.resolveCodexBinaryWithSource()).toEqual({
+        path: fixed,
+        source: 'autodetect',
+      });
+    }
+  );
 
   test('the vendor binary wins over PATH', async () => {
     const binary = codexOnPath();
