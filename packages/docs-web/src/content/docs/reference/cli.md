@@ -2046,7 +2046,7 @@ changes how every reader sees an item other users' runs are on. Ends need the da
 | `--project <id\|name\|key>` | The project the item is in, by codebase id, codebase name or project key |
 | `--item <key>` | The item to end. A key nothing has named is refused; an end never writes an item |
 | `--reason <text>` | Why nothing more will happen on the item; not blank |
-| `--as <name>` | Who ends the item, recorded as a claim nothing checks. Required: an end with nobody named is refused. Over HTTP, the signed-in user is recorded instead |
+| `--as <name>` | Who ends the item, recorded as a claim nothing checks. Required: an end with nobody named is refused. Over HTTP only a signed-in user is recorded, so on an install without web auth items are ended here |
 
 Called from inside a workflow node, an end records the node's run and node as `fromRun`, read
 from the node's environment.
@@ -2081,7 +2081,7 @@ A refusal exits `2` and writes nothing. Under `--json` it prints
 
 | `code` | Meaning |
 | --- | --- |
-| `unattributed` | Nobody is named: pass `--as <name>` on the CLI; over HTTP, sign in. |
+| `unattributed` | Nobody is named: pass `--as <name>`. Over HTTP only a signed-in user names who ends it; on an install without web auth, end the item on the CLI. |
 | `unknown_project` | No project matches `--project`. |
 | `project_ambiguous` | Several projects share the name; `candidates` lists each `{ id, name }`, to name one by ID. |
 | `unknown_item` | The project has no item under the key. |

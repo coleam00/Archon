@@ -118,7 +118,10 @@ const itemEnd = operation(operatorDeclarations.itemEnd, {
     if (act.by === null)
       return itemEndRefusals.refuse({
         code: 'unattributed',
-        message: 'Say who ends the item: pass --as <name> on the CLI; over HTTP, sign in.',
+        // HTTP carries a name only as a signed-in user; an operator request names nobody, so
+        // without web auth an item is ended on the CLI.
+        message:
+          'Say who ends the item: `archon item end --as <name>` on the CLI, or over HTTP as a signed-in user. On an install without web auth, end it with the CLI.',
       });
     const project = await resolveTargetProject(deps.runTargets.codebases, input.project);
     if (!project.ok) return itemEndRefusals.refuse(project.refusal);

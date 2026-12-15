@@ -626,7 +626,8 @@ themselves, and an operator request records no name.
 
 `POST /api/item/end` is the operation `archon item end` calls, and refuses the same way: 400 for
 `unattributed` (an end names who ends it, and the body takes no `as`, so an operator request
-with no signed-in user is refused; the user is recorded otherwise), `project_ambiguous` and
+with no signed-in user is refused; the user is recorded otherwise. On an install without web
+auth every HTTP end is refused this way: end the item with `archon item end --as <name>`), `project_ambiguous` and
 `input_invalid` (a blank reason included); 404 for `unknown_project` and `unknown_item`; 409 for
 `item_active`, with `blocker` naming the first step, queued start, ask or wait on the item that
 is active or waiting; 403 for `not_permitted` (only the operator side or an admin may end an
