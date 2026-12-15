@@ -250,6 +250,7 @@ A caller who may not is refused with `not_permitted` and nothing is written (for
 | `itemTitleSet` | `archon item title-set` | `POST /api/item/title-set` | Admin only |
 | `rulingRecord` | `archon ruling record` | `POST /api/ruling/record` | Admin only |
 | `rulingWithdraw` | `archon ruling withdraw` | `POST /api/ruling/withdraw` | Admin only |
+| `landingRecord` | `archon landing record` | `POST /api/landing/record` | Admin only |
 | `linkRecord` | `archon link record` | `POST /api/link/record` | Admin only |
 | `linkEnd` | `archon link end` | `POST /api/link/end` | Admin only |
 | `capacityList` | `archon capacity list` | `GET /api/capacity/list` | Anyone who reaches the install |

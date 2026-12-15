@@ -29,6 +29,7 @@ import { itemRecordConformance } from './item-record-operations.conformance';
 import { holdConformance } from './hold-operations.conformance';
 import { itemEndConformance } from './item-end-operations.conformance';
 import { rulingConformance } from './ruling-operations.conformance';
+import { landingConformance } from './landing-operations.conformance';
 import { linkConformance } from './link-operations.conformance';
 import {
   depsOf,
@@ -112,6 +113,7 @@ const FIXTURES: readonly ((host: ConformanceHost) => void)[] = [
   itemRecordConformance,
   itemEndConformance,
   rulingConformance,
+  landingConformance,
   linkConformance,
   homeBackupConformance,
   holdConformance,
@@ -285,6 +287,7 @@ export function runOperatorConformance(
         itemEnds: { store },
         rulings: { store },
         itemRecords: { store },
+        landings: { store },
         links: { store },
         holds: { store, codebases: records.codebases },
         install: {

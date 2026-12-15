@@ -11,7 +11,6 @@ import { getLog, resolveRunIdArg } from './workflow-shared';
 
 export {
   WORKFLOW_ITEMS_USAGE,
-  WORKFLOW_LANDING_USAGE,
   WORKFLOW_NOTICE_USAGE,
   WORKFLOW_RESULT_USAGE,
 } from './workflow-command-usage';
@@ -28,7 +27,6 @@ type AttentionModule = typeof import('./workflow-attention');
 type NoticeModule = typeof import('./workflow-notice');
 type ItemsModule = typeof import('./workflow-items');
 type ResultModule = typeof import('./workflow-result');
-type LandingModule = typeof import('./workflow-landing');
 type OperatorOperationsModule = typeof import('./operator-operations');
 type ControlModule = typeof import('./workflow-control');
 
@@ -101,11 +99,6 @@ export async function workflowResultCommand(
   ...args: Parameters<ResultModule['workflowResultCommand']>
 ): ReturnType<ResultModule['workflowResultCommand']> {
   return (await import('./workflow-result')).workflowResultCommand(...args);
-}
-export async function workflowLandingCommand(
-  ...args: Parameters<LandingModule['workflowLandingCommand']>
-): ReturnType<LandingModule['workflowLandingCommand']> {
-  return (await import('./workflow-landing')).workflowLandingCommand(...args);
 }
 export async function operatorOperationCommand(
   ...args: Parameters<OperatorOperationsModule['operatorOperationCommand']>

@@ -146,8 +146,7 @@ const commandArgOptions = {
   host: { type: 'string' },
   'delivery-id': { type: 'string' },
   item: { type: 'string' },
-  // `workflow runs --item-of <run-id>`: read the item a run belongs to; `workflow landing`
-  // writes on it.
+  // `workflow runs --item-of <run-id>`: read the item a run belongs to.
   'item-of': { type: 'string' },
   // `workflow result <run-id> --project-of <run-id>`: read a run only in the project of this run.
   'project-of': { type: 'string' },

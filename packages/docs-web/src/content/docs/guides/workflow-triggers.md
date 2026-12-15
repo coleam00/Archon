@@ -353,7 +353,7 @@ A timer file refuses `item`, since a tick is about no item, and so does a run-en
 A chain of stages on one item (order, plan, build, land) is cut from the project's base branch unless the item says otherwise. Record the branch the item's change lands on, and every stage a trigger file starts on the item works in a worktree cut from that branch, with `$BASE_BRANCH` set to it, so the change it proposes targets that branch:
 
 ```bash
-archon workflow landing --item WO-12 --branch feat/checkout-redesign --from origin/main
+archon landing record --project acme/widgets --item WO-12 --branch feat/checkout-redesign --from origin/main
 archon link record --project acme/widgets --item issue-42 --kind part_of --to WO-12
 archon link record --project acme/widgets --item issue-43 --kind part_of --to WO-12
 ```
@@ -380,7 +380,7 @@ A recorded branch the item still names is not looked up on the remote again. The
 
 In the first three cases, creating a worktree needs the commit the definitions were read at. The landing branch is fetched only when the project's clone does not have that commit, so a deleted branch fails the start only then. Three kinds of start always fetch the landing branch when they create a worktree, and fail if it was deleted: one on a pull request's head, one of a workflow with `mutates_checkout: false` on another run's checkout, and one whose binding sets `launch.discoveryCwd`. With `discoveryCwd` the definitions come from that directory, so a new task branch without `fromBranch` is cut from the landing branch as fetched then.
 
-A run already started keeps the base it recorded. A stage that takes another run's checkout (`checkout: "ended-run"` or `"asking-run"`) keeps that checkout and reports the branch as `$BASE_BRANCH`. A stage whose binding sets `launch.isolation` to `in-place` cannot be cut from the branch, so on an item with a landing branch it fails as `launch_failed` before its first node; use `default` or `worktree` isolation. A branch the project's remote does not have when it is read fails the start as `launch_failed` before its first node, with a message naming the branch, the remote, the item it came from and the `archon workflow landing --from` command that creates it; run that, or record another branch. Nothing falls back to the base branch. `archon workflow runs --item <key>` shows the branch and where it came from. Recording again replaces the branch.
+A run already started keeps the base it recorded. A stage that takes another run's checkout (`checkout: "ended-run"` or `"asking-run"`) keeps that checkout and reports the branch as `$BASE_BRANCH`. A stage whose binding sets `launch.isolation` to `in-place` cannot be cut from the branch, so on an item with a landing branch it fails as `launch_failed` before its first node; use `default` or `worktree` isolation. A branch the project's remote does not have when it is read fails the start as `launch_failed` before its first node, with a message naming the branch, the remote, the item it came from and the `archon landing record --from` command that creates it; run that, or record another branch. Nothing falls back to the base branch. `archon workflow runs --item <key>` shows the branch and where it came from. Recording again replaces the branch.
 
 ## Start a stage when a run on an item ends
 

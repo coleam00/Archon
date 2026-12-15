@@ -9,7 +9,6 @@ import {
   prepareWorkflowRoute,
   runWorkflowAttention,
   runWorkflowGet,
-  runWorkflowLanding,
   runWorkflowResult,
   runWorkflowRuns,
   runWorkflowWait,
@@ -65,9 +64,9 @@ export const route = {
   capacity: workflowRoute(runUnknownWorkflowSubcommand),
   // `workflow config` is an operation only.
   config: workflowRoute(runUnknownWorkflowSubcommand),
-  // `link record` and `link end` are operations only.
+  // `link record`, `link end` and `landing record` are operations only.
   link: workflowRoute(runUnknownWorkflowSubcommand),
-  landing: workflowRoute(runWorkflowLanding),
+  landing: workflowRoute(runUnknownWorkflowSubcommand),
   wake: (ctx: CliRouteContext) => runWorkflowContinuation(ctx),
 } satisfies Record<string, CliRoute>;
 

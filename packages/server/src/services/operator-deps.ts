@@ -76,6 +76,7 @@ export function serverOperatorDeps(host: ServerOperatorHost): OperatorDeps {
     itemConfig: { store },
     items: { store },
     itemRecords: { store },
+    landings: { store },
     links: { store },
     itemEnds: { store },
     rulings: { store },

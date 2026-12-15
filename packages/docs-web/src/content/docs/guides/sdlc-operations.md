@@ -243,7 +243,7 @@ The run refuses before it starts when the forge plugin lacks an operation the st
 
 ### What it reads
 
-The stage judges and merges against the base branch: the branch the issue's item lands on ([`workflow landing`](/reference/cli/#workflow-landing)), else the default branch.
+The stage judges and merges against the base branch: the branch the issue's item lands on ([`landing record`](/reference/cli/#landing)), else the default branch.
 
 The run reads the pull request's head, how many commits of the base branch it lacks, whether it merges cleanly, CI and unresolved review threads at the head, and the review verdict. Every read that names a commit must name the head. Under [`ci: none`](#pack-settings) it also reads the latest validation the item's build rounds recorded: the commit and whether it passed.
 

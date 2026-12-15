@@ -410,25 +410,11 @@ export function repository():
 }
 
 /**
- * Write on this run's own item: `--item-of` makes the host resolve the item and its project
- * from the run, so neither the key nor the script's directory can point elsewhere.
- */
-function itemWrite(command: string, args: readonly string[]): Record<string, unknown> {
-  const answer = archon(command, ['--item-of', runId(), ...args, '--json']);
-  if (answer.code === 0 && isRecord(answer.value)) return answer.value;
-  const error = isRecord(answer.value) ? answer.value.error : undefined;
-  // Exit 1 with `{ok:false,error}` is the CLI refusing; anything else is no usable answer.
-  if (answer.code === 1 && typeof error === 'string') throw new ItemWriteError(command, 1, error);
-  throw failed(command, answer);
-}
-
-/**
  * Write on this run's own item through an operator operation, which names its item by project
  * and key: the item is the one {@link item} reads, so neither a key nor the script's directory
  * can point elsewhere. `args` gets that item's key and returns the operation's flags after
  * `--project`: usually `--item` with the key, though a link to the run's item names it `--to`.
- * The one way a script writes on its own item through the operator table; the writes still on
- * `itemWrite` move here as their commands join the table.
+ * The one way a script writes on its own item.
  */
 function ownItemWrite(
   command: string,
@@ -508,10 +494,11 @@ export function recordMerge(merge: {
 }
 
 /**
- * Record the branch this run's own item's change lands on (`archon workflow landing`);
+ * Record the branch this run's own item's change lands on (`archon landing record`);
  * recording again replaces it. Throws {@link ItemWriteError} on a refusal (`no_item` when
- * the run is on no item), and {@link HostCommandError} when the host gives no answer, in
- * which case the branch may or may not have been recorded.
+ * the run is on no item, or the operation's refusal code, such as `not_permitted`), and
+ * {@link HostCommandError} when the host gives no answer, in which case the branch may or
+ * may not have been recorded.
  * A container run cannot call it, as it has no host CLI.
  * A `pr.merge` through {@link forge} on a run with an item records the merged pull
  * request's base branch by itself, with the merge, when the forge plugin reports its merge
@@ -519,7 +506,8 @@ export function recordMerge(merge: {
  * recording the same branch afterwards changes nothing.
  */
 export function recordLanding(branch: string): ItemLanding {
-  return itemWrite('workflow landing', ['--branch', branch]) as ItemLanding;
+  return ownItemWrite('landing record', key => ['--item', key, '--branch', branch])
+    .landing as ItemLanding;
 }
 
 /**

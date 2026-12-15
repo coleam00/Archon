@@ -1,6 +1,6 @@
 /**
  * The one rule for recording a merge the forge reported on an item: the merge, as `workflow
- * merged` records it, and the landing branch, as `workflow landing` does. Both writers of a
+ * merged` records it, and the landing branch, as `landing record` does. Both writers of a
  * reported merge call it: a run's `pr.merge` (`archon forge`), and a run's end that reads
  * the merge of the item's change (`observeItemMerge`). The store keeps the first merge, and
  * a landing is written only when the item has none, so no writer's landing is ever
@@ -42,7 +42,7 @@ export async function recordForgeMerge(
   // A merge of another change already on the item: its landing is not this change's.
   if (!recorded.recorded && recorded.merge.change !== change) return 'already_recorded';
   // The landing is written only when the item has none. One already there, from an
-  // operator's `workflow landing`, an earlier record or any other writer, is kept. A
+  // operator's `landing record`, an earlier record or any other writer, is kept. A
   // missing one is filled: `item merge-record` writes none, and a run can stop between the
   // two writes.
   if ((await store.getItemLanding(item.id)) !== null)

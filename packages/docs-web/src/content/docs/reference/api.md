@@ -583,6 +583,7 @@ started it, whichever surface answered; a container run is the exception, and th
 | POST | `/api/item/change-record` | Record the [change](/reference/cli/#item-change-record) proposed for an item, such as its pull request URL, from `{ project, item, change }`. Writes the item if nothing named it yet; recording again replaces it. 200 with `{ change, recordedAt, fromRun }`, as `archon item change-record --json` prints it; a refusal otherwise, as below |
 | POST | `/api/item/merge-record` | Record that an item's change [merged](/reference/cli/#item-merge-record), from `{ project, item, change, at, commit? }`. Recorded once: a second report keeps the first. Never writes an item. 200 with `{ merge, recorded }`, as `archon item merge-record --json` prints it, `recorded` false when the item already carried a merge; a refusal otherwise, as below |
 | POST | `/api/ruling/record` | Record a [ruling](/reference/cli/#ruling) on an item, from `{ project, item, text }`: a decision made without a question, which every later read of the item shows with the answers. Writes the item if nothing named it yet. 200 with `{ ruling, item, unreached }`, as `archon ruling record --json` prints it: `unreached` lists each start already waiting on the item that a trigger receipt caused before the ruling, and so runs without it. A refusal otherwise, as below |
+| POST | `/api/landing/record` | Record the [branch an item's change lands on](/reference/cli/#landing), from `{ project, item, branch, from? }`, first creating it on the project's remote from `from` when it is given. Writes the item if nothing named it yet. 200 with `{ landing, item, create }`, as `archon landing record --json` prints it. A refusal otherwise, as below |
 | POST | `/api/ruling/withdraw` | Withdraw a ruling by its id, from `{ ruling }`. The ruling stays in the item read with `withdrawn` set. 200 with `{ ruling, item, unreached }`, as `archon ruling withdraw --json` prints it, `unreached` naming the waiting starts caused after the ruling was recorded and before it was withdrawn, which still carry it. A refusal otherwise, as below |
 | POST | `/api/item/end` | [End](/reference/cli/#item-end) an item, from `{ project, item, reason }`: nothing more will happen on it, so its stop and the refused starts already on it leave the attention queue and the item read shows the end under `ended` until a step created or resumed on the item since, or a queued start of a step, opens it again. Never writes an item. 200 with `{ end, item, refusedStarts }`, as `archon item end --json` prints it: `refusedStarts` lists those refused starts, which leave attention while the end holds; a start refused after the end is listed as usual. A refusal otherwise, as below |
 | POST | `/api/link/record` | Record a [link](/reference/cli/#link) from one item of a project to another, from `{ project, item, kind, to }`: `kind` is `depends_on`, `part_of` or `duplicate_of`, read from `item` to `to`. Writes either item if nothing named it yet. 200 with `{ link, created }`, as `archon link record --json` prints it; `created` is false when the same active link was already recorded. A refusal otherwise, as below |
@@ -644,6 +645,13 @@ and `ruling withdraw` call, and refuse the same way: 404 for `unknown_project` a
 included); 403 for `not_permitted` (only the operator side or an admin may rule, since a ruling
 reaches every later run on the item). The body takes no `as`: a signed-in user is recorded as
 themselves, and an operator request records no name.
+
+`POST /api/landing/record` is the operation `archon landing record` calls, and refuses the same
+way: 404 for `unknown_project`; 400 for `project_ambiguous`, `unknown_start_point` (`from` names
+no commit; nothing was created or recorded) and `input_invalid` (an invalid branch name
+included); 500 for `create_failed` (the branch could not be created on the project's remote;
+nothing was recorded); 403 for `not_permitted` (only the operator side or an admin may record
+one). The push runs as the server process, with its git credentials.
 
 `POST /api/item/end` is the operation `archon item end` calls, and refuses the same way: 400 for
 `unattributed` (an end names who ends it, and the body takes no `as`, so an operator request

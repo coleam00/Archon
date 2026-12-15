@@ -103,14 +103,13 @@ if (command === 'forge') {
   const title = args[args.indexOf('--title') + 1];
   if (title === '') answer({ ok: false, refusal: { code: 'input_invalid', message: 'A title needs text' } }, 2);
   else answer({ ok: true, item: { id: 'i-7', projectKey: 'acme/web', key: args[args.indexOf('--item') + 1], title } });
+} else if (command === 'landing' && sub === 'record') {
+  writeFileSync(${JSON.stringify(join(root, 'write.json'))}, JSON.stringify(args));
+  answer({ ok: true, landing: { branch: args[args.indexOf('--branch') + 1] }, item: { projectKey: 'acme/web', key: 'issue-7' }, create: null });
 } else if (command === 'item') {
   writeFileSync(${JSON.stringify(join(root, 'write.json'))}, JSON.stringify(args.slice(1)));
   if (args.includes('refused')) answer({ ok: false, refusal: { code: 'unknown_item', message: 'No item' } }, 2);
   else answer({ ok: true, answered: sub });
-} else if (command === 'workflow' && ['landing'].includes(sub)) {
-  writeFileSync(${JSON.stringify(join(root, 'write.json'))}, JSON.stringify(args.slice(1)));
-  if (args.includes('missing')) answer({ ok: false, error: 'not_found' }, 1);
-  else answer({ answered: sub });
 } else if (command === 'trigger') {
   const inputs = readFileSync(args[args.indexOf('--inputs') + 1]!, 'utf8');
   writeFileSync(${JSON.stringify(join(root, 'trigger.json'))}, JSON.stringify(args.slice(2, -2)));
@@ -336,13 +335,12 @@ test('repository reads the run repository the engine delivered, resolving a regi
   }
 });
 
-test("item writes name the run or the run's own item, and return what the host printed", () => {
+test("item writes name the run's own item, and return what the host printed", () => {
   process.env.WORKFLOW_ID = 'on-item';
   const sent = (write: () => unknown): unknown[] => {
     expect(write()).toEqual({ answered: expect.any(String) });
     return JSON.parse(readFileSync(join(root, 'write.json'), 'utf8'));
   };
-  const own = ['--item-of', 'on-item'];
   const at = '2026-11-21T10:00:00Z';
   const commit = 'a'.repeat(40);
   // An operator-table write names the item `item()` reads, by its project and key; the
@@ -357,13 +355,6 @@ test("item writes name the run or the run's own item, and return what the host p
     at,
     '--commit',
     commit,
-    '--json',
-  ]);
-  expect(sent(() => recordLanding('feature/x'))).toEqual([
-    'landing',
-    ...own,
-    '--branch',
-    'feature/x',
     '--json',
   ]);
   expect(sent(() => recordChange('https://forge/pr/7'))).toEqual([
@@ -414,14 +405,28 @@ test('recordTitle titles the item item() reads, by its project and key, and retu
   expect(existsSync(join(root, 'write.json'))).toBe(false);
 });
 
+test("recordLanding records its run's own item, named by project and key, and returns the landing", () => {
+  process.env.WORKFLOW_ID = 'on-item';
+  expect(recordLanding('feature/x')).toEqual({ branch: 'feature/x' } as never);
+  expect(JSON.parse(readFileSync(join(root, 'write.json'), 'utf8'))).toEqual([
+    'landing',
+    'record',
+    '--project',
+    'acme/web',
+    '--item',
+    'issue-7',
+    '--branch',
+    'feature/x',
+    '--json',
+  ]);
+});
+
 test("a refused item write is the typed error with the host's reason", () => {
   process.env.WORKFLOW_ID = 'on-item';
-  const refused = thrownBy(() => recordLanding('missing'));
-  expect(refused).toBeInstanceOf(ItemWriteError);
-  expect(refused).toBeInstanceOf(HostCommandError);
-  expect(refused).toMatchObject({ command: 'workflow landing', exitCode: 1, reason: 'not_found' });
   // An operator-table write is refused with the table's code, and on no item before any call.
-  expect(thrownBy(() => recordChange('refused'))).toMatchObject({
+  const refused = thrownBy(() => recordChange('refused'));
+  expect(refused).toBeInstanceOf(HostCommandError);
+  expect(refused).toMatchObject({
     name: 'ItemWriteError',
     command: 'item change-record',
     exitCode: 2,

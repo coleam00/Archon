@@ -243,11 +243,10 @@ export const orderedFlags: FlagHelp[] = [
   {
     spec: '--item <key>',
     description:
-      "The item a 'workflow run' or 'trigger fire' start belongs to; for 'workflow runs': read the item's runs, open questions and answers; for 'workflow landing': the item whose landing branch is recorded; for 'workflow wait': the item whose runs to wait on",
+      "The item a 'workflow run' or 'trigger fire' start belongs to; for 'workflow runs': read the item's runs, open questions and answers; for 'workflow wait': the item whose runs to wait on",
     owners: [
       { command: 'workflow', subcommand: 'run' },
       { command: 'workflow', subcommand: 'runs' },
-      { command: 'workflow', subcommand: 'landing' },
       { command: 'workflow', subcommand: 'wait' },
       { command: 'trigger', subcommand: 'fire' },
     ],

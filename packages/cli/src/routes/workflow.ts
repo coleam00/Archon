@@ -4,7 +4,6 @@
  */
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
 import { isContinueSubcommand, unknownWorkflowSubcommand } from '../dispatch-guards';
-import type { ItemTarget } from '../commands/item-target';
 import { writeJsonLine } from '../utils/stdout';
 import { type CliRouteContext, fail } from './context';
 import { loadRoute, usesDatabaseStore } from './route-loader';
@@ -382,30 +381,6 @@ export async function runWorkflowResult(route: WorkflowRoute): Promise<number> {
   if (runId === undefined || projectOf === undefined || positionals[3] !== undefined)
     return await fail(json, commands.WORKFLOW_RESULT_USAGE);
   return await commands.workflowResultCommand(route.host, runId, projectOf, json);
-}
-
-/** Exactly one of `--item <key>` and `--item-of <run-id>`, or undefined. */
-function itemTarget(values: WorkflowRoute['values']): ItemTarget | undefined {
-  const item = values.item as string | undefined;
-  const itemOf = values['item-of'] as string | undefined;
-  if (item !== undefined && itemOf === undefined) return { item };
-  if (itemOf !== undefined && item === undefined) return { itemOf };
-  return undefined;
-}
-
-export async function runWorkflowLanding(route: WorkflowRoute): Promise<number> {
-  const { positionals, values, json, commands, effectiveCwd } = route;
-  const target = itemTarget(values);
-  const branch = values.branch as string | undefined;
-  const from = (values.from ?? values['from-branch']) as string | undefined;
-  if (target === undefined || branch === undefined || positionals[2] !== undefined)
-    return await fail(json, commands.WORKFLOW_LANDING_USAGE);
-  return await commands.workflowLandingCommand(
-    route.host,
-    effectiveCwd,
-    { ...target, branch, ...(from === undefined ? {} : { from }) },
-    json
-  );
 }
 
 const EVENT_EMIT_USAGE = 'Usage: archon workflow event emit --run-id <run-id> --type <event-type>';

@@ -358,7 +358,7 @@ The tables defined in `migrations/000_combined.sql` are prefixed with `remote_ag
 - **`remote_agent_item_merges`** - The merge of an item's change, as the forge reported it (`archon item merge-record`, a run's `pr.merge`, or a run's end that reads the forge for the item's change, `via` `engine`)
   - Append-only, one row per item: `item_id` is the primary key, so the fact is recorded once and a second report keeps the first
   - `change` (the forge's identity of the merged change, never parsed), `merge_commit` (nullable), `merged_at` (the forge's merge time), `via`, `from_run_id` and `from_node_path` (the calling run and node, unverified, with no foreign key) and `created_at`
-- **`remote_agent_item_landings`** - The branch an item's change lands on (`archon workflow landing`)
+- **`remote_agent_item_landings`** - The branch an item's change lands on (`archon landing record`)
   - One row per item: `item_id` is the primary key, and recording again replaces the row
   - `branch`, `from_run_id` and `from_node_path` (the calling run and node, unverified, with no foreign key) and `recorded_at`
 - **`remote_agent_item_run_configs`** - The [run config](/reference/cli/#workflow-config) an item carries: a fresh start on the item that names no config runs on it (`archon workflow config`, or a start that names a config)

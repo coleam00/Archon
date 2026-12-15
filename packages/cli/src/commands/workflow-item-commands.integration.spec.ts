@@ -42,7 +42,6 @@ import { usageEvents } from '../test-support/usage-fixtures';
 import * as workflowScope from '../workflow-scope';
 import { recordRunMerge } from './forge-merge-record';
 import { workflowItemsCommand } from './workflow-items';
-import { workflowLandingCommand } from './workflow-landing';
 import { workflowRunsCommand } from './workflow-query';
 import { operatorOperationCommand } from './operator-operations';
 import { workflowAttentionCommand } from './workflow-attention';
@@ -934,53 +933,6 @@ test.serial('workflow items pages the items it reads, each with its merge', asyn
 });
 
 test.serial(
-  "--item-of writes on the run's own item in its own project, whatever the directory",
-  async () => {
-    // A second registered project with its own item-1, and the writes made from inside it.
-    const other = join(root, 'other');
-    mkdirSync(other);
-    const registered = await captureWorkflowCommand(archonHome, async host => {
-      await host.records.codebases.createCodebase({ name: 'other', default_cwd: other });
-    });
-    expect(registered.status, registered.stderr).toBe(0);
-    const landing = (request: Parameters<typeof workflowLandingCommand>[2]) =>
-      invoke(host => workflowLandingCommand(host, other, request, true, callerEnv));
-    succeeded(await landing({ item: 'item-1', branch: 'feat/other' }));
-
-    const onItem = runsWithItems().find(row => row.item_key === 'item-1');
-    const bare = runsWithItems().find(row => row.item_key === null);
-    if (!onItem || !bare) throw new Error('Expected a run on item-1 and a run with no item');
-    // Thunks: the commands share process stdout, so each runs alone.
-    const writes = (itemOf: string) => [() => landing({ itemOf, branch: 'feat/own' })];
-    for (const write of writes(onItem.id)) succeeded(await write());
-
-    const own = await readItemJson('item-1');
-    expect(own.landing).toMatchObject({ branch: 'feat/own', from: { kind: 'own' } });
-    const othersItem = itemReadSchema.parse(
-      await readJson(host => workflowRunsCommand(host, other, { item: 'item-1', json: true }))
-    );
-    expect(othersItem).toMatchObject({
-      landing: { branch: 'feat/other' },
-      merged: null,
-    });
-
-    // A run on no item is refused before anything is written.
-    const facts = () =>
-      rows<{ n: number }>(
-        `SELECT (SELECT count(*) FROM remote_agent_item_landings)
-              + (SELECT count(*) FROM remote_agent_item_merges) AS n`
-      )[0]?.n;
-    const before = facts();
-    for (const write of writes(bare.id)) {
-      const refused = await write();
-      expect(refused.exitCode).toBe(1);
-      expect(JSON.parse(refused.stdout)).toEqual({ ok: false, error: 'no_item' });
-    }
-    expect(facts()).toBe(before);
-  }
-);
-
-test.serial(
   "a forge merge records itself on the run's item, and the script calls after it keep it",
   async () => {
     const onItem = runsWithItems().find(row => row.item_key === 'item-1');
@@ -996,6 +948,29 @@ test.serial(
       WORKFLOW_ID: runId,
       ARCHON_NODE_EXECUTION: JSON.stringify({ runId, path: 'land' }),
     });
+    // `landing record` from inside the node: the CLI reads the calling node from its env.
+    const landing = (branch: string) =>
+      invoke(async host => {
+        const codebase = await host.records.codebases.findCodebaseByDefaultCwd(projectRoot);
+        if (!codebase) throw new Error('The seed run did not register the project');
+        const saved = {
+          WORKFLOW_ID: process.env.WORKFLOW_ID,
+          node: process.env.ARCHON_NODE_EXECUTION,
+        };
+        Object.assign(process.env, nodeEnv(onItem.id));
+        try {
+          return await operatorOperationCommand(
+            host,
+            'landingRecord',
+            { project: codebase.id, item: 'item-1', branch },
+            true,
+            process.env
+          );
+        } finally {
+          process.env.WORKFLOW_ID = saved.WORKFLOW_ID ?? '';
+          process.env.ARCHON_NODE_EXECUTION = saved.node ?? '';
+        }
+      });
     const record = async (runId: string, at: string | undefined) => {
       let outcome: Awaited<ReturnType<typeof recordRunMerge>> | undefined;
       const result = await invoke(async () => {
@@ -1014,17 +989,9 @@ test.serial(
 
     // A landing the operator set before the merge is recorded is kept, and the result says so.
     const env = nodeEnv(onItem.id);
-    succeeded(
-      await invoke(host =>
-        workflowLandingCommand(
-          host,
-          projectRoot,
-          { itemOf: onItem.id, branch: 'release/planned' },
-          true,
-          env
-        )
-      )
-    );
+    expect(succeeded(await landing('release/planned'))).toMatchObject({
+      landing: { branch: 'release/planned', fromRun: { runId: onItem.id, nodePath: 'land' } },
+    });
     expect(await record(onItem.id, facts.at)).toBe('landing_kept');
     const item = await readItemJson('item-1');
     expect(item.merged).toMatchObject({
@@ -1037,18 +1004,14 @@ test.serial(
     expect(item.landing).toMatchObject({ branch: 'release/planned', from: { kind: 'own' } });
 
     // A pack that still records the merge afterwards keeps the first; its own landing call
-    // sets the branch, as `workflow landing` always does.
+    // sets the branch, as `landing record` always does.
     const merged = await mergeRecord('item-1', {
       change: facts.change,
       at: facts.at,
       commit: facts.commit,
     });
     expect(succeeded(merged)).toMatchObject({ recorded: false, merge: { via: 'forge' } });
-    succeeded(
-      await invoke(host =>
-        workflowLandingCommand(host, projectRoot, { itemOf: onItem.id, branch: 'dev' }, true, env)
-      )
-    );
+    succeeded(await landing('dev'));
     const after = await readItemJson('item-1');
     expect(after.merged).toEqual(item.merged);
     expect(after.landing?.branch).toBe('dev');
@@ -1056,17 +1019,7 @@ test.serial(
 
     // A repeat, or the merge of another pull request, keeps both records as they are,
     // including a landing the operator corrected since.
-    succeeded(
-      await invoke(host =>
-        workflowLandingCommand(
-          host,
-          projectRoot,
-          { itemOf: onItem.id, branch: 'release/next' },
-          true,
-          env
-        )
-      )
-    );
+    succeeded(await landing('release/next'));
     for (const repeat of [facts, { ...facts, change: 'https://github.com/acme/web/pull/5' }]) {
       let outcome: Awaited<ReturnType<typeof recordRunMerge>> | undefined;
       await invoke(async () => {

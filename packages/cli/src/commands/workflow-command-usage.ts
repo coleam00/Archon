@@ -12,6 +12,3 @@ export const WORKFLOW_ITEMS_USAGE =
 
 export const WORKFLOW_RESULT_USAGE =
   'Usage: archon workflow result <run-id> --project-of <run-id> [--json]';
-
-export const WORKFLOW_LANDING_USAGE =
-  'Usage: archon workflow landing --item <key>|--item-of <run-id> --branch <name> [--from <start-point>] [--json]';

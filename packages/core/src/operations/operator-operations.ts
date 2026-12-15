@@ -19,6 +19,7 @@ import { itemOperationEntries } from './item-operations';
 import { itemRecordOperationEntries } from './item-record-operations';
 import { itemEndOperationEntries } from './item-end-operations';
 import { rulingOperationEntries } from './ruling-operations';
+import { landingOperationEntries } from './landing-operations';
 import { linkOperationEntries } from './link-operations';
 import { holdOperationEntries } from './hold-operations';
 import type { AnyOperation, TableDeps } from './operation';
@@ -51,6 +52,7 @@ export const operatorOperations = operatorTable({
   ...itemRecordOperationEntries,
   ...itemEndOperationEntries,
   ...rulingOperationEntries,
+  ...landingOperationEntries,
   ...linkOperationEntries,
   ...capacityOperationEntries,
   ...isolationOperationEntries,

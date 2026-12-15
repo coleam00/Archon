@@ -68,6 +68,7 @@ import { ITEM_RECORD_OPERATION_TEXT } from './item-record-operation-text';
 import { ITEM_END_OPERATION_TEXT } from './item-end-operation-text';
 import { LINK_OPERATION_TEXT } from './link-operation-text';
 import { RULING_OPERATION_TEXT } from './ruling-operation-text';
+import { LANDING_OPERATION_TEXT } from './landing-operation-text';
 import { getArchonVersion } from './version';
 
 /** The parsed flags of one invocation, as the CLI's `parseArgs` gives them. */
@@ -119,6 +120,7 @@ export const OPERATOR_TEXT: OperationTexts<OperatorOperations> = {
   ...ITEM_RECORD_OPERATION_TEXT,
   ...ITEM_END_OPERATION_TEXT,
   ...RULING_OPERATION_TEXT,
+  ...LANDING_OPERATION_TEXT,
   ...LINK_OPERATION_TEXT,
 };
 
@@ -423,6 +425,7 @@ export async function cliOperatorDeps(
     itemEnds: { store: host.deps.store },
     rulings: { store: host.deps.store },
     itemRecords: { store: host.deps.store },
+    landings: { store: host.deps.store },
     links: { store: host.deps.store },
     ...(await cliInstallDeps()),
     // A retry's starts are prepared here, before the operation reads them back.

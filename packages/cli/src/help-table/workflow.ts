@@ -271,25 +271,10 @@ export const workflowHelp: HelpGroup = {
       'itemMergeRecord',
       "Record that an item's change merged, as the forge reported it. Recorded once: a second\nreport keeps the first; never creates the item. Admin only\nA refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }"
     ),
-    {
-      command: 'workflow',
-      subcommand: 'landing',
-      spec: 'workflow landing --item <key> --branch <name> [--from <start-point>]',
-      description:
-        "Record the branch an item's change lands on. Every fresh run on the item, and on\nan item part_of it that records none, is cut from it and proposes against it.\nRecording again replaces it. With --from, first create the branch on the remote",
-      scopedFlags: [
-        {
-          spec: '--item-of <run-id>',
-          description: 'In place of --item: the item the run is on, in its own project',
-        },
-        { spec: '--branch <name>', description: 'The branch the item lands on' },
-        {
-          spec: '--from <start-point>',
-          description:
-            "Create the branch on the remote from this commit or branch (<remote>/main for the\nremote's tip) before recording; an existing branch is left as it is",
-        },
-      ],
-    },
+    operationEntry(
+      'landingRecord',
+      "Record the branch an item's change lands on. Every fresh run on the item, and on\nan item part_of it that records none, is cut from it and proposes against it.\nRecording again replaces it. With --from, first create the branch on the remote. Admin only\nA refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }"
+    ),
     operationEntry(
       'itemConfigSet',
       'Set the run config an item runs on from its next start; without --item, every open item\nof the project. Runs in progress and queued starts keep theirs, and are listed. Admin only\nA refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }'
