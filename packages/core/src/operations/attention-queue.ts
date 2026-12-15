@@ -210,21 +210,26 @@ export type ProjectSpecLookup =
   | { kind: 'not_found' };
 
 /**
- * What `--project <id|name|key>` names: a registered codebase by id, then by name, then a
- * project key with no codebase row, which is how an unregistered directory's project is
- * named. A name two codebases share is ambiguous rather than guessed.
+ * What `--project <id|name|key>` names: a registered codebase by id, then by name, then by its
+ * own project key (which differs from its name for a folder or `_local` project, and is what
+ * Archon prints back as `--project`), then a project key with no codebase row, which is how an
+ * unregistered directory's project is named. A name or key two codebases share is ambiguous
+ * rather than guessed.
  */
 export async function projectRefOf(
   codebases: Pick<IWorkflowHostStore['codebases'], 'listCodebases'>,
   spec: string
 ): Promise<ProjectSpecLookup> {
-  const reference = resolveProjectReference(await codebases.listCodebases(), spec);
+  const registered = await codebases.listCodebases();
+  const reference = resolveProjectReference(registered, spec);
   if (reference.kind === 'found')
     return { kind: 'found', project: projectRefForCodebase(reference.project) };
   if (reference.kind === 'ambiguous') return reference;
-  if (stateProjectKeySchema.safeParse(spec).success)
-    return { kind: 'found', project: projectRef(spec, null) };
-  return { kind: 'not_found' };
+  if (!stateProjectKeySchema.safeParse(spec).success) return { kind: 'not_found' };
+  const byKey = registered.filter(codebase => projectRefForCodebase(codebase).key === spec);
+  if (byKey.length > 1) return { kind: 'ambiguous', candidates: byKey };
+  const [keyed] = byKey;
+  return { kind: 'found', project: keyed ? projectRefForCodebase(keyed) : projectRef(spec, null) };
 }
 
 /** The message for a project spec that names no project. */

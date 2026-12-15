@@ -32,8 +32,9 @@ export const runTargetByRunSchema = z.strictObject({ run: z.string().min(1) });
 /**
  * One item, named by its project (codebase id, codebase name or project key) and its key: the
  * target every item operation takes, with its flags in `ITEM_TARGET` (`./operator-declarations/item-target`).
- * The project resolves with `resolveTargetProject`. Whether a key that names no item is refused
- * (`unknownItemRefusal`) or written is each operation's own rule: a ruling writes it.
+ * The project resolves with `resolveItemProject`, which refuses a project no codebase is
+ * registered as. Whether a key that names no item is refused (`unknownItemRefusal`) or written
+ * is each operation's own rule: a ruling writes it.
  */
 export const itemTargetSchema = z.strictObject({
   project: z.string().min(1),
@@ -188,6 +189,29 @@ export async function resolveTargetProject(
   return { ok: true, project: project.project };
 }
 
+/**
+ * The project an item target names: {@link resolveTargetProject}, refusing a project key no
+ * registered codebase has. Admission registers a project before it writes an item, so an item
+ * is only ever in a registered project; a key with no codebase is a mistake, and acting on it
+ * would read as "no item" or write an item nothing ever reads.
+ */
+export async function resolveItemProject(
+  codebases: RunTargetDeps['runTargets']['codebases'],
+  spec: string
+): ReturnType<typeof resolveTargetProject> {
+  const resolved = await resolveTargetProject(codebases, spec);
+  if (!resolved.ok || resolved.project.codebaseId !== null) return resolved;
+  return {
+    ok: false,
+    refusal: {
+      code: 'unknown_project',
+      message:
+        `No registered project matches '${spec}'. An item is only ever in a registered project: ` +
+        'name it by its codebase id, codebase name or project key.',
+    },
+  };
+}
+
 /** The refusal for a key that names no item in `project`. */
 export function unknownItemRefusal(
   project: ProjectRef,
@@ -301,7 +325,7 @@ export async function resolveRunTarget(
         }
       : { ok: true, runs: [run] };
   }
-  const project = await resolveTargetProject(runTargets.codebases, target.project);
+  const project = await resolveItemProject(runTargets.codebases, target.project);
   if (!project.ok) return project;
   const item = await readTargetItem(runTargets.store, project.project, target.item);
   if (!item.ok) return item;

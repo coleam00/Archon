@@ -34,7 +34,7 @@ import {
   itemTargetSchema,
   projectAmbiguousRefusalSchema,
   projectTargetRefusalKinds,
-  resolveTargetProject,
+  resolveItemProject,
   unknownProjectRefusalSchema,
   type RunTargetDeps,
 } from './run-target';
@@ -157,7 +157,7 @@ const landingRecord = operation(operatorDeclarations.landingRecord, {
         message: `'${input.branch}' is not a valid branch name.`,
       });
     }
-    const target = await resolveTargetProject(deps.runTargets.codebases, input.project);
+    const target = await resolveItemProject(deps.runTargets.codebases, input.project);
     if (!target.ok) return landingRecordRefusals.refuse(target.refusal);
     const { project } = target;
     const { fromRun } = await itemAct(store, actor, via);

@@ -49,6 +49,23 @@ export function itemConformance(host: ConformanceHost): void {
       expect((await host.store.getItemRuns(key, 'titled'))?.item.title).toBe('Ship the order');
     });
 
+    test('a project key no codebase is registered as is refused on a write and a read, writing nothing', async () => {
+      const target = { project: 'acem/web', item: 'issue-1' };
+      expect(await call('itemPrioritySet', target)).toEqual(refused('unknown_project'));
+      expect(await call('itemPriorityClear', target)).toEqual(refused('unknown_project'));
+      // The item read behind every run verb: a typo is not "no item".
+      expect(await call('runCancel', target)).toEqual(refused('unknown_project'));
+      expect(await host.store.getItemRuns('acem/web', 'issue-1')).toBeNull();
+
+      // A registered project named by its own project key, as Archon prints it, still writes.
+      const key = await projectKey();
+      expect(key).not.toBe('conformance');
+      expect(await call('itemPrioritySet', { project: key, item: 'keyed' })).toMatchObject({
+        ok: true,
+        result: { item: { projectKey: key, key: 'keyed' } },
+      });
+    });
+
     test("priority set and clear: a member keeps its work order's, and clearing creates no item", async () => {
       const key = await projectKey();
       const target = (item: string) => ({ project: 'conformance', item });
