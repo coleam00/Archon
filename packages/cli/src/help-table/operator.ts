@@ -239,7 +239,7 @@ export const operatorHelp: HelpGroup = {
     },
     operationEntry(
       'triggerRetry',
-      'Start a refused start again from the start it recorded, once its cause is fixed'
+      "Start a refused start again from the start it recorded once its cause is fixed (--receipt), or finish a stopped run's hand-off once its trigger files read (--ref)"
     ),
     {
       command: 'trigger',

@@ -243,6 +243,9 @@ A caller who may not is refused with `not_permitted` and nothing is written (for
 | `runRestart` | `archon workflow restart` | `POST /api/run/restart` | The run's starter or an admin |
 | `itemConfigSet` | `archon workflow config` | `POST /api/item/config-set` | Admin only |
 | `itemEnd` | `archon item end` | `POST /api/item/end` | Admin only |
+| `itemPriorityClear` | `archon item priority-clear` | `POST /api/item/priority-clear` | Admin only |
+| `itemPrioritySet` | `archon item priority-set` | `POST /api/item/priority-set` | Admin only |
+| `itemTitleSet` | `archon item title-set` | `POST /api/item/title-set` | Admin only |
 | `rulingRecord` | `archon ruling record` | `POST /api/ruling/record` | Admin only |
 | `rulingWithdraw` | `archon ruling withdraw` | `POST /api/ruling/withdraw` | Admin only |
 | `capacityList` | `archon capacity list` | `GET /api/capacity/list` | Anyone who reaches the install |

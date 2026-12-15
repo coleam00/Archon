@@ -339,7 +339,7 @@ The tables defined in `migrations/000_combined.sql` are prefixed with `remote_ag
   - Deduplicates deliveries by `(source_instance_id, delivery_id)` when the source supplies a delivery ID; `delivery_id` is nullable, and the unique constraint does not deduplicate receipts without one
 
 - **`remote_agent_items`** - The durable thing runs are about
-  - `id`, `project_key`, `key`, `created_at` and `title`; `(project_key, key)` is unique. `title` is what the item is called, null until `archon workflow title` sets it. `project_key` is the engine's project key, the one `remote_agent_state_revisions` scopes by
+  - `id`, `project_key`, `key`, `created_at` and `title`; `(project_key, key)` is unique. `title` is what the item is called, null until `archon item title-set` sets it. `project_key` is the engine's project key, the one `remote_agent_state_revisions` scopes by
   - Holds no status, stage or config. Where an item stands is derived from its runs
   - Written the first time a start, run, ruling or link names the key in a project. The engine gives `key` no meaning and never parses it
 
@@ -370,7 +370,7 @@ The tables defined in `migrations/000_combined.sql` are prefixed with `remote_ag
   - One row per item: `item_id` is the primary key, and recording again replaces the row
   - `change` (the forge's identity of the change, never parsed), `from_run_id` and `from_node_path` (the calling run and node, unverified, with no foreign key) and `recorded_at`
   - When a run on the item ends and the item has no merge, the engine reads the change's merge from the forge and records one it reports in `remote_agent_item_merges`. A binary that predates the table never reads it
-- **`remote_agent_item_priorities`** - An item's own priority (`archon workflow priority`)
+- **`remote_agent_item_priorities`** - An item's own priority (`archon item priority-set`)
   - One row per item: `item_id` is the primary key, and the row existing means priority. Clearing deletes the row. An item `part_of` one with a row, through active links at any depth, has priority too; that is resolved on each read, never stored
   - `item_id` is its only column
   - Admission orders queued start requests by priority, then `queue_position`. No request column changes, so an older binary admits by `queue_position` alone

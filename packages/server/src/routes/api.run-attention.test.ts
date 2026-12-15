@@ -694,7 +694,7 @@ describe('asks answered and withdrawn by ref over HTTP', () => {
     try {
       expect(await refusals()).toEqual({});
       setSessionUserId('member');
-      expect((await refusals())['ask:a1']).toContain('admin can respond to it.');
+      expect((await refusals())['ask:a1']).toContain('admin can answer it.');
     } finally {
       setSessionUserId(undefined);
       mockListOpenItemAsks.mockImplementation(async () => []);

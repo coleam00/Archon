@@ -66,4 +66,53 @@ export const itemDeclarations = declareOperations({
       failure: 'Failed to end the item',
     },
   },
+  itemTitleSet: {
+    resource: 'item',
+    action: 'titleSet',
+    // An item has no starter, so only the operator or an admin writes it, though a title is
+    // only what readers see.
+    permission: 'admin',
+    cli: {
+      input: {
+        ...ITEM_TARGET,
+        title: {
+          kind: 'string',
+          required: true,
+          value: '<title>',
+          description: 'What the item is called; setting it again replaces it',
+        },
+      },
+      noProjectScope: ITEM_SCOPE,
+    },
+    http: {
+      method: 'post',
+      summary: 'Set what an item is called, writing the item on first use',
+      failure: 'Failed to set the item title',
+    },
+  },
+  itemPrioritySet: {
+    resource: 'item',
+    action: 'prioritySet',
+    // An item has no starter, and its priority reorders every user's queued starts.
+    permission: 'admin',
+    cli: { input: ITEM_TARGET, noProjectScope: ITEM_SCOPE },
+    http: {
+      method: 'post',
+      summary:
+        'Give an item priority, writing the item on first use: its queued starts, and those of items part_of it, go first',
+      failure: 'Failed to set the item priority',
+    },
+  },
+  itemPriorityClear: {
+    resource: 'item',
+    action: 'priorityClear',
+    permission: 'admin',
+    cli: { input: ITEM_TARGET, noProjectScope: ITEM_SCOPE },
+    http: {
+      method: 'post',
+      summary:
+        "Clear an item's own priority, and read what it still has through the items it is part_of",
+      failure: 'Failed to clear the item priority',
+    },
+  },
 });

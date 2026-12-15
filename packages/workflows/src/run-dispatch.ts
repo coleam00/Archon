@@ -289,9 +289,9 @@ async function refuseContainerResumeWithoutBackend(
 ): Promise<WorkflowExecutionResult | undefined> {
   // Guard: a container run MUST be resumed with its container rewired (the CLI does
   // this via backend.resumeEnv, threading a `container` context). A resume that
-  // reaches here for a container run WITHOUT that context — e.g. approving a
-  // --container run from chat/web, which has no docker backend wired — would run
-  // host-side and SILENTLY skip the write-back apply, losing the approved changes.
+  // reaches here for a container run WITHOUT that context — e.g. answering a
+  // --container run's write-back wait from chat/web, which has no docker backend wired —
+  // would run host-side and SILENTLY skip the write-back apply, losing the changes the answer chose to apply.
   // A pending submission owns no execution claim; only a running continuation can settle one.
   if (preCreatedRun && isContainerRun(preCreatedRun) && !container) {
     const msg =
