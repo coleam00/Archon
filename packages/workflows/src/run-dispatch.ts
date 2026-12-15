@@ -296,7 +296,7 @@ async function refuseContainerResumeWithoutBackend(
   if (preCreatedRun && isContainerRun(preCreatedRun) && !container) {
     const msg =
       `Run '${preCreatedRun.id}' executed inside an isolation container. Resume it from the ` +
-      'CLI in the same project (`archon workflow approve/reject/resume <id>`), where the ' +
+      'CLI in the same project (`archon workflow resume --run <id>`), where the ' +
       'container is rediscovered — chat/web resume cannot rewire it.';
     getLog().warn({ workflowRunId: preCreatedRun.id }, 'workflow.container_resume_without_backend');
     await safeSendMessage(platform, conversationId, `⚠️ ${msg}`);
@@ -344,11 +344,6 @@ async function findAdoptedAiRun(
   const recordedMode = readContinuationMode(preCreatedRun?.metadata) ?? CONTINUATION_MODES.adopt;
   if (preCreatedRun) assertCallerMatchesRecord(opts, preCreatedRun, recordedMode);
   if (isContinuation || recorded) return undefined;
-  // A restart replaying a run's record restores that run's AI configuration, whatever
-  // checkout it adopts.
-  if (opts.aiConfigurationRunId !== undefined) {
-    return await deps.store.getWorkflowRun(opts.aiConfigurationRunId);
-  }
   const aiAncestorId = preCreatedRun ? preCreatedRun.adopted_from_run_id : opts.adoptedFromRunId;
   const aiContinuationMode = preCreatedRun
     ? recordedMode
@@ -359,9 +354,8 @@ async function findAdoptedAiRun(
 }
 
 /**
- * A run with a recorded AI configuration restores it, a restart restores the one of the run
- * it replays, and a fresh adoption inherits its ancestor's; only otherwise does a
- * caller-prepared configuration apply as is.
+ * A run with a recorded AI configuration restores it, and a fresh adoption inherits its
+ * ancestor's; only otherwise does a caller-prepared configuration apply as is.
  */
 async function prepareDispatchAiConfiguration(
   deps: WorkflowDeps,
@@ -389,9 +383,7 @@ async function prepareDispatchAiConfiguration(
     ...(isContinuation ? { continuationRun: preCreatedRun } : {}),
     aiConfigurationRun: recorded ? preCreatedRun : (adoptedAiRun ?? undefined),
     // A restored record's own config layer is part of it, not an override.
-    ...(recorded || opts.aiConfigurationRunId !== undefined
-      ? { inheritAiConfiguration: true }
-      : {}),
+    ...(recorded ? { inheritAiConfiguration: true } : {}),
   });
 }
 

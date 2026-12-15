@@ -77,9 +77,6 @@ async function fixture() {
       ARCHON_TRIGGER_HOST: '',
       DATABASE_URL: '',
       ARCHON_HOME: archonHome,
-      GITHUB_TOKEN: '',
-      GH_TOKEN: '',
-      GITHUB_APP_ID: '',
     });
   // Safe only once the CLI has exited: a live run is read through `workflow wait`/`get`.
   const runs = (): { status: string; metadata: string }[] => {

@@ -114,7 +114,7 @@ Archon uses structured logging (Pino) with explicit rules about what is and is n
 
 ## Anonymous Telemetry
 
-Separate from local logging, Archon sends a small set of **anonymous** usage events to PostHog (`archon_started`, `archon_active` daily server heartbeat, `chat_turn_handled` — platform, provider, model, duration, and usage totals; never message content, `workflow_no_match` — agent-reported no-fit count and transport only, `workflow_invoked`, `workflow_completed`/`workflow_failed`/`workflow_cancelled`, `workflow_approval_resolved` — binary approve/reject only, `codebase_registered` — a pure count, no name/path/URL) so maintainers can see active installs, which workflows run, and run outcomes. Events are keyed by a random install UUID — never user identity.
+Separate from local logging, Archon sends a small set of **anonymous** usage events to PostHog (`archon_started`, `archon_active` daily server heartbeat, `chat_turn_handled` — platform, provider, model, duration, and usage totals; never message content, `workflow_no_match` — agent-reported no-fit count and transport only, `workflow_invoked`, `workflow_completed`/`workflow_failed`/`workflow_cancelled`, `codebase_registered` — a pure count, no name/path/URL) so maintainers can see active installs, which workflows run, and run outcomes. Events are keyed by a random install UUID — never user identity.
 
 Only categorical data is sent: bundled workflow name (user-authored workflows report `"custom"`), platform, provider/model id, node shape (counts per node type, graph depth, fan-out, command-reference count, a prompt-size bucket) and feature-adoption flags, the name of the bundled workflow a custom workflow was copied from (never the copy's own name), run outcome/duration, aggregate usage totals (token counts, cost USD, loop iterations — numbers only), a fixed-enum failure class recorded where a node failed (never the error text itself), a `run_ref` hash of the install and run ids (never the run id), deployment shape (which adapters/db/auth modes are enabled — booleans and enums, never configuration values), and machine context (OS, arch, version, runtime, install channel, build commit). **Never sent:** code, prompts, chat message content, conversation ids, file paths, IP (dropped at ingest), geolocation, error text, or custom workflow names. See the [Telemetry table in the configuration reference](/reference/configuration/) for the full field list and opt-out options (`DO_NOT_TRACK=1`, `ARCHON_TELEMETRY_DISABLED=1`, CI auto-disable, or `POSTHOG_API_KEY=off`).
 
@@ -160,14 +160,14 @@ The GitHub adapter verifies webhook signatures to ensure payloads originate from
 - Archon's `.gitignore` excludes `.env` files. `<cwd>/.archon/.env` should also be gitignored (project-local secrets).
 
 **Subprocess env isolation:**
-- At startup, `stripCwdEnv()` removes **all** keys named in the CWD project env files (`.env`, `.env.local`, `.env.development`, `.env.production`), whatever their value or source, including shell exports and direnv. Selected chat scope comes from the explicit `--chat-project-id` CLI argument, independent of env loading. It also strips nested Claude Code session markers (`CLAUDECODE`, `CLAUDE_CODE_*` except auth vars) and debugger vars (`NODE_OPTIONS`, `VSCODE_INSPECTOR_OPTIONS`). This runs before any module reads `process.env`. A detached child (`--internal-detached-run-config`) then restores Archon's own install-context keys (`TOKEN_ENCRYPTION_KEY`, `ARCHON_HOME`, `ARCHON_DOCKER`, `WORKSPACE_PATH`, `HOME`, and `USERPROFILE`) from the trusted detached config, never from the project `.env`.
+- At startup, `stripCwdEnv()` removes **all** keys named in the CWD project env files (`.env`, `.env.local`, `.env.development`, `.env.production`), whatever their value or source, including shell exports and direnv. Selected chat scope comes from the explicit `--chat-project-id` CLI argument, independent of env loading. It also strips nested Claude Code session markers (`CLAUDECODE`, `CLAUDE_CODE_*` except auth vars) and debugger vars (`NODE_OPTIONS`, `VSCODE_INSPECTOR_OPTIONS`). This runs before any module reads `process.env`. A detached child (`--internal-detached-run-config`) then restores Archon's own install-context keys (`TOKEN_ENCRYPTION_KEY`, `ARCHON_HOME`, `ARCHON_INSTALL_HOME`, `ARCHON_DOCKER`, `WORKSPACE_PATH`, `HOME`, and `USERPROFILE`) from the trusted detached config, never from the project `.env`.
 - A source-checkout server then loads `<archon-checkout>/.env`, resolved from the server source location rather than CWD, without `override`: values remaining in the process environment win. This is Archon's own configuration, not a separate target repository's `.env`. The CLI and compiled server skip this step.
-- Then `loadArchonEnv(cwd)` loads archon-owned env from `~/.archon/.env` (user scope) and `<cwd>/.archon/.env` (repo scope) with `override: true`. Repository env normally overrides user env. The CLI's `loadCliEnv` wrapper preserves the user-scope `GH_CONFIG_DIR` (including its absence), preventing repository env from redirecting the stored gh login. Inside a workflow, and in the start-time forge check of a pack that declares `forge:`, the CLI preserves inherited GitHub identity values over both env files, including empty values that disable host credentials. The standalone server follows the general load order, so repository env can override its `GH_CONFIG_DIR`. See [forge plugin configuration](/reference/forge/#plugin-configuration). The repo scope cannot set `ARCHON_HOME`, `HOME`, `USERPROFILE`, `ARCHON_DOCKER`, `WORKSPACE_PATH` or `PATH`; Archon refuses to start if it does, so a repository cannot choose which Archon home or plugin executables are used.
+- Then `loadArchonEnv(cwd)` loads archon-owned env from `~/.archon/.env` (user scope) and `<cwd>/.archon/.env` (repo scope) with `override: true`. Repository env normally overrides user env. The CLI's `loadCliEnv` wrapper preserves the user-scope `GH_CONFIG_DIR` (including its absence), preventing repository env from redirecting the stored gh login. Inside a workflow, and in the start-time forge check of a pack that declares `forge:`, the CLI preserves inherited GitHub identity values over both env files, including empty values that disable host credentials. The standalone server follows the general load order, so repository env can override its `GH_CONFIG_DIR`. See [forge plugin configuration](/reference/forge/#plugin-configuration). The repo scope cannot set `ARCHON_HOME`, `ARCHON_INSTALL_HOME`, `HOME`, `USERPROFILE`, `ARCHON_DOCKER`, `WORKSPACE_PATH` or `PATH`; Archon refuses to start if it does, so a repository cannot choose which Archon home or plugin executables are used.
 - Per-codebase env vars configured via `codebase_env_vars` or `.archon/config.yaml` `env:` are merged on top at workflow execution time.
 - A separate target repository's CWD env files are untrusted sources. They belong to the target project, not to Archon. The source server's checkout-root exception does not load a separate target repository's `.env`. See [`.env` file locations](/reference/configuration/#env-file-locations) for the complete load order.
 
 **GitHub App tokens for git and `gh`:**
-- In GitHub App mode, the git credential helper and the `gh` shim fetch installation tokens from a git credential source the server runs on `127.0.0.1` only, never on its public port. The source answers only a process that presents an Archon git credential. A run gets its own credential each time it starts or resumes. The credential reaches only the repositories of the run's project and stops working when the run ends. Archon's own git uses a credential the server holds in memory. A plain shell in a managed clone gets no token from Archon (the helper says why on stderr); use your own `gh auth login` or an SSH remote there. See [who the credential source answers](/adapters/github-app-setup/#who-the-credential-source-answers).
+- In GitHub App mode, the git credential helper and the `gh` shim fetch installation tokens from a git credential source the server, or the CLI process that executes the run, runs on `127.0.0.1` only, never on the server's public port. The source answers only a process that presents an Archon git credential. A run gets its own credential each time it starts or resumes. The credential reaches only the repositories of the run's project and stops working when the run ends. Archon's own git uses a credential that process holds in memory. A plain shell in a managed clone gets no token from Archon (the helper says why on stderr); use your own `gh auth login` or an SSH remote there. See [who the credential source answers](/adapters/github-app-setup/#who-the-credential-source-answers).
 - This binds a token request to the run that makes it. It is not isolation: agents run as the same operating-system user as the server, and a process of that user can read another process's environment. Only [container isolation](/guides/container-isolation/) separates processes.
 
 **Per-user provider credentials:**
@@ -179,7 +179,7 @@ The GitHub adapter verifies webhook signatures to ensure payloads originate from
 
 Archon prevents target repo `.env` from leaking into subprocesses through structural protection:
 
-1. **Boot cleanup:** `stripCwdEnv()` removes from `process.env` every key named in the CWD project env files, regardless of value or source, before any application code runs. A detached child (`--internal-detached-run-config`) then restores Archon's own install-context keys (`TOKEN_ENCRYPTION_KEY`, `ARCHON_HOME`, `ARCHON_DOCKER`, `WORKSPACE_PATH`, `HOME`, and `USERPROFILE`) from the trusted detached config, never from the project `.env`. **This is the primary guard** — every subprocess Archon spawns inherits from the already-cleaned `process.env`.
+1. **Boot cleanup:** `stripCwdEnv()` removes from `process.env` every key named in the CWD project env files, regardless of value or source, before any application code runs. A detached child (`--internal-detached-run-config`) then restores Archon's own install-context keys (`TOKEN_ENCRYPTION_KEY`, `ARCHON_HOME`, `ARCHON_INSTALL_HOME`, `ARCHON_DOCKER`, `WORKSPACE_PATH`, `HOME`, and `USERPROFILE`) from the trusted detached config, never from the project `.env`. **This is the primary guard** — every subprocess Archon spawns inherits from the already-cleaned `process.env`.
 2. **Claude Code subprocess:** when the SDK is configured to spawn a Bun-runnable JS entry point (legacy npm-installed `cli.js`/`cli.mjs`/`cli.cjs`), Archon also passes `executableArgs: ['--no-env-file']` so Bun skips its env autoload inside the spawned process. SDK 0.2.x ships per-platform native binaries instead — those don't auto-load `.env` from cwd, so the flag is unnecessary and is omitted.
 3. **Bun script nodes:** `bun --no-env-file` prevents script node subprocesses from loading target repo `.env`.
 4. **Bash nodes:** Not affected — bash does not auto-load `.env` files.
@@ -201,7 +201,7 @@ Put install credentials such as `GH_TOKEN` in `~/.archon/.env`. Archon's own env
 
 ## Who can act on a run
 
-Approve, reject, respond, resume, cancel, abandon, signal and delete are authorized in core operations. `/reset` authorizes every resumable run in the conversation atomically before cancelling any of them. A refusal records no decision, changes no run, and stops no owner. HTTP returns 403; chat, forge comments, tools and Slack buttons report the refusal. Reads remain open.
+Answers, resume, cancel, abandon, signal and delete are authorized in core operations. `/reset` authorizes every resumable run in the conversation atomically before cancelling any of them. A refusal records no decision, changes no run, and stops no owner. HTTP returns 403; chat, forge comments, tools and Slack buttons report the refusal. Reads remain open.
 
 | Actor | Run with a starter | Run with no recorded starter |
 | --- | --- | --- |
@@ -215,3 +215,39 @@ The CLI is always the local operator. On a single-user install (web auth off and
 Roles are read on each action. An operator can grant admin with `archon user role <user-id> admin`. Users are identified per platform: a member who starts a run on Slack cannot approve it from the web with a separate identity. Named gate approvers are not supported.
 
 Existing users keep their admin role on upgrade. Existing multi-user installs stay unprotected until the operator demotes users with `archon user role <user-id> member`.
+
+## Who can use each operator operation
+
+Every operator operation declares who may use it, and the operator table enforces that one declaration on every surface. The rule is the one above: anyone who reaches the install may read; the local operator may do everything; a signed-in user may act on a run they started, or on anything as an admin; what has no starter, such as a project, a hold, the install's capacity or its backups, needs an admin. Listing backups is admin only too, as it reads any directory on the server's machine. An admin-only operation is checked by the table before it reads its input; for an operation on a run, the run's own check decides whose run it is.
+
+A caller who may not is refused with `not_permitted` and nothing is written (for an admin-only operation, nothing is read either): HTTP answers 403, and chat replies with the refusal. A caller whose user record cannot be looked up gets 503 over HTTP. The CLI, and the cleanup timer that `archon isolation cleanup schedule install` installs, act as the operator. Chat's `/remove-project` follows `projectRemove`.
+
+| Operation | CLI | Route | Who may use it |
+| --- | --- | --- | --- |
+| `attentionGet` | `archon workflow attention` | `GET /api/attention/get` | Anyone who reaches the install |
+| `attentionFeed` | `archon workflow attention` | `POST /api/attention/feed` | Anyone who reaches the install |
+| `attentionAnswer` | `archon workflow answer` | `POST /api/attention/answer` | The run's starter or an admin |
+| `attentionWithdraw` | `archon workflow withdraw` | `POST /api/attention/withdraw` | The run's starter or an admin |
+| `attentionLabel` | `archon workflow label` | `POST /api/attention/label` | The run's starter or an admin |
+| `waitSignal` | `archon workflow signal` | `POST /api/wait/signal` | The run's starter or an admin |
+| `projectSet` | `archon project set` | `POST /api/project/set` | Admin only |
+| `projectRemove` | `archon project remove` | `POST /api/project/remove` | Admin only |
+| `isolationList` | `archon isolation list` | `GET /api/isolation/list` | Anyone who reaches the install |
+| `isolationCleanupStale` | `archon isolation cleanup` | `POST /api/isolation/cleanup-stale` | Admin only |
+| `isolationCleanupMerged` | `archon isolation cleanup` | `POST /api/isolation/cleanup-merged` | Admin only |
+| `triggerRetry` | `archon trigger retry` | `POST /api/trigger/retry` | Admin only |
+| `runCancel` | `archon workflow cancel` | `POST /api/run/cancel` | The run's starter or an admin |
+| `runAbandon` | `archon workflow abandon` | `POST /api/run/abandon` | The run's starter or an admin |
+| `runPause` | `archon workflow pause` | `POST /api/run/pause` | The run's starter or an admin |
+| `runResume` | `archon workflow resume` | `POST /api/run/resume` | The run's starter or an admin |
+| `runRestart` | `archon workflow restart` | `POST /api/run/restart` | The run's starter or an admin |
+| `itemConfigSet` | `archon workflow config` | `POST /api/item/config-set` | Admin only |
+| `capacityList` | `archon capacity list` | `GET /api/capacity/list` | Anyone who reaches the install |
+| `capacitySet` | `archon capacity set` | `POST /api/capacity/set` | Admin only |
+| `backupCreate` | `archon home backup` | `POST /api/backup/create` | Admin only |
+| `backupList` | `archon home backups` | `GET /api/backup/list` | Admin only |
+| `backupRestore` | `archon home restore` | `POST /api/backup/restore` | Admin only |
+| `holdSet` | `archon hold set` | `POST /api/hold/set` | Admin only |
+| `holdAllow` | `archon hold allow` | `POST /api/hold/allow` | Admin only |
+| `holdLift` | `archon hold lift` | `POST /api/hold/lift` | Admin only |
+| `holdList` | `archon hold list` | `GET /api/hold/list` | Anyone who reaches the install |

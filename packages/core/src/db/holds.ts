@@ -10,6 +10,7 @@
  */
 import { projectKeyForCodebase } from '@archon/paths/archon-paths';
 import {
+  describeHoldTarget,
   INSTALL_HOLD_ID,
   keepingHolds,
   type AllowTarget,
@@ -260,11 +261,6 @@ function sameScope(
   return target.scope === 'project' && target.projectKey === scope.projectKey;
 }
 
-function describeTarget(target: HoldTarget): string {
-  if (target.scope === 'install') return 'the install';
-  return target.scope === 'project' ? `project ${target.projectKey}` : `item ${target.key}`;
-}
-
 /** See `IResourceStartStore.setHold`. */
 export async function setHold(input: {
   target: HoldTarget;
@@ -288,7 +284,7 @@ export async function setHold(input: {
       };
     }
     const scope = await resolveTarget(query, target, true);
-    if (scope === null) throw new Error(`The ${describeTarget(target)} was not written.`);
+    if (scope === null) throw new Error(`The ${describeHoldTarget(target)} was not written.`);
     const before = await readHolds(query);
     const existing = before.holds.find(hold => sameScope(hold.target, scope));
     // A scoped hold's id is new on each set, so it is its set id.
@@ -296,7 +292,7 @@ export async function setHold(input: {
     if (before.allows.some(allow => sameScope(allow.target, scope)))
       throw new HoldRefusedError(
         'allowed',
-        `${describeTarget(target)} is allowed through a broader hold; lift the allow first: archon hold lift ${holdFlag(target)}`
+        `${describeHoldTarget(target)} is allowed through a broader hold; lift the allow first: archon hold lift ${holdFlag(target)}`
       );
     const id = crypto.randomUUID();
     await query(
@@ -305,15 +301,17 @@ export async function setHold(input: {
       [id, target.scope, scope.projectKey, scope.itemId, input.setBy, input.reason]
     );
     const hold = (await readHolds(query)).holds.find(entry => entry.id === id);
-    if (!hold) throw new Error(`The hold on ${describeTarget(target)} was not recorded.`);
+    if (!hold) throw new Error(`The hold on ${describeHoldTarget(target)} was not recorded.`);
     return { hold, alreadySet: false, setId: id };
   });
 }
 
-/** The CLI flag that names `target`, for a message that says what to run. */
+/** The CLI flags that name `target`, for a message that says what to run. */
 function holdFlag(target: HoldTarget): string {
   if (target.scope === 'install') return '';
-  return target.scope === 'project' ? `--project ${target.projectKey}` : `--item ${target.key}`;
+  return target.scope === 'project'
+    ? `--project ${target.projectKey}`
+    : `--project ${target.projectKey} --item ${target.key}`;
 }
 
 /** See `IResourceStartStore.allowHold`. */
@@ -326,13 +324,13 @@ export async function allowHold(input: {
     await lockAdmission(query);
     const { target } = input;
     const scope = await resolveTarget(query, target, true);
-    if (scope === null) throw new Error(`The ${describeTarget(target)} was not written.`);
+    if (scope === null) throw new Error(`The ${describeHoldTarget(target)} was not written.`);
     const cover = await readHoldCover(query);
     const { holds, allows } = cover.holds;
     if (holds.some(hold => sameScope(hold.target, scope)))
       throw new HoldRefusedError(
         'held',
-        `${describeTarget(target)} is held itself; lift its hold instead: archon hold lift ${holdFlag(target)}`
+        `${describeHoldTarget(target)} is held itself; lift its hold instead: archon hold lift ${holdFlag(target)}`
       );
     // What keeps the scope from above: its chain without itself, and without its own allows.
     const own = allows.filter(allow => sameScope(allow.target, scope));
@@ -345,7 +343,7 @@ export async function allowHold(input: {
     if (keeping.length === 0)
       throw new HoldRefusedError(
         'not_held',
-        `No broader hold keeps ${describeTarget(target)}, so there is nothing to allow it through.`
+        `No broader hold keeps ${describeHoldTarget(target)}, so there is nothing to allow it through.`
       );
     const fresh = keeping.filter(hold => !own.some(allow => allow.excepts.id === hold.id));
     for (const hold of fresh) {

@@ -53,6 +53,7 @@ import {
 import { hostSourceForgeReader } from '@archon/adapters/forge/source-forge-reader';
 import { bundledSourcePlugins } from '@archon/adapters/sources/bundled';
 import { createServerResourceStartHost } from './services/resource-start-hosting';
+import type { QueuedStartDrain } from '@archon/core/operations/queued-start-drain';
 import { createSqlWorkflowHost } from '@archon/core/workflows/sql-host';
 import { defaultTriggerHost, type TriggerHost } from '@archon/core/workflows/trigger-host';
 import { createWorkflowStore } from '@archon/core/workflows/store-adapter';
@@ -176,7 +177,7 @@ export async function startServer(opts: ServerOptions = {}): Promise<void> {
   // Per AGENTS.md "Do not guess lifecycle ownership":
   // surface ambiguous state to users and provide a one-click action instead.
   // Users transition a stuck `running` row via the per-row Cancel/Abandon
-  // buttons in the Web UI dashboard, or `archon workflow abandon <run-id>`.
+  // buttons in the Web UI dashboard, or `archon workflow abandon --run <run-id>`.
   // (`archon workflow cleanup` is a separate command that deletes OLD terminal
   // rows for disk hygiene — it does not handle stuck `running` rows.)
   // See #1216.
@@ -231,11 +232,11 @@ export async function startServer(opts: ServerOptions = {}): Promise<void> {
   assertWebAuthAtBoot();
   // In App mode, runs and the server's own git get their tokens from a loopback-only
   // source, never from the public listener below.
-  if (githubAppAuthProvider) startGitCredentialSource(githubAppAuthProvider);
+  if (githubAppAuthProvider) startGitCredentialSource(githubAppAuthProvider, createWorkflowStore());
 
   const app = new OpenAPIHono({ defaultHook: validationErrorHook });
   const port = opts.port ?? (await getPort());
-  // Under `--no-wake` this server continues no due run; its gate answers say so.
+  // Under `--no-wake` this server continues no due run.
   const wakes = !opts.noWake;
   const resourceStarts = await createResourceStarts();
   const api = registerServerRoutes(app, {
@@ -246,10 +247,10 @@ export async function startServer(opts: ServerOptions = {}): Promise<void> {
     adapters,
     githubAppAuthProvider,
     webhookSources: resourceStarts.webhookSources,
-    requestResourceStartDrain: resourceStarts.requestDrain,
+    drainQueuedStarts: resourceStarts.drain,
+    wakes,
     webDistPath: opts.webDistPath,
     commit: await readArchonCommit(),
-    wakes,
   });
 
   const hostname = process.env.HOST || '0.0.0.0';
@@ -495,6 +496,8 @@ async function createResourceStarts(): Promise<{
   webhookSources: Awaited<ReturnType<typeof loadWebhookSourcePlugins>> | undefined;
   triggerHost: TriggerHost;
   requestDrain: () => void;
+  /** Drain this server's host and say how it went: what a capacity change waits on. */
+  drain: () => Promise<QueuedStartDrain>;
   observeWaits: (() => void) | undefined;
 }> {
   const workflowHost = createSqlWorkflowHost();
@@ -536,7 +539,7 @@ async function createResourceStarts(): Promise<{
             getLog().error({ err: error }, 'source_observe_failed');
           })
     : undefined;
-  return { webhookSources, triggerHost, requestDrain, observeWaits };
+  return { webhookSources, triggerHost, requestDrain, drain: host.drain, observeWaits };
 }
 
 const isLoopbackHost = (hostname: string): boolean =>

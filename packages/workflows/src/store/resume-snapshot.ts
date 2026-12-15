@@ -45,8 +45,6 @@ export interface DagResumeSnapshot extends RunUsageFigures {
   unattributedChildUsagePaths?: Set<string>;
   /** Latest unfinished invocation, keyed by canonical path and enclosing loop lineage. */
   unfinishedInvocations?: Map<string, NodeExecutionMetadata>;
-  /** Already counted carried loop spend, keyed by invocation id, surviving later gates. */
-  loopUsageBaselines?: Map<string, NodeExecutionMetadata['spend']>;
   completedNodeOutputs: Map<string, PersistedNodeOutput>;
   /** Nodes whose latest record is `node_failed`; a run continued after a pause replays them. */
   failedNodes: Map<string, PriorFailedNode>;
@@ -74,10 +72,11 @@ export interface DagUsageEventRow {
 /** The reads a usage fold makes: a run's usage rows, and the resume snapshot folded from them. */
 export interface IUsageHistoryStore {
   /**
-   * Rows of the given types for a usage fold: each run's rows in durable order, an entry
-   * (possibly empty) for every requested run, and `data` as the backend stored it. Unlike
-   * `listEventsForRuns`, a row whose data does not parse is neither rejected nor replaced:
-   * the usage fold (`foldUsageRow`) alone decides which rows it can read.
+   * Rows of the given types for a usage fold or another fold of node rows: each run's rows in
+   * durable order, an entry (possibly empty) for every requested run, and `data` as the backend
+   * stored it. Unlike `listEventsForRuns`, a row whose data does not parse is neither rejected
+   * nor replaced: the fold's reader (`readNodeRow`, or `foldUsageRow` for usage) alone decides
+   * which rows it can read.
    */
   listUsageHistories(
     runIds: readonly string[],

@@ -3,7 +3,7 @@
 // works. Its phases, in order: estate, live owner, pre-created run, retained source,
 // announcement, detach; then, detached, checkout and execution. The dispatch prepared
 // everything else once (`owned-dispatch.ts`, `source.ts`).
-import { spellWorkflowCommand } from '@archon/workflows/deps';
+import { spellRunCommand } from '@archon/workflows/deps';
 import type { JsonValue } from '@archon/workflows/output-ref';
 import { InProcessWorkflowEngine } from '@archon/workflows/in-process-engine';
 import { WORKFLOW_RUN_CONFIG_METADATA_KEY } from '@archon/workflows/run-config';
@@ -282,11 +282,12 @@ async function resolveRunEstate(scope: DispatchScope): Promise<RunEstate> {
     undefined,
     scope.userId
   );
-  await db.updateConversation(worker.id, {
+  // The worker's own record, created on the start's project: its checkout is the project's
+  // until its run's is bound, and it is hidden.
+  await db.bindConversationCheckout(worker.id, scope.codebase.id, {
     cwd: scope.codebase.default_cwd,
-    codebase_id: scope.codebase.id,
-    hidden: true,
   });
+  await db.updateConversation(worker.id, { hidden: true });
   return {
     kind: 'worker',
     conversationId: workerConversationId,
@@ -343,7 +344,7 @@ async function announceRun(
     // The link is part of the notice; an install that has not said where its console is
     // public says so instead of guessing an address.
     url ? `View it: ${url}` : 'No console link: set ARCHON_PUBLIC_URL to link runs here.',
-    `Cancel it: \`${spellWorkflowCommand(platform, `cancel ${runId}`)}\``,
+    `Cancel it: \`${spellRunCommand(platform, 'cancel', runId)}\``,
   ].join('\n');
   if (estate.kind === 'thread') {
     await platform.sendMessage(conversationId, text, {

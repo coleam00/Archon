@@ -11,9 +11,10 @@ import {
 } from './binding-input-source';
 import { itemLinkKindSchema } from './item-link';
 import { queuedItemRoleSchema } from './item-role';
-import { itemWaitSubjectSchema } from './item-wait';
+import { itemWaitAboutSchema, itemWaitSubjectSchema } from './item-wait';
 import { startOverridesField } from './start-overrides';
 import { handoffRefusalSchema } from './run-metadata';
+import { sourceRefusalRouteSchema } from './binding-refusal';
 import { attentionOptionSchema } from './wait-node';
 import { ITEM_KEY_MAX_LENGTH, itemKeySchema } from './workflow-run';
 import { preparedWorkflowLaunchSchema } from './prepared-launch';
@@ -95,9 +96,18 @@ export const RUN_FAILED_SOURCE_ACTOR = 'archon-run-failed';
 export const ASKS_SETTLED_SOURCE_ACTOR = 'archon-asks-settled';
 
 /**
+ * `sourceInstanceId` and `sourceActor.source` of a receipt `archon workflow restart` wrote:
+ * `id` is the run it starts again. Its one binding is `RESTART_BINDING_ID`, and what the
+ * start takes from that run's record rides in `startOverrides.restart`.
+ */
+export const RESTART_SOURCE_ACTOR = 'archon-restart';
+
+/** The binding id of the one start a restart's receipt records. */
+export const RESTART_BINDING_ID = 'restart';
+
+/**
  * The `on` form whose start a receipt's source actor names, or none for another cause. A
- * start with one has a recorded run to rebuild it from: `archon trigger retry` accepts it,
- * and attention names that command for it.
+ * start with one has a recorded run: `archon trigger retry` rebuilds it from its trigger file.
  */
 export function formOfSource(
   source: string | undefined
@@ -109,8 +119,8 @@ export function formOfSource(
 
 /**
  * What caused a start, read from its receipt's source actor: a run that ended, the asks a
- * run left settling, a node that fired, or another source (a schedule, a webhook, an
- * operator's fire).
+ * run left settling, a node that fired, an operator's restart, or another source (a
+ * schedule, a webhook, an operator's fire).
  */
 export const startCauseSchema = z.discriminatedUnion('kind', [
   /** `sourceInstanceId` is the run-ended arrow that started the run (see `pack-graph`). */
@@ -118,6 +128,8 @@ export const startCauseSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('run_failed'), runId: z.string(), sourceInstanceId: z.string() }),
   z.object({ kind: z.literal('asks_settled'), runId: z.string() }),
   z.object({ kind: z.literal('run_fired'), runId: z.string(), node: z.string().nullable() }),
+  /** `archon workflow restart` started run `runId` again from its record. */
+  z.object({ kind: z.literal('restart'), runId: z.string() }),
   z.object({ kind: z.literal('receipt'), receiptId: z.string(), sourceInstanceId: z.string() }),
 ]);
 export type StartCause = z.infer<typeof startCauseSchema>;
@@ -147,6 +159,7 @@ export function startCause(receipt: {
   if (actor?.source === ASKS_SETTLED_SOURCE_ACTOR) return { kind: 'asks_settled', runId: actor.id };
   if (actor?.source === RUN_SOURCE_ACTOR)
     return { kind: 'run_fired', runId: actor.id, node: actor.display ?? null };
+  if (actor?.source === RESTART_SOURCE_ACTOR) return { kind: 'restart', runId: actor.id };
   return { kind: 'receipt', receiptId: receipt.id, sourceInstanceId: receipt.sourceInstanceId };
 }
 
@@ -195,7 +208,7 @@ export const resourceStartIntentSchema = z
 export type ResourceStartIntent = z.infer<typeof resourceStartIntentSchema>;
 
 /** What a queued or skipped start waits behind: a run holding the slot, or a request ahead. */
-const resourceBlockerSchema = z.discriminatedUnion('kind', [
+export const resourceBlockerSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('run'), id: z.string().uuid() }),
   z.object({ kind: z.literal('request'), id: z.string().uuid() }),
 ]);
@@ -332,7 +345,7 @@ export const bindingWakeSchema = z
   .object({
     workflowName: z.string().min(1),
     wait: z.string().min(1),
-    about: z.string().min(1),
+    about: itemWaitAboutSchema,
     subject: itemWaitSubjectSchema.optional(),
     /** The item an observation of the wait is for, apart from any item the binding maps. */
     observedItemKey: z.string().min(1).optional(),
@@ -426,12 +439,12 @@ export const resourceStartBindingIntentSchema = z
     /**
      * A source plugin's binding that wakes waiting work: the open wait `wait` a run of
      * `workflowName` left, on an item of the project this binding launches in, whose `about`
-     * is exactly this `about`, and whose `subject` is the event's `subject`: an event about
-     * another subject at the same commit, or one that names none (a check), meets no wait
-     * that names one. With `itemKey`, the item the event names, only a wait on that item
-     * matches, and that one also when it names no subject. With `observedItemKey`, only the
-     * wait on the item an observation was for matches. The store resolves
-     * the wake when it accepts the receipt, in the same transaction: a match closes the set
+     * is exactly this `about`, in the same form (a branch meets only a branch), and whose
+     * `subject` is the event's: an event about another subject at the same commit, or one that
+     * names none (a check), meets no wait that names one. With `itemKey`, the item the event
+     * names, only a wait on that item matches, and that one also when it names no subject.
+     * With `observedItemKey`, only the wait on the item an observation was for matches. The
+     * store resolves the wake when it accepts the receipt, in the same transaction: a match closes the set
      * as met and the binding starts on the wait's item, with the met wait as event input
      * `input` when set; anything else is recorded as not started, with why. `inputs` maps
      * event inputs from the run that left the met wait (its own inputs) and from the item's
@@ -516,6 +529,12 @@ const sourceReceiptAcceptanceBaseSchema = z
   .object({
     receipt: sourceReceiptInputSchema,
     reason: z.string().optional(),
+    /**
+     * How the source brings this event back (`SourceRefusalRoute`), recorded on each binding
+     * rejected before its start was recorded: by the source while mapping the event, or by the
+     * engine while resolving its wake.
+     */
+    route: sourceRefusalRouteSchema.optional(),
     evaluatedBindings: z
       .array(
         z

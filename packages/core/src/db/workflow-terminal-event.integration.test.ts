@@ -40,11 +40,20 @@ const {
   cancelWorkflowRun,
   cancelFanOutRun,
   cancelResumableRunsForConversation,
-  resolveAndCancelApprovalGate,
 } = await import('./workflows');
 
 const outputRoot = join(home, 'workspaces', 'owner', 'repo');
-const approval = { approval: { nodeId: 'review', message: 'Approve?', type: 'approval' } };
+const pausedAtWait = {
+  wait: {
+    owner: 'node',
+    nodeId: 'review',
+    kind: 'attention',
+    pauseId: 'review-1',
+    waitingSince: '2026-01-01T00:00:00.000Z',
+    message: 'Approve?',
+    form: 'approval',
+  },
+};
 
 const writers = {
   complete: {
@@ -54,10 +63,6 @@ const writers = {
   fail: { status: 'running', write: (id: string) => failWorkflowRun(id, 'boom') },
   cancel: { status: 'running', write: (id: string) => cancelWorkflowRun(id) },
   'fan-out': { status: 'running', write: (id: string) => cancelFanOutRun(id, 'fan_out_sibling') },
-  reject: {
-    status: 'paused',
-    write: (id: string) => resolveAndCancelApprovalGate(id, [], { step_name: 'review' }),
-  },
   reset: { status: 'paused', write: (id: string) => cancelResumableRunsForConversation(id) },
 } as const;
 
@@ -72,7 +77,7 @@ async function seedRun(id: string, status: string): Promise<void> {
     `INSERT INTO remote_agent_workflow_runs
        (id, workflow_name, conversation_id, user_message, status, metadata, output_root)
      VALUES ($1, 'implement', $1, 'msg', $2, $3, $4)`,
-    [id, status, JSON.stringify(status === 'paused' ? approval : {}), outputRoot]
+    [id, status, JSON.stringify(status === 'paused' ? pausedAtWait : {}), outputRoot]
   );
   const artifacts = getRunArtifactsDirForRoot(outputRoot, id);
   await mkdir(join(artifacts, 'evidence', 'node_modules', 'pkg'), { recursive: true });

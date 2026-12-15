@@ -277,7 +277,6 @@ describe('loopGroupOutputNodes', () => {
     loopGroupOutputNodes(body(sink)).map(n => n.id);
 
   test('reads past a sink that asks a human to the work it depends on', () => {
-    expect(outputIds({ approval: { message: 'ok?' } })).toEqual(['work']);
     expect(outputIds({ wait: { attention: 'Check it.' } })).toEqual(['work']);
   });
 

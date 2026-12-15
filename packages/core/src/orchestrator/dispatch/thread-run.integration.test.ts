@@ -46,8 +46,9 @@ test("a thread run's questions reach the thread", async () => {
   await paused(run.id, 'review');
   const question = (await postedInThread(thread, 'Approve the plan?')).text;
   expect(question).toContain(run.id.slice(0, 8));
-  // Chat names the CLI command that answers it.
-  expect(question).toContain('archon workflow approve');
+  // Chat names the CLI command that answers it, by ref.
+  expect(question).toContain(`archon workflow answer --ref ${run.id}:`);
+  expect(question).toContain('--choose approve');
   await thread.settled();
   await operations.abandonWorkflow(run.id, starter(thread.userId));
   expect(await status(run.id)).toBe('cancelled');
@@ -75,7 +76,7 @@ function agentApprovingFirstItem(replies: string[]): IAgentProvider {
   return provider;
 }
 
-test("the run's starter answers its gate through the chat's attention tool", async () => {
+test("the run's starter answers its attention wait through the chat's attention tool", async () => {
   const thread = await openThread();
   await thread.type('/workflow run gated');
   const run = await runOf('gated');
@@ -93,13 +94,12 @@ test("the run's starter answers its gate through the chat's attention tool", asy
 
   // Answered as the thread's user, at the pause the run is on, through the shared operation.
   expect(replies.at(-1)).not.toContain('attention error');
-  const approval = (await createWorkflowDeps().store.getWorkflowRun(run.id))?.metadata.approval as
-    | { nodeId?: string; resolved?: string; answeredVia?: string }
-    | undefined;
-  expect(approval).toMatchObject({
-    nodeId: 'review',
-    resolved: 'approved',
-    answeredVia: 'attention_tool',
+  const answered = (await createWorkflowDeps().store.listWorkflowEvents(run.id)).find(
+    event => event.event_type === 'wait_answered'
+  );
+  expect(answered).toMatchObject({
+    step_name: 'review',
+    data: { via: 'attention_tool', answer: { decision: 'approve' } },
   });
   await thread.settled();
   await operations.abandonWorkflow(run.id, starter(thread.userId));
@@ -115,7 +115,8 @@ test('a start on the checkout a paused run holds waits, says how to answer it, a
   const waiting = (await runOf('next')).id;
   const notice = (await postedInThread(thread, 'Waiting for this checkout')).text;
   expect(notice).toContain(`held by run ${holder} of workflow 'gated'`);
-  expect(notice).toContain(`archon workflow approve ${holder.slice(0, 8)}`);
+  expect(notice).toContain(`archon workflow answer --ref ${holder}:`);
+  expect(notice).toContain('--choose approve');
   expect(await status(waiting)).toBe('pending');
 
   await operations.abandonWorkflow(holder, starter(thread.userId));

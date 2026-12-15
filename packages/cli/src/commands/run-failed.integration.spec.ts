@@ -50,7 +50,7 @@ test('each failure of a run on an item starts the bound stage on that item, once
   expect(inputsOf(started)).toEqual({ plan: 'p1', issue: 'issue-1' });
 
   // Resumed, it fails again: a new failure starts the stage again; nothing replays the first.
-  await fixture.attempt(route.resume, ['workflow', 'resume', first?.id ?? '']);
+  await fixture.attempt(route.run, ['workflow', 'run', '--internal-resume-run', first?.id ?? '']);
   await fixture.settle();
   const runs = fixture.rows<RunRow>(RUNS_SQL);
   expect(runs.map(run => [run.workflow_name, run.status])).toEqual([

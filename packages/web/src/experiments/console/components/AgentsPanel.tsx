@@ -18,7 +18,7 @@ import { AgentCredentialCard } from './AgentCredentialCard';
  *
  * Renders `null` on a 401 (an install that distinct users reach, and this
  * request has no identity). When the caller cannot connect credentials
- * (`enabled: false`: per-user keys off, or a solo request without an identity)
+ * (`enabled: false`: the request carries no signed-in identity, a solo request without one)
  * the cards still render as install-level status (install env / ambient
  * detection) — only the connect affordances hide.
  */
@@ -64,8 +64,8 @@ export function AgentsPanel(): ReactElement | null {
         </p>
         {!data.enabled ? (
           <p className="font-mono text-console-11 text-text-tertiary">
-            Connecting a credential needs a signed-in user and per-user keys on this install —
-            showing install-level status only.
+            This request carries no signed-in identity, so it cannot connect a credential — showing
+            install-level status only.
           </p>
         ) : null}
         {agents.length === 0 ? (

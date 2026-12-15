@@ -33,7 +33,6 @@ export async function runUntilBash(
     iteration: number;
     /** What `$node.output` and `$LOOP_PREV` refs in the script resolve against. */
     references: TemplateSources;
-    loopUserInput: string;
     loopPrevOutput: string;
     execution: NodeExecutionRecord;
   }
@@ -55,8 +54,6 @@ export async function runUntilBash(
       baseBranch,
       ctx.docsDir,
       ctx.issueContext,
-      undefined,
-      undefined,
       undefined,
       {
         shellSafe: true,
@@ -95,9 +92,7 @@ export async function runUntilBash(
           workflowId: workflowRun.id,
           baseBranch,
           userMessage: workflowRun.user_message,
-          loopUserInput: check.loopUserInput,
           loopPrevOutput: check.loopPrevOutput,
-          rejectionReason: '',
           issueContext: ctx.issueContext,
           adoptedRunDir: currentAdoptedRunDir(),
           ...listings,

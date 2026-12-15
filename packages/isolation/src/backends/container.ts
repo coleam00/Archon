@@ -46,7 +46,7 @@ import {
   type DockerRunner,
   type DockerExecOptions,
 } from '../container/docker-exec';
-import { summarizeOverlayChanges, applyOverlayChanges } from '../container/overlay';
+import { summarizeOverlayChanges, applyOverlayChanges, applyOwner } from '../container/overlay';
 import {
   assertMountableHostMounts,
   startContainerWithOverlay,
@@ -579,11 +579,12 @@ export class ContainerBackend implements IIsolationBackend {
           'workspace path / image.'
       );
     }
-    const summary = await applyOverlayChanges(this.docker, {
-      volume,
-      hostRoot: workspacePath,
-      image,
-    });
+    const owner = await applyOwner(this.docker, image, currentHostIdentity());
+    const summary = await applyOverlayChanges(
+      this.docker,
+      { volume, hostRoot: workspacePath, image },
+      owner
+    );
     log.info(
       { envId, filesApplied: summary.filesApplied, filesDeleted: summary.filesDeleted },
       'isolation.container_changes_applied'

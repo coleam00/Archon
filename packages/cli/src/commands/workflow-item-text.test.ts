@@ -62,6 +62,7 @@ const read: ItemRead = {
       blockedBy: null,
       heldBehind: null,
       waitsForRunLimit: false,
+      movesItem: true,
     },
   ],
   skipped: [],
@@ -73,7 +74,7 @@ const read: ItemRead = {
   waits: [],
   questions: [
     {
-      kind: 'awaiting_response',
+      kind: 'attention',
       project: null,
       priority: false,
       revision: 1,
@@ -90,6 +91,8 @@ const read: ItemRead = {
         occurrence: 'gate-3',
       },
       message: 'Ship the fix?',
+      form: 'approval',
+      options: [{ id: 'approve' }, { id: 'reject' }],
     },
   ],
   answers: [
@@ -182,6 +185,14 @@ const read: ItemRead = {
   landing: {
     branch: 'feat/order',
     from: { kind: 'part_of', item: { id: 'wo-row', projectKey: 'acme/web', key: 'WO-12' } },
+  },
+  runConfig: {
+    source: { kind: 'cli', label: 'models.yaml' },
+    keys: ['aliases.reviewer'],
+    at: '2026-12-14T10:58:57.685Z',
+    via: 'cli',
+    by: { declared: 'factory operator' },
+    fromRun: null,
   },
   priority: {
     own: false,
@@ -287,13 +298,16 @@ test('an item read prints its runs, open questions and answers', () => {
   const text = lines.join('\n');
   expect(text).toContain('Merged 2026-11-01T11:00Z: https://github.com/acme/web/pull/12');
   expect(text).toContain('Lands on: feat/order (part_of WO-12)');
+  expect(text).toContain(
+    'Run config: models.yaml (aliases.reviewer), set 2026-12-14T10:58Z via cli by factory operator (self-declared)'
+  );
   expect(text).toContain('Priority: part_of WO-12');
   const endLine = lines.find(line => line.includes('Done by hand elsewhere.'));
   expect(endLine).toContain('2026-11-01T12:00Z');
   expect(endLine).toContain('alice');
   expect(text).toContain('result: archon workflow get run-done-1 --json, holds at a1b2c3d4e5f6');
   expect(text).toContain('Ship the fix?');
-  expect(text).toContain('archon workflow approve run-ask-1 --occurrence gate-3');
+  expect(text).toContain('archon workflow answer --ref run-ask-1:gate-3 --choose approve');
   const answerLine = lines.find(line => line.includes('needs tests'));
   expect(answerLine).toContain('2026-11-01T09:20Z');
   expect(answerLine).toContain('rejected');
@@ -486,8 +500,8 @@ test('a start held behind a run whose owner is gone prints both actions on that 
   ).join('\n');
   expect(text).toContain('req-queued');
   expect(text).toContain(`waits behind run ${holder.slice(0, 8)}`);
-  expect(text).toContain(`archon workflow resume ${holder}`);
-  expect(text).toContain(`archon workflow abandon ${holder}`);
+  expect(text).toContain(`archon workflow resume --run ${holder}`);
+  expect(text).toContain(`archon workflow abandon --run ${holder}`);
 });
 
 test('an admitted start shows the execute command only when nobody runs it', () => {

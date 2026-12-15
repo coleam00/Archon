@@ -327,7 +327,7 @@ archon workflow run archon-deliver --adopt <run-id> "#42: the flaky test is out 
 
 ```bash
 archon workflow attention
-archon workflow respond <run-id> <choice> "why"                       # a paused run's question
+archon workflow answer --ref <ref> --choose <choice> --text "why"     # a paused run's question
 archon workflow answer --ref ask:<id> --choose <option> --text "why"   # an ask a finished run left on its item
 ```
 
@@ -498,7 +498,7 @@ Later changes:
   `concurrency.resources.<resource>` wins over the capacity a binding declares. Changing
   either takes effect for the next start; runs already holding a slot keep it.
 - To stop, remove the schedules and the webhook bindings, then
-  `archon workflow status` and `archon workflow cancel <run-id>` for runs in flight.
+  `archon workflow status` and `archon workflow cancel --run <run-id>` for runs in flight.
 
 ### 11. Verify the setup
 

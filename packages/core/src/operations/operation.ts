@@ -1,0 +1,518 @@
+/**
+ * An operator operation: one input schema, one result schema and a declared set of typed
+ * refusals, run by core and reached through every surface (CLI, HTTP, chat) as a translation.
+ * Each operation also carries its CLI and HTTP address as data, so a surface serves every
+ * operation on the table from that data and owns only its transport: the CLI exits 2 for
+ * every refusal and prints its code, the server maps each refusal's kind to a status.
+ *
+ * The operator table is `./operator-operations`; this module holds the shape every entry has
+ * and the parts every surface shares: input parsing, `input_invalid`, the outcome envelope.
+ */
+import type { RecordSurface } from '@archon/workflows/schemas/record-surface';
+import { z } from 'zod';
+import {
+  adminMay,
+  type NotPermittedRefusal,
+  type RoleOf,
+  type RunActor,
+} from './run-authorization';
+
+/**
+ * Why an operation did not do what was asked. `message` is for whoever reads it; `code` and
+ * the fields beside it are what a program branches on.
+ */
+export interface Refusal {
+  code: string;
+  message: string;
+}
+
+/** The input does not match the operation's schema; every operation can refuse it. */
+export const inputInvalidRefusalSchema = z.object({
+  code: z.literal('input_invalid'),
+  message: z.string(),
+});
+export type InputInvalidRefusal = z.infer<typeof inputInvalidRefusalSchema>;
+
+/**
+ * What a refusal means, with no transport in it: nothing has what the input names
+ * (`unknown`), the caller may not act (`forbidden`), the state refuses the request
+ * (`conflict`), the request does not fit (`invalid`), or part of the work was done or could
+ * not be done and the operator must act (`failed`), in which case the refusal says what was
+ * already done. A surface maps each kind to its own signal; the HTTP API to a status.
+ */
+export type RefusalKind = 'unknown' | 'forbidden' | 'conflict' | 'invalid' | 'failed';
+
+/**
+ * The refusals a family of operations can return: their schema, under one OpenAPI component
+ * name, the kind of each code, and what each kind used means for this family.
+ */
+export interface RefusalSet<R extends Refusal, K extends RefusalKind = RefusalKind> {
+  /** The OpenAPI component id of the refusal schema. */
+  name: string;
+  schema: z.ZodType<R>;
+  kinds: { readonly [C in R['code']]: K };
+  /** The API reference text for a kind the set uses. */
+  describe(kind: K): string;
+  /** A refusal of this set, checked against its code's variant. */
+  refuse<C extends R['code']>(
+    refusal: Extract<R, { code: C }>
+  ): RefusedOutcome<Extract<R, { code: C }>>;
+}
+
+/**
+ * Build a refusal set. Its schema must carry `input_invalid`, since every operation can
+ * refuse its input, and `kinds` must name a kind for every code.
+ */
+export function refusalSet<
+  R extends Refusal,
+  const Kinds extends { readonly [C in R['code']]: RefusalKind },
+>(definition: {
+  name: string;
+  schema: z.ZodType<R> &
+    (InputInvalidRefusal extends R ? unknown : 'the schema must include inputInvalidRefusalSchema');
+  kinds: Kinds;
+  described: { readonly [Kind in Kinds[keyof Kinds]]: string };
+}): RefusalSet<R, Kinds[keyof Kinds]> {
+  const { described, ...set } = definition;
+  return { ...set, describe: kind => described[kind], refuse: refusal => ({ ok: false, refusal }) };
+}
+
+export interface RefusedOutcome<R> {
+  ok: false;
+  refusal: R;
+}
+
+/** What an operation did: its result, or the refusal saying why not. */
+export type OperationOutcome<Result, R> = { ok: true; result: Result } | RefusedOutcome<R>;
+
+/**
+ * How a CLI flag carries one input key: a string, a boolean switch, a repeatable string
+ * that fills an array, a whole number written as text, or a repeatable `key=value` that fills
+ * a string map (the key ends at the first `=`).
+ */
+export type CliFlagKind = 'string' | 'boolean' | 'strings' | 'integer' | 'pairs';
+
+/**
+ * One input flag as an operation declares it: the kind its value parses as and the help row
+ * the CLI prints for it. A flag that takes a value names its placeholder, such as `<ref>`;
+ * a switch has none. A flag whose key every variant of the input requires is marked
+ * `required`, and only such a flag (`operationOver` checks the mark against the input type),
+ * so usage and help show which flags a call must give without reading the schema.
+ */
+export type CliInputFlag<K extends CliFlagKind = CliFlagKind> = (K extends 'boolean'
+  ? { kind: K; description: string }
+  : { kind: K; value: string; description: string }) & { required?: true };
+
+/** The flag kind that carries a value of type `V`; `never` when no flag can. */
+export type CliFlagOf<V> = V extends boolean
+  ? 'boolean'
+  : V extends string
+    ? 'string'
+    : V extends number
+      ? 'integer'
+      : V extends readonly string[]
+        ? 'strings'
+        : V extends Readonly<Record<string, string>>
+          ? 'pairs'
+          : never;
+
+/** The inputs a CLI flag can carry, as a surface that serves every entry reads them. */
+type FlaggedInput = Record<
+  string,
+  string | boolean | number | readonly string[] | Readonly<Record<string, string>>
+>;
+
+/**
+ * The keys of an input, and the value one key holds, read through each variant of a union
+ * input: `keyof` of a union is only the keys every variant shares.
+ */
+type InputKey<I> = I extends unknown ? keyof I & string : never;
+type InputValue<I, K extends string> = I extends unknown
+  ? K extends keyof I
+    ? I[K]
+    : never
+  : never;
+
+/** Whether every variant of input `I` requires key `K`, so a call must give its flag. */
+type Requires<I, K extends string> = [
+  I extends unknown
+    ? K extends keyof I
+      ? Partial<Pick<I, K>> extends Pick<I, K>
+        ? false
+        : true
+      : false
+    : never,
+] extends [true]
+  ? true
+  : false;
+
+/**
+ * How the CLI reaches an operation. The CLI derives the command's usage line and its help
+ * entry from this address, so neither is written beside it.
+ */
+export interface CliAddress<Input = FlaggedInput> {
+  /** The words after `archon` that name the command. */
+  command: readonly [string, string];
+  /**
+   * The flags that carry the input, each keyed by the input key it fills, with the kind its
+   * value's type allows and its help. The CLI spells a key's flag in kebab case
+   * (`includeClosed` is `--include-closed`), and parses, accepts and prints help for them
+   * from here; they, the mode flag, `--data-file`, `--as` when `takesAs` is set and the global
+   * flags are all the operation takes.
+   */
+  input: {
+    readonly [K in InputKey<Input>]?: CliInputFlag<CliFlagOf<NonNullable<InputValue<Input, K>>>>;
+  };
+  /**
+   * When the command has another mode, the input flag that selects this operation; it is
+   * selected by that flag or by `--data-file`. Absent: the command always runs it.
+   */
+  selectedBy?: InputKey<Input>;
+  /**
+   * Set when the operation records the declared name (`RunActor.declared`), so its command
+   * takes `--as`. Absent: the command refuses `--as` rather than take a name it would drop.
+   */
+  takesAs?: true;
+  /**
+   * When the command has another mode, a boolean flag that selects this operation and
+   * carries no input (`isolation cleanup --merged`). Only that flag selects it, ahead of any
+   * operation `selectedBy` or `--data-file` would select. It is never an input key.
+   */
+  modeFlag?: { flag: string; description: string };
+  /**
+   * What `--chat-project-id` does not apply to, and why, when an operation has more to say
+   * than the default: "this command: an operation's scope is its input."
+   */
+  noProjectScope?: string;
+}
+
+/**
+ * How the HTTP API reaches an operation. `path` and `names` are derived from the operation's
+ * resource and action (`./operation-names`); a declaration states only the rest.
+ */
+export interface OperationHttp {
+  method: 'get' | 'post';
+  path: string;
+  summary: string;
+  /** The OpenAPI component names of the operation's input and result. */
+  names: { input: string; result: string };
+  /** The error a 500 answers with when `run` throws. */
+  failure: string;
+}
+
+/**
+ * Who may use an operation. Everyone who reaches the install may read; the operator's own
+ * side (the CLI, a workflow node) may do everything; a signed-in user may act on a run they
+ * started, or on anything as an admin; what has no starter needs an admin.
+ *
+ * - `anyone`: everyone who reaches the install. Nothing is checked.
+ * - `runStarter`: the starter of the run it acts on, or an admin. Only the engine knows whose
+ *   run it is, so its own check refuses (`assertMayAct`) and the entry lists `not_permitted`
+ *   among the codes `run` returns; the table decides nothing a second time.
+ * - `admin`: the operator or an admin. `invokeOperation` checks it before the input is read,
+ *   so `run` never sees a caller who may not and lists no `not_permitted` among its codes.
+ */
+export type OperationPermission = 'anyone' | 'runStarter' | 'admin';
+
+/** What the table reads to check an `admin` entry's caller; `operationOver` adds it to its deps. */
+export interface PermissionDeps {
+  roleOf: RoleOf;
+}
+
+/**
+ * What an operation is, as plain data: its resource and action, the name derived from them,
+ * who may use it and its CLI and HTTP addresses. A surface that routes before it knows whether
+ * an operation is selected reads only this; the operation's implementation joins it by type
+ * (`operationOver`). It is the resolved form: `declareOperations` (`./operation-names`) fills
+ * in `name`, `cli.command` when the declaration states none, `http.path` and `http.names`.
+ */
+export interface OperationDeclaration {
+  resource: string;
+  action: string;
+  name: string;
+  permission: OperationPermission;
+  cli: CliAddress;
+  http: OperationHttp;
+}
+
+/**
+ * A result every surface carries whole: an object, which the CLI prints flat beside its
+ * `ok`, so it has no `ok` of its own.
+ */
+export type OperationResult = Record<string, unknown> & { ok?: never };
+
+export interface Operation<
+  Name extends string,
+  Deps,
+  Input,
+  Result extends OperationResult,
+  R extends Refusal,
+  Code extends R['code'],
+> {
+  name: Name;
+  input: z.ZodType<Input>;
+  result: z.ZodType<Result>;
+  /**
+   * The refusal set and every code `run` can return from it; `run` is checked against them.
+   * `input_invalid` comes before `run`, from `parseOperationInput`.
+   */
+  refusals: { set: RefusalSet<R>; codes: readonly Code[] };
+  cli: CliAddress<NoInfer<Input>>;
+  http: OperationHttp;
+  /**
+   * Whether `actor` may use the operation, checked before its input is read: the
+   * `not_permitted` refusal of an `admin` entry's caller who may not, else nothing.
+   * `operationOver` builds it from the declared permission.
+   */
+  admit(deps: Deps, actor: RunActor): Promise<NotPermittedRefusal | undefined>;
+  /** Unexpected failures still throw: a refusal is the caller's to act on, a throw is not. */
+  run(
+    deps: Deps,
+    input: NoInfer<Input>,
+    actor: RunActor,
+    via: RecordSurface
+  ): Promise<OperationOutcome<NoInfer<Result>, Extract<R, { code: NoInfer<Code> }>>>;
+}
+
+/**
+ * Any operation, as a surface that serves every entry sees it. `run` is a method, so its
+ * parameters compare bivariantly and every entry fits; a surface reaches one entry's own
+ * types through the helpers below.
+ */
+export interface AnyOperation extends OperationDeclaration {
+  input: z.ZodType;
+  result: z.ZodType;
+  refusals: { set: RefusalSet<Refusal>; codes: readonly string[] };
+  admit(deps: never, actor: RunActor): Promise<NotPermittedRefusal | undefined>;
+  run(
+    deps: never,
+    input: never,
+    actor: RunActor,
+    via: RecordSurface
+  ): Promise<OperationOutcome<OperationResult, Refusal>>;
+}
+
+/** An entry's deps: an `admin` entry's also carry the role the table checks. */
+type PermittedDeps<P extends OperationPermission, Deps> = P extends 'admin'
+  ? Deps & PermissionDeps
+  : Deps;
+
+/**
+ * How each permission admits a caller, typed against the deps an entry with it reads, so
+ * `operationOver` picks one by an entry's permission and its deps stay checked.
+ */
+type Admitter<P extends OperationPermission> = (
+  deps: PermittedDeps<P, unknown>,
+  actor: RunActor,
+  declaration: OperationDeclaration
+) => Promise<NotPermittedRefusal | undefined>;
+const admitters: { readonly [P in OperationPermission]: Admitter<P> } = {
+  anyone: async () => undefined,
+  // The engine refuses who did not start the run (`assertMayAct`).
+  runStarter: async () => undefined,
+  // A caller who cannot be looked up throws `UserLookupFailedError`: a failure, not a refusal.
+  admin: async (deps, actor, declaration) =>
+    (await adminMay(actor, deps.roleOf)) ? undefined : adminOnlyRefusal(declaration),
+};
+
+/**
+ * Whether the refusals fit the declared permission: only a `runStarter` entry's `run` returns
+ * `not_permitted`, from the engine's check, and it must list it. An `admin` entry is refused
+ * by the table before `run`, with `not_permitted` from its set; an `anyone` entry refuses no
+ * one.
+ */
+type PermissionRefusals<
+  P extends OperationPermission,
+  R extends Refusal,
+  Code,
+> = 'not_permitted' extends Code
+  ? P extends 'runStarter'
+    ? unknown
+    : 'only a runStarter entry lists not_permitted: the table refuses for an admin entry'
+  : P extends 'runStarter'
+    ? 'a runStarter entry lists not_permitted: the engine refuses who did not start the run'
+    : P extends 'admin'
+      ? NotPermittedRefusal extends R
+        ? unknown
+        : 'an admin entry needs a refusal set with notPermittedRefusalSchema'
+      : unknown;
+
+/**
+ * Operations whose `run` reads `Deps`: each joins a declaration to its implementation. The
+ * declaration's CLI address is checked against the implementation's input, its permission
+ * against the codes `run` returns, and the entry keeps the declaration's own type, so a
+ * table can require the declaration it was given. An `admin` entry's deps gain the
+ * `roleOf` the table reads. Curried, since `Deps` is given and the rest inferred.
+ */
+export function operationOver<Deps>() {
+  return <
+    const D extends OperationDeclaration,
+    Input,
+    Result extends OperationResult,
+    R extends Refusal,
+    Code extends R['code'],
+  >(
+    // A generic `D` gets no excess-property check, so a flag that is not an input key is
+    // refused explicitly. `Input` is bare here: wrapped in `NoInfer`, a union input's keys
+    // do not distribute, and every flag would be refused.
+    declaration: D & {
+      cli: CliAddress<NoInfer<Input>> & {
+        input: {
+          readonly [K in Exclude<keyof D['cli']['input'], InputKey<Input>>]: never;
+        } & {
+          // A flag is marked required exactly when every variant of the input requires its key.
+          readonly [K in keyof D['cli']['input'] & InputKey<Input>]?: Requires<
+            Input,
+            K
+          > extends true
+            ? { required: true }
+            : { required?: never };
+        };
+        // A mode flag carries no input, so it may not be named as an input key.
+        modeFlag?: {
+          flag: Exclude<NonNullable<D['cli']['modeFlag']>['flag'], InputKey<Input>>;
+        };
+      };
+    },
+    implementation: Omit<
+      Operation<D['name'], Deps, Input, Result, R, Code>,
+      keyof OperationDeclaration | 'admit'
+    > &
+      PermissionRefusals<D['permission'], R, Code>
+  ): Operation<D['name'], PermittedDeps<D['permission'], Deps>, Input, Result, R, Code> & D => {
+    const admit: Admitter<D['permission']> = admitters[declaration.permission];
+    return {
+      ...declaration,
+      ...implementation,
+      admit: (deps, actor) => admit(deps, actor, declaration),
+    };
+  };
+}
+
+type Run<Op extends AnyOperation> = Parameters<Op['run']>;
+type Outcome<Op extends AnyOperation> = Awaited<ReturnType<Op['run']>>;
+
+export type DepsOf<Op extends AnyOperation> = Run<Op>[0];
+export type InputOf<Op extends AnyOperation> = z.output<Op['input']>;
+export type ResultOf<Op extends AnyOperation> = Extract<Outcome<Op>, { ok: true }>['result'];
+/**
+ * Every refusal the operation can return through a surface: its declared ones,
+ * `input_invalid`, and for an `admin` entry the table's `not_permitted`.
+ */
+export type RefusalOf<Op extends AnyOperation> =
+  | Extract<Outcome<Op>, { ok: false }>['refusal']
+  | InputInvalidRefusal
+  | (Op['permission'] extends 'admin' ? NotPermittedRefusal : never);
+
+/** A table of operations, each under its own name. */
+export type OperationTable = Readonly<Record<string, AnyOperation>>;
+
+/** A table whose keys are checked by type against each entry's `name`. */
+export function operationTable<
+  const T extends { readonly [K in keyof T]: AnyOperation & { name: K } },
+>(table: T): T {
+  return table;
+}
+
+type Intersection<U> = (U extends unknown ? (u: U) => void : never) extends (i: infer I) => void
+  ? I
+  : never;
+
+/** What every operation of `T` reads: the intersection of their deps. */
+export type TableDeps<T extends OperationTable> = Intersection<DepsOf<T[keyof T]>>;
+
+/**
+ * `raw` as `operation`'s input, or the `input_invalid` refusal naming what does not match.
+ * Every surface parses through it, so a malformed input is refused the same way everywhere.
+ */
+export function parseOperationInput<Schema extends z.ZodType>(
+  operation: { input: Schema },
+  raw: unknown
+): { ok: true; input: z.output<Schema> } | RefusedOutcome<InputInvalidRefusal> {
+  const parsed = operation.input.safeParse(raw);
+  return parsed.success
+    ? { ok: true, input: parsed.data }
+    : { ok: false, refusal: inputInvalid(parsed.error) };
+}
+
+/** The `input_invalid` refusal for what an operation's input schema found wrong. */
+export function inputInvalid(error: z.ZodError): InputInvalidRefusal {
+  const message = error.issues
+    .map(issue => `${issue.path.join('.') || 'input'}: ${issue.message}`)
+    .join('; ');
+  return { code: 'input_invalid', message };
+}
+
+/**
+ * `operation`'s methods as its own types declare them. A surface that serves every entry
+ * holds it as a type parameter, so TypeScript reads `admit`, `run` and `input` through
+ * `AnyOperation`; an entry's methods take its own deps, and `run` what its `input` parses to,
+ * which this restores. Private: every surface runs an entry through `invokeOperation`.
+ */
+function ownMethods<Op extends AnyOperation>(
+  operation: Op
+): {
+  admit(deps: DepsOf<Op>, actor: RunActor): Promise<NotPermittedRefusal | undefined>;
+  run(
+    deps: DepsOf<Op>,
+    input: InputOf<Op>,
+    actor: RunActor,
+    via: RecordSurface
+  ): Promise<Outcome<Op>>;
+} {
+  return operation as never;
+}
+
+/**
+ * The refusal of a caller who may not use an `admin` entry, worded from its declaration so
+ * every surface and every entry says the same.
+ */
+export function adminOnlyRefusal(declaration: OperationDeclaration): NotPermittedRefusal {
+  return {
+    code: 'not_permitted',
+    message: `Only the operator or an admin can use \`archon ${declaration.cli.command.join(' ')}\`. An operator can grant admin with \`archon user role <user-id> admin\`.`,
+  };
+}
+
+/**
+ * Run `operation` for `actor`: the one way every surface runs an entry. It checks the
+ * declared permission first, so a caller who may not is refused before the input is read;
+ * then parses `raw` as the input, lets the surface `prepare` it (fill a default only the
+ * surface knows), and runs it. A caller who cannot be looked up on an `admin` entry throws
+ * `UserLookupFailedError`: not knowing who asks is a failure, never a refusal.
+ */
+export async function invokeOperation<Op extends AnyOperation>(
+  operation: Op,
+  deps: DepsOf<Op>,
+  raw: unknown,
+  actor: RunActor,
+  via: RecordSurface,
+  prepare?: (input: InputOf<Op>) => Promise<InputOf<Op>>
+): Promise<OperationOutcome<ResultOf<Op>, RefusalOf<Op>>> {
+  const own = ownMethods(operation);
+  const refused = await own.admit(deps, actor);
+  // Only an `admin` entry refuses here, and its refusals include `not_permitted`.
+  if (refused !== undefined) return { ok: false, refusal: refused as RefusalOf<Op> };
+  const parsed = parseOperationInput<Op['input']>(operation, raw);
+  if (!parsed.ok) return parsed;
+  const input = prepare === undefined ? parsed.input : await prepare(parsed.input);
+  return own.run(deps, input, actor, via);
+}
+
+/** The names of `table`'s entries. */
+export function operationNames<T extends OperationTable>(table: T): (keyof T & string)[] {
+  return Object.keys(table);
+}
+
+/**
+ * The deps a whole table reads, as what entry `name` reads. `TableDeps<T>` is the
+ * intersection of every entry's deps, so it is each entry's; TypeScript cannot see that
+ * through a key that is a type parameter.
+ */
+export function depsOf<T extends OperationTable, N extends keyof T>(
+  _table: T,
+  deps: TableDeps<T>,
+  _name: N
+): DepsOf<T[N]> {
+  return deps as DepsOf<T[N]>;
+}

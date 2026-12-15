@@ -86,13 +86,13 @@ describe.skipIf(process.platform === 'win32')('gh shim in a workflow run', () =>
         githubApp: {
           resolveInstallationToken: async () => 'ghs_expired_dispatch',
           installCliShim: installGitHubCliShim,
-          folderHasTokenReach: async () => false,
           installCredentialHelper: () => '/archon/bin/git-credential-archon',
         },
       },
       'codebase-1',
       undefined,
-      { envVars: { PATH: path, ARCHON_GIT_CREDENTIAL: CREDENTIAL } }
+      { envVars: { PATH: path, ARCHON_GIT_CREDENTIAL: CREDENTIAL } },
+      { unselectedGitHubGit: 'inherit' }
     );
     try {
       const { stdout, stderr } = await runSubprocess(
@@ -196,7 +196,7 @@ describe.skipIf(process.platform === 'win32')('gh shim in a workflow run', () =>
     const { exitCode, stdout, stderr } = await runGh('gh pr checks 7');
     expect(exitCode).toBe(1);
     expect(stdout).toBe('');
-    expect(stderr).toContain('git-credential-archon: curl to');
+    expect(stderr).toContain('git-credential-archon: server returned no token');
     expect(stderr).toContain('gh (archon shim): cannot refresh the GitHub App token');
     expect(stderr).not.toContain('ghs_');
   });

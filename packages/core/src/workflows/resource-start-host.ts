@@ -74,30 +74,20 @@ import {
   WORKFLOW_SOURCE_METADATA_KEY,
 } from '@archon/workflows/schemas/workflow-run';
 import { assertWorkflowRequirementsMet } from '@archon/workflows/utils/workflow-requirements';
-import type { RunModelOverrides } from '@archon/workflows/schemas/model-binding';
 import { startConfiguration } from './start-configuration';
-import type { WorkflowRunConfigInput } from '@archon/workflows/schemas/run-config';
+import { restartLaunchFields } from './run-restart';
 import { unsealWorkflowRunConfig } from '../config/run-config';
 import type { Codebase } from '../schemas/codebase';
 import type { WorkflowHost } from './host-store';
 import { registerRepository } from '../handlers/clone';
-import {
-  registeredProjectKeyForPath,
-  resolveCodebaseForPath,
-} from '../services/codebase-checkout-resolver';
+import { resolveCodebaseForPath } from '../services/codebase-checkout-resolver';
 import { startRunLiveOwner, type RunLiveOwner } from '../services/run-live-owner';
 import { handOffAdmitted, type StartedExecutor } from './start-executor';
 import { leaveForInstalledEngine } from './installed-engine-preparation';
 import { releaseQueuedLaunchSource } from './queued-launch-source';
-import { bindingSource, type BindingSource } from './trigger-files';
-import {
-  getTriggersPath,
-  launchProjectKey,
-  readStartFiles,
-  type RebuildReads,
-  type RebuiltStart,
-  type StartFiles,
-} from './run-ended';
+import { bindingSource, type BindingSource, type StartFiles } from './trigger-files';
+import { getTriggersPath, readStartFiles, type RebuiltStart } from './run-ended';
+import { rebuildReads, type RebuildReads } from './rebuild-reads';
 import { rebuildStart, startFile, type WaitingStart } from './waiting-start';
 import { createCodebaseChildResolver } from './child-isolation-resolver';
 import {
@@ -107,7 +97,11 @@ import {
   executionLaneOptions,
   handoffIsolation,
 } from './resource-start-lanes';
-import { resolveBindingInputs, selectStartedWorkflow } from './binding-workflow';
+import {
+  BindingStartsNothingError,
+  resolveBindingInputs,
+  selectStartedWorkflow,
+} from './binding-workflow';
 import { landingLane, withRecordedLanding } from './resource-start-landing';
 import {
   bindingItem,
@@ -151,18 +145,6 @@ function selectBindingWorkflow(
   const started = selectStartedWorkflow(launch, discovered);
   if ('workflow' in started) return started.workflow;
   throw new BindingStartsNothingError(started.refused);
-}
-
-/**
- * The binding names a workflow it cannot start, such as one its project no longer has. When
- * the file that made the start is known (`FollowedStart.source`), the refusal names it, this
- * reason and its fix; the text holds only names and paths, as `trigger check` prints.
- */
-class BindingStartsNothingError extends Error {
-  constructor(readonly problem: string) {
-    super(`The binding starts nothing: ${problem}.`);
-    this.name = 'BindingStartsNothingError';
-  }
 }
 
 async function assertBindingRequirements(
@@ -245,9 +227,9 @@ async function prepareBinding(
   intent: ResourceStartBindingIntent,
   identity: BindingIdentity,
   item: WorkflowItem | null,
-  runConfig: WorkflowRunConfigInput | undefined,
-  models: RunModelOverrides | undefined
+  { runConfig, models, replay }: Awaited<ReturnType<typeof startConfiguration>>
 ): Promise<PreparationResult> {
+  const restarted = restartLaunchFields(intent.startOverrides?.restart);
   const cwd = await canonicalPath(intent.launch.cwd);
   return await withCapturedSource(async owner => {
     const codebase = await findOrRegisterCodebase(host, cwd);
@@ -265,7 +247,7 @@ async function prepareBinding(
     // lane is refused here, before the read, when it would have no worktree to cut.
     let lane: BindingLane | { prHeadOf: PrHeadRunMetadata['pr'] };
     if (intent.checkoutFrom) {
-      const chosen = handoffIsolation(intent.checkoutFrom, workflow, codebase);
+      const chosen = handoffIsolation(intent.checkoutFrom, workflow, codebase, restarted.lane);
       lane = {
         isolation: chosen.isolation,
         handoff: { ...intent.checkoutFrom, lane: chosen.lane },
@@ -285,15 +267,14 @@ async function prepareBinding(
 
     source = await finalizeWorkflowSource(host.deps, source, { cwd, codebaseId: codebase.id });
     owner.hold(source);
-    const origin: ResourceStartRunMetadata = {
-      receiptId: identity.receiptId,
-      bindingId: identity.bindingId,
-    };
+    const { receiptId, bindingId } = identity;
+    const origin: ResourceStartRunMetadata = { receiptId, bindingId };
     const preparedAi = await prepareRunAiConfiguration(host.deps, workflow, cwd, {
       configRoot: preparedSourceConfigRoot(source, cwd),
       codebaseId: codebase.id,
       userId: intent.runAsUserId,
       runConfig,
+      ...replay,
       ...(models === undefined
         ? {}
         : { modelOverrideLayer: { kind: 'raw' as const, overrides: models } }),
@@ -311,19 +292,21 @@ async function prepareBinding(
         workflow_name: workflow.name,
         origin: { userId: intent.runAsUserId },
         codebase_id: codebase.id,
-        // Provenance is `metadata.resource_start`; a trigger supplies no user message.
-        user_message: '',
-        metadata: bindingRunMetadata(
-          workflow,
-          preparedWorkflowSourceRecord(source),
-          origin,
-          inputs,
-          preparedAi,
-          chosen
-        ),
+        ...restarted.run,
+        metadata: {
+          ...bindingRunMetadata(
+            workflow,
+            preparedWorkflowSourceRecord(source),
+            origin,
+            inputs,
+            preparedAi,
+            chosen
+          ),
+          ...restarted.metadata,
+        },
         ...(isolation.kind === 'in-place' ? { working_path: cwd } : {}),
       },
-      execution: { cwd, conversationId: `trigger-${source.runId}`, isolation },
+      execution: { cwd, conversationId: `${restarted.cause}-${source.runId}`, isolation },
     };
 
     const disposition = await host.deps.store.completeStartBindingPreparation({
@@ -367,10 +350,10 @@ async function prepareClaimedBinding(
       throw new Error('The configured run-as user no longer exists.');
     }
     stage = 'run_configuration';
-    const found = await bindingItem(host, intent, identity.receiptId);
-    const { runConfig, models } = await startConfiguration(intent, found);
+    const place = await bindingItem(host, intent, identity.receiptId);
+    const configuration = await startConfiguration(host.deps.store, intent, place);
     stage = 'launch_preparation';
-    return await prepareBinding(host, intent, identity, found?.item ?? null, runConfig, models);
+    return await prepareBinding(host, intent, identity, place?.item ?? null, configuration);
   } catch (error) {
     if (host.engineChanged?.())
       return await leaveForInstalledEngine(
@@ -380,10 +363,9 @@ async function prepareClaimedBinding(
         error
       );
     // Unknown failures are not an implicit retry policy; the receipt stays inspectable.
-    // Configuration and provider errors can contain secret values, so persist the
-    // failed boundary, not the exception text. A forge refusal and a missing file setting
-    // are the exceptions: they hold only remote names, typed reasons, project configuration
-    // and text written to be shown. The original cause reaches the caller.
+    // Configuration and provider errors can contain secret values, so the refusal stores the
+    // error's text only with them masked (`preparationRefusal`). The original cause reaches
+    // the caller.
     try {
       const binding =
         error instanceof BindingStartsNothingError && source !== undefined
@@ -536,15 +518,6 @@ function followPass(host: ResourceStartHost, holds: Holds): FollowPass {
     holds,
     files: () => (files ??= readStartFiles(getTriggersPath())),
     reads: rebuildReads(host),
-  };
-}
-
-/** How a rebuild on this host reads a start's recorded cause, as of now. */
-export function rebuildReads(host: Pick<ResourceStartHost, 'deps' | 'records'>): RebuildReads {
-  return {
-    store: host.deps.store,
-    projectKeyOf: launchProjectKey(cwd => registeredProjectKeyForPath(cwd, host.records.codebases)),
-    now: new Date(),
   };
 }
 

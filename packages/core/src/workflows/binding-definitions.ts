@@ -28,6 +28,7 @@ import {
 import type { WorkflowHost } from './host-store';
 import { LandingBranchRefusedError } from './item-landing';
 import { prepareLaunchBase, remoteReadEnv } from './launch-base';
+import type { StartItemPlace } from './start-configuration';
 
 /**
  * Capture a binding's definitions by the rule in `bindingDefinitionsPlan`, with the item's
@@ -127,23 +128,23 @@ async function preparedLanding(
 
 /**
  * The item a binding start is on: the one admission's `namedItem` writes the run onto,
- * the binding's key, else the receipt's, in the project of the launch cwd, with its runs.
- * Null for a start on no item or an item not written yet.
+ * the binding's key, else the receipt's, in the project of the launch cwd. `item` is null
+ * while the item is not written yet. Null for a start on no item, or in a project not
+ * registered yet.
  */
 export async function bindingItem(
   host: WorkflowHost,
   intent: ResourceStartBindingIntent,
   receiptId: string
-): Promise<Awaited<ReturnType<WorkflowHost['deps']['store']['getItemRuns']>>> {
+): Promise<StartItemPlace | null> {
   const itemKey = intent.itemKey ?? (await host.deps.store.getStartReceipt(receiptId))?.itemKey;
   if (!itemKey) return null;
   // No registered project means no item yet: admission registers it and writes the item new.
   const { codebase } = await resolveCodebaseForPath(intent.launch.cwd, host.records.codebases);
   if (!codebase) return null;
-  return await host.deps.store.getItemRuns(
-    projectKeyForCodebase(codebase, codebase.default_cwd),
-    itemKey
-  );
+  const projectKey = projectKeyForCodebase(codebase, codebase.default_cwd);
+  const found = await host.deps.store.getItemRuns(projectKey, itemKey);
+  return { projectKey, key: itemKey, item: found?.item ?? null };
 }
 
 /**

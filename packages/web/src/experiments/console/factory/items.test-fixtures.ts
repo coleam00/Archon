@@ -58,6 +58,7 @@ export function itemOn(
     links: [],
     merged: null,
     landing: null,
+    runConfig: null,
     priority: null,
     ended: null,
     workOrder: null,

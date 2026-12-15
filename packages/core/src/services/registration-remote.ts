@@ -31,13 +31,12 @@ export async function registrationRemotes(path: string): Promise<{
     );
   });
   const selected = config.worktree?.remote ?? (await getDefaultRemote(toRepoPath(path)));
-  if (selected) return { selected, names: [] };
   const { stdout } = await execFileAsync('git', ['-C', path, 'remote']);
   const names = stdout
     .split(/\r?\n/)
     .map(name => name.trim())
     .filter(Boolean);
-  return { selected: null, names };
+  return { selected: selected ?? null, names };
 }
 
 export async function effectiveRegistrationUrl(
@@ -145,6 +144,16 @@ export async function assertSavedCheckoutRemote(
   if (!target) return;
   if (isManagedSource && (await readdir(checkout)).length === 0) return;
   await assertCheckoutRemote(checkout, remoteUrl, isManagedSource);
+}
+
+/**
+ * True when a registered checkout cannot be found at its path (ENOENT). A deleted checkout
+ * and one on a volume that is not mounted look the same, so the refusal it leads to names
+ * both. Any other inspection failure (permissions, ENOTDIR) answers false: such a checkout
+ * is treated as live.
+ */
+export async function isCheckoutMissing(path: string): Promise<boolean> {
+  return (await inspectPath(path).catch(() => undefined)) === null;
 }
 
 /** Null only when the path is confirmed absent; any other inspection failure throws. */
@@ -295,17 +304,40 @@ async function remoteIdentityOwner<T extends RemoteOwnerCandidate>(
   return owners[0] ?? null;
 }
 
-/** The refusal of a checkout whose remote `owner` already holds, with the way out. */
+/**
+ * The refusal of a checkout whose remote `owner` already holds, with the way out. `missing`
+ * is {@link isCheckoutMissing} for the owner's checkout. A missing owner may be on a volume
+ * that is not mounted, a linked worktree an older version stored, or another project that
+ * shares one of this checkout's remotes (a fork's upstream), so its refusal names every
+ * repair. The two commands are slash commands on the SQL store; restoring the checkout is
+ * the repair the file store has.
+ */
 export function remoteOwnedError(
   owner: Codebase,
-  registeredPath: string
+  registeredPath: string,
+  missing: boolean
 ): ProjectRegistrationError {
+  const name = quoteCommandArg(owner.name);
+  if (missing) {
+    return new ProjectRegistrationError(
+      // Each command stands on its own line so it pastes without sentence punctuation.
+      `Project "${owner.name}" is registered at ${owner.default_cwd}, which cannot be found.\n` +
+        'If it is on a volume that is not mounted, mount it and retry.\n' +
+        'If this checkout is that project moved, run:\n' +
+        `  /update-project ${name} ${quoteCommandArg(registeredPath)}\n` +
+        'If it is a different project (for example the upstream of a fork), remove the ' +
+        'registration and register again:\n' +
+        `  /remove-project ${name}\n` +
+        'A CLI install that uses the file store has neither command: restore a checkout of ' +
+        `that project at ${owner.default_cwd} instead.`
+    );
+  }
   return new ProjectRegistrationError(
     `Project "${owner.name}" is already registered at ${owner.default_cwd}, ` +
       `a different clone of the same remote than ${registeredPath}. Two clones of one remote ` +
       'cannot be separate projects: use worktrees for parallel checkouts (`git worktree add` ' +
       `from ${owner.default_cwd}, or run workflows with --branch). If this checkout ` +
-      `replaces the registered one, run /update-project ${quoteCommandArg(owner.name)} ` +
+      `replaces the registered one, run /update-project ${name} ` +
       quoteCommandArg(registeredPath)
   );
 }

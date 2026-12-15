@@ -166,6 +166,7 @@ function source(world: World = {}): ItemWindowSource {
           ? { type: 'degraded', reason: 'merge_unreadable', itemId }
           : null,
       getItemLanding: async () => null,
+      getItemRunConfig: async () => null,
       getItemPriority: async () => null,
       getHoldingItemEnd: async () => null,
       listItemLinks: async itemId =>

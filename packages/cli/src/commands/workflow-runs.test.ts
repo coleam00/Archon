@@ -1,4 +1,6 @@
 import { runThroughput, throughputAcrossRuns } from '@archon/workflows/throughput';
+import type { RunStartOrigin } from '@archon/workflows/schemas/resource-start';
+import { startOriginText } from '@archon/workflows/schemas/start-origin-text';
 import {
   printListedRunThroughput,
   printModelThroughput,
@@ -764,6 +766,25 @@ describe('workflowRunsCommand', () => {
       }
     });
 
+    it('words every cause kind as the shared formatter does, which the console is served', async () => {
+      const run = '1a2b3c4d-5e6f-7a8b-9c0d-1e2f3a4b5c6d';
+      const origins: RunStartOrigin[] = [
+        { bindingId: 'b', cause: { kind: 'run_ended', runId: run, sourceInstanceId: 'b' } },
+        { bindingId: 'b', cause: { kind: 'run_failed', runId: run, sourceInstanceId: 'b' } },
+        { bindingId: 'b', cause: { kind: 'asks_settled', runId: run } },
+        { bindingId: 'b', cause: { kind: 'run_fired', runId: run, node: null } },
+        { bindingId: 'b', cause: { kind: 'run_fired', runId: run, node: 'plan.fire' } },
+        { bindingId: 'b', cause: { kind: 'receipt', receiptId: 'r', sourceInstanceId: 'cron' } },
+      ];
+      const { rows } = await listing(
+        origins.map((origin, n) =>
+          listedRun(`run-${String(n)}`, 'review', null, { start_origin: origin })
+        )
+      );
+      for (const [n, origin] of origins.entries())
+        expect(rowOf(rows, `run-${String(n)}`)).toContain(`review · ${startOriginText(origin)}  (`);
+    });
+
     it('names the item in --json as `item` only, dropping the joined item_key', async () => {
       // Dashboard rows carry the joined `item_key`; echoing it beside `item` would leave a
       // run named after its item read failed.
@@ -857,6 +878,7 @@ describe('workflowRunsCommand', () => {
               kind: 'attention',
               waitingSince: '2026-09-27T09:00:01.000Z',
               message: 'Check the plan',
+              pauseId: 'p1',
             },
           },
           completed_at: null,
@@ -923,7 +945,7 @@ describe('workflowRunsCommand', () => {
       expect(parsed.runs[1]?.nodes).toEqual([]);
     });
 
-    it("carries each run's attention: a gate awaits a response, an attention wait its answer", async () => {
+    it("carries each run's attention: an old gate needs the operator, an attention wait its answer", async () => {
       const eventsSpy = await listOnce();
       eventsSpy.mockResolvedValueOnce(new Map());
 
@@ -936,17 +958,17 @@ describe('workflowRunsCommand', () => {
         runs: Array<{ attention: Record<string, unknown> | null }>;
       };
       expect(parsed.runs[0]?.attention).toEqual({
-        kind: 'awaiting_response',
+        kind: 'unreadable',
         runId: 'run-gate',
-        respondTo: { runId: 'run-gate', nodeId: 'approve' },
-        occurrence: 'legacy:approve',
-        message: 'Ship it?',
+        reason: 'removed_approval_gate',
+        detail: expect.any(String),
       });
       expect(parsed.runs[1]?.attention).toEqual({
         kind: 'attention',
         runId: 'run-wait',
         nodeId: 'plan',
-        occurrence: 'legacy:plan',
+        occurrence: 'p1',
+        ref: 'run-wait:p1',
         message: 'Check the plan',
         form: 'message',
         options: [],

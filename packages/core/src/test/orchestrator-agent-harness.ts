@@ -25,13 +25,11 @@ import {
   mockCreateWorkflowEvent,
   mockDeactivateSession,
   mockDeleteCodebase,
-  mockDetachConversationProject,
   mockListResumableRunsByParentConversation,
   mockFindWorkflowRunsByIdPrefix,
   mockGetActiveSession,
   mockGetCodebase,
   mockGetCodebaseEnvVars,
-  mockGetConversationByPlatformId,
   mockGetOrCreateConversation,
   mockGetPausedWorkflowRun,
   mockGetRecentWorkflowResultMessages,
@@ -43,13 +41,14 @@ import {
   mockRegisterFolder,
   mockRegisterRepository,
   mockRepairCodebaseRegistration,
-  mockResolveAndCancelApprovalGate,
-  mockResolveApprovalGate,
   mockResumedEnvironment,
   mockStoredProviderCredentials,
   mockTransitionSession,
   mockUpdateCodebase,
   mockUpdateConversation,
+  conversationsModuleMock,
+  mockBindConversationCheckout,
+  mockSelectConversationProject,
   mockUpdateSession,
   mockUpdateWorkflowRun,
   mockCancelWorkflowRun,
@@ -143,7 +142,6 @@ export const mockCaptureWorkflowNoMatch = mock<typeof Paths.captureWorkflowNoMat
   () => undefined
 );
 export const mockCaptureChatTurn = mock<typeof Paths.captureChatTurn>(() => undefined);
-export const mockCaptureApprovalResolved = mock(() => undefined);
 // The one canonicalizer every `default_cwd` writer resolves through (#2927).
 // Tests below derive their expected path from it rather than from a POSIX
 // literal: it makes a path absolute, and on Windows `resolve('/path')` is
@@ -155,7 +153,6 @@ mock.module('@archon/paths', () => ({
   BUNDLED_VERSION: 'test',
   getProjectStoragePaths,
   resolveProjectStorageKey,
-  captureApprovalResolved: mockCaptureApprovalResolved,
   createLogger: mock(() => mockLogger),
   getArchonWorkspacesPath: mock(() => '/home/test/.archon/workspaces'),
   ensureArchonWorkspacesPath: mockEnsureArchonWorkspacesPath,
@@ -166,14 +163,7 @@ mock.module('@archon/paths', () => ({
   captureCodebaseRegistered: mock(() => undefined),
 }));
 
-mock.module('../db/conversations', () => ({
-  getOrCreateConversation: mockGetOrCreateConversation,
-  getConversationByPlatformId: mockGetConversationByPlatformId,
-  getConversationById: async (id: string) => makeConversation({ id }),
-  detachConversationProject: mockDetachConversationProject,
-  updateConversation: mockUpdateConversation,
-  touchConversation: mock(() => Promise.resolve()),
-}));
+mock.module('../db/conversations', () => conversationsModuleMock);
 mock.module('../db/codebases', () => ({
   getCodebase: mockGetCodebase,
   listCodebases: mockListCodebases,
@@ -471,6 +461,7 @@ export const mockCreateWorkflowRun = mock<
 );
 
 mock.module('../workflows/store-adapter', () => ({
+  registeredGitHubAppAuth: () => null,
   createWorkflowDeps: mock(() => ({
     providers: providerRegistry,
     store: {
@@ -513,8 +504,6 @@ mock.module('../db/workflows', () => ({
   updateWorkflowRun: mockUpdateWorkflowRun,
   cancelWorkflowRun: mockCancelWorkflowRun,
   cancelResumableRunsForConversation: mockCancelResumableRunsForConversation,
-  resolveApprovalGate: mockResolveApprovalGate,
-  resolveAndCancelApprovalGate: mockResolveAndCancelApprovalGate,
   findWorkflowRunsByIdPrefix: mockFindWorkflowRunsByIdPrefix,
   listDashboardRuns: mockListDashboardRuns,
   WorkflowNotResumableError: MockWorkflowNotResumableError,
@@ -769,8 +758,6 @@ export function resetDispatchMocks(): void {
   mockUpdateWorkflowRun.mockImplementation(() => Promise.resolve());
   mockCancelWorkflowRun.mockClear();
   mockCancelResumableRunsForConversation.mockClear();
-  mockResolveApprovalGate.mockClear();
-  mockResolveApprovalGate.mockImplementation(() => Promise.resolve({ resolved: true }));
   mockHandleCommand.mockReset();
   mockHandleCommand.mockImplementation(realHandleCommand);
   mockStartWorkflow.mockClear();
@@ -786,6 +773,8 @@ export function resetDispatchMocks(): void {
   });
   mockResolveWorkflowAdoption.mockClear();
   mockUpdateConversation.mockClear();
+  mockBindConversationCheckout.mockClear();
+  mockSelectConversationProject.mockClear();
   mockResolveWorkflowSourceRoot.mockClear();
   mockResolveWorkflowSourceRoot.mockResolvedValue(undefined);
   mockDiscoverWorkflowsWithConfig.mockReset();

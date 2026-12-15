@@ -1,0 +1,106 @@
+/**
+ * A new operation gets its HTTP route and OpenAPI from its table entry alone: the `echo`
+ * fixture has no code in the server, and is served at its address with its refusals'
+ * statuses and its refusal set's error component.
+ */
+import { describe, expect, spyOn, test } from 'bun:test';
+import { echoOperations } from '@archon/core/operations/operation.test-fixture';
+import { operatorOperations, type OperatorDeps } from '@archon/core/operations/operator-operations';
+import { OpenAPIHono } from '@hono/zod-openapi';
+import { httpSurface, operationApp } from '../test-support/operation-surface';
+import { registerApiRoutes } from './api';
+import { validationErrorHook } from './openapi-defaults';
+
+describe('an operation the server has no code for', () => {
+  test('answers its result, its typed refusal and its input refusal', async () => {
+    // The surface checks each refusal's status against its kind and its body's `error`.
+    const surface = httpSurface(echoOperations, operationApp(echoOperations, {}), {
+      echo_refused: 409,
+      input_invalid: 400,
+    });
+    expect(await surface.call('testEcho', { value: 'x' })).toEqual({
+      ok: true,
+      result: { value: 'x' },
+    });
+    expect(await surface.call('testEcho', { value: 'no' })).toEqual({
+      ok: false,
+      refusal: { code: 'echo_refused', message: "The echo refuses 'no'." },
+    });
+    expect(await surface.call('testEcho', { value: '' })).toMatchObject({
+      ok: false,
+      refusal: { code: 'input_invalid' },
+    });
+  });
+
+  // A body the client left out, with no Content-Type, is validated like any other: it never
+  // reaches `run` as an unchecked `{}`.
+  test('refuses a POST with no body as input_invalid, and documents the body as required', async () => {
+    const app = operationApp(echoOperations, {});
+    const response = await app.request('/api/test/echo', { method: 'POST' });
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({ refusal: { code: 'input_invalid' } });
+    const document = app.getOpenAPIDocument({
+      openapi: '3.0.0',
+      info: { title: 'Echo', version: '1' },
+    });
+    expect(document.paths?.['/api/test/echo']?.post?.requestBody).toMatchObject({ required: true });
+  });
+
+  test('is in the OpenAPI document with its statuses and its refusal component', () => {
+    const document = operationApp(echoOperations, {}).getOpenAPIDocument({
+      openapi: '3.0.0',
+      info: { title: 'Echo', version: '1' },
+    });
+    const route = document.paths?.['/api/test/echo']?.post;
+    expect(route?.summary).toBe('Echo a value');
+    expect(Object.keys(route?.responses ?? {}).sort()).toEqual(['200', '400', '409', '415', '500']);
+    expect(route?.responses['409']).toEqual({
+      description: 'The echo refused this value',
+      content: {
+        'application/json': { schema: { $ref: '#/components/schemas/TestRefusalError' } },
+      },
+    });
+    expect(document.components?.schemas).toHaveProperty('TestRefusal');
+  });
+});
+
+test('an attention read whose store fails answers 500 with its own message', async () => {
+  const run = spyOn(operatorOperations.attentionGet, 'run').mockRejectedValue(
+    new Error('store down')
+  );
+  try {
+    // `run` is stubbed, so nothing reads the deps.
+    const app = operationApp(operatorOperations, {} as OperatorDeps);
+    const response = await app.request('/api/attention/get?ref=ask:a1');
+    expect(response.status).toBe(500);
+    expect(await response.json()).toEqual({ error: 'Failed to get the attention item' });
+  } finally {
+    run.mockRestore();
+  }
+});
+
+test('the API serves the capacity operations over the drain the server gives it', async () => {
+  const refusal = { code: 'config_refused', message: 'Not here.' } as const;
+  const set = spyOn(operatorOperations.capacitySet, 'run').mockImplementation(async () => ({
+    ok: false,
+    refusal,
+  }));
+  try {
+    const drainQueuedStarts = async () => ({ hostIds: ['server-host'], failures: [] });
+    const app = new OpenAPIHono({ defaultHook: validationErrorHook });
+    // `run` is stubbed, so nothing reads the store or the config; registration reads neither.
+    registerApiRoutes(app, {} as never, {} as never, undefined, undefined, {}, undefined, {
+      drainQueuedStarts,
+    });
+    const response = await app.request('/api/capacity/set', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ resource: 'checks', limit: 2 }),
+    });
+    expect(response.status).toBe(409);
+    expect(set.mock.calls[0]?.[1]).toEqual({ resource: 'checks', limit: 2 });
+    expect(set.mock.calls[0]?.[0].drainQueuedStarts).toBe(drainQueuedStarts);
+  } finally {
+    set.mockRestore();
+  }
+});

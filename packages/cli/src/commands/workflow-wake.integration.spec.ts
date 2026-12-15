@@ -1,6 +1,6 @@
 // @archon-test-isolated
 /**
- * A cold continuation host: `workflow wake`, `signal`, `answer` and `respond` continue a
+ * A cold continuation host: `workflow wake`, `signal` and `answer` continue a
  * run another host paused, from the store and the run's captured workflow source alone.
  *
  * The seed pauses a run with its own engine and owner, then rewrites the live workflow
@@ -40,9 +40,9 @@ import { currentProcessOwner } from '@archon/paths/process-owner';
 import { InProcessWorkflowEngine } from '@archon/workflows/in-process-engine';
 import { prepareWorkflowSource } from '@archon/workflows/run-source';
 import { discoverWorkflowsWithConfig } from '@archon/workflows/workflow-discovery';
-import { captureWorkflowCommand } from '../test-support/command';
+import { captureCli, captureWorkflowCommand } from '../test-support/command';
 import { spyOnJsonStdout } from '../test-support/workflow-harness-output';
-import { workflowAnswerCommand, workflowRespondCommand } from './workflow-control';
+import { operatorOperationCommand } from './operator-operations';
 import { workflowContinuationCommand } from './workflow-continuations';
 
 const roots: string[] = [];
@@ -121,7 +121,7 @@ async function command(
 
 async function wake(f: Fixture): Promise<{ exitCode: number; doc: Record<string, unknown> }> {
   const { exitCode, docs, stderr } = await command(f, host =>
-    workflowContinuationCommand(host, 'wake', [], { json: true })
+    workflowContinuationCommand(host, [], { json: true })
   );
   expect(docs, stderr).toHaveLength(1);
   return { exitCode, doc: docs[0] ?? {} };
@@ -211,7 +211,7 @@ async function seed(first: string, second = ''): Promise<Fixture> {
   return fixture;
 }
 function metadata(f: Fixture): {
-  wait: { resumeAt: string; pauseId: string; signaledAt?: string };
+  wait: { resumeAt: string; pauseId: string; signaledAt?: string; payload?: unknown };
   continuation_retry_at?: string;
   continuation_given_up?: { reason?: string };
   workflow_source: { root: string };
@@ -251,6 +251,23 @@ function moveToCheckout(f: Fixture, path: string): ReturnType<typeof registerChe
 /** Put a deferred continuation's retry time in the past, instead of sleeping until it. */
 function pastRetry(f: Fixture): void {
   setMetadata(f, '$.continuation_retry_at', new Date(Date.now() - 1000).toISOString());
+}
+
+/** The structured output node `nodeId` of the fixture's run completed with. */
+function nodeOutput(f: Fixture, nodeId: string): unknown {
+  const db = openReadOnly(join(f.home, 'archon.db'));
+  try {
+    const data = db
+      .query<{ data: string }, [string]>(
+        "SELECT data FROM remote_agent_workflow_events WHERE event_type = 'node_completed' AND step_name = ? ORDER BY created_at DESC LIMIT 1"
+      )
+      .get(nodeId)?.data;
+    if (data === undefined) return undefined;
+    const { node_output: output } = JSON.parse(data) as { node_output?: unknown };
+    return typeof output === 'string' ? (JSON.parse(output) as unknown) : output;
+  } finally {
+    db.close();
+  }
 }
 
 function events(f: Fixture, type: string): number {
@@ -293,8 +310,8 @@ describe('cold CLI continuation host', () => {
     // proof (core/src/db/workflows.resume-cas.integration.test.ts).
     const { docs, stderr } = await command(f, async host => {
       const codes = await Promise.all([
-        workflowContinuationCommand(host, 'wake', [], { json: true }),
-        workflowContinuationCommand(host, 'wake', [], { json: true }),
+        workflowContinuationCommand(host, [], { json: true }),
+        workflowContinuationCommand(host, [], { json: true }),
       ]);
       expect(codes).toEqual([0, 0]);
       return 0;
@@ -365,28 +382,6 @@ describe('cold CLI continuation host', () => {
     }, 30_000);
   }
 
-  test('an answer recorded without resuming is continued by the next wake', async () => {
-    const f = await seed(
-      '    approval:\n      message: Continue?\n      decisions:\n        - id: approve\n        - id: reject'
-    );
-    const id = row(f).id;
-    const before = await wake(f);
-    expect(before.exitCode).toBe(0);
-    expect(before.doc.accepted).toBe(0);
-    // `--json` records the answer and returns; it never continues the run itself.
-    const answered = await command(f, host =>
-      workflowRespondCommand(host, id, 'approve', 'ship it', true, f.project)
-    );
-    expect(answered.exitCode, JSON.stringify(answered.docs)).toBe(0);
-    expect(row(f).status).toBe('paused');
-    const woken = await wake(f);
-    expect(woken.exitCode).toBe(0);
-    expect(woken.doc.accepted).toBe(1);
-    expect(row(f).status).toBe('completed');
-    expect(readFileSync(join(f.project, 'marker'), 'utf8')).toBe(FROZEN);
-    expect((await wake(f)).doc.accepted).toBe(0);
-  }, 30_000);
-
   for (const { form, options, refused, choose, reads, recorded } of [
     {
       form: 'message',
@@ -430,20 +425,23 @@ describe('cold CLI continuation host', () => {
       const occurrence = metadata(f).wait.pauseId;
       const answer = (pause: string, chosen: string[], text?: string) =>
         command(f, host =>
-          workflowAnswerCommand(host, id, pause, { choose: chosen }, text, true, f.project)
+          operatorOperationCommand(
+            host,
+            'attentionAnswer',
+            { ref: `${id}:${pause}`, choose: chosen, ...(text === undefined ? {} : { text }) },
+            true,
+            process.env
+          )
         );
-      // A refused `--json` answer reports `ok: false`, like every answering command.
+      // A refused `--json` answer reports `ok: false` with its typed refusal.
       const bad = await answer(occurrence, refused);
-      expect(bad.docs).toMatchObject([{ ok: false }]);
-      expect(bad.exitCode).toBe(1);
+      expect(bad.docs).toMatchObject([{ ok: false, refusal: { code: 'answer_invalid' } }]);
+      expect(bad.exitCode).toBe(2);
       const stale = await answer('stale', choose);
       expect(stale.docs).toMatchObject([
-        {
-          ok: false,
-          error: expect.stringContaining(`It is now awaiting occurrence '${occurrence}'`),
-        },
+        { ok: false, refusal: { code: 'item_moved', movedTo: `${id}:${occurrence}` } },
       ]);
-      expect(stale.exitCode).toBe(1);
+      expect(stale.exitCode).toBe(2);
       expect(row(f).status).toBe('paused');
       expect(events(f, 'wait_answered')).toBe(0);
 
@@ -459,67 +457,71 @@ describe('cold CLI continuation host', () => {
     }, 60_000);
   }
 
-  test('signals an exact event, rejects its stale occurrence, then completes the next one', async () => {
+  test('signals an event wait by its ref and continues it at once, and refuses the stale ref', async () => {
     const f = await seed(
       '    wait:\n      event: ready\n      deadline_ms: 60000',
       '  - id: second\n    depends_on: [first]\n    wait:\n      event: ready\n      deadline_ms: 60000\n'
     );
     const id = row(f).id;
-    const first = metadata(f).wait.pauseId;
-    const signal = (occurrence: string) =>
-      command(f, host =>
-        workflowContinuationCommand(host, 'signal', [id], {
-          event: 'ready',
-          occurrence,
-          data: '{"answer":42}',
-          json: true,
-        })
-      );
-    const a = await signal(first);
-    expect(a.exitCode, a.stderr).toBe(0);
-    expect(a.docs).toMatchObject([
-      { ok: true, signaled: true, accepted: 1, outcomes: [{ status: 'paused' }] },
-    ]);
-    const second = metadata(f).wait.pauseId;
+    const first = `${id}:${metadata(f).wait.pauseId}`;
+    const input = (ref: string) => {
+      const file = join(f.root, 'signal.json');
+      writeFileSync(file, JSON.stringify({ ref, data: { answer: 42 } }));
+      return file;
+    };
+    // Through the CLI's own argument parsing and dispatch, as an operator types it.
+    const a = await captureCli(
+      ['workflow', 'signal', '--data-file', input(first), '--json', '--cwd', f.project],
+      { ARCHON_HOME: f.home, ...HOST_ENV }
+    );
+    expect(a.status, a.output).toBe(0);
+    expect(JSON.parse(a.stdout)).toMatchObject({
+      ok: true,
+      ref: first,
+      action: 'signal',
+      runId: id,
+      event: 'ready',
+      // The CLI continued the run itself, to its next wait; no waker was needed.
+      continuation: { kind: 'accepted', status: 'paused' },
+    });
+    // The resumed node read the data as its event's payload.
+    expect(nodeOutput(f, 'first')).toMatchObject({
+      status: 'satisfied',
+      event: 'ready',
+      payload: { answer: 42 },
+    });
+    const second = `${id}:${metadata(f).wait.pauseId}`;
     expect(second).not.toBe(first);
+    const signal = (ref: string) =>
+      command(f, host =>
+        operatorOperationCommand(host, 'waitSignal', { 'data-file': input(ref) }, true, process.env)
+      );
     const stale = await signal(first);
-    expect(stale.exitCode).toBe(1);
+    expect(stale.exitCode).toBe(2);
+    expect(stale.docs).toMatchObject([
+      { ok: false, refusal: { code: 'item_moved', movedTo: second } },
+    ]);
     expect(metadata(f).wait.signaledAt).toBeUndefined();
     expect(events(f, 'wait_signaled')).toBe(1);
     const b = await signal(second);
     expect(b.exitCode, b.stderr).toBe(0);
+    expect(b.docs).toMatchObject([{ ok: true, continuation: { status: 'completed' } }]);
     expect(row(f).status).toBe('completed');
     expect(events(f, 'wait_signaled')).toBe(2);
-    const db = openReadOnly(join(f.home, 'archon.db'));
-    try {
-      expect(
-        db
-          .query<{ data: string }, []>(
-            "SELECT data FROM remote_agent_workflow_events WHERE event_type = 'wait_signaled' LIMIT 1"
-          )
-          .get()?.data
-      ).toContain('42');
-    } finally {
-      db.close();
-    }
   }, 30_000);
 
-  test('a valid signal survives a visible container refusal without claiming', async () => {
+  test('a signal stands when its continuation is refused, and reports the refusal beside it', async () => {
     const f = await seed('    wait:\n      event: ready\n      deadline_ms: 60000');
     setMetadata(f, '$.isolation', 'container');
+    const ref = `${row(f).id}:${metadata(f).wait.pauseId}`;
     const output = await command(f, host =>
-      workflowContinuationCommand(host, 'signal', [row(f).id], {
-        event: 'ready',
-        'resume-at': metadata(f).wait.resumeAt,
-        json: true,
-      })
+      operatorOperationCommand(host, 'waitSignal', { ref }, true, process.env)
     );
-    expect(output.exitCode).toBe(1);
+    expect(output.exitCode).toBe(0);
     expect(output.docs).toMatchObject([
       {
-        signaled: true,
-        accepted: 0,
-        outcomes: [{ kind: 'unavailable', reason: expect.stringContaining('container') }],
+        ok: true,
+        continuation: { kind: 'unavailable', reason: expect.stringContaining('container') },
       },
     ]);
     expect(row(f).status).toBe('paused');

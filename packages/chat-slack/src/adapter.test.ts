@@ -289,7 +289,7 @@ test('workflow registration and slash text follow the descriptor prefix', async 
     await start();
     expect([...slack.commands.keys()]).toEqual(['/archon', '/test-workflow']);
     expect((await slash('', '/test-workflow'))[0]).toBe(
-      "Usage: `/test-workflow <subcommand>` — `list`, `reload`, `run <name> <args>` or `reset-sessions <workflow-name>`. Run control (status, get, cancel, resume, abandon, approve, reject, respond) is `archon workflow <verb>` in the CLI, or the run's controls in the Web UI."
+      "Usage: `/test-workflow <subcommand>` — `list`, `reload`, `run <name> <args>` or `reset-sessions <workflow-name>`. Run control (status, get, cancel, resume, abandon) is `archon workflow <verb>` in the CLI, or the run's controls in the Web UI; a pause is answered with `archon workflow answer --ref <ref>`."
     );
     expect(await slash('run assist', '/test-workflow')).toEqual([
       'Running `/test-workflow run assist` — see thread for output.',

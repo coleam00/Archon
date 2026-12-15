@@ -1,3 +1,4 @@
+import { CLI_WORKFLOW_SURFACE, spellRunCommand } from '@archon/workflows/deps';
 import { foregroundCaller } from '../utils/calling-node';
 import type { OwnedRunLease } from '../utils/owned-run-lease';
 import { cliUserIdOf } from '../utils/cli-user';
@@ -20,7 +21,6 @@ import {
 import { cliResumeRefusalError, getLog } from './workflow-shared';
 import { type OpenToolCalls, presentRunResult, workflowEventLine } from './workflow-run-output';
 import { maybePrintTierNotice } from './workflow-run-preflight';
-import { restoresReplayedRun } from './workflow-run-admission';
 import {
   destroyRunContainer,
   readUnresolvedWriteback,
@@ -398,7 +398,7 @@ function preparationFailedError(workflowName: string, runId: string, err: Error)
   }
   return new Error(
     `Workflow '${workflowName}' failed while preparing its resumed run — ${err.message}\n` +
-      `The run is marked failed; resume it with: archon workflow resume ${runId}`,
+      `The run is marked failed; resume it with: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'resume', runId)}`,
     { cause: err }
   );
 }
@@ -419,9 +419,6 @@ function submitRun(
       ? { modelOverrideLayer: { kind: 'raw' as const, overrides: modelOverrides } }
       : {}),
     ...(runConfig ? { runConfig } : {}),
-    ...(restoresReplayedRun(request, admission)
-      ? { aiConfigurationRunId: admission.aiConfigurationRun?.id }
-      : {}),
     preparedAiConfiguration: launch.preparedAiConfiguration,
     // The frozen source this run executes, captured before the workflow was even
     // selected. A resume ignores it and loads the source recorded on its own row.
@@ -480,7 +477,7 @@ async function settleRun(
   // TERMINAL run whose write-back never resolved (e.g. a partial applyChanges threw
   // → run failed with pending_writeback still un-applied). Destroying then would
   // silently discard the changes despite the "reconcile manually" message. A failed
-  // run stays resumable, so `archon workflow resume <id>` re-runs the apply.
+  // run stays resumable, so `archon workflow resume --run <id>` re-runs the apply.
   let unresolvedWriteback = false;
   // Kept until the lookup below proves it may go: a signal mid-lookup must not
   // destroy an overlay that may be the only copy of the changes.

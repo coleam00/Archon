@@ -11,7 +11,8 @@ import {
 } from '@archon/core/operations/attention-queue';
 import { readOpenWorkRuns } from '@archon/core/operations/open-work';
 import { readItem, readItemOfRun } from '@archon/workflows/item-read';
-import { itemReadLines, startOriginText } from './workflow-item-text';
+import { startOriginText } from '@archon/workflows/schemas/start-origin-text';
+import { itemReadLines } from './workflow-item-text';
 import { attentionItemLines } from './workflow-attention-text';
 import { refusedStartItems } from '@archon/workflows/queue-items-without-run';
 import { servedHosts } from '../utils/install-hosts';
@@ -21,7 +22,8 @@ import {
   type ListedWorkflowRun,
 } from '@archon/workflows/schemas/workflow-run-listing';
 import { describeHolds } from '@archon/workflows/schemas/hold';
-import { heldStartLine, readHeldStarts } from './workflow-held-starts';
+import { readHeldStarts } from '@archon/core/workflows/live-runs';
+import { heldStartLine } from './workflow-held-starts';
 import { waitForRunAttention } from '@archon/core/services/run-attention-watch';
 import type { RunWaitResult } from '@archon/core/services/run-attention-watch';
 import { latestWorkflowNotices } from '@archon/workflows/workflow-notice';
@@ -35,6 +37,7 @@ import { operatorPause } from '@archon/workflows/schemas/operator-pause';
 import { withRunDetail } from './workflow-node-summaries';
 import { runItemsOf } from './workflow-run-items';
 import { writeJsonLine, writeStderr } from '../utils/stdout';
+import { WAIT_DEADLINE_EXIT } from '../utils/workflow-exit-code';
 import { getLog, resolveRunIdArg, resolveRunTranscriptPath } from './workflow-shared';
 import {
   TRANSCRIPT_POLL_INTERVAL_MS,
@@ -162,7 +165,7 @@ export async function workflowWaitCommand(
 
   // 3 keeps "the run is still live" distinguishable from both a real answer (0) and a
   // broken wait (1).
-  return result.kind === 'deadline' ? 3 : 0;
+  return result.kind === 'deadline' ? WAIT_DEADLINE_EXIT : 0;
 }
 
 /** Print or follow one run's append-only JSONL transcript, verbatim or as text, without mutating the run. */

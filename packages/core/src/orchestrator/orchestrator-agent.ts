@@ -13,11 +13,7 @@ import {
 } from '../operations/run-authorization';
 import { createSqlWorkflowOperations, createWorkflowHostStore } from '../workflows/sql-host';
 import { createWorkflowStore } from '../workflows/store-adapter';
-import {
-  attentionQueueSource,
-  resolveAttentionProject,
-  withNoWakerItem,
-} from '../operations/attention-queue';
+import { operatorAttentionQueue, resolveAttentionProject } from '../operations/attention-queue';
 import { existsSync } from 'fs';
 import type {
   IPlatformAdapter,
@@ -649,9 +645,7 @@ function attachNativeTools(
       buildAttentionTool({
         actor,
         operations: createSqlWorkflowOperations(),
-        queue: withNoWakerItem(
-          attentionQueueSource(createWorkflowStore(), createWorkflowHostStore().isolation)
-        ),
+        queue: operatorAttentionQueue(createWorkflowStore(), createWorkflowHostStore().isolation),
         resolveProject: spec => resolveAttentionProject(codebaseDb, spec),
         codebaseId: conversation.codebase_id,
       }),

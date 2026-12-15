@@ -15,7 +15,7 @@ import { openStoreForInspection } from './store-inspection';
 
 const roots = trackTempRoots();
 const prior = Object.fromEntries(
-  ['ARCHON_HOME', 'DATABASE_URL', 'GITHUB_APP_ID'].map(key => [key, process.env[key]])
+  ['ARCHON_HOME', 'DATABASE_URL'].map(key => [key, process.env[key]])
 );
 let home: string;
 
@@ -23,7 +23,6 @@ beforeEach(async () => {
   home = roots(await mkdtemp(join(tmpdir(), 'store-inspection-')));
   process.env.ARCHON_HOME = home;
   process.env.DATABASE_URL = '';
-  process.env.GITHUB_APP_ID = '';
   await writeFile(getArchonConfigPath(), 'store: files\n');
 });
 afterEach(() => {

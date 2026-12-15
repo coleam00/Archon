@@ -88,7 +88,13 @@ export async function getRun(
 }
 
 export async function cancelRun(id: string): Promise<void> {
-  await requestJson('/api/workflows/runs/{runId}/cancel', 'post', { params: { runId: id } });
+  await requestJson('/api/run/cancel', 'post', { body: { run: id } });
+}
+
+/** Requests a pause at the run's next node boundary; says whether one was already requested. */
+export async function pauseRun(id: string): Promise<{ alreadyRequested: boolean }> {
+  const res = await requestJson('/api/run/pause', 'post', { body: { run: id } });
+  return res.runs[0];
 }
 
 /** Records a request to end stalled tool turns; resolves to the server's account of it. */
@@ -100,37 +106,9 @@ export async function endTurnRequest(id: string, stalls: EndTurnStalls): Promise
   return res.message;
 }
 
-type RespondWorkflowRunBody = components['schemas']['RespondWorkflowRunBody'];
-
-export async function respondRun(
-  id: string,
-  decision: string,
-  text?: string,
-  expectedGate?: RespondWorkflowRunBody['expectedGate']
-): Promise<void> {
-  const body: RespondWorkflowRunBody = { decision, text, expectedGate };
-  await requestJson('/api/workflows/runs/{runId}/respond', 'post', { params: { runId: id }, body });
-}
-
-type AnswerWorkflowRunBody = components['schemas']['AnswerWorkflowRunBody'];
-
-/**
- * Answer a paused attention wait in its declared form. `occurrence` is the one the run's
- * attention reports; the server refuses an answer meant for any other pause.
- */
-export async function answerRun(
-  id: string,
-  occurrence: string,
-  choose: string[],
-  text?: string
-): Promise<void> {
-  const body: AnswerWorkflowRunBody = { occurrence, choose, text };
-  await requestJson('/api/workflows/runs/{runId}/answer', 'post', { params: { runId: id }, body });
-}
-
 /**
  * Answer an attention item by its ref, through the answer operation the CLI's
- * `workflow answer --ref` uses. An ask a completed run left is answered only this way.
+ * `workflow answer --ref` uses: a gate, an attention wait, or an ask a completed run left.
  */
 export async function answerAttentionItem(
   ref: string,
@@ -140,16 +118,23 @@ export async function answerAttentionItem(
   await requestJson('/api/attention/answer', 'post', { body: { ref, choose, text } });
 }
 
-/** Asks the server to resume a run; resolves to the server's account of what it started. */
+/** Asks the server to resume a run; resolves once it continues, to what the console tells the operator. */
 export async function resumeRun(id: string): Promise<string> {
-  const res = await requestJson('/api/workflows/runs/{runId}/resume', 'post', {
-    params: { runId: id },
-  });
-  return res.message;
+  const res = await requestJson('/api/run/resume', 'post', { body: { run: id } });
+  return res.runs.map(run => `Resuming workflow: ${run.workflowName}`).join('\n');
+}
+
+/**
+ * Asks the server to start a stopped run again from its record (`runRestart`); resolves to the
+ * run that replaces it, or null while its start waits for its host to prepare it.
+ */
+export async function restartRun(id: string): Promise<string | null> {
+  const res = await requestJson('/api/run/restart', 'post', { body: { run: id } });
+  return res.runs[0]?.newRunId ?? null;
 }
 
 export async function abandonRun(id: string): Promise<void> {
-  await requestJson('/api/workflows/runs/{runId}/abandon', 'post', { params: { runId: id } });
+  await requestJson('/api/run/abandon', 'post', { body: { run: id } });
 }
 
 /**

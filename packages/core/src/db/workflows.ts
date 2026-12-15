@@ -7,7 +7,6 @@
 export {
   WorkflowNotResumableError,
   WorkflowResourceBusyError,
-  type GateResolutionEvent,
 } from '@archon/workflows/store';
 export type {
   DashboardWorkflowRun,
@@ -45,11 +44,6 @@ export {
   recoverCancelledFanOutRun,
   releasePausedRunSlot,
 } from './workflow-run-resume';
-export {
-  resolveApprovalGate,
-  resolveAndCancelApprovalGate,
-  pauseWorkflowRun,
-} from './workflow-run-gates';
 export {
   pauseWorkflowRunForWait,
   clearWorkflowWaitContext,

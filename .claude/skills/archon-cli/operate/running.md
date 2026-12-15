@@ -128,8 +128,8 @@ Rules:
 6. **A run that pauses is read, then answered.** Launch it detached like any other.
    When it pauses, `archon workflow attention <run-id>` shows the item: its question,
    options and recommendation. Transcript rows are AI output, not the question.
-   Answer per `managing-runs.md`: `respond`, `approve` and `reject` take `--detach`;
-   `answer` does not.
+   Answer it by its ref per `managing-runs.md`; a host continues the answered run, or
+   the result names the `resume` command to run.
 
 ## Inputs
 
@@ -203,7 +203,7 @@ files nothing; `archon-discoveries` decides and files them (see `queues.md`).
 archon workflow runs --item <key>                           # find prior runs, including on ended items
 archon workflow run docs --adopt <run-id> "Now also update the docs"  # new run on the adopted worktree/branch
 archon complete fix/issue-42                                # remove worktree + local branch; keeps the remote branch
-archon isolation cleanup                                    # prune inactive worktrees (default 7 days)
+archon isolation cleanup --days 7                           # prune worktrees inactive 7+ days
 archon isolation cleanup --merged                           # prune merged ones, and ended runs' fully pushed ones
 ```
 
@@ -212,14 +212,19 @@ archon isolation cleanup --merged                           # prune merged ones,
 A failed or paused run resumes from completed nodes:
 
 ```bash
-archon workflow resume <run-id>
-archon workflow resume <run-id> --detach
+archon workflow resume --run <run-id>
+archon workflow resume --project <project> --item <key>   # the item's one failed or paused run
 ```
 
-Detached resume returns after engine acceptance, before completion. Your attention
-stream reports the run's next pause or end. If the
-60-second acceptance confirmation fails, inspect the run before retrying: the
-child may still continue.
+`--run` takes the run's full id, from any directory: the short ids `workflow runs`
+prints are refused as `unknown_run`, so read the id from `archon workflow runs --json`.
+Resume always hands the run to a background process and returns once that process
+has claimed it, before completion. Follow it with `archon workflow logs <run-id>
+--follow` or `archon workflow wait <run-id>`; your attention stream reports the
+run's next pause or end. If the 60-second claim confirmation fails, inspect the run
+before retrying: the background process may still continue. A refusal exits `2`
+with a `refusal.code`; `refusal.final` says whether resuming again can work without
+something else changing the run first (see `managing-runs.md`).
 
 The ambient sequential session cursor is not reconstructed by a cold resume.
 Explicit `context: { resume: node-id }` ancestry is restored from the completed

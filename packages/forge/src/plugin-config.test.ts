@@ -42,7 +42,7 @@ test('config checks a plugin name with the plugin name rule in every entry', () 
   ];
   for (const config of entries('x-1'))
     expect([config, forgePluginConfigSchema.safeParse(config).success]).toEqual([config, true]);
-  for (const plugin of ['bad_name', 'Test'])
+  for (const plugin of ['bad_name', 'Test', 'gl-', '-x', 'a--b'])
     for (const config of entries(plugin))
       expect([config, forgePluginConfigSchema.safeParse(config).success]).toEqual([config, false]);
 });

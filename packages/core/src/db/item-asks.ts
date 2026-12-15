@@ -19,14 +19,17 @@ import {
   type StoredItemAsk,
 } from '@archon/workflows/schemas/item-ask';
 import type { AttentionRead } from '@archon/workflows/schemas/attention-degraded';
+import type { ItemRulingRead } from '@archon/workflows/schemas/item-ruling';
 import type { SourceReceiptAcceptance } from '@archon/workflows/schemas/resource-start';
+import type { TriggerFileReport } from '@archon/workflows/schemas/run-metadata';
 import { attentionAnswerSchema, type AttentionAnswer } from '@archon/workflows/schemas/run-wait';
 import { getDatabase, getDatabaseType, pool } from './connection';
 import type { TransactionQuery } from './resource-slots';
 import { toIsoTimestamp } from './timestamps';
 import { insertStartReceipt } from './start-receipt-writes';
-import { recordRefusedHandoffStops } from './item-stops';
+import { changeHandOffIncomplete, recordRefusedHandoffStops } from './item-stops';
 import { insertWorkflowEvent } from './workflow-events';
+import { readItemRulingsIn } from './item-rulings';
 import { getLog } from './workflow-run-shared';
 
 interface AskRow {
@@ -233,13 +236,16 @@ async function recordSettlement(
     [runId]
   );
   const itemId = settledSet.rows[0]?.item_id;
-  const receipts = startsOnSettle(
+  const { receipts, unread, read } = startsOnSettle(
     settledSet.rows.map(readAskOrThrow),
     await readRunMetadataIn(query, runId),
-    itemId === undefined ? [] : await readItemAsksIn(query, itemId)
+    itemId === undefined ? { asks: [], rulings: [] } : await readItemAnswerRowsIn(query, itemId)
   );
   for (const receipt of receipts) await insertStartReceipt(query, receipt);
   await recordRefusedHandoffStops(query, receipts);
+  // The settlement is the hand-off of the asks-settled files it read, and is incomplete for
+  // the files that did not read: the asking run's stop says so, as its completion's does.
+  await changeHandOffIncomplete(query, runId, new Set(read), unread);
   return receipts;
 }
 
@@ -267,20 +273,29 @@ export async function readRunMetadataIn(
 }
 
 /**
- * Inside a transaction: every ask on the item, oldest first, so an answer closed in this
- * transaction is in it. Degrading, not throwing: an old unreadable ask fails only a
+ * The item's rows a binding's `{item: 'answers'}` is built from (`itemAnswers` in core's
+ * workflows): every ask in the order they were left, and every ruling in recording order.
+ */
+export interface ItemAnswerRows {
+  asks: readonly AttentionRead<StoredItemAsk>[];
+  rulings: readonly ItemRulingRead[];
+}
+
+/**
+ * Inside a transaction: the item's asks and rulings, so an answer closed in this
+ * transaction is in it. Degrading, not throwing: an old unreadable row fails only a
  * binding that reads the item's answers.
  */
-export async function readItemAsksIn(
+export async function readItemAnswerRowsIn(
   query: TransactionQuery,
   itemId: string
-): Promise<AttentionRead<StoredItemAsk>[]> {
+): Promise<ItemAnswerRows> {
   const found = await query<AskRow>(
     `SELECT * FROM remote_agent_item_asks WHERE item_id = $1
      ORDER BY created_at, run_id, position`,
     [itemId]
   );
-  return readAsks(found.rows);
+  return { asks: readAsks(found.rows), rulings: await readItemRulingsIn(query, itemId) };
 }
 
 type CloseWrite = { as: 'answered'; answer: AttentionAnswer } | { as: 'withdrawn' };
@@ -299,14 +314,25 @@ function priorClose(ask: StoredItemAsk, write: CloseWrite): ItemAskCloseResult |
 /**
  * Builds the starts a settled set causes, inside the settling transaction: the set's rows
  * after this close, the metadata of the run that left them, null when it was deleted, and
- * every ask on the set's item after this close, in the order they were left. See `createAsksSettledStarts`
- * in core's workflows.
+ * the asks and rulings on the set's item after this close (`readItemAnswerRowsIn`). See
+ * `createAsksSettledStarts` in core's workflows.
  */
 export type StartsOnSettle = (
   rows: readonly StoredItemAsk[],
   run: { metadata: Record<string, unknown> } | null,
-  itemAsks: readonly AttentionRead<StoredItemAsk>[]
-) => readonly SourceReceiptAcceptance[];
+  item: ItemAnswerRows
+) => SettledHandOff;
+
+/**
+ * What a settlement hands on: the receipts it writes, the asks-settled files it read (`read`,
+ * handed on whether or not they bind this set), and the files that did not read and may bind
+ * it (`unread`), which the asking run's stop lists until a retry hands the set on to them.
+ */
+export interface SettledHandOff {
+  receipts: readonly SourceReceiptAcceptance[];
+  read: readonly string[];
+  unread: readonly TriggerFileReport[];
+}
 
 async function closeItemAsk(
   input: { askId: string } & ItemAskActInput,

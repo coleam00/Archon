@@ -497,8 +497,9 @@ name: gating-child
 description: pauses at a gate
 nodes:
   - id: gate
-    approval:
-      message: needs review
+    wait:
+      attention: needs review
+      form: approval
 `
     );
     await writeWorkflow(
@@ -536,12 +537,11 @@ nodes:
     );
     expect(loserFailed).toBeDefined();
     // The parent records exactly one block reason — the surviving paused child.
-    const approval = (parentRun?.metadata as Record<string, unknown> | undefined)?.approval as
-      | Record<string, unknown>
-      | undefined;
-    expect(approval).toBeDefined();
     const paused = children.find(c => c.status === 'paused');
-    expect(String(approval?.childRunId ?? '')).toBe(paused?.id ?? '');
+    expect(parentRun?.metadata.wait).toMatchObject({
+      kind: 'children',
+      childRunIds: [paused?.id],
+    });
   });
 
   it("a base-definitions parent's child reads the parent's capture with what the run wrote in its checkout", async () => {

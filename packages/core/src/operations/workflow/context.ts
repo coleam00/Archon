@@ -31,15 +31,11 @@ export interface WorkflowOperationsDeps {
     | 'persistWorkflowEvent'
     | 'cancelWorkflowRun'
     | 'requestOperatorPause'
-    | 'resolveApprovalGate'
-    | 'resolveAndCancelApprovalGate'
     | 'answerAttentionWait'
-    | 'labelAttentionWait'
     | 'cancelResumableRunsForConversation'
     | 'deleteWorkflowNodeSessions'
     | 'listWorkflowRuns'
     | 'findWorkflowRunsByIdPrefix'
-    | 'signalWorkflowWait'
     | 'getCodebase'
   >;
   hostStore: { isolation: IIsolationStore };

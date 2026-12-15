@@ -1,5 +1,9 @@
 import { waitMessageRenderer } from './attention-message';
-import { runOrStagePause, sendPauseNotice, statusAfterPauseFailure } from '../../pause';
+import {
+  pauseWaitRespectingExternalTransition,
+  runOrStagePause,
+  sendPauseNotice,
+} from '../../pause';
 import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { nodeInvocationKey } from '../../../node-record-reader';
@@ -11,17 +15,16 @@ import {
   recordDerivedNodeState,
   recordNodeState,
 } from '../../../node-event-write';
-import type { IWorkflowPlatform } from '../../../deps';
-import { attentionAnswerLines, spellWorkflowCommand } from '../../../deps';
+import { type WorkflowCommandSurface, spellRunCommand } from '../../../deps';
+import { pauseAnswerLines } from '../../../pause-answer';
+import { openAttention } from '../../../schemas/run-attention';
 import {
   attentionForm,
-  attentionOccurrence,
-  attentionOptions,
   type AttentionAnswer,
   type WorkflowAttentionWaitContext,
 } from '../../../schemas/workflow-run';
 import { waitOutputFormat } from '../../../schemas/wait-node';
-import type { WaitCondition, WaitNode, WorkflowWaitContext } from '../../../schemas';
+import type { WaitCondition, WaitNode, WorkflowNodeWaitContext } from '../../../schemas';
 import { type BodySessionCursorAncestry, type SessionCursor } from '../../../schemas';
 import { readWorkflowWaitContext, waitUntilTimestampSchema, waitCondition } from '../../../schemas';
 import { waitCompletionEvents } from '../../../store';
@@ -67,9 +70,9 @@ function resumableWaitContext(
   node: WaitNode,
   loopOwner: WaitLoopOwner | undefined,
   render: (text: string) => string
-): { persisted: WorkflowWaitContext | undefined; discarded?: DiscardedAnswer } {
+): { persisted: WorkflowNodeWaitContext | undefined; discarded?: DiscardedAnswer } {
   const raw = readWorkflowWaitContext(ctx.workflowRun.metadata?.wait);
-  if (!raw) return { persisted: undefined };
+  if (!raw || raw.kind === 'children') return { persisted: undefined };
   const owned =
     loopOwner === undefined
       ? raw.owner === 'node' && raw.nodeId === node.id
@@ -94,10 +97,15 @@ function resumableWaitContext(
 function staleAnswer(
   ctx: RunLayersContext,
   node: WaitNode,
-  persisted: WorkflowWaitContext,
+  persisted: WorkflowNodeWaitContext,
   render: (text: string) => string
 ): DiscardedAnswer | undefined {
-  if (persisted.kind !== 'attention' || persisted.answer === undefined) return undefined;
+  if (
+    persisted.kind !== 'attention' ||
+    persisted.answer === undefined ||
+    persisted.pauseId === undefined
+  )
+    return undefined;
   if (persisted.reaskedFrom !== undefined) return undefined;
   if (persisted.owner === 'node' && ctx.priorCompletedNodes === undefined) return undefined;
   const condition = waitCondition(node.wait);
@@ -127,7 +135,7 @@ function staleAnswer(
     { workflowRunId: ctx.workflowRun.id, nodeId: node.id, changedDependencies: changed },
     'dag.wait_answer_discarded_stale_question'
   );
-  return { occurrence: attentionOccurrence(persisted), changed };
+  return { occurrence: persisted.pauseId, changed };
 }
 
 /** One invocation of a wait node: what it resumes, when it runs, and its execution record. */
@@ -138,7 +146,7 @@ interface WaitPass {
   now: Date;
   render: (text: string) => string;
   pauseFields: ReturnType<typeof waitMessageRenderer>['pauseFields'];
-  persisted: WorkflowWaitContext | undefined;
+  persisted: WorkflowNodeWaitContext | undefined;
   discarded: DiscardedAnswer | undefined;
   execution: NodeExecutionRecord | undefined;
 }
@@ -165,7 +173,7 @@ export async function executeWaitNode(
 async function beginWaitExecution(
   ctx: RunLayersContext,
   node: WaitNode,
-  persisted: WorkflowWaitContext | undefined
+  persisted: WorkflowNodeWaitContext | undefined
 ): Promise<NodeExecutionRecord | undefined> {
   const execution =
     ctx.unfinishedInvocations?.get(
@@ -196,7 +204,7 @@ function waitOwner(node: WaitNode, loopOwner: WaitLoopOwner | undefined) {
 }
 
 /** A fresh wait context for the node's condition, resolved against this pass. */
-function armWait(pass: WaitPass): WorkflowWaitContext {
+function armWait(pass: WaitPass): WorkflowNodeWaitContext {
   const { node, now } = pass;
   const owner = waitOwner(node, pass.loopOwner);
   const condition = waitCondition(node.wait);
@@ -284,12 +292,11 @@ function armAttention(pass: WaitPass, condition: Extract<WaitCondition, { kind: 
 }
 
 /** True when the wait completes on this pass instead of pausing. */
-function isResumable(pass: WaitPass, context: WorkflowWaitContext): boolean {
+function isResumable(pass: WaitPass, context: WorkflowNodeWaitContext): boolean {
   if (context.kind === 'event' && context.signaledAt !== undefined) return true;
   if (context.kind !== 'attention') return pass.now.getTime() >= Date.parse(context.resumeAt);
   // An answered attention wait completes with its answer. A bare `resume` completes only a
-  // message-form wait, with empty text, which keeps waits paused before answers existed
-  // continuable; any other form pauses again until it is answered.
+  // message-form wait, with empty text; any other form pauses again until it is answered.
   return (
     pass.persisted !== undefined &&
     (context.answer !== undefined || attentionForm(context) === 'message')
@@ -299,7 +306,7 @@ function isResumable(pass: WaitPass, context: WorkflowWaitContext): boolean {
 /** Persist the wait and pause the run; an attention wait also notifies the conversation. */
 async function pauseWait(
   pass: WaitPass,
-  context: WorkflowWaitContext
+  context: WorkflowNodeWaitContext
 ): Promise<NodeExecutionResult> {
   const { ctx, node, persisted, execution } = pass;
   const { workflowRun, deps, platform, stepNamePrefix, logDir } = ctx;
@@ -317,40 +324,30 @@ async function pauseWait(
           )
         );
       }
-      let paused = false;
-      try {
-        await deps.store.pauseWorkflowRunForWait(
-          workflowRun.id,
-          context,
-          persisted === undefined
-            ? { kind: 'started', stepName: stepNamePrefix + node.id }
-            : { kind: 'continued' }
-        );
-        paused = true;
-        if (ctx.containerPause !== undefined) {
-          ctx.containerPause.receipt = {
-            kind: 'container_pause',
-            pause: { kind: 'wait', context },
-          };
-        }
-      } catch (pauseError) {
-        const status = await statusAfterPauseFailure(deps.store, workflowRun.id, pauseError);
-        if (status === 'running') throw pauseError;
-        getLog().warn(
-          { workflowRunId: workflowRun.id, nodeId: node.id, status: status ?? 'deleted' },
-          'dag.wait_pause_skipped_external_transition'
-        );
-      }
-      if (paused && context.kind === 'attention') {
+      const paused = await pauseWaitRespectingExternalTransition(
+        deps,
+        workflowRun.id,
+        context,
+        persisted === undefined
+          ? { kind: 'started', stepName: stepNamePrefix + node.id }
+          : { kind: 'continued' },
+        ctx.containerPause
+      );
+      if (paused && context.kind === 'attention' && context.pauseId !== undefined) {
         await sendPauseNotice(
           deps,
           platform,
           ctx.conversationId,
           workflowRun.id,
           node.id,
-          attentionOccurrence(context),
+          context.pauseId,
           stepNamePrefix + node.id,
-          attentionNotification(platform, workflowRun.id, context, pass.discarded)
+          attentionNotification(
+            platform,
+            workflowRun.id,
+            { ...context, pauseId: context.pauseId },
+            pass.discarded
+          )
         );
       }
       if (paused && stagedOutput !== undefined) return stagedOutput;
@@ -378,7 +375,7 @@ async function pauseWait(
 /** Complete the node with the wait's outcome, clearing a persisted wait cursor. */
 async function settleWait(
   pass: WaitPass,
-  context: WorkflowWaitContext
+  context: WorkflowNodeWaitContext
 ): Promise<NodeExecutionResult> {
   const { ctx, node, persisted, execution } = pass;
   const { workflowRun, deps, logDir } = ctx;
@@ -426,7 +423,7 @@ async function settleWait(
   return { state: 'completed', output, structuredOutput: nodeValue, declaredOutputPaths };
 }
 
-function waitResult(now: Date, context: WorkflowWaitContext) {
+function waitResult(now: Date, context: WorkflowNodeWaitContext) {
   const signaled = context.kind === 'event' && context.signaledAt !== undefined;
   return {
     status: context.kind === 'event' && !signaled ? 'expired' : 'satisfied',
@@ -455,20 +452,13 @@ function attentionOutput(
 }
 
 /** The message an attention wait sends when it pauses: the question and how to answer it. */
-function attentionNotification(
-  surface: IWorkflowPlatform,
+export function attentionNotification(
+  surface: WorkflowCommandSurface,
   runId: string,
-  wait: WorkflowAttentionWaitContext,
+  wait: WorkflowAttentionWaitContext & { pauseId: string },
   discarded?: DiscardedAnswer
 ): string {
-  const answer = attentionAnswerLines(surface, {
-    runId,
-    form: attentionForm(wait),
-    options: [...attentionOptions(wait)],
-    ...(wait.other === true ? { other: true } : {}),
-    ...(wait.recommendation !== undefined ? { recommendation: wait.recommendation } : {}),
-    occurrence: attentionOccurrence(wait),
-  });
+  const answer = pauseAnswerLines(surface, openAttention(runId, wait));
   const changed =
     discarded === undefined
       ? []
@@ -479,6 +469,6 @@ function attentionNotification(
     `⏸️ **Workflow run \`${runId}\` needs attention**`,
     ...changed,
     wait.message,
-    [...answer, `Abandon: \`${spellWorkflowCommand(surface, `abandon ${runId}`)}\``].join('\n'),
+    [...answer, `Abandon: \`${spellRunCommand(surface, 'abandon', runId)}\``].join('\n'),
   ].join('\n\n');
 }

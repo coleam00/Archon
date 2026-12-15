@@ -1,4 +1,5 @@
 import { create as createIsolationEnvironment } from './isolation-environments';
+import { pauseAtAttention } from '../test/pause-at-attention';
 import { toBranchName } from '@archon/git';
 // @archon-test-isolated
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
@@ -7,7 +8,6 @@ import { mkdtemp, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { hostname, tmpdir } from 'node:os';
 import { removeTempTree } from '@archon/paths/test-utils';
-import { z } from 'zod';
 import { closeDatabase, getDatabase, resetDatabase } from './connection';
 import { createWorkflowStore } from '../workflows/store-adapter';
 import { SourceReceiptDigestConflictError } from '@archon/workflows/resource-start-store';
@@ -36,6 +36,7 @@ import {
   WorkflowResourceBusyError,
 } from './workflows';
 import { getItemRuns } from './items';
+import { shippedIntentSchema } from './shipped-intent.test-fixture';
 
 let root = '';
 const CODEBASE_ID = '33333333-3333-4333-8333-333333333333';
@@ -583,29 +584,6 @@ describe('durable resource starts', () => {
 
   test('a binding with event inputs and a checkout hand-off stays readable by the v0.11.1 intent schema', async () => {
     const pr = { repo: { host: 'github.com', path: 'acme/orders' }, number: 7 };
-    // The keys and strictness of v0.11.1's resourceStartBindingIntentSchema, which parses
-    // the `intent` column. A shipped reader, so it is frozen here, not derived from today's.
-    const shippedIntentSchema = z
-      .object({
-        bindingId: z.string().min(1),
-        bindingRevision: z.string().min(1).nullable(),
-        hostId: z.string().min(1),
-        runAsUserId: z.string().min(1),
-        resource: z.string().min(1),
-        capacity: z.number().int().min(1),
-        overlap: z.enum(['skip', 'queue']),
-        launch: z
-          .object({
-            cwd: z.string().min(1),
-            workflowName: z.string().min(1),
-            inputs: z.record(z.string(), z.unknown()),
-            discoveryCwd: z.string().min(1).optional(),
-            configSource: z.string().min(1).optional(),
-            isolation: z.object({ kind: z.string() }).passthrough(),
-          })
-          .strict(),
-      })
-      .strict();
     const receiptId = 'cdcdcdcd-cdcd-4dcd-8dcd-cdcdcdcdcdcd';
     const handoff = { runId: 'build-run', branch: 'archon/build-1', commit: 'a'.repeat(40) };
     await acceptStartReceipt({
@@ -1247,13 +1225,7 @@ describe('durable resource starts', () => {
       launch: launch(id),
     });
     await claimPendingWorkflowRun(id);
-    const approval = {
-      nodeId: 'review',
-      message: 'Choose',
-      type: 'approval',
-      pauseId: 'p',
-    } as const;
-    await store.pauseWorkflowRun(id, approval);
+    await pauseAtAttention(store, id, { pauseId: 'p' });
     await writeFile(
       join(root, 'config.yaml'),
       'concurrency:\n  resources:\n    paused-release: 0\n'

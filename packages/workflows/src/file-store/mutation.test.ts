@@ -10,11 +10,6 @@ const roots = trackTempRoots();
 // compare step is skipped, and the probe must fail because more than one racer won.
 test.each([
   { probe: 'Claim', method: 'claimPendingWorkflowRun', reopen: 'run.status = "pending";' },
-  {
-    probe: 'Gate',
-    method: 'resolveApprovalGate',
-    reopen: 'if (run.metadata.approval) run.metadata.approval.resolved = null;',
-  },
 ])(
   'the real file store fails the $probe conformance probe when its CAS skips the compare',
   async ({ probe, method, reopen }) => {

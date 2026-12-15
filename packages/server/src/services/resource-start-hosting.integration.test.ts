@@ -8,7 +8,11 @@ import { createSqlWorkflowHost } from '@archon/core/workflows/sql-host';
 import { execFileSync } from 'node:child_process';
 import { registerBuiltinProviders, registerCommunityProviders } from '@archon/providers/in-process';
 import { saveUserProviderKey } from '@archon/core/db/user-provider-key-store';
-import { getWorkflowRun, pauseWorkflowRun, resumeWorkflowRun } from '@archon/core/db/workflows';
+import {
+  getWorkflowRun,
+  pauseWorkflowRunForWait,
+  resumeWorkflowRun,
+} from '@archon/core/db/workflows';
 import * as git from '@archon/git';
 import { execFileAsync } from '@archon/git';
 /**
@@ -298,6 +302,31 @@ afterEach(async () => {
 });
 
 describe('server resource-start host', () => {
+  test('a drain a capacity change waits on names this host, and reports its failure as a failure, not as drained', async () => {
+    const sqlHost = createSqlWorkflowHost();
+    expect(await createServerResourceStartHost(HOST_ID, sqlHost).drain()).toEqual({
+      hostIds: [HOST_ID],
+      failures: [],
+    });
+    const broken = createServerResourceStartHost(HOST_ID, {
+      ...sqlHost,
+      deps: {
+        ...sqlHost.deps,
+        store: {
+          ...sqlHost.deps.store,
+          // A damaged receipt is collected into the pass's ResourceStartDrainError, whose own
+          // message is only a count: the report gives the reason inside it, as the CLI does.
+          listPendingStartBindings: async () => [
+            { document: 'receipt-1', error: new Error('receipt receipt-1 does not parse') },
+          ],
+        },
+      },
+    });
+    expect(await broken.drain()).toEqual({
+      hostIds: [],
+      failures: [{ hostId: HOST_ID, error: 'receipt receipt-1 does not parse' }],
+    });
+  });
   test('a version-1 queued launch delivers output and metadata to its real conversation', async () => {
     const { deliver } = await fixture(false);
     expect((await deliver('blocker', 'queue')).status).toBe(200);
@@ -821,7 +850,18 @@ describe('server resource-start host', () => {
       input.options?.onExecutionClaimed?.('original-claim');
       expect(getExecutionClaim()).toBe('original-claim');
       const result = await submit(input);
-      await pauseWorkflowRun(requestId, { nodeId: 'review', type: 'approval', message: '' });
+      await pauseWorkflowRunForWait(
+        requestId,
+        {
+          owner: 'node',
+          nodeId: 'review',
+          kind: 'attention',
+          pauseId: 'review-1',
+          waitingSince: new Date().toISOString(),
+          message: 'Review?',
+        },
+        { kind: 'started', stepName: 'review' }
+      );
       await resumeWorkflowRun(requestId);
       expect(getExecutionClaim()).toBe('original-claim');
       return result;

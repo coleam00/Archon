@@ -1,22 +1,15 @@
 // @archon-test-isolated
 import { afterEach, beforeEach, expect, spyOn, test } from 'bun:test';
-import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { removeTempTree } from '@archon/paths/test-utils';
 import { closeDatabase, getDatabase, resetDatabase } from '@archon/core/db/connection';
 import { createWorkflowStore } from '@archon/core/workflows/store-adapter';
-import { GITHUB_APP_CREDENTIAL_KEYS, GITHUB_PAT_KEYS } from '@archon/core/utils/github-auth-mode';
+import { engineFingerprint } from '../utils/engine-fingerprint';
 import { connectUpdateDeps } from './update-deps';
 
-// The machine's forge settings stay out: the write host checks them as it starts.
-const KEYS = [
-  'ARCHON_HOME',
-  'DATABASE_URL',
-  'ARCHON_USER_ID',
-  ...GITHUB_APP_CREDENTIAL_KEYS,
-  ...GITHUB_PAT_KEYS,
-];
+const KEYS = ['ARCHON_HOME', 'DATABASE_URL', 'ARCHON_USER_ID'];
 const saved = Object.fromEntries(KEYS.map(key => [key, process.env[key]]));
 let root = '';
 
@@ -76,7 +69,7 @@ test('the update reads the install through the engine and lifts only the hold se
   await closeDatabase();
   await bindPack(join(root, 'pack'), join(root, 'project'));
 
-  const deps = await connectUpdateDeps(join(root, 'checkout'), {});
+  const deps = await connectUpdateDeps(['archon'], {});
   // Engine state is read in-process: no command runs for it.
   const spawned = spyOn(Bun, 'spawn');
   try {
@@ -110,7 +103,7 @@ test('the update reads the install through the engine and lifts only the hold se
 });
 
 test('a home with no database yet is read as empty and left without one', async () => {
-  const deps = await connectUpdateDeps(join(root, 'checkout'), {});
+  const deps = await connectUpdateDeps(['archon'], {});
   expect(deps.store).toMatchObject({ kind: 'sqlite', exists: false });
   expect(await deps.runs()).toEqual({ live: [], paused: 0 });
   expect(await deps.currentHold()).toBeNull();
@@ -121,6 +114,59 @@ test('a home with no database yet is read as empty and left without one', async 
 test('a trigger file that does not read refuses discovery instead of being skipped', async () => {
   await bindPack(join(root, 'pack'), join(root, 'project'));
   await writeFile(join(root, 'home', 'triggers', 'broken.json'), 'not json');
-  const deps = await connectUpdateDeps(join(root, 'checkout'), {});
+  const deps = await connectUpdateDeps(['archon'], {});
   await expect(deps.discoverSources()).rejects.toThrow('broken.json');
 });
+
+test("a release install reads Archon's own releases", async () => {
+  const deps = await connectUpdateDeps(['archon'], {});
+  const answer = async (input: string | URL | Request) =>
+    String(input).endsWith('/releases/latest')
+      ? new Response(null, {
+          status: 302,
+          headers: { location: '/coleam00/Archon/releases/tag/v0.20.0' },
+        })
+      : new Response('bytes');
+  const fetched = spyOn(globalThis, 'fetch').mockImplementation(
+    Object.assign(answer, { preconnect: fetch.preconnect })
+  );
+  try {
+    expect(await deps.latestRelease()).toBe('v0.20.0');
+    await deps.release('v0.20.0').file('checksums.txt');
+    expect(fetched.mock.calls.map(([input]) => String(input))).toEqual([
+      'https://github.com/coleam00/Archon/releases/latest',
+      'https://github.com/coleam00/Archon/releases/download/v0.20.0/checksums.txt',
+    ]);
+  } finally {
+    fetched.mockRestore();
+  }
+});
+
+test.skipIf(process.platform === 'win32')(
+  'a release binary reached through a link is read as the file the link leads to now',
+  async () => {
+    // A Homebrew layout: `brew upgrade` installs the new keg, repoints the link and removes
+    // the old keg, whose file this process would have been started from.
+    const prefix = join(root, 'prefix');
+    const keg = (version: string) => join(prefix, 'Cellar', 'archon', version, 'bin', 'archon');
+    const link = join(prefix, 'bin', 'archon');
+    for (const version of ['0.19.0', '0.20.0']) {
+      await mkdir(join(keg(version), '..'), { recursive: true });
+      await writeFile(keg(version), `archon v${version}`, { mode: 0o755 });
+    }
+    await mkdir(join(prefix, 'bin'));
+    await symlink(keg('0.19.0'), link);
+
+    const deps = await connectUpdateDeps([link], {}, true);
+    const before = deps.revision();
+    expect(before).toBe(engineFingerprint(keg('0.19.0'), true));
+    await rm(link);
+    await symlink(keg('0.20.0'), link);
+    await rm(join(prefix, 'Cellar', 'archon', '0.19.0'), { recursive: true });
+
+    expect(deps.revision()).toBe(engineFingerprint(keg('0.20.0'), true));
+    expect(deps.revision()).not.toBe(before);
+    expect(deps.installation()).toBe(await realpath(keg('0.20.0')));
+    await closeDatabase();
+  }
+);

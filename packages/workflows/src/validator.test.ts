@@ -31,7 +31,7 @@ import {
 import type { WorkflowDefinition, DagNode } from './schemas';
 import { dagNodeSchema, namedResumeProblem } from './schemas';
 import { discoverWorkflows } from './workflow-discovery';
-import { parseWorkflow } from './loader';
+import { collapseWorkflowScope } from './include/workflow-scope';
 import { assertRunCapabilities, walkProviderInvokingNodes } from './dag/capability-preflight';
 import { makeTestWorkflow, runStart as providerRunStart } from './test-utils';
 import { removeTempTree } from '@archon/paths/test-utils';
@@ -88,17 +88,20 @@ afterEach(async () => {
   else process.env.ARCHON_DOCKER = originalArchonDocker;
 });
 
+/** A workflow as discovery hands it to validation: its own scope collapsed onto its nodes. */
 function makeWorkflow(
   name: string,
   nodes: WorkflowDefinition['nodes'],
-  provider?: string
+  provider?: string,
+  scope?: Partial<WorkflowDefinition>
 ): WorkflowDefinition {
-  return {
+  return collapseWorkflowScope({
     name,
     description: 'test workflow',
     nodes,
     ...(provider && { provider }),
-  } as WorkflowDefinition;
+    ...scope,
+  });
 }
 
 async function createCommandFile(name: string, content = '# Do something'): Promise<void> {
@@ -867,9 +870,11 @@ describe('validateWorkflowResources — script nodes', () => {
   });
   test("the runtime warning follows the PATH the project's env gives a run", async () => {
     const binDir = join(tmpDir, 'bin');
+    // Windows finds a command by its extension, POSIX by its mode bit.
+    const bunStub = join(binDir, process.platform === 'win32' ? 'bun.exe' : 'bun');
     await mkdir(binDir);
-    await writeFile(join(binDir, 'bun'), '#!/bin/sh\nexit 0\n');
-    await chmod(join(binDir, 'bun'), 0o755);
+    await writeFile(bunStub, '#!/bin/sh\nexit 0\n');
+    await chmod(bunStub, 0o755);
     const workflow = makeTestWorkflow({
       name: 'test',
       nodes: [{ id: 'run', script: 'console.log(1)', runtime: 'bun' }],
@@ -1911,7 +1916,6 @@ describe('validateWorkflowResources — loose output schemas', () => {
       { id: 'bash', bash: 'echo {}' },
       { id: 'script', script: 'console.log("{}")', runtime: 'bun' },
       { id: 'loop', loop: { prompt: 'decide', until_bash: 'exit 0', max_iterations: 1 } },
-      { id: 'gate', approval: { message: 'approve' } },
       { id: 'halt', cancel: 'stop' },
       {
         id: 'group',
@@ -2100,20 +2104,6 @@ describe('validateWorkflowResources — provider resolution', () => {
     expect(providerIssues(byConfig)).toEqual([]);
   });
 
-  test('a gate rework prompt names the rework node', async () => {
-    const workflow = makeWorkflow('test', [
-      dagNodeSchema.parse({
-        id: 'review',
-        approval: { message: 'Look at the diff', on_reject: { prompt: 'Fix the finding.' } },
-      }),
-    ]);
-    const issues = await validateWorkflowResources(workflow, tmpDir, providerRegistry);
-
-    expect(providerIssues(issues)).toEqual([
-      expect.objectContaining({ level: 'error', nodeId: 'review:on_reject' }),
-    ]);
-  });
-
   test('a workflow-level tier without a default does not escape validation', async () => {
     const workflow = {
       ...makeWorkflow('test', [
@@ -2160,8 +2150,7 @@ describe('validateWorkflowResources — fields the provider ignores', () => {
     /** Where the hint sends the operator: the node unless the field came from elsewhere. */
     hint?: string;
   }[] = [
-    // One case per place a field can come from: the node, the workflow, a tier, config,
-    // and a gate's rework node.
+    // One case per place a field can come from: the node, the workflow, a tier and config.
     { field: 'settingSources', provider: 'codex', node: { settingSources: ['project'] } },
     {
       field: 'effort',
@@ -2188,7 +2177,7 @@ describe('validateWorkflowResources — fields the provider ignores', () => {
     {
       field: 'fallbackModel',
       provider: 'codex',
-      node: { approval: { message: 'Look', on_reject: { prompt: 'Fix it.' } } },
+      node: {},
       workflow: { fallbackModel: 'gpt-5' },
       nodeId: null,
       hint: 'workflow level',
@@ -2219,7 +2208,7 @@ describe('validateWorkflowResources — fields the provider ignores', () => {
         ...node,
       });
       const issues = await validateWorkflowResources(
-        { ...makeWorkflow('test', [parsed], provider), ...workflow },
+        makeWorkflow('test', [parsed], provider, workflow),
         tmpDir,
         registry,
         config
@@ -2399,8 +2388,8 @@ describe('validateWorkflowResources — what the run decides about the resolved 
         ...providerRunStart(provider, buildAiProfile(provider, { repoAliases: aliases })),
         persistSessions: false,
       },
-      ({ invoked, resolved: r }) => {
-        resolved[invoked.id] = r.ok ? r.resolution.provider : undefined;
+      ({ node, resolved: r }) => {
+        resolved[node.id] = r.ok ? r.resolution.provider : undefined;
       }
     );
     return resolved;
@@ -2408,8 +2397,7 @@ describe('validateWorkflowResources — what the run decides about the resolved 
 
   // The workflow's `model:` moves it to Claude. `b` repeats `provider: codex`, so it inherits
   // the model too and runs on Claude, where its skill loads and it can fork `a`'s Claude
-  // session. Judged on the raw draft, `b` would sit on Codex: a skills error, and a resume
-  // across providers. A source that pins its own literal Codex model stays on Codex, and
+  // session. A source that pins its own literal Codex model stays on Codex, and
   // the run refuses the resume.
   const parity = [
     { name: 'accepted', source: [], providers: { a: 'claude', b: 'claude' }, refused: false },
@@ -2421,7 +2409,7 @@ describe('validateWorkflowResources — what the run decides about the resolved 
     },
   ];
   for (const { name, source, providers, refused } of parity) {
-    test(`a draft is judged on the graph its run executes, as its discovered workflow is (${name})`, async () => {
+    test(`validate judges the graph its run executes (${name})`, async () => {
       const skill = join(tmpDir, '.claude', 'skills', 'review-kit');
       await mkdir(skill, { recursive: true });
       await writeFile(join(skill, 'SKILL.md'), '---\nname: review-kit\ndescription: d\n---\n');
@@ -2441,18 +2429,12 @@ describe('validateWorkflowResources — what the run decides about the resolved 
         '    depends_on: [a]',
         '    context: { resume: a }',
       ];
-      const parsed = parseWorkflow(lines.join('\n'), 'equal.yaml', registry);
-      if (!parsed.workflow) throw new Error(parsed.error?.error);
       const discovered = await discover({ 'equal.yaml': lines }, 'equal');
 
-      const fromDraft = await validateWorkflowResources(parsed.workflow, tmpDir, registry, {
-        aliases,
-      });
-      const { issues: fromDiscovered, runStart } = await validateAndStart(discovered, 'claude');
+      const { issues, runStart } = await validateAndStart(discovered, 'claude');
 
       expect(resolvedProviders(discovered, 'claude')).toEqual(providers);
-      expect(fromDraft).toEqual(fromDiscovered);
-      expect(summary(fromDraft)).toEqual([
+      expect(summary(issues)).toEqual([
         { level: 'warning', nodeId: undefined, field: 'provider' },
         ...(refused ? [{ level: 'error' as const, nodeId: 'b', field: 'context' }] : []),
       ]);

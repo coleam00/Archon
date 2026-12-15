@@ -63,7 +63,6 @@ mock.module('@archon/paths/canonical-path', () => ({
 mock.module('@archon/paths', () => ({
   getProjectStoragePaths,
   resolveProjectStorageKey,
-  captureApprovalResolved: () => undefined,
   createLogger: mock(() => mockLogger),
   getArchonWorkspacesPath: mock(() => '/home/test/.archon/workspaces'),
   ensureArchonWorkspacesPath: mock(() => Promise.resolve('/home/test/.archon/workspaces')),
@@ -103,11 +102,13 @@ const mockTouchConversation = mock<typeof ConversationDb.touchConversation>(() =
 );
 
 mock.module('../db/conversations', () => ({
+  bindConversationCheckout: mock(async () => true),
   getOrCreateConversation: mockGetOrCreateConversation,
   getConversationByPlatformId: mockGetConversationByPlatformId,
-  // A thread start reads its conversation again when it resolves the run's checkout.
-  getConversationById: () => mockGetOrCreateConversation('', ''),
+  // A thread start reads its binding again when it resolves the run's checkout.
+  getConversationCheckoutFor: () => mockGetOrCreateConversation('', ''),
   updateConversation: mockUpdateConversation,
+  selectConversationProject: mock(() => Promise.resolve()),
   touchConversation: mockTouchConversation,
 }));
 
@@ -338,6 +339,7 @@ const mockResolveWorkflowName = mock<typeof WorkflowRouter.resolveWorkflowName>(
 );
 
 mock.module('../workflows/store-adapter', () => ({
+  registeredGitHubAppAuth: () => null,
   createWorkflowDeps: mock(() => ({
     providers: providerRegistry,
     store: {

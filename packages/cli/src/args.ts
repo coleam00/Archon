@@ -1,11 +1,21 @@
 import type { ParseArgsConfig } from 'util';
 import { CHAT_PROJECT_ID_ARG } from '@archon/paths/workflow-scope';
+import type { CliFlagKind, OperationDeclaration } from '@archon/core/operations/operation';
+// Plain data and the names derived from it: the core modules CLI startup may load
+// (`check:cli-import-boundary`).
+import { kebab, type Kebab } from '@archon/core/operations/operation-names';
+import {
+  operatorDeclarations,
+  type OperatorDeclarations,
+} from '@archon/core/operations/operator-declarations';
 
 type CliArgOptions = NonNullable<ParseArgsConfig['options']>;
+type CliArgOption = CliArgOptions[string];
 
-// The single options map for the top-level CLI parse. Kept in its own module
-// so tests can import it without executing cli.ts (whose import runs main).
-export const cliArgOptions: CliArgOptions = {
+// The commands' options for the top-level CLI parse; the operations served add their own
+// input flags (`cliArgOptionsServing`). Kept in its own module so tests can import it
+// without executing cli.ts (whose import runs main).
+const commandArgOptions = {
   [CHAT_PROJECT_ID_ARG]: { type: 'string' },
   // No parser default: main() falls back to the process directory, and `pack bindings`
   // tells an omitted --cwd from one that names the current directory.
@@ -34,27 +44,27 @@ export const cliArgOptions: CliArgOptions = {
   watch: { type: 'boolean' },
   // `workflow wake --sources <file>`: the sources file for this process; the wake job passes it.
   sources: { type: 'string' },
-  event: { type: 'string' },
-  'resume-at': { type: 'string' },
   interval: { type: 'string' },
+  // `home backup-schedule install --keep <n>`: how many of its backups the schedule keeps.
+  keep: { type: 'string' },
+  // `home backup-schedule run --schedule-id <id>`: the schedule its backups are marked with and
+  // pruned by. Not `--schedule`, which is already a boolean (`pack bindings --apply`).
+  'schedule-id': { type: 'string' },
   'run-id': { type: 'string' },
   type: { type: 'string' },
   data: { type: 'string' },
   'data-file': { type: 'string' },
-  comment: { type: 'string' },
   reason: { type: 'string' },
   text: { type: 'string' },
   occurrence: { type: 'string' },
   // Repeatable: `--choose a --choose b` answers a multi_select attention wait with both.
   choose: { type: 'string', multiple: true },
-  // `workflow respond|answer --recommended`: answer with the option the wait recommends.
+  // `workflow answer --recommended`: answer with the option the pause recommends.
   recommended: { type: 'boolean' },
-  // `workflow approve|reject|respond|answer --as <name>`: the name the answerer declares.
+  // `workflow answer|rule|end|link|pause --as <name>`: the name the answerer declares.
   as: { type: 'string' },
-  // Repeatable attention-queue filters and label writes: `--label k=v`, `--set k=v`, `--unset k`.
+  // Repeatable attention-queue filter: `--label k=v`.
   label: { type: 'string', multiple: true },
-  set: { type: 'string', multiple: true },
-  unset: { type: 'string', multiple: true },
   sort: { type: 'string' },
   'count-by': { type: 'string' },
   // `workflow attention --watch --protocol`: the full sync protocol, for programs.
@@ -75,9 +85,7 @@ export const cliArgOptions: CliArgOptions = {
   // events of ended runs past retention.days, keeping their rows and other events.
   retention: { type: 'boolean' },
   force: { type: 'boolean' },
-  merged: { type: 'boolean' },
   move: { type: 'boolean' },
-  'include-closed': { type: 'boolean' },
   'conversation-id': { type: 'string' },
   detach: { type: 'boolean' },
   'no-wait': { type: 'boolean' },
@@ -127,7 +135,6 @@ export const cliArgOptions: CliArgOptions = {
   'stubs-init': { type: 'string' },
   'default-stubs': { type: 'boolean' },
   'exec-code': { type: 'boolean' },
-  'pause-at-gates': { type: 'boolean' },
   // Repeatable: `--input a=1 --input b=2` yields ['a=1', 'b=2'] (#2554).
   input: { type: 'string', multiple: true },
   // Repeatable `name=path`: the input's value is the file's contents, read once at the
@@ -141,14 +148,12 @@ export const cliArgOptions: CliArgOptions = {
   host: { type: 'string' },
   'delivery-id': { type: 'string' },
   item: { type: 'string' },
-  // `workflow cancel|abandon --item <key> --all-runs`: act on every matching run of the item.
-  'all-runs': { type: 'boolean' },
   // `workflow runs --item-of <run-id>`: read the item a run belongs to; `workflow link`,
   // `merged`, `landing` and `change` write on it.
   'item-of': { type: 'string' },
   // `workflow result <run-id> --project-of <run-id>`: read a run only in the project of this run.
   'project-of': { type: 'string' },
-  // `workflow rule --withdraw <ruling-id>` and `workflow answer --withdraw <ref>`.
+  // `workflow rule --withdraw <ruling-id>`.
   withdraw: { type: 'string' },
   // `workflow merged --change <ref> --at <ISO> --commit <sha>`: the merge the forge reported;
   // `workflow change --change <ref>`: the change proposed for the item.
@@ -159,7 +164,7 @@ export const cliArgOptions: CliArgOptions = {
   kind: { type: 'string' },
   to: { type: 'string' },
   end: { type: 'string' },
-  // `workflow answer --ref <ref>`: answer an attention item by the ref the queue gives it.
+  // `update --ref <ref>`: the commit to update to. The attention operations declare it too.
   ref: { type: 'string' },
   inputs: { type: 'string' },
   owner: { type: 'string' },
@@ -181,5 +186,75 @@ export const cliArgOptions: CliArgOptions = {
   'internal-detached-run-config': { type: 'string' },
   // Private handoff: the run row the detached parent created before forking (#2872).
   'internal-detached-run-id': { type: 'string' },
+  // Private handoff: the run a resume's detached owner continues (`cliContinueRun`).
+  'internal-resume-run': { type: 'string' },
   'internal-detached-worktree-identifier': { type: 'string' },
+} as const satisfies CliArgOptions;
+
+type CliAddressOf<N extends keyof OperatorDeclarations> = OperatorDeclarations[N]['cli'];
+
+/** The input flags and mode flags the operator operations declare. */
+type DeclaredFlag = {
+  [N in keyof OperatorDeclarations]:
+    | Kebab<keyof CliAddressOf<N>['input'] & string>
+    | (CliAddressOf<N> extends { modeFlag: { flag: infer M extends string } } ? M : never);
+}[keyof OperatorDeclarations];
+
+/** A flag the CLI parses: every name a command's accepted set may list. */
+export type CliFlag = keyof typeof commandArgOptions | DeclaredFlag;
+
+/** The flags every command accepts besides its own (`accepted-flags.ts`). */
+export const GLOBAL_FLAGS = [
+  'cwd',
+  'help',
+  'json',
+  'quiet',
+  'verbose',
+] as const satisfies readonly CliFlag[];
+
+const FLAG_OPTIONS: Record<CliFlagKind, CliArgOption> = {
+  string: { type: 'string' },
+  boolean: { type: 'boolean' },
+  strings: { type: 'string', multiple: true },
+  pairs: { type: 'string', multiple: true },
+  // Parsed as text; the command reads a number from it (`readInput`).
+  integer: { type: 'string' },
 };
+
+/** Each flag an operation's CLI address declares, with its kind: its input flags and mode flag. */
+export function declaredFlags({ cli }: Pick<OperationDeclaration, 'cli'>): [string, CliFlagKind][] {
+  const flags = Object.entries(cli.input).flatMap(([key, input]): [string, CliFlagKind][] =>
+    input === undefined ? [] : [[kebab(key), input.kind]]
+  );
+  return cli.modeFlag === undefined ? flags : [...flags, [cli.modeFlag.flag, 'boolean']];
+}
+
+/**
+ * The options of a CLI that serves these operations: the commands' options and every input
+ * and mode flag a declaration names. One name is one flag for every command, so a declared
+ * flag that a command already declares differently is a defect, refused here rather than
+ * parsed one way for both.
+ */
+export function cliArgOptionsServing(
+  declarations: Readonly<Record<string, OperationDeclaration>>
+): CliArgOptions {
+  const options: CliArgOptions = { ...commandArgOptions };
+  for (const operation of Object.values(declarations)) {
+    for (const [flag, kind] of declaredFlags(operation)) {
+      const option = FLAG_OPTIONS[kind];
+      const declared = options[flag];
+      if (
+        declared !== undefined &&
+        (declared.type !== option.type || declared.multiple !== option.multiple)
+      )
+        throw new Error(
+          `--${flag} of operation '${operation.name}' is a ${kind} flag, but the CLI already declares it otherwise.`
+        );
+      options[flag] = declared ?? option;
+    }
+  }
+  return options;
+}
+
+/** The options of the CLI as it ships: the commands' and the operator operations'. */
+export const cliArgOptions: CliArgOptions = cliArgOptionsServing(operatorDeclarations);

@@ -380,6 +380,41 @@ function fold(
   return buildTerminalRecord({ ...input, artifacts: unrooted });
 }
 
+describe('an unreadable node row in the terminal fold', () => {
+  // Not JSON, and a record that fails its check: either says only the row's type, so whatever
+  // that type, the node is a failure whose outcome is unknown, never completed or running.
+  const unknown = {
+    node_id: 'publish',
+    state: 'failed',
+    error:
+      "the outcome of node 'publish' is unknown because its stored record could not be read. " +
+      "Resuming runs node 'publish' again.",
+    failure_kind: 'outcome_unknown',
+  } as const;
+  for (const eventType of ['node_started', 'node_completed', 'node_failed'])
+    it.each([
+      ['not JSON', '{"error":'],
+      ['an invalid record', { node: { id: 'publish' }, error: 'boom' }],
+    ])(`a ${eventType} row that is %s folds as an unknown outcome`, (_, data) => {
+      const run = { id: 'run-1', metadata: {} };
+      const events: TerminalRecordEvent[] = [
+        { event_type: 'node_completed', step_name: 'publish', data: { node_output: 'ok' } },
+        { event_type: eventType, step_name: 'publish', data },
+      ];
+      expect(buildRunNodeStates(run, events)).toEqual([unknown]);
+    });
+
+  it('a readable row after it supersedes it', () => {
+    const events: TerminalRecordEvent[] = [
+      { event_type: 'node_failed', step_name: 'publish', data: '{"error":' },
+      { event_type: 'node_completed', step_name: 'publish', data: { node_output: 'ok' } },
+    ];
+    expect(buildRunNodeStates({ id: 'run-1', metadata: {} }, events)).toEqual([
+      { node_id: 'publish', state: 'completed' },
+    ]);
+  });
+});
+
 describe('durable terminal projection', () => {
   it('preserves structured return values, failure cascades, and unstarted nodes without a report node', async () => {
     const record = fold({
@@ -1043,6 +1078,35 @@ describe('a scheduled retry', () => {
     expect(fold({ run, events: exhausted }).first_failed_node).toBe('build');
   });
 
+  // A row that cannot be read names no invocation: it is the latest record of the one before
+  // it, never a new root invocation, so a readable completion of that round supersedes it.
+  it("folds a loop body node's unreadable row onto its invocation", () => {
+    const path = [{ groupId: 'group', iteration: 1 }];
+    const started = invocation('node_started', 'group.check', path);
+    const damaged = { event_type: 'node_completed', step_name: 'group.check', data: '{' };
+    expect(buildLoopRounds(loopRun, [started, damaged])[0]?.nodes[0]).toMatchObject({
+      node_id: 'group.check',
+      state: 'failed',
+      failure_kind: 'outcome_unknown',
+    });
+    expect(buildNodeOutcomes(loopRun, [started, damaged]).nodes).toEqual([
+      { node_id: 'group', state: 'pending' },
+      expect.objectContaining({ node_id: 'group.check', loop_group_path: path }),
+    ]);
+    const completed = [started, damaged, invocation('node_completed', 'group.check', path)];
+    expect(buildLoopRounds(loopRun, completed)[0]?.nodes[0]).toMatchObject({
+      node_id: 'group.check',
+      state: 'completed',
+    });
+    expect(buildNodeOutcomes(loopRun, completed)).toMatchObject({
+      nodes: [
+        { node_id: 'group', state: 'pending' },
+        { node_id: 'group.check', state: 'completed', loop_group_path: path },
+      ],
+      first_failed_node: null,
+    });
+  });
+
   it("folds a loop body node's retry onto the invocation that failed", () => {
     const path = [{ groupId: 'group', iteration: 1 }];
     const events = [...attempt('group.check', path), retry('group.check')];
@@ -1054,18 +1118,5 @@ describe('a scheduled retry', () => {
       { node_id: 'group', state: 'pending' },
       { node_id: 'group.check', state: 'running', loop_group_path: path },
     ]);
-  });
-});
-
-describe('a node row whose data is not JSON', () => {
-  it('folds by its type alone', () => {
-    const events = [
-      node('node_completed', 'build', { node_output: 'ok' }),
-      { event_type: 'node_failed', step_name: 'build', data: '{not json' },
-    ];
-    expect(buildRunNodeStates(run, events).find(n => n.node_id === 'build')).toEqual({
-      node_id: 'build',
-      state: 'failed',
-    });
   });
 });

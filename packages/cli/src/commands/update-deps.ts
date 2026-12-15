@@ -7,25 +7,34 @@
  * The store is first opened read-only (`getDatabase({ readOnly: true })`): preflight and a
  * dry run create, migrate and write nothing, and a SQLite file that does not exist yet stays
  * absent. `openForWrites` closes that connection and opens the install for writes, with the
- * execution host `archon hold` uses, only when the update is allowed to write.
+ * execution host a hold write from the CLI uses, only when the update is allowed to write.
  */
 import { realpathSync } from 'node:fs';
+import { BUNDLED_IS_BINARY, getPluginsPath } from '@archon/paths';
 import { readLiveServerRecord } from '@archon/paths/server-discovery';
+import { FIRST_PARTY_PLUGIN_REPO } from '@archon/plugin-manifest';
+import { scanReceipts } from '@archon/plugin-manifest/store';
 import { loadOpenedStoreKind } from '@archon/core/config/store-selection';
 import { DatabaseAbsentError } from '@archon/core/db/adapters/read-only';
 import { closeDatabase, getDatabase, getSqliteDbPath } from '@archon/core/db/connection';
+import { invokeOperation } from '@archon/core/operations/operation';
+import { operatorOperations } from '@archon/core/operations/operator-operations';
 import { createWorkflowStore } from '@archon/core/workflows/store-adapter';
 import { getTriggersPath, readOnBindings } from '@archon/core/workflows/trigger-files';
 import { INSTALL_HOLD_ID, type Hold } from '@archon/workflows/schemas/hold';
 import { requireCliUserId } from '../utils/cli-user';
-import { drainFailureReasons, drainInstallHosts } from '../utils/install-hosts';
+import { installationOf } from '../utils/cli-program-arguments';
+import { engineFingerprint } from '../utils/engine-fingerprint';
+import { githubRelease, latestReleaseTag } from '../utils/github-release';
+import { queuedStartDrainOf } from '@archon/core/operations/queued-start-drain';
+import { drainFailureAdvice, drainInstallHosts } from '../utils/install-hosts';
 import { spawnAdmitted } from '../utils/spawn-admitted';
 import { createCliWorkflowHost } from '../utils/workflow-host';
-import { drainFailureAdvice } from './hold';
+import { cliInstallDeps } from './operator-operations';
 import type { CommandResult, InstallWrites, Store, UpdateDeps, WorkflowSource } from './update';
 import type { InstallHold, Restart } from './update-report';
 import { readWakeJob } from './wake-schedule';
-import { listLiveRuns } from './workflow-held-starts';
+import { listLiveRuns } from '@archon/core/workflows/live-runs';
 
 const INSTALL = { scope: 'install' } as const;
 
@@ -52,26 +61,15 @@ async function exec(
   return { code, stdout, stderr };
 }
 
-export async function backupSqlite(path: string, dest: string): Promise<string> {
-  const { Database } = await import('bun:sqlite');
-  // VACUUM INTO writes a consistent copy from one read transaction, so writers may go on.
-  const source = new Database(path, { readonly: true });
-  try {
-    source.run('VACUUM INTO ?', [dest]);
-  } finally {
-    source.close();
-  }
-  const copy = new Database(dest, { readonly: true });
-  try {
-    return copy
-      .query('PRAGMA quick_check')
-      .values()
-      .map(row => String(row[0]))
-      .join('; ');
-  } finally {
-    copy.close();
-  }
-}
+/** The update's backup: the backup operation, as the operator, into `dir`. */
+export const backupHome: UpdateDeps['backupHome'] = async dir =>
+  invokeOperation(
+    operatorOperations.backupCreate,
+    await cliInstallDeps(),
+    { to: dir },
+    { kind: 'operator' },
+    'cli'
+  );
 
 /**
  * Open the store read-only. A SQLite file not created yet is reported, not created; one at
@@ -109,22 +107,31 @@ async function discoverSources(): Promise<WorkflowSource[]> {
   );
 }
 
+/**
+ * `archon` is the argv of the CLI being updated: the checkout's `cli.ts` under this Bun, or
+ * the executable path of a release binary, which after the move runs the new one: the
+ * quick installer's swapped file, or Homebrew's `<prefix>/bin/archon` link. The revision is
+ * read through that path too, not this process's own file: Homebrew's upgrade deletes the
+ * versioned file this process runs, while the restarted wake watch loads the new one.
+ * `binary` says which kind of CLI `archon` is, as `installationOf` and `engineFingerprint`
+ * read it: this build's own kind outside tests.
+ */
 export async function connectUpdateDeps(
-  checkout: string,
-  forgeTrustedEnv: NodeJS.ProcessEnv
+  archon: [string, ...string[]],
+  forgeTrustedEnv: NodeJS.ProcessEnv,
+  binary: boolean = BUNDLED_IS_BINARY
 ): Promise<UpdateDeps> {
   const store = await openReadOnly();
   // Every store function reads through whichever connection is open, so the reads below go
   // through the read-only one until `openForWrites` replaces it.
   const reader = { deps: { store: createWorkflowStore() } };
   let database = store.kind === 'sqlite' && !store.exists ? 'absent' : 'open';
-  const cli = `${checkout}/packages/cli/src/cli.ts`;
 
   const openForWrites = async (): Promise<InstallWrites> => {
     await closeDatabase();
     database = 'open';
-    // As `archon hold` builds it: records the loaded engine, so a drain after the
-    // fast-forward leaves a failed preparation for a process on the new code.
+    // As a CLI hold write builds it: records the loaded engine, so a drain after the
+    // code changed leaves a failed preparation for a process on the new code.
     const host = await createCliWorkflowHost({ forgeTrustedEnv });
     return {
       setHold: async () => {
@@ -141,14 +148,12 @@ export async function connectUpdateDeps(
       liftIfSet: async setId =>
         (await host.deps.store.liftHold(INSTALL, { setId })).lifted === 'hold',
       startHeld: async () => {
-        const { failures } = await drainInstallHosts(host, {
-          dispatch: (requestId, hostId) => spawnAdmitted(host, requestId, hostId),
+        const drained = await drainInstallHosts(host, {
+          // The updated CLI, not this process's own file, which the move may have removed.
+          dispatch: (requestId, hostId) => spawnAdmitted(host, requestId, hostId, archon),
         });
-        return failures.map(failure =>
-          drainFailureAdvice({
-            ...(failure.hostId === undefined ? {} : { hostId: failure.hostId }),
-            error: drainFailureReasons([failure.error]),
-          })
+        return queuedStartDrainOf(drained).failures.map(failure =>
+          drainFailureAdvice(failure, 'The hold is lifted')
         );
       },
     };
@@ -156,7 +161,7 @@ export async function connectUpdateDeps(
 
   return {
     exec,
-    archon: (...args) => [process.execPath, cli, ...args],
+    archon: (...args) => [...archon, ...args],
     store,
     currentHold: async () => {
       if (database === 'absent') return null;
@@ -166,10 +171,15 @@ export async function connectUpdateDeps(
     },
     runs: async () => (database === 'absent' ? { live: [], paused: 0 } : listLiveRuns(reader)),
     wakeJob: () => readWakeJob(),
+    installation: () => installationOf(archon, binary),
+    revision: () => engineFingerprint(archon[0], binary),
     services: async () => readServices(),
     discoverSources,
     openForWrites,
-    backupSqlite,
+    backupHome,
+    latestRelease: () => latestReleaseTag(FIRST_PARTY_PLUGIN_REPO),
+    release: tag => githubRelease(FIRST_PARTY_PLUGIN_REPO, tag),
+    installedPlugins: () => scanReceipts(getPluginsPath()),
     archonOnPath: () => {
       const found = Bun.which('archon');
       return found ? realpathSync(found) : null;

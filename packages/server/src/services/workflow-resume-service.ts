@@ -18,6 +18,11 @@ import { spellWorkflowCommand, type IWorkflowPlatform } from '@archon/workflows/
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import type { ResumeRequestCursor } from '@archon/workflows/store';
 import type { ResumeRefusal } from '@archon/core/operations/workflow-operations';
+import type { RunOperationDeps } from '@archon/core/operations/run-operations';
+import { notContinuableHere, resumeStateRefusal } from '@archon/core/operations/run-resume-refusal';
+import { createSqlWorkflowHost } from '@archon/core/workflows/sql-host';
+import { checkedResumeCursor } from '@archon/workflows/store';
+import type { WebAdapter } from '../adapters/web';
 
 const log = createLogger('workflow-resume-service');
 let continuationScheduler: ReturnType<typeof setInterval> | undefined;
@@ -141,6 +146,62 @@ export async function resumeWorkflowRunFromServer(
     case 'unavailable':
       return { kind: 'unavailable', reason: admission.reason };
   }
+}
+
+/** Where the run was started: a web chat, a conversation this server cannot reach, or none. */
+async function startingChat(
+  run: Pick<WorkflowRun, 'parent_conversation_id'>
+): Promise<{ kind: 'web'; conversationId: string } | { kind: 'elsewhere' } | { kind: 'none' }> {
+  // Every CLI-launched run (#2008).
+  if (!run.parent_conversation_id) return { kind: 'none' };
+  const parent = await conversationDb.getConversationById(run.parent_conversation_id);
+  return parent?.platform_conversation_id && parent.platform_type === 'web'
+    ? { kind: 'web', conversationId: parent.platform_conversation_id }
+    : { kind: 'elsewhere' };
+}
+
+/**
+ * How this server continues a resume the `runResume` operation admitted: on its own host, in
+ * the web chat the run was started from (whose chat is told), or headless for a run with no
+ * chat. A run started from another platform's conversation is not continued here; its refusal
+ * names the CLI on the host that runs it.
+ */
+export function serverContinueRun(webAdapter: WebAdapter): RunOperationDeps['continueRun'] {
+  return async (run, actor) => {
+    const chat = await startingChat(run);
+    if (chat.kind === 'elsewhere')
+      return {
+        ok: false,
+        refusal: notContinuableHere(
+          run.id,
+          "the run's parent conversation is not a web conversation"
+        ),
+      };
+    // Child worktrees belong to whoever resumed; credentials stay those of the run's starter.
+    const outcome = await resumeWorkflowRunFromServer(
+      createSqlWorkflowHost(),
+      run,
+      actor.kind === 'user' ? actor.userId : undefined,
+      chat.kind === 'web'
+        ? await workflowResumeTargetForRun(run, new Map([['web', webAdapter]]))
+        : undefined,
+      checkedResumeCursor(run)
+    );
+    if (outcome.kind === 'refused')
+      return { ok: false, refusal: resumeStateRefusal(outcome.refusal) };
+    if (outcome.kind === 'unavailable')
+      return { ok: false, refusal: notContinuableHere(run.id, outcome.reason) };
+    log.info({ runId: run.id, workflowName: run.workflow_name }, 'workflow_run_resumed');
+    if (chat.kind === 'web') {
+      // The run continues whether or not its chat can be told.
+      await webAdapter
+        .sendNotice(chat.conversationId, `▶️ **Resuming** workflow \`${run.workflow_name}\`.`)
+        .catch((err: unknown) => {
+          log.warn({ err, runId: run.id }, 'workflow_run_resume_notice_failed');
+        });
+    }
+    return { ok: true };
+  };
 }
 
 /**

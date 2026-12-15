@@ -133,6 +133,19 @@ jobs:
           run_serve_binary=$(bun scripts/should-run-test-suite.ts --serve-binary)
           echo "run-serve-binary=$run_serve_binary" >> "$GITHUB_OUTPUT"
 
+  # The jobs run in three stages: `static`, then the Linux tests (`test`, `test-scripts`,
+  # `test-pack`, `schema-upgrade`, `postgres-parity`), then what costs the most runner time
+  # (Windows, macOS, Docker, the built binaries, the scheduled-only files). On a pull request a
+  # stage starts only when no job before it failed, so a change that is already red stops taking
+  # runners. Inside a stage every job finishes, so one round shows all its failures. Any other
+  # event runs every stage whatever failed: `dev`, `main`, the schedule and a dispatch want the
+  # whole picture.
+  #
+  # Each staged job's `if` is that rule and then its gate. The rule is spelled out because the
+  # default, `success()`, also skips a job when one it needs was skipped, as a gated job may be;
+  # `failure()` counts failed jobs only. `scripts/test-suite-outcome.ts` reads the rule and the
+  # gate from here, and an `if` it cannot read makes the job one that must succeed.
+  #
   # CI splits `bun run validate` across jobs by check id so the slow checks run side by side
   # instead of one after another. A check whose result cannot depend on the OS (type-check,
   # lint, format) runs once, in `static` on Linux; Windows runs only what can differ there.
@@ -145,8 +158,8 @@ jobs:
   # for `dev` from the schedule, and on a pull request whose change runs every job. A push to
   # `dev` runs `windows-set` instead.
   test:
-    needs: changes
-    if: needs.changes.outputs.run-workspace-tests == 'true'
+    needs: [changes, static]
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || !failure()) && needs.changes.outputs.run-workspace-tests == 'true' }}
     strategy:
       # Every leg must always report: with the default fail-fast, one failing leg cancels the
       # others, and a cancelled leg hides its own result until the next round.
@@ -193,8 +206,8 @@ jobs:
 
   # The workspace shards on Windows. The steps differ from `test` only where Windows needs it.
   test-windows:
-    needs: changes
-    if: needs.changes.outputs.run-windows-full-suite == 'true'
+    needs: [changes, static, test, test-scripts, test-pack, schema-upgrade, postgres-parity]
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || !failure()) && needs.changes.outputs.run-windows-full-suite == 'true' }}
     strategy:
       fail-fast: false
       # @archon/cli and @archon/core have their own shards: with every package on one 4-vCPU
@@ -279,8 +292,8 @@ jobs:
 
   # The root scripts shard. Root tests read the packages, so it runs whenever the suite does.
   test-scripts:
-    needs: changes
-    if: needs.changes.outputs.run-tests == 'true'
+    needs: [changes, static]
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || !failure()) && needs.changes.outputs.run-tests == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -321,8 +334,8 @@ jobs:
 
   # The root scripts shard on Windows.
   test-scripts-windows:
-    needs: changes
-    if: needs.changes.outputs.run-windows-full-suite == 'true'
+    needs: [changes, static, test, test-scripts, test-pack, schema-upgrade, postgres-parity]
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || !failure()) && needs.changes.outputs.run-windows-full-suite == 'true' }}
     runs-on: windows-latest
     timeout-minutes: 45
     steps:
@@ -363,8 +376,8 @@ jobs:
   # schedule when `dev` moved, or on a dispatch that asks. The job runs when either check is
   # selected, and each step runs only its own.
   test-pack:
-    needs: changes
-    if: needs.changes.outputs.run-pack-tests == 'true' || needs.changes.outputs.run-pack-fixtures == 'true'
+    needs: [changes, static]
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || !failure()) && (needs.changes.outputs.run-pack-tests == 'true' || needs.changes.outputs.run-pack-fixtures == 'true') }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -393,8 +406,8 @@ jobs:
   # and its steps follow the pack decisions, so on a run that leaves the pack alone it passes
   # having run nothing.
   test-pack-windows:
-    needs: changes
-    if: needs.changes.outputs.run-windows-full-suite == 'true'
+    needs: [changes, static, test, test-scripts, test-pack, schema-upgrade, postgres-parity]
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || !failure()) && needs.changes.outputs.run-windows-full-suite == 'true' }}
     runs-on: windows-latest
     timeout-minutes: 45
     env:
@@ -450,8 +463,8 @@ jobs:
   # pull request whose change runs every job, or a dispatch with `windows-full-suite`.
   # Install, temp and git settings: see `test-windows`.
   windows-set:
-    needs: changes
-    if: needs.changes.outputs.run-full-matrix == 'true'
+    needs: [changes, static, test, test-scripts, test-pack, schema-upgrade, postgres-parity]
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || !failure()) && needs.changes.outputs.run-full-matrix == 'true' }}
     runs-on: windows-latest
     timeout-minutes: 15
     steps:
@@ -486,8 +499,8 @@ jobs:
   # Linux in the daily schedule on `dev`, on a push to `main`, on a pull request whose change runs
   # every job, and on a dispatch with `scheduled-tests`.
   scheduled-tests:
-    needs: changes
-    if: needs.changes.outputs.run-scheduled-tests == 'true'
+    needs: [changes, static, test, test-scripts, test-pack, schema-upgrade, postgres-parity]
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || !failure()) && needs.changes.outputs.run-scheduled-tests == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -509,8 +522,8 @@ jobs:
         run: bun run validate --only scheduled-tests
 
   file-store-primitives-macos:
-    needs: changes
-    if: needs.changes.outputs.run-full-matrix == 'true'
+    needs: [changes, static, test, test-scripts, test-pack, schema-upgrade, postgres-parity]
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || !failure()) && needs.changes.outputs.run-full-matrix == 'true' }}
     runs-on: macos-latest
     timeout-minutes: 10
     steps:
@@ -565,8 +578,8 @@ jobs:
         run: bun run validate --only ratchet
 
   schema-upgrade:
-    needs: changes
-    if: needs.changes.outputs.run-tests == 'true'
+    needs: [changes, static]
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || !failure()) && needs.changes.outputs.run-tests == 'true' }}
     # Nothing else in CI applies migrations/000_combined.sql to a real database,
     # and every test that touches a schema starts from an empty one. That blind
     # spot is exactly how #2508 shipped green and then crash-looped every
@@ -624,8 +637,8 @@ jobs:
         run: bun run check:sqlite-vintages
 
   postgres-parity:
-    needs: changes
-    if: needs.changes.outputs.run-tests == 'true'
+    needs: [changes, static]
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || !failure()) && needs.changes.outputs.run-tests == 'true' }}
     # The unit suite mocks the pg driver, so the Postgres dialect branch of
     # getLiveRunOwningEnv (cleanup's lock query) only executes here, against a
     # real server: an untyped parameter compared against text and UUID columns
@@ -741,8 +754,8 @@ jobs:
         run: bun run --cwd packages/core test src/db/codebase-delete.postgres.integration.test.ts
 
   docker-build:
-    needs: changes
-    if: needs.changes.outputs.run-docker-build == 'true'
+    needs: [changes, static, test, test-scripts, test-pack, schema-upgrade, postgres-parity]
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || !failure()) && needs.changes.outputs.run-docker-build == 'true' }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -827,8 +840,8 @@ jobs:
         run: docker rm -f archon-smoke || true
 
   serve-binary:
-    needs: changes
-    if: needs.changes.outputs.run-serve-binary == 'true'
+    needs: [changes, static, test, test-scripts, test-pack, schema-upgrade, postgres-parity]
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || !failure()) && needs.changes.outputs.run-serve-binary == 'true' }}
     strategy:
       fail-fast: false
       matrix:

@@ -230,11 +230,11 @@ export function registerResumeSelectionTests(fixture: ReturnType<typeof setupRou
     );
     expect(platform.sendMessage).toHaveBeenCalledWith(
       'conv-1',
-      expect.stringContaining('archon workflow resume resumable-run-1')
+      expect.stringContaining('archon workflow resume --run resumable-run-1')
     );
     expect(platform.sendMessage).toHaveBeenCalledWith(
       'conv-1',
-      expect.stringContaining('archon workflow abandon resumable-run-1')
+      expect.stringContaining('archon workflow abandon --run resumable-run-1')
     );
     expect(platform.sendMessage).toHaveBeenCalledWith(
       'conv-1',
@@ -259,7 +259,7 @@ export function registerResumeSelectionTests(fixture: ReturnType<typeof setupRou
     expect(mockExecuteWorkflow).not.toHaveBeenCalled();
     expect(platform.sendMessage).toHaveBeenCalledWith(
       'conv-1',
-      expect.stringContaining('archon workflow resume resumable-run-1')
+      expect.stringContaining('archon workflow resume --run resumable-run-1')
     );
     // ... but the copy reflects the real status, not "failed".
     expect(platform.sendMessage).toHaveBeenCalledWith(
@@ -504,7 +504,7 @@ export function registerResumeSelectionTests(fixture: ReturnType<typeof setupRou
     expect(mockLaunchRun).not.toHaveBeenCalled();
     expect(platform.sendMessage).toHaveBeenCalledWith(
       'conv-1',
-      expect.stringContaining('archon workflow resume resumable-run-1')
+      expect.stringContaining('archon workflow resume --run resumable-run-1')
     );
   });
 
@@ -561,8 +561,8 @@ export function registerResumeSelectionTests(fixture: ReturnType<typeof setupRou
       call => call[1] as string
     );
     const listing = replies.find(reply => reply.includes('Found 2 open runs of **test-workflow**'));
-    expect(listing).toContain('archon workflow resume run-a');
-    expect(listing).toContain('archon workflow resume run-b');
+    expect(listing).toContain('archon workflow resume --run run-a');
+    expect(listing).toContain('archon workflow resume --run run-b');
     expect(listing).toContain('/workflow run test-workflow --force "test message"');
     expect(replies.some(reply => reply.includes('Found a prior'))).toBe(false);
   });

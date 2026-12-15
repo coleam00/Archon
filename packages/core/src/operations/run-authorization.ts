@@ -3,6 +3,7 @@ import type {
   AttentionAnswerer,
   AttentionAnsweringRun,
 } from '@archon/workflows/schemas/workflow-run';
+import { z } from 'zod';
 import type { UserRole } from '../schemas/user';
 
 /**
@@ -61,13 +62,12 @@ export function answererOf(actor: RunActor): AttentionAnswerer | undefined {
 }
 
 export const RUN_ACTIONS = [
-  'approve',
-  'reject',
   'respond',
   'cancel',
   'pause',
   'abandon',
   'resume',
+  'restart',
   'signal',
 ] as const;
 
@@ -84,6 +84,20 @@ export function authorizeRunAction(
   );
 }
 
+/** A signed-in user's role; undefined when they have none. */
+export type RoleOf = (userId: string) => Promise<UserRole | undefined>;
+
+/**
+ * Whether `actor` may act on what has no starter: the rule with no starter leaves the
+ * operator and an admin. Not knowing who asks throws `UserLookupFailedError`: a failure to
+ * report, never a refusal.
+ */
+export async function adminMay(actor: RunActor, roleOf: RoleOf): Promise<boolean> {
+  const known = requireStartActor(actor);
+  const role = known.kind === 'user' ? await roleOf(known.userId) : undefined;
+  return authorizeRunAction(known, null, role);
+}
+
 export class RunActionForbiddenError extends Error {
   constructor(
     readonly action: RunAction,
@@ -98,4 +112,19 @@ export class RunActionForbiddenError extends Error {
     );
     this.name = 'RunActionForbiddenError';
   }
+}
+
+/**
+ * The caller may not: the table returns it for an `admin` entry before anything is read, and
+ * a run entry returns it where the engine's own check (`assertMayAct`) refused, as the table
+ * form of {@link RunActionForbiddenError}. The refusal set of every such entry carries it.
+ */
+export const notPermittedRefusalSchema = z.object({
+  code: z.literal('not_permitted'),
+  message: z.string(),
+});
+export type NotPermittedRefusal = z.infer<typeof notPermittedRefusalSchema>;
+
+export function notPermittedRefusal(error: RunActionForbiddenError): NotPermittedRefusal {
+  return { code: 'not_permitted', message: error.message };
 }

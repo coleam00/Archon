@@ -1,0 +1,53 @@
+/**
+ * The operator operations: every operation an operator (a person or their agent) runs on
+ * the install, on one table. Each entry is the implementation of its declaration in
+ * `./operator-declarations`, which holds its name and its CLI and HTTP address as plain data.
+ * The CLI dispatch, the HTTP API and the conformance suite serve every entry from these two,
+ * so a new operation joins by declaring it and adding its implementation here: it gets its
+ * `archon` command and, unless it declares none, its `/api` route with its OpenAPI, from its
+ * own data.
+ */
+import { attentionOperationEntries } from './attention-operations';
+import { eventWaitOperationEntries } from './event-wait-operations';
+import { projectOperationEntries } from './project-operations';
+import { capacityOperationEntries } from './capacity-operations';
+import { isolationOperationEntries } from './isolation-operations';
+import { homeBackupOperationEntries } from './home-backup';
+import { homeRestoreOperationEntries } from './home-restore';
+import { itemConfigOperationEntries } from './item-config-operations';
+import { holdOperationEntries } from './hold-operations';
+import type { AnyOperation, TableDeps } from './operation';
+import type { OperatorDeclarations, OperatorOperationName } from './operator-declarations';
+import { triggerOperationEntries } from './trigger-operations';
+import { runOperationEntries } from './run-operations';
+
+export type { OperatorOperationName } from './operator-declarations';
+
+/**
+ * Every declared operation joined to its implementation, and nothing undeclared. An entry
+ * carries its declaration's own name and addresses, so the two cannot drift.
+ */
+function operatorTable<
+  const T extends {
+    readonly [K in OperatorOperationName]: AnyOperation & OperatorDeclarations[K];
+  },
+>(table: T & { readonly [K in Exclude<keyof T, OperatorOperationName>]: never }): T {
+  return table;
+}
+
+export const operatorOperations = operatorTable({
+  ...attentionOperationEntries,
+  ...eventWaitOperationEntries,
+  ...projectOperationEntries,
+  ...triggerOperationEntries,
+  ...runOperationEntries,
+  ...itemConfigOperationEntries,
+  ...capacityOperationEntries,
+  ...isolationOperationEntries,
+  ...homeBackupOperationEntries,
+  ...homeRestoreOperationEntries,
+  ...holdOperationEntries,
+});
+export type OperatorOperations = typeof operatorOperations;
+/** What the table's operations read, all together. */
+export type OperatorDeps = TableDeps<OperatorOperations>;

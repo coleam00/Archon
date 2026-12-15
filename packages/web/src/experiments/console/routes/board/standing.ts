@@ -3,8 +3,12 @@
  * tone, the run it stands at, and why it needs a decision. Shared by the board's card and its
  * column headings. Whether an item has open asks is not read here (`factory/lib/item-asks.ts`).
  */
-import { itemStartWait, refusedStartWords, type StartWait } from '../../lib/start-wait';
-import { stopReason } from '../../lib/stop-reason';
+import {
+  itemStartWait,
+  pendingStep,
+  refusedStartWords,
+  type StartWait,
+} from '../../lib/start-wait';
 import type { ItemRead } from '../../skills/items';
 
 export type Chip = ItemRead['standing']['state'] | 'needs_you' | 'preparing';
@@ -38,15 +42,17 @@ export const CHIP: Record<Chip, { label: string; tone: string }> = {
 
 /**
  * The chip of the item's own state: the engine's standing, but Preparing for a queued item whose
- * only start is being prepared, so waits for nothing but that.
+ * only start is being prepared, so waits for nothing but that. A queued start that does not move
+ * the item (an observer's, `movesItem`) does not count, as standing does not count it; nor does a
+ * pending run that observes the item (`pendingStep`).
  */
 export function stateChip(read: ItemRead): Exclude<Chip, 'needs_you'> {
   const { state } = read.standing;
   if (state !== 'queued' || read.preparing.length === 0) return state;
   const waits =
-    read.queued.length > 0 ||
+    read.queued.some(start => start.movesItem) ||
     read.held.length > 0 ||
-    read.runs.some(run => run.status === 'pending');
+    pendingStep(read) !== undefined;
   return waits ? state : 'preparing';
 }
 
@@ -160,7 +166,8 @@ export type OutcomeWords = (
  * Why the item needs a decision, in the engine's own facts: what failed, or how its run ended.
  * `stageOf` names the run's stage (`runStageName`, which words even a run no pack places) and
  * `outcomeOf` its outcome, so the reason prints neither a workflow id nor a raw outcome. A label
- * is a phrase of its own, so it sits in parentheses mid-sentence.
+ * is a phrase of its own, so it sits in parentheses mid-sentence. Why a stop needs someone is
+ * the engine's own words for it (`cause` on the stopped question).
  */
 export function decisionReason(
   read: ItemRead,
@@ -201,12 +208,13 @@ export function decisionReason(
     workflow: stop.stoppedIn.workflow,
     pack: null,
   };
-  return stopReason(
-    stop,
+  const subject =
     stop.cancelled === true
       ? `${stage} was cancelled`
-      : `${stage} ended ${how(stopped, stop.stoppedIn.outcome)}`
-  );
+      : `${stage} ended ${how(stopped, stop.stoppedIn.outcome)}`;
+  const what =
+    stop.cause === undefined ? `${subject} and nothing followed` : `${subject}, but ${stop.cause}`;
+  return stop.summary === null ? what : `${what}: ${stop.summary}`;
 }
 
 /**

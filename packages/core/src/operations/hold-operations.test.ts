@@ -1,0 +1,162 @@
+/**
+ * Who a hold records as its setter, and what a write that removed holds says it left. The
+ * conformance suite proves the operations on every surface as the operator; these need a
+ * caller who is someone else, and the before and after reads of waiting starts, so they run
+ * on fakes.
+ */
+import { describe, expect, test } from 'bun:test';
+import type { HeldStart, Hold } from '@archon/workflows/schemas/hold';
+import { holdOperationEntries, openedBy, type HoldDeps } from './hold-operations';
+import { invokeOperation } from './operation';
+import type { RunActor } from './run-authorization';
+
+const NOW = '2026-12-11T00:00:00.000Z';
+
+function hold(id: string): Hold {
+  return { id, target: { scope: 'install' }, setBy: 'operator', setAt: NOW, reason: null };
+}
+
+function start(receiptId: string, hostId: string, holds: Hold[]): HeldStart {
+  return {
+    kind: 'trigger',
+    receiptId,
+    bindingId: 'b',
+    hostId,
+    workflow: 'w',
+    cwd: null,
+    itemKey: null,
+    receivedAt: NOW,
+    holds,
+  };
+}
+
+describe('openedBy', () => {
+  test('names the starts a removed hold left held by another, and the hosts with a start no hold keeps', () => {
+    const [install, project] = [hold('install'), hold('project')];
+    const before = [
+      start('both', 'h1', [install, project]),
+      start('install-only', 'h2', [install]),
+      start('project-only', 'h3', [project]),
+      start('free', 'h4', []),
+    ];
+    const after = [
+      start('both', 'h1', [project]),
+      start('install-only', 'h2', []),
+      start('project-only', 'h3', [project]),
+      start('free', 'h4', []),
+    ];
+    expect(openedBy(before, after)).toEqual({
+      stillHeld: [start('both', 'h1', [project])],
+      waitingHosts: ['h2', 'h4'],
+    });
+  });
+});
+
+describe('who a hold records as its setter', () => {
+  const set = holdOperationEntries.holdSet;
+
+  function deps(): HoldDeps & { written: string[]; roleOf: () => Promise<'admin'> } {
+    const written: string[] = [];
+    return {
+      written,
+      roleOf: async () => 'admin',
+      holds: {
+        codebases: { listCodebases: async () => [] },
+        store: {
+          setHold: async ({ setBy }) => {
+            written.push(setBy);
+            return { hold: { ...hold('install'), setBy }, alreadySet: false, setId: 'set' };
+          },
+          allowHold: async () => ({ allows: [], alreadySet: true }),
+          liftHold: async () => ({ lifted: null }),
+          listHolds: async () => ({ holds: [], allows: [] }),
+          listHeldStarts: async () => [],
+        },
+      },
+      drainQueuedStarts: async () => ({ hostIds: [], failures: [] }),
+    };
+  }
+
+  const as = (actor: RunActor) => {
+    const fake = deps();
+    return {
+      fake,
+      outcome: invokeOperation(set, fake, {}, actor, 'api'),
+    };
+  };
+
+  test('an admin sets it, recorded by their user id', async () => {
+    const { fake, outcome } = as({ kind: 'user', userId: 'u1' });
+    expect(await outcome).toMatchObject({ ok: true, result: { hold: { setBy: 'u1' } } });
+    expect(fake.written).toEqual(['u1']);
+  });
+
+  test('the operator is recorded by the name it declared, else by its surface', async () => {
+    const declared = as({ kind: 'operator', declared: 'factory operator' });
+    expect(await declared.outcome).toMatchObject({ ok: true });
+    expect(declared.fake.written).toEqual(['factory operator']);
+    const plain = as({ kind: 'operator' });
+    expect(await plain.outcome).toMatchObject({ ok: true });
+    expect(plain.fake.written).toEqual(['api']);
+  });
+});
+
+describe('a lift drains the queued starts after the write', () => {
+  const lift = holdOperationEntries.holdLift;
+  const install = hold('install');
+
+  function deps(lifted: boolean): HoldDeps & { calls: string[]; roleOf: () => Promise<undefined> } {
+    const calls: string[] = [];
+    return {
+      calls,
+      roleOf: async () => undefined,
+      holds: {
+        codebases: { listCodebases: async () => [] },
+        store: {
+          setHold: async () => {
+            throw new Error('not called');
+          },
+          allowHold: async () => ({ allows: [], alreadySet: true }),
+          liftHold: async () => {
+            calls.push('lift');
+            return lifted ? { lifted: 'hold', hold: install, allows: [] } : { lifted: null };
+          },
+          listHolds: async () => ({ holds: [], allows: [] }),
+          // Unheld starts on three hosts; the drain covers h1 and h2 but not h3.
+          listHeldStarts: async () => ['h1', 'h2', 'h3'].map(hostId => start(hostId, hostId, [])),
+        },
+      },
+      drainQueuedStarts: async () => {
+        calls.push('drain');
+        return { hostIds: ['h1'], failures: [{ hostId: 'h2', error: 'the queue did not read' }] };
+      },
+    };
+  }
+
+  test('and reports the hosts it drained, the drains that failed and the hosts it did not cover; the lift stands', async () => {
+    const fake = deps(true);
+    expect(await invokeOperation(lift, fake, {}, { kind: 'operator' }, 'cli')).toEqual({
+      ok: true,
+      result: {
+        lifted: 'hold',
+        hold: install,
+        allows: [],
+        stillHeld: [],
+        waitingHosts: ['h1', 'h2', 'h3'],
+        drainedHosts: ['h1'],
+        failures: [{ hostId: 'h2', error: 'the queue did not read' }],
+        undrainedHosts: ['h3'],
+      },
+    });
+    expect(fake.calls).toEqual(['lift', 'drain']);
+  });
+
+  test('a refused lift drains nothing', async () => {
+    const fake = deps(false);
+    expect(await invokeOperation(lift, fake, {}, { kind: 'operator' }, 'cli')).toMatchObject({
+      ok: false,
+      refusal: { code: 'nothing_to_lift' },
+    });
+    expect(fake.calls).toEqual(['lift']);
+  });
+});

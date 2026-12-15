@@ -1,4 +1,6 @@
 import type { ItemStart } from './schemas/item-role';
+import type { IHandOffStore } from './store/hand-off';
+export type * from './store/hand-off';
 import type { HeldItemStart, ItemNamingHeldStart } from './schemas/item-held-start';
 export type { HeldItemStart } from './schemas/item-held-start';
 import { checkoutHolder, type CheckoutHolders, type ReusableCheckout } from './checkout-keys';
@@ -21,11 +23,21 @@ import {
   type UsageLimit,
 } from './provider-usage-limits';
 import type { RunLimitState } from './schemas/run-limit';
+import type { ResourceCapacitySource, ResourceSlotInspection } from './schemas/resource-slot';
+export type { ResourceCapacitySource, ResourceSlotInspection } from './schemas/resource-slot';
 import type { StartRefusalReason, TriggerFileReport } from './schemas/run-metadata';
 import type { FileSettingRefusal } from './schemas/pack-settings';
 import type { BindingRefusal, CheckoutHeld, RefusalCause } from './schemas/binding-refusal';
 import type { z } from 'zod';
-import type { AllowTarget, Hold, HoldAllow, Holds, HoldStart, HoldTarget } from './schemas/hold';
+import type {
+  AllowTarget,
+  HeldStart,
+  Hold,
+  HoldAllow,
+  Holds,
+  HoldStart,
+  HoldTarget,
+} from './schemas/hold';
 import type { AwaitingExecution, StartExecutorObservation } from './schemas/start-executor';
 import type {
   ForgeRefusal,
@@ -98,6 +110,20 @@ export function recordedResourceCapacity(
 }
 
 /**
+ * The limit admission applies to a slot, and where it comes from: the install config's
+ * number (`installed`) wins over the capacity the slot recorded or the start declared. Every
+ * admission and every read that reports a limit decides it here.
+ */
+export function admissionCapacity(
+  installed: number | undefined,
+  recorded: number
+): { limit: number; source: ResourceCapacitySource } {
+  return installed === undefined
+    ? { limit: recorded, source: 'start' }
+    : { limit: installed, source: 'install_config' };
+}
+
+/**
  * The install's own number for a resource (`concurrency.resources.<resource>`), read at
  * every admission. It wins over the slot's recorded capacity; `undefined` leaves that.
  */
@@ -158,33 +184,7 @@ export interface SkippedItemStart {
   blockerRunId: string | null;
 }
 
-/**
- * A start waiting to start, oldest first, with the holds that keep it now (`holds`, empty when
- * none does). `trigger` is a receipt binding not yet prepared: its workflow source, project and
- * item are resolved, and admission or its `overlap` decides it, only once no hold keeps it.
- * `queued` is a request waiting for capacity, its item, its checkout or a hold. `workflow`,
- * `cwd` and `itemKey` are null when the stored intent does not read.
- */
-export type HeldStart = { holds: Hold[] } & (
-  | {
-      kind: 'trigger';
-      receiptId: string;
-      bindingId: string;
-      hostId: string | null;
-      workflow: string | null;
-      cwd: string | null;
-      itemKey: string | null;
-      receivedAt: string;
-    }
-  | {
-      kind: 'queued';
-      requestId: string;
-      hostId: string;
-      resource: string;
-      workflow: string | null;
-      queuedAt: string;
-    }
-);
+export type { HeldStart } from './schemas/hold';
 
 /**
  * A binding start refused for a stored reason (`refusal`) and listed on its own item: no run
@@ -201,7 +201,9 @@ export interface RefusedStart {
   refusal: BindingRefusal;
   refusedAt: string;
   causedBy: RefusalCause | null;
-  /** `archon trigger retry` accepts it: its receipt names a run as its cause (`formOfSource`). */
+  /** The run the start restarts, when it is `archon workflow restart`'s (`startCause`), or null. */
+  restartOf: string | null;
+  /** `archon trigger retry` can start it again: it recorded its start (`refusedStartRetryable`). */
   retryable: boolean;
   codebase: { id: string; name: string; default_cwd: string } | null;
   item: WorkflowItem | null;
@@ -538,7 +540,7 @@ export interface DamagedStartReceipt {
 
 export type PendingStartBindingInspection = StartBindingInspection | DamagedStartReceipt;
 
-export interface IResourceStartStore {
+export interface IResourceStartStore extends IHandOffStore {
   /** Every hold and allow set. A store without holds reports none. */
   listHolds(): Promise<Holds>;
   /**
@@ -665,6 +667,13 @@ export interface IResourceStartStore {
    */
   listSkippedItemStarts(itemId: string): Promise<SkippedItemStart[]>;
   listQueuedResourceStartsForHost(hostId: string): Promise<QueuedResourceStartInspection[]>;
+  /**
+   * Every resource slot (or those `resources` names that have one), sorted by name: the limit
+   * admission applies (`admissionCapacity`), its live run holders and the queued starts a drain
+   * considers (a start a hold keeps is left out), as admission reads them. Provider slots are left out; `ai capacity` reports those. A read:
+   * it takes no writer lock and releases nothing.
+   */
+  listResourceSlots(options?: { resources?: readonly string[] }): Promise<ResourceSlotInspection[]>;
   /** The start limits on item `itemId`. A store without items reports none. */
   readItemStartLimits(itemId: string): Promise<ItemStartLimits>;
   /** The starts on item `itemId` whose status is `queued`, in queue order. */
@@ -710,7 +719,7 @@ export interface IResourceStartStore {
     ownerId: string;
     retryable: boolean;
     error: string;
-    /** The one preparation failure whose detail is stored: a refusal for the pack's forge needs. */
+    /** A refusal for the pack's forge needs, with the failures it names. */
     forgeRefusal?: ForgeRefusal;
     /**
      * Why a rejected start was refused. When the start was caused by a run's end or settled
@@ -724,6 +733,8 @@ export interface IResourceStartStore {
     checkoutHeld?: CheckoutHeld;
     /** The binding's file, why it cannot start and the fix, recorded on the binding and the stop. */
     binding?: TriggerFileReport;
+    /** What failed, for a refusal at a bare preparation stage: the error's text, credentials masked. */
+    problem?: string;
   }): Promise<boolean>;
   resetStartBindingPreparation(input: {
     receiptId: string;

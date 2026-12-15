@@ -53,19 +53,6 @@ export const renameCodebaseBodySchema = z
   .strict()
   .openapi('RenameCodebaseBody');
 
-/** DELETE /api/codebases/:id query. */
-export const deleteCodebaseQuerySchema = z.object({
-  force: z.enum(['true', 'false']).optional().openapi({
-    description:
-      '`true` removes the project and its checkouts even while a run, a waiting start, or open asks or waits hold a worktree, a run works in the managed clone, or the clone holds another registered project or worktree (removed with it). It skips only those checks: active containers and a worktree Git will not remove still keep the project. Without it such a request is refused with 409 and nothing is removed.',
-  }),
-});
-
-/** DELETE /api/codebases/:id response. */
-export const deleteCodebaseResponseSchema = z
-  .object({ success: z.boolean() })
-  .openapi('DeleteCodebaseResponse');
-
 /** Response for GET /api/codebases/:id/env — returns only keys, never values */
 export const codebaseEnvVarsResponseSchema = z
   .object({

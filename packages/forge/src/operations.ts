@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
+import { pluginNameSchema } from '@archon/paths/plugin-command';
 import {
   checkChangedEventSchema,
   checksStateSchema,
@@ -189,10 +190,8 @@ export type ForgeAccessRefusalKind = (typeof forgeAccessRefusalKinds)[number];
 export function isForgeAccessRefusalKind(kind: string): kind is ForgeAccessRefusalKind {
   return (forgeAccessRefusalKinds as readonly string[]).includes(kind);
 }
-/** A forge plugin's name; discovery reads it from an `archon-forge-<name>` executable. */
-export const forgePluginNameSchema = z.string().regex(/^[a-z0-9-]+$/);
 export const pluginIdentitySchema = z.object({
-  name: forgePluginNameSchema,
+  name: pluginNameSchema,
   version: z.string().min(1),
 });
 /** The most base64 characters a plugin's `display.icon` holds. */
@@ -273,7 +272,14 @@ export const checksCommitRequestSchema = z.object({
   at: z.discriminatedUnion('kind', [
     z.object({ kind: z.literal('revision'), revision: gitObjectIdSchema }),
     z.object({ kind: z.literal('default_branch') }),
-    /** The head of the branch `name`, a short name such as `dev`, not `refs/heads/dev`. */
+    /**
+     * The head of the branch `name`, a short name such as `dev`, not `refs/heads/dev`. Its
+     * checks are the ones pushes to this branch ran: a check of a CI run another trigger
+     * started on the same commit, such as a hand dispatch, a schedule or a push to another
+     * branch at the same commit, is not the branch's state and is left out, as is that run's
+     * pending state. A check nothing says the trigger of (another app's check, a commit
+     * status) counts.
+     */
     z.object({ kind: z.literal('branch'), name: z.string().min(1) }),
   ]),
 });
