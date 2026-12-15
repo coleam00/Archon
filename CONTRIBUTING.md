@@ -272,7 +272,7 @@ drop; never run destructive verification against a configured live database.
 | `docker-build` | a Docker daemon, and ~14GB of free disk for the image | `docker build .` |
 | Linux `test` Slack conformance and smoke | compiled Slack plugin with a stubbed client for conformance, and the unmodified release binary for initialization and missing-token smoke | CI only; source conformance runs in `cd packages/chat-slack && bun run test` |
 | `serve-binary` | compiled CLI and server artifacts; CI runs the build and smoke on Linux and Windows | CI only; no local compilation on macOS |
-| `docs-build` | Node (Astro's CLI does not run under Bun); path-filtered to `packages/docs-web/` | `bun run build:docs` — run it when you change the docs site |
+| `docs-build` | Node (Astro's CLI does not run under Bun); path-filtered to `packages/docs-web/`; `GITHUB_TOKEN`, because the plugin catalog reads the GitHub API and unauthenticated requests are soon refused | `GITHUB_TOKEN=$(gh auth token) bun run build:docs` — run it when you change the docs site |
 | `file-store-primitives-macos` | GitHub Actions for the compiled probe, and a macOS runner for process-group and filesystem behavior; ordinary tests also run under `validate` | On macOS, run the test commands from this job in [`.github/workflows/test.yml`](.github/workflows/test.yml); the compiled probe skips locally |
 
 The `serve-binary` CI job builds matching CLI and server executables on Linux and

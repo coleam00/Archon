@@ -73,6 +73,15 @@ export async function discoverPlugins({
     });
     // GitHub answers 409 for a commit lookup in a repository with no commits yet.
     if (emptyRepository && response.status === 409) return null;
+    // Without a token GitHub allows few API requests an hour, so a local build soon gets a 403
+    // or 429 that says nothing about the missing token.
+    if (!token && (response.status === 403 || response.status === 429)) {
+      throw new Error(
+        `GitHub ${path}: HTTP ${response.status}. GITHUB_TOKEN is not set, and GitHub limits ` +
+          'unauthenticated API requests. Set GITHUB_TOKEN (for example ' +
+          'GITHUB_TOKEN=$(gh auth token)) and build again.'
+      );
+    }
     if (!response.ok) throw new Error(`GitHub ${path}: HTTP ${response.status}`);
     return response.json();
   }
