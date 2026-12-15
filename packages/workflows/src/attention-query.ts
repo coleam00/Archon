@@ -94,6 +94,9 @@ export interface AttentionQueueRequestText {
   since?: string;
 }
 
+/** An invalid combination of attention query options, not a queue read failure. */
+export class AttentionUsageError extends Error {}
+
 /**
  * Parse a list or count request, refusing contradictory parameters. Scope stays with the
  * host: a CLI defaults to its working directory's project, a server to the whole install.
@@ -104,12 +107,14 @@ export function parseAttentionQueueRequest(request: AttentionQueueRequestText): 
   countBy: AttentionQueueCountBy | undefined;
 } {
   if (request.project !== undefined && request.all === true)
-    throw new Error('Use project or all, not both');
+    throw new AttentionUsageError('Use project or all, not both');
   if (request.sort !== undefined && request.countBy !== undefined)
-    throw new Error('Use sort or count-by, not both');
+    throw new AttentionUsageError('Use sort or count-by, not both');
   // An open item has no answer yet, so only a count of started waits can group by it.
   if (request.countBy === 'answerer' && request.since === undefined)
-    throw new Error("count-by 'answerer' counts answered waits from events and needs since");
+    throw new AttentionUsageError(
+      "count-by 'answerer' counts answered waits from events and needs since"
+    );
   return {
     labels: parseAttentionLabelPairs(request.labels),
     order: parseAttentionQueueOrder(request.sort ?? 'age'),

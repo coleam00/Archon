@@ -1253,6 +1253,26 @@ test.each([
     message: 'takes --notices or --protocol, not both',
   },
   { runId: 'run-1', flags: { all: true }, message: '<run-id> takes no --project, --all' },
+  {
+    runId: undefined,
+    flags: { all: true, project: 'alpha' },
+    message: 'Use project or all, not both',
+  },
+  {
+    runId: undefined,
+    flags: { sort: 'age', countBy: 'project' },
+    message: 'Use sort or count-by, not both',
+  },
+  {
+    runId: undefined,
+    flags: { countBy: 'answerer' },
+    message: "count-by 'answerer' counts answered waits from events and needs since",
+  },
+  {
+    runId: undefined,
+    flags: { all: true, notices: true, since: '1h', countBy: 'answerer' },
+    message: 'A notice has no answerer to count by',
+  },
 ])('attention option errors are quiet: $message', async ({ runId, flags, message }) => {
   const host = await createHost();
   const log = spyOn(getLog(), 'error');

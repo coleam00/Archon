@@ -23,6 +23,7 @@ import {
   type AttentionQueueSource,
 } from '@archon/workflows/attention-queue';
 import {
+  AttentionUsageError,
   parseAttentionQueueRequest,
   type AttentionQueueScope,
 } from '@archon/workflows/attention-query';
@@ -43,8 +44,6 @@ import {
   noticeText,
 } from './workflow-attention-text';
 import { getLog, inheritedWorkflowCodebase, resolveRunIdArg } from './workflow-shared';
-
-class AttentionUsageError extends Error {}
 
 export interface WorkflowAttentionOptions {
   json?: boolean;
@@ -294,7 +293,8 @@ async function noticesCommand(
   const { since } = resolveMetricsWindow({ since: sinceText });
   const source = { store: host.deps.store };
   if (countBy !== undefined) {
-    if (countBy.by === 'answerer') throw new Error('A notice has no answerer to count by');
+    if (countBy.by === 'answerer')
+      throw new AttentionUsageError('A notice has no answerer to count by');
     return await renderAttentionCounts(
       await countWorkflowNotices(source, { scope, labels, since, countBy }),
       scope,
