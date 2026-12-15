@@ -6,8 +6,9 @@
  * An end must say who: one with nobody named is refused. The store refuses while a step, a
  * queued start of a step, an ask or a wait on the item is live (`ItemEndRefusedError`). A
  * trigger start not yet prepared has no role (`ItemStart`), so it refuses nothing; once it is
- * prepared as a step it opens the end as any new step does. While the end holds, the item's
- * refused starts leave attention (`refusedStartItems`); the result names them.
+ * prepared as a step it opens the end as any new step does. While the end holds, the refused
+ * starts already on the item leave attention (`refusedStartItems`); the result names them. A
+ * start refused after the end is not hidden: the end did not see it.
  */
 import { refusedStartRef } from '@archon/workflows/attention-item-refs';
 import {
@@ -95,7 +96,7 @@ const endedRefusedStartSchema = z.object({
 export const itemEndResultSchema = z.object({
   end: itemEndSchema,
   item: z.object({ projectKey: z.string(), key: z.string() }),
-  /** The refused starts on the item that leave attention while the end holds; empty when none. */
+  /** The refused starts on the item when it ended, which leave attention while the end holds. */
   refusedStarts: z.array(endedRefusedStartSchema),
 });
 

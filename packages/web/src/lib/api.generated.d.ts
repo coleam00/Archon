@@ -3445,7 +3445,7 @@ export interface paths {
     };
     get?: never;
     put?: never;
-    /** End an item: nothing more will happen on it, so it rests and its refused starts leave attention, until a new step, start or resume opens it */
+    /** End an item: nothing more will happen on it, so it rests and the refused starts already on it leave attention, until a new step, start or resume opens it */
     post: {
       parameters: {
         query?: never;

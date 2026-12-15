@@ -760,8 +760,8 @@ Commands:
                              will run with it still standing. Admin only
                              A refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }
   item end --project <id|name|key> --item <key> --reason <text> [--data-file <path|->] [--as <name>] [--json]
-                             End an item: nothing more will happen on it. Its stop, and its refused starts, leave
-                             attention and reads show who ended it and why; a new step, start or resume opens it again.
+                             End an item: nothing more will happen on it. Its stop, and the refused starts on it now,
+                             leave attention and reads show who ended it and why; a new step, start or resume opens it again.
                              Refused while anything on the item is active or waiting, naming it; needs --as. Admin only
                              A refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }
   workflow link --item <key> --kind <kind> --to <key>

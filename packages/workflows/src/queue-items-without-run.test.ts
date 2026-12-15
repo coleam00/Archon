@@ -265,7 +265,7 @@ describe('a refused start on an ended item', () => {
     role: 'step',
   };
 
-  test('leaves attention while the end holds and shows again once a step opens the item', async () => {
+  test('leaves attention while the end that saw it holds, and shows again once a step opens the item', async () => {
     let starts: ItemStart[] = [];
     const store = {
       listRefusedStarts: async () => [refused('on-ended', ended), refused('on-none', null)],
@@ -277,6 +277,11 @@ describe('a refused start on an ended item', () => {
       (await refusedStartItems(store)).map(item => item.start.receiptId);
     // A start on no item record has no end, so it stays.
     expect(await refs()).toEqual(['on-none']);
+    // A start refused after the end is news the end did not see: it is listed.
+    const after = { ...refused('after-end', ended), refusedAt: '2026-12-15T09:00:00.000Z' };
+    store.listRefusedStarts = async () => [refused('on-ended', ended), after];
+    expect(await refs()).toEqual(['after-end']);
+    store.listRefusedStarts = async () => [refused('on-ended', ended), refused('on-none', null)];
     starts = [step];
     expect(await refs()).toEqual(['on-ended', 'on-none']);
   });
@@ -290,7 +295,7 @@ describe('a refused start on an ended item', () => {
     });
     if (item === undefined) throw new Error('The refused start is not listed.');
     expect(attentionItemWithoutRunLines(item).join('\n')).toContain(
-      'it also leaves attention while item ITEM-1 is ended: archon item end --project acme/web --item ITEM-1 --reason <why> --as <name>'
+      'or, when nothing more will happen on item ITEM-1, end it, which takes this out of attention until work opens the item: archon item end --project acme/web --item ITEM-1 --reason <why> --as <name>'
     );
   });
 });

@@ -10,10 +10,11 @@
  * observes it is no step), the item's end does not hold (`item-end.ts`) and no merge is
  * recorded on it (`getItemMerge`); a stop that is no failure is also left out while the item
  * depends on an open item (`item-depends-on.ts`), and a quiet one while it has parts. It takes
- * no answer. Asks, waits and refused starts on an item whose end holds are left out too: an
- * item at rest asks nothing. A failed run no stop shows, one that observes its item, one on no item or one that
- * failed at launch, is listed apart from the stops (`runFailedItems`); one that failed at
- * launch is listed whatever its item's state.
+ * no answer. Asks and waits on an item whose end holds are left out too, and so are refused
+ * starts refused before that end: an item at rest asks nothing. A failed run no stop shows,
+ * one that observes its item, one on no item or one that failed at launch, is listed apart
+ * from the stops (`runFailedItems`); one that failed at launch is listed whatever its item's
+ * state.
  */
 import { readRunStopReason } from './schemas/run-metadata';
 import { LAUNCH_FAILED_REASON } from './schemas/run-terminal-reason';
@@ -54,6 +55,7 @@ import type { AttentionQueueItemSources } from './run-queue-items';
 import { readDependsOn, waitsOn } from './item-depends-on';
 import { isPartLink } from './item-parts';
 import { readHoldingItemEnd, type ItemEndStore } from './item-end';
+import type { ItemEnd } from './schemas/item-end';
 import { readItemStopped, type ItemStopped, type TriggerFileReport } from './schemas/run-metadata';
 import { runFailureListed } from './schemas/item-role';
 import { restartFrom } from './schemas/start-checkout';
@@ -84,20 +86,30 @@ export type AskItemStore = Pick<
 >;
 
 /**
- * Whether the end on item `itemId` holds, read once per item for one listing. An item at
- * rest asks nothing: its open asks and waits stay recorded, and show again if a newer step
- * opens it.
+ * The end that holds on item `itemId`, or null (an unreadable end does not hold), read once
+ * per item for one listing.
+ */
+function holdingEndOn(store: ItemEndStore): (itemId: string) => Promise<ItemEnd | null> {
+  const read = new Map<string, Promise<ItemEnd | null>>();
+  return itemId => {
+    let end = read.get(itemId);
+    if (end === undefined) {
+      end = readHoldingItemEnd(store, itemId).then(held =>
+        held === null || 'type' in held ? null : held
+      );
+      read.set(itemId, end);
+    }
+    return end;
+  };
+}
+
+/**
+ * Whether the end on item `itemId` holds. An item at rest asks nothing: its open asks and
+ * waits stay recorded, and show again if a newer step opens it.
  */
 function endHoldsOn(store: ItemEndStore): (itemId: string) => Promise<boolean> {
-  const read = new Map<string, Promise<boolean>>();
-  return itemId => {
-    let holds = read.get(itemId);
-    if (holds === undefined) {
-      holds = readHoldingItemEnd(store, itemId).then(end => end !== null && !('type' in end));
-      read.set(itemId, holds);
-    }
-    return holds;
-  };
+  const holding = holdingEndOn(store);
+  return async itemId => (await holding(itemId)) !== null;
 }
 
 /**
@@ -660,16 +672,19 @@ export type RefusedStartItemStore = Pick<IWorkflowStore, 'listRefusedStarts' | '
 /**
  * The refused starts listed on their own item (`RefusedStart`) that no step on it has answered
  * since, as queue items, for `AttentionQueueSource.itemsWithoutRun`. The store decides which
- * those are; nothing here changes them. Those on an item whose end holds are left out, as its
- * asks are: an item at rest asks nothing, and the start shows again once work opens the item.
+ * those are; nothing here changes them. Those refused before the end that holds on their item
+ * are left out, the ones that end named (`itemEnd`'s `refusedStarts`): the end is the
+ * decision on them, and they show again once work opens the item. One refused after the end is
+ * news the end did not see, so it is listed.
  */
 export async function refusedStartItems(
   store: RefusedStartItemStore
 ): Promise<RefusedStartQueueItem[]> {
-  const ended = endHoldsOn(store);
+  const holding = holdingEndOn(store);
   const items: RefusedStartQueueItem[] = [];
   for (const start of await store.listRefusedStarts()) {
-    if (start.item !== null && (await ended(start.item.id))) continue;
+    const end = start.item === null ? null : await holding(start.item.id);
+    if (end !== null && Date.parse(start.refusedAt) <= Date.parse(end.at)) continue;
     const { receiptId, bindingId, hostId, workflow, itemKey, refusal, codebase } = start;
     items.push({
       kind: 'refused_start',

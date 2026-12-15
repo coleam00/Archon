@@ -2024,7 +2024,7 @@ A refusal exits `2` and writes nothing. Under `--json` it prints
 End an item: say that nothing more will happen on it, such as a duplicate, work done by hand
 elsewhere, or an experiment. An item that [stopped](/getting-started/operate/) or whose last
 run failed then rests: its stop leaves [`workflow attention`](#workflow-attention), and so do
-its refused starts, and [`runs --item`](#workflow-runs) shows who ended it, when and why.
+the refused starts already on it, and [`runs --item`](#workflow-runs) shows who ended it, when and why.
 Nothing ends an item by age. A workflow ends one when a run completes with an outcome it lists
 in [`returns.ends`](/reference/workflow-language/#workflow-signature-inputs-returns-and-inputs):
 the engine records the same end, `via engine`, naming the workflow and the outcome.
@@ -2062,10 +2062,12 @@ exists. The rule reads the runs that exist now: deleting runs the end saw
 ([`workflow cleanup`](#workflow-cleanup)) leaves it holding, and deleting the run that opened
 the item lets the end hold again. Ending the item again records a new end.
 
-While the end holds, the item's [refused starts](#workflow-attention) (`refused_start`) leave
-attention. The end hides them and does not clear them: once a step, start or resume opens the
-item, any refused start that step does not itself clear shows again. A refused start whose
-key names no item has no end to hide it.
+While the end holds, the [refused starts](#workflow-attention) (`refused_start`) on the item
+that were refused before it leave attention: those are the ones the end names. The end hides
+them and does not clear them: once a step, start or resume opens the item, any refused start
+that step does not itself clear shows again. A start refused after the end is listed as usual,
+since the end did not see it; ending the item again hides it too. A refused start whose key
+names no item has no end to hide it.
 
 The text output says the item ended, then lists each refused start on it that leaves attention,
 with its ref, workflow and when it was refused, or says there is none. Under `--json` it prints

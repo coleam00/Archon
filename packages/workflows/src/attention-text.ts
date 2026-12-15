@@ -671,14 +671,14 @@ function refusedStartItemLines(
 }
 
 /**
- * An end hides a refused start rather than clearing it (`refusedStartItems`): it leaves
- * attention while the item's end holds. A start on no item record has no end to offer.
+ * An end recorded after a refusal hides it rather than clearing it (`refusedStartItems`): it
+ * leaves attention while the item's end holds. A start on no item record has no end to offer.
  */
 function endedLeavesLine(item: Extract<AttentionQueueItem, { kind: 'refused_start' }>): string[] {
   return item.item === undefined
     ? []
     : [
-        `it also leaves attention while item ${item.item.key} is ended: ${endItemCommand(item.item)}`,
+        `or, when nothing more will happen on item ${item.item.key}, end it, which takes this out of attention until work opens the item: ${endItemCommand(item.item)}`,
       ];
 }
 
