@@ -139,9 +139,12 @@ function registerOperation<Op extends AnyOperation>(
       return refuse(c, outcome.refusal);
     } catch (error) {
       // Not knowing who asks is the request's failure, never a refusal of the operation.
-      if (error instanceof UserLookupFailedError) return apiError(c, 503, error.message);
-      getLog().error({ err: error, operation: operation.name }, 'api.operator_operation_failed');
-      return apiError(c, 500, http.failure);
+      const lookupFailed = error instanceof UserLookupFailedError;
+      getLog().error(
+        { err: lookupFailed ? error.cause : error, operation: operation.name },
+        'api.operator_operation_failed'
+      );
+      return lookupFailed ? apiError(c, 503, error.message) : apiError(c, 500, http.failure);
     }
   });
 }

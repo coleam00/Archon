@@ -1,7 +1,10 @@
 import type { Context } from 'hono';
 import { type OpenAPIHono, createRoute, z } from '@hono/zod-openapi';
 import { requestEndTurn, type EndTurnRefusalReason } from '@archon/core/operations/end-turn';
-import { RunActionForbiddenError } from '@archon/core/operations/run-authorization';
+import {
+  RunActionForbiddenError,
+  UserLookupFailedError,
+} from '@archon/core/operations/run-authorization';
 import type { WorkflowOperations } from '@archon/core/operations/workflow-operations';
 import { createWorkflowStore } from '@archon/core/workflows/store-adapter';
 import { endTurnRequestSchema } from '@archon/workflows/end-turn-request';
@@ -63,6 +66,7 @@ const requestEndTurnRoute = createRoute({
     404: jsonError('Not found'),
     409: jsonError('The run stopped, its stalls changed, or its attention became unreadable'),
     500: jsonError('Server error'),
+    503: jsonError('Identity backend unavailable'),
   },
 });
 
@@ -126,8 +130,18 @@ export function registerRunControlRoutes(
       });
     } catch (error) {
       if (error instanceof RunActionForbiddenError) return apiError(c, 403, error.message);
-      getLog().error({ err: error, runId }, 'api.workflow_run_end_turn_failed');
-      return apiError(c, 500, 'Failed to record end-turn request');
+      const lookupFailed = error instanceof UserLookupFailedError;
+      getLog().error(
+        { err: lookupFailed ? error.cause : error, runId },
+        'api.workflow_run_end_turn_failed'
+      );
+      return lookupFailed
+        ? apiError(
+            c,
+            503,
+            'Could not verify the caller. Check the database with `archon doctor`, then try again.'
+          )
+        : apiError(c, 500, 'Failed to record end-turn request');
     }
   });
 }

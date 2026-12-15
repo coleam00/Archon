@@ -645,7 +645,8 @@ describe('starter or admin authorization on every HTTP run action', () => {
   ];
   for (const identity of ['another member', 'failed proxy identity', 'no identity'] as const) {
     for (const action of httpRunActions) {
-      test(`${action} returns 403 and performs no mutation for ${identity}`, async () => {
+      const expectedStatus = identity === 'failed proxy identity' ? 503 : 403;
+      test(`${action} returns ${expectedStatus} and performs no mutation for ${identity}`, async () => {
         setSessionUserId(identity === 'another member' ? 'member-b' : undefined);
         // A caller with no identity is the operator on a solo install, so only one with
         // distinct users refuses it.
@@ -671,8 +672,12 @@ describe('starter or admin authorization on every HTTP run action', () => {
           },
           body: JSON.stringify(body),
         });
-        expect(response.status).toBe(403);
-        expect(await response.text()).toContain('Only the user who started this run or an admin');
+        expect(response.status).toBe(expectedStatus);
+        expect(await response.text()).toContain(
+          identity === 'failed proxy identity'
+            ? 'Could not verify the caller'
+            : 'Only the user who started this run or an admin'
+        );
         expect(mockCancelWorkflowRun).not.toHaveBeenCalled();
         expect(mockRequestDetachedRunStop).not.toHaveBeenCalled();
         expect(mockUpdateWorkflowRunMetadataIfRunning).not.toHaveBeenCalled();

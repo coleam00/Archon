@@ -18,6 +18,7 @@ import { startRunLiveOwner } from '@archon/core/services/run-live-owner';
 import { operatorPause } from '@archon/workflows/schemas/operator-pause';
 import { DEFAULT_WEB_AUTH_HEADER, webAuthHeaderName } from '../auth/config';
 import { httpSurface, operatorApp } from '../test-support/operation-surface';
+import { getLog } from './api-route-kit';
 
 /** The status of each refusal, as the API reference publishes it. */
 const REFUSAL_STATUS = {
@@ -273,11 +274,17 @@ function callerOnTheRequest(host: ConformanceHost): void {
     const users = await import('@archon/core/db/users');
     const caller = await users.findOrCreateUserByPlatformIdentity('web', 'caller-role-test');
     const lookup = spyOn(users, 'getUserById');
+    const cause = new Error('synthetic role lookup unavailable');
+    const logError = spyOn(getLog(), 'error').mockImplementation(() => {});
     try {
       lookup.mockResolvedValueOnce(caller); // The request identifies the caller first.
-      lookup.mockRejectedValueOnce(new Error('synthetic role lookup unavailable'));
+      lookup.mockRejectedValueOnce(cause);
       const failed = await cancelAs('caller-role-test', { run: runId });
       expect(lookup).toHaveBeenCalledTimes(2);
+      expect(logError).toHaveBeenCalledWith(
+        { err: cause, operation: 'runCancel' },
+        'api.operator_operation_failed'
+      );
       expect(failed.status).toBe(503);
       expect(await failed.json()).not.toHaveProperty('refusal');
       lookup.mockResolvedValueOnce(caller).mockResolvedValueOnce(null);
@@ -286,6 +293,7 @@ function callerOnTheRequest(host: ConformanceHost): void {
       expect(await refused.json()).toMatchObject({ refusal: { code: 'not_permitted' } });
       expect(await statusOf(runId)).toBe('pending');
     } finally {
+      logError.mockRestore();
       lookup.mockRestore();
     }
   });

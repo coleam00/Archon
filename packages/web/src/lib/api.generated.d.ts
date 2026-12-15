@@ -5953,6 +5953,15 @@ export interface paths {
             'application/json': components['schemas']['Error'];
           };
         };
+        /** @description Identity backend unavailable */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
       };
     };
     delete?: never;
