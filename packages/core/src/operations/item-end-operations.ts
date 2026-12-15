@@ -28,7 +28,7 @@ import {
   itemTargetSchema,
   projectAmbiguousRefusalSchema,
   projectTargetRefusalKinds,
-  resolveTargetProject,
+  resolveItemProject,
   unknownItemRefusal,
   unknownItemRefusalSchema,
   unknownProjectRefusalSchema,
@@ -123,7 +123,7 @@ const itemEnd = operation(operatorDeclarations.itemEnd, {
         message:
           'Say who ends the item: `archon item end --as <name>` on the CLI, or over HTTP as a signed-in user. On an install without web auth, end it with the CLI.',
       });
-    const project = await resolveTargetProject(deps.runTargets.codebases, input.project);
+    const project = await resolveItemProject(deps.runTargets.codebases, input.project);
     if (!project.ok) return itemEndRefusals.refuse(project.refusal);
     // The raw read, not `readTargetItem`: an end needs no readable run.
     const found = await store.getItemRuns(project.project.key, input.item);

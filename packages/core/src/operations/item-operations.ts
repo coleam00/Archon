@@ -21,7 +21,7 @@ import {
   itemTargetSchema,
   projectAmbiguousRefusalSchema,
   projectTargetRefusalKinds,
-  resolveTargetProject,
+  resolveItemProject,
   unknownItemRefusal,
   unknownItemRefusalSchema,
   unknownProjectRefusalSchema,
@@ -84,7 +84,7 @@ const itemTitleSet = operation(operatorDeclarations.itemTitleSet, {
   result: z.object({ item: workflowItemSchema }),
   refusals: { set: itemRefusals, codes: ['unknown_project', 'project_ambiguous'] },
   run: async (deps, input) => {
-    const project = await resolveTargetProject(deps.runTargets.codebases, input.project);
+    const project = await resolveItemProject(deps.runTargets.codebases, input.project);
     if (!project.ok) return itemRefusals.refuse(project.refusal);
     const item = await deps.items.store.recordItemTitle({
       projectKey: project.project.key,
@@ -100,7 +100,7 @@ const itemPrioritySet = operation(operatorDeclarations.itemPrioritySet, {
   result: z.object({ item: itemRefSchema, priority: itemPrioritySchema }),
   refusals: { set: itemRefusals, codes: ['unknown_project', 'project_ambiguous'] },
   run: async (deps, input) => {
-    const project = await resolveTargetProject(deps.runTargets.codebases, input.project);
+    const project = await resolveItemProject(deps.runTargets.codebases, input.project);
     if (!project.ok) return itemRefusals.refuse(project.refusal);
     const item = { projectKey: project.project.key, key: input.item };
     const priority = await deps.items.store.setItemPriority(item);
@@ -117,7 +117,7 @@ const itemPriorityWithdraw = operation(operatorDeclarations.itemPriorityWithdraw
     codes: ['unknown_project', 'project_ambiguous', 'unknown_item'],
   },
   run: async (deps, input) => {
-    const project = await resolveTargetProject(deps.runTargets.codebases, input.project);
+    const project = await resolveItemProject(deps.runTargets.codebases, input.project);
     if (!project.ok) return itemPriorityWithdrawRefusals.refuse(project.refusal);
     const item = { projectKey: project.project.key, key: input.item };
     const withdrawn = await deps.items.store.withdrawItemPriority(item);

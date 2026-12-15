@@ -7,10 +7,8 @@
  */
 import { type OpenAPIHono, createRoute, z } from '@hono/zod-openapi';
 import * as codebaseDb from '@archon/core/db/codebases';
-import {
-  attentionQueueSource,
-  resolveAttentionProject,
-} from '@archon/core/operations/attention-queue';
+import { attentionQueueSource } from '@archon/core/operations/attention-queue';
+import { resolveItemProject } from '@archon/core/operations/run-target';
 import { createWorkflowHostStore } from '@archon/core/workflows/sql-host';
 import { createWorkflowStore } from '@archon/core/workflows/store-adapter';
 import { readItem, windowItemSchema } from '@archon/workflows/item-read';
@@ -49,7 +47,7 @@ const getItemRoute = createRoute({
       content: { 'application/json': { schema: itemReadResponseSchema } },
       description: 'The item',
     },
-    400: jsonError('Bad request'),
+    400: jsonError('Bad request, or a project no codebase is registered as'),
     404: jsonError('No item under that key in the project'),
     500: jsonError('Server error'),
   },
@@ -67,24 +65,20 @@ const getItemWindowRoute = createRoute({
       content: { 'application/json': { schema: itemWindowResponseSchema } },
       description: 'The page, with the cursor of the next one',
     },
-    400: jsonError('Bad request, an unknown project, or a window or cursor that does not resolve'),
+    400: jsonError(
+      'Bad request, an unregistered project, or a window or cursor that does not resolve'
+    ),
     500: jsonError('Server error'),
   },
 });
 
 /**
- * The key of the project a request names, or the resolver's refusal (no such project, an
- * ambiguous name), which is the caller's 400. Reading the codebases can still throw, a 500.
+ * The key of the project a request names, or the item target's refusal (no registered project,
+ * an ambiguous name), which is the caller's 400. Reading the codebases can still throw, a 500.
  */
 async function projectKeyOf(spec: string): Promise<{ key: string } | { refusal: string }> {
-  const codebases = await codebaseDb.listCodebases();
-  try {
-    return {
-      key: (await resolveAttentionProject({ listCodebases: async () => codebases }, spec)).key,
-    };
-  } catch (refusal) {
-    return { refusal: (refusal as Error).message };
-  }
+  const resolved = await resolveItemProject(codebaseDb, spec);
+  return resolved.ok ? { key: resolved.project.key } : { refusal: resolved.refusal.message };
 }
 
 export function registerItemRoutes(app: OpenAPIHono): void {

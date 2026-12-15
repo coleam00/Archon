@@ -22,7 +22,7 @@ import {
   mockLogger,
   TEST_WORKTREE,
 } from '../test/api-workflow-runs-harness';
-import { describe, test, expect, mock, spyOn } from 'bun:test';
+import { afterEach, beforeEach, describe, test, expect, mock, spyOn } from 'bun:test';
 import * as unfinishedRuns from '@archon/core/db/unfinished-runs';
 import { heldRunOf, isHeldByRun } from '@archon/workflows/attention-queue';
 import { attentionItemWithoutRunLines } from '@archon/workflows/attention-text';
@@ -353,7 +353,17 @@ test('batch list and counts preserve degraded reports even when scope or labels 
 });
 
 describe('reading an item over HTTP', () => {
-  const item = { id: 'item-row', projectKey: '_cwd/scratch', key: 'issues/7' };
+  // An item is only ever in a registered project, so the reads name one by its project key.
+  const widgets = { id: 'widgets-id', name: 'acme/widgets', kind: 'repo', default_cwd: '/r/w' };
+  const item = { id: 'item-row', projectKey: 'acme/widgets', key: 'issues/7' };
+  beforeEach(() => {
+    mockListCodebases.mockImplementation(async () => [widgets]);
+  });
+  afterEach(() => {
+    mockListCodebases.mockImplementation(async () => [
+      { name: 'project', default_cwd: '/tmp/project' },
+    ]);
+  });
   const asking: WorkflowRun = {
     ...MOCK_RUNNING_RUN,
     id: 'run-item',
@@ -456,6 +466,20 @@ describe('reading an item over HTTP', () => {
     );
     expect(unknown.status).toBe(404);
     expect((await app.request('/api/items?key=nope')).status).toBe(400);
+  });
+
+  test('a project key no codebase is registered as is 400 naming it, not "no item"', async () => {
+    const { app } = makeApp();
+    for (const path of [
+      '/api/items?project=acem/web&key=x',
+      '/api/items/window?project=acem/web',
+    ]) {
+      const response = await app.request(path);
+      expect(response.status).toBe(400);
+      expect(JSON.stringify(await response.json())).toContain(
+        "No registered project matches 'acem/web'"
+      );
+    }
   });
 
   test('a window read answers a page or, with all=true, the whole window; a bad cursor or all beside a limit is 400', async () => {

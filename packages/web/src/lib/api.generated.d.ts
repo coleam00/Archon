@@ -5559,7 +5559,7 @@ export interface paths {
             'application/json': components['schemas']['ItemRead'];
           };
         };
-        /** @description Bad request */
+        /** @description Bad request, or a project no codebase is registered as */
         400: {
           headers: {
             [name: string]: unknown;
@@ -5634,7 +5634,7 @@ export interface paths {
             'application/json': components['schemas']['ItemWindow'];
           };
         };
-        /** @description Bad request, an unknown project, or a window or cursor that does not resolve */
+        /** @description Bad request, an unregistered project, or a window or cursor that does not resolve */
         400: {
           headers: {
             [name: string]: unknown;

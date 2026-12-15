@@ -367,7 +367,7 @@ type MockCodebase = {
 export const mockGetCodebase = mock(async (_id: string) => null as null | MockCodebase);
 
 export const mockListCodebases = mock(
-  async (): Promise<unknown[]> => [{ default_cwd: '/tmp/project' }]
+  async (): Promise<unknown[]> => [{ name: 'project', default_cwd: '/tmp/project' }]
 );
 mock.module('@archon/core/db/codebases', () => ({
   listCodebases: mockListCodebases,
