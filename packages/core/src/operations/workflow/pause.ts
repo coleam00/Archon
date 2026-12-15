@@ -76,7 +76,7 @@ function assertPausable(run: WorkflowRun): void {
   const reason =
     paused !== null
       ? `it is already paused by an operator since ${paused.pausedAt ?? paused.requested.at}. ` +
-        `Resume it with 'archon workflow resume --run ${run.id}'.`
+        `Resume it with runResume (on the CLI: \`${spellRunCommand(CLI_WORKFLOW_SURFACE, 'resume', run.id)}\`).`
       : run.status === 'paused'
         ? 'it is paused at a wait or a sub-run, not running. Answer it or let it continue first.'
         : run.status === 'pending'
@@ -109,7 +109,7 @@ async function assertOwnerAnswers(ctx: OperationContext, run: WorkflowRun): Prom
     'no_owner_answered',
     `No live owner answered for run ${run.id} on this host (recorded owner: ${ownerName}). ` +
       `No executor would reach a node boundary, so run ${run.id} was not changed. ` +
-      `If its process is gone, resume it with '${spellRunCommand(CLI_WORKFLOW_SURFACE, 'resume', run.id)}' ` +
-      `or abandon it with '${spellRunCommand(CLI_WORKFLOW_SURFACE, 'abandon', run.id)}'.`
+      'If its process is gone, resume it with runResume or abandon it with runAbandon ' +
+      `(on the CLI: \`${spellRunCommand(CLI_WORKFLOW_SURFACE, 'resume', run.id)}\` or \`${spellRunCommand(CLI_WORKFLOW_SURFACE, 'abandon', run.id)}\`).`
   );
 }

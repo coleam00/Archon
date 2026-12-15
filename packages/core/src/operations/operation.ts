@@ -11,6 +11,7 @@
 import type { RecordSurface } from '@archon/workflows/schemas/record-surface';
 import { z } from 'zod';
 import {
+  ADMIN_GRANT,
   adminMay,
   type NotPermittedRefusal,
   type RoleOf,
@@ -465,12 +466,13 @@ function ownMethods<Op extends AnyOperation>(
 
 /**
  * The refusal of a caller who may not use an `admin` entry, worded from its declaration so
- * every surface and every entry says the same.
+ * every surface and every entry says the same. It names the entry as its chat tool does, and
+ * spells its CLI command only as a labelled aside.
  */
 export function adminOnlyRefusal(declaration: OperationDeclaration): NotPermittedRefusal {
   return {
     code: 'not_permitted',
-    message: `Only the operator or an admin can use \`archon ${declaration.cli.command.join(' ')}\`. An operator can grant admin with \`archon user role <user-id> admin\`.`,
+    message: `Only the operator or an admin can use ${declaration.name} (on the CLI: \`archon ${declaration.cli.command.join(' ')}\`). ${ADMIN_GRANT}`,
   };
 }
 

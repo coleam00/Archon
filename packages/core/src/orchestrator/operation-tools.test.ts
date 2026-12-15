@@ -4,6 +4,7 @@ import { echoOperations } from '../operations/operation.test-fixture';
 import { operationNames } from '../operations/operation';
 import { operatorOperations, type OperatorDeps } from '../operations/operator-operations';
 import { operationTools } from './operation-tools';
+import { CLI_TEXT } from './operation-tools.test-fixture';
 
 const operator = { kind: 'operator' } as const;
 
@@ -55,7 +56,7 @@ describe('operationTools', () => {
         ),
       ];
     });
-    expect(texts.filter(text => /--[a-z]|<[a-z-]+>|\bexit \d|`archon /.test(text))).toEqual([]);
+    expect(texts.filter(text => CLI_TEXT.test(text))).toEqual([]);
   });
 
   test("a union input's variants merge into one object that requires only what every variant requires", () => {

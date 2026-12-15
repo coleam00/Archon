@@ -237,7 +237,7 @@ describe('a GitHub delivery refused while its event was mapped', () => {
     await refusing.receive('github', delivery('d-1'));
     const [refused] = await receipts();
     const route =
-      "fix what the refusal names (a change to the sources file applies once the process that loads it restarts: `archon serve`, or `archon workflow wake --watch` for an observed label), then redeliver delivery d-1 from the GitHub webhook's Recent Deliveries";
+      "fix what the refusal names, where a change to the sources file applies once the process that loads it restarts: the Archon server, or the wake watcher for an observed label (on the CLI: `archon serve` or `archon workflow wake --watch`); then redeliver delivery d-1 from the GitHub webhook's Recent Deliveries";
     const items = await refusedStarts();
     expect(items).toEqual([
       expect.objectContaining({

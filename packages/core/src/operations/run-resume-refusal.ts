@@ -144,8 +144,8 @@ export function notContinuableHere(runId: string, reason: string): RunResumeStat
   return {
     code: 'not_continuable_here',
     message:
-      `The server cannot resume run ${runId}: ${reason}. Resume it from the CLI on the host that runs it: ` +
-      spellRunCommand(CLI_WORKFLOW_SURFACE, 'resume', runId),
+      `The server cannot resume run ${runId}: ${reason}. Resume it on the host that runs it ` +
+      `(on the CLI: \`${spellRunCommand(CLI_WORKFLOW_SURFACE, 'resume', runId)}\`).`,
     final: true,
     reason,
   };

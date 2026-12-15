@@ -118,7 +118,7 @@ export function resumeRefusalOf(error: unknown): ResumeRefusal | undefined {
   if (error instanceof StartHeldError)
     return {
       kind: 'held',
-      message: `${error.message} The run stays failed; resume it once no hold keeps it (\`archon hold lift\` or \`archon hold allow\`).`,
+      message: `${error.message} The run stays failed; resume it once no hold keeps it: holdLift or holdAllow (on the CLI: \`archon hold lift\` or \`archon hold allow\`).`,
       holds: error.holds,
     };
   if (error instanceof RunFilesRetiredError)

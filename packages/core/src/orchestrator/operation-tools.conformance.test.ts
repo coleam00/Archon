@@ -12,6 +12,7 @@ import { runOperatorConformance, type SurfaceOutcome } from '../operations/opera
 import { operatorOperations } from '../operations/operator-operations';
 import type { RunActor } from '../operations/run-authorization';
 import { operationTools } from './operation-tools';
+import { offSurfaceCliText } from './operation-tools.test-fixture';
 
 async function callTool(
   tools: readonly NativeTool[],
@@ -25,7 +26,12 @@ async function callTool(
     ok: boolean;
     refusal: Refusal;
   };
-  return ok ? { ok: true, result } : { ok: false, refusal };
+  if (ok) return { ok: true, result };
+  // A chat agent reads this message and may have no shell: it names inputs and operations.
+  if (offSurfaceCliText(refusal.message)) {
+    throw new Error(`Tool ${name} refused with CLI text: ${refusal.message}`);
+  }
+  return { ok: false, refusal };
 }
 
 runOperatorConformance(

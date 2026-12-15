@@ -81,7 +81,7 @@ export async function resumeWorkflow(
     const retired = runFilesRetiredMessage(run) ?? '';
     const restart = restartCommandFor(run);
     throw notResumableError(
-      restart ? `${retired} Start it again with: ${restart}` : retired,
+      restart ? `${retired} Start it again with runRestart (on the CLI: \`${restart}\`).` : retired,
       restart
     );
   }
@@ -96,7 +96,7 @@ export async function resumeWorkflow(
   if (run.status === 'cancelled' && restart) {
     throw notResumableError(
       `Run ${run.id} was cancelled, so there is nothing to resume. ` +
-        `Start it again from its record, without its completed nodes, with: ${restart}`,
+        `Start it again from its record, without its completed nodes, with runRestart (on the CLI: \`${restart}\`).`,
       restart
     );
   }
@@ -157,7 +157,7 @@ function noCheckoutError(run: WorkflowRun): ResumeRefusedError {
   const restart = restartCommandFor(run);
   return notResumableError(
     `Run ${run.id} failed before its checkout was prepared, so there is nothing to resume.` +
-      (restart ? ` Start it again with: ${restart}` : ''),
+      (restart ? ` Start it again with runRestart (on the CLI: \`${restart}\`).` : ''),
     restart
   );
 }
