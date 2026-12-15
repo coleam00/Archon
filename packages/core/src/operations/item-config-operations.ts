@@ -30,7 +30,7 @@ import {
   itemTargetRefusalKinds,
   projectAmbiguousRefusalSchema,
   projectTargetRefusalKinds,
-  resolveItemProject,
+  resolveTargetProject,
   targetRun,
   targetRunSchema,
   unknownItemRefusal,
@@ -180,7 +180,7 @@ const itemConfigSet = operation(operatorDeclarations.itemConfigSet, {
       // The loader names the file and the keys it refuses, never their values.
       return refuse({ code: 'config_invalid', message: (error as Error).message });
     }
-    const project = await resolveItemProject(deps.runTargets.codebases, input.project);
+    const project = await resolveTargetProject(deps.runTargets.codebases, input.project);
     if (!project.ok) return refuse(project.refusal);
     let targets: { open: WorkflowItem[]; unread: WorkflowItem[] };
     if (input.item === undefined) targets = await openItems(store, project.project);

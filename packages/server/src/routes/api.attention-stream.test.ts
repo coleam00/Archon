@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { OpenAPIHono } from '@hono/zod-openapi';
 import { trackTempRoots } from '@archon/paths/test-utils';
+import { projectRefForCodebase } from '@archon/core/operations/attention-queue';
 import { unknownProjectRefusal } from '@archon/core/operations/run-target';
 import {
   attentionStreamLineSchema,
@@ -16,11 +17,23 @@ import { workflowEventCursor, type IWorkflowStore } from '@archon/workflows/stor
 import type { AttentionWatchOptions } from '@archon/workflows/engine-port';
 import { attentionSseIds, registerAttentionStreamRoute } from './api.run-attention';
 
-// No registered codebases: `?project=` resolves only a project key.
+// One registered codebase, so `?project=` names it or nothing.
+const site = {
+  id: 'site-id',
+  name: 'site',
+  repository_url: null,
+  default_cwd: '/repos/site',
+  default_branch: null,
+  ai_assistant_type: null,
+  kind: 'repo' as const,
+  commands: {},
+  created_at: new Date(),
+  updated_at: new Date(),
+};
 const realCodebaseDb = { ...(await import('@archon/core/db/codebases')) };
 mock.module('@archon/core/db/codebases', () => ({
   ...realCodebaseDb,
-  listCodebases: async () => [],
+  listCodebases: async () => [site],
 }));
 
 const roots = trackTempRoots();
@@ -296,19 +309,21 @@ describe('GET /api/runs/attention/stream', () => {
     };
 
     expect(await open('')).toBe(200);
-    expect(await open('?project=acme%2Fsite&label=ci%3Dred&label=team%3Dweb')).toBe(200);
-    const refused = await app.request('/api/runs/attention/stream?project=nowhere');
-    expect(refused.status).toBe(404);
-    const refusal = unknownProjectRefusal('nowhere', { byKey: true });
-    expect(await refused.json()).toEqual({ error: refusal.message, refusal });
+    expect(await open('?project=site&label=ci%3Dred&label=team%3Dweb')).toBe(200);
+    // A project key no codebase has is refused like a name nothing has.
+    for (const project of ['nowhere', 'acme/site']) {
+      const refused = await app.request(
+        `/api/runs/attention/stream?project=${encodeURIComponent(project)}`
+      );
+      expect(refused.status).toBe(404);
+      const refusal = unknownProjectRefusal(project, { byKey: true });
+      expect(await refused.json()).toEqual({ error: refusal.message, refusal });
+    }
     expect(await open('?label=ci%3Dred&label=ci%3Dgreen')).toBe(400);
     expect(seen.map(({ scope, labels }) => ({ scope, labels }))).toEqual([
       { scope: { kind: 'all' }, labels: {} },
       {
-        scope: {
-          kind: 'project',
-          project: { key: 'acme/site', codebaseId: null, name: 'site' },
-        },
+        scope: { kind: 'project', project: projectRefForCodebase(site) },
         labels: { ci: 'red', team: 'web' },
       },
     ]);

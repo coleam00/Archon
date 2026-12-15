@@ -99,11 +99,7 @@ export async function attentionScope(
     const project = projectRefForCodebase(inherited);
     if (opts.project !== undefined) {
       const requested = await resolveAttentionProject(host.records.codebases, opts.project);
-      if (
-        requested.codebaseId !== null
-          ? requested.codebaseId !== inherited.id
-          : requested.key !== project.key
-      ) {
+      if (requested.codebaseId !== inherited.id) {
         throw new Error('--project cannot override the selected chat project.');
       }
     }

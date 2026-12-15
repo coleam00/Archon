@@ -11,7 +11,7 @@
 import { type OpenAPIHono, createRoute, z } from '@hono/zod-openapi';
 import * as codebaseDb from '@archon/core/db/codebases';
 import { attentionQueueSource } from '@archon/core/operations/attention-queue';
-import { resolveItemProject } from '@archon/core/operations/run-target';
+import { resolveTargetProject } from '@archon/core/operations/run-target';
 import { createWorkflowHostStore } from '@archon/core/workflows/sql-host';
 import { createWorkflowStore } from '@archon/core/workflows/store-adapter';
 import { readItem, windowItemSchema } from '@archon/workflows/item-read';
@@ -103,7 +103,7 @@ const getItemWindowRoute = createRoute({
  * an ambiguous name). Reading the codebases can still throw, a 500.
  */
 async function projectKeyOf(spec: string): Promise<{ key: string } | { refusal: ProjectRefusal }> {
-  const resolved = await resolveItemProject(codebaseDb, spec);
+  const resolved = await resolveTargetProject(codebaseDb, spec);
   return resolved.ok ? { key: resolved.project.key } : { refusal: resolved.refusal };
 }
 

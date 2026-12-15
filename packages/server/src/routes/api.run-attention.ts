@@ -120,9 +120,8 @@ function attentionHttpRequest(
 }
 
 /**
- * The scope `project` names, or the refusal the operations give for it. A well-formed key no
- * codebase has is an unregistered directory's project, so it is a scope, not a refusal.
- * Reading the codebases can throw: a server error, not a refusal.
+ * The scope `project` names, or the refusal the operations give for it. Reading the codebases
+ * can throw: a server error, not a refusal.
  */
 async function attentionScopeOf(
   project: string | undefined
