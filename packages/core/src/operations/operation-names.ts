@@ -101,3 +101,40 @@ export function declareOperations<const T extends Readonly<Record<string, Declar
     Object.entries(declared).map(([key, declaration]) => [key, resolve(declaration)])
   ) as { readonly [K in keyof T]: ResolvedOperation<T[K]> };
 }
+
+/**
+ * For each family in `F`, its names an earlier family already declares, each mapped to a
+ * message no declaration satisfies; with no shared name, the family itself.
+ */
+type Disjoint<F extends readonly object[], Seen = never> = F extends readonly [
+  infer Head extends object,
+  ...infer Tail extends readonly object[],
+]
+  ? [
+      {
+        [K in keyof Head]: K extends Seen
+          ? `${K & string} is declared by an earlier family`
+          : Head[K];
+      },
+      ...Disjoint<Tail, Seen | keyof Head>,
+    ]
+  : [];
+
+/** The families in `F` as one record. */
+type Joined<F extends readonly object[]> = F extends readonly [
+  infer Head,
+  ...infer Tail extends readonly object[],
+]
+  ? Head & Joined<Tail>
+  : unknown;
+
+/**
+ * Families of declarations joined into one table, in argument order: the order the CLI help
+ * and the OpenAPI document list them. A name two families declare does not compile, where a
+ * plain spread would let the later one silently replace the earlier.
+ */
+export function joinDeclarations<
+  const F extends readonly Readonly<Record<string, OperationDeclaration>>[],
+>(...families: F & Disjoint<F>): { readonly [K in keyof Joined<F>]: Joined<F>[K] } {
+  return Object.assign({}, ...families);
+}

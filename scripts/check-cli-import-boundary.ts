@@ -11,13 +11,21 @@ import { MAINTAINED_PROVIDER_IDS } from '../packages/provider-contract/src/regis
 const repoRoot = join(import.meta.dir, '..');
 /**
  * The operator operations' declarations: plain data the CLI parses, routes and helps from at
- * startup. The one core module CLI startup may load; the operations' implementations load
- * only when one is selected.
+ * startup, joined here from one file per resource under `OPERATOR_DECLARATION_FAMILIES`. With
+ * `OPERATION_NAMES`, the only core modules CLI startup may load; the operations'
+ * implementations load only when one is selected.
  */
 const OPERATOR_DECLARATIONS = 'packages/core/src/operations/operator-declarations.ts';
+const OPERATOR_DECLARATION_FAMILIES = 'packages/core/src/operations/operator-declarations/';
 /** How an operation is named: the declarations derive their names through it, at load. */
 const OPERATION_NAMES = 'packages/core/src/operations/operation-names.ts';
-const DECLARATION_MODULES = [OPERATOR_DECLARATIONS, OPERATION_NAMES];
+function isDeclarationModule(input: string | undefined): boolean {
+  return (
+    input === OPERATOR_DECLARATIONS ||
+    input === OPERATION_NAMES ||
+    (input?.startsWith(OPERATOR_DECLARATION_FAMILIES) ?? false)
+  );
+}
 /** The operator table, which joins each declaration to its implementation. */
 const OPERATOR_TABLE = 'packages/core/src/operations/operator-operations.ts';
 const CLI_ENTRY = join(repoRoot, 'packages/cli/src/cli.ts');
@@ -253,9 +261,7 @@ async function assertNoOperationLoads(tableMetafile: BuildMetafile): Promise<voi
       .map(imported => repositoryInput(imported.path))
       .filter(
         (input): input is string =>
-          input !== undefined &&
-          input.startsWith('packages/') &&
-          !DECLARATION_MODULES.includes(input)
+          input !== undefined && input.startsWith('packages/') && !isDeclarationModule(input)
       ),
   ]);
   const scratch = mkdtempSync(join(tmpdir(), 'archon-cli-module-loads-'));
@@ -303,7 +309,7 @@ try {
     .filter(
       (input): input is string =>
         input !== undefined &&
-        !DECLARATION_MODULES.includes(input) &&
+        !isDeclarationModule(input) &&
         (input.startsWith('packages/cli/src/commands/') ||
           input.startsWith('packages/core/src/') ||
           input.startsWith('packages/git/src/') ||
@@ -317,8 +323,10 @@ try {
     join(buildDir, 'declarations')
   );
   assert.deepEqual(
-    Object.keys(declarationsMetafile.inputs).map(repositoryInput).sort(),
-    [...DECLARATION_MODULES].sort(),
+    Object.keys(declarationsMetafile.inputs).filter(
+      input => !isDeclarationModule(repositoryInput(input))
+    ),
+    [],
     'The operator declarations import code; CLI startup would load it'
   );
   await assertNoOperationLoads(
