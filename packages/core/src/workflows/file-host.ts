@@ -55,6 +55,7 @@ import { requestDetachedRunStop } from '../services/run-owner-stop';
 import { runOwnerLossWatch } from '../services/run-attention-watch';
 import { attentionQueueSource, watchSource } from '../operations/attention-queue';
 import { isRunOwnedByThisProcess, probeRunOwner } from '../services/run-live-owner';
+import { createEndedOffBranch } from './ended-checkout';
 
 const worktreeReferenceSchema = ownedWorktreeSchema.pick({ envId: true }).loose();
 const codebasesSchema = z.array(
@@ -385,6 +386,10 @@ export async function createFileWorkflowHost(
       store: records.isolation,
       readers: worktreeReaders,
     })),
+    endedOffBranch: createEndedOffBranch({
+      findEnvironmentByPath: (codebaseId, path, before) =>
+        records.isolation.findLatestByCodebaseAndWorkingPath(codebaseId, path, before),
+    }),
   };
   return {
     records,

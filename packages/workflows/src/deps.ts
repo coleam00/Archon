@@ -19,6 +19,7 @@ import type { IWorkflowStore, WorkflowStoreKind } from './store';
 import type { EffortLevel, WebSearchMode } from './schemas';
 import type { WorkflowRun } from './schemas/workflow-run';
 import type { WorktreeDisposition } from './schemas/terminal-record';
+import type { OffBranch } from './schemas/start-checkout';
 import type {
   AsksCheckout,
   LinkedRunEndedStart,
@@ -345,6 +346,15 @@ export interface WorkflowDeps {
    * fault, and the run then fails naming the reason, as for `runEndedStarts`.
    */
   asksCheckout?: (run: WorkflowRun, left: { waits: boolean }) => Promise<AsksCheckout | undefined>;
+  /**
+   * Optional: whether a completing run that may have changed its checkout left its worktree
+   * on another branch than its own, read before any of its hand-offs. Undefined when it is on
+   * its branch or holds no branch the engine keeps it to (a copy, a pull request's head, in
+   * place, no worktree). It throws only when HEAD cannot be read. Separate from
+   * `completedRunWorktree` on purpose: an answer here fails the run, a failure there is
+   * logged and dropped.
+   */
+  endedOffBranch?: (run: WorkflowRun) => Promise<OffBranch | undefined>;
   /**
    * Optional: release the worktree a completed run created. `assess` runs before the
    * completion write and its result goes into the terminal record; it returns null when
