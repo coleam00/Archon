@@ -34,6 +34,7 @@ import { resolveCodebaseForPath } from '../services/codebase-checkout-resolver';
 import {
   ambiguousProjectNameMessage,
   resolveProjectReference,
+  unknownProjectMessage,
 } from '../services/project-reference';
 import { observeRunOwner, observeStartExecutor } from '../services/run-attention-watch';
 import {
@@ -232,11 +233,6 @@ export async function projectRefOf(
   return { kind: 'found', project: keyed ? projectRefForCodebase(keyed) : projectRef(spec, null) };
 }
 
-/** The message for a project spec that names no project. */
-export function unknownProjectMessage(spec: string): string {
-  return `No project matches '${spec}'. Pass a codebase id, a codebase name, or a project key.`;
-}
-
 /** {@link projectRefOf}, throwing when the spec names no one project. */
 export async function resolveAttentionProject(
   codebases: Pick<IWorkflowHostStore['codebases'], 'listCodebases'>,
@@ -247,7 +243,7 @@ export async function resolveAttentionProject(
   throw new Error(
     lookup.kind === 'ambiguous'
       ? ambiguousProjectNameMessage(spec, lookup.candidates)
-      : unknownProjectMessage(spec)
+      : unknownProjectMessage(spec, { byKey: true })
   );
 }
 

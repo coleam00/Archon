@@ -25,6 +25,7 @@ test('a withdrawal says drained only of the hosts whose drain ran, and names the
     store
   );
   const lines = text.split('\n');
+  expect(lines[0]).toStartWith('Withdrew ');
   expect(lines).toContain('Drained host(s) ran.');
   expect(lines.filter(line => line.includes('Drained'))).toHaveLength(1);
   expect(text).toContain('archon trigger drain --host failed');

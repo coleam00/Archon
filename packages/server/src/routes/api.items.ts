@@ -4,11 +4,20 @@
  * a window, or all of them (`readItemWindow`). Ending an item and its rulings are operator
  * operations, served from the table (`/api/item/end`, `/api/ruling/record`,
  * `/api/ruling/withdraw`).
+ *
+ * A `project` that names no one registered project is refused as the item operations refuse
+ * it: the same `{ error, refusal }` body, at the status its refusal kind has on every route.
  */
 import { type OpenAPIHono, createRoute, z } from '@hono/zod-openapi';
+import type { Context } from 'hono';
 import * as codebaseDb from '@archon/core/db/codebases';
 import { attentionQueueSource } from '@archon/core/operations/attention-queue';
-import { resolveItemProject } from '@archon/core/operations/run-target';
+import {
+  projectAmbiguousRefusalSchema,
+  projectTargetRefusalKinds,
+  resolveItemProject,
+  unknownProjectRefusalSchema,
+} from '@archon/core/operations/run-target';
 import { createWorkflowHostStore } from '@archon/core/workflows/sql-host';
 import { createWorkflowStore } from '@archon/core/workflows/store-adapter';
 import { readItem, windowItemSchema } from '@archon/workflows/item-read';
@@ -23,7 +32,9 @@ import {
   getValidatedQuery,
   jsonError,
   openApiRouteRegistrar,
+  REFUSAL_KIND_STATUS,
 } from './api-route-kit';
+import { errorSchema } from './schemas/common.schemas';
 import {
   itemReadQuerySchema,
   itemReadResponseSchema,
@@ -36,6 +47,16 @@ const itemWindowResponseSchema = itemWindowSchema
   .extend({ items: z.array(windowItemSchema.meta({ id: 'WindowItem' })) })
   .meta({ id: 'ItemWindow' });
 
+/** A refused project, as the item operations answer it: `error` is the refusal's message. */
+const unknownProjectErrorSchema = z.object({
+  error: z.string(),
+  refusal: unknownProjectRefusalSchema,
+});
+const projectAmbiguousErrorSchema = z.object({
+  error: z.string(),
+  refusal: projectAmbiguousRefusalSchema,
+});
+
 const getItemRoute = createRoute({
   method: 'get',
   path: '/api/items',
@@ -47,8 +68,18 @@ const getItemRoute = createRoute({
       content: { 'application/json': { schema: itemReadResponseSchema } },
       description: 'The item',
     },
-    400: jsonError('Bad request, or a project no codebase is registered as'),
-    404: jsonError('No item under that key in the project'),
+    400: {
+      content: {
+        'application/json': { schema: z.union([projectAmbiguousErrorSchema, errorSchema]) },
+      },
+      description: 'Bad request, or a project name several projects share (`refusal.candidates`)',
+    },
+    404: {
+      content: {
+        'application/json': { schema: z.union([unknownProjectErrorSchema, errorSchema]) },
+      },
+      description: 'No project matches `project` (`refusal`), or no item under that key in it',
+    },
     500: jsonError('Server error'),
   },
 });
@@ -65,20 +96,41 @@ const getItemWindowRoute = createRoute({
       content: { 'application/json': { schema: itemWindowResponseSchema } },
       description: 'The page, with the cursor of the next one',
     },
-    400: jsonError(
-      'Bad request, an unregistered project, or a window or cursor that does not resolve'
-    ),
+    400: {
+      content: {
+        'application/json': { schema: z.union([projectAmbiguousErrorSchema, errorSchema]) },
+      },
+      description:
+        'Bad request, a window or cursor that does not resolve, or a project name several projects share (`refusal.candidates`)',
+    },
+    404: {
+      content: { 'application/json': { schema: unknownProjectErrorSchema } },
+      description: 'No project matches `project`',
+    },
     500: jsonError('Server error'),
   },
 });
 
+type ProjectRefusal = Extract<
+  Awaited<ReturnType<typeof resolveItemProject>>,
+  { ok: false }
+>['refusal'];
+
 /**
  * The key of the project a request names, or the item target's refusal (no registered project,
- * an ambiguous name), which is the caller's 400. Reading the codebases can still throw, a 500.
+ * an ambiguous name). Reading the codebases can still throw, a 500.
  */
-async function projectKeyOf(spec: string): Promise<{ key: string } | { refusal: string }> {
+async function projectKeyOf(spec: string): Promise<{ key: string } | { refusal: ProjectRefusal }> {
   const resolved = await resolveItemProject(codebaseDb, spec);
-  return resolved.ok ? { key: resolved.project.key } : { refusal: resolved.refusal.message };
+  return resolved.ok ? { key: resolved.project.key } : { refusal: resolved.refusal };
+}
+
+/** Answer a project refusal as the item operations do: its body, at its kind's status. */
+function refuseProject(c: Context, refusal: ProjectRefusal): Response {
+  return c.json(
+    { error: refusal.message, refusal },
+    REFUSAL_KIND_STATUS[projectTargetRefusalKinds[refusal.code]]
+  );
 }
 
 export function registerItemRoutes(app: OpenAPIHono): void {
@@ -89,7 +141,7 @@ export function registerItemRoutes(app: OpenAPIHono): void {
     const query = getValidatedQuery(c, itemReadQuerySchema);
     try {
       const project = await projectKeyOf(query.project);
-      if ('refusal' in project) return apiError(c, 400, project.refusal);
+      if ('refusal' in project) return refuseProject(c, project.refusal);
       const projectKey = project.key;
       const read = await readItem(source, projectKey, query.key);
       if (read === null) return apiError(c, 404, `No item '${query.key}' in project ${projectKey}`);
@@ -104,7 +156,7 @@ export function registerItemRoutes(app: OpenAPIHono): void {
     const { project: spec, all, ...query } = getValidatedQuery(c, itemWindowQuerySchema);
     try {
       const project = await projectKeyOf(spec);
-      if ('refusal' in project) return apiError(c, 400, project.refusal);
+      if ('refusal' in project) return refuseProject(c, project.refusal);
       return c.json(await readItemWindow(source, project.key, { ...query, all: all === 'true' }));
     } catch (error) {
       if (error instanceof ItemWindowQueryError) return apiError(c, 400, error.message);
