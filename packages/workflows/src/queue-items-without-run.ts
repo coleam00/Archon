@@ -58,7 +58,7 @@ import type { ItemEnd } from './schemas/item-end';
 import { readItemStopped, type ItemStopped, type TriggerFileReport } from './schemas/run-metadata';
 import { runFailureListed } from './schemas/item-role';
 import { restartFrom } from './schemas/start-checkout';
-import { recordedResumeRefusal } from './schemas/workflow-run';
+import { recordedResumeRefusal, resumesAfterFix, type WorkflowRun } from './schemas/workflow-run';
 import { readOwnClose } from './work-order';
 import { stoppedRunsScope, type AttentionScope } from './attention-scope';
 import type { WorkflowEventRow } from './schemas/workflow-event';
@@ -69,7 +69,6 @@ import {
   liveUnknownOutcomes,
   UNKNOWN_OUTCOME_EVENT_TYPES,
 } from './unknown-outcome';
-import type { WorkflowRun } from './schemas/workflow-run';
 import type { StoredItemAsk } from './schemas/item-ask';
 import type { StoredItemWait } from './schemas/item-wait';
 import { OTHER_ATTENTION_OPTION } from './schemas/wait-node';
@@ -332,6 +331,7 @@ async function runCodebase(
  * (`liveUnknownOutcomes`): an instance's or loop body's own step path. When a node's stored
  * record cannot be read, that is the error, whatever failed first: the terminal record may
  * predate the row becoming unreadable, and only this says that a resume runs the node again.
+ * A run its error says to fix and resume (`resumesAfterFix`) carries `resumeAfterFix`.
  */
 function failedStop(
   run: WorkflowRun,
@@ -358,9 +358,9 @@ function failedStop(
       : typeof recorded === 'string' && recorded.trim() !== ''
         ? recorded
         : null;
-  return isOutcomeUnknownRun(run)
-    ? { error, outcomeUnknown: unknownOutcomes.map(({ path }) => path) }
-    : { error };
+  if (isOutcomeUnknownRun(run))
+    return { error, outcomeUnknown: unknownOutcomes.map(({ path }) => path) };
+  return resumesAfterFix(run) ? { error, resumeAfterFix: true } : { error };
 }
 
 /**

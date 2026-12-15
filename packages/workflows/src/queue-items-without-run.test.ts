@@ -5,6 +5,7 @@ import {
   askQueueItem,
   noWakerItems,
   refusedStartItems,
+  runFailedItems,
   stoppedQueueItem,
   unreadTriggerFilesItems,
 } from './queue-items-without-run';
@@ -297,5 +298,65 @@ describe('a refused start on an ended item', () => {
     expect(attentionItemWithoutRunLines(item).join('\n')).toContain(
       'or, when nothing more will happen on item ITEM-1, end it, which takes this out of attention until work opens the item: archon item end --project acme/web --item ITEM-1 --reason <why> --as <name>'
     );
+  });
+});
+
+describe('a failed run whose stop reason asks for a fix and a resume', () => {
+  const failedRun = (
+    reason: string,
+    record: Pick<WorkflowRun, 'working_path' | 'files_retired_at'>
+  ): WorkflowRun => ({
+    origin: null,
+    id: 'run-9',
+    workflow_name: 'build',
+    conversation_id: null,
+    parent_conversation_id: null,
+    codebase_id: null,
+    status: 'failed',
+    outcome: null,
+    completed_outcome: null,
+    user_message: '',
+    // The error says nothing of a resume: only the recorded stop reason decides.
+    metadata: { error: 'boom', stop_reason: { reason } },
+    active_phase_started_at: null,
+    started_at: new Date('2026-12-14T10:00:00.000Z'),
+    completed_at: new Date('2026-12-14T11:00:00.000Z'),
+    last_activity_at: null,
+    user_id: null,
+    parent_run_id: null,
+    adopted_from_run_id: null,
+    output_root: null,
+    checkout_baseline: null,
+    item_id: null,
+    ...record,
+  });
+  const failedOf = async (run: WorkflowRun) => {
+    const [item] = await runFailedItems({
+      listRunFailures: async () => [run],
+      listEventsForRuns: async () => new Map(),
+      getItem: async () => null,
+      getItemPriority: async () => null,
+      getCodebase: async () => null,
+      getHoldingItemEnd: async () => null,
+      listItemLinks: async () => [],
+      getItemMerge: async () => null,
+      listItemStarts: async () => [],
+    });
+    if (item === undefined || !('kind' in item)) throw new Error('The failed run is not listed.');
+    return item.failed;
+  };
+  const kept = { working_path: '/w/run-9', files_retired_at: null };
+
+  test('is marked when its record accepts a resume', async () => {
+    expect(await failedOf(failedRun('checkout_off_branch', kept))).toEqual({
+      error: 'boom',
+      resumeAfterFix: true,
+    });
+  });
+
+  test('is not marked once its files are retired, nor for another stop reason', async () => {
+    const retired = { ...kept, files_retired_at: new Date('2026-12-15T00:00:00.000Z') };
+    expect(await failedOf(failedRun('checkout_off_branch', retired))).toEqual({ error: 'boom' });
+    expect(await failedOf(failedRun('unhandled_error', kept))).toEqual({ error: 'boom' });
   });
 });

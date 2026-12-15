@@ -34,6 +34,18 @@ export const runExitReasonSchema = z.enum([
 export type RunExitReason = z.infer<typeof runExitReasonSchema>;
 
 /**
+ * Exit reasons whose own error tells the operator to fix something and then resume the run,
+ * which continues in its worktree with its completed nodes; a restart would start over
+ * without them. Attention leads with resume for these (`resumesAfterFix`).
+ */
+const RESUME_AFTER_FIX_EXIT_REASONS: readonly RunExitReason[] = ['checkout_off_branch'];
+
+/** Whether a run that failed with this exit reason is cleared by a fix and then a resume. */
+export function exitReasonAsksResume(reason: RunExitReason | undefined): boolean {
+  return reason !== undefined && RESUME_AFTER_FIX_EXIT_REASONS.includes(reason);
+}
+
+/**
  * What attention says of a `launch_failed` run in place of its error. Launch preparation errors
  * can carry setup output and local paths; the full error stays in `workflow get` and
  * `trigger inspect`.
