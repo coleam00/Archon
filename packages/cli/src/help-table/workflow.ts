@@ -280,22 +280,10 @@ export const workflowHelp: HelpGroup = {
       description:
         "A run's returned result and outcome, read only in the project of the run\n--project-of names (archon:script runResult())",
     },
-    {
-      command: 'workflow',
-      subcommand: 'merged',
-      spec: 'workflow merged --item <key> --change <ref> --at <ISO>',
-      description:
-        "Record that an item's change merged, as the forge reported it. Recorded once:\na second report keeps the first",
-      scopedFlags: [
-        {
-          spec: '--item-of <run-id>',
-          description: 'In place of --item: the item the run is on, in its own project',
-        },
-        { spec: '--change <ref>', description: 'The merged change, such as its pull request URL' },
-        { spec: '--at <ISO>', description: 'When the forge says it merged' },
-        { spec: '--commit <sha>', description: 'The merge commit, when the forge reported one' },
-      ],
-    },
+    operationEntry(
+      'itemMergeRecord',
+      "Record that an item's change merged, as the forge reported it. Recorded once: a second\nreport keeps the first; never creates the item. Admin only\nA refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }"
+    ),
     {
       command: 'workflow',
       subcommand: 'landing',
@@ -331,20 +319,10 @@ export const workflowHelp: HelpGroup = {
       'itemPriorityClear',
       "Remove an item's own priority; one it has from a work order it is part_of stays until\ncleared there. Admin only\nA refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }"
     ),
-    {
-      command: 'workflow',
-      subcommand: 'change',
-      spec: 'workflow change --item <key> --change <ref>',
-      description:
-        "Record the change proposed for an item, such as its pull request URL. A run's end on\nthe item records a merge the forge reports for it, however it was merged.\nRecording again replaces it",
-      scopedFlags: [
-        {
-          spec: '--item-of <run-id>',
-          description: 'In place of --item: the item the run is on, in its own project',
-        },
-        { spec: '--change <ref>', description: 'The change, such as its pull request URL' },
-      ],
-    },
+    operationEntry(
+      'itemChangeRecord',
+      "Record the change proposed for an item, such as its pull request URL. A run's end on\nthe item records a merge the forge reports for it, however it was merged. Recording\nagain replaces it. Admin only\nA refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }"
+    ),
     {
       command: 'workflow',
       subcommand: 'notice',

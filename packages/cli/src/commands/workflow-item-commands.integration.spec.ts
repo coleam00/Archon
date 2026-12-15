@@ -2,7 +2,6 @@
 /**
  * The item commands against a real SQLite store, in-process: `workflow run --item` and
  * `--supersedes`, `workflow runs --item` and `--item-of` with the rulings they carry, `workflow end`,
- * `workflow merged`,
  * the merge record an applied forge `pr.merge` writes,
  * `workflow items` and `workflow link`. The store's conformance tests prove what is
  * recorded; these prove each command's request, refusal codes and JSON and text output.
@@ -46,7 +45,6 @@ import { recordRunMerge } from './forge-merge-record';
 import { workflowLinkCommand } from './workflow-link';
 import { workflowItemsCommand } from './workflow-items';
 import { workflowLandingCommand } from './workflow-landing';
-import { workflowMergedCommand } from './workflow-merged';
 import { workflowRunsCommand } from './workflow-query';
 import { runWorkflowEnd } from '../routes/workflow';
 import * as workflowCommands from './workflow';
@@ -150,6 +148,21 @@ function invoke(command: (host: WorkflowHost) => Promise<number | void>): Promis
 function succeeded(result: { exitCode: number; stdout: string; stderr: string }): unknown {
   expect(result.exitCode, result.stderr || result.stdout).toBe(0);
   return JSON.parse(result.stdout) as unknown;
+}
+
+/** `archon item merge-record` on `item` of the seeded project, as an operator records it by hand. */
+function mergeRecord(item: string, merge: { change: string; at: string; commit?: string }) {
+  return invoke(async host => {
+    const codebase = await host.records.codebases.findCodebaseByDefaultCwd(projectRoot);
+    if (!codebase) throw new Error('The seed run did not register the project');
+    return operatorOperationCommand(
+      host,
+      'itemMergeRecord',
+      { project: codebase.id, item, ...merge },
+      true,
+      callerEnv
+    );
+  });
 }
 
 async function readJson(command: (host: WorkflowHost) => Promise<number | void>) {
@@ -977,81 +990,60 @@ test.serial('an item read and --item-of carry the rulings on the item', async ()
   expect(JSON.parse(noItem.stdout)).toMatchObject({ ok: false, error: 'not_found' });
 });
 
-test.serial(
-  'workflow merged records once and workflow items pages the items it reads',
-  async () => {
-    // The merged fact is recorded once, never on a key nothing named, and the item read carries it.
-    const merged = (item: string, change: string) =>
-      invoke(host =>
-        workflowMergedCommand(
-          host,
-          projectRoot,
-          { item, change, at: '2026-11-02T10:00:00Z' },
-          true,
-          callerEnv
-        )
-      );
-    const change = 'https://github.com/acme/web/pull/1';
-    expect(succeeded(await merged('item-1', change))).toMatchObject({ recorded: true });
-    expect(succeeded(await merged('item-1', 'other'))).toMatchObject({
-      recorded: false,
-      merge: { change },
-    });
-    const notNamed = await merged('item-9', change);
-    expect(notNamed.exitCode).toBe(1);
-    expect(JSON.parse(notNamed.stdout)).toEqual({ ok: false, error: 'not_found' });
+test.serial('workflow items pages the items it reads, each with its merge', async () => {
+  const change = 'https://github.com/acme/web/pull/1';
+  succeeded(await mergeRecord('item-1', { change, at: '2026-11-02T10:00:00Z' }));
 
-    // The window read returns the items with a run in it, each read as --item reads it, and
-    // a page past the limit hands a cursor that returns the rest once.
-    const items = async (query: Parameters<typeof workflowItemsCommand>[2]) =>
-      itemWindowSchema.parse(
-        await readJson(host => workflowItemsCommand(host, projectRoot, query, true))
-      );
-    const page = await items({});
-    expect(page.items.map(entry => entry.item.key).sort()).toEqual(['item-1', 'item-2']);
-    const one = page.items.find(entry => entry.item.key === 'item-1');
-    // The list holds what the item's own read does, but for what the item spent and its coverage.
-    const single = await readItemJson('item-1');
-    const { spend, ...shared } = single;
-    expect(one).toEqual({
-      ...shared,
-      runs: single.runs.map(({ spend: { coverage: _, ...totals }, ...run }) => ({
-        ...run,
-        spend: totals,
-      })),
-    });
-    expect(one?.merged?.change).toBe(change);
-    expect(spend).toMatchObject({ usd: 0.5, inputTokens: 8, outputTokens: 4 });
-    expect(spend.coverage.usd).toMatchObject({
-      state: 'complete',
-      recordedNodes: 2,
-      expectedNodes: 2,
-    });
-    const mixed = await readItemJson('item-2');
-    expect(mixed.spend).toMatchObject({ usd: 0.25, inputTokens: 8, outputTokens: 4 });
-    // The sum is partial, and the gap that makes it so stands under its run alone.
-    expect(mixed.spend.coverage.usd).toMatchObject({
-      state: 'partial',
-      recordedNodes: 1,
-      expectedNodes: 2,
-      gaps: [],
-    });
-    expect(mixed.runs[0]?.spend.coverage.usd.gaps).toEqual([
-      { path: 'review', reason: 'unsupported' },
-    ]);
-    const first = await items({ limit: 1 });
-    const rest = await items({ after: first.next ?? '' });
-    expect(first.items).toHaveLength(1);
-    expect(rest.items).toHaveLength(1);
-    expect([...first.items, ...rest.items]).toEqual(page.items);
-    expect(rest.next).toBeNull();
-    const badCursor = await invoke(host =>
-      workflowItemsCommand(host, projectRoot, { after: 'nope' }, true)
+  // The window read returns the items with a run in it, each read as --item reads it, and
+  // a page past the limit hands a cursor that returns the rest once.
+  const items = async (query: Parameters<typeof workflowItemsCommand>[2]) =>
+    itemWindowSchema.parse(
+      await readJson(host => workflowItemsCommand(host, projectRoot, query, true))
     );
-    expect(badCursor.exitCode).toBe(1);
-    expect(JSON.parse(badCursor.stdout)).toMatchObject({ ok: false });
-  }
-);
+  const page = await items({});
+  expect(page.items.map(entry => entry.item.key).sort()).toEqual(['item-1', 'item-2']);
+  const one = page.items.find(entry => entry.item.key === 'item-1');
+  // The list holds what the item's own read does, but for what the item spent and its coverage.
+  const single = await readItemJson('item-1');
+  const { spend, ...shared } = single;
+  expect(one).toEqual({
+    ...shared,
+    runs: single.runs.map(({ spend: { coverage: _, ...totals }, ...run }) => ({
+      ...run,
+      spend: totals,
+    })),
+  });
+  expect(one?.merged?.change).toBe(change);
+  expect(spend).toMatchObject({ usd: 0.5, inputTokens: 8, outputTokens: 4 });
+  expect(spend.coverage.usd).toMatchObject({
+    state: 'complete',
+    recordedNodes: 2,
+    expectedNodes: 2,
+  });
+  const mixed = await readItemJson('item-2');
+  expect(mixed.spend).toMatchObject({ usd: 0.25, inputTokens: 8, outputTokens: 4 });
+  // The sum is partial, and the gap that makes it so stands under its run alone.
+  expect(mixed.spend.coverage.usd).toMatchObject({
+    state: 'partial',
+    recordedNodes: 1,
+    expectedNodes: 2,
+    gaps: [],
+  });
+  expect(mixed.runs[0]?.spend.coverage.usd.gaps).toEqual([
+    { path: 'review', reason: 'unsupported' },
+  ]);
+  const first = await items({ limit: 1 });
+  const rest = await items({ after: first.next ?? '' });
+  expect(first.items).toHaveLength(1);
+  expect(rest.items).toHaveLength(1);
+  expect([...first.items, ...rest.items]).toEqual(page.items);
+  expect(rest.next).toBeNull();
+  const badCursor = await invoke(host =>
+    workflowItemsCommand(host, projectRoot, { after: 'nope' }, true)
+  );
+  expect(badCursor.exitCode).toBe(1);
+  expect(JSON.parse(badCursor.stdout)).toMatchObject({ ok: false });
+});
 
 test.serial(
   'workflow link records a link read from both items, refuses bad ones and ends once',
@@ -1130,16 +1122,6 @@ test.serial(
       () => landing({ itemOf, branch: 'feat/own' }),
       () =>
         invoke(host =>
-          workflowMergedCommand(
-            host,
-            other,
-            { itemOf, change: 'https://github.com/acme/web/pull/2', at: '2026-11-02T10:00:00Z' },
-            true,
-            callerEnv
-          )
-        ),
-      () =>
-        invoke(host =>
           workflowLinkCommand(
             host,
             other,
@@ -1163,7 +1145,6 @@ test.serial(
 
     const own = await readItemJson('item-1');
     expect(own.landing).toMatchObject({ branch: 'feat/own', from: { kind: 'own' } });
-    expect(own.merged?.change).toBe('https://github.com/acme/web/pull/2');
     expect(own.links).toMatchObject([
       { direction: 'outgoing', kind: 'depends_on', other: { key: 'item-2' } },
       { direction: 'incoming', kind: 'part_of', other: { key: 'item-3' } },
@@ -1252,15 +1233,11 @@ test.serial(
 
     // A pack that still records the merge afterwards keeps the first; its own landing call
     // sets the branch, as `workflow landing` always does.
-    const merged = await invoke(host =>
-      workflowMergedCommand(
-        host,
-        projectRoot,
-        { itemOf: onItem.id, change: facts.change, at: facts.at, commit: facts.commit },
-        true,
-        env
-      )
-    );
+    const merged = await mergeRecord('item-1', {
+      change: facts.change,
+      at: facts.at,
+      commit: facts.commit,
+    });
     expect(succeeded(merged)).toMatchObject({ recorded: false, merge: { via: 'forge' } });
     succeeded(
       await invoke(host =>
@@ -1304,17 +1281,7 @@ test.serial(
     // answer for that same change; the merge stays as it was recorded.
     const second = runsWithItems().find(row => row.item_key === 'item-2');
     if (!second) throw new Error('Expected a run on item-2');
-    succeeded(
-      await invoke(host =>
-        workflowMergedCommand(
-          host,
-          projectRoot,
-          { item: 'item-2', change: facts.change, at: facts.at },
-          true,
-          env
-        )
-      )
-    );
+    succeeded(await mergeRecord('item-2', { change: facts.change, at: facts.at }));
     const byHand = (await readItemJson('item-2')).merged;
     expect(byHand).toMatchObject({ change: facts.change, via: 'cli' });
     let filled: Awaited<ReturnType<typeof recordRunMerge>> | undefined;
@@ -1349,19 +1316,10 @@ test.serial(
         )
       );
     succeeded(
-      await invoke(host =>
-        workflowMergedCommand(
-          host,
-          projectRoot,
-          {
-            item: 'item-2',
-            change: 'https://github.com/acme/web/pull/2',
-            at: '2026-11-02T10:00:00Z',
-          },
-          true,
-          callerEnv
-        )
-      )
+      await mergeRecord('item-2', {
+        change: 'https://github.com/acme/web/pull/2',
+        at: '2026-11-02T10:00:00Z',
+      })
     );
     const order = async () => {
       const read = await readItemJson('order-1');
