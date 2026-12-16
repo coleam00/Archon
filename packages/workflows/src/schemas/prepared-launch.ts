@@ -8,13 +8,26 @@ import { workflowRunOriginSchema } from './workflow-run';
 
 const jsonObjectSchema = z.record(z.string(), jsonValueSchema);
 /**
- * The launch keeps keys it does not know, so the in-place lane names the worktree lane's
- * keys to refuse them: an in-place launch with a branch is wrong, not newer.
+ * The launch keeps keys it does not know, so the in-place and container lanes name the
+ * worktree lane's keys to refuse them: an in-place launch with a branch is wrong, not newer.
  */
 const absent = z.never().optional();
 const preparedIsolationSchema = z.discriminatedUnion('kind', [
   z.looseObject({
     kind: z.literal('in-place'),
+    branch: absent,
+    fromBranch: absent,
+    baseOverride: absent,
+    landing: absent,
+  }),
+  /**
+   * A folder project's run in a container (`runsInContainer` in core). Its own kind, not a
+   * key on `in-place`: an older binary refuses to read it and runs nothing, where it would
+   * keep an unknown key and run the start in place on the host. The executor reads the
+   * container config when the run starts.
+   */
+  z.looseObject({
+    kind: z.literal('container'),
     branch: absent,
     fromBranch: absent,
     baseOverride: absent,

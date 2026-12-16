@@ -87,7 +87,8 @@ export function itemConfigConformance(host: ConformanceHost): void {
                 keys: ['env.PROVIDER'],
                 at: expect.any(String),
                 via: expect.any(String),
-                by: null,
+                // The operator unnamed is recorded as the install operator (`itemAct`).
+                by: { declared: expect.any(String) },
                 fromRun: null,
               },
               keeps: {

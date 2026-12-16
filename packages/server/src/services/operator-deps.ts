@@ -5,6 +5,7 @@
  * same way.
  */
 import * as codebaseDb from '@archon/core/db/codebases';
+import * as operatorTokens from '@archon/core/db/operator-tokens';
 import { findOrCreateUserByPlatformIdentity, getUserById } from '@archon/core/db/users';
 import { operatorAttentionQueue } from '@archon/core/operations/attention-queue';
 import { homeBackupInstall } from '@archon/core/operations/home-backup-install';
@@ -117,5 +118,6 @@ export function serverOperatorDeps(host: ServerOperatorHost): OperatorDeps {
     rulings: { store },
     holds: { store, codebases: records.codebases },
     install: homeBackupInstall(host.appVersion),
+    operatorTokens,
   };
 }

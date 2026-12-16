@@ -111,6 +111,12 @@ const getAttentionStreamRoute = createRoute({
   },
 });
 
+/** The attention queue's paths: what an operator token reaches here on a web-login install. */
+export const RUN_ATTENTION_PATHS = [
+  getRunsNeedingAttentionRoute.path,
+  getAttentionStreamRoute.path,
+] as const;
+
 /** The list and stream routes' query as a request; throws when the request does not fit. */
 function attentionHttpRequest(
   query: z.infer<typeof attentionQueueQuerySchema>

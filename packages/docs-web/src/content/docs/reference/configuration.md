@@ -737,7 +737,7 @@ recommendedWorkflows:
 
 ### Container isolation (folder projects)
 
-**Folder projects** run in place by default. Opt into overlay-isolated Docker execution — writes land in an overlay upper layer, not the live root — with the `--container` CLI flag, the `container.enabled` config key, or a workflow's `container.enabled` policy. Valid on both global and repo `.archon/config.yaml` (repo overrides global per-field):
+**Folder projects** run in place by default. Opt into overlay-isolated Docker execution — writes land in an overlay upper layer, not the live root — with the `--container` CLI flag (`container` on `runStart` over HTTP and chat), the `container.enabled` config key, or a workflow's `container.enabled` policy. Every start honours them: the CLI, the console, HTTP, chat, triggers and restarts. Valid on both global and repo `.archon/config.yaml` (repo overrides global per-field):
 
 ```yaml
 container:
@@ -748,7 +748,7 @@ container:
   enabled: false # run folder projects in a container without --container (default false)
 ```
 
-**Selection precedence:** `--container` flag > workflow `container.enabled` > config `container.enabled` > `false`. (A workflow `enabled: false` hard-disables relative to config, but the flag still wins.)
+**Selection precedence:** the start's choice (`--container`, or `container` on `runStart`) > workflow `container.enabled` > config `container.enabled` > `false`. (A workflow `enabled: false` hard-disables relative to config, but the start's choice still wins.) A start that needs a container on a host without a reachable Docker daemon or the runner image is refused as `container_unavailable`; it never runs on the host instead.
 
 **Write-back mode** is a per-workflow policy (not a config key). After a container run finishes, its overlay diff is reviewed before touching the live root:
 
@@ -762,7 +762,7 @@ container:
 
 ### Container runs and run output
 
-Standard CLI container runs bind `$ARTIFACTS_DIR` read-write at the same absolute path
+Container runs bind `$ARTIFACTS_DIR` read-write at the same absolute path
 inside the container and on the host. Write screenshots, reports, and other run output
 there: they are available in the host run's artifacts directory without project write-back
 and survive container teardown.
@@ -872,7 +872,7 @@ A Better Auth session resolves to the **canonical** `remote_agent_users` row via
 | `BETTER_AUTH_TRUSTED_ORIGINS` | Comma-separated extra origins allowed for CSRF/cross-origin (beyond same-origin). | -- |
 | `ARCHON_AUTH_ALLOWED_EMAILS` | Comma-separated invite allowlist for signup (case-insensitive). Set this to invite teammates. | -- |
 | `ARCHON_AUTH_OPEN_SIGNUP` | `true` allows open public signup when no allowlist is set. Default (unset) + no allowlist = signup **disabled** (login only). | `false` |
-| `ARCHON_WEB_AUTH_REQUIRED` | When web auth is enabled, gate every `/api/*` request server-side (401 without a session/identity), except `/api/auth/*` and `/api/health*`. `false` keeps login-UI-only. | on (when enabled) |
+| `ARCHON_WEB_AUTH_REQUIRED` | When web auth is enabled, gate every `/api/*` and `/mcp` request server-side (401 without a session/identity), except `/api/auth/*` and `/api/health*`. An [operator token](/reference/api/#operator-tokens) passes only on the operator operations, the attention queue and `/mcp`. `false` keeps login-UI-only. | on (when enabled) |
 
 Signup uses email + password (no email verification by default). **Signup posture:** allowlist set → invite-gated (403 for non-listed emails); no allowlist + `ARCHON_AUTH_OPEN_SIGNUP=true` → open; otherwise **disabled** (login only, with a boot WARN) so enabling auth never silently opens public registration. Existing sessions remain valid until expiry even if an email is later removed from the allowlist. When `ARCHON_WEB_AUTH_REQUIRED` is on (default), Better Auth is the real access gate, so the Caddy `forward_auth` sidecar can be retired.
 

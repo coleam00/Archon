@@ -319,6 +319,10 @@ The tables defined in `migrations/000_combined.sql` are prefixed with `remote_ag
   - `tiers` / `aliases` are JSON-as-TEXT; folded into model resolution above the install and repo config. `default_provider` covers chat and, for `claude` and `codex`, the tiers nobody has set, unless the run's `--config` sets an assistant; a workflow node uses the install or repo default when it, its workflow and the run's config give no provider. `default_model` pins the user's direct-chat model (written atomically with `default_provider`; applied only when the effective chat provider matches, and never to workflow nodes). Resolution follows the **acting user**: workflow runs use the run starter; chat turns use the message **sender** (the conversation creator's row is only a fallback when no sender identity resolves)
   - Editable via the console "Just me" scope, `archon ai … --scope user`, or `/api/auth/me/ai-prefs*`
 
+- **`remote_agent_operator_tokens`** - Named [operator tokens](/reference/api/#operator-tokens) (`archon operator-token create`)
+  - `token_hash` is the hex SHA-256 of the token (`UNIQUE`); the token itself is never stored. `name` is the declared name a request with the token records; names may repeat
+  - Revoking a token deletes its row, so its next request is refused
+
 - **`remote_agent_web_push_subscriptions`** - Browsers opted in to run-attention Web Push
   - One row per browser endpoint (`UNIQUE(endpoint)`), owned by the user who enabled it and cascaded on user deletion; only that owner can delete it
   - Stores the endpoint and its encryption keys; every row on the install receives notices, and the attention router removes rows the push service reports as expired (404/410)
@@ -390,7 +394,7 @@ The tables defined in `migrations/000_combined.sql` are prefixed with `remote_ag
   - Closes once: `closed_as` is `answered`, `withdrawn` or `replaced`, NULL while open. An answer or withdrawal sets `answer` (answers only), `closed_at`, `closed_via`, `closed_by_declared` or `closed_by_user_id`, and `closed_from_run_id` and `closed_from_node_path` (unverified); a replacement sets `closed_at` and `replaced_by_run_id`
   - `run_id` has no foreign key, so run cleanup keeps the record: the item read takes its asks, their answers and its settled sets from these rows. `ask` and `answer` are read tolerantly, since more than one binary reads them. The `ask_answered`, `ask_withdrawn` and `asks_settled` events on the run that left the set notify readers of the run's event tail, and go with that run
 - **`remote_agent_attention_claims`** - An operator's [claim](/reference/cli/#workflow-claim) on an attention item, keyed by the item's `ref`
-  - One row per claimed ref: an ask's, or one pause of a run. `by_declared` or `by_user_id` names the holder, as an ask's close names its answerer; both NULL is the install operator
+  - One row per claimed ref: an ask's, or one pause of a run. `by_declared` or `by_user_id` names the holder, as an ask's close names its answerer; both NULL names nobody (an operator that gives no name is recorded under the install operator's name)
   - Held while `lease_ends_at` is after now. Nothing sweeps or marks a row: every read compares the lease with now, and a later claim write deletes lapsed rows. Releasing deletes the row
   - The answer to an ask and to a `wait: attention` pause reads the claim inside its own transaction, so an answer and another operator's claim never both pass. No foreign key: a claim on an item that closed is simply moot
 - **`remote_agent_item_waits`** - What a completed run said its item waits for outside Archon ([`returns.waits`](/reference/workflow-language/#waits-what-an-item-waits-for-outside-archon))

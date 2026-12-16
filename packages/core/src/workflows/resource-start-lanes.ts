@@ -1,5 +1,5 @@
 /**
- * Where an admitted resource start works: in place, in a worktree of its own (cut fresh, on
+ * Where an admitted resource start works: in place, in a container (a folder project), in a worktree of its own (cut fresh, on
  * an explicit branch's reusable checkout, or at a pull request's head: `pr_head`), or in the
  * checkout another run handed it (`checkout_handoff`). Preparation picks the lane and
  * admission keys it; this lays it out when the run starts.
@@ -8,14 +8,18 @@ import { execFileAsync, toBranchName, toRepoPath, type BranchName } from '@archo
 import { refusePromisedCheckout, type IsolationEnvironmentRow } from '@archon/isolation/types';
 import {
   checkWorktreeStartable,
+  dockerPreflight,
   getIsolationProvider,
   readWorktreeBaseBranch,
   recordWorktreeAdoption,
+  type ContainerBackend,
+  type PreparedEnv,
   type TaskIsolationRequest,
   type WorktreeSetupExecutor,
 } from '@archon/isolation';
 import {
   readAsksCheckout,
+  type ResourceStartBindingIntent,
   readCheckoutHandoff,
   readPrHead,
   readResourceStartReceiptId,
@@ -27,13 +31,19 @@ import {
 import type { ExecuteWorkflowOptions } from '@archon/workflows/executor';
 import type { ResolvedWorkflow } from '@archon/workflows/schemas/workflow';
 import type { OwnedWorktree, WorkflowRun } from '@archon/workflows/schemas/workflow-run';
-import { runProjectConfigRoot } from '@archon/workflows/workflow-source';
+import { resolveRecordedRunSource, runProjectConfigRoot } from '@archon/workflows/workflow-source';
 import { adoptRegisteredWorktree, resolveWorkflowAdoption } from '../operations/workflow-adoption';
 import { ensureIsolationConfigured } from '../orchestrator/dispatch/isolation-resolver';
+import type { ContainerConfig } from '../config/config-types';
 import type { Codebase } from '../schemas/codebase';
 import { askingWorktreeGone } from './asks-settled';
 import type { WorkflowHost } from './host-store';
 import { createRegisteredWorktree, type RegisteredWorktreeInput } from './registered-worktree';
+import {
+  prepareRunContainer,
+  resolveContainerBackendConfig,
+  runsInContainer,
+} from './run-container';
 
 /**
  * The lane of a start on another run's checkout. A stage that mutates its checkout
@@ -59,6 +69,62 @@ export function handoffIsolation(
 }
 
 /**
+ * The lane of a binding start that names no checkout, refused before admission when it is
+ * known to fail. A folder project runs in a container when the start, the workflow or the
+ * config asks for it (`runsInContainer`); a git project's container settings are not read,
+ * as on the CLI, and an explicit container is refused.
+ */
+export async function bindingIsolation(
+  host: Pick<WorkflowHost, 'deps'>,
+  intent: Pick<ResourceStartBindingIntent, 'launch' | 'startOverrides'>,
+  workflow: ResolvedWorkflow,
+  codebase: Codebase
+): Promise<PreparedWorkflowLaunch['execution']['isolation']> {
+  const override = intent.startOverrides?.container;
+  if (codebase.kind !== 'folder' && override === true)
+    throw new Error(
+      `Container isolation is for folder projects; project '${codebase.name}' is a git project.`
+    );
+  // A config that does not load may carry the container policy, so it fails the start.
+  const config =
+    codebase.kind === 'folder' ? await host.deps.loadConfig(codebase.default_cwd) : undefined;
+  const inContainer = config !== undefined && runsInContainer(override, workflow, config);
+  const isolation = resolveBindingIsolation(
+    intent.launch.isolation,
+    workflow,
+    codebase,
+    inContainer
+  );
+  await assertLaneStartable(isolation, codebase, config);
+  return isolation;
+}
+
+/** Reconcile the requested isolation with the workflow's pin and the project kind. */
+function resolveBindingIsolation(
+  requested: ResourceStartBindingIntent['launch']['isolation'],
+  workflow: ResolvedWorkflow,
+  codebase: Codebase,
+  inContainer: boolean
+): PreparedWorkflowLaunch['execution']['isolation'] {
+  const pinned = workflow.worktree?.enabled;
+  if (requested.kind === 'in-place' && pinned === true) {
+    throw new Error(`Workflow '${workflow.name}' requires worktree isolation.`);
+  }
+  if (requested.kind === 'worktree' && pinned === false) {
+    throw new Error(`Workflow '${workflow.name}' requires in-place execution.`);
+  }
+  const wantsWorktree =
+    requested.kind === 'worktree' ||
+    (requested.kind === 'default' && codebase.kind !== 'folder' && pinned !== false);
+  if (codebase.kind === 'folder' && (wantsWorktree || pinned === true)) {
+    throw new Error(`Folder project '${codebase.name}' does not support worktree isolation.`);
+  }
+  if (wantsWorktree)
+    return { ...(requested.kind === 'worktree' ? requested : {}), kind: 'worktree' };
+  return { kind: inContainer ? 'container' : 'in-place' };
+}
+
+/**
  * Refuse a start on a checkout it is given (`what`: another run's, or a pull request's
  * head) when it would have no git worktree to work in.
  */
@@ -74,16 +140,20 @@ export function assertWorktreeStart(
 }
 
 /**
- * Refuse, before admission, a worktree lane that is already known to fail, so it never
- * takes a slot or records a run. A named branch may reuse a checkout at execution, so its
- * cut is not checked; admission decides that checkout. With a remote the base is not checked: creation
- * fetches it, and the item's landing branch can replace it when the run starts
- * (`landingLane`).
+ * Refuse, before admission, a lane that is already known to fail, so it never takes a slot
+ * or records a run: a container this host cannot run (no reachable Docker daemon, or no
+ * runner image), or a worktree that cannot be cut. A named branch may reuse a checkout at
+ * execution, so its cut is not checked; admission decides that checkout. With a remote the
+ * base is not checked: creation fetches it, and the item's landing branch can replace it
+ * when the run starts (`landingLane`).
  */
 export async function assertLaneStartable(
   lane: PreparedWorkflowLaunch['execution']['isolation'],
-  codebase: Codebase
+  codebase: Codebase,
+  config: { container?: ContainerConfig } | undefined
 ): Promise<void> {
+  if (lane.kind === 'container')
+    return dockerPreflight(resolveContainerBackendConfig(config?.container).image);
   if (lane.kind !== 'worktree' || lane.branch) return;
   ensureIsolationConfigured();
   // Before admission there is no capture yet; the base is checked under the checkout's config.
@@ -343,20 +413,44 @@ async function assertAskingWorktree(
 
 export interface ExecutionLane {
   cwd: string;
-  /** Absent for an in-place run. */
+  /** The worktree's environment; absent for an in-place or container run. */
   envId?: string;
   cutFromCommit?: string;
   resolvedBaseBranch?: string;
   ownedWorktree?: OwnedWorktree;
+  /** The container a container lane runs in; the start tears it down once the run ends. */
+  container?: { backend: ContainerBackend; envId: string } & Pick<
+    PreparedEnv,
+    'execContext' | 'overlayMode'
+  >;
 }
 
 /** What the engine learns about the checkout from the lane its run was placed in. */
 export function executionLaneOptions(
-  lane: ExecutionLane
+  lane: ExecutionLane,
+  workflow: Pick<ResolvedWorkflow, 'container'>
 ): Pick<
   ExecuteWorkflowOptions,
-  'ownedWorktree' | 'worktreeEnvId' | 'cutFromCommit' | 'resolvedBaseBranch'
+  | 'ownedWorktree'
+  | 'worktreeEnvId'
+  | 'cutFromCommit'
+  | 'resolvedBaseBranch'
+  | 'execContext'
+  | 'container'
 > {
+  if (lane.container) {
+    const { backend, envId, execContext, overlayMode } = lane.container;
+    // A container's env id names a container, not a worktree at `cwd`: no `worktreeEnvId`.
+    return {
+      execContext,
+      container: {
+        envId,
+        writeBack: workflow.container?.write_back ?? 'approve',
+        backend,
+        ...(overlayMode ? { overlayMode } : {}),
+      },
+    };
+  }
   return {
     ownedWorktree: lane.ownedWorktree,
     // Set only for a worktree lane: the registered environment whose checkout is `cwd`.
@@ -366,11 +460,33 @@ export function executionLaneOptions(
   };
 }
 
+/**
+ * Lay out a container lane: a container over the run's frozen source, which preparation
+ * already moved to its final path. The container mounts the folder at the same absolute
+ * path, so its cwd is the folder root, read from the backend rather than assumed.
+ */
+async function containerLane(
+  host: WorkflowHost,
+  run: Pick<WorkflowRun, 'id' | 'metadata' | 'files_retired_at'>,
+  codebase: Codebase
+): Promise<ExecutionLane> {
+  const source = await resolveRecordedRunSource(run);
+  if (!source) throw new Error(`Container run '${run.id}' records no workflow source to mount.`);
+  const { backend, prepared } = await prepareRunContainer(host, codebase, {
+    runId: run.id,
+    sourceRoot: source.anchor.root,
+  });
+  const { cwd, envId, execContext, overlayMode } = prepared;
+  if (envId === undefined) throw new Error(`Container run '${run.id}' got no environment id.`);
+  // No lane `envId`: that names a worktree, and the conversation keeps none for a container.
+  return { cwd, container: { backend, envId, execContext, overlayMode } };
+}
+
 /** Lay out the lane an admitted run was prepared with. */
 export async function executionLane(
   host: WorkflowHost,
   input: {
-    run: Pick<WorkflowRun, 'id' | 'workflow_name' | 'user_id' | 'metadata'>;
+    run: Pick<WorkflowRun, 'id' | 'workflow_name' | 'user_id' | 'metadata' | 'files_retired_at'>;
     lane: PreparedWorkflowLaunch['execution']['isolation'];
     /** Cut a fresh worktree here; a hand-off lane ignores it. */
     startCommit?: StartCommit;
@@ -390,6 +506,7 @@ export async function executionLane(
     return continueLane(host, handoff, codebase, platformType, userId, setupExecutor, configRoot);
   if (handoff?.lane === 'copy') await assertBranchAtHandoff(codebase, handoff);
   if (lane.kind === 'in-place') return { cwd: input.cwd };
+  if (lane.kind === 'container') return containerLane(host, run, codebase);
   // A pull-request head is checked out detached at the commit preparation read and recorded,
   // in a worktree of the run's own, so concurrent starts on one pull request never share one.
   const prHead = readPrHead(run);

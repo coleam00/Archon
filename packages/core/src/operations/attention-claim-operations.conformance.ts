@@ -12,6 +12,7 @@ import type { AttentionClaim, ClaimHolder } from '@archon/workflows/schemas/atte
 import type { ItemAsk } from '@archon/workflows/schemas/item-ask';
 import { answerAttentionItem, claimAttentionItem } from './attention-items';
 import type { ConformanceHost, SurfaceOutcome } from './operation.conformance';
+import { installOperatorId } from './operator-identity';
 import type { RunActor } from './run-authorization';
 
 const ASK: ItemAsk = {
@@ -53,7 +54,12 @@ async function twoOperators(host: ConformanceHost): Promise<[Operator, Operator]
   const user = await host.users.findUserByPlatformIdentity('web', identity);
   if (user === null) throw new Error('the admin was not created');
   return [
-    { call: (op, input) => host.call(op as never, input), actor: { kind: 'operator' }, by: null },
+    {
+      call: (op, input) => host.call(op as never, input),
+      actor: { kind: 'operator' },
+      // The unnamed operator holds as the install operator (`itemActor`).
+      by: { declared: installOperatorId(process.env) ?? 'operator' },
+    },
     {
       call: (op, input) => host.callAs(identity, op as never, input),
       actor: { kind: 'user', userId: user.id },

@@ -4718,7 +4718,7 @@ export interface paths {
             'application/json': components['schemas']['ItemEndResult'];
           };
         };
-        /** @description Nobody is named, the project name is shared by several projects, or the input is not a project, an item and a non-blank reason */
+        /** @description The project name is shared by several projects, or the input is not a project, an item and a non-blank reason */
         400: {
           headers: {
             [name: string]: unknown;
@@ -6614,6 +6614,257 @@ export interface paths {
     };
     put?: never;
     post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/operator-token/create': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Create a named operator token; the token is shown only in this answer */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          'application/json': components['schemas']['OperatorTokenCreateInput'];
+        };
+      };
+      responses: {
+        /** @description Done, or nothing changed because it already was */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['OperatorTokenCreateResult'];
+          };
+        };
+        /** @description The input does not fit, or a chat asked to create a token */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['OperatorTokenRefusalError'];
+          };
+        };
+        /** @description Only the operator or an admin may manage operator tokens */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['OperatorTokenRefusalError'];
+          };
+        };
+        /** @description The body is not a JSON document */
+        415: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description Server error */
+        500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description The caller could not be looked up */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/operator-token/list': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** List the live operator tokens by id and name, never the tokens themselves */
+    get: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody?: never;
+      responses: {
+        /** @description Done, or nothing changed because it already was */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['OperatorTokenListResult'];
+          };
+        };
+        /** @description The input does not fit, or a chat asked to create a token */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['OperatorTokenRefusalError'];
+          };
+        };
+        /** @description Only the operator or an admin may manage operator tokens */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['OperatorTokenRefusalError'];
+          };
+        };
+        /** @description Server error */
+        500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description The caller could not be looked up */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+      };
+    };
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/operator-token/revoke': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Revoke an operator token; its next request is refused */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          'application/json': components['schemas']['OperatorTokenRevokeInput'];
+        };
+      };
+      responses: {
+        /** @description Done, or nothing changed because it already was */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['OperatorTokenRevokeResult'];
+          };
+        };
+        /** @description The input does not fit, or a chat asked to create a token */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['OperatorTokenRefusalError'];
+          };
+        };
+        /** @description Only the operator or an admin may manage operator tokens */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['OperatorTokenRefusalError'];
+          };
+        };
+        /** @description No live token has the id */
+        404: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['OperatorTokenRefusalError'];
+          };
+        };
+        /** @description The body is not a JSON document */
+        415: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description Server error */
+        500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description The caller could not be looked up */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+      };
+    };
     delete?: never;
     options?: never;
     head?: never;
@@ -10699,6 +10950,7 @@ export interface components {
           | 'file_setting_missing'
           | 'workflow_unknown'
           | 'inputs_missing'
+          | 'container_unavailable'
           | 'run_as_user_failed'
           | 'run_configuration_failed'
           | 'launch_preparation_failed';
@@ -13390,6 +13642,7 @@ export interface components {
       from?: string;
       base?: string;
       noWorktree?: boolean;
+      container?: boolean;
       adopt?: string;
       supersedes?: string;
       conversation?: string;
@@ -14279,11 +14532,6 @@ export interface components {
       | {
           /** @enum {string} */
           code: 'unknown_item';
-          message: string;
-        }
-      | {
-          /** @enum {string} */
-          code: 'unattributed';
           message: string;
         }
       | {
@@ -16012,6 +16260,56 @@ export interface components {
           reason: string | null;
         };
       }[];
+    };
+    OperatorTokenCreateResult: {
+      token: {
+        id: string;
+        name: string;
+        createdAt: string;
+        token: string;
+      };
+    };
+    OperatorTokenRefusalError: {
+      error: string;
+      refusal: components['schemas']['OperatorTokenRefusal'];
+    };
+    OperatorTokenRefusal:
+      | {
+          /** @enum {string} */
+          code: 'not_permitted';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'surface_unsupported';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'unknown_token';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'input_invalid';
+          message: string;
+        };
+    OperatorTokenCreateInput: {
+      name: string;
+    };
+    OperatorTokenListResult: {
+      tokens: {
+        id: string;
+        name: string;
+        createdAt: string;
+      }[];
+    };
+    OperatorTokenRevokeResult: {
+      id: string;
+    };
+    OperatorTokenRevokeInput: {
+      /** Format: uuid */
+      id: string;
     };
     ItemRead: {
       item: {

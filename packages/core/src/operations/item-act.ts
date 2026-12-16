@@ -1,11 +1,14 @@
-/** Resolving who acts on an item, shared by rulings, links and answers to asks. */
+/**
+ * Resolving who acts on an item, shared by ends, rulings, links, answers to asks, claims and every
+ * other item fact. Who an unnamed operator is recorded as is `answererOf`'s rule.
+ */
 import type { ItemAct } from '@archon/workflows/schemas/item-act';
 import type { RecordSurface } from '@archon/workflows/schemas/record-surface';
 import { attentionAnswererSchema } from '@archon/workflows/schemas/workflow-run';
 import type { IWorkflowStore } from '@archon/workflows/store';
 import { answererOf, type RunActor } from './run-authorization';
 
-/** Who `actor` acts as on an item, its declared name checked; null is the install operator. */
+/** Who `actor` acts as on an item, its declared name checked; null for a caller nobody identified. */
 export function itemActor(actor: RunActor): ItemAct['by'] {
   const by = answererOf(actor) ?? null;
   if (by !== null && !attentionAnswererSchema.safeParse(by).success)
