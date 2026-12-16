@@ -362,7 +362,7 @@ archon link record --project acme/widgets --item issue-43 --kind part_of --to WO
 
 A start takes its base in this order, highest first:
 
-1. `--base` on a `workflow run`.
+1. The base an operator names for one start: `--base` on `workflow run`, or `base` on `runStart` (`POST /api/run/start`, chat, the console).
 2. The item's own landing branch.
 3. The landing branch of an item it is `part_of` through an active link, nearest first. Two items at the same distance with different branches refuse the start, naming both.
 4. The binding's `launch.isolation.baseOverride`. A trigger file's value is the same for every item the file starts, so the item's branch outranks it.

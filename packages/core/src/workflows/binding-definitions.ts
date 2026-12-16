@@ -28,11 +28,13 @@ import {
 import type { WorkflowHost } from './host-store';
 import { LandingBranchRefusedError } from './item-landing';
 import { prepareLaunchBase, remoteReadEnv } from './launch-base';
+import { operatorBase } from './resource-start-landing';
 import type { StartItemPlace } from './start-configuration';
 
 /**
  * Capture a binding's definitions by the rule in `bindingDefinitionsPlan`, with the item's
- * landing branch when it could be read; the launch records that branch (`landingLane`).
+ * landing branch when it could be read; the launch records that branch (`landingLane`). An
+ * operator's explicit base outranks the landing branch (`operatorBase`), so it is not read.
  */
 export async function captureBindingDefinitions(
   host: WorkflowHost,
@@ -47,7 +49,10 @@ export async function captureBindingDefinitions(
   // remote is read: a checkout read as it is needs no credential.
   let remoteEnv: Promise<NodeJS.ProcessEnv> | undefined;
   const runAsEnv = () => (remoteEnv ??= remoteReadEnv(host.deps, codebase, intent.runAsUserId));
-  const landing = item ? await preparedLanding(host, codebase, item, runAsEnv) : undefined;
+  const landing =
+    item && !operatorBase(intent.bindingId, intent.launch.isolation)
+      ? await preparedLanding(host, codebase, item, runAsEnv)
+      : undefined;
   return { ...(await captureSource(host, intent, cwd, codebase, landing, runAsEnv)), landing };
 }
 
