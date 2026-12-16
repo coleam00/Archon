@@ -2,8 +2,8 @@
  * Between-run continuation (#2747): resolve an operator-declared adoption of a
  * prior terminal run's estate.
  *
- * Adoption is always explicit — `workflow run <name> --adopt <run-id>` (or the
- * API's `adopt_run_id`). The engine never infers it, and it never degrades out
+ * Adoption is always explicit — `workflow run <name> --adopt <run-id>` (or
+ * `runStart`'s `adopt`). The engine never infers it, and it never degrades out
  * of it silently: every resolution step below fails loud with an actionable
  * message rather than falling back to a fresh start, because a silent fresh
  * start is exactly the failure this machinery exists to kill.

@@ -1,0 +1,105 @@
+/**
+ * What `runStart` turns its input into before the drain sees it: the isolation its checkout
+ * inputs ask for, the combinations it refuses, and the receipt it writes as a binary that
+ * predates it reads that receipt. Which starts are admitted is the operation's conformance
+ * (`run-start.conformance.ts`).
+ */
+import { describe, expect, test } from 'bun:test';
+import { z } from 'zod';
+import { runModelOverridesSchema } from '@archon/workflows/schemas/model-binding';
+import { startCause } from '@archon/workflows/schemas/resource-start';
+import { shippedIntentSchema } from '../db/shipped-intent.test-fixture';
+import { storableIntent } from '../db/start-receipt-writes';
+import { operatorStart } from '../workflows/operator-start';
+import { runStartInputSchema, startIsolation } from './run-start-operation';
+
+describe('startIsolation', () => {
+  test('maps each checkout input to the isolation the drain reconciles', () => {
+    expect(startIsolation({})).toEqual({ kind: 'default' });
+    expect(startIsolation({ noWorktree: true })).toEqual({ kind: 'in-place' });
+    expect(startIsolation({ branch: 'fix', from: 'abc', base: 'dev' })).toEqual({
+      kind: 'worktree',
+      branch: 'fix',
+      fromBranch: 'abc',
+      baseOverride: 'dev',
+    });
+    expect(startIsolation({ base: 'dev' })).toEqual({ kind: 'worktree', baseOverride: 'dev' });
+  });
+});
+
+describe('the runStart input', () => {
+  const start = { workflow: 'build', project: 'p' };
+  const refusal = (input: object) => {
+    const parsed = runStartInputSchema.safeParse(input);
+    return parsed.success ? undefined : parsed.error.issues.map(issue => issue.message).join('; ');
+  };
+
+  test('refuses checkout and continuation choices that cannot go together', () => {
+    expect(refusal({ ...start, branch: 'b', noWorktree: true })).toContain('noWorktree');
+    expect(refusal({ ...start, base: 'dev', noWorktree: true })).toContain('base');
+    expect(refusal({ ...start, adopt: 'a', supersedes: 'b' })).toContain('not both');
+    expect(refusal({ ...start, adopt: 'a', branch: 'b' })).toContain('adopt');
+    expect(refusal({ ...start, config: {}, configFromRun: 'r' })).toContain('not both');
+  });
+
+  test("refuses a config layer and a model binding by their parsers' rules", () => {
+    expect(refusal({ ...start, config: { configPath: '/etc/x' } })).toBeDefined();
+    expect(refusal({ ...start, model: { large: '' } })).toBeDefined();
+    expect(refusal({ ...start, config: { docs: { path: 'd' } }, model: { large: 'x/y' } })).toBe(
+      undefined
+    );
+  });
+});
+
+/**
+ * `startOverridesSchema` as 0.19.0 shipped it: what an older binary parses a stored
+ * `start_overrides` with. Frozen here on purpose; it must not follow the live schema.
+ */
+const startOverridesAt019 = z.object({
+  config: z.object({ path: z.string().min(1) }).optional(),
+  models: runModelOverridesSchema.optional(),
+});
+
+/** An operator start with every choice set, adopting a run's checkout on an item. */
+const written = operatorStart({
+  hostId: 'host-1',
+  runAsUserId: 'user-1',
+  cwd: '/repo',
+  workflowName: 'build',
+  inputs: { note: 'x' },
+  isolation: { kind: 'worktree', branch: 'archon/task-1' },
+  itemKey: 'issue-1',
+  checkoutFrom: { runId: 'run-0', branch: 'archon/task-1', commit: 'a'.repeat(40) },
+  startOverrides: {
+    message: 'go',
+    continuation: { runId: 'run-0', mode: 'adopt' },
+    configLayer: { docs: { path: 'd' } },
+    configFromRun: { runId: 'run-9' },
+    models: { tiers: { large: 'claude/opus' } },
+    conversation: 'caller-1',
+  },
+});
+
+describe('an operator start read by a binary that predates it', () => {
+  test('its intent column parses under the shipped intent schema, its branch named for it', () => {
+    const [binding] = written.bindings;
+    if (binding === undefined) throw new Error('The start wrote no binding');
+    const [intent] = storableIntent(binding);
+    const parsed = shippedIntentSchema
+      .extend({ capacity: shippedIntentSchema.shape.capacity.optional() })
+      .parse(JSON.parse(intent));
+    expect(parsed).not.toHaveProperty('startOverrides');
+    expect(parsed.launch.isolation).toEqual({ kind: 'worktree', branch: 'archon/task-1' });
+  });
+
+  test('its start_overrides parse under 0.19.0, which keeps the models and drops the rest', () => {
+    const stored = JSON.parse(JSON.stringify(written.bindings[0]?.startOverrides));
+    expect(startOverridesAt019.parse(stored)).toEqual({
+      models: { tiers: { large: 'claude/opus' } },
+    });
+  });
+});
+
+test('the run list reads an operator start receipt as an operator start', () => {
+  expect(startCause(written.receipt)).toEqual({ kind: 'operator_start' });
+});

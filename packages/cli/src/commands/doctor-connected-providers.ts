@@ -1,6 +1,6 @@
 import type { CredentialStatus, StoredCredentialKind } from '@archon/provider-contract';
 import type { CheckResult } from './doctor-check';
-import { resolveCliUserId } from '../utils/cli-user';
+import { installOperatorId } from '@archon/core/operations/operator-identity';
 
 export interface ProviderDeps {
   listUserProviderKeys: (
@@ -50,7 +50,7 @@ export async function checkConnectedProviders(
   loadDeps: () => Promise<ProviderDeps> = loadProviderDeps
 ): Promise<CheckResult> {
   const label = 'AI credentials';
-  const cliId = resolveCliUserId(env);
+  const cliId = installOperatorId(env);
   if (!cliId) {
     return { label, status: 'skip', message: 'no CLI identity (set ARCHON_USER_ID or USER)' };
   }

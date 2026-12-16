@@ -214,13 +214,22 @@ export interface OperationHttp {
  * - `runStarter`: the starter of the run it acts on, or an admin. Only the engine knows whose
  *   run it is, so its own check refuses (`assertMayAct`) and the entry lists `not_permitted`
  *   among the codes `run` returns; the table decides nothing a second time.
+ * - `identified`: anyone the install identifies, for an operation that starts a run. Continuing
+ *   a run (adopting or superseding it) needs that run's starter or an admin. As for
+ *   `runStarter`, `run` refuses (an unidentified caller, or another user's run) and lists
+ *   `not_permitted`.
  * - `conversationAccess`: whoever may reach the conversation it names, as a conversation route
  *   decides (`conversationVisibilityOf`). Only the input names the conversation, so `run`
  *   checks it and lists `not_permitted` among its codes, as a `runStarter` entry does.
  * - `admin`: the operator or an admin. `invokeOperation` checks it before the input is read,
  *   so `run` never sees a caller who may not and lists no `not_permitted` among its codes.
  */
-export type OperationPermission = 'anyone' | 'runStarter' | 'conversationAccess' | 'admin';
+export type OperationPermission =
+  | 'anyone'
+  | 'runStarter'
+  | 'identified'
+  | 'conversationAccess'
+  | 'admin';
 
 /** What the table reads to check an `admin` entry's caller; `operationOver` adds it to its deps. */
 export interface PermissionDeps {
@@ -321,6 +330,8 @@ const admitters: { readonly [P in OperationPermission]: Admitter<P> } = {
     requireResolvedActor(actor);
     return undefined;
   },
+  // `run` refuses an unidentified caller, and the engine another user's run it continues.
+  identified: async () => undefined,
   // `run` refuses who may not reach the conversation its input names.
   conversationAccess: async () => undefined,
   // A caller who cannot be looked up throws `UserLookupFailedError`: a failure, not a refusal.
@@ -329,11 +340,11 @@ const admitters: { readonly [P in OperationPermission]: Admitter<P> } = {
 };
 
 /** The permissions whose check is the entry's own `run`, which lists `not_permitted`. */
-type CheckedInRun = 'runStarter' | 'conversationAccess';
+type CheckedInRun = 'runStarter' | 'identified' | 'conversationAccess';
 
 /**
  * Whether the refusals fit the declared permission: only an entry whose `run` checks the
- * caller (a `runStarter` or `conversationAccess` entry) returns `not_permitted`, and it must
+ * caller (a `runStarter`, `identified` or `conversationAccess` entry) returns `not_permitted`, and it must
  * list it. An `admin` entry is refused by the table before `run`, with `not_permitted` from
  * its set; an `anyone` entry refuses no one.
  */
@@ -344,9 +355,9 @@ type PermissionRefusals<
 > = 'not_permitted' extends Code
   ? P extends CheckedInRun
     ? unknown
-    : 'only a runStarter or conversationAccess entry lists not_permitted: the table refuses for an admin entry'
+    : 'only an entry whose run checks the caller lists not_permitted: the table refuses for an admin entry'
   : P extends CheckedInRun
-    ? 'a runStarter or conversationAccess entry lists not_permitted: its run refuses who may not'
+    ? 'an entry whose run checks the caller lists not_permitted: its run refuses who may not'
     : P extends 'admin'
       ? NotPermittedRefusal extends R
         ? unknown

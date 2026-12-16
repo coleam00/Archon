@@ -69,7 +69,6 @@ import type * as CommandHandler from '../handlers/command-handler';
 import type * as WorkflowDiscovery from '@archon/workflows/workflow-discovery';
 import type * as WorkflowExecutor from '@archon/workflows/executor';
 import type * as WorkflowRunResume from '@archon/workflows/run-resume';
-import type * as WorkflowAdoption from '../operations/workflow-adoption';
 import type * as IsolationResolver from '../orchestrator/dispatch/isolation-resolver';
 import type * as WorkflowSourceRoot from '../utils/workflow-source-root';
 import type * as TitleGenerator from '../services/title-generator';
@@ -81,14 +80,6 @@ import {
   mockStartRunLiveOwner,
   mockWithRunLiveOwner,
 } from './run-live-owner-mock';
-
-mock.module('../workflows/branch-launch-source', () => ({
-  withBranchLaunchSource: async (
-    _repo: string,
-    _branch: string,
-    prepare: (path: string) => Promise<unknown>
-  ) => prepare('/adopted/snapshot'),
-}));
 
 export const operator: StartActor = { kind: 'operator' };
 
@@ -535,15 +526,6 @@ mock.module('../orchestrator/dispatch/isolation-resolver', () => ({
   validateAndResolveIsolation: mockValidateAndResolveIsolation,
 }));
 
-export const mockResolveWorkflowAdoption = mock<typeof WorkflowAdoption.resolveWorkflowAdoption>(
-  () => Promise.reject(new Error('Workflow adoption mock is not configured'))
-);
-const realWorkflowAdoption = await import('../operations/workflow-adoption');
-mock.module('../operations/workflow-adoption', () => ({
-  ...realWorkflowAdoption,
-  resolveWorkflowAdoption: mockResolveWorkflowAdoption,
-}));
-
 mock.module('../orchestrator/prompt-builder', () => ({
   buildOrchestratorPrompt: mock(() => 'orchestrator system prompt'),
   buildProjectScopedPrompt: mock(() => 'project scoped system prompt'),
@@ -773,7 +755,6 @@ export function resetDispatchMocks(): void {
     cwd: '/test/cwd',
     env: null,
   });
-  mockResolveWorkflowAdoption.mockClear();
   mockUpdateConversation.mockClear();
   mockBindConversationCheckout.mockClear();
   mockSelectConversationProject.mockClear();

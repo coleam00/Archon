@@ -1,6 +1,6 @@
 /**
- * How the run operations (`workflow cancel`, `workflow abandon`, `workflow pause`,
- * `workflow resume`, `workflow restart`, `workflow end-turn`) read as CLI text: each run they acted on, and a refusal that lists the runs
+ * How the run operations (`workflow run --workflow`, `workflow cancel`, `workflow abandon`,
+ * `workflow pause`, `workflow resume`, `workflow restart`, `workflow end-turn`) read as CLI text: each run they acted on, and a refusal that lists the runs
  * to choose from. The command itself is the operator table's (`./operator-operations`).
  */
 import type {
@@ -19,6 +19,7 @@ import type {
   RunRestarted,
   RunRestartRefusal,
 } from '@archon/core/operations/run-restart-operation';
+import type { RunStarted } from '@archon/core/operations/run-start-operation';
 import type { TargetRun } from '@archon/core/operations/run-target';
 import {
   describeAbandonOwner,
@@ -168,6 +169,24 @@ function restartedLines(run: RunRestarted): string[] {
   ];
 }
 
+/** A start says where it stands, and how to follow the run it admitted or queued. */
+function startedLines(start: RunStarted): string[] {
+  const head = `Workflow: ${start.workflowName}`;
+  if (start.runId === null)
+    return [
+      'Start recorded; it waits for its host to prepare it.',
+      head,
+      `Inspect it: archon trigger inspect ${start.receiptId}`,
+    ];
+  return [
+    start.status === 'queued'
+      ? `Queued workflow run ${start.runId} behind the runs holding its slot`
+      : `Started workflow run ${start.runId}`,
+    head,
+    `Follow it: archon workflow logs ${start.runId} --follow`,
+  ];
+}
+
 /** An end-turn request is ended by the run's owner, not here; it says how to watch for that. */
 function endTurnRequestedLines(run: RunEndTurnRequested): string[] {
   return [
@@ -219,6 +238,13 @@ export const RUN_OPERATION_TEXT: {
   runRestart: {
     text: async result => result.runs.map(run => restartedLines(run).join('\n')).join('\n\n'),
     refusal: refusal => refusalText(refusal, []),
+  },
+  runStart: {
+    text: async result => startedLines(result).join('\n'),
+    refusal: refusal =>
+      refusal.code === 'missing_inputs'
+        ? `Error: ${refusal.message}\nPass them with --data-file as inputs: {"inputs": {"${refusal.inputs[0] ?? '<name>'}": "<value>"}}`
+        : `Error: ${refusal.message}`,
   },
   runEndTurn: {
     text: async result =>

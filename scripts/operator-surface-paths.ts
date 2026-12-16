@@ -50,8 +50,6 @@ export type OperatorSurfacePath = (
 const INSTALL_CONFIG = { outOfScope: 'install-config' } as const;
 const CHAT_TRANSPORT = { outOfScope: 'chat-transport' } as const;
 const READS = { outOfScope: 'reads' } as const;
-/** #7808: starting a run moves onto the table, on every surface. */
-const RUN_START = { leftover: 7808 } as const;
 
 export const operatorSurfacePaths: readonly OperatorSurfacePath[] = [
   // The OS-timer backup calls the backup operation's internals instead of its table entry.
@@ -86,14 +84,12 @@ export const operatorSurfacePaths: readonly OperatorSurfacePath[] = [
 
   // Web client calls, by route.
   { kind: 'web', method: 'post', path: '/api/conversations', reason: CHAT_TRANSPORT },
-  { kind: 'web', method: 'delete', path: '/api/conversations/{id}', reason: CHAT_TRANSPORT },
   { kind: 'web', method: 'post', path: '/api/conversations/{id}/message', reason: CHAT_TRANSPORT },
   { kind: 'web', method: 'post', path: '/api/conversations/{id}/cancel', reason: CHAT_TRANSPORT },
   // Inspects a checkout's base branch before registering it; writes nothing.
   { kind: 'web', method: 'post', path: '/api/codebases/base-branch', reason: READS },
   { kind: 'web', method: 'put', path: '/api/codebases/{id}/env', reason: INSTALL_CONFIG },
   { kind: 'web', method: 'delete', path: '/api/codebases/{id}/env/{key}', reason: INSTALL_CONFIG },
-  { kind: 'web', method: 'post', path: '/api/workflows/{name}/run', reason: RUN_START },
   { kind: 'web', method: 'post', path: '/api/auth/github/device/start', reason: INSTALL_CONFIG },
   { kind: 'web', method: 'post', path: '/api/auth/github/device/poll', reason: INSTALL_CONFIG },
   { kind: 'web', method: 'delete', path: '/api/auth/github', reason: INSTALL_CONFIG },
