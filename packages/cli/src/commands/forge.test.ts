@@ -1105,6 +1105,52 @@ test('forge check carries the GitHub plugin remedy for a missing credential', as
   });
 });
 
+/** `forge check` for an operation the GitHub plugin does not list, as one JSON response. */
+async function checkUnlistedGithubOperation(
+  home: string,
+  dependencies: Parameters<typeof forgeCommand>[2] = {}
+): Promise<{ error?: { kind: string }; remedy?: string }> {
+  const output: unknown[] = [];
+  await forgeCommand(
+    'check',
+    { data: JSON.stringify({ host: 'github.com', operations: ['workitem.pin'] }) },
+    {
+      env: { HOME: home, ARCHON_HOME: home, PATH: '' },
+      readConfig: async () => ({ scanPath: false }),
+      write: async value => {
+        output.push(value);
+      },
+      ...dependencies,
+    }
+  );
+  return output[0] as { error?: { kind: string }; remedy?: string };
+}
+
+test('on a source checkout, a refused GitHub operation says to update Archon, not the released plugin', async () => {
+  const response = await checkUnlistedGithubOperation(homeWithUnusableInstalledGithubPlugin());
+  expect(response.error?.kind).toBe('unsupported_op');
+  expect(response.remedy).toContain('Update Archon');
+  expect(response.remedy).not.toContain('archon plugin update');
+});
+
+test.skipIf(process.platform === 'win32')(
+  'on a release binary, a refused GitHub operation says to update the installed plugin',
+  async () => {
+    const home = trackTempRoot(mkdtempSync(join(tmpdir(), 'forge-release-')));
+    const plugins = getPluginsPath(home);
+    mkdirSync(plugins, { recursive: true });
+    // An installed GitHub plugin: a script under the name discovery scans, running the source plugin.
+    const [github] = sourceForgePlugins(false);
+    const executable = join(plugins, 'archon-forge-github');
+    const command = [github.command, ...github.args].map(part => `"${part}"`).join(' ');
+    writeFileSync(executable, `#!/bin/sh\nexec ${command} "$@"\n`, { mode: 0o755 });
+    const response = await checkUnlistedGithubOperation(home, { sourcePlugins: [] });
+    expect(response.error?.kind).toBe('unsupported_op');
+    expect(response.remedy).toContain(executable);
+    expect(response.remedy).toContain('`archon plugin update <id>`');
+  }
+);
+
 // A `pr.merge` the forge applied for a run.
 const mergeRef = { repo: { host: 'forge.example', path: 'acme/web' }, number: 7 };
 const mergeCommit = 'a'.repeat(40);
