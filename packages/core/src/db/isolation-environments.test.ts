@@ -77,7 +77,7 @@ describe('isolation-environments', () => {
         { ...sampleEnv, id: 'invalid', codebase_name: 'legacy', codebase_default_cwd: './repo' },
       ])
     );
-    await expect(listAllActiveWithCodebase()).rejects.toThrow('/register-project "legacy"');
+    await expect(listAllActiveWithCodebase()).rejects.toThrow('/update-project "legacy"');
   });
 
   test('branch lookup preserves null and normalizes valid rows', async () => {

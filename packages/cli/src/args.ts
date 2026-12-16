@@ -199,6 +199,8 @@ export const GLOBAL_FLAGS = [
 
 const FLAG_OPTIONS: Record<CliFlagKind, CliArgOption> = {
   string: { type: 'string' },
+  // Parsed as text; the command resolves a relative one against its working directory.
+  path: { type: 'string' },
   boolean: { type: 'boolean' },
   strings: { type: 'string', multiple: true },
   pairs: { type: 'string', multiple: true },

@@ -87,11 +87,13 @@ export interface RefusedOutcome<R> {
 export type OperationOutcome<Result, R> = { ok: true; result: Result } | RefusedOutcome<R>;
 
 /**
- * How a CLI flag carries one input key: a string, a boolean switch, a repeatable string
- * that fills an array, a whole number written as text, or a repeatable `key=value` that fills
- * a string map (the key ends at the first `=`).
+ * How a CLI flag carries one input key: a string, a filesystem path, a boolean switch, a
+ * repeatable string that fills an array, a whole number written as text, or a repeatable
+ * `key=value` that fills a string map (the key ends at the first `=`). A path is a string the
+ * CLI resolves against its working directory (`--cwd`) when it is relative, as a shell user
+ * means it; the operation, and every other surface, read it as given.
  */
-export type CliFlagKind = 'string' | 'boolean' | 'strings' | 'integer' | 'pairs';
+export type CliFlagKind = 'string' | 'path' | 'boolean' | 'strings' | 'integer' | 'pairs';
 
 /**
  * One input flag as an operation declares it: the kind its value parses as and the help row
@@ -108,7 +110,7 @@ export type CliInputFlag<K extends CliFlagKind = CliFlagKind> = (K extends 'bool
 export type CliFlagOf<V> = V extends boolean
   ? 'boolean'
   : V extends string
-    ? 'string'
+    ? 'string' | 'path'
     : V extends number
       ? 'integer'
       : V extends readonly string[]

@@ -126,6 +126,78 @@ export function projectConformance(host: ConformanceHost): void {
       });
     }
 
+    test('a directory registers as a folder by path once, and a repeat changes nothing', async () => {
+      projects += 1;
+      const path = await mkdtemp(join(host.home, `folder-${String(projects)}-`));
+      const project = {
+        id: expect.any(String),
+        name: expect.any(String),
+        kind: 'folder',
+        key: expect.any(String),
+        path: expect.any(String),
+      };
+      const first = await call('projectAdd', { path, folder: true });
+      expect(first).toEqual({ ok: true, result: { project, registered: true } });
+      const again = await call('projectAdd', { path, folder: true });
+      expect(again).toEqual({ ok: true, result: { project, registered: false } });
+      // The repeat names the same project.
+      if (!first.ok) throw new Error('the first registration was refused');
+      expect(again).toEqual({
+        ok: true,
+        result: { ...(first.result as object), registered: false },
+      });
+    });
+
+    test('a path in no git repository is refused without folder, and nothing is registered', async () => {
+      const path = await mkdtemp(join(host.home, 'plain-'));
+      expect(await call('projectAdd', { path })).toEqual(refused('not_a_repository'));
+      const { findCodebaseByDefaultCwd } = await import('../db/codebases');
+      const { canonicalPath } = await import('@archon/paths/canonical-path');
+      expect(await findCodebaseByDefaultCwd(await canonicalPath(path))).toBeNull();
+    });
+
+    test('a missing folder and a failing clone are refused with their reason', async () => {
+      const missing = join(host.home, 'no-such-folder');
+      expect(await call('projectAdd', { path: missing, folder: true })).toEqual(
+        refused('registration_refused', { message: expect.stringContaining(missing) })
+      );
+      // Nothing listens on port 1, so the clone fails at once, without a network.
+      expect(await call('projectAdd', { url: 'https://127.0.0.1:1/acme/widget.git' })).toEqual(
+        refused('registration_refused', {
+          message: expect.stringContaining('Failed to clone repository'),
+        })
+      );
+    });
+
+    test('a url with a path, neither, or folder with a url is input_invalid', async () => {
+      for (const input of [
+        { url: 'https://git.example/acme/app', path: host.home },
+        {},
+        { url: 'https://git.example/acme/app', folder: true },
+      ])
+        expect(await call('projectAdd', input)).toEqual(refused('input_invalid'));
+    });
+
+    test('a project is renamed by name; a taken name, a storage move and an unknown project are refused', async () => {
+      const [project, other] = [await registered('repo'), await registered('repo')];
+      const name = `renamed-${String(projects)}`;
+      expect(await call('projectRename', { project: project.name, name })).toEqual({
+        ok: true,
+        result: { project: { id: project.id, name } },
+      });
+      expect(await call('projectRename', { project: project.id, name: other.name })).toEqual(
+        refused('name_taken')
+      );
+      // A folder project's storage is named after the project.
+      const folder = await registered('folder');
+      expect(await call('projectRename', { project: folder.id, name: `${name}-folder` })).toEqual(
+        refused('storage_would_move')
+      );
+      expect(await call('projectRename', { project: 'nowhere', name: 'any' })).toEqual(
+        refused('unknown_project')
+      );
+    });
+
     test('a project is removed and named, and is then unknown', async () => {
       const project = await registered('repo');
       expect(await call('projectRemove', { project: project.id, force: true })).toEqual({

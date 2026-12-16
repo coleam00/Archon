@@ -693,8 +693,12 @@ Commands:
   forge checks               Observe checks for an explicit qualified pull request
   user <list|role|link>      List users, link identities and manage roles as the operator
   project list               List registered projects (id, kind, name, key, path)
-  project add [path]         Register a project (this checkout, or path) before its first run; --folder for a non-git directory
   project config <id|name>   Show a project's merged config with secrets removed (env key names only)
+  project add [--url <url>] [--path <path>] [--folder] [--base-branch <name>] [--name <name>] [--data-file <path|->] [--json]
+                             Register a project before its first run: clone --url, or register --path in place
+                             (--folder for a directory to run in place, with or without git)
+  project rename --project <id|name> --name <name> [--data-file <path|->] [--json]
+                             Rename a project; refused when another project has the name
   project set --project <id|name> [--base-branch <name>] [--clear-base-branch] [--data-file <path|->] [--json]
                              Set a project's base branch (--base-branch), or follow the remote default (--clear-base-branch)
   project remove --project <id|name> [--force] [--data-file <path|->] [--json]
@@ -935,7 +939,8 @@ Options:
                              (<path>/.archon/workflows), instead of the base branch with --cwd's uncommitted changes on top
                              (--cwd stays the workspace the run acts on)
   --no-worktree              Run on branch directly without worktree isolation
-  --folder                   Register the target directory (the project add path, else the current directory), with or without git, as a folder project; workflow run runs in place
+  --folder                   Register the directory (for project add, its --path; for workflow run, the current directory),
+                             with or without git, as a folder project; workflow run runs in place
   --container                Run a folder project in container isolation
   --input <name>=<value>     Supply a declared workflow input; for 'trigger fire': set one event input as text; repeat per input
   --input-file <name>=<path> Supply a declared workflow input from a file's contents; repeat per input
@@ -1000,7 +1005,7 @@ Examples:
   archon workflow get <run-id> --json
   archon workflow artifacts <run-id> plan.md
   archon project list --json
-  archon project add --json
+  archon project add --path . --json
   archon project config <id|name> --json
   archon project set --project <id|name> --clear-base-branch
   archon project remove --project <id|name> --json

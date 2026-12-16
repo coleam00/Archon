@@ -50,8 +50,6 @@ export type OperatorSurfacePath = (
 const INSTALL_CONFIG = { outOfScope: 'install-config' } as const;
 const CHAT_TRANSPORT = { outOfScope: 'chat-transport' } as const;
 const READS = { outOfScope: 'reads' } as const;
-/** #7807: registering and renaming a project move onto the table. */
-const PROJECT_REGISTER_RENAME = { leftover: 7807 } as const;
 /** #7808: starting a run moves onto the table, on every surface. */
 const RUN_START = { leftover: 7808 } as const;
 
@@ -65,9 +63,6 @@ export const operatorSurfacePaths: readonly OperatorSurfacePath[] = [
   },
 
   // Server route writes, by writer.
-  { kind: 'writer', name: 'cloneProject', reason: PROJECT_REGISTER_RENAME },
-  { kind: 'writer', name: 'registerLocalProject', reason: PROJECT_REGISTER_RENAME },
-  { kind: 'writer', name: 'renameProject', reason: PROJECT_REGISTER_RENAME },
   { kind: 'writer', name: 'setProjectEnvVar', reason: INSTALL_CONFIG },
   { kind: 'writer', name: 'deleteProjectEnvVar', reason: INSTALL_CONFIG },
   { kind: 'writer', name: 'getOrCreateConversation', reason: CHAT_TRANSPORT },
@@ -94,8 +89,6 @@ export const operatorSurfacePaths: readonly OperatorSurfacePath[] = [
   { kind: 'web', method: 'delete', path: '/api/conversations/{id}', reason: CHAT_TRANSPORT },
   { kind: 'web', method: 'post', path: '/api/conversations/{id}/message', reason: CHAT_TRANSPORT },
   { kind: 'web', method: 'post', path: '/api/conversations/{id}/cancel', reason: CHAT_TRANSPORT },
-  { kind: 'web', method: 'post', path: '/api/codebases', reason: PROJECT_REGISTER_RENAME },
-  { kind: 'web', method: 'patch', path: '/api/codebases/{id}', reason: PROJECT_REGISTER_RENAME },
   // Inspects a checkout's base branch before registering it; writes nothing.
   { kind: 'web', method: 'post', path: '/api/codebases/base-branch', reason: READS },
   { kind: 'web', method: 'put', path: '/api/codebases/{id}/env', reason: INSTALL_CONFIG },

@@ -10,7 +10,6 @@
  * imports becomes one a route may not reach directly.
  */
 import {
-  cloneRepository,
   deleteUserGithubToken,
   removeCredential,
   generateTitle,
@@ -19,24 +18,16 @@ import {
   startOAuth,
   updateGlobalConfig,
 } from '@archon/core';
-import * as codebaseDb from '@archon/core/db/codebases';
 import * as conversationDb from '@archon/core/db/conversations';
 import * as envVarDb from '@archon/core/db/env-vars';
 import * as messageDb from '@archon/core/db/messages';
 import * as userDb from '@archon/core/db/users';
 import * as userAiPrefs from '@archon/core/db/user-ai-prefs-store';
 import { deleteWebPushSubscription } from '@archon/core/db/web-push-subscriptions';
-import { registerLocalProject } from '@archon/core/handlers/register-local-project';
 import { subscribeWebPush } from './web-push';
 
 // Each writer calls through at call time, so a test's module mock of what it wraps applies.
 export const routeWriters = {
-  /** Clone a repository and register it as a project. */
-  cloneProject: (...args: Parameters<typeof cloneRepository>) => cloneRepository(...args),
-  /** Register a local checkout as a project. */
-  registerLocalProject: (input: Parameters<typeof registerLocalProject>[1]) =>
-    registerLocalProject(codebaseDb, input),
-  renameProject: (id: string, name: string) => codebaseDb.renameCodebase(id, name),
   setProjectEnvVar: (...args: Parameters<typeof envVarDb.setCodebaseEnvVar>) =>
     envVarDb.setCodebaseEnvVar(...args),
   deleteProjectEnvVar: (...args: Parameters<typeof envVarDb.deleteCodebaseEnvVar>) =>

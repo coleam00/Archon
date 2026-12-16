@@ -17,17 +17,15 @@ export const operatorHelp: HelpGroup = {
     },
     {
       command: 'project',
-      subcommand: 'add',
-      spec: 'project add [path]',
-      description:
-        'Register a project (this checkout, or path) before its first run; --folder for a non-git directory',
-    },
-    {
-      command: 'project',
       subcommand: 'config',
       spec: 'project config <id|name>',
       description: "Show a project's merged config with secrets removed (env key names only)",
     },
+    operationEntry(
+      'projectAdd',
+      'Register a project before its first run: clone --url, or register --path in place\n(--folder for a directory to run in place, with or without git)'
+    ),
+    operationEntry('projectRename', 'Rename a project; refused when another project has the name'),
     operationEntry(
       'projectSet',
       "Set a project's base branch (--base-branch), or follow the remote default (--clear-base-branch)"

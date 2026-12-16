@@ -103,7 +103,7 @@ export function registerApiRoutes(
   } = {}
 ): ApiRoutes {
   const { observing = [] } = host;
-  const operator = host.operator ?? webOnlyOperatorRoutes(webAdapter);
+  const operator = host.operator ?? webOnlyOperatorRoutes(webAdapter, registration);
   const stores = routeStores();
   const dispatchToOrchestrator = operator.dispatch(webAdapter, lockManager);
 

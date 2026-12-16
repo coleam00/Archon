@@ -1,5 +1,6 @@
 import { afterEach, expect, test } from 'bun:test';
 import {
+  type AddedProject,
   addProjectByPath,
   addProjectByUrl,
   inspectProjectBaseBranch,
@@ -31,22 +32,37 @@ test('normalization preserves unset and explicit branch choices without inventin
   expect(toProject({ ...raw, default_branch: 'release' }).defaultBranch).toBe('release');
 });
 
-test('registration sends null for the default and the explicit branch unchanged', async () => {
-  const bodies: unknown[] = [];
-  globalThis.fetch = ((_: RequestInfo | URL, init?: RequestInit) => {
-    bodies.push(JSON.parse(String(init?.body)) as unknown);
+test('registration posts to the add operation, omitting a default branch, and returns its project', async () => {
+  const requests: { url: string; method: string | undefined; body: unknown }[] = [];
+  const project: AddedProject = {
+    id: 'project',
+    name: 'owner/repo',
+    kind: 'repo',
+    key: 'owner/repo',
+    path: '/repo',
+  };
+  globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
+    requests.push({
+      url: String(input),
+      method: init?.method,
+      body: JSON.parse(String(init?.body)) as unknown,
+    });
     return Promise.resolve(
-      new Response(JSON.stringify(raw), { headers: { 'Content-Type': 'application/json' } })
+      new Response(JSON.stringify({ project, registered: true }), {
+        headers: { 'Content-Type': 'application/json' },
+      })
     );
   }) as typeof fetch;
-  await addProjectByUrl('https://example.com/repo');
+  expect(await addProjectByUrl('https://example.com/repo')).toEqual(project);
   await addProjectByPath('/repo', 'release');
   await addProjectByPath('/git-root', null, true);
-  expect(bodies).toEqual([
-    { url: 'https://example.com/repo', base_branch: null },
-    { path: '/repo', base_branch: 'release' },
-    { path: '/git-root', base_branch: null, folder: true },
-  ]);
+  expect(requests).toEqual(
+    [
+      { url: 'https://example.com/repo' },
+      { path: '/repo', baseBranch: 'release' },
+      { path: '/git-root', folder: true },
+    ].map(body => ({ url: '/api/project/add', method: 'POST', body }))
+  );
 });
 
 test('inspection uses the typed read-only API and preserves unknown defaults and folders', async () => {
@@ -66,7 +82,7 @@ test('inspection uses the typed read-only API and preserves unknown defaults and
   }
 });
 
-test('rename sends the new name to the typed PATCH endpoint and returns the renamed project', async () => {
+test('rename sends the project and its new name to the rename operation', async () => {
   const requests: { url: string; method: string | undefined; body: unknown }[] = [];
   globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
     requests.push({
@@ -75,17 +91,16 @@ test('rename sends the new name to the typed PATCH endpoint and returns the rena
       body: JSON.parse(String(init?.body)) as unknown,
     });
     return Promise.resolve(
-      new Response(JSON.stringify({ ...raw, name: 'qes' }), {
+      new Response(JSON.stringify({ project: { id: 'project', name: 'qes' } }), {
         headers: { 'Content-Type': 'application/json' },
       })
     );
   }) as typeof fetch;
 
-  const project = await renameProject('project', 'qes');
+  await renameProject('project', 'qes');
 
-  expect(project.name).toBe('qes');
   expect(requests).toEqual([
-    { url: '/api/codebases/project', method: 'PATCH', body: { name: 'qes' } },
+    { url: '/api/project/rename', method: 'POST', body: { project: 'project', name: 'qes' } },
   ]);
 });
 
