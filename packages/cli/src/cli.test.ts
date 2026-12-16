@@ -1921,7 +1921,7 @@ mock.module(bundledPath, () => ({ ...bundled, BUNDLED_IS_BINARY: true }));
     const outside = mkdtempSync(join(tmpdir(), 'archon-attention-outside-'));
     try {
       const project = projectKeyForCodebase(null, await canonicalPath(outside));
-      for (const scope of [['--all'], ['--project', project], []]) {
+      const attention = async (scope: string[]) => {
         const { status, envelope } = await jsonError([
           'workflow',
           'attention',
@@ -1930,12 +1930,18 @@ mock.module(bundledPath, () => ({ ...bundled, BUNDLED_IS_BINARY: true }));
           '--cwd',
           outside,
         ]);
-
-        expect({ status, envelope: envelope() }).toMatchObject({
+        return { status, envelope: envelope() };
+      };
+      for (const scope of [['--all'], []])
+        expect(await attention(scope)).toMatchObject({
           status: 0,
           envelope: { ok: true, action: 'attention', items: [] },
         });
-      }
+      // The directory's own key names no codebase: past the gate, project resolution refuses it.
+      expect(await attention(['--project', project])).toMatchObject({
+        status: 2,
+        envelope: { ok: false, action: 'attention', refusal: { code: 'unknown_project' } },
+      });
     } finally {
       await removeTempTree(outside);
     }
