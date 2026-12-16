@@ -38,14 +38,9 @@ import {
 import type { DeletedWorkflowRun, IWorkflowStore } from '@archon/workflows/store';
 
 import type { RunFilesReport } from '../../schemas/run-files';
+import type { LinkedPath, OrphanRunFile, OrphanRunFiles, RunFileKind } from './reports';
 
 export type { RunFilesReport };
-
-/** A path that is not where its name says: listed, never followed, measured or removed. */
-export interface LinkedPath {
-  path: string;
-  linksTo: string;
-}
 
 /** Removes one path and everything under it; injected by tests to fail a removal. */
 export type RemovePath = (path: string) => Promise<void>;
@@ -71,9 +66,6 @@ export const checkRemovable: RemovePath = async path => {
   };
   if ((await lstat(path)).isDirectory()) await check(path);
 };
-
-/** Which of a run's paths a path is: its artifacts, its log, or its frozen workflow source. */
-export type RunFileKind = 'artifacts' | 'logs' | 'source';
 
 /** One of a run's paths, with which of them it is. */
 export interface RunPath {
@@ -307,42 +299,6 @@ export async function removeRunFiles(
   }
   for (const root of roots) await sweepSourceStore(root, report, remove);
   return report;
-}
-
-export interface OrphanRunFile {
-  path: string;
-  bytes: number;
-  /** The project root the path belongs to. */
-  project: string;
-  /** A run's own path, or a shared source store entry no kept run links to. */
-  kind: 'run' | 'source-entry';
-  /** Which kind of run file it is; a source store entry is `source`. */
-  file: RunFileKind;
-}
-
-/** A path with no row too recent to list as an orphan ({@link ORPHAN_MIN_AGE_MS}). */
-export type DeferredRunFile = Omit<OrphanRunFile, 'kind'>;
-
-export interface OrphanRunFiles {
-  orphans: OrphanRunFile[];
-  /**
-   * Paths that are not where their names say (`containment`), never followed or removed:
-   * owner directories, project roots and run directories left unscanned, and run-id paths,
-   * with or without a row, that are or hold links out of the workspace (`removalCandidate`).
-   */
-  linked: { path: string; linksTo: string }[];
-  /**
-   * Paths with no row that changed within {@link ORPHAN_MIN_AGE_MS}, left for now, and when
-   * the last of them is old enough to list. A removal that failed part way changes its path,
-   * so its leftovers land here first.
-   */
-  deferred: { paths: DeferredRunFile[]; readyAt: Date | null };
-  /**
-   * Run-id paths that could not be classified (`removalCandidate` failed, such as a link
-   * cycle), with the error. Nothing is listed for them, so nothing removes them, and the
-   * scan goes on with the other runs, as retention does per run.
-   */
-  failed: { path: string; file: RunFileKind; error: string }[];
 }
 
 /**
@@ -617,8 +573,10 @@ async function scanRunDirectory(
     }
     const ready = changed + ORPHAN_MIN_AGE_MS;
     result.deferred.paths.push(found);
-    if (result.deferred.readyAt === null || ready > result.deferred.readyAt.getTime())
-      result.deferred.readyAt = new Date(ready);
+    const readyAt = new Date(ready).toISOString();
+    // ISO times of one format order as text.
+    if (result.deferred.readyAt === null || readyAt > result.deferred.readyAt)
+      result.deferred.readyAt = readyAt;
   }
 }
 

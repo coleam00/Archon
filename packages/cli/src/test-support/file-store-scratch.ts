@@ -20,13 +20,8 @@ import { registerBuiltinProviders } from '@archon/providers/in-process';
 import { createFileWorkflowStore } from '@archon/workflows/file-store';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import * as workflowCommands from '../commands/workflow';
-import {
-  runWorkflowCleanup,
-  runWorkflowGet,
-  runWorkflowRuns,
-  type WorkflowRoute,
-} from '../routes/workflow';
-import { operatorCliOperations, runOperation } from '../routes/operator-operations';
+import { runWorkflowGet, runWorkflowRuns, type WorkflowRoute } from '../routes/workflow';
+import { operationOf, operatorCliOperations, runOperation } from '../routes/operator-operations';
 import { runWorkflowRun } from '../routes/workflow-run';
 import { createCliWorkflowHost } from '../utils/workflow-host';
 import { captureCommand, captureWorkflowCommand } from './command';
@@ -157,7 +152,14 @@ export const routes = {
   runs: runWorkflowRuns,
   get: runWorkflowGet,
   abandon: (route: WorkflowRoute) => runOperation(route, operatorCliOperations, 'runAbandon'),
-  cleanup: runWorkflowCleanup,
+  // `workflow cleanup` serves the run cleanup operations, its flags choosing the mode.
+  cleanup: (route: WorkflowRoute) =>
+    runOperation(
+      route,
+      operatorCliOperations,
+      operationOf(operatorCliOperations.declarations, 'workflow', 'cleanup', route.values) ??
+        'runDeleteOld'
+    ),
   // `workflow answer` is the operator operation's, by ref.
   answer: (route: WorkflowRoute) => runOperation(route, operatorCliOperations, 'attentionAnswer'),
 } as const;

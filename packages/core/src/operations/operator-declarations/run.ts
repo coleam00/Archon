@@ -1,6 +1,12 @@
 /** The `run` operator operations, joined into the one table in `../operator-declarations`. */
 import { declareOperations } from '../operation-names';
-import { RUN_TARGET_SCOPE } from './scopes';
+import { INSTALL_SCOPE, RUN_TARGET_SCOPE } from './scopes';
+
+/** The confirmation every run cleanup takes: without it, a cleanup only lists. */
+const YES = {
+  kind: 'boolean',
+  description: 'Remove what is listed; without it, nothing is removed',
+} as const;
 
 export const runDeclarations = declareOperations({
   runCancel: {
@@ -181,6 +187,75 @@ export const runDeclarations = declareOperations({
       summary:
         'Start a stopped run again from its record, by run id or by item: its workflow, message, inputs, definitions, item, base branch and checkout hand-off',
       failure: 'Failed to restart the run',
+    },
+  },
+  // Run cleanup removes run records and files across the install, and a run cleanup has no
+  // starter, so each needs an admin. The three modes share one command, as the isolation
+  // cleanups do; each lists what it would remove unless `yes` is given.
+  runDeleteOld: {
+    resource: 'run',
+    action: 'deleteOld',
+    permission: 'admin',
+    cli: {
+      command: ['workflow', 'cleanup'],
+      input: {
+        days: {
+          kind: 'integer',
+          value: '<n>',
+          description:
+            'Delete ended runs started more than <n> days ago, with their files, and state revisions older than that (default: 7)',
+        },
+        yes: YES,
+      },
+      noProjectScope: INSTALL_SCOPE,
+    },
+    http: {
+      method: 'post',
+      summary:
+        'Delete ended runs older than a number of days, with their files, and prune state revisions older than that; lists them without yes',
+      failure: 'Failed to delete old runs',
+    },
+  },
+  runRemoveOrphanFiles: {
+    resource: 'run',
+    action: 'removeOrphanFiles',
+    permission: 'admin',
+    cli: {
+      command: ['workflow', 'cleanup'],
+      modeFlag: {
+        flag: 'orphans',
+        description:
+          'Instead, list the files of runs this store has no row for, which a delete left behind',
+      },
+      input: { yes: YES },
+      noProjectScope: INSTALL_SCOPE,
+    },
+    http: {
+      method: 'post',
+      summary:
+        'Remove the files of runs the store has no row for; lists them without yes, and refuses to remove while another store history shares the home',
+      failure: 'Failed to remove the files of deleted runs',
+    },
+  },
+  runRetireFiles: {
+    resource: 'run',
+    action: 'retireFiles',
+    permission: 'admin',
+    cli: {
+      command: ['workflow', 'cleanup'],
+      modeFlag: {
+        flag: 'retention',
+        description:
+          'Instead, list the files and streamed provider event rows of runs that ended more than retention.days ago, which retention removes while keeping their rows and every other event',
+      },
+      input: { yes: YES },
+      noProjectScope: INSTALL_SCOPE,
+    },
+    http: {
+      method: 'post',
+      summary:
+        'Remove the files and streamed provider events of runs that ended more than retention.days ago, keeping their rows; lists them without yes',
+      failure: 'Failed to retire run files',
     },
   },
 });

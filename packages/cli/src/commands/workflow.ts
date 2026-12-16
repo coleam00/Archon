@@ -1,6 +1,6 @@
 /**
  * The `archon workflow` route module `cli.ts` loads: every subcommand's entry point, and
- * the maintenance commands (session reset, history cleanup, event emit).
+ * the maintenance commands (session reset, event emit).
  */
 
 import { checkoutSharedEventDataSchema } from '@archon/workflows/schemas/workflow-event';
@@ -19,7 +19,6 @@ export {
 // every `archon workflow` invocation load every command's graph, workflow discovery
 // and the loader included; scripts/check-cli-import-boundary.ts holds that line.
 type RunOwnedModule = typeof import('./workflow-run-owned');
-type CleanupModule = typeof import('./workflow-cleanup');
 type GetModule = typeof import('./workflow-get');
 type QueryModule = typeof import('./workflow-query');
 type ItemRunsModule = typeof import('./workflow-item-runs');
@@ -34,21 +33,6 @@ export async function workflowRunCommand(
   ...args: Parameters<RunOwnedModule['workflowRunCommand']>
 ): ReturnType<RunOwnedModule['workflowRunCommand']> {
   return (await import('./workflow-run-owned')).workflowRunCommand(...args);
-}
-export async function workflowCleanupCommand(
-  ...args: Parameters<CleanupModule['workflowCleanupCommand']>
-): ReturnType<CleanupModule['workflowCleanupCommand']> {
-  return (await import('./workflow-cleanup')).workflowCleanupCommand(...args);
-}
-export async function workflowOrphanCleanupCommand(
-  ...args: Parameters<CleanupModule['workflowOrphanCleanupCommand']>
-): ReturnType<CleanupModule['workflowOrphanCleanupCommand']> {
-  return (await import('./workflow-cleanup')).workflowOrphanCleanupCommand(...args);
-}
-export async function workflowRetentionCommand(
-  ...args: Parameters<CleanupModule['workflowRetentionCommand']>
-): ReturnType<CleanupModule['workflowRetentionCommand']> {
-  return (await import('./workflow-cleanup')).workflowRetentionCommand(...args);
 }
 export async function workflowGetCommand(
   ...args: Parameters<GetModule['workflowGetCommand']>

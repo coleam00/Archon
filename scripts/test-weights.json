@@ -63,7 +63,6 @@
     "src/commands/version.test.ts": 8.4,
     "src/commands/workflow-attention-text.test.ts": 0.6,
     "src/commands/workflow-attention.integration.spec.ts": 7.7,
-    "src/commands/workflow-cleanup.test.ts": 0.8,
     "src/commands/workflow-completed-outcome.integration.spec.ts": 20.2,
     "src/commands/workflow-container-resume.integration.spec.ts": 68.1,
     "src/commands/workflow-continuation-provider.integration.spec.ts": 8.4,

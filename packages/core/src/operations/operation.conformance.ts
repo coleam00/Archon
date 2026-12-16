@@ -44,6 +44,7 @@ import type { OperatorDeps, OperatorOperationName } from './operator-operations'
 import { runOperationsConformance } from './run-operations.conformance';
 import { runResumeConformance } from './run-resume.conformance';
 import { runRestartConformance } from './run-restart.conformance';
+import { runCleanupConformance } from './run-cleanup.conformance';
 
 /** What a surface answered: the operation's result, or its refusal. */
 export type SurfaceOutcome = { ok: true; result: unknown } | { ok: false; refusal: Refusal };
@@ -106,6 +107,7 @@ const FIXTURES: readonly ((host: ConformanceHost) => void)[] = [
   runOperationsConformance,
   runResumeConformance,
   runRestartConformance,
+  runCleanupConformance,
   capacityConformance,
   isolationConformance,
   itemConfigConformance,
@@ -282,6 +284,7 @@ export function runOperatorConformance(
           return { hostIds: [CONFORMANCE_HOST_ID], failures: [] };
         },
         capacity: { store },
+        runCleanup: { store },
         itemConfig: { store },
         items: { store },
         itemEnds: { store },

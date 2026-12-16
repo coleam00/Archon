@@ -101,7 +101,7 @@ per-user provider credentials. Preflight checks environment credentials and the 
 own login, including when the CLI supplies a user identity. State documents (`archon state`)
 use the selected store. Files keep immutable JSON revisions under `state/<document-hash>/<revision>.json`, with a `name.json` record
 containing the scope and name. Writes publish through the store-wide lock and recovery
-intent. `workflow cleanup` removes old revisions while keeping each document's latest
+intent. `workflow cleanup --yes` removes old revisions while keeping each document's latest
 revision, including tombstones. User and stored credential management still require
 database storage.
 
@@ -608,7 +608,7 @@ Workflow cleanup ages terminal runs by the later of `started_at` and
 `active_phase_started_at`, falling back to `started_at` when the phase is null, in
 PostgreSQL, SQLite and file stores. This also retains runs recently resumed by an
 older writer that advanced `started_at` without updating the phase timestamp. A run created
-10 days ago, resumed yesterday and finished today survives `archon workflow cleanup 7`.
+10 days ago, resumed yesterday and finished today survives `archon workflow cleanup --days 7 --yes`.
 This preserves cleanup's active-phase age behavior.
 
 The upgrade adds a nullable column in SQLite and PostgreSQL; missing phase fields in file
@@ -633,7 +633,7 @@ its run id:
   as `store_key` in its `workflow_source` metadata. A run captured before the store existed
   holds its own copy.
 
-Deleting a run removes all three, through `archon workflow cleanup <days>`. [Run-file retention](/reference/configuration/#run-file-retention) removes
+Deleting a run removes all three, through `archon workflow cleanup --days <n> --yes`. [Run-file retention](/reference/configuration/#run-file-retention) removes
 all three from runs that ended more than `retention.days` days ago (default 14) and keeps
 the row:
 `archon serve` and `archon workflow wake --watch` run it every `CLEANUP_INTERVAL_HOURS`,

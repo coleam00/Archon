@@ -1,8 +1,6 @@
 /** The `isolation` operator operations, joined into the one table in `../operator-declarations`. */
 import { declareOperations } from '../operation-names';
-
-/** Why `--chat-project-id` does not apply to an operation over every project. */
-const INSTALL_SCOPE = 'this command: it covers every project registered in the install.';
+import { INSTALL_SCOPE } from './scopes';
 
 export const isolationDeclarations = declareOperations({
   isolationList: {

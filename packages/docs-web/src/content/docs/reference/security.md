@@ -241,6 +241,9 @@ A caller who may not is refused with `not_permitted` and nothing is written (for
 | `runPause` | `archon workflow pause` | `POST /api/run/pause` | The run's starter or an admin |
 | `runResume` | `archon workflow resume` | `POST /api/run/resume` | The run's starter or an admin |
 | `runRestart` | `archon workflow restart` | `POST /api/run/restart` | The run's starter or an admin |
+| `runDeleteOld` | `archon workflow cleanup` | `POST /api/run/delete-old` | Admin only |
+| `runRemoveOrphanFiles` | `archon workflow cleanup` | `POST /api/run/remove-orphan-files` | Admin only |
+| `runRetireFiles` | `archon workflow cleanup` | `POST /api/run/retire-files` | Admin only |
 | `itemConfigSet` | `archon workflow config` | `POST /api/item/config-set` | Admin only |
 | `itemChangeRecord` | `archon item change-record` | `POST /api/item/change-record` | Admin only |
 | `itemMergeRecord` | `archon item merge-record` | `POST /api/item/merge-record` | Admin only |

@@ -222,6 +222,7 @@ mock.module('@archon/core/config/store-selection', () => ({
   loadStoreSelection: async (): Promise<'database'> => 'database',
   loadStoreKindSetting: async (): Promise<'database'> => 'database',
   loadOpenedStoreKind: async (): Promise<'sqlite'> => 'sqlite',
+  otherStoreHistory: async () => undefined,
 }));
 
 /** A usable App key, so the real App credential decision accepts the fixtures. */

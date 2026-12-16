@@ -113,6 +113,9 @@ const REFUSAL_STATUS = {
   not_held: 409,
   nothing_to_withdraw: 409,
   store_unreadable: 409,
+  other_store_history: 409,
+  retention_off: 409,
+  removal_incomplete: 500,
 };
 
 let operatorDeps: OperatorDeps | undefined;
