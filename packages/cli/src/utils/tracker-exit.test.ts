@@ -100,7 +100,8 @@ mock.module(${JSON.stringify(join(import.meta.dir, '../commands/tracker.ts'))}, 
 }));
 `
     );
-    // BUN_OPTIONS carries the preload into the executor the start is drained into.
+    // BUN_OPTIONS carries the preload into the executor the start is drained into. Bun splits
+    // it like a shell string, which drops a Windows path's backslashes; forward slashes survive.
     const cli = (...args: string[]) =>
       spawnSync(process.execPath, [CLI_ENTRY, ...args], {
         cwd: project,
@@ -109,7 +110,7 @@ mock.module(${JSON.stringify(join(import.meta.dir, '../commands/tracker.ts'))}, 
           ARCHON_HOME: home,
           ARCHON_TELEMETRY_DISABLED: '1',
           DATABASE_URL: '',
-          BUN_OPTIONS: `--preload ${preload}`,
+          BUN_OPTIONS: `--preload ${preload.replaceAll('\\', '/')}`,
           WORKFLOW_ID: '',
           ARCHON_NODE_EXECUTION: '',
           ARCHON_TRIGGER_HOST: '',
