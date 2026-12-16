@@ -123,6 +123,7 @@ mock.module('@archon/core/db/workflows', () => ({
   requestOperatorPause: mock(async () => undefined),
   updateWorkflowRunMetadataIfRunning: mock(async () => true),
   updateWorkflowRunMetadataIfPending: mock(async () => true),
+  recordPendingRunConversation: mock(async () => true),
   getRunIdsByIsolationEnvId: mock(async (): Promise<string[]> => []),
   getWorkflowRunsByIds: mock(async () => []),
   insertWorkflowRun: async (): Promise<never> => {

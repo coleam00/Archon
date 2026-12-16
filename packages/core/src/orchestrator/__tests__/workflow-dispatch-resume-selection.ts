@@ -12,13 +12,12 @@ import {
   mockGetCodebase,
   mockGetOrCreateConversation,
   mockHandleCommand,
-  mockHydrateResumableRun,
   mockListCodebases,
   mockSendQuery,
-  mockStartRunLiveOwner,
   mockValidateAndResolveIsolation,
   operator,
 } from '../../test/orchestrator-agent-harness';
+import { resumeOperatorDeps } from '../../test/resume-operator-deps';
 import { handleMessage } from '../orchestrator-agent';
 import type { setupRoutingTests } from './workflow-dispatch-routing';
 export function registerResumeSelectionTests(fixture: ReturnType<typeof setupRoutingTests>) {
@@ -36,8 +35,6 @@ export function registerResumeSelectionTests(fixture: ReturnType<typeof setupRou
       actor: operator,
     });
 
-    expect(mockHydrateResumableRun).not.toHaveBeenCalled();
-    expect(mockExecuteWorkflow).not.toHaveBeenCalled();
     expect(mockLaunchRun).not.toHaveBeenCalled();
     expect(platform.sendMessage).toHaveBeenCalledWith(
       'conv-1',
@@ -168,7 +165,6 @@ export function registerResumeSelectionTests(fixture: ReturnType<typeof setupRou
     });
 
     expect(mockListResumableRunsByParentConversation).not.toHaveBeenCalled();
-    expect(mockHydrateResumableRun).not.toHaveBeenCalled();
     expect(mockExecuteWorkflow).toHaveBeenCalled();
     const callArgs = mockExecuteWorkflow.mock.calls[0] as unknown[];
     expect(callArgs[3]).toBe('/test/cwd');
@@ -198,6 +194,7 @@ export function registerResumeSelectionTests(fixture: ReturnType<typeof setupRou
             : null
         );
         const run = makeResumableRun({ status: 'paused', user_id: starter });
+        const resume = resumeOperatorDeps(run);
         mockGetOrCreateConversation.mockResolvedValueOnce(makeDispatchConversation());
         mockGetCodebase.mockResolvedValueOnce(makeCodebase());
         mockListResumableRunsByParentConversation.mockResolvedValueOnce([run]);
@@ -231,12 +228,10 @@ export function registerResumeSelectionTests(fixture: ReturnType<typeof setupRou
             platform,
             'conv-1',
             entry === 'slash command' ? '/workflow run test-workflow' : 'Continue the workflow',
-            { operatorDeps: unusedOperatorDeps, actor }
+            { operatorDeps: resume.deps, actor }
           );
           if (allowed) {
-            expect(mockStartRunLiveOwner).toHaveBeenCalledWith(run.id);
-            expect(mockHydrateResumableRun).toHaveBeenCalled();
-            expect(mockExecuteWorkflow).toHaveBeenCalled();
+            expect(resume.continueRun).toHaveBeenCalledWith(run, actor);
           } else {
             expect(platform.sendMessage).toHaveBeenCalledWith(
               'conv-1',
@@ -246,9 +241,8 @@ export function registerResumeSelectionTests(fixture: ReturnType<typeof setupRou
                   : 'This run has no recorded starter'
               )
             );
-            expect(mockStartRunLiveOwner).not.toHaveBeenCalled();
-            expect(mockHydrateResumableRun).not.toHaveBeenCalled();
-            expect(mockExecuteWorkflow).not.toHaveBeenCalled();
+            expect(resume.continueRun).not.toHaveBeenCalled();
+            expect(mockLaunchRun).not.toHaveBeenCalled();
             expect(mockValidateAndResolveIsolation).not.toHaveBeenCalled();
           }
         } finally {
@@ -258,52 +252,6 @@ export function registerResumeSelectionTests(fixture: ReturnType<typeof setupRou
       });
     }
   }
-
-  test('resume_detected: preserves origin when a paused run exists', async () => {
-    // Regression for the resume branch: when
-    // listResumableRunsByParentConversation returns a paused run, the
-    // orchestrator must hydrate it (single DB roundtrip — no second
-    // lookup) and hand the resumed run + priorCompletedNodes to
-    // executeWorkflow via opts.
-    mockGetOrCreateConversation.mockReturnValueOnce(Promise.resolve(makeDispatchConversation()));
-    mockGetCodebase.mockReturnValueOnce(
-      Promise.resolve(makeCodebase({ default_branch: 'develop' }))
-    );
-    mockHandleCommand.mockReturnValueOnce(Promise.resolve(fixture.makeWorkflowResult()));
-    mockListResumableRunsByParentConversation.mockReturnValueOnce(
-      Promise.resolve([
-        makeResumableRun({
-          status: 'paused',
-        }),
-      ])
-    );
-
-    const platform = makePlatform();
-    await handleMessage(platform, 'conv-1', '/workflow run test-workflow', {
-      operatorDeps: unusedOperatorDeps,
-      actor: operator,
-    });
-
-    expect(mockHydrateResumableRun).toHaveBeenCalled();
-    expect(mockExecuteWorkflow).toHaveBeenCalled();
-    const callArgs = mockExecuteWorkflow.mock.calls[0] as unknown[];
-    // cwd (position 3) should come from the resumable run's working_path.
-    expect(callArgs[3]).toBe('/repos/test-repo/worktrees/feature');
-    // Resume payload lives on the opts bag (the trailing arg).
-    const opts = callArgs[callArgs.length - 1] as {
-      baseBranch?: string;
-      preCreatedRun?: { id: string };
-      priorCompletedNodes?: Map<string, string>;
-    };
-    expect(callArgs[6]).toMatchObject({
-      conversationId: 'conv-1',
-      parentConversationId: 'conv-1',
-    });
-    // Resume dispatch carries the codebase default as the $BASE_BRANCH fallback too.
-    expect(opts.baseBranch).toBe('develop');
-    expect(opts.preCreatedRun?.id).toBe('resumable-run-1');
-    expect(opts.priorCompletedNodes?.size).toBeGreaterThan(0);
-  });
 
   test('a plain workflow run offers an operator-paused run instead of continuing it', async () => {
     mockGetOrCreateConversation.mockReturnValueOnce(Promise.resolve(makeDispatchConversation()));
@@ -330,8 +278,6 @@ export function registerResumeSelectionTests(fixture: ReturnType<typeof setupRou
       actor: operator,
     });
 
-    expect(mockHydrateResumableRun).not.toHaveBeenCalled();
-    expect(mockExecuteWorkflow).not.toHaveBeenCalled();
     expect(mockLaunchRun).not.toHaveBeenCalled();
     expect(platform.sendMessage).toHaveBeenCalledWith(
       'conv-1',
@@ -365,8 +311,9 @@ export function registerResumeSelectionTests(fixture: ReturnType<typeof setupRou
       actor: operator,
     });
 
+    // The start runs fresh and leaves the wait to be answered.
     expect(mockListResumableRunsByParentConversation).toHaveBeenCalled();
-    expect(mockHydrateResumableRun).not.toHaveBeenCalled();
+    expect(mockLaunchRun).toHaveBeenCalledTimes(1);
   });
 
   test.each([
@@ -387,10 +334,7 @@ export function registerResumeSelectionTests(fixture: ReturnType<typeof setupRou
       actor: operator,
     });
 
-    expect(mockStartRunLiveOwner).not.toHaveBeenCalled();
-    expect(mockHydrateResumableRun).not.toHaveBeenCalled();
     expect(mockValidateAndResolveIsolation).not.toHaveBeenCalled();
-    expect(mockExecuteWorkflow).not.toHaveBeenCalled();
     expect(mockLaunchRun).not.toHaveBeenCalled();
     const replies = (platform.sendMessage as ReturnType<typeof mock>).mock.calls.map(
       call => call[1] as string
@@ -427,19 +371,15 @@ export function registerResumeSelectionTests(fixture: ReturnType<typeof setupRou
     mockGetOrCreateConversation.mockResolvedValueOnce(makeDispatchConversation());
     mockGetCodebase.mockResolvedValueOnce(makeCodebase());
     mockHandleCommand.mockResolvedValueOnce(fixture.makeWorkflowResult());
-    mockListResumableRunsByParentConversation.mockResolvedValueOnce([
-      excluded,
-      makeResumableRun({ id: 'gate-run', status: 'paused' }),
-    ]);
+    const gateRun = makeResumableRun({ id: 'gate-run', status: 'paused' });
+    mockListResumableRunsByParentConversation.mockResolvedValueOnce([excluded, gateRun]);
+    const resume = resumeOperatorDeps(gateRun);
 
     await handleMessage(makePlatform(), 'conv-1', '/workflow run test-workflow', {
-      operatorDeps: unusedOperatorDeps,
+      operatorDeps: resume.deps,
       actor: operator,
     });
 
-    expect(mockStartRunLiveOwner).toHaveBeenCalledWith('gate-run');
-    const callArgs = mockExecuteWorkflow.mock.calls[0] as unknown[];
-    const opts = callArgs[callArgs.length - 1] as { preCreatedRun?: { id: string } };
-    expect(opts.preCreatedRun?.id).toBe('gate-run');
+    expect(resume.continueRun).toHaveBeenCalledWith(gateRun, operator);
   });
 }

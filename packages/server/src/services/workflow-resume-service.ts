@@ -1,7 +1,4 @@
-import { removedAdapterReason } from '@archon/adapters/retired-adapters';
-import type { IPlatformAdapter } from '@archon/core';
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
-import { toPersistedMessageMetadata } from '@archon/core/types';
 import * as conversationDb from '@archon/core/db/conversations';
 import { resumeWorkflowContinuation } from '@archon/core/workflows/continuation-host';
 import {
@@ -9,12 +6,9 @@ import {
   wakeDueWorkflowContinuations,
   type ContinuationAdmission,
 } from '@archon/core/workflows/continuation-resume';
-import { HeadlessPlatform } from '@archon/core/workflows/headless-platform';
 import { recordWakePass, WAKE_PASS_INTERVAL_MS } from '@archon/core/workflows/wake-last-pass';
 import { createLogger } from '@archon/paths';
 import { TerminalStatusWriteError } from '@archon/workflows/terminal-status-write';
-import { runResultMessage } from '@archon/core/workflows/run-result-message';
-import { spellWorkflowCommand, type IWorkflowPlatform } from '@archon/workflows/deps';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import type { ResumeRequestCursor } from '@archon/workflows/store';
 import type { ResumeRefusal } from '@archon/core/operations/workflow-operations';
@@ -23,99 +17,20 @@ import { notContinuableHere, resumeStateRefusal } from '@archon/core/operations/
 import { createSqlWorkflowHost } from '@archon/core/workflows/sql-host';
 import { checkedResumeCursor } from '@archon/workflows/store';
 import type { WebAdapter } from '../adapters/web';
+import {
+  deliverSettled,
+  followInParent,
+  runDelivery,
+  runDeliveryTarget,
+  type RunDeliveryDestination,
+  type RunDeliveryPlatforms,
+  type RunDeliveryResolver,
+  type RunDeliveryTarget,
+} from './run-delivery';
 
 const log = createLogger('workflow-resume-service');
 let continuationScheduler: ReturnType<typeof setInterval> | undefined;
 let scanInProgress = false;
-
-/** A platform that may also show a worker conversation's run in its parent conversation. */
-export type WorkflowResumePlatform = IWorkflowPlatform &
-  Pick<IPlatformAdapter, 'prepareBackgroundConversation'>;
-
-/** The platforms a server hosts, by platform type: the live map chat hosting and adapters add to. */
-export type WorkflowResumePlatforms = ReadonlyMap<string, WorkflowResumePlatform>;
-
-export interface WorkflowResumeDestination {
-  platform: WorkflowResumePlatform;
-  conversationId: string;
-  resultConversationId?: string;
-}
-
-export type WorkflowResumeTarget =
-  | { kind: 'platform'; destination: WorkflowResumeDestination }
-  | { kind: 'headless' }
-  | { kind: 'unavailable'; reason: string };
-
-export type WorkflowResumeDestinationResolver = (run: WorkflowRun) => Promise<WorkflowResumeTarget>;
-
-export function workflowResumeConversationId(run: WorkflowRun): string | null {
-  return run.conversation_id ?? run.parent_conversation_id;
-}
-
-/** A run's origin platform has no adapter; a removed bundled adapter says so. */
-function unavailableAdapter(platformType: string): { kind: 'unavailable'; reason: string } {
-  return {
-    kind: 'unavailable',
-    reason: removedAdapterReason(platformType) ?? `origin adapter '${platformType}' is unavailable`,
-  };
-}
-
-export function workflowResumeTargetForConversation(
-  conversation: { platform_type: string; platform_conversation_id: string | null },
-  platforms: ReadonlyMap<string, WorkflowResumePlatform>,
-  executionConversationId?: string,
-  resultConversationId?: string
-): WorkflowResumeTarget {
-  if (conversation.platform_type === 'cli' || conversation.platform_type === 'api') {
-    return { kind: 'headless' };
-  }
-  if (!conversation.platform_conversation_id) {
-    return { kind: 'unavailable', reason: 'origin conversation has no platform id' };
-  }
-  const platform = platforms.get(conversation.platform_type);
-  if (platform === undefined) return unavailableAdapter(conversation.platform_type);
-  return {
-    kind: 'platform',
-    destination: {
-      platform,
-      conversationId: executionConversationId ?? conversation.platform_conversation_id,
-      ...(resultConversationId !== undefined
-        ? { resultConversationId }
-        : conversation.platform_type === 'web'
-          ? { resultConversationId: conversation.platform_conversation_id }
-          : {}),
-    },
-  };
-}
-
-export async function workflowResumeTargetForRun(
-  run: WorkflowRun,
-  platforms: ReadonlyMap<string, WorkflowResumePlatform>
-): Promise<WorkflowResumeTarget> {
-  const conversationId = workflowResumeConversationId(run);
-  if (conversationId === null) return { kind: 'headless' };
-  const conversation = await conversationDb.getConversationById(conversationId);
-  if (!conversation) {
-    return { kind: 'unavailable', reason: 'origin conversation no longer exists' };
-  }
-  if (run.parent_conversation_id === null || run.conversation_id === null) {
-    return workflowResumeTargetForConversation(conversation, platforms);
-  }
-
-  const parent = await conversationDb.getConversationById(run.parent_conversation_id);
-  if (!parent?.platform_conversation_id) {
-    return { kind: 'unavailable', reason: 'parent conversation no longer exists' };
-  }
-  if (!conversation.platform_conversation_id) {
-    return { kind: 'unavailable', reason: 'worker conversation has no platform id' };
-  }
-  return workflowResumeTargetForConversation(
-    parent,
-    platforms,
-    conversation.platform_conversation_id,
-    parent.platform_conversation_id
-  );
-}
 
 /**
  * How a server-side resume ended: the run continues, the resume was refused with the run
@@ -131,7 +46,7 @@ export async function resumeWorkflowRunFromServer(
   host: WorkflowHost,
   run: WorkflowRun,
   actorUserId?: string,
-  target: WorkflowResumeTarget = { kind: 'headless' },
+  target: RunDeliveryTarget = { kind: 'headless' },
   cursor?: ResumeRequestCursor
 ): Promise<ServerResumeOutcome> {
   const admission = await admitFromServer(host, run, async () => target, cursor, actorUserId);
@@ -170,16 +85,17 @@ async function startingWebChat(
  * not host is not continued here; its refusal names the CLI on the host that runs it.
  */
 export function serverContinueRun(
-  platforms: WorkflowResumePlatforms,
+  platforms: RunDeliveryPlatforms,
   webAdapter: WebAdapter
 ): RunOperationDeps['continueRun'] {
   return async (run, actor) => {
+    const host = createSqlWorkflowHost();
     // Child worktrees belong to whoever resumed; credentials stay those of the run's starter.
     const outcome = await resumeWorkflowRunFromServer(
-      createSqlWorkflowHost(),
+      host,
       run,
       actor.kind === 'user' ? actor.userId : undefined,
-      await workflowResumeTargetForRun(run, platforms),
+      await runDeliveryTarget(host.records.conversations, run, platforms),
       checkedResumeCursor(run)
     );
     if (outcome.kind === 'refused')
@@ -200,92 +116,31 @@ export function serverContinueRun(
   };
 }
 
-/**
- * Shows the run's progress in its parent conversation when it executes in a worker's, as its
- * first launch did. The caller awaits the returned function once the run settles.
- */
-async function followInParent(
-  destination: WorkflowResumeDestination | undefined
-): Promise<(() => Promise<void>) | undefined> {
-  const parentConversationId = destination?.resultConversationId;
-  if (
-    destination === undefined ||
-    parentConversationId === undefined ||
-    parentConversationId === destination.conversationId
-  )
-    return undefined;
-  return destination.platform.prepareBackgroundConversation?.({
-    workerConversationId: destination.conversationId,
-    parentConversationId,
-  });
-}
-
-/**
- * Post the settled run's result card where its origin reads results. A success's card follows
- * the one rule every chat result follows (`runResultMessage`).
- */
-async function surfaceEnd(
-  destination: WorkflowResumeDestination | undefined,
-  run: WorkflowRun,
-  message: () => Promise<string | undefined> | string | undefined
-): Promise<void> {
-  if (destination?.resultConversationId === undefined) return;
-  try {
-    const text = await message();
-    if (text === undefined) return;
-    await destination.platform.sendMessage(destination.resultConversationId, text, {
-      category: 'workflow_result',
-      segment: 'new',
-      workflowResult: { workflowName: run.workflow_name, runId: run.id },
-    });
-  } catch (error) {
-    log.warn({ err: error as Error, runId: run.id }, 'workflow_resume_result_surface_failed');
-  }
-}
-
 async function admitFromServer(
   host: WorkflowHost,
   run: WorkflowRun,
-  resolveTarget: WorkflowResumeDestinationResolver,
+  resolveTarget: RunDeliveryResolver,
   cursor?: ResumeRequestCursor,
   actorUserId?: string
 ): Promise<ContinuationAdmission> {
-  let destination: WorkflowResumeDestination | undefined;
+  let destination: RunDeliveryDestination | undefined;
   let finishConversation: (() => Promise<void>) | undefined;
   const admission = await resumeWorkflowContinuation(
     host,
     run.id,
     async freshRun => {
-      const historyConversationId = workflowResumeConversationId(freshRun);
-      const target = await resolveTarget(freshRun);
-      if (target.kind === 'unavailable') return target;
-      if (target.kind === 'headless' && historyConversationId) {
-        const conversation =
-          await host.records.conversations.getConversationById(historyConversationId);
-        if (!conversation)
-          return { kind: 'unavailable', reason: 'origin conversation no longer exists' };
-        if (conversation.platform_type !== 'cli' && conversation.platform_type !== 'api') {
-          return unavailableAdapter(conversation.platform_type);
-        }
-      }
-      destination = target.kind === 'platform' ? target.destination : undefined;
+      const delivery = await runDelivery(
+        host,
+        freshRun,
+        await resolveTarget(freshRun),
+        freshRun.id
+      );
+      if (delivery.kind === 'unavailable') return delivery;
+      destination = delivery.destination;
       return {
         kind: 'ready',
-        platform:
-          destination?.platform ??
-          new HeadlessPlatform(
-            historyConversationId
-              ? async (message, metadata): Promise<void> => {
-                  await host.records.messages.addMessage(
-                    historyConversationId,
-                    'assistant',
-                    message,
-                    toPersistedMessageMetadata(metadata)
-                  );
-                }
-              : undefined
-          ),
-        conversationId: destination?.conversationId ?? freshRun.conversation_id ?? freshRun.id,
+        platform: delivery.platform,
+        conversationId: delivery.conversationId,
         onAccepted: async () => {
           finishConversation = await followInParent(destination);
         },
@@ -302,41 +157,28 @@ async function admitFromServer(
   }
   if (admission.kind === 'accepted') {
     const resumableRun = admission.run;
-    void admission.settled
-      .then(
-        result =>
-          surfaceEnd(destination, resumableRun, () =>
-            runResultMessage(host.deps.store, resumableRun.workflow_name, resumableRun.id, result)
-          ),
-        (error: unknown) => {
-          // A run whose terminal status could not be written is NOT an ordinary failure:
-          // its row still reads `running`, and `listDueWorkflowContinuations` only selects
-          // paused/failed rows, so nothing will revisit it. Marking it failed here would
-          // use the write channel that just failed — either it fails again, or it succeeds
-          // and buries the real error under a generic "headless resume failed". Escalate
-          // under its own tag instead and leave the row for an operator to resolve.
-          const unsaved = error instanceof TerminalStatusWriteError;
-          log.error(
-            {
-              err: error as Error,
-              runId: resumableRun.id,
-              workflowName: resumableRun.workflow_name,
-            },
-            unsaved
-              ? 'workflow_resume_headless_terminal_write_failed'
-              : 'workflow_resume_headless_execute_failed'
-          );
-          if (!destination) return;
-          const get = spellWorkflowCommand(destination.platform, `get ${resumableRun.id}`);
-          return surfaceEnd(destination, resumableRun, () =>
-            unsaved
-              ? `⚠️ Run \`${resumableRun.id.slice(0, 8)}\` of **${resumableRun.workflow_name}** finished, but its ` +
-                'final status could not be saved. The run may still show as running — check it ' +
-                `with \`${get}\` before starting another.`
-              : `Workflow **${resumableRun.workflow_name}** failed: ${error instanceof Error ? error.message : String(error)}`
-          );
-        }
-      )
+    void deliverSettled(host.deps.store, admission.settled, () => ({
+      run: resumableRun,
+      destination,
+    }))
+      .catch((error: unknown) => {
+        // A run whose terminal status could not be written is NOT an ordinary failure:
+        // its row still reads `running`, and `listDueWorkflowContinuations` only selects
+        // paused/failed rows, so nothing will revisit it. Marking it failed here would
+        // use the write channel that just failed — either it fails again, or it succeeds
+        // and buries the real error under a generic "headless resume failed". Escalate
+        // under its own tag instead and leave the row for an operator to resolve.
+        log.error(
+          {
+            err: error as Error,
+            runId: resumableRun.id,
+            workflowName: resumableRun.workflow_name,
+          },
+          error instanceof TerminalStatusWriteError
+            ? 'workflow_resume_headless_terminal_write_failed'
+            : 'workflow_resume_headless_execute_failed'
+        );
+      })
       .finally(() => finishConversation?.())
       .catch((error: unknown) => {
         log.error(
@@ -350,7 +192,7 @@ async function admitFromServer(
 
 export interface WorkflowContinuationSchedulerOptions {
   /** Continue due runs on each tick. Absent under `archon serve --no-wake`: this server then continues no run and writes no watch waker record. */
-  wake?: { host: WorkflowHost; resolveDestination?: WorkflowResumeDestinationResolver };
+  wake?: { host: WorkflowHost; resolveDestination?: RunDeliveryResolver };
   /** The server's other per-tick work, which runs whether or not this server wakes. */
   onTick?: () => void;
 }

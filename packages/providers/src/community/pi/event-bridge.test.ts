@@ -719,8 +719,8 @@ describe('streaming tail completion', () => {
     chunks.flatMap(c => (c.type === 'agent_message_chunk' ? [c.text] : []));
 
   test('completes a truncated tail in the same block as the streamed prefix', async () => {
-    const streamed = 'The repo moved. Let me repoint it.\n\n/update-project';
-    const full = `${streamed} SaberEngine "/path/to/repo"`;
+    const streamed = 'The repo moved. Let me switch to it.\n\n/setproject';
+    const full = `${streamed} SaberEngine`;
     const chunks = await collect([turnStart, textDelta(streamed), agentEnd(full)]);
 
     // The executor joins separate assistant chunks with a blank line, so the tail

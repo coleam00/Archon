@@ -106,7 +106,7 @@ export async function observeItemMerge(
     const outcome: ForgeMergeRecord | Unobserved =
       'outcome' in read
         ? read
-        : await recordForgeMerge(store, item, read, { via: 'engine', fromRun: null });
+        : (await recordForgeMerge(store, item, read, { via: 'engine', fromRun: null })).outcome;
     await report(store, run.id, {
       change,
       ...(typeof outcome === 'string' ? { outcome } : outcome),

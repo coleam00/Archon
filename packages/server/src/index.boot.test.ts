@@ -408,9 +408,6 @@ mock.module('./services/workflow-resume-service', () => ({
   },
   startWorkflowContinuationScheduler: mockStartContinuationScheduler,
   stopWorkflowContinuationScheduler: (): void => undefined,
-  workflowResumeTargetForRun: async (): Promise<never> => {
-    throw new Error('No resume expected during boot');
-  },
   serverContinueRun: () => async (): Promise<never> => {
     throw new Error('No resume expected during boot');
   },

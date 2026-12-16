@@ -17,7 +17,7 @@ import {
 } from '@archon/core/operations/attention-queue';
 import { deleteProject } from '@archon/core/operations/project-delete';
 import * as namedCredentials from '@archon/core/db/named-credentials';
-import { renameCodebase } from '@archon/core/db/codebases';
+import { moveCodebase, renameCodebase } from '@archon/core/db/codebases';
 import * as operatorTokens from '@archon/core/db/operator-tokens';
 import { FileStoreUnsupportedError } from '@archon/workflows/file-store';
 import {
@@ -61,6 +61,8 @@ import {
 import { defaultTriggerHost } from '@archon/core/workflows/trigger-host';
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
 import { withdrawQueuedStart } from '@archon/core/workflows/queued-launch-source';
+import type { RunActor } from '@archon/core/operations/run-authorization';
+import type { RecordSurface } from '@archon/workflows/schemas/record-surface';
 import type { IWorkflowStore } from '@archon/workflows/store';
 import type { SourceReceiptAcceptance } from '@archon/workflows/schemas/resource-start';
 import { cliActor } from '../utils/calling-node';
@@ -495,9 +497,9 @@ async function refuseQueuedStart(
 }
 
 /**
- * Project rename and removal read and write the SQL tables directly: on a file store a removal
- * would find no registration and still delete the managed clone, and a rename would find no
- * row, so that store refuses both before anything.
+ * Project rename, move and removal read and write the SQL tables directly: on a file store a
+ * removal would find no registration and still delete the managed clone, and a rename or move
+ * would find no row, so that store refuses them before anything.
  */
 function refuseOnFileStore(capability: string): () => Promise<never> {
   return async () => {
@@ -559,7 +561,7 @@ function startedHere(
 }
 
 /**
- * The CLI's projects: registration works on either store; rename and removal are SQL-only.
+ * The CLI's projects: registration works on either store; rename, move and removal are SQL-only.
  * A clone authenticates with the ambient Git credentials, as the CLI has no GitHub App.
  */
 async function cliProjectDeps(host: WorkflowHost): Promise<OperatorDeps['projects']> {
@@ -567,6 +569,7 @@ async function cliProjectDeps(host: WorkflowHost): Promise<OperatorDeps['project
   return {
     codebases: host.records.codebases,
     renameProject: files ? refuseOnFileStore('project rename') : renameCodebase,
+    moveProject: files ? refuseOnFileStore('project move') : moveCodebase,
     deleteProject: files ? refuseOnFileStore('project removal') : deleteProject,
   };
 }
@@ -629,6 +632,8 @@ export async function cliOperatorDeps(
       hostId: defaultTriggerHost().hostId,
       started: startedHere(host, 'run_start'),
       runAs: async () => (await cliRunAsUser(host.records.users)).runAsUserId,
+      // The CLI acts only as the operator, who reaches every conversation.
+      distinctUsers: () => false,
     }),
   };
 }
@@ -667,6 +672,29 @@ export async function cliChatOperatorDeps(
 ): Promise<OperatorDeps> {
   const { createCliWorkflowHost } = await import('../utils/workflow-host');
   return cliOperatorDeps(await createCliWorkflowHost(), cwd, forgeTrustedEnv);
+}
+
+/**
+ * Operator operation `name` called in process by a CLI path that is not its command, such as a
+ * run's `archon forge` call recording the item's change and merge, over a workflow host of its
+ * own and through the same deps and checks as the command. `via` is the surface it records.
+ */
+export async function invokeCliOperation<N extends OperatorOperationName>(
+  name: N,
+  input: InputOf<OperatorOperations[N]>,
+  actor: RunActor,
+  via: RecordSurface,
+  forgeTrustedEnv: NodeJS.ProcessEnv
+) {
+  const { createCliWorkflowHost } = await import('../utils/workflow-host');
+  const deps = await cliOperatorDeps(await createCliWorkflowHost(), process.cwd(), forgeTrustedEnv);
+  return invokeOperation(
+    operatorOperations[name],
+    depsOf(operatorOperations, deps, name),
+    input,
+    actor,
+    via
+  );
 }
 
 /**

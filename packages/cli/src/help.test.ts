@@ -704,6 +704,8 @@ Commands:
                              (--folder for a directory to run in place, with or without git)
   project rename --project <id|name> --name <name> [--data-file <path|->] [--json]
                              Rename a project; refused when another project has the name
+  project move --project <id|name> --path <path> [--data-file <path|->] [--json]
+                             Move a project to another checkout path; refused on a held checkout or a storage move
   project set --project <id|name> [--base-branch <name>] [--clear-base-branch] [--data-file <path|->] [--json]
                              Set a project's base branch (--base-branch), or follow the remote default (--clear-base-branch)
   project remove --project <id|name> [--force] [--data-file <path|->] [--json]
@@ -850,7 +852,7 @@ Commands:
   workflow result <run-id> --project-of <run-id>
                              A run's returned result and outcome, read only in the project of the run
                              --project-of names (archon:script runResult())
-  item merge-record --project <id|name|key> --item <key> --change <ref> --at <ISO time> [--commit <sha>] [--data-file <path|->] [--json]
+  item merge-record --project <id|name|key> --item <key> --change <ref> --at <ISO time> [--commit <sha>] [--branch <name>] [--data-file <path|->] [--json]
                              Record that an item's change merged, as the forge reported it. Recorded once: a second
                              report keeps the first; never creates the item. Admin only
                              A refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }

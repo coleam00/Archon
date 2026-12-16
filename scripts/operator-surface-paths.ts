@@ -58,10 +58,6 @@ const INTERNAL_ENGINE = { outOfScope: 'internal-engine' } as const;
 const EVENT_EMIT = { outOfScope: 'workflow-event-emit' } as const;
 /** #7843: `archon update` holds the install through the hold operations. */
 const UPDATE_HOLD = { leftover: 7843 } as const;
-/** #7844: a forge call's item records go through the item operations. */
-const FORGE_ITEM_RECORDS = { leftover: 7844 } as const;
-/** #7845: moving a project to another path becomes a project operation (chat's /update-project). */
-const PROJECT_MOVE = { leftover: 7845 } as const;
 
 export const operatorSurfacePaths: readonly OperatorSurfacePath[] = [
   // The OS timer's backup job: the engine on a schedule the operator set up once. It takes its
@@ -123,20 +119,11 @@ export const operatorSurfacePaths: readonly OperatorSurfacePath[] = [
   { kind: 'writer', surface: 'cli', name: 'emitWorkflowNotice', reason: EVENT_EMIT },
   // `archon state` on an unregistered repository registers it, as a first run there does.
   { kind: 'writer', surface: 'cli', name: 'registerRepository', reason: INTERNAL_ENGINE },
-  { kind: 'writer', surface: 'cli', name: 'recordItemChange', reason: FORGE_ITEM_RECORDS },
-  { kind: 'writer', surface: 'cli', name: 'recordForgeMerge', reason: FORGE_ITEM_RECORDS },
   { kind: 'writer', surface: 'cli', name: 'setInstallHold', reason: UPDATE_HOLD },
   { kind: 'writer', surface: 'cli', name: 'withdrawInstallHold', reason: UPDATE_HOLD },
 
-  // The chat host's run start: its dispatch builds the full store to start, resume or detach a run.
-  ...[
-    'detached-run.ts',
-    'launch.ts',
-    'owned-dispatch.ts',
-    'resume.ts',
-    'scope.ts',
-    'source.ts',
-  ].map(
+  // The chat host's run start: its dispatch builds the full store to start or detach a run.
+  ...['detached-run.ts', 'launch.ts', 'owned-dispatch.ts', 'scope.ts', 'source.ts'].map(
     (file): OperatorSurfacePath => ({
       kind: 'import',
       file: `packages/core/src/orchestrator/dispatch/${file}`,
@@ -144,13 +131,6 @@ export const operatorSurfacePaths: readonly OperatorSurfacePath[] = [
       reason: RUN_START,
     })
   ),
-  // A chat dispatch that finds the run it names resumable resumes it instead of starting one.
-  {
-    kind: 'import',
-    file: 'packages/core/src/orchestrator/dispatch/request.ts',
-    module: 'packages/core/src/workflows/sql-host.ts',
-    reason: RUN_START,
-  },
 
   // Chat host writes, by writer.
   { kind: 'writer', surface: 'chat', name: 'getOrCreateConversation', reason: CHAT_TRANSPORT },
@@ -163,8 +143,6 @@ export const operatorSurfacePaths: readonly OperatorSurfacePath[] = [
   { kind: 'writer', surface: 'chat', name: 'updateSession', reason: CHAT_TRANSPORT },
   { kind: 'writer', surface: 'chat', name: 'transitionSession', reason: CHAT_TRANSPORT },
   { kind: 'writer', surface: 'chat', name: 'deactivateSession', reason: CHAT_TRANSPORT },
-  { kind: 'writer', surface: 'chat', name: 'repairProjectRegistration', reason: PROJECT_MOVE },
-  { kind: 'writer', surface: 'chat', name: 'updateProject', reason: PROJECT_MOVE },
 
   // Web client calls, by route.
   { kind: 'web', method: 'post', path: '/api/conversations', reason: CHAT_TRANSPORT },

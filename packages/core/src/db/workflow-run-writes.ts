@@ -35,6 +35,9 @@ import { closeRunFailuresBefore } from './item-stops';
 import { getWorkflowRun } from './workflow-run-reads';
 import { getLog, lockedRunRow } from './workflow-run-shared';
 import { sqlInList } from './sql-in-list';
+import { lockConversationOwnership } from './conversation-ownership';
+import { assertPublicConversation } from './workflow-origin-anchor';
+import { readWorkflowRunOrigin } from './workflow-run-normalization';
 
 /**
  * Write-once run checkout baseline (#3305). The `IS NULL` guard makes the first value
@@ -185,6 +188,43 @@ export function updateWorkflowRunMetadataIfPending(
   metadata: WorkflowRun['metadata']
 ): Promise<boolean> {
   return mergeRunMetadataIfStatus(id, 'pending', metadata);
+}
+
+/**
+ * Record the conversation a still-pending run executes in, and the one it reports to. The
+ * origin and its projected columns change together, under the same conversation locks
+ * creation takes; false means the run is no longer pending and nothing was written.
+ */
+export async function recordPendingRunConversation(
+  id: string,
+  { conversationId, parentConversationId }: { conversationId: string; parentConversationId: string }
+): Promise<boolean> {
+  assertPublicConversation(conversationId);
+  assertPublicConversation(parentConversationId);
+  return getDatabase().withTransaction(async query => {
+    await lockConversationOwnership(query, [conversationId, parentConversationId]);
+    const result = await query<{
+      status: string;
+      origin: string | null;
+      conversation_id: string | null;
+      parent_conversation_id: string | null;
+      user_id: string | null;
+    }>(
+      `SELECT status, CAST(origin AS TEXT) AS origin, conversation_id, parent_conversation_id, user_id
+         FROM remote_agent_workflow_runs WHERE id = $1${getDialect().rowLock()}`,
+      [id]
+    );
+    const row = result.rows[0];
+    if (row?.status !== 'pending') return false;
+    const origin = { ...readWorkflowRunOrigin(row), conversationId, parentConversationId };
+    await query(
+      `UPDATE remote_agent_workflow_runs
+          SET origin = $2, conversation_id = $3, parent_conversation_id = $4
+        WHERE id = $1`,
+      [id, JSON.stringify(origin), conversationId, parentConversationId]
+    );
+    return true;
+  });
 }
 
 async function mergeRunMetadataIfStatus(

@@ -328,7 +328,6 @@
       "./routes/webhooks",
       "./services/attention-router",
       "./services/web-push",
-      "./services/workflow-resume-service",
       "./static-cache",
       "@archon/core",
       "@archon/core/config/store-selection",
@@ -1409,9 +1408,9 @@
       "listCodebaseClaims",
       "listCodebaseRegistrations",
       "listCodebases",
+      "moveCodebase",
       "removeUnregisteredCheckout",
       "renameCodebase",
-      "repairCodebaseRegistration",
       "updateCodebase",
       "updateCodebaseCommands"
     ],
@@ -1937,10 +1936,6 @@
       "recordActivationBaseline"
     ],
     "packages/server/src/services/web-push.ts": ["loadVapidKeys"],
-    "packages/server/src/services/workflow-resume-service.ts": [
-      "workflowResumeConversationId",
-      "workflowResumeTargetForConversation"
-    ],
     "packages/server/src/static-cache.ts": ["HTML_CACHE_CONTROL", "IMMUTABLE_ASSET_CACHE_CONTROL"],
     "packages/web/src/experiments/console/skills/index.ts": [
       "TIER_ORDER",

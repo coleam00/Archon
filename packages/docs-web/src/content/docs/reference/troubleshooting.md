@@ -450,9 +450,9 @@ Use `archon project list` to find the registered name or ID. `--no-worktree` run
 
 Inspect the run with `archon workflow get <full-run-id>`, or run `archon workflow runs` from the registered checkout. From the separate clone, `workflow runs` falls back to an install-wide list limited to 20 rows by default.
 
-If this checkout replaces a moved or retired checkout, use `/update-project "<name>" <new-absolute-path>` to repair the registration. Keep its existing workspace storage: it contains state, artifacts and logs. For legacy nested GitLab projects, follow the [storage recovery steps below](#legacy-nested-gitlab-storage-recovery) before changing the path.
+If this checkout replaces a moved or retired checkout, move the project to it with `archon project move --project "<name>" --path <new-absolute-path>` (`projectMove` in chat or the API) to repair the registration. Keep its existing workspace storage: it contains state, artifacts and logs. For legacy nested GitLab projects, follow the [storage recovery steps below](#legacy-nested-gitlab-storage-recovery) before changing the path.
 
-**Registered checkout not found:** `Project "<name>" is registered at <path>, which cannot be found` means a project owning one of this checkout's remotes is stored at a path that does not exist. Archon cannot tell a deleted checkout from one on a volume that is not mounted, so the refusal names every way out. If the volume is unmounted, mount it and retry. If the path was a linked worktree an older version registered and this is the same project, move it with `/update-project "<name>" <primary-checkout-path>` to a checkout that stays, normally the primary checkout: that serves every worktree of the repository. Moving it to another worktree repeats the problem once that worktree is removed. When it is another project that shares one of this checkout's remotes, such as a fork's upstream, remove it with `/remove-project "<name>"` and register again. Both commands work on the server's database; a CLI install that uses the file store (`store: files`) has neither, so restore a checkout of that project at the registered path instead, which clears the refusal on any store. A path that cannot be read for another reason, such as a permission error, is treated as a live checkout. Archon never repairs the row itself.
+**Registered checkout not found:** `Project "<name>" is registered at <path>, which cannot be found` means a project owning one of this checkout's remotes is stored at a path that does not exist. Archon cannot tell a deleted checkout from one on a volume that is not mounted, so the refusal names every way out. If the volume is unmounted, mount it and retry. If the path was a linked worktree an older version registered and this is the same project, move it with `archon project move --project "<name>" --path <primary-checkout-path>` to a checkout that stays, normally the primary checkout: that serves every worktree of the repository. Moving it to another worktree repeats the problem once that worktree is removed. When it is another project that shares one of this checkout's remotes, such as a fork's upstream, remove it with `/remove-project "<name>"` and register again. Both work on the server's database; a CLI install that uses the file store (`store: files`) has neither, so restore a checkout of that project at the registered path instead, which clears the refusal on any store. A path that cannot be read for another reason, such as a permission error, is treated as a live checkout. Archon never repairs the row itself.
 
 **Ownership errors:** Older registrations or manually changed worktrees can still produce the ownership errors above. Inspect `git worktree list` from the registered checkout and the checkout named in the error. Preserve in-progress work and use the registered checkout's worktree. Only remove an obsolete worktree from its owning checkout after confirming it is no longer needed. Archon refuses to adopt worktrees from another clone.
 
@@ -468,7 +468,7 @@ A legacy GitLab project whose registered name has more than two segments (for ex
 
 Restoring the original checkout at its saved path preserves that storage root. Archon refuses automatic repair when it cannot preserve the root.
 
-If you must move the checkout, identify and back up the existing storage root **before** using `/update-project`. Work out the destination root from the new checkout's basename and migrate the existing state, artifacts and logs there as part of the move. Do not overwrite another project's storage at that destination. A path update alone does not move storage: changing the basename can hide the existing state or select a root already used by another project. Keep the original storage until you have verified the recovered project can see its state and history.
+A move (`archon project move`, or `projectMove`) is refused with `storage_would_move` when the new checkout's basename would select another storage root, so a project cannot lose sight of its state that way. To move the checkout, keep its directory name; to change the name, remove the project and register it again, which starts it with new storage.
 
 ## Chat Says the Working Directory No Longer Exists
 
@@ -515,13 +515,14 @@ is not absolute before using that path for Git or removing environments. The err
 names the project and gives a recovery command. Changing the invocation directory
 does not repair the registration.
 
-In Archon chat, supply the project's actual absolute path:
+Move the project to its actual absolute path:
 
-```text
-/update-project "my-project" /absolute/path/to/project
+```bash
+archon project move --project "my-project" --path /absolute/path/to/project
 ```
 
-For a legacy relative path, the repair decides the replacement the way a new
+In chat, ask the assistant to move the project (its `projectMove` tool), or call
+`POST /api/project/move`. The repair decides the replacement the way a new
 registration would, keeping the project's kind: a path inside a git repository as the
 repository at its root, and a path in no repository is refused for a repository
 project. It refuses a path another project already holds, and a path that would move

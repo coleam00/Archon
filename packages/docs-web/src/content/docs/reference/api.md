@@ -113,7 +113,11 @@ curl -X POST http://localhost:3090/api/conversations \
   -d '{"codebaseId": "your-codebase-id"}'
 ```
 
-Returns the created conversation with its `conversationId`.
+Returns the created conversation as `{ conversationId, id }`.
+
+A conversation has two ids. `conversationId` (`platform_conversation_id` in a listed row) is
+its platform id: the `{id}` in every `/api/conversations/{id}` path. `id` is its record id, which [starting a run](#start-a-run) takes as `conversation`. `GET
+/api/conversations` lists both for each conversation.
 
 ### Send a Message
 
@@ -170,6 +174,7 @@ Performs a soft delete -- the conversation is hidden but not destroyed.
 | GET | `/api/codebases/{id}` | Get a single codebase |
 | POST | `/api/project/add` | Register a project from `{ url }`, a repository to clone as a managed checkout, or `{ path, folder?, name? }`, a local directory to register in place (absolute, or starting with `~`); either takes `baseBranch`. The same operation as [`archon project add`](/reference/cli/#project-add), with the same checks. 200 with `{ project: { id, name, kind, key, path }, registered }`, where `registered` is false when it was already registered and nothing changed; a refusal otherwise, as below |
 | POST | `/api/project/rename` | Rename a project from `{ project, name }`; `project` is its ID or exact name. The same operation as [`archon project rename`](/reference/cli/#project-rename). 200 with `{ project: { id, name } }`; a refusal otherwise, as below |
+| POST | `/api/project/move` | Move a project to another checkout path from `{ project, path }`; `project` is its ID or exact name, and `path` is absolute or starts with `~`. The same operation as [`archon project move`](/reference/cli/#project-move), with the same checks. 200 with `{ project: { id, name, path }, previousPath, moved }`, where `moved` is false when the project already was at the path; a refusal otherwise, as below |
 | POST | `/api/project/set` | Set a registered project's base branch from `{ project, baseBranch }`, or clear it to follow the remote default from `{ project, clearBaseBranch: true }`; `project` is its ID or exact name. The same operation as [`archon project set`](/reference/cli/#project-set), with the same checks: a folder project, an invalid branch name, or a branch the reachable remote lacks is refused with 400 and nothing written. 200 with `{ project: { id, name }, baseBranch }`; a refusal otherwise, as below |
 | POST | `/api/project/remove` | Remove a project from `{ project, force? }`: its worktrees, the registration, and the clone when Archon manages it. The same operation as [`archon project remove`](/reference/cli/#project-remove), refused in the same cases, each by its code. `force: true` skips the holder checks and the other-checkout refusal, and removes the managed clone with anything inside it; active containers and a worktree Git would refuse to remove still keep the project. 200 with `{ removed: { id, name } }`; a refusal otherwise, as below |
 | GET | `/api/codebases/{id}/environments` | List isolation environments for a codebase |
@@ -225,6 +230,14 @@ curl -X POST http://localhost:3090/api/project/rename \
 
 The name is trimmed and must be 1 to 255 characters. A name another project already uses is refused with `name_taken`, and a name that would change where Archon stores the project's worktrees, state, logs and artifacts with `storage_would_move`. Repository state, logs and artifacts use the `owner/repo` name when supplied, otherwise `_local/<directory name>`; folder storage uses the slug of its name. Default worktree locations also use repository identity, which can come from the checkout path. A configured repo-local `worktree.path` instead anchors worktrees to the checkout. Rename checks the actual storage and worktree locations and succeeds only when they stay unchanged. The Web UI renames from the project's **More actions** menu or by double-clicking its name.
 
+```bash
+curl -X POST http://localhost:3090/api/project/move \
+  -H "Content-Type: application/json" \
+  -d '{"project": "widget", "path": "/srv/widget"}'
+```
+
+A move decides where the path lands the way registration does, keeping the project's kind: a repository project lands on the root of the git repository the path is in, and a path in no repository is refused with `not_a_repository`. A path that does not exist is refused with `path_missing`, a checkout another project holds with `path_held`, and a path that would change where Archon stores the project's worktrees, state, logs and artifacts with `storage_would_move`. A move also repairs a row an older version stored with a relative path.
+
 ### Set a base branch, or remove a project
 
 ```bash
@@ -236,7 +249,7 @@ curl -X POST http://localhost:3090/api/project/remove \
   -d '{"project": "acme/widget"}'
 ```
 
-The four project operations answer a refusal as `{ error, refusal: { code, message, ... } }`, with the codes [`archon project add`, `rename`, `set` and `remove`](/reference/cli/#project-remove) list. Only the operator or an admin may call them; anyone else gets `403` with `not_permitted` before the project is read (see [Who can use each operator operation](/reference/security/#who-can-use-each-operator-operation)), and `503` when the caller cannot be looked up. The status follows the code: `404` for `unknown_project`; `400` for `project_ambiguous` (with `candidates`, each `{ id, name }`), `not_a_repository`, `registration_refused`, `base_branch_invalid`, `base_branch_not_found` and `input_invalid`; `409` for a rename refused with `name_taken` or `storage_would_move`, and when the project is kept and a retry finishes the removal once the conflict is resolved (`checkouts_held`, `clone_holds_other_checkouts`, `clone_path_unreadable`, `active_containers`, `active_worktrees`, `registration_changed`; the last three can come after the worktrees were removed, when the project changed during the removal); and `500` with a refusal when the operator must act: Git could not say whether the path to register is a repository (`kind_detection_failed`, nothing registered), or part of the removal was done or could not be done (`worktree_cleanup_failed`, `workspace_retained`), where the message says what was already removed, or which managed clone path to remove by hand. A `500` without `refusal` is a failure of Archon's own.
+The five project operations answer a refusal as `{ error, refusal: { code, message, ... } }`, with the codes [`archon project add`, `rename`, `move`, `set` and `remove`](/reference/cli/#project-remove) list. Only the operator or an admin may call them; anyone else gets `403` with `not_permitted` before the project is read (see [Who can use each operator operation](/reference/security/#who-can-use-each-operator-operation)), and `503` when the caller cannot be looked up. The status follows the code: `404` for `unknown_project`; `400` for `project_ambiguous` (with `candidates`, each `{ id, name }`), `not_a_repository`, `path_missing`, `registration_refused`, `base_branch_invalid`, `base_branch_not_found` and `input_invalid`; `409` for a rename refused with `name_taken` or `storage_would_move`, a move refused with `path_held` or `storage_would_move`, and when the project is kept and a retry finishes the removal once the conflict is resolved (`checkouts_held`, `clone_holds_other_checkouts`, `clone_path_unreadable`, `active_containers`, `active_worktrees`, `registration_changed`; the last three can come after the worktrees were removed, when the project changed during the removal); and `500` with a refusal when the operator must act: Git could not say whether the path to register or move to is a repository (`kind_detection_failed`, nothing changed), or part of the removal was done or could not be done (`worktree_cleanup_failed`, `workspace_retained`), where the message says what was already removed, or which managed clone path to remove by hand. A `500` without `refusal` is a failure of Archon's own.
 
 Removal does not remove containers or volumes. Run `archon isolation cleanup --days 0` to remove eligible containers, then retry. Cleanup preserves containers owned by resumable runs; release those runs before cleanup.
 
@@ -361,6 +374,15 @@ self-hosted setup) as the install operator user, the same user `archon workflow 
 that machine (`ARCHON_USER_ID`, else `$USER`). On an install with distinct users (web auth, or a
 proxy identity header), a caller nobody identified starts nothing (`not_permitted`). Nothing is uploaded: a workflow that reads a file takes it
 as a declared input, sent as the file's content.
+
+`conversation` names an Archon conversation by its record id: the `id` that [creating or
+listing conversations](#create-a-conversation) returns, not the platform id in
+`/api/conversations/{id}` paths. The run is recorded on it and
+streams into it on its platform, as a run started from that chat does: a web chat sees it through
+a hidden worker conversation, with its progress and result in the chat; a chat plugin's thread
+gets it in the thread. A conversation that does not exist, or that the caller cannot reach, is
+refused `not_permitted`. On a platform this server does not host, the run fails with exit
+reason `launch_failed` and says why. Without it the run belongs to no conversation.
 
 The answer names the run once its start was admitted or queued:
 
@@ -521,7 +543,7 @@ started it, whichever surface answered; a container run is the exception, and th
 | GET | `/api/items` | Read the [item](/reference/cli/#items) named by `key` in `project`: its runs, open waits, open questions, answers with rulings, links, and its end while it holds, as `archon workflow runs --item --json` prints them; 404 with `{ error }` when nothing has named the key. `project` takes a registered project's project id, project name or project key. A project nothing matches is refused as the item operations refuse it, `{ error, refusal: { code, message, ... } }`: **404** for `unknown_project`, so a mistyped project never reads as no item; **400** for `project_ambiguous`, with `candidates` |
 | GET | `/api/items/window` | A page of the project's items with a run started in a window, as `archon workflow items --json` prints it: `{ window, items, next }`. Takes `project`, and either `since`/`until` (`archon metrics` syntax, default the last 30 days) or the `after` cursor a page returned, and `limit` (1 to 100, default 20). `states=<state,...>` keeps only the items whose `standing.state` is one of them, and `pack=<key>` only the items that count for that pack (`standing.pack`). With either, every item of the window is placed, the page comes most recently active first, and the answer carries `totals`, a count per state for the window (of that pack, when named); without them `totals` is null. The cursor carries neither, so name them on every page. Each page of such a read places every item of the window again, so `all=true` answers every item of the window at once, with `next` null; it is refused with `after` or `limit`. `project` is refused as on `GET /api/items`: **404** `unknown_project`, **400** `project_ambiguous`. 400 with `{ error }` for a malformed window or limit, `all=true` with `after` or `limit`, or a cursor that is not one this read returned or is for another project |
 | POST | `/api/item/change-record` | Record the [change](/reference/cli/#item-change-record) proposed for an item, such as its pull request URL, from `{ project, item, change }`. Writes the item if nothing named it yet; recording again replaces it. 200 with `{ change, recordedAt, fromRun }`, as `archon item change-record --json` prints it; a refusal otherwise, as below |
-| POST | `/api/item/merge-record` | Record that an item's change [merged](/reference/cli/#item-merge-record), from `{ project, item, change, at, commit? }`. Recorded once: a second report keeps the first. Never writes an item. 200 with `{ merge, recorded }`, as `archon item merge-record --json` prints it, `recorded` false when the item already carried a merge; a refusal otherwise, as below |
+| POST | `/api/item/merge-record` | Record that an item's change [merged](/reference/cli/#item-merge-record), from `{ project, item, change, at, commit?, branch? }`. Recorded once: a second report keeps the first. Never writes an item. With `branch`, also records it as the item's landing when the item has none. 200 with `{ merge, recorded, outcome? }`, as `archon item merge-record --json` prints it, `recorded` false when the item already carried a merge, `outcome` only with `branch`; a refusal otherwise, as below |
 | POST | `/api/ruling/record` | Record a [ruling](/reference/cli/#ruling) on an item, from `{ project, item, text }`: a decision made without a question, which every later read of the item shows with the answers. Writes the item if nothing named it yet. 200 with `{ ruling, item, unreached }`, as `archon ruling record --json` prints it: `unreached` lists each start already waiting on the item that a trigger receipt caused before the ruling, and so runs without it. A refusal otherwise, as below |
 | POST | `/api/landing/record` | Record the [branch an item's change lands on](/reference/cli/#landing), from `{ project, item, branch, from? }`, first creating it on the project's remote from `from` when it is given. Writes the item if nothing named it yet. 200 with `{ landing, item, create }`, as `archon landing record --json` prints it. A refusal otherwise, as below |
 | POST | `/api/ruling/withdraw` | Withdraw a ruling by its id, from `{ ruling }`. The ruling stays in the item read with `withdrawn` set. 200 with `{ ruling, item, unreached }`, as `archon ruling withdraw --json` prints it, `unreached` naming the waiting starts caused after the ruling was recorded and before it was withdrawn, which still carry it. A refusal otherwise, as below |
@@ -587,7 +609,7 @@ it has no starter).
 change-record` and `item merge-record` call, and refuse the same way: 404 for `unknown_project`,
 and for a merge `unknown_item` (a merge never writes an item); 400 for `project_ambiguous` and
 `input_invalid` (a `change` that is empty or over 2048 characters, an `at` without an offset, or
-a `commit` that is not a full lowercase hash included); 403 for `not_permitted` (a signed-in
+a `commit` that is not a full lowercase hash, or a `branch` that is not a valid branch name included); 403 for `not_permitted` (a signed-in
 user who is not an admin).
 
 `POST /api/ruling/record` and `POST /api/ruling/withdraw` are the operations `archon ruling record`

@@ -409,9 +409,11 @@ async function triggerExecute(
     requestId: args[0],
     hostId: options.host,
     host,
-    createPlatform: ({ origin }) => {
-      const conversationDbId = origin?.conversationId;
-      return new CLIAdapter({
+    // The CLI's own drain prints to the terminal and keeps the run's messages in the
+    // conversation it names, whatever platform that conversation is on.
+    createDelivery: async (run, conversationId) => {
+      const conversationDbId = run.conversation_id;
+      const platform = new CLIAdapter({
         recordMessage: conversationDbId
           ? async (_id, message, metadata): Promise<void> => {
               await host.records.messages.addMessage(
@@ -423,6 +425,7 @@ async function triggerExecute(
             }
           : undefined,
       });
+      return { platform, conversationId, run };
     },
     guardOwnedRun: owned =>
       registerOwnedRunTermination({

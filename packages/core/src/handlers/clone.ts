@@ -44,7 +44,7 @@ import {
   findCodebaseForCheckoutPath,
   repositoryRegistrationPath,
 } from '../services/codebase-checkout-resolver';
-import { assertAbsoluteDefaultCwd } from '../utils/codebase-path';
+import { assertAbsoluteDefaultCwd, moveProjectRemedy } from '../utils/codebase-path';
 import {
   allocateProjectName,
   type ProjectIdentity,
@@ -419,7 +419,7 @@ async function reuseRegisteredCheckout(
   if (missing) {
     if (!identity || !isManaged)
       throw new ProjectRegistrationError(
-        `Project "${existing.name}" checkout is missing at ${existing.default_cwd}. Restore that checkout or repair its path with /update-project.`
+        `Project "${existing.name}" checkout is missing at ${existing.default_cwd}. Restore that checkout, or move the project: ${moveProjectRemedy(existing.name)}.`
       );
     const remoteUrl = existing.repository_url ?? workingUrl;
     await assertSavedCheckoutRemote(existing.default_cwd, remoteUrl, managedSource);

@@ -255,7 +255,7 @@ export function runOperatorConformance(
         '../workflows/store-adapter'
       );
       const { triggerRetryDeps } = await import('./trigger-retry');
-      const { createCodebase, renameCodebase } = await import('../db/codebases');
+      const { createCodebase, moveCodebase, renameCodebase } = await import('../db/codebases');
       const { deleteProject } = await import('./project-delete');
       const namedCredentials = await import('../db/named-credentials');
       const { createSqlWorkflowHost } = await import('../workflows/sql-host');
@@ -275,7 +275,12 @@ export function runOperatorConformance(
         queue: operatorAttentionQueue(store, records.isolation),
         operations: createSqlWorkflowOperations(store, records),
         roleOf: async userId => (await records.users.getUserById(userId))?.role,
-        projects: { codebases: records.codebases, renameProject: renameCodebase, deleteProject },
+        projects: {
+          codebases: records.codebases,
+          renameProject: renameCodebase,
+          moveProject: moveCodebase,
+          deleteProject,
+        },
         // No surface starts what a retry writes here; its host's drain would.
         ...triggerRetryDeps({ deps: { ...createWorkflowDeps(), store }, records }),
         runTargets: { store, codebases: records.codebases },
@@ -321,6 +326,7 @@ export function runOperatorConformance(
               if (user === null) throw new Error('The conformance operator was not created.');
               return user.id;
             },
+            distinctUsers: () => true,
           }
         ),
         // The store's real claim of the run, so a lost claim is a real conflict; nothing

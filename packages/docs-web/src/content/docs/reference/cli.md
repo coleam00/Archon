@@ -791,7 +791,7 @@ When the completed run's end caused a start that was refused before launch, the 
 | `--container` | Run a **folder project** inside an overlay-isolated Docker container instead of in place (writes land in an overlay, not the live root, until the run's [write-back attention wait](/guides/container-isolation/#running) is answered `apply` and the run resumes). Folder-only; a repo project refuses it. Requires the runner image (`bun run build:runner-image`); a host that cannot reach Docker, or lacks the image, refuses the start (`refused`, reason `container_unavailable`). Normal pauses `docker stop` the container; `workflow answer --ref` records the decision, and `workflow resume` rediscovers and restarts it after resume admission. Failed resume setup marks the run failed. Failed setup or suspension can leave its container running and consuming resources; see [Pause economics](/guides/container-isolation/#pause-economics). See the [Container isolation guide](/guides/container-isolation/) and [configuration](/reference/configuration/#container-isolation-folder-projects). |
 | `--adopt <run-id>` | Start a new run adopting an ended run's estate, with `adopted_from_run_id` provenance and `$ADOPTED_RUN_DIR` access. Reuse its recorded worktree when it survives, or check out its surviving branch in a new worktree. If the prior run explicitly released its clean worktree and no branch survives, fall back to `fresh-worktree` instead of promising the exact prior checkout. While another live run holds the reused worktree, a workflow that writes to its checkout does not start in it; one that declares `mutates_checkout: false` runs beside the holder. Inherits its recorded AI configuration; conflicting AI config or model overrides are refused. Takes no `--branch`, `--from`, `--base`, `--no-worktree` or `--container`. For repository adoption, a workflow that disables worktrees has no worktree or branch estate to inherit, so the run is refused: drop the adoption or choose a worktree-isolated workflow. Folder projects adopt in place for provenance and artifact references even when `worktree.enabled` is false. A unique run-id prefix resolves within the project; a run that cannot be continued (unknown, ambiguous, still live, or its checkout gone) is refused as `continuation_refused`. Adoption never infers a run from workflow name or prompt text. |
 | `--supersedes <run-id>` | Start in a fresh estate while recording that this run replaces an ended prior run, by full id or unique prefix within the project. Unlike `--adopt`, it inherits no checkout, and the two cannot be combined. When it names the same workflow as the superseded run, it starts from the inputs that run recorded: each `--input` or `--input-file` replaces the input it names and adds one the record lacks, so a rerun that changes one input passes only that one. When it names a different workflow, it takes only the inputs typed for it. To start a stopped run again from its record alone, with its workflow, message, inputs, definitions source, item and checkout hand-off, use [`workflow restart`](#workflow-restart). |
-| `--conversation <id>` | The run's conversation id, to correlate the run with the caller's own. Without it the run gets one of its own. |
+| `--conversation <id>` | Record the run on this Archon conversation, named by its record id: the `id` field that [`GET /api/conversations`](/reference/api/#create-a-conversation) lists, not its platform id (`platform_conversation_id`). No CLI command lists conversations. The run keeps its messages there, its `persist_session` nodes use that conversation's [scope](/reference/workflow-language/#scope), and when a server runs the start it streams into that conversation on its platform: in web chat through a hidden worker conversation whose progress and result show in the chat. A conversation that does not exist, or that you cannot reach, is refused (`not_permitted`). Without it the run belongs to no conversation. |
 | `--no-follow` | Return once the start is admitted or queued, instead of following the run to its end. |
 | `--no-queue` | Refuse the start, rather than queue it, when another run holds its slot, checkout or item. |
 | `--data-file <path\|->` | In place of the flags above: the input as one JSON object, from a file or stdin (`-`), with the input names in camelCase (`workflow`, `project`, `inputs`, `configFromRun`, `noWorktree` and the rest). `inputs` and `model` are objects; `config` is an inline config layer, not a path. |
@@ -2212,7 +2212,8 @@ the merge itself. A workflow script records its own item's merge with `recordMer
 
 ```bash
 archon item merge-record --project acme/web --item issue-42 \
-  --change https://github.com/acme/web/pull/12 --at 2026-11-02T10:00:00Z --commit <sha> --json
+  --change https://github.com/acme/web/pull/12 --at 2026-11-02T10:00:00Z --commit <sha> \
+  [--branch main] --json
 archon item merge-record --data-file <path|-> [--json]
 ```
 
@@ -2220,7 +2221,7 @@ archon item merge-record --data-file <path|-> [--json]
 ([`POST /api/item/merge-record`](/reference/api/)) reach the same `itemMergeRecord` entry,
 take the same input and give the same result and refusals. It takes no positional and no
 `--chat-project-id`: it names its project itself. `--data-file` takes the same input as JSON:
-`{ "project", "item", "change", "at", "commit" }`. Only the operator or an admin may record a
+`{ "project", "item", "change", "at", "commit", "branch" }`. Only the operator or an admin may record a
 merge.
 
 | Flag | Effect |
@@ -2230,20 +2231,25 @@ merge.
 | `--change <ref>` | The merged change as the forge names it, such as its pull request URL; 1 to 2048 characters, never parsed |
 | `--at <ISO time>` | When the forge says it merged, with an offset |
 | `--commit <sha>` | The merge commit, a full lowercase hash, when the forge reported one |
-| `--json` | Print `{ ok: true, merge, recorded }`, or `{ ok: false, refusal: { code, message } }` |
+| `--branch <name>` | The branch the change landed on, recorded as the item's [landing branch](#landing) when it has none |
+| `--json` | Print `{ ok: true, merge, recorded, outcome }`, or `{ ok: false, refusal: { code, message } }`; `outcome` only with `--branch` |
 
 The fact is recorded once. A second report keeps the first and prints it with
 `recorded: false`, so a caller can see a different `change`. Called from inside a workflow
 node, it records the node's run and node as `fromRun`. A refusal exits 2: `unknown_item` for a
 key nothing has named in the project (a merge never creates an item), `unknown_project`,
 `project_ambiguous` for a project name several projects share, and `input_invalid` for a
-malformed flag. Every later item read carries the fact as `merged`, and
+malformed flag or a `--branch` that is not a valid branch name. Every later item read carries the fact as `merged`, and
 [`workflow attention`](#workflow-attention) no longer lists the item as stopped, whatever its
-runs did before or after the merge. It records only the merge: an item's landing branch stays
-as it was, or absent. It needs the database store.
+runs did before or after the merge. Without `--branch` it records only the merge: an item's
+landing branch stays as it was, or absent. With `--branch` it also records that branch as the
+landing when the item has none, never replacing one, and `outcome` says what was written:
+`recorded` (the merge and the landing), `landing_kept` (the merge; the item's landing stays),
+or `already_recorded` (nothing: the item already had this merge and a landing, or a merge of
+another change). It needs the database store.
 
 A run that merges through [`archon forge pr.merge`](/reference/forge/#workflow-host-integration-and-audit)
-records the merge on its item by itself (`via: forge`) when the forge plugin reports the
+records the merge on its item by itself, through this entry with `--branch` (`via: forge`), when the forge plugin reports the
 merge time (`merged_at`), so a later `item merge-record` for that item keeps the forge's
 record. So does one the forge refuses because the pull request is already merged, from the
 facts of the earlier merge the refusal carries. An item that already has a merge keeps it;
@@ -4307,7 +4313,7 @@ archon project list          # ID, KIND, NAME, KEY and PATH per project
 archon project list --json   # { "projects": [ { ...project row, "key" } ] }
 ```
 
-`key` is the value `workflow attention --project` and `archon state --project` accept. A credential in `repository_url` is shown as `***`. The list is read-only; register a project with [`project add`](#project-add), rename it with [`project rename`](#project-rename), change its base branch with [`project set`](#project-set), and remove it with [`project remove`](#project-remove).
+`key` is the value `workflow attention --project` and `archon state --project` accept. A credential in `repository_url` is shown as `***`. The list is read-only; register a project with [`project add`](#project-add), rename it with [`project rename`](#project-rename), move it with [`project move`](#project-move), change its base branch with [`project set`](#project-set), and remove it with [`project remove`](#project-remove).
 
 ### `project add`
 
@@ -4328,6 +4334,15 @@ archon project add --path . --json                     # { "ok": true, "project"
 
 ```bash
 archon project rename --project widget --name widget-api --json   # { "ok": true, "project": { "id", "name" } }
+```
+
+### `project move`
+
+`archon project move --project <id|name> --path <path>` moves a registered project to another checkout path, keeping its ID, kind and history. The path is canonicalized as registration canonicalizes it and must exist; a relative path resolves against `--cwd`. A repository project lands on the root of the git repository the path is in, and a folder project on the path itself. It refuses a path in no git repository for a repository project (`not_a_repository`), a checkout another project holds (`path_held`), and a path that would move the project's worktrees, state, logs or artifacts (`storage_would_move`). A project registered by a plain name keeps its storage under its checkout's directory name, so a move keeps that name; to change it, remove the project and register it again. A path the project already has changes nothing (`moved: false`). It also repairs a project an older version stored with a relative path. `POST /api/project/move` is the same operation.
+
+```bash
+archon project move --project widget --path ~/src/widget
+archon project move --project <project-id> --path /srv/widget --json   # { "ok": true, "project": { "id", "name", "path" }, "previousPath": "...", "moved": true }
 ```
 
 ### `project config`
@@ -4359,7 +4374,7 @@ archon project remove --project acme/widget
 archon project remove --project <project-id> --force --json   # { "ok": true, "removed": { "id", "name" } }
 ```
 
-`project rename`, `project set` and `project remove` match the project by ID, then by exact name. `--data-file <path|->` reads the operation's JSON input instead of the flags, from a file or, for `-`, from stdin: `{ "path": "<dir>", "folder": true }` or `{ "url": "<url>" }` for `project add`, `{ "project": "<id|name>", "name": "<name>" }` for `project rename`, `{ "project": "<id|name>", "baseBranch": "<name>" }` or `{ "project": "<id|name>", "clearBaseBranch": true }` for `project set`, and `{ "project": "<id|name>", "force": true }` for `project remove`; see [Operator operation input](#operator-operation-input) for how its keys relate to the flags.
+`project rename`, `project move`, `project set` and `project remove` match the project by ID, then by exact name. `--data-file <path|->` reads the operation's JSON input instead of the flags, from a file or, for `-`, from stdin: `{ "path": "<dir>", "folder": true }` or `{ "url": "<url>" }` for `project add`, `{ "project": "<id|name>", "name": "<name>" }` for `project rename`, `{ "project": "<id|name>", "path": "<dir>" }` for `project move`, `{ "project": "<id|name>", "baseBranch": "<name>" }` or `{ "project": "<id|name>", "clearBaseBranch": true }` for `project set`, and `{ "project": "<id|name>", "force": true }` for `project remove`; see [Operator operation input](#operator-operation-input) for how its keys relate to the flags.
 
 `--json` prints `{ ok: true, ...result }`. A refusal exits `2` and prints `{ ok: false, refusal: { code, message, ... } }`; scripts branch on `code`, never on `message`:
 
@@ -4368,11 +4383,13 @@ archon project remove --project <project-id> --force --json   # { "ok": true, "r
 | `not_permitted` | The caller may not register or change projects: only the operator or an admin may ([Who can use each operator operation](/reference/security/#who-can-use-each-operator-operation)). The CLI always acts as the operator, so it sees this code only from the API |
 | `unknown_project` | No registered project has this ID or name |
 | `project_ambiguous` | Several projects share the name; `candidates` lists each `{ id, name }`, to name one by ID |
-| `not_a_repository` | `project add`: the path is in no git repository and `--folder` was not given; nothing is registered |
-| `registration_refused` | `project add`: registration refused the URL, the path, or the checkout there, such as a missing directory, `--folder` on a repository registration, or a second clone of a registered remote |
-| `kind_detection_failed` | `project add`: Git could not say whether the path is a repository (is git installed and the path readable?); nothing is registered |
+| `not_a_repository` | `project add`: the path is in no git repository and `--folder` was not given; nothing is registered. `project move`: a repository project's new path is in no git repository |
+| `path_missing` | `project move`: the path does not exist |
+| `path_held` | `project move`: another project holds the checkout; remove one of them, or choose a path no project holds |
+| `registration_refused` | `project add` and `project move`: registration refused the URL, the path, or the checkout there, such as a missing directory, `--folder` on a repository registration, or a second clone of a registered remote |
+| `kind_detection_failed` | `project add` and `project move`: Git could not say whether the path is a repository (is git installed and the path readable?); nothing is changed |
 | `name_taken` | `project rename`: another project has the name |
-| `storage_would_move` | `project rename`: the name would move the project's storage |
+| `storage_would_move` | `project rename` or `project move`: the name or path would move the project's storage or worktrees |
 | `base_branch_invalid` | A folder project has no base branch, or the name is not a valid branch name |
 | `base_branch_not_found` | The project's reachable remote does not advertise the branch |
 | `checkouts_held` | Nothing removed: a run of the project is not terminal, wherever it works; a waiting start, or open asks or waits, hold one of its worktrees; or a run works in its managed clone. `--force` removes it anyway |
@@ -4385,7 +4402,7 @@ archon project remove --project <project-id> --force --json   # { "ok": true, "r
 | `workspace_retained` | The registration is gone but the managed clone could not be removed from disk; the message names the path |
 | `input_invalid` | The input does not match the operation's schema, such as both `baseBranch` and `clearBaseBranch`, or neither, both `url` and `path`, or a relative `path` in `--data-file` input |
 
-Exit `1` is a usage error (`{ ok: false, error }`), such as a positional or both `--data-file` and an input flag, or a failure of Archon's own. Rename and removal read the database directly, so an install with `store: files` refuses `project rename` and `project remove` with exit `1` and keeps the project.
+Exit `1` is a usage error (`{ ok: false, error }`), such as a positional or both `--data-file` and an input flag, or a failure of Archon's own. Rename, move and removal read the database directly, so an install with `store: files` refuses `project rename`, `project move` and `project remove` with exit `1` and keeps the project.
 
 ### state
 
@@ -4968,7 +4985,7 @@ a warning log, because no other report names it.
 
 ## Working directory
 
-The CLI starts from `--cwd`, or the current directory. A subdirectory such as `/repo/packages/cli` resolves to the nearest git repository root, `/repo`. A nested repository resolves as its own codebase; register it with [`project add`](#project-add). Linked worktrees resolve to their registered source codebase: a first registration from a linked worktree records the repository's primary checkout, so every worktree of that repository, including ones created later, resolves to the same project while the run still executes in the worktree it was started from. Registration, and its preview, read the primary checkout's settings, such as `worktree.remote`, as worktree creation for the project does; an in-place `--no-worktree` run can resolve its remote and base branch from its own checkout. When Git cannot name the primary checkout, as for a worktree whose repository was created with `--separate-git-dir`, the worktree's own path is recorded. A project an older version registered at a linked worktree still serves that worktree's siblings, through their shared Git directory, while the registered worktree exists. Once it is removed, Git keeps no link from the row to the repository, so registration matches it by remote: a registered checkout that cannot be found at its path and owns any remote of this checkout, selected or not, refuses registration. A deleted checkout and one on an unmounted volume look the same, so the refusal names every way out: mount the volume and retry; `/update-project` to a checkout that stays, normally the primary checkout, when it is this project; or `/remove-project` when it is another project that shares a remote, such as a fork's upstream. With the file store (`store: files`) neither command is available: restore a checkout of that project at the registered path instead. A path that cannot be read for another reason is treated as a live checkout. A removed row with no recorded remote cannot be matched, and a repository with no remote registers a second project. Ordinary subdirectories of registered folder projects continue to resolve to the registered folder. An exact folder registration wins over git detection. `project add --folder` retains the supplied directory rather than selecting a surrounding git root. Linked Git worktrees do not inherit a folder registration from the primary checkout. Listing commands do not register projects.
+The CLI starts from `--cwd`, or the current directory. A subdirectory such as `/repo/packages/cli` resolves to the nearest git repository root, `/repo`. A nested repository resolves as its own codebase; register it with [`project add`](#project-add). Linked worktrees resolve to their registered source codebase: a first registration from a linked worktree records the repository's primary checkout, so every worktree of that repository, including ones created later, resolves to the same project while the run still executes in the worktree it was started from. Registration, and its preview, read the primary checkout's settings, such as `worktree.remote`, as worktree creation for the project does; an in-place `--no-worktree` run can resolve its remote and base branch from its own checkout. When Git cannot name the primary checkout, as for a worktree whose repository was created with `--separate-git-dir`, the worktree's own path is recorded. A project an older version registered at a linked worktree still serves that worktree's siblings, through their shared Git directory, while the registered worktree exists. Once it is removed, Git keeps no link from the row to the repository, so registration matches it by remote: a registered checkout that cannot be found at its path and owns any remote of this checkout, selected or not, refuses registration. A deleted checkout and one on an unmounted volume look the same, so the refusal names every way out: mount the volume and retry; [`project move`](#project-move) to a checkout that stays, normally the primary checkout, when it is this project; or `/remove-project` when it is another project that shares a remote, such as a fork's upstream. With the file store (`store: files`) neither is available: restore a checkout of that project at the registered path instead. A path that cannot be read for another reason is treated as a live checkout. A removed row with no recorded remote cannot be matched, and a repository with no remote registers a second project. Ordinary subdirectories of registered folder projects continue to resolve to the registered folder. An exact folder registration wins over git detection. `project add --folder` retains the supplied directory rather than selecting a surrounding git root. Linked Git worktrees do not inherit a folder registration from the primary checkout. Listing commands do not register projects.
 
 Registering a second clone of an already-registered remote is refused with the registered project's path; use worktrees (`--branch`) for parallel checkouts.
 
@@ -4986,10 +5003,11 @@ When using `--branch`, workflows run inside the worktree directory.
 > **Commands and workflows load from the project's checkout at runtime.** A CLI run reads the registered checkout directly from disk, including uncommitted changes, and `workflow dry-run` the directory it runs in. The server uses the registered project's saved checkout path, including an existing local checkout or a subdirectory of it. A new webhook registration creates a managed clone at `~/.archon/workspaces/owner/repo/source/`, or at a suffixed path such as `owner/repo-2/source/` when that project name is taken; commit and push edits from another checkout so that clone can receive them when it syncs. Existing-registration webhook readiness skips sync to preserve local changes. Worktree runs use files in their worktree.
 
 Legacy registrations with a relative stored project path fail with a project-named
-error. Repair it in Archon chat with
-`/update-project "project-name" /absolute/path/to/project`; changing the CLI's
-working directory does not repair the stored path. Repair refuses a replacement
-path that another project holds or that would move managed storage or worktrees.
+error. Repair it by moving the project to its checkout:
+`archon project move --project "project-name" --path /absolute/path/to/project`
+(or `projectMove` from chat or the API); changing the CLI's working directory does
+not repair the stored path. A move refuses a path that another project holds or
+that would move managed storage or worktrees.
 A successful repair preserves the existing project's identity and history. See
 [Stored project path is relative](/reference/troubleshooting/#stored-project-path-is-relative)
 for recovery details.

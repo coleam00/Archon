@@ -19,13 +19,12 @@ These commands are handled deterministically by the orchestrator — they always
 
 ## Project Management
 
-Chat registers and renames a project through the `projectAdd` and `projectRename` tools on providers with native tools; elsewhere, use [`archon project add`](/reference/cli/#project-add) or the Web UI's **Add Project**.
+Chat registers, renames and moves a project through the `projectAdd`, `projectRename` and `projectMove` tools on providers with native tools; elsewhere, use [`archon project add`](/reference/cli/#project-add) and [`archon project move`](/reference/cli/#project-move), or the Web UI's **Add Project**.
 
 A command that takes `<id|name>` accepts a project id or its exact, case-sensitive name. A name that more than one project shares is refused with the ids of the projects that share it; name one by id.
 
 | Command | Description |
 |---------|-------------|
-| `/update-project <id\|name> <path>` | Update a project's directory path. A project an older version stored with a relative path is repaired the way registration decides a path, keeping its kind; the repair refuses a path another project holds or one that would move its storage or worktrees |
 | `/remove-project <id\|name>` | Remove a project: its worktrees, its registration, and the clone when Archon manages it. Only the operator or an admin may ([Who can use each operator operation](/reference/security/#who-can-use-each-operator-operation)). Refused, with nothing removed, while a run of the project is not terminal, a waiting start or open asks or waits hold one of its worktrees, Git would refuse to remove one of its worktrees (locked, an initialized submodule, uncommitted work, or missing from disk while Git still registers it), or a run works in the managed clone, or the clone holds another registered project or another project's worktree (held or not) |
 | `/setproject <id\|name>` | Bind this conversation to a registered project. Clears any working-directory/worktree override and starts a fresh AI session on the next message (chat history stays visible) |
 | `/detach-project "<current-project-name>"` | Make only this conversation neutral; the project stays registered. Requires the exact, unambiguous current name (quote names containing spaces). Refuses pending/running/paused/resumable failed runs and any attached worktree or container. Resolve runs through the CLI (`archon workflow cancel --run <run-id>` or `archon workflow abandon --run <run-id>`) or the Web UI run controls, and clean the environment through existing isolation controls before retrying. Supported on Web and independently scoped Slack conversations; refuses children with bound parents, forge conversations and ephemeral CLI chat |

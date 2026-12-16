@@ -31,7 +31,7 @@ describe('getOrCreateCodebaseForRepo', () => {
     mockUpdateCodebase.mockClear();
     await expect(
       getOrCreateCodebaseForRepo('https://github.com', 'testuser', 'testrepo')
-    ).rejects.toThrow('/update-project');
+    ).rejects.toThrow('projectMove');
     expect(existing.default_cwd).toBe('/repos/worktrees/old');
     expect(mockUpdateCodebase).not.toHaveBeenCalled();
   });
