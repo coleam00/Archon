@@ -69,6 +69,16 @@ mock.module('@archon/core', () => ({
 
 mockAllWorkflowModules();
 
+const mockGetOrCreateConversation = mock(async () => ({
+  id: 'internal-uuid-123',
+  platform_conversation_id: 'web-test-abc',
+  title: null,
+  created_at: new Date().toISOString(),
+  updated_at: new Date().toISOString(),
+  platform_type: 'web',
+  deleted_at: null,
+  codebase_id: null as string | null,
+}));
 mock.module('@archon/core/db/conversations', () => ({
   bindConversationCheckout: mock(async () => true),
   getConversationCheckoutFor: mock(async () => null),
@@ -77,16 +87,7 @@ mock.module('@archon/core/db/conversations', () => ({
   softDeleteConversation: mockSoftDeleteConversation,
   updateConversationTitle: mockUpdateConversationTitle,
   listConversations: mock(async () => []),
-  getOrCreateConversation: mock(async () => ({
-    id: 'internal-uuid-123',
-    platform_conversation_id: 'web-test-abc',
-    title: null,
-    created_at: new Date().toISOString(),
-    updated_at: new Date().toISOString(),
-    platform_type: 'web',
-    deleted_at: null,
-    codebase_id: null,
-  })),
+  getOrCreateConversation: mockGetOrCreateConversation,
 }));
 
 mock.module('@archon/core/db/isolation-environments', () => ({ withCheckoutRemoval: mock() }));
@@ -290,6 +291,16 @@ describe('POST /api/conversations', () => {
       await new Promise(resolve => setTimeout(resolve, 0));
       const lastCall = mockGenerateAndSetTitle.mock.calls.at(-1);
       expect(lastCall?.[2]).toEqual({ provider: 'codex', options: titleOptions });
+    });
+
+    test("title generation spends the conversation's project credential", async () => {
+      const conversation = await mockGetOrCreateConversation();
+      mockGetOrCreateConversation.mockResolvedValueOnce({ ...conversation, codebase_id: 'cb-1' });
+      mockResolveTitleRequest.mockResolvedValueOnce({ provider: 'claude', options: {} });
+      await send('summarize this repo');
+      await new Promise(resolve => setTimeout(resolve, 0));
+      // generateTitle(conversationId, message, request, cwd, codebaseId)
+      expect(mockGenerateAndSetTitle.mock.calls.at(-1)?.[4]).toBe('cb-1');
     });
 
     test('skips title generation for slash commands', async () => {

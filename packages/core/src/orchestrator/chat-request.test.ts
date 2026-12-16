@@ -312,6 +312,27 @@ describe('chat turn credential delivery', () => {
     expect(titleOptions?.protectedEnvKeys).toEqual(['CLAUDE_CODE_OAUTH_TOKEN']);
   });
 
+  test("an untitled conversation's title spends its project's credential, as the turn does", async () => {
+    mockGetOrCreateConversation.mockImplementation(() =>
+      Promise.resolve(
+        makeConversation({ user_id: 'u-test', title: null, codebase_id: 'codebase-1' })
+      )
+    );
+    mockChosenCredentials.mockResolvedValue([
+      { provider: 'anthropic', cred: { kind: 'api_key', apiKey: 'ant-key' } },
+    ]);
+    await handleMessage(makePlatform(), 'conv-1', 'hello there', {
+      operatorDeps: unusedOperatorDeps,
+      actor: operator,
+    });
+    expect(mockGenerateAndSetTitle).toHaveBeenCalledTimes(1);
+    // One selection for the turn and one for the title, both in the conversation's project.
+    expect(mockSelectCredential.mock.calls).toEqual([
+      ['anthropic', 'project-of-codebase-1'],
+      ['anthropic', 'project-of-codebase-1'],
+    ]);
+  });
+
   test('a broken credential for another vendor neither stops the turn nor reaches it', async () => {
     // A subscription Pi cannot consume makes delivery throw for its vendor; an unusable
     // row would refuse a turn on its vendor. Neither is this Claude turn's vendor.
