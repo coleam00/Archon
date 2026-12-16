@@ -125,6 +125,62 @@ test('the list shows one entry per provider limit, naming each run it holds and 
   );
 });
 
+test('a limit is one per credential, names the credential that ran out and how to switch it', () => {
+  const limited = (
+    id: string,
+    name: string
+  ): Extract<AttentionQueueItem, { kind: 'usage_limit' }> => ({
+    ...base,
+    labels: {},
+    kind: 'usage_limit',
+    ref: id,
+    run: { ...held, id, node: `node-${id}` },
+    resetAt: `2026-11-27T10:00:00.000Z`,
+    provider: 'claude',
+    credential: { vendor: 'anthropic', source: 'archon', name },
+    switchWith: { operation: 'credentialUse', vendor: 'anthropic' },
+  });
+  const blocks = attentionListBlocks([
+    limited('a', 'work'),
+    limited('b', 'personal'),
+    limited('c', 'work'),
+  ]).map(block => block.join('\n'));
+  expect(blocks).toHaveLength(2);
+  const [work, personal] = blocks;
+  expect(work).toContain(
+    "claude usage or rate limit on anthropic credential 'work', holding 2 runs"
+  );
+  expect(personal).toContain("on anthropic credential 'personal', holding 1 run");
+  for (const block of blocks)
+    expect(block).toContain('archon credential use --vendor anthropic --name <name>');
+  expect(attentionItemLines(limited('a', 'work'), 'full').join('\n')).toContain(
+    'archon credential use --vendor anthropic --name <name>'
+  );
+});
+
+test("a limit on the provider's own login says to store a credential before switching", () => {
+  const item: Extract<AttentionQueueItem, { kind: 'usage_limit' }> = {
+    ...base,
+    labels: {},
+    kind: 'usage_limit',
+    ref: 'a',
+    run: { ...held, id: 'a', node: 'node-a' },
+    resetAt: '2026-11-27T10:00:00.000Z',
+    provider: 'claude',
+    credential: { vendor: 'anthropic', source: 'native' },
+    switchWith: { operation: 'credentialUse', vendor: 'anthropic' },
+  };
+  for (const text of [
+    attentionItemLines(item, 'full').join('\n'),
+    attentionListBlocks([item]).join('\n'),
+  ]) {
+    const store = text.indexOf('archon ai key set anthropic --name <name>');
+    expect(store).toBeGreaterThan(-1);
+    expect(text).toContain('archon ai login anthropic --name <name>');
+    expect(text.indexOf('archon credential use --vendor anthropic')).toBeGreaterThan(store);
+  }
+});
+
 test('an unreadable item, a failed run and a lost owner say which run and what shows more', () => {
   const more = 'archon workflow get run-1';
   const unreadable = (reason: 'paused_without_wait' | 'removed_approval_gate') =>

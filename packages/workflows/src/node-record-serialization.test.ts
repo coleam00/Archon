@@ -143,6 +143,7 @@ describe('node record serializers', () => {
       failureKind: 'exec_failed',
       providerFailure: { class: 'rate_limited', evidence: 'slow down' },
       failureProvider: 'claude',
+      failureCredential: { vendor: 'anthropic', source: 'archon', name: 'work' },
     };
     // A field added to the failed variant but not populated above fails here, not in review.
     const failedShape = executionLifecycleSchema.options.find(

@@ -1615,7 +1615,6 @@
       "createWorkflowDeps",
       "createWorkflowStore",
       "credentialNameError",
-      "credentialUseCommand",
       "deleteUserGithubToken",
       "generateTitle",
       "getCredentialStatus",

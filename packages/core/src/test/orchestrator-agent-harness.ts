@@ -634,8 +634,9 @@ mock.module('../credentials/selection', () => ({
   selectCredential: mockSelectCredential,
   projectKeyOfCodebase: mockProjectKeyOfCodebase,
   installCredentialKinds: mock(async () => []),
-  credentialUseCommand: (vendor: string) =>
-    `archon credential use --vendor ${vendor} --name <name>`,
+  readCredentialChoices: mock(async () => {
+    throw new Error('no chat test reads admission credential choices');
+  }),
 }));
 mock.module('../db/named-credentials', () => ({
   // Reads the vendor's credential from the fixture again, as the real reader reads the
@@ -651,7 +652,6 @@ mock.module('../db/named-credentials', () => ({
   removeCredential: mock(() => Promise.resolve(false)),
   listCredentials: mock(() => Promise.resolve([])),
   findCredential: mock(() => Promise.resolve(null)),
-  hasCredentialFor: mock(() => Promise.resolve(false)),
   findDefault: mock(() => Promise.resolve(null)),
   listDefaults: mock(() => Promise.resolve([])),
   setDefault: mock(() => Promise.reject(new Error('no chat test sets a default'))),

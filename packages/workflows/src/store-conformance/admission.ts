@@ -646,7 +646,10 @@ export function describeAdmissionConformance(getHarness: () => WorkflowStoreHarn
       // The report says which starts are held, by request; its order promises nothing.
       expect(
         new Map(
-          (await store.listUsageLimitedStarts()).map(held => [held.requestId, held.usageLimit])
+          (await store.listUsageLimitedStarts()).map(held => {
+            const { provider, runId, resumeAt } = held.usageLimit;
+            return [held.requestId, { provider, runId, resumeAt }];
+          })
         )
       ).toEqual(
         new Map(

@@ -1,5 +1,6 @@
 import type { SETTING_SOURCES } from '@archon/paths/skills';
 import type { ResolvedWorkflowPolicy } from './schemas/run-config';
+import type { RunCredentialSource } from './run-preflight';
 /**
  * Workflow dependency injection types.
  *
@@ -210,6 +211,12 @@ export interface WorkflowConfig {
    * node, script tool or other provider gets them.
    */
   providerCredentials?: Readonly<Record<string, UserCredentialDelivery>>;
+  /**
+   * Which credential each provider spends for each vendor in this execution, as preflight
+   * chose it at this start or resume (`assertRunCredentials`). A node records its own in its
+   * binding, so a usage limit names the credential that ran out.
+   */
+  credentialSources?: readonly RunCredentialSource[];
   /** Exact injected credential values, including credentials delivered through files. */
   protectedCredentialValues?: readonly string[];
   aliases?: RawAliasesConfig;

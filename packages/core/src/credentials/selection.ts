@@ -1,7 +1,8 @@
 /**
  * Which credential a project spends for a vendor (#6520). The one owner of that choice: a
- * workflow run at each start and resume, a chat turn, a title call, a model listing and
- * `archon doctor` all read it here, and none chooses by the user who asked.
+ * workflow run at each start and resume, a chat turn, a title call, a model listing,
+ * `archon doctor`, and the usage-limit hold and due list (`readCredentialChoices`) all read it
+ * here, and none chooses by the user who asked.
  *
  * For a vendor, in order:
  * - the project has a default: that credential, or a refusal when it no longer exists;
@@ -17,13 +18,25 @@ import type { StoredCredentialKind } from '@archon/provider-contract';
 import { projectKeyForCodebase } from '@archon/paths/archon-paths';
 import { getCodebase } from '../db/codebases';
 import {
-  findCredential,
-  findDefault,
-  hasCredentialFor,
   listCredentials,
+  listDefaults,
+  type CredentialDefault,
+  type NamedCredential,
 } from '../db/named-credentials';
-import { operatorDeclarations } from '../operations/operator-declarations';
+import type { TransactionQuery } from '../db/resource-slots';
+import {
+  NO_STORED_CREDENTIALS,
+  type CredentialChoiceReader,
+} from '@archon/workflows/provider-usage-limits';
+import { createLogger } from '@archon/paths';
+import { credentialUseCommand } from '@archon/workflows/credential-switch';
 import { normalizeCredentialVendor } from './delivery';
+
+let cachedLog: ReturnType<typeof createLogger> | undefined;
+function getLog(): ReturnType<typeof createLogger> {
+  if (!cachedLog) cachedLog = createLogger('credentials.selection');
+  return cachedLog;
+}
 
 export type CredentialScope = 'project' | 'install';
 
@@ -39,29 +52,33 @@ export type CredentialSelection =
   | { state: 'native'; vendor: string }
   | { state: 'refused'; vendor: string; scope: CredentialScope; message: string };
 
-/**
- * The command that sets `vendor`'s default, from `credentialUse`'s own declaration, so a
- * refusal never quotes a command that drifted from the one the CLI takes. A refusal any surface
- * may show names the operation and labels this as its CLI spelling.
- */
-export function credentialUseCommand(vendor: string, scope: CredentialScope): string {
-  const { command } = operatorDeclarations.credentialUse.cli;
-  const project = scope === 'project' ? ' --project <id|name|key>' : '';
-  return `archon ${command.join(' ')} --vendor ${vendor} --name <name>${project}`;
+/** What the choice reads: every stored credential's metadata and every default. No secret. */
+interface CredentialSnapshot {
+  credentials: readonly NamedCredential[];
+  defaults: readonly Pick<CredentialDefault, 'vendor' | 'projectKey' | 'name'>[];
 }
 
 export async function selectCredential(
   vendorId: string,
   projectKey: string | null
 ): Promise<CredentialSelection> {
+  return chooseCredential(await readCredentialSnapshot(), vendorId, projectKey);
+}
+
+/** The selection rule itself, over one snapshot, so a transaction's read applies it too. */
+function chooseCredential(
+  snapshot: CredentialSnapshot,
+  vendorId: string,
+  projectKey: string | null
+): CredentialSelection {
   const vendor = normalizeCredentialVendor(vendorId);
-  if (projectKey !== null) {
-    const projectDefault = await findDefault(vendor, projectKey);
-    if (projectDefault) return named(vendor, projectDefault.name, 'project');
-  }
-  const installDefault = await findDefault(vendor, null);
-  if (installDefault) return named(vendor, installDefault.name, 'install');
-  if (await hasCredentialFor(vendor)) {
+  const defaultOf = (key: string | null): string | undefined =>
+    snapshot.defaults.find(entry => entry.vendor === vendor && entry.projectKey === key)?.name;
+  const projectDefault = projectKey === null ? undefined : defaultOf(projectKey);
+  if (projectDefault !== undefined) return named(snapshot, vendor, projectDefault, 'project');
+  const installDefault = defaultOf(null);
+  if (installDefault !== undefined) return named(snapshot, vendor, installDefault, 'install');
+  if (snapshot.credentials.some(entry => entry.vendor === vendor)) {
     return {
       state: 'refused',
       vendor,
@@ -74,12 +91,15 @@ export async function selectCredential(
   return { state: 'native', vendor };
 }
 
-async function named(
+function named(
+  snapshot: CredentialSnapshot,
   vendor: string,
   name: string,
   scope: CredentialScope
-): Promise<CredentialSelection> {
-  const credential = await findCredential(vendor, name);
+): CredentialSelection {
+  const credential = snapshot.credentials.find(
+    entry => entry.vendor === vendor && entry.name === name
+  );
   if (credential) {
     return { state: 'named', vendor, name, scope, id: credential.id, kind: credential.kind };
   }
@@ -90,6 +110,58 @@ async function named(
     message:
       `The ${scope === 'project' ? "project's" : "install's"} default ${vendor} credential '${name}' no longer exists. ` +
       `Store it again, or set another with credentialUse (on the CLI: \`${credentialUseCommand(vendor, scope)}\`).`,
+  };
+}
+
+async function readCredentialSnapshot(query?: TransactionQuery): Promise<CredentialSnapshot> {
+  return { credentials: await listCredentials(query), defaults: await listDefaults(query) };
+}
+
+/**
+ * What the defaults choose for each project and vendor, read once in `query` (a transaction's,
+ * so admission decides on one snapshot): the usage-limit hold and the due list compare a
+ * limit's credential with it (`provider-usage-limits.ts`). A run whose codebase is gone, or
+ * whose project key cannot be derived, reads as refused: which credential it would spend is
+ * unknown, so a limit keeps holding it until its reset rather than being released.
+ */
+export async function readCredentialChoices(
+  query: TransactionQuery
+): Promise<CredentialChoiceReader> {
+  const snapshot = await readCredentialSnapshot(query);
+  // Nothing stored and nothing chosen: every project spends the provider's own login.
+  if (snapshot.credentials.length === 0 && snapshot.defaults.length === 0)
+    return NO_STORED_CREDENTIALS;
+  const codebases = await query<{
+    id: string;
+    name: string;
+    kind: string | null;
+    default_cwd: string;
+  }>('SELECT id, name, kind, default_cwd FROM remote_agent_codebases');
+  const projectKeys = new Map<string, string | undefined>();
+  for (const row of codebases.rows) {
+    let key: string | undefined;
+    try {
+      key = projectKeyForCodebase(row, row.default_cwd);
+    } catch (error) {
+      getLog().warn(
+        { err: error, codebaseId: String(row.id) },
+        'credential.project_key_unreadable'
+      );
+    }
+    projectKeys.set(String(row.id), key);
+  }
+  return (codebaseId, vendor) => {
+    const projectKey = codebaseId === null ? null : projectKeys.get(codebaseId);
+    if (projectKey === undefined) return { kind: 'refused' };
+    const selection = chooseCredential(snapshot, vendor, projectKey);
+    switch (selection.state) {
+      case 'named':
+        return { kind: 'named', name: selection.name };
+      case 'native':
+        return { kind: 'native' };
+      case 'refused':
+        return { kind: 'refused' };
+    }
   };
 }
 
@@ -111,9 +183,11 @@ export async function projectKeyOfCodebase(
 export async function installCredentialKinds(): Promise<
   { provider: string; kind: StoredCredentialKind }[]
 > {
-  const vendors = new Set((await listCredentials()).map(entry => entry.vendor));
-  const selected = await Promise.all([...vendors].map(vendor => selectCredential(vendor, null)));
-  return selected.flatMap(selection =>
-    selection.state === 'named' ? [{ provider: selection.vendor, kind: selection.kind }] : []
-  );
+  const snapshot = await readCredentialSnapshot();
+  const vendors = new Set(snapshot.credentials.map(entry => entry.vendor));
+  return [...vendors]
+    .map(vendor => chooseCredential(snapshot, vendor, null))
+    .flatMap(selection =>
+      selection.state === 'named' ? [{ provider: selection.vendor, kind: selection.kind }] : []
+    );
 }

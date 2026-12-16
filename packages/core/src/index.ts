@@ -172,7 +172,6 @@ export {
 } from './db/named-credentials';
 export {
   selectCredential,
-  credentialUseCommand,
   installCredentialKinds,
   type CredentialSelection,
 } from './credentials/selection';
