@@ -362,6 +362,13 @@ that machine (`ARCHON_USER_ID`, else `$USER`). On an install with distinct users
 proxy identity header), a caller nobody identified starts nothing (`not_permitted`). Nothing is uploaded: a workflow that reads a file takes it
 as a declared input, sent as the file's content.
 
+`conversation` names an Archon conversation by its record id. The run is recorded on it and
+streams into it on its platform, as a run started from that chat does: a web chat sees it through
+a hidden worker conversation, with its progress and result in the chat; a chat plugin's thread
+gets it in the thread. A conversation that does not exist, or that the caller cannot reach, is
+refused `not_permitted`. On a platform this server does not host, the run fails with exit
+reason `launch_failed` and says why. Without it the run belongs to no conversation.
+
 The answer names the run once its start was admitted or queued:
 
 ```json

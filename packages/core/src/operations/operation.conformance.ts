@@ -321,6 +321,7 @@ export function runOperatorConformance(
               if (user === null) throw new Error('The conformance operator was not created.');
               return user.id;
             },
+            distinctUsers: () => true,
           }
         ),
         // The store's real claim of the run, so a lost claim is a real conflict; nothing

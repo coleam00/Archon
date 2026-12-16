@@ -624,6 +624,8 @@ export async function cliOperatorDeps(
       hostId: defaultTriggerHost().hostId,
       started: startedHere(host, 'run_start'),
       runAs: async () => (await cliRunAsUser(host.records.users)).runAsUserId,
+      // The CLI acts only as the operator, who reaches every conversation.
+      distinctUsers: () => false,
     }),
   };
 }

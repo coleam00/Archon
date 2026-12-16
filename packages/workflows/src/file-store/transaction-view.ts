@@ -421,6 +421,17 @@ export function createTransactionView(
       mergeMetadataIfStatus(id, 'running', metadata),
     updateWorkflowRunMetadataIfPending: async (id, metadata) =>
       mergeMetadataIfStatus(id, 'pending', metadata),
+    recordPendingRunConversation: async (
+      id,
+      { conversationId, parentConversationId }
+    ): ReturnType<IWorkflowStore['recordPendingRunConversation']> => {
+      const run = runs.get(id);
+      if (run?.status !== 'pending') return false;
+      run.origin = { ...run.origin, conversationId, parentConversationId };
+      run.conversation_id = conversationId;
+      run.parent_conversation_id = parentConversationId;
+      return true;
+    },
     updateWorkflowActivity: async (id): ReturnType<IWorkflowStore['updateWorkflowActivity']> => {
       const run = runs.get(id);
       if (run) run.last_activity_at = new Date();

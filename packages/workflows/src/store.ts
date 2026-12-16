@@ -649,6 +649,11 @@ export interface IWorkflowStore
     id: string,
     metadata: WorkflowRun['metadata']
   ): Promise<boolean>;
+  /** Record a pending run's worker conversation and its parent; false when no longer pending. */
+  recordPendingRunConversation(
+    id: string,
+    conversations: { conversationId: string; parentConversationId: string }
+  ): Promise<boolean>;
   updateWorkflowActivity(id: string): Promise<void>;
   getWorkflowRunStatus(id: string): Promise<WorkflowRunStatus | null>;
   /**

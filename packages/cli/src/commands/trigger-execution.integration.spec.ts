@@ -125,11 +125,11 @@ test('receipt preparation and real engine execution use supplied ports without S
         host,
         hostId: 'host',
         requestId: id,
-        createPlatform: ({ runId, origin, conversationId }) => {
-          expect(runId).toBe(id);
-          expect(origin).toEqual({ userId: user.id });
+        createDelivery: async (run, conversationId) => {
+          expect(run.id).toBe(id);
+          expect(run.origin).toEqual({ userId: user.id });
           expect(conversationId).toBe(`trigger-${id}`);
-          return new HeadlessPlatform();
+          return { platform: new HeadlessPlatform(), conversationId, run };
         },
       });
     const results = await Promise.allSettled([execute(), execute()]);
@@ -183,7 +183,11 @@ test('receipt preparation and real engine execution use supplied ports without S
       host: delayedHost,
       hostId: 'host',
       requestId: delayedId,
-      createPlatform: () => new HeadlessPlatform(),
+      createDelivery: async (run, conversationId) => ({
+        platform: new HeadlessPlatform(),
+        conversationId,
+        run,
+      }),
     });
     expect(delayed.success).toBe(false);
     expect(await readFile(join(project, 'count'), 'utf8')).toBe('executed\n');
@@ -307,7 +311,11 @@ test('a start cancelled before its starter holds the owner lock never prepares',
       host: { ...host, engine },
       hostId: 'host',
       requestId: id,
-      createPlatform: () => new HeadlessPlatform(),
+      createDelivery: async (run, conversationId) => ({
+        platform: new HeadlessPlatform(),
+        conversationId,
+        run,
+      }),
     }).catch((error: unknown) => error);
 
     expect(started).toMatchObject({ message: expect.stringContaining('cancelled, not pending') });
@@ -447,7 +455,11 @@ test('a triggered run pauses at two attention waits and continues after each ans
       host,
       hostId: 'host',
       requestId: runId,
-      createPlatform: () => new HeadlessPlatform(),
+      createDelivery: async (run, conversationId) => ({
+        platform: new HeadlessPlatform(),
+        conversationId,
+        run,
+      }),
     });
     expect(await host.deps.store.getWorkflowRun(runId)).toMatchObject({
       status: 'paused',
@@ -657,7 +669,11 @@ test('a container-configured folder start runs in a container, removed once the 
       host: { ...host, engine },
       hostId: 'host',
       requestId: id,
-      createPlatform: () => new HeadlessPlatform(),
+      createDelivery: async (run, conversationId) => ({
+        platform: new HeadlessPlatform(),
+        conversationId,
+        run,
+      }),
     });
     expect(backend.prepare).toHaveBeenCalledTimes(1);
     expect(submitted[0]?.options).toMatchObject({

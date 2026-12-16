@@ -49,6 +49,9 @@ import { RESOURCE_START_METADATA_KEY } from '@archon/workflows/schemas/resource-
 import { HeadlessPlatform } from '@archon/core/workflows/headless-platform';
 import { registerWebhookSourceRoutes } from '../routes/webhooks';
 import { createServerResourceStartHost } from './resource-start-hosting';
+import type { RunDeliveryPlatform, RunDeliveryPlatforms } from './run-delivery';
+import type { WorkflowMessageMetadata } from '@archon/workflows/deps';
+import { getConversationById } from '@archon/core/db/conversations';
 import { loadWebhookSourcePlugins } from '@archon/core/workflows/source-plugins';
 import {
   startWorkflowContinuationScheduler,
@@ -245,7 +248,7 @@ async function fixture(
 
   const engine = recordingEngine();
   const workflowHost = { ...createSqlWorkflowHost(), engine };
-  const host = createServerResourceStartHost(HOST_ID, workflowHost);
+  const host = createServerResourceStartHost(HOST_ID, workflowHost, new Map());
   const app = new OpenAPIHono();
   registerWebhookSourceRoutes(
     app,
@@ -315,24 +318,28 @@ afterEach(async () => {
 describe('server resource-start host', () => {
   test('a drain a capacity change waits on names this host, and reports its failure as a failure, not as drained', async () => {
     const sqlHost = createSqlWorkflowHost();
-    expect(await createServerResourceStartHost(HOST_ID, sqlHost).drain()).toEqual({
+    expect(await createServerResourceStartHost(HOST_ID, sqlHost, new Map()).drain()).toEqual({
       hostIds: [HOST_ID],
       failures: [],
     });
-    const broken = createServerResourceStartHost(HOST_ID, {
-      ...sqlHost,
-      deps: {
-        ...sqlHost.deps,
-        store: {
-          ...sqlHost.deps.store,
-          // A damaged receipt is collected into the pass's ResourceStartDrainError, whose own
-          // message is only a count: the report gives the reason inside it, as the CLI does.
-          listPendingStartBindings: async () => [
-            { document: 'receipt-1', error: new Error('receipt receipt-1 does not parse') },
-          ],
+    const broken = createServerResourceStartHost(
+      HOST_ID,
+      {
+        ...sqlHost,
+        deps: {
+          ...sqlHost.deps,
+          store: {
+            ...sqlHost.deps.store,
+            // A damaged receipt is collected into the pass's ResourceStartDrainError, whose own
+            // message is only a count: the report gives the reason inside it, as the CLI does.
+            listPendingStartBindings: async () => [
+              { document: 'receipt-1', error: new Error('receipt receipt-1 does not parse') },
+            ],
+          },
         },
       },
-    });
+      new Map()
+    );
     expect(await broken.drain()).toEqual({
       hostIds: [],
       failures: [{ hostId: HOST_ID, error: 'receipt receipt-1 does not parse' }],
@@ -382,22 +389,26 @@ describe('server resource-start host', () => {
     await sqlHost.deps.store.completeWorkflowRun(blockerId, { duration_ms: 1 });
     const engine = recordingEngine();
     let delivered = false;
-    const host = createServerResourceStartHost(HOST_ID, {
-      ...sqlHost,
-      engine: {
-        ...engine,
-        async submit(input) {
-          const result = await engine.submit(input);
-          expect(input.origin).toEqual({ conversationId: conversation.id, userId: USER_ID });
-          await input.platform.sendMessage(input.conversationId, 'Legacy output', {
-            category: 'workflow_status',
-            segment: 'new',
-          });
-          delivered = true;
-          return result;
+    const host = createServerResourceStartHost(
+      HOST_ID,
+      {
+        ...sqlHost,
+        engine: {
+          ...engine,
+          async submit(input) {
+            const result = await engine.submit(input);
+            expect(input.origin).toEqual({ conversationId: conversation.id, userId: USER_ID });
+            await input.platform.sendMessage(input.conversationId, 'Legacy output', {
+              category: 'workflow_status',
+              segment: 'new',
+            });
+            delivered = true;
+            return result;
+          },
         },
       },
-    });
+      new Map()
+    );
     await host.requestDrain();
     await until(() => (delivered ? true : undefined));
     expect(engine.claimed).toEqual([id]);
@@ -425,6 +436,9 @@ describe('server resource-start host', () => {
     const run = submitted.options?.preCreatedRun;
     expect(run?.conversation_id).toBeNull();
     expect(run?.origin).toEqual({ userId: USER_ID });
+    // A start that names no conversation runs headless under its correlation id.
+    expect(submitted.platform).toBeInstanceOf(HeadlessPlatform);
+    expect(submitted.conversationId).toBe(`trigger-${runId ?? ''}`);
     expect(submitted.workflow.name).toBe('hosted');
     // Provenance is data on the run, not prose in the user message.
     expect(submitted.userMessage).toBe('');
@@ -533,7 +547,11 @@ describe('server resource-start host', () => {
         host: workflowHost,
         hostId: HOST_ID,
         requestId: runId,
-        createPlatform: () => new HeadlessPlatform(),
+        createDelivery: async (run, conversationId) => ({
+          platform: new HeadlessPlatform(),
+          conversationId,
+          run,
+        }),
       });
     await expect(start()).rejects.toThrow('exit code 7');
     expect(engine.submitted).toHaveLength(0);
@@ -797,7 +815,11 @@ describe('server resource-start host', () => {
       requestId: admitted[0],
       hostId: HOST_ID,
       host: { ...createSqlWorkflowHost(), engine },
-      createPlatform: () => new HeadlessPlatform(),
+      createDelivery: async (run, conversationId) => ({
+        platform: new HeadlessPlatform(),
+        conversationId,
+        run,
+      }),
     });
     expect(result.success).toBe(false);
     if (result.success) throw new Error('Expected credential refusal');
@@ -952,7 +974,11 @@ describe('server resource-start host', () => {
         requestId,
         hostId: HOST_ID,
         host: { ...createSqlWorkflowHost(), engine },
-        createPlatform: () => new HeadlessPlatform(),
+        createDelivery: async (run, conversationId) => ({
+          platform: new HeadlessPlatform(),
+          conversationId,
+          run,
+        }),
       });
 
     await Promise.allSettled([start(), start()]);
@@ -993,7 +1019,11 @@ describe('server resource-start host', () => {
       requestId,
       hostId: HOST_ID,
       host: { ...createSqlWorkflowHost(), engine },
-      createPlatform: () => new HeadlessPlatform(),
+      createDelivery: async (run, conversationId) => ({
+        platform: new HeadlessPlatform(),
+        conversationId,
+        run,
+      }),
       guardOwnedRun: owned => {
         getExecutionClaim = owned.getExecutionClaim;
         return () => {
@@ -1032,7 +1062,11 @@ describe('server resource-start host', () => {
         requestId,
         hostId: HOST_ID,
         host,
-        createPlatform: () => new HeadlessPlatform(),
+        createDelivery: async (run, conversationId) => ({
+          platform: new HeadlessPlatform(),
+          conversationId,
+          run,
+        }),
       });
       throw new Error('Expected isolation failure');
     } catch (error) {
@@ -1103,7 +1137,11 @@ describe('server resource-start host', () => {
             requestId,
             hostId: HOST_ID,
             host: { ...createSqlWorkflowHost(), engine },
-            createPlatform: () => new HeadlessPlatform(),
+            createDelivery: async (run, conversationId) => ({
+              platform: new HeadlessPlatform(),
+              conversationId,
+              run,
+            }),
           })
         ).rejects.toThrow();
       } finally {
@@ -1132,7 +1170,11 @@ describe('server resource-start host', () => {
         requestId,
         hostId: HOST_ID,
         host: { ...createSqlWorkflowHost(), engine },
-        createPlatform: () => new HeadlessPlatform(),
+        createDelivery: async (run, conversationId) => ({
+          platform: new HeadlessPlatform(),
+          conversationId,
+          run,
+        }),
       })
     ).rejects.toThrow();
     expect(await getWorkflowRun(requestId)).toMatchObject({
@@ -1170,7 +1212,11 @@ describe('server resource-start host', () => {
         requestId,
         hostId: HOST_ID,
         host,
-        createPlatform: () => new HeadlessPlatform(),
+        createDelivery: async (run, conversationId) => ({
+          platform: new HeadlessPlatform(),
+          conversationId,
+          run,
+        }),
       });
       if (mode === 'write-error') {
         const error = await start.catch(error => error);
@@ -1201,7 +1247,11 @@ describe('server resource-start host', () => {
         requestId,
         hostId: HOST_ID,
         host: { ...createSqlWorkflowHost(), engine },
-        createPlatform: () => new HeadlessPlatform(),
+        createDelivery: async (run, conversationId) => ({
+          platform: new HeadlessPlatform(),
+          conversationId,
+          run,
+        }),
       })
     ).rejects.toThrow('execution already began');
     expect((await getWorkflowRun(requestId))?.status).toBe('running');
@@ -1235,7 +1285,11 @@ describe('server resource-start host', () => {
         requestId,
         hostId: HOST_ID,
         host: { ...createSqlWorkflowHost(), engine: target },
-        createPlatform: () => new HeadlessPlatform(),
+        createDelivery: async (run, conversationId) => ({
+          platform: new HeadlessPlatform(),
+          conversationId,
+          run,
+        }),
       });
 
     await expect(start(failing)).rejects.toThrow('engine unavailable');
@@ -1254,23 +1308,27 @@ describe('server resource-start host', () => {
   test('a start that fails before submission logs its run and the recovery command', async () => {
     const { deliver } = await fixture(false);
     expect((await deliver('first', 'queue')).status).toBe(200);
-    const host = createServerResourceStartHost(HOST_ID, {
-      ...createSqlWorkflowHost(),
-      engine: {
-        async submit() {
-          throw new Error('engine unavailable');
-        },
-        async resume() {
-          throw new Error('not used');
-        },
-        async subscribe() {
-          throw new Error('not used');
-        },
-        async watchAttention() {
-          throw new Error('not used');
+    const host = createServerResourceStartHost(
+      HOST_ID,
+      {
+        ...createSqlWorkflowHost(),
+        engine: {
+          async submit() {
+            throw new Error('engine unavailable');
+          },
+          async resume() {
+            throw new Error('not used');
+          },
+          async subscribe() {
+            throw new Error('not used');
+          },
+          async watchAttention() {
+            throw new Error('not used');
+          },
         },
       },
-    });
+      new Map()
+    );
 
     const logged = captureLogLines();
     try {
@@ -1290,6 +1348,135 @@ describe('server resource-start host', () => {
 });
 
 /** Admit the host's pending work without starting it; returns the one admitted request. */
+/** A platform this server hosts, recording what it is sent and which runs it follows. */
+function hostedPlatform(platformType: string, followsWorkers: boolean) {
+  const sent: { to: string; text: string; metadata?: WorkflowMessageMetadata }[] = [];
+  const followed: { workerConversationId: string; parentConversationId: string }[] = [];
+  let finished = 0;
+  const platform: RunDeliveryPlatform = {
+    sendMessage: async (to, text, metadata) => {
+      sent.push({ to, text, metadata });
+    },
+    getStreamingMode: () => 'stream',
+    getPlatformType: () => platformType,
+    ...(followsWorkers
+      ? {
+          prepareBackgroundConversation: async (context: (typeof followed)[number]) => {
+            followed.push(context);
+            return async () => {
+              finished += 1;
+            };
+          },
+        }
+      : {}),
+  };
+  return { platform, sent, followed, finished: () => finished };
+}
+
+/**
+ * A start that names `conversationId`, as runStart records it (`origin.conversationId`):
+ * queued behind the fixture's blocker, then drained on a server that hosts `platforms` once
+ * the blocker ends.
+ */
+async function drainStartNaming(
+  conversationId: string,
+  platforms: RunDeliveryPlatforms
+): Promise<{ id: string; engine: ReturnType<typeof recordingEngine> }> {
+  const { deliver } = await fixture(false);
+  expect((await deliver('blocker', 'queue')).status).toBe(200);
+  const blockerId = await admitWithoutStarting();
+  const sqlHost = createSqlWorkflowHost();
+  const blocker = await sqlHost.deps.store.getResourceStartRequest(blockerId);
+  if (!blocker) throw new Error('Missing blocker');
+  const id = randomUUID();
+  const launch = {
+    ...blocker.launch,
+    run: { ...blocker.launch.run, id, origin: { conversationId, userId: USER_ID } },
+    execution: { ...blocker.launch.execution, conversationId },
+  };
+  const queued = await sqlHost.deps.store.admitResourceStart({
+    resource: blocker.resource,
+    capacity: 1,
+    hostId: HOST_ID,
+    overlap: 'queue',
+    launch,
+  });
+  expect(queued.status).toBe('queued');
+  await sqlHost.deps.store.claimPendingWorkflowRun(blockerId);
+  await sqlHost.deps.store.completeWorkflowRun(blockerId, { duration_ms: 1 });
+  const engine = recordingEngine();
+  await createServerResourceStartHost(HOST_ID, { ...sqlHost, engine }, platforms).requestDrain();
+  return { id, engine };
+}
+
+describe('where a drained start streams', () => {
+  test('a start naming a web chat runs in a hidden worker whose progress and result show in the chat', async () => {
+    const web = hostedPlatform('web', true);
+    const chat = await getOrCreateConversation('web', 'web-chat-1', undefined, undefined, USER_ID);
+    const { id, engine } = await drainStartNaming(chat.id, new Map([['web', web.platform]]));
+
+    const submitted = await until(() => engine.submitted[0]);
+    const run = await getWorkflowRun(id);
+    expect(run?.parent_conversation_id).toBe(chat.id);
+    const worker = await getConversationById(run?.conversation_id ?? '');
+    if (!worker) throw new Error('The run records no worker conversation.');
+    expect(worker).toMatchObject({ platform_type: 'web', user_id: USER_ID });
+    // SQLite reads the flag back as 1.
+    expect(Boolean(worker.hidden)).toBe(true);
+    expect(submitted.platform).toBe(web.platform);
+    expect(submitted.conversationId).toBe(worker.platform_conversation_id);
+    expect(submitted.options?.preCreatedRun?.conversation_id).toBe(worker.id);
+    expect(web.followed).toEqual([
+      {
+        workerConversationId: worker.platform_conversation_id,
+        parentConversationId: 'web-chat-1',
+      },
+    ]);
+    const card = await until(() => web.sent.find(message => message.to === 'web-chat-1'));
+    expect(card.metadata).toMatchObject({
+      category: 'workflow_result',
+      workflowResult: { runId: id },
+    });
+    await until(() => (web.finished() === 1 ? true : undefined));
+  });
+
+  test('a start naming a thread on another hosted platform streams into that thread', async () => {
+    const slack = hostedPlatform('slack', false);
+    const thread = await getOrCreateConversation(
+      'slack',
+      'C1:111.0',
+      undefined,
+      undefined,
+      USER_ID
+    );
+    const { id, engine } = await drainStartNaming(thread.id, new Map([['slack', slack.platform]]));
+
+    const submitted = await until(() => engine.submitted[0]);
+    expect(submitted.platform).toBe(slack.platform);
+    expect(submitted.conversationId).toBe('C1:111.0');
+    expect(await getWorkflowRun(id)).toMatchObject({
+      conversation_id: thread.id,
+      parent_conversation_id: null,
+    });
+  });
+
+  test('a start naming a conversation on a platform this server does not host fails visibly, creating nothing', async () => {
+    const thread = await getOrCreateConversation('matrix', 'room-1', undefined, undefined, USER_ID);
+    const { id, engine } = await drainStartNaming(thread.id, new Map());
+
+    const run = await until(async () => {
+      const read = await getWorkflowRun(id);
+      return read?.status === 'failed' ? read : undefined;
+    });
+    expect(run.metadata).toMatchObject({
+      stop_reason: { reason: 'launch_failed' },
+      error: expect.stringContaining("origin adapter 'matrix' is unavailable"),
+    });
+    expect(run.conversation_id).toBe(thread.id);
+    expect(engine.submitted).toEqual([]);
+  });
+});
+
 async function admitWithoutStarting(): Promise<string> {
   const admitted: string[] = [];
   await drainResourceStartHost({

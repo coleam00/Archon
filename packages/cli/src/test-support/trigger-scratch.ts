@@ -177,7 +177,11 @@ export async function execute(
     host,
     hostId,
     requestId,
-    createPlatform: () => new HeadlessPlatform(),
+    createDelivery: async (run, conversationId) => ({
+      platform: new HeadlessPlatform(),
+      conversationId,
+      run,
+    }),
   });
 }
 

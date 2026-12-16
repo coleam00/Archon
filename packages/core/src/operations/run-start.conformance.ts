@@ -76,6 +76,23 @@ export function runStartConformance(host: ConformanceHost): void {
       return opened;
     }
 
+    let conversations = 0;
+    /** A conversation on `platform`, owned by the web user `webIdentity` names, if any. */
+    async function conversation(platform: string, webIdentity?: string): Promise<string> {
+      conversations += 1;
+      const id = `start-conversation-${String(conversations)}`;
+      const owner =
+        webIdentity === undefined
+          ? undefined
+          : await host.users.findUserByPlatformIdentity('web', webIdentity);
+      const { getDatabase } = await import('../db/connection');
+      await getDatabase().query(
+        'INSERT INTO remote_agent_conversations (id, platform_type, platform_conversation_id, user_id) VALUES ($1, $2, $1, $3)',
+        [id, platform, owner?.id ?? null]
+      );
+      return id;
+    }
+
     // The message is prose for whoever reads it, so only its presence is compared.
     const refused = (code: RunStartRefusal['code'], fields: object = {}): SurfaceOutcome => ({
       ok: false,
@@ -110,6 +127,7 @@ export function runStartConformance(host: ConformanceHost): void {
     test('an operator start is admitted, names its run, and runs as the install operator user', async () => {
       const { codebaseId } = await project();
       const workflow = WORKFLOW;
+      const chat = await conversation('web');
       const outcome = await call('runStart', {
         workflow,
         project: PROJECT,
@@ -117,7 +135,7 @@ export function runStartConformance(host: ConformanceHost): void {
         message: 'the message',
         inputs: { note: 'x' },
         config: { docs: { path: 'start-docs' } },
-        conversation: 'caller-conversation',
+        conversation: chat,
       });
       expect(outcome).toEqual(startedAs(workflow, 'admitted'));
       const { run, launch, status } = await admitted(outcome);
@@ -133,12 +151,14 @@ export function runStartConformance(host: ConformanceHost): void {
         codebase_id: codebaseId,
       });
       expect(run?.origin?.userId).toBe(operator?.id);
+      // The conversation it names is the run's, which the delivery streams into.
+      expect(run?.conversation_id).toBe(chat);
       expect(run?.item_id).not.toBeNull();
       expect(run?.metadata).toMatchObject({
         inputs: { note: 'x' },
         run_config: { source: { label: 'inline' }, keys: ['docs.path'] },
       });
-      expect(launch?.execution.conversationId).toBe('caller-conversation');
+      expect(launch?.execution.conversationId).toBe(chat);
       await release(outcome);
     });
 
@@ -270,6 +290,36 @@ export function runStartConformance(host: ConformanceHost): void {
       ])
         expect(await call('runStart', input)).toEqual(refused('input_invalid'));
     });
+
+    test('a start naming a conversation that does not exist is refused not_permitted', async () => {
+      await project();
+      expect(
+        await call('runStart', {
+          workflow: WORKFLOW,
+          project: PROJECT,
+          inputs: { note: 'x' },
+          conversation: 'no-such-conversation',
+        })
+      ).toEqual(refused('not_permitted'));
+    });
+
+    if (host.signsIn)
+      test("a member's start may name their own conversation, and is refused another user's as a missing one", async () => {
+        await project();
+        const member = await signedIn(host, 'member');
+        const other = await signedIn(host, 'member');
+        const start = (chat: string) =>
+          host.callAs(member, 'runStart', {
+            workflow: WORKFLOW,
+            project: PROJECT,
+            inputs: { note: 'x' },
+            conversation: chat,
+          });
+        expect(await start(await conversation('web', other))).toEqual(refused('not_permitted'));
+        const own = await start(await conversation('web', member));
+        expect(own).toEqual(startedAs(WORKFLOW, 'admitted'));
+        await release(own);
+      });
 
     if (host.signsIn)
       test("a member who continues another user's run is refused not_permitted", async () => {

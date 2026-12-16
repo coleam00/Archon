@@ -172,7 +172,7 @@ await import(${JSON.stringify(resolve(import.meta.dir, '../../../../cli/src/cli.
         requestId: admitted.requestId,
         hostId: 'author-host',
         host: { ...createSqlWorkflowHost(deps), engine },
-        createPlatform: () => platform,
+        createDelivery: async (run, conversationId) => ({ platform, conversationId, run }),
       });
       if (!result.success) throw new Error(JSON.stringify(result));
     } else {

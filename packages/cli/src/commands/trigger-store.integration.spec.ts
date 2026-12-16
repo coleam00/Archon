@@ -1300,7 +1300,7 @@ test('launch diagnostics retain all lines in both inspect forms and workflow get
         host,
         hostId: 'host',
         requestId: binding.disposition.requestId,
-        createPlatform: () => {
+        createDelivery: async () => {
           throw new Error(diagnostic);
         },
       })
