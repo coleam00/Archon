@@ -1,11 +1,11 @@
 import { type OpenAPIHono, createRoute } from '@hono/zod-openapi';
-import { deleteWebPushSubscription } from '@archon/core/db/web-push-subscriptions';
 import {
   webPushSubscriptionSchema,
   webPushDeleteSchema,
   webPushKeySchema,
   webPushSuccessSchema,
 } from '@archon/core/schemas/web-push';
+import { routeWriters } from '../services/route-writers';
 import { WebPushDestination } from '../services/web-push';
 import { requireWebUser } from './api-request-auth';
 import { apiError, getLog, getValidatedBody, openApiRouteRegistrar } from './api-route-kit';
@@ -87,7 +87,7 @@ export function registerWebPushRoutes(
     const web = await requireWebUser(c);
     if ('error' in web) return web.error;
     try {
-      await deleteWebPushSubscription(
+      await routeWriters.deleteWebPushSubscription(
         getValidatedBody(c, webPushDeleteSchema).endpoint,
         web.userId
       );

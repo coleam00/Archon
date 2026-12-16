@@ -87,8 +87,8 @@ provider and chat contract schemas, API types, and the SDLC pack's generated
 workflow output types. Tests default to 20 seconds on every
 platform. Lint runs Biome (`biome.jsonc`) after TypeScript-API checks for test-cleanup
 drift, incomplete `mock.module()` factories (see "`mock.module()` merges over the real module"
-in the DX quirks guide), pack portability, the workflow persistence boundary, and SDK type
-restatements. Install the Biome
+in the DX quirks guide), pack portability, the workflow persistence boundary, SDK type
+restatements, and the operator surface check. Install the Biome
 extension for in-editor lint and formatting; disable Prettier for this repository.
 Formatting uses two spaces, single quotes, semicolons, a 100-column width, and LF line
 endings on every OS. On Windows, `bun run format` converts CRLF working files to LF;
@@ -298,6 +298,45 @@ lists the flags.
 that change `.archon/workflows/sdlc/`. Open an issue instead and describe the
 problem or change you want the maintainers to consider. Maintainers change the
 pack through pull requests that deliver an accepted issue.
+
+#### Operator surface check
+
+Operator operations (what an operator does to runs, items, triggers, holds, projects and
+isolation) are reached only through the operator table, `operatorOperations` in
+`packages/core/src/operations/operator-operations.ts`. Two guards hold that.
+
+`scripts/check-operator-surface.ts`, in `bun run lint`, fails when:
+
+- a CLI command, server route, the chat host or a chat tool (`packages/cli/src`,
+  `packages/server/src`, `packages/core/src/orchestrator`) imports at runtime a module the
+  table takes its entries from. The protected modules are the table's own imports, so a new
+  entry module is protected the moment the table imports it. Type-only imports are allowed. A
+  helper a surface needs from such a module (deps it builds, text it shows) moves to a sibling
+  module the table does not import, as `trigger-retry.ts` and `home-backup-install.ts` did;
+- a server route or Web-hosting module (`routes/`, `adapters/web`) imports the SQL composition
+  that builds the full store (`SQL_COMPOSITION` in `scripts/check-workflow-persistence.ts`),
+  directly or through a barrel, or reaches a function a named route writer wraps other than
+  through `routeWriters`;
+- the Web client calls a non-GET route, through `requestJson` or `buildApiUrl`, that no
+  operator declaration generates, or spells its route or method as anything but a literal.
+
+The reader types guard the server's store. Routes and Web hosting get the workflow store and
+host records from `services/route-stores.ts` as `WorkflowStoreReader` and
+`WorkflowHostRecordsReader`: picks of the read methods of `IWorkflowStore` and
+`IWorkflowHostStore`, declared beside them. Calling a write on them fails type-check. A write a
+route still makes is a named writer in `services/route-writers.ts`, called by its name. The
+table's handlers keep the full store through `services/operator-deps.ts`. A read a route needs
+joins `WorkflowStoreReadMethod` once its implementation is read and found to write nothing.
+
+What still goes around the table is on one closed list, `scripts/operator-surface-paths.ts`:
+each import, writer and Web route with its reason. The reason is typed, so an entry without one
+does not compile. It is out of scope under the operator-operations lane rule (#7511), or a
+leftover that names the open issue moving it onto the table. To add a path, add its entry with
+the reason that is true of it; a new leftover needs an open issue first. To remove one, delete
+the site and its entry in the same change: an entry whose site is gone fails the check, and so
+does a site with no entry. CI's `static` job also runs the check with `--tracker`, which fails
+when a leftover's issue is closed, and fails when it cannot read the tracker. Local lint runs
+only the offline rules.
 
 ### Publishing the container image
 

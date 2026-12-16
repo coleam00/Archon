@@ -35,28 +35,13 @@ import {
   type HomeFileSource,
 } from '@archon/paths/home-backup';
 import { z } from 'zod';
-import { loadOpenedStoreKind } from '../config/store-selection';
 import { getSqliteDbPath } from '../db/connection';
+import type { HomeBackupDeps } from './home-backup-install';
 import { inputInvalidRefusalSchema, operationOver, refusalSet } from './operation';
 import { operatorDeclarations } from './operator-declarations';
 import { notPermittedRefusalSchema } from './run-authorization';
 import { backupSqlite } from './sqlite-backup';
 import { readWakeLastPass, wakeLastPassPath } from '../workflows/wake-last-pass';
-
-/** What the backup operations read of the install they run in. */
-export interface HomeBackupDeps {
-  install: {
-    /** The engine version a backup records as having taken it. */
-    engineVersion: string;
-    storeKind(): Promise<ArchonStoreKind>;
-    now(): Date;
-  };
-}
-
-/** The install as the server and the CLI hand it to the backup operations. */
-export function homeBackupInstall(engineVersion: string): HomeBackupDeps['install'] {
-  return { engineVersion, storeKind: loadOpenedStoreKind, now: () => new Date() };
-}
 
 export const BACKUP_PREFIX = 'archon-backup-';
 export const DATABASE_FILE = 'archon.db';

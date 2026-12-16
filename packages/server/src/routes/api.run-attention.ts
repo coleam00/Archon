@@ -11,10 +11,15 @@ import { UserLookupFailedError } from '@archon/core/operations/run-authorization
 import {
   answerRefusalReason,
   mayAnswer,
-  type AttentionItemDeps,
+  type AnswerPermissionDeps,
 } from '@archon/core/operations/attention-items';
 import { countAttentionQueue } from '@archon/workflows/attention-counts';
-import { readAttentionList, heldRunOf, isHeldByRun } from '@archon/workflows/attention-queue';
+import {
+  readAttentionList,
+  heldRunOf,
+  isHeldByRun,
+  type AttentionQueueSource,
+} from '@archon/workflows/attention-queue';
 import {
   parseAttentionQueueRequest,
   type AttentionQueueScope,
@@ -246,11 +251,17 @@ export function registerAttentionStreamRoute(
   });
 }
 
+/** What the list reads: the attention queue, and the answer permission it reports per item. */
+type RunAttentionRouteDeps = AnswerPermissionDeps & { queue: AttentionQueueSource };
+
 /**
  * The attention queue's list route. `attention` is the queue and answer rule the attention
  * operations use, so a listed item's `answerRefusals` say what an answer through them would.
  */
-export function registerRunAttentionRoutes(app: OpenAPIHono, attention: AttentionItemDeps): void {
+export function registerRunAttentionRoutes(
+  app: OpenAPIHono,
+  attention: RunAttentionRouteDeps
+): void {
   const registerOpenApiRoute = openApiRouteRegistrar(app);
   const attentionQueue = attention.queue;
 

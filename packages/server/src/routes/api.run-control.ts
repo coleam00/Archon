@@ -1,11 +1,12 @@
 import type { Context } from 'hono';
 import { type OpenAPIHono, createRoute, z } from '@hono/zod-openapi';
-import { requestEndTurn, type EndTurnRefusalReason } from '@archon/core/operations/end-turn';
+import type { EndTurnRefusalReason } from '@archon/core/operations/end-turn';
 import { RunActionForbiddenError } from '@archon/core/operations/run-authorization';
 import type { WorkflowOperations } from '@archon/core/operations/workflow-operations';
-import { createWorkflowStore } from '@archon/core/workflows/store-adapter';
 import { endTurnRequestSchema } from '@archon/workflows/end-turn-request';
 import { installHasDistinctUsers } from '../auth';
+import type { RouteStores } from '../services/route-stores';
+import { routeWriters } from '../services/route-writers';
 import { authorizeConversation, resolveRunActor } from './api-request-auth';
 import {
   apiError,
@@ -92,10 +93,9 @@ const resetWorkflowNodeSessionsRoute = createRoute({
 
 export function registerRunControlRoutes(
   app: OpenAPIHono,
-  operations: Pick<WorkflowOperations, 'assertRunActionAllowed'>
+  { store, assertRunActionAllowed }: Pick<RouteStores, 'store' | 'assertRunActionAllowed'>
 ): void {
   const registerOpenApiRoute = openApiRouteRegistrar(app);
-  const { assertRunActionAllowed } = operations;
   // Ending a turn follows the cancel rule, but the refusal names what the caller asked for.
   const assertEndTurnAllowed = async (
     run: Parameters<WorkflowOperations['assertRunActionAllowed']>[0],
@@ -114,11 +114,10 @@ export function registerRunControlRoutes(
     const runId = c.req.param('runId') ?? '';
     try {
       const request = getValidatedBody(c, endTurnRequestSchema);
-      const store = createWorkflowStore();
       const run = await store.getWorkflowRun(runId);
       if (!run) return apiError(c, 404, 'Workflow run not found');
       await assertEndTurnAllowed(run, await resolveRunActor(c));
-      const result = await requestEndTurn(store, runId, request.stalls);
+      const result = await routeWriters.requestEndTurn(runId, request.stalls);
       if (result.kind === 'refused') return endTurnRefusal(c, result.reason);
       return c.json({
         success: true,
@@ -132,12 +131,8 @@ export function registerRunControlRoutes(
   });
 }
 
-export function registerRunCleanupRoutes(
-  app: OpenAPIHono,
-  operations: Pick<WorkflowOperations, 'resetWorkflowNodeSessions'>
-): void {
+export function registerRunCleanupRoutes(app: OpenAPIHono): void {
   const registerOpenApiRoute = openApiRouteRegistrar(app);
-  const { resetWorkflowNodeSessions } = operations;
 
   // DELETE /api/workflows/:name/node-sessions - Reset persisted per-node provider sessions
   registerOpenApiRoute(resetWorkflowNodeSessionsRoute, async c => {
@@ -173,7 +168,7 @@ export function registerRunCleanupRoutes(
         const access = await authorizeConversation(c, { id: scope }, 'write');
         if ('error' in access) return access.error;
       }
-      const { deleted } = await resetWorkflowNodeSessions({
+      const { deleted } = await routeWriters.resetWorkflowNodeSessions({
         workflow_name: workflowName,
         scope_key: scope,
         node_id: node,

@@ -12,62 +12,14 @@
 import { retryCommand } from '@archon/workflows/attention-text';
 import { stoppedRunIdOfRef } from '@archon/workflows/attention-item-refs';
 import { bindingRefusalSchema } from '@archon/workflows/schemas/binding-refusal';
-import type { SourceReceiptAcceptance } from '@archon/workflows/schemas/resource-start';
-import type { IWorkflowStore } from '@archon/workflows/store';
 import { z } from 'zod';
-import type { WorkflowHost } from '../workflows/host-store';
-import { retryRefusedStart, type RetryRefusedStartResult } from '../workflows/retry-start';
-import {
-  retryHandOff,
-  type HandOffFile,
-  type RetryHandOffResult,
-} from '../workflows/retry-handoff';
+import type { HandOffFile } from '../workflows/retry-handoff';
 import { attentionStartSchema } from './attention-operations';
 import { inputInvalidRefusalSchema, operationOver, refusalSet } from './operation';
 import { operatorDeclarations } from './operator-declarations';
 import { notPermittedRefusalSchema } from './run-authorization';
 import { readStartBack } from './start-read-back';
-
-/** What `trigger retry` reads and writes. */
-export interface TriggerRetryDeps {
-  triggerRetry: {
-    /** `retryRefusedStart`, followed by the surface's start of what it wrote. */
-    retry(receiptId: string, bindingId: string | undefined): Promise<RetryRefusedStartResult>;
-    /** `retryHandOff`, followed by the surface's start of what it wrote. */
-    retryHandOff(runId: string): Promise<RetryHandOffResult>;
-    getStartReceipt: IWorkflowStore['getStartReceipt'];
-  };
-}
-
-/**
- * The deps over `host`. `started` is how the surface starts what a retry wrote, before the
- * operation reads it back; a replay wrote nothing, so it starts nothing. Without it the starts
- * wait, pending, for their host's next drain, as a server's do.
- */
-export function triggerRetryDeps(
-  host: Pick<WorkflowHost, 'deps' | 'records'>,
-  started?: (written: readonly SourceReceiptAcceptance[]) => Promise<void>
-): TriggerRetryDeps {
-  return {
-    triggerRetry: {
-      retry: async (receiptId, bindingId) => {
-        const result = await retryRefusedStart(host, receiptId, bindingId);
-        if (result.kind === 'retried' && !result.replay) await started?.([result.acceptance]);
-        return result;
-      },
-      retryHandOff: async runId => {
-        const result = await retryHandOff(host, runId);
-        const written =
-          result.kind === 'retried'
-            ? result.files.flatMap(file => (file.status === 'handed_on' ? file.written : []))
-            : [];
-        if (written.length > 0) await started?.(written);
-        return result;
-      },
-      getStartReceipt: id => host.deps.store.getStartReceipt(id),
-    },
-  };
-}
+import { snapshotNote, type TriggerRetryDeps } from './trigger-retry';
 
 /** A listed file a hand-off retry could not hand on: it still does not read, or its asks are open. */
 const notHandedOnFileSchema = z.discriminatedUnion('status', [
@@ -231,14 +183,6 @@ export const triggerRetryResultSchema = z.union([
 ]);
 export type TriggerRetryResult = z.infer<typeof triggerRetryResultSchema>;
 type HandOffRetryResult = z.infer<typeof handOffRetryResultSchema>;
-
-/**
- * What a retry run as recorded says about its binding: it ran the revision recorded at the
- * refusal, so a fix to the binding since then needs a fire.
- */
-export function snapshotNote(bindingRevision: string | null): string {
-  return `It runs the start as recorded${bindingRevision === null ? '' : ` at binding revision ${bindingRevision}`}; to run the binding's current definition, fire the binding again or let its source deliver the event again.`;
-}
 
 const operation = operationOver<TriggerRetryDeps>();
 
