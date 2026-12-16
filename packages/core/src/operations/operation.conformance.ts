@@ -1,6 +1,6 @@
 /**
  * One conformance suite for every surface of the operator operations. Each surface (core
- * called directly, the CLI, HTTP) carries the same fixtures through its own transport and
+ * called directly, the CLI, HTTP, the chat tools, MCP) carries the same fixtures through its own transport and
  * must return the same result, or the same refusal, for the same input. Each operation
  * family registers its fixtures in `FIXTURES`.
  *
@@ -61,7 +61,7 @@ export type SurfaceOutcome = { ok: true; result: unknown } | { ok: false; refusa
  * as the operator. A surface that can also carry a signed-in user (`callAs`, named by the
  * user's `web` platform identity) runs the fixtures that judge who asks; the CLI cannot, as
  * it always acts as the operator. A surface whose operator can declare a name (`callNamed`:
- * the CLI's `--as`, an operator token over HTTP) runs the fixtures that need one.
+ * the CLI's `--as`, an operator token over HTTP or MCP) runs the fixtures that need one.
  */
 export interface OperationSurface<Name extends string> {
   call(name: Name, input: Record<string, unknown>): Promise<SurfaceOutcome>;

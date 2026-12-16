@@ -18,7 +18,8 @@ export interface ExpectedPause {
 
 /**
  * Where an answer came from, recorded with it for audit. `via` names the surface the
- * answer arrived through: `cli`, `api`, `chat_tool` (the chat agent's operation tools), or a chat platform's id. Nothing
+ * answer arrived through: `cli`, `api`, `chat_tool` (the chat agent's operation tools), `mcp`
+ * (the server's MCP tools), or a chat platform's id. Nothing
  * routes, restricts or branches on it, and it never names who answered. `expectedPause`
  * refuses an answer meant for an earlier pause of the same run.
  */

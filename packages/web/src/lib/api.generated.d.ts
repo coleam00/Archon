@@ -6842,7 +6842,7 @@ export interface paths {
             'application/json': components['schemas']['OperatorTokenCreateResult'];
           };
         };
-        /** @description The input does not fit, or a chat asked to create a token */
+        /** @description The input does not fit, or a chat or MCP client asked to create a token */
         400: {
           headers: {
             [name: string]: unknown;
@@ -6921,7 +6921,7 @@ export interface paths {
             'application/json': components['schemas']['OperatorTokenListResult'];
           };
         };
-        /** @description The input does not fit, or a chat asked to create a token */
+        /** @description The input does not fit, or a chat or MCP client asked to create a token */
         400: {
           headers: {
             [name: string]: unknown;
@@ -6999,7 +6999,7 @@ export interface paths {
             'application/json': components['schemas']['OperatorTokenRevokeResult'];
           };
         };
-        /** @description The input does not fit, or a chat asked to create a token */
+        /** @description The input does not fit, or a chat or MCP client asked to create a token */
         400: {
           headers: {
             [name: string]: unknown;

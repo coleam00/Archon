@@ -9,13 +9,19 @@ import type {
   OperationSurface,
   SurfaceOutcome,
 } from '@archon/core/operations/operation.conformance';
-import type { OperatorDeps } from '@archon/core/operations/operator-operations';
+import type {
+  OperatorDeps,
+  OperatorOperationName,
+} from '@archon/core/operations/operator-operations';
 import { createOperatorToken } from '@archon/core/db/operator-tokens';
+import { installOperatorId } from '@archon/core/operations/operator-identity';
 import {
   registerOperationRoutes,
   registerOperatorOperationRoutes,
 } from '../routes/api.operator-operations';
 import { registerApiGate } from '../routes/api-gate';
+import { registerMcpRoute } from '../mcp/mcp-route';
+import { MCP_ATTENTION_TOOLS } from '../mcp/mcp-tools';
 import { webAuthHeaderName } from '../auth/config';
 import { validationErrorHook } from '../routes/openapi-defaults';
 
@@ -26,11 +32,15 @@ export function operationApp<T extends OperationTable>(table: T, deps: TableDeps
   return app;
 }
 
-/** The server's own operator operation routes behind its API gate, built as the server builds them. */
+/**
+ * The server's own operator operation routes and `/mcp` behind its API gate, built as the
+ * server builds them.
+ */
 export function operatorApp(deps: OperatorDeps): OpenAPIHono {
   const app = new OpenAPIHono({ defaultHook: validationErrorHook });
   registerApiGate(app);
   registerOperatorOperationRoutes(app, deps);
+  registerMcpRoute(app, deps);
   return app;
 }
 
@@ -82,5 +92,134 @@ export function httpSurface<T extends OperationTable>(
       const { token } = await createOperatorToken(declared);
       return send(name, input, { authorization: `Bearer ${token}` });
     },
+  };
+}
+
+/** The protocol revision the MCP surface speaks. */
+export const MCP_REVISION = '2026-07-28';
+
+/** A JSON-RPC answer: the result, or the error. */
+export type McpAnswer =
+  | { result: Record<string, unknown>; error?: undefined }
+  | { error: { code: number; message: string }; result?: undefined };
+
+/**
+ * One MCP request to `app`'s `/mcp`, as a 2026-07-28 client sends it: the per-request `_meta`
+ * envelope and the headers that must agree with the body. Answers the HTTP response; a JSON
+ * body or an SSE stream are both read by `mcpAnswer`.
+ */
+export async function mcpRequest(
+  app: OpenAPIHono,
+  method: string,
+  params: Record<string, unknown>,
+  headers: Readonly<Record<string, string>> = {}
+): Promise<Response> {
+  return await app.request('/mcp', {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      accept: 'application/json, text/event-stream',
+      'mcp-protocol-version': MCP_REVISION,
+      'mcp-method': method,
+      // The name a tool call or a resource read is for, which the header must repeat.
+      ...(typeof (params.name ?? params.uri) === 'string'
+        ? { 'mcp-name': String(params.name ?? params.uri) }
+        : {}),
+      ...headers,
+    },
+    body: JSON.stringify({
+      jsonrpc: '2.0',
+      id: 1,
+      method,
+      params: {
+        ...params,
+        _meta: {
+          'io.modelcontextprotocol/protocolVersion': MCP_REVISION,
+          'io.modelcontextprotocol/clientInfo': { name: 'conformance', version: '1' },
+          'io.modelcontextprotocol/clientCapabilities': {},
+        },
+      },
+    }),
+  });
+}
+
+/** The JSON-RPC answer a response carries, as a JSON body or as the last SSE message. */
+export async function mcpAnswer(response: Response): Promise<McpAnswer> {
+  const text = await response.text();
+  if (!(response.headers.get('content-type') ?? '').startsWith('text/event-stream'))
+    return JSON.parse(text) as McpAnswer;
+  const data = text
+    .split('\n')
+    .filter(line => line.startsWith('data: '))
+    .at(-1);
+  if (data === undefined) throw new Error(`No message in the stream: ${text}`);
+  return JSON.parse(data.slice('data: '.length)) as McpAnswer;
+}
+
+/** The tool the MCP surface calls for operation `name`, and what it sends it. */
+function mcpToolCall(
+  name: OperatorOperationName,
+  input: Record<string, unknown>
+): { tool: string; args: Record<string, unknown> } {
+  // The feed is two tools: a wait takes a cursor, a list does not.
+  const tools = Object.entries(MCP_ATTENTION_TOOLS).filter(([tool, { operation }]) =>
+    operation !== name
+      ? false
+      : name !== 'attentionFeed' || (tool === 'attention_wait') === (input.after !== undefined)
+  );
+  const [entry] = tools;
+  return entry === undefined
+    ? { tool: 'operate', args: { name, input } }
+    : { tool: entry[0], args: input };
+}
+
+/**
+ * The operator operations through MCP: each attention operation through its `attention_*` tool
+ * and every other one through `operate`, read back from the tool result's structured content,
+ * which must agree with its text and its `isError`. MCP has no unnamed operator, so `call`
+ * acts as a token named as the install names its operator, and `callNamed` as a token created under the name given.
+ */
+export function mcpSurface(app: OpenAPIHono): OperationSurface<OperatorOperationName> {
+  const send = async (
+    token: string,
+    name: OperatorOperationName,
+    input: Record<string, unknown>
+  ): Promise<SurfaceOutcome> => {
+    const { tool, args } = mcpToolCall(name, input);
+    const answer = await mcpAnswer(
+      await mcpRequest(
+        app,
+        'tools/call',
+        { name: tool, arguments: args },
+        { authorization: `Bearer ${token}` }
+      )
+    );
+    if (answer.error !== undefined) throw new Error(`${tool}: ${JSON.stringify(answer.error)}`);
+    const { structuredContent, content, isError } = answer.result as {
+      structuredContent: Record<string, unknown>;
+      content: { type: string; text: string }[];
+      isError?: boolean;
+    };
+    if (
+      JSON.stringify(JSON.parse(content[0]?.text ?? 'null')) !== JSON.stringify(structuredContent)
+    )
+      throw new Error(`${tool}: the text and the structured content differ.`);
+    const { ok, refusal, ...result } = structuredContent as {
+      ok: boolean;
+      refusal: Extract<SurfaceOutcome, { ok: false }>['refusal'];
+    };
+    if ((isError === true) === ok) throw new Error(`${tool}: isError disagrees with ok.`);
+    return ok ? { ok: true, result } : { ok: false, refusal };
+  };
+  let operator: Promise<string> | undefined;
+  return {
+    call: async (name, input) => {
+      operator ??= createOperatorToken(installOperatorId(process.env) ?? 'operator').then(
+        ({ token }) => token
+      );
+      return send(await operator, name, input);
+    },
+    callNamed: async (declared, name, input) =>
+      send((await createOperatorToken(declared)).token, name, input),
   };
 }

@@ -9,6 +9,8 @@ sidebar:
   order: 7
 ---
 
+> This page is about workflow nodes using MCP servers. To reach Archon itself from an MCP client, see [Work attention from an MCP client](/guides/mcp-connector/).
+
 DAG workflow nodes support an `mcp` field that attaches MCP (Model Context Protocol)
 servers to individual nodes. Claude and Codex workflow nodes exclude ambient
 user/project/plugin MCP by default, including the servers of plugins the node names with
