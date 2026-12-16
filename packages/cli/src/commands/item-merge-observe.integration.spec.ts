@@ -78,8 +78,12 @@ nodes:
     return { code, stdout, stderr };
   };
 
+  const added = await run(['project', 'add', '--path', project, '--folder', '--name', 'project']);
+  expect(added.code, added.stdout + added.stderr).toBe(0);
   for (const key of ['created', 'recorded', 'by-hand']) {
-    const started = await run(['workflow', 'run', 'propose', '--item', key, '--folder']);
+    const started = await run([
+      ...['workflow', 'run', '--workflow', 'propose', '--project', 'project', '--item', key],
+    ]);
     expect(started.code, started.stdout + started.stderr).toBe(0);
   }
 

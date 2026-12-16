@@ -17,8 +17,7 @@ import { workflowGetCommand, workflowLogsCommand, workflowWaitCommand } from './
 import { resolveRunIdArg } from './workflow-shared';
 import { workflowArtifactsCommand } from './workflow-artifacts';
 import { resolveAttentionRunId } from './workflow-attention';
-import { resolveContinuationDeclaration } from './workflow-run-preflight';
-import { workflowRunCommand } from './workflow-run-owned';
+import { executeResumedRun } from './workflow-run-owned';
 import { commandHostOf } from '../utils/command-host';
 
 describe('run-id prefix resolution (short ids from `workflow runs`)', () => {
@@ -147,20 +146,6 @@ describe('run-id prefix resolution (short ids from `workflow runs`)', () => {
       await expect(resolveAttentionRunId(host, FULL_ID, '/repo')).rejects.toThrow(
         ' in this project.'
       );
-      for (const options of [{ adoptRunId: FULL_ID }, { supersedesRunId: FULL_ID }]) {
-        await expect(
-          resolveContinuationDeclaration(host, options, {
-            ...CODEBASE,
-            kind: 'repo',
-            repository_url: null,
-            default_branch: null,
-            commands: {},
-            ai_assistant_type: 'claude',
-            created_at: new Date(),
-            updated_at: new Date(),
-          })
-        ).rejects.toThrow(' in this project.');
-      }
       expect(host.deps.store.getWorkflowRun).not.toHaveBeenCalled();
       find.mockResolvedValueOnce([run, { ...run, id: FULL_ID + '-other' }]);
       await expect(resolveRunIdArg(host, '0b1ee8da', '/repo')).rejects.toThrow(
@@ -593,7 +578,7 @@ describe('run-id prefix resolution (short ids from `workflow runs`)', () => {
   });
 });
 
-describe('workflowRunCommand — continuation conversation lookup', () => {
+describe('executeResumedRun — continuation conversation lookup', () => {
   it('refuses before opening a new conversation when the lookup fails', async () => {
     const { hydrateResumableRun } = await import('@archon/workflows/run-resume');
     const conversationDb = await import('@archon/core/db/conversations');
@@ -621,8 +606,7 @@ describe('workflowRunCommand — continuation conversation lookup', () => {
     (conversationDb.getOrCreateConversation as ReturnType<typeof mock>).mockClear();
 
     await expect(
-      workflowRunCommand(createTestWorkflowHost(), '/repo/root', 'resume-thread', 'go', {
-        resume: true,
+      executeResumedRun(createTestWorkflowHost(), '/repo/root', 'resume-thread', 'go', {
         continuationRun: makeContinuationRun({
           id: 'run-prior',
           working_path: null,

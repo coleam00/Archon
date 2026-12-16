@@ -24,6 +24,7 @@ import { spawnDetachedCli } from '../utils/run-job-escape';
 import { writeStderr } from '../utils/stdout';
 import { formatWaitOutcome } from './workflow-inspect';
 import { followRunTranscript } from './workflow-query';
+import { printRefusedStart } from './workflow-run-output';
 import { resolveRunTranscriptPath } from './workflow-shared';
 import {
   drainTranscript,
@@ -178,6 +179,8 @@ async function followRun(
   if (signal.aborted) return INTERRUPTED_EXIT;
   const { line, code } = endOf(run);
   if (line !== undefined) console.error(line);
+  // A next stage the run's end could not start, and how to start it.
+  printRefusedStart(run);
   return code;
 }
 

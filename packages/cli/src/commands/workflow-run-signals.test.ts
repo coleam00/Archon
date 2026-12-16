@@ -6,16 +6,23 @@ import {
   setMockDetachedStopRequested,
 } from '../test-support/workflow-command-harness';
 
+import { makeContinuationRun } from '../test-support/workflow-continuation-fixture';
+
 import { describe, it, expect, beforeEach, afterEach, spyOn, mock } from 'bun:test';
-
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { removeTempTree } from '@archon/paths/test-utils';
 import { makeTestWorkflowWithSource } from '@archon/workflows/test-utils';
-import { workflowRunCommand } from './workflow-run-owned';
+import { executeResumedRun } from './workflow-run-owned';
 
-describe('workflowRunCommand — signal cleanup guard (#1123)', () => {
+describe('executeResumedRun — signal cleanup guard (#1123)', () => {
+  let tempRoot: string;
   let consoleSpy: ReturnType<typeof spyOn>;
   let stderrSpy: ReturnType<typeof spyOn>;
   let exitSpy: ReturnType<typeof spyOn>;
 
+  /** Stub discovery and the project of the failed run `resume` continues. */
   function setupWorkflowMocks(): void {
     const discoverMock = require('@archon/workflows/workflow-discovery')
       .discoverWorkflowsWithConfig as ReturnType<typeof mock>;
@@ -24,21 +31,24 @@ describe('workflowRunCommand — signal cleanup guard (#1123)', () => {
       errors: [],
     });
 
-    const conversationDb = require('@archon/core/db/conversations');
-    (conversationDb.getOrCreateConversation as ReturnType<typeof mock>).mockResolvedValueOnce({
-      id: 'conv-1',
-      platform: 'cli',
-      platform_conversation_id: 'cli-123',
-      title: null,
-      is_active: true,
-      codebase_id: null,
-    });
-
     const codebaseDb = require('@archon/core/db/codebases');
     (codebaseDb.findCodebaseByDefaultCwd as ReturnType<typeof mock>).mockResolvedValueOnce({
       id: 'cb-1',
       name: 'test-repo',
       default_cwd: '/test/path',
+    });
+  }
+
+  /** Resume the failed run `run-dead` in this process. */
+  function resume(): Promise<void> {
+    return executeResumedRun(createTestWorkflowHost(), '/test/path', 'plan', 'hello', {
+      continuationRun: makeContinuationRun({
+        id: 'run-dead',
+        working_path: tempRoot,
+        workflow_name: 'plan',
+        codebase_id: null,
+        status: 'failed',
+      }),
     });
   }
 
@@ -57,6 +67,7 @@ describe('workflowRunCommand — signal cleanup guard (#1123)', () => {
   }
 
   beforeEach(() => {
+    tempRoot = mkdtempSync(join(tmpdir(), 'archon-cli-resume-signals-'));
     consoleSpy = spyOn(console, 'log').mockImplementation(() => {});
     stderrSpy = spyOn(process.stderr, 'write').mockImplementation(() => true);
     // The cleanup chain ends in process.exit(1) — neuter it so invoking the
@@ -74,11 +85,12 @@ describe('workflowRunCommand — signal cleanup guard (#1123)', () => {
     (workflowsDb.getWorkflowRun as ReturnType<typeof mock>).mockClear();
   });
 
-  afterEach(() => {
+  afterEach(async () => {
     consoleSpy.mockRestore();
     stderrSpy.mockRestore();
     exitSpy.mockRestore();
     delete process.env.ARCHON_DETACHED_RUN_OWNER;
+    await removeTempTree(tempRoot);
   });
 
   it('removes SIGTERM/SIGINT handlers once executeWorkflow settles (no leak, no stacking)', async () => {
@@ -93,21 +105,21 @@ describe('workflowRunCommand — signal cleanup guard (#1123)', () => {
     });
 
     setupWorkflowMocks();
-    await workflowRunCommand(createTestWorkflowHost(), '/test/path', 'plan', 'hello', {});
+    await resume();
     expect(duringRunSigterm).toBe(sigtermBaseline + 1);
-    expect(mockStartRunLiveOwner).toHaveBeenCalledWith('test-run-id', {});
+    expect(mockStartRunLiveOwner).toHaveBeenCalledWith('run-dead', {});
     expect(process.listenerCount('SIGTERM')).toBe(sigtermBaseline);
     expect(process.listenerCount('SIGINT')).toBe(sigintBaseline);
 
     // A second invocation in the same process must not stack handlers either.
     setupWorkflowMocks();
-    await workflowRunCommand(createTestWorkflowHost(), '/test/path', 'plan', 'hello', {});
+    await resume();
     expect(duringRunSigterm).toBe(sigtermBaseline + 1);
     expect(process.listenerCount('SIGTERM')).toBe(sigtermBaseline);
     expect(process.listenerCount('SIGINT')).toBe(sigintBaseline);
 
     (executeWorkflow as ReturnType<typeof mock>).mockImplementation(() =>
-      Promise.resolve({ success: true, workflowRunId: 'test-run-id' })
+      Promise.resolve({ success: true, workflowRunId: 'run-dead' })
     );
   });
 
@@ -131,10 +143,10 @@ describe('workflowRunCommand — signal cleanup guard (#1123)', () => {
     );
 
     setupWorkflowMocks();
-    await workflowRunCommand(createTestWorkflowHost(), '/test/path', 'plan', 'hello', {});
+    await resume();
 
     expect(workflowsDb.failWorkflowRun).toHaveBeenCalledWith(
-      'test-run-id',
+      'run-dead',
       'Process terminated (SIGTERM)',
       { exitReason: 'process_terminated', signal: 'SIGTERM', expectedExecutionClaim: null }
     );
@@ -165,12 +177,10 @@ describe('workflowRunCommand — signal cleanup guard (#1123)', () => {
     );
 
     setupWorkflowMocks();
-    await expect(
-      workflowRunCommand(createTestWorkflowHost(), '/test/path', 'plan', 'hello', {})
-    ).rejects.toThrow('Workflow failed');
+    await expect(resume()).rejects.toThrow('Workflow failed');
 
     expect(workflowsDb.failWorkflowRun).toHaveBeenCalledWith(
-      'test-run-id',
+      'run-dead',
       'Process terminated (SIGTERM)',
       { exitReason: 'process_terminated', signal: 'SIGTERM', expectedExecutionClaim: null }
     );
@@ -180,29 +190,13 @@ describe('workflowRunCommand — signal cleanup guard (#1123)', () => {
 
   it('lets an exact-run cancel controller own the lifecycle transition', async () => {
     const workflowsDb = require('@archon/core/db/workflows');
+    // The detached owner a resume starts (`archon workflow run --internal-resume-run`).
     process.env.ARCHON_DETACHED_RUN_OWNER = '1';
-    process.env.ARCHON_DETACHED_LAUNCH_TOKEN = 'launch-token';
-    // A detached child learns its run from the row its launcher handed over (#2872) —
-    // the only shape the CLI produces for a fresh detached run.
-    const handedOverRow = {
-      id: 'test-run-id',
-      workflow_name: 'plan',
-      status: 'pending',
-      working_path: null,
-      metadata: { cli_detached_launch_token: 'launch-token' },
-    };
-    // Admission reads the row, then the child reads it again under its lease.
-    (workflowsDb.getWorkflowRun as ReturnType<typeof mock>)
-      .mockResolvedValueOnce(handedOverRow)
-      .mockResolvedValueOnce(handedOverRow);
 
     const sigtermBefore = process.listeners('SIGTERM');
     const { executeWorkflow } = require('@archon/workflows/executor');
     let runReadsAtSignalTime = -1;
     let failureWritesAtSignalTime = -1;
-    (workflowsDb.failWorkflowRun as ReturnType<typeof mock>).mockResolvedValueOnce({
-      failed: false,
-    });
     (executeWorkflow as ReturnType<typeof mock>).mockImplementationOnce(
       async (...args: Parameters<typeof import('@archon/workflows/executor').executeWorkflow>) => {
         args[7]?.onExecutionClaimed?.(null);
@@ -217,80 +211,30 @@ describe('workflowRunCommand — signal cleanup guard (#1123)', () => {
           (workflowsDb.getWorkflowRun as ReturnType<typeof mock>).mock.calls.length - readsBefore;
         failureWritesAtSignalTime = (workflowsDb.failWorkflowRun as ReturnType<typeof mock>).mock
           .calls.length;
-        return { success: false, workflowRunId: 'test-run-id', error: 'interrupted' };
+        return { success: false, workflowRunId: 'run-dead', error: 'interrupted' };
       }
     );
 
     setupWorkflowMocks();
-    await expect(
-      workflowRunCommand(createTestWorkflowHost(), '/test/path', 'plan', 'hello', {
-        detachedRunId: 'test-run-id',
-      })
-    ).rejects.toThrow('Workflow failed');
+    await expect(resume()).rejects.toThrow('Workflow failed');
 
-    expect(mockStartRunLiveOwner).toHaveBeenCalledWith('test-run-id', {
+    expect(mockStartRunLiveOwner).toHaveBeenCalledWith('run-dead', {
       detachedProcessPid: process.pid,
     });
     expect(runReadsAtSignalTime).toBe(0);
     expect(failureWritesAtSignalTime).toBe(0);
-    expect(workflowsDb.failWorkflowRun).toHaveBeenCalledWith(
-      'test-run-id',
-      expect.stringContaining('Detached run failed to start'),
-      { exitReason: 'launch_failed', pendingLaunchToken: 'launch-token' }
-    );
     expect(exitSpy).toHaveBeenCalledWith(1);
     expect(mockRunLiveOwnerClose).toHaveBeenCalledTimes(1);
   });
 
-  it('records a verified launch failure after a refused detached owner claim', async () => {
+  it('starts nothing when the detached owner claim is refused', async () => {
     const message = 'does not own process group';
     process.env.ARCHON_DETACHED_RUN_OWNER = '1';
-    process.env.ARCHON_DETACHED_LAUNCH_TOKEN = 'launch-token';
-    const workflowsDb = require('@archon/core/db/workflows');
     mockClaimDetachedRunProcessOwner.mockRejectedValueOnce(new Error(message));
 
-    await expect(
-      workflowRunCommand(createTestWorkflowHost(), '/test/path', 'plan', 'hello', {
-        detachedRunId: 'pending-child',
-      })
-    ).rejects.toThrow(message);
+    await expect(resume()).rejects.toThrow(message);
 
-    expect(workflowsDb.failWorkflowRun).toHaveBeenCalledWith(
-      'pending-child',
-      expect.stringContaining(message),
-      { exitReason: 'launch_failed', pendingLaunchToken: 'launch-token' }
-    );
     expect(mockStartRunLiveOwner).not.toHaveBeenCalled();
     expect(process.env.ARCHON_DETACHED_RUN_OWNER).toBeUndefined();
-  });
-
-  it('uses the source-reserved run id before workflow_started is emitted', async () => {
-    const workflowsDb = require('@archon/core/db/workflows');
-
-    const sigtermBefore = process.listeners('SIGTERM');
-    const { executeWorkflow } = require('@archon/workflows/executor');
-    (executeWorkflow as ReturnType<typeof mock>).mockImplementationOnce(
-      async (...args: Parameters<typeof import('@archon/workflows/executor').executeWorkflow>) => {
-        args[7]?.onExecutionClaimed?.(null);
-        // No workflow_started event is needed: source capture reserved the exact id
-        // before execution or its live-owner endpoint became visible.
-        const [handler] = addedSigtermListeners(sigtermBefore);
-        expect(handler).toBeDefined();
-        handler();
-        await settleCleanup();
-        return { success: true, workflowRunId: 'run-1' };
-      }
-    );
-
-    setupWorkflowMocks();
-    await workflowRunCommand(createTestWorkflowHost(), '/test/path', 'plan', 'hello', {});
-
-    expect(workflowsDb.failWorkflowRun).toHaveBeenCalledWith(
-      'test-run-id',
-      'Process terminated (SIGTERM)',
-      { exitReason: 'process_terminated', signal: 'SIGTERM', expectedExecutionClaim: null }
-    );
-    expect(workflowsDb.getActiveWorkflowRun).not.toHaveBeenCalled();
-    expect(exitSpy).toHaveBeenCalledWith(1);
   });
 });

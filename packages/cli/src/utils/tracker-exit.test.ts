@@ -60,14 +60,14 @@ test('a tracker that fails does not fail the command', async () => {
   await failedActivation.syncIfOwed({});
 });
 
-test('a CLI process that runs a workflow activates the tracker before the run and scans before it exits', async () => {
+test('the CLI process that executes a run activates the tracker before the run and scans before it exits', async () => {
   const root = mkdtempSync(join(tmpdir(), 'archon-tracker-exit-'));
   try {
     const events = join(root, 'events');
     const home = join(root, 'home');
-    const repo = join(root, 'repo');
+    const project = join(root, 'project');
     mkdirSync(home);
-    mkdirSync(join(repo, '.archon/workflows'), { recursive: true });
+    mkdirSync(join(project, '.archon/workflows'), { recursive: true });
     writeFileSync(
       join(home, 'config.yaml'),
       `itemTracker:
@@ -78,7 +78,7 @@ test('a CLI process that runs a workflow activates the tracker before the run an
 `
     );
     writeFileSync(
-      join(repo, '.archon/workflows/mark.yaml'),
+      join(project, '.archon/workflows/mark.yaml'),
       `name: mark
 description: Records that it ran.
 nodes:
@@ -86,7 +86,6 @@ nodes:
     bash: echo run >> ${JSON.stringify(events)}
 `
     );
-    spawnSync('git', ['init', '-q'], { cwd: repo });
     const preload = join(root, 'preload.ts');
     writeFileSync(
       preload,
@@ -101,19 +100,30 @@ mock.module(${JSON.stringify(join(import.meta.dir, '../commands/tracker.ts'))}, 
 }));
 `
     );
+    // BUN_OPTIONS carries the preload into the executor the start is drained into.
     const cli = (...args: string[]) =>
-      spawnSync(process.execPath, ['--preload', preload, CLI_ENTRY, ...args], {
-        cwd: repo,
+      spawnSync(process.execPath, [CLI_ENTRY, ...args], {
+        cwd: project,
         env: {
           ...process.env,
           ARCHON_HOME: home,
           ARCHON_TELEMETRY_DISABLED: '1',
           DATABASE_URL: '',
+          BUN_OPTIONS: `--preload ${preload}`,
+          WORKFLOW_ID: '',
+          ARCHON_NODE_EXECUTION: '',
+          ARCHON_TRIGGER_HOST: '',
         },
         encoding: 'utf8',
       });
-    const run = cli('workflow', 'run', 'mark', '--no-worktree');
+    const added = cli('project', 'add', '--path', project, '--folder', '--name', 'mark');
+    expect(added.status, added.stderr).toBe(0);
+    const run = cli('workflow', 'run', '--workflow', 'mark', '--project', 'mark');
     expect(run.status, run.stderr).toBe(0);
+    // Following ends at the run's end; the executor scans as it exits, just after.
+    const deadline = Date.now() + 10_000;
+    while (!readFileSync(events, 'utf8').includes('scan') && Date.now() < deadline)
+      await Bun.sleep(25);
     expect(readFileSync(events, 'utf8')).toBe('activate\nrun\nscan\n');
     // A command that cannot start, pause or end a run makes no pass.
     const list = cli('workflow', 'list');

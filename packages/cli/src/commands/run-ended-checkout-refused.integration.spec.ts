@@ -11,6 +11,7 @@ import { basename, join } from 'node:path';
 import { trackTempRoots } from '@archon/paths/test-utils';
 import {
   bindLoop,
+  boundReceipts,
   makeFixture,
   metadata,
   runs,
@@ -69,8 +70,8 @@ nodes:
     fixture.git('commit', '-qam', 'build wanders');
     fixture.git('push', '-q', 'origin', 'main');
     bindLoop(fixture);
-    const started = await fixture.cli(route.run, ['workflow', 'run', 'build', '--item', 'issue-1']);
-    expect(started.exitCode).not.toBe(0);
+    const started = await fixture.run('build', '--item', 'issue-1');
+    expect(started.exitCode, started.stderr).toBe(0);
     const [build, ...rest] = await settledRuns(fixture, 1);
     expect(rest).toEqual([]);
     expect(build?.status).toBe('failed');
@@ -98,22 +99,11 @@ nodes:
   test('a run in place leaves no checkout: the start is refused on its receipt', async () => {
     const fixture = await makeFixture(track, 'in-place', `printf '{"outcome": "pass"}'`);
     bindLoop(fixture);
-    const started = await fixture.cli(route.run, [
-      'workflow',
-      'run',
-      'build',
-      '--no-worktree',
-      '--item',
-      'issue-1',
-    ]);
+    const started = await fixture.run('build', '--no-worktree', '--item', 'issue-1');
     expect(started.exitCode, started.stderr).toBe(0);
+    await fixture.settle();
     expect(runs(fixture).map(run => run.workflow_name)).toEqual(['build']);
-    const [receipt] = JSON.parse(
-      (await fixture.cli(route.trigger, ['trigger', 'list'])).stdout
-    ) as {
-      outcome: string;
-      reason: string | null;
-    }[];
+    const [receipt] = await boundReceipts(fixture);
     expect(receipt?.outcome).toBe('unmatched');
     expect(receipt?.reason).toContain(runs(fixture)[0]?.id ?? 'build run');
     // The refusal stops the item on the build run, in the item read and in attention.

@@ -11,6 +11,7 @@ import { join } from 'node:path';
 import { trackTempRoots } from '@archon/paths/test-utils';
 import { itemReadSchema } from '@archon/workflows/item-read';
 import { packGraphSchema } from '@archon/workflows/pack-graph';
+import { OPERATOR_START_SOURCE_ACTOR } from '@archon/workflows/schemas/resource-start';
 import { route } from '../test-support/cli-route';
 import { failNextHandOff, queuedStarts } from '../test-support/in-process-executor';
 import {
@@ -28,14 +29,20 @@ import {
 const track = trackTempRoots();
 
 describe('the end of a hand run', () => {
-  test('a hand run with no trigger host starts the stage its end caused, with no other command', async () => {
+  test('a hand run starts the stage its end caused on the binding host, with no other command', async () => {
     const fixture = await makeFixture(track, 'hand');
     fixture.bind('build-after-plan', RUN_ENDED);
     await fixture.cli(route.run, runOn('stage-a', 'issue-1'));
-    // The hand run's end handed B to an executor of the binding's host.
-    expect(queuedStarts()).toEqual([{ requestId: expect.any(String), hostId: HOST }]);
+    // The hand start handed A alone to an executor.
+    expect(queuedStarts()).toHaveLength(1);
     await fixture.settle();
     expect(completedRuns(fixture, 2).map(run => run.workflow_name)).toEqual(['stage-a', 'stage-b']);
+    // A's end handed B to an executor of the binding's host.
+    expect(
+      fixture.rows<{ host_id: string }>(
+        "SELECT host_id FROM remote_agent_start_receipt_bindings WHERE binding_id = 'build-after-plan'"
+      )
+    ).toEqual([{ host_id: HOST }]);
   });
 
   test('the end of a step that starts only an observing stage stops its item; one that starts a step does not', async () => {
@@ -243,8 +250,9 @@ bindings:
     fixture.bind('build-after-plan', RUN_ENDED);
     // The ending process admits B, then its executor never starts: the state a process
     // killed between admission and spawn leaves.
-    failNextHandOff(new Error('spawn failed'));
     await fixture.cli(route.run, runOn('stage-a', 'issue-1'));
+    failNextHandOff(new Error('spawn failed'));
+    await fixture.settle();
     const stageB = () =>
       fixture.rows<RunRow>(RUNS_SQL).filter(run => run.workflow_name === 'stage-b');
     const [stranded] = stageB();
@@ -294,7 +302,7 @@ bindings:
     ]);
   });
 
-  test('a result pointer that does not resolve is reported where the run ends and in trigger list', async () => {
+  test('a result pointer that does not resolve is reported on the run that ended and in trigger list', async () => {
     const fixture = await makeFixture(track, 'pointer');
     fixture.bind('build-after-plan', {
       runEnded: {
@@ -302,15 +310,20 @@ bindings:
         inputs: { plan: { result: '/missing' }, issue: { input: 'issue' } },
       },
     });
-    const ended = await fixture.cli(route.run, runOn('stage-a', 'issue-1'));
+    await fixture.cli(route.run, runOn('stage-a', 'issue-1'));
+    await fixture.settle();
+    const [planned] = fixture.rows<RunRow>(RUNS_SQL);
+    const ended = await fixture.cli(route.get, ['workflow', 'get', planned?.id ?? '']);
     expect(ended).toContain('/missing');
     expect(ended).toContain('not started');
-    const [receipt, ...rest] = JSON.parse(
-      await fixture.cli(route.trigger, ['trigger', 'list'])
-    ) as {
-      outcome: string;
-      reason: string | null;
-    }[];
+    // The hand start's own receipt aside, the end's is the one receipt.
+    const [receipt, ...rest] = (
+      JSON.parse(await fixture.cli(route.trigger, ['trigger', 'list'])) as {
+        sourceInstanceId: string;
+        outcome: string;
+        reason: string | null;
+      }[]
+    ).filter(listed => listed.sourceInstanceId !== OPERATOR_START_SOURCE_ACTOR);
     expect(rest).toEqual([]);
     expect(receipt?.outcome).toBe('unmatched');
     expect(receipt?.reason).toContain('/missing');
@@ -472,8 +485,13 @@ bindings:
     writeFileSync(join(other, '.archon', 'workflows', 'stage-b.yaml'), STAGE_B);
     expect(Bun.spawnSync(['git', 'init', '-q'], { cwd: other }).exitCode).toBe(0);
     fixture.bind('build-in-other', RUN_ENDED, { cwd: other });
+    await fixture.register(other);
 
-    await fixture.cli(route.run, [...runOn('stage-a', 'issue-1'), '--cwd', other]);
+    await fixture.cli(route.run, [
+      ...['workflow', 'run', '--workflow', 'stage-a', '--project', 'other', '--no-worktree'],
+      ...['--item', 'issue-1', '--input', 'plan=p1', '--input', 'issue=i1'],
+    ]);
+    await fixture.settle();
     await fixture.cli(route.run, runOn('stage-a', 'issue-1'));
     await fixture.settle();
     const runs = completedRuns(fixture, 3);

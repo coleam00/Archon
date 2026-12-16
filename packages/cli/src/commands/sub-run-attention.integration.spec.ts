@@ -15,6 +15,7 @@ import {
   makeFixture,
   type RunRow,
   RUNS_SQL,
+  runOf,
 } from '../test-support/run-ended-fixture';
 
 const track = trackTempRoots();
@@ -175,6 +176,14 @@ const parentOf = (fixture: Fixture, workflow: string): string => {
   return parent.id;
 };
 
+/** Start `workflow` by hand and run it until it pauses; returns what its executor printed. */
+async function runToPause(fixture: Fixture, workflow: string): Promise<string> {
+  await fixture.cli(route.run, runOf(workflow));
+  const ran = await fixture.settleOutputs();
+  expect(ran.map(({ exitCode }) => exitCode)).toEqual([0]);
+  return ran.map(({ stdout }) => stdout).join('');
+}
+
 async function answer(fixture: Fixture, childRunId: string): Promise<void> {
   const ref = await refOf(fixture, childRunId);
   await fixture.cli(route.answer, ['workflow', 'answer', '--ref', ref, '--choose', 'ship']);
@@ -183,7 +192,7 @@ async function answer(fixture: Fixture, childRunId: string): Promise<void> {
 describe('a parent blocked on sub-runs', () => {
   test('continues by itself once its sub-run is answered by its ref', async () => {
     const fixture = await fixtureWithWorkflows('sub-run');
-    const output = await fixture.cli(route.run, ['workflow', 'run', 'ask-parent', '--no-worktree']);
+    const output = await runToPause(fixture, 'ask-parent');
     // Neither the parent's block nor the sub-run's own question names a legacy verb.
     expect(output).not.toMatch(/\b(approve|reject|respond)\b/);
     const [child] = expectBlockedOn(fixture, 'ask-parent');
@@ -200,7 +209,7 @@ describe('a parent blocked on sub-runs', () => {
 
   test('a fan-out joins once every sub-run is answered by its ref', async () => {
     const fixture = await fixtureWithWorkflows('fan-out');
-    const output = await fixture.cli(route.run, ['workflow', 'run', 'ask-fan', '--no-worktree']);
+    const output = await runToPause(fixture, 'ask-fan');
     expect(output).not.toMatch(/\b(approve|reject|respond)\b/);
     const [first, second] = expectBlockedOn(fixture, 'ask-fan');
     if (first === undefined || second === undefined) throw new Error('Expected two sub-runs');
@@ -222,7 +231,7 @@ describe('a parent blocked on sub-runs', () => {
 
   test('a fan-out parent read from outside its project names a lookup that finds its sub-runs', async () => {
     const fixture = await fixtureWithWorkflows('fan-out-elsewhere');
-    await fixture.cli(route.run, ['workflow', 'run', 'ask-fan', '--no-worktree']);
+    await runToPause(fixture, 'ask-fan');
     const [first, second] = expectBlockedOn(fixture, 'ask-fan');
     if (first === undefined || second === undefined) throw new Error('Expected two sub-runs');
     // A directory that is no project: `get` reads a run by its full id from anywhere.

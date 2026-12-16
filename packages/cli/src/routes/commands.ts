@@ -514,7 +514,7 @@ export async function runValidate({
   );
   switch (subcommand) {
     case 'workflows': {
-      // Resolved against the process cwd, not --cwd, as `workflow run` resolves it.
+      // Resolved against the process cwd, not --cwd.
       const flag = values['workflow-source'];
       const source = typeof flag === 'string' ? resolve(flag) : undefined;
       if (source !== undefined && !(await isPathDirectory(source))) {

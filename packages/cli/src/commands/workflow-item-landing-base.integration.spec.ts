@@ -2,8 +2,8 @@
 /**
  * A hand start on an item is cut from the item's landing branch unless `--base` names
  * another, and `landing record` creates that branch on the remote: real SQLite and real
- * git, every command in process. Apart from the other item commands because each start cuts
- * a real worktree.
+ * git, every command in process, each admitted start run here as its `trigger execute` owner
+ * would. Apart from the other item commands because each start cuts a real worktree.
  */
 import { afterAll, beforeAll, expect, spyOn, test } from 'bun:test';
 import { Database } from 'bun:sqlite';
@@ -13,10 +13,12 @@ import { join } from 'node:path';
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
 import { landingCreateCommand } from '@archon/core/workflows/item-landing';
 import { removeTempTree } from '@archon/paths/test-utils';
+import { registerLocalProject } from '@archon/core/handlers/register-local-project';
 import { type CommandOutput, captureWorkflowCommandOutput } from '../test-support/command';
+import { route, runRoute } from '../test-support/cli-route';
+import { settle } from '../test-support/in-process-executor';
 import * as workflowScope from '../workflow-scope';
 import { operatorOperationCommand } from './operator-operations';
-import { workflowRunCommand } from './workflow-run-owned';
 
 const scopeSpy = spyOn(workflowScope, 'readChatProjectScope').mockReturnValue(undefined);
 // A suite run inside a workflow node inherits its run identity; the commands must not act
@@ -67,7 +69,7 @@ function rows<T>(sql: string): T[] {
   }
 }
 
-// One real `workflow run --item` registers the project as the CLI does.
+// The project is registered as `archon project add` does.
 beforeAll(async () => {
   Object.assign(process.env, callerEnv);
   root = realpathSync(mkdtempSync(join(tmpdir(), 'archon-item-landing-base-')));
@@ -75,14 +77,11 @@ beforeAll(async () => {
   archonHome = join(root, 'home');
   database = join(archonHome, 'archon.db');
   mkdirSync(join(projectRoot, '.archon', 'workflows'), { recursive: true });
-  writeFileSync(
-    join(projectRoot, '.archon', 'workflows', 'item-proof.yaml'),
-    'name: item-proof\ndescription: item proof.\nmutates_checkout: false\nnodes:\n  - id: done\n    bash: echo done\n'
-  );
   expect(Bun.spawnSync(['git', 'init', '-q'], { cwd: projectRoot }).exitCode).toBe(0);
-  const registered = await invoke(host =>
-    workflowRunCommand(host, projectRoot, 'item-proof', 'go', { noWorktree: true, item: 'item-1' })
-  );
+  const registered = await invoke(async host => {
+    const added = await registerLocalProject(host.records.codebases, { path: projectRoot });
+    if (added.status !== 'registered') throw new Error('project add refused');
+  });
   expect(registered.exitCode, registered.stderr).toBe(0);
 });
 
@@ -143,14 +142,27 @@ test('a hand start on an item is cut from its landing branch unless --base names
     create: null,
   });
   succeeded(await partOf('member', 'WO-1'));
-  const start = (
-    options: Parameters<typeof workflowRunCommand>[4] & { item: string },
-    cwd = projectRoot
-  ) => invoke(host => workflowRunCommand(host, cwd, 'base-proof', 'go', options));
-  const started = await start({ item: 'member' });
+  /**
+   * `workflow run --workflow base-proof --project <the project> --no-follow <flags>` from
+   * `cwd`, then its admitted start run here. A refusal comes from the start or its run.
+   */
+  const env = { ...callerEnv, DATABASE_URL: '', ARCHON_HOME: archonHome };
+  const start = async (flags: string[], cwd = projectRoot): Promise<CommandOutput> => {
+    const recorded = await runRoute(env, cwd, route.run, [
+      ...['workflow', 'run', '--workflow', 'base-proof', '--project', selected?.id ?? ''],
+      ...['--message', 'go', '--no-follow', ...flags],
+    ]);
+    const ran = await settle(env, cwd);
+    return [recorded, ...ran].reduce((all, one) => ({
+      exitCode: all.exitCode || one.exitCode,
+      stdout: all.stdout + one.stdout,
+      stderr: all.stderr + one.stderr,
+    }));
+  };
+  const started = await start(['--item', 'member']);
   expect(started.exitCode, started.stderr).toBe(0);
   expect(readFileSync(out, 'utf8').trim()).toBe('feat/order from-feat');
-  const flagged = await start({ item: 'member', baseBranch: 'main' });
+  const flagged = await start(['--item', 'member', '--base', 'main']);
   expect(flagged.exitCode, flagged.stderr).toBe(0);
   expect(readFileSync(out, 'utf8').trim()).toBe('main from-base');
 
@@ -159,11 +171,7 @@ test('a hand start on an item is cut from its landing branch unless --base names
     `SELECT r.id FROM remote_agent_workflow_runs r JOIN remote_agent_items i
          ON i.id = r.item_id WHERE i.key = 'member' ORDER BY r.rowid DESC LIMIT 1`
   );
-  const superseding = await invoke(host =>
-    workflowRunCommand(host, projectRoot, 'base-proof', 'go', {
-      supersedesRunId: memberRun?.id,
-    })
-  );
+  const superseding = await start(['--supersedes', memberRun?.id ?? '']);
   expect(superseding.exitCode, superseding.stderr).toBe(0);
   expect(readFileSync(out, 'utf8').trim()).toBe('feat/order from-feat');
 
@@ -171,16 +179,13 @@ test('a hand start on an item is cut from its landing branch unless --base names
   const elsewhere = join(root, 'elsewhere');
   mkdirSync(elsewhere);
   expect(Bun.spawnSync(['git', 'init', '-q'], { cwd: elsewhere }).exitCode).toBe(0);
-  const projected = await start(
-    { item: 'member', codebaseId: selected?.id, discoveryCwd: projectRoot },
-    elsewhere
-  );
+  const projected = await start(['--item', 'member'], elsewhere);
   expect(projected.exitCode, projected.stderr).toBe(0);
   expect(readFileSync(out, 'utf8').trim()).toBe('feat/order from-feat');
 
   // An in-place run cannot be cut from the landing branch, so it is refused before it runs.
   writeFileSync(out, 'untouched');
-  const inPlace = await start({ item: 'member', noWorktree: true });
+  const inPlace = await start(['--item', 'member', '--no-worktree']);
   expect(inPlace.exitCode).not.toBe(0);
   expect(inPlace.stderr).toContain('would work in place');
   expect(readFileSync(out, 'utf8')).toBe('untouched');
@@ -193,7 +198,7 @@ test('a hand start on an item is cut from its landing branch unless --base names
   const worktrees = () =>
     Bun.spawnSync(['git', 'worktree', 'list'], { cwd: projectRoot }).stdout.toString();
   const before = worktrees();
-  const refused = await start({ item: 'lonely' });
+  const refused = await start(['--item', 'lonely']);
   expect(refused.exitCode).not.toBe(0);
   expect(refused.stderr).toContain("'feat/missing' is not on remote 'origin'");
   // Built by the same function, so a project key that needs quoting matches; the core test
@@ -207,10 +212,7 @@ test('a hand start on an item is cut from its landing branch unless --base names
   // A member's refusal names the item that records the branch, and a start made from
   // another directory with `--project` still names the selected project.
   succeeded(await partOf('lonely-member', 'lonely'));
-  const memberRefused = await start(
-    { item: 'lonely-member', codebaseId: selected?.id, discoveryCwd: projectRoot },
-    elsewhere
-  );
+  const memberRefused = await start(['--item', 'lonely-member'], elsewhere);
   expect(memberRefused.exitCode).not.toBe(0);
   expect(memberRefused.stderr).toContain(createCommand);
 
@@ -225,11 +227,11 @@ test('a hand start on an item is cut from its landing branch unless --base names
     create: { remote: 'origin', status: 'created', commit: remoteSha('feat/order') },
   });
   expect(remoteSha('feat/missing')).toBe(remoteSha('feat/order'));
-  const cut = await start({ item: 'lonely' });
+  const cut = await start(['--item', 'lonely']);
   expect(cut.exitCode, cut.stderr).toBe(0);
   expect(readFileSync(out, 'utf8').trim()).toBe('feat/missing from-feat');
   writeFileSync(out, 'untouched');
-  const inherited = await start({ item: 'lonely-member' });
+  const inherited = await start(['--item', 'lonely-member']);
   expect(inherited.exitCode, inherited.stderr).toBe(0);
   expect(readFileSync(out, 'utf8').trim()).toBe('feat/missing from-feat');
 

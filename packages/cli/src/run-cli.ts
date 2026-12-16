@@ -353,17 +353,21 @@ async function dispatchCommand(operations: CliOperations, ctx: CliRouteContext):
  * detached owner continues the run its id names, from the run's own record, and `try` names
  * its project and source in its flags.
  */
-function ungatedWorkflowRoute(ctx: CliRouteContext): (() => Promise<number>) | undefined {
-  if (ctx.command !== 'workflow') return undefined;
-  if (ctx.subcommand === 'run' && ctx.values['internal-resume-run'] !== undefined)
+function ungatedWorkflowRoute({
+  command,
+  subcommand,
+  ...ctx
+}: CliRouteContext): (() => Promise<number>) | undefined {
+  const route = { command, subcommand, ...ctx };
+  if (command === 'workflow' && subcommand === 'run' && ctx.values['internal-resume-run'])
     return async () => {
       const { runResumeOwner } = await import('./routes/workflow-run');
-      return await runResumeOwner(await workflowRoutes.loadWorkflowCommands(ctx));
+      return await runResumeOwner(await workflowRoutes.loadWorkflowCommands(route));
     };
-  if (ctx.subcommand === 'try')
+  if (command === 'workflow' && subcommand === 'try')
     return async () => {
       const { runWorkflowTry } = await import('./routes/workflow-run');
-      return await runWorkflowTry(await workflowRoutes.loadWorkflowCommands(ctx));
+      return await runWorkflowTry(await workflowRoutes.loadWorkflowCommands(route));
     };
   return undefined;
 }

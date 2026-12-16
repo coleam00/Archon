@@ -626,8 +626,9 @@ export async function cliOperatorDeps(
 /**
  * Operator operation `name` from its CLI route (`subcommand` is the command's second word), on
  * a workflow host of its own. An operation that continues a run in this process (`workflow
- * signal`) builds a host that executes workflows, so a misconfigured GitHub App fails before
- * anything is written.
+ * signal`), or a start this process prepares (`workflow run`, whose preparation fetches the
+ * project's base with the forge credential), builds a host that executes workflows, so a
+ * misconfigured GitHub App fails before anything is written.
  */
 export async function cliOperatorOperation(
   name: OperatorOperationName,
@@ -640,9 +641,8 @@ export async function cliOperatorOperation(
     import('../dispatch-guards'),
   ]);
   const { forgeTrustedEnv, cwd, subcommand } = context;
-  const host = await createCliWorkflowHost(
-    isContinueSubcommand(subcommand) ? { forgeTrustedEnv } : undefined
-  );
+  const executes = isContinueSubcommand(subcommand) || name === 'runStart';
+  const host = await createCliWorkflowHost(executes ? { forgeTrustedEnv } : undefined);
   return operatorOperationCommand(host, name, flags, json, forgeTrustedEnv, cwd);
 }
 
@@ -695,7 +695,8 @@ export async function workflowTryCommand(
 ): Promise<number> {
   const { createCliWorkflowHost } = await import('../utils/workflow-host');
   const { forgeTrustedEnv, cwd, source } = context;
-  const host = await createCliWorkflowHost();
+  // As `workflow run`: the start's preparation fetches with the forge credential.
+  const host = await createCliWorkflowHost({ forgeTrustedEnv });
   const operator = await cliOperatorDeps(host, cwd, forgeTrustedEnv);
   const deps = {
     ...operator,

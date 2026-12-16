@@ -1,469 +1,96 @@
-import type { WorkflowHost } from '@archon/core/workflows/host-store';
-import { afterEach, describe, expect, mock, spyOn, test } from 'bun:test';
-import type { Codebase } from '@archon/core/schemas/codebase';
-import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
-import { removeTempTree } from '@archon/paths/test-utils';
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join, sep } from 'node:path';
-import { RUN_PROJECT_CONFLICT_FLAGS } from '../dispatch-guards';
-import * as commands from '../commands/workflow';
-import { captureWorkflowCommand } from '../test-support/command';
-import { startWorkflowRun } from './workflow-run';
+import { describe, expect, mock, spyOn, test } from 'bun:test';
+import { join } from 'node:path';
+import type { WorkflowCommandRoute } from './workflow';
+import { runResumeOwner, runWorkflowDryRun, runWorkflowTry } from './workflow-run';
 
-const roots: string[] = [];
-afterEach(async () => {
-  for (const root of roots.splice(0)) await removeTempTree(root);
-});
-
-const repo: Codebase = {
-  id: 'registered-id',
-  name: 'acme/app',
-  kind: 'repo',
-  default_cwd: '/registered',
-  repository_url: null,
-  default_branch: null,
-  ai_assistant_type: null,
-  commands: {},
-  created_at: new Date(),
-  updated_at: new Date(),
-};
-
-type InvocationOptions = {
-  missing?: boolean;
-  lookupError?: boolean;
-  getError?: boolean;
-  detachedStatus?: 'pending' | 'running' | 'completed' | 'failed';
-  json?: boolean;
-  detachedOwner?: boolean;
-  rowWorkflowName?: string;
-  workflowNames?: readonly string[];
-  wrongToken?: boolean;
-  missingToken?: boolean;
-  explicitSource?: boolean;
-  sourceFile?: boolean;
-  claimBeforeFailure?: boolean;
-  positionals?: string[];
-};
-
-async function createDetachedRows(host: WorkflowHost, options: InvocationOptions) {
-  const otherLaunch = options.wrongToken
-    ? await host.deps.store.createWorkflowRun({
-        workflow_name: 'probe',
-        user_message: '',
-        metadata: { cli_detached_launch_token: 'launch-token' },
-      })
-    : undefined;
-  const handedOver = options.detachedStatus
-    ? await host.deps.store.createWorkflowRun({
-        workflow_name: options.rowWorkflowName ?? 'probe',
-        user_message: '',
-        metadata: {
-          cli_detached_launch_token: options.wrongToken ? 'another-launch' : 'launch-token',
-        },
-      })
-    : undefined;
-  if (handedOver && options.detachedStatus !== 'pending') {
-    await host.deps.store.claimPendingWorkflowRun(handedOver.id);
-    if (options.detachedStatus === 'completed') {
-      await host.deps.store.completeWorkflowRun(handedOver.id, { duration_ms: 1 });
-    } else if (options.detachedStatus === 'failed') {
-      await host.deps.store.failWorkflowRun(handedOver.id, 'original failure');
-    }
-  }
-  return { otherLaunch, handedOver };
-}
-
-async function invoke(
-  values: Record<string, unknown>,
-  rows = [repo],
-  options: InvocationOptions = {}
-) {
-  const home = mkdtempSync(join(tmpdir(), 'archon-project-route-'));
-  roots.push(home);
-  if (options.sourceFile) writeFileSync(join(home, 'source'), 'not a directory');
-  if (options.workflowNames) {
-    const workflows = join(
-      home,
-      ...(options.explicitSource ? ['source'] : []),
-      '.archon',
-      'workflows'
-    );
-    mkdirSync(workflows, { recursive: true });
-    for (const name of options.workflowNames) {
-      writeFileSync(
-        join(workflows, `${name}.yaml`),
-        `name: ${name}\ndescription: Probe\nnodes:\n  - id: check\n    bash: echo ok\n`
-      );
-    }
-  }
-  const run = mock<typeof commands.workflowRunCommand>(async () => {});
-  let exitCode: number | undefined;
-  let storedRun: WorkflowRun | null | undefined;
-  const result = await captureWorkflowCommand(home, async host => {
-    process.env.ARCHON_DETACHED_RUN_OWNER = options.detachedOwner === false ? '' : '1';
-    process.env.ARCHON_DETACHED_LAUNCH_TOKEN = options.missingToken ? '' : 'launch-token';
-    const { otherLaunch, handedOver } = await createDetachedRows(host, options);
-    if (options.claimBeforeFailure) {
-      const fail = host.deps.store.failWorkflowRun.bind(host.deps.store);
-      spyOn(host.deps.store, 'failWorkflowRun').mockImplementation(async (id, error, options) => {
-        await host.deps.store.claimPendingWorkflowRun(id);
-        return fail(id, error, options);
-      });
-    }
-    const list = spyOn(host.records.codebases, 'listCodebaseClaims').mockImplementation(
-      async () => {
-        if (options.lookupError) throw new Error('registry unavailable');
-        return rows;
-      }
-    );
-    const get = spyOn(host.records.codebases, 'getCodebase').mockImplementation(async id => {
-      if (options.getError) throw new Error('project read unavailable');
-      return options.missing ? null : (rows.find(row => row.id === id) ?? null);
-    });
-    try {
-      exitCode = await startWorkflowRun({
-        host,
-        commands: { ...commands, workflowRunCommand: run },
-        values: {
-          ...values,
-          ...(options.explicitSource ? { 'workflow-source': join(home, 'source') } : {}),
-          ...(handedOver ? { 'internal-detached-run-id': handedOver.id } : {}),
-        },
-        positionals: options.positionals ?? ['workflow', 'run', 'probe', 'message'],
-        command: 'workflow',
-        subcommand: 'run',
-        cwd: '/launch/subdir',
-        effectiveCwd: options.workflowNames && !options.explicitSource ? home : '/launch',
-        json: options.json,
-        detachedRunConfig: undefined,
-        inheritedEnv: {},
-        forgeTrustedEnv: {},
-      });
-      if (handedOver) storedRun = await host.deps.store.getWorkflowRun(handedOver.id);
-      if (otherLaunch) {
-        expect((await host.deps.store.getWorkflowRun(otherLaunch.id))?.status).toBe('pending');
-      }
-    } finally {
-      list.mockRestore();
-      get.mockRestore();
-    }
-  });
-  expect(result.status, result.output).toBe(0);
-  return {
-    run,
-    exitCode,
-    output: result.output,
-    stderr: result.stderr,
-    stdout: result.stdout,
-    storedRun,
+/** A `workflow <subcommand>` route invoked from `/launch`, whose gate moved it to `/repo`. */
+function route(positionals: string[], values: Record<string, unknown>) {
+  const commands = {
+    cliContinueResumedRun: mock(async () => undefined),
+    workflowTryCommand: mock(async () => 0),
+    workflowDryRunCommand: mock(async () => undefined),
   };
+  const context = {
+    positionals: ['workflow', ...positionals],
+    values,
+    command: 'workflow',
+    subcommand: positionals[0],
+    cwd: '/launch',
+    effectiveCwd: '/repo',
+    json: undefined,
+    inheritedEnv: {},
+    forgeTrustedEnv: { TRUSTED: '1' },
+    commands,
+  } as unknown as WorkflowCommandRoute;
+  return { context, commands };
 }
 
-test.each([false, true])(
-  'records an authorized detached source-directory refusal (file: %s)',
-  async sourceFile => {
-    const result = await invoke({}, [repo], {
-      explicitSource: true,
-      sourceFile,
-      detachedStatus: 'pending',
-      json: true,
-    });
-    const { error } = JSON.parse(result.stdout);
-    expect(error).toContain('Error: --workflow-source is not a directory:');
-    expect(error).toContain('Point it at the checkout holding .archon/workflows/.');
-    expect(result.exitCode).toBe(1);
-    expect(result.run).not.toHaveBeenCalled();
-    expect(result.storedRun).toMatchObject({
-      status: 'failed',
-      metadata: {
-        error: `Detached run failed to start: ${error}`,
-        stop_reason: { reason: 'launch_failed' },
-      },
-    });
+async function refusal(run: () => Promise<number>): Promise<{ code: number; message: string }> {
+  const errorSpy = spyOn(console, 'error').mockImplementation(() => {});
+  try {
+    const code = await run();
+    return { code, message: String(errorSpy.mock.calls[0]?.[0]) };
+  } finally {
+    errorSpy.mockRestore();
   }
-);
+}
 
-test('passes an available explicit source to the detached run command', async () => {
-  const result = await invoke({}, [repo], {
-    explicitSource: true,
-    workflowNames: ['probe'],
-    detachedStatus: 'pending',
-  });
-  expect(result.exitCode).toBe(0);
-  expect(result.run).toHaveBeenCalledTimes(1);
-  expect(result.run.mock.calls[0]?.[4]?.discoveryCwd).toEndWith(`${sep}source`);
-  expect(result.storedRun?.status).toBe('pending');
+test('the resume owner continues the run its flag names', async () => {
+  const { context, commands } = route(['run'], { 'internal-resume-run': 'run-1' });
+  expect(await runResumeOwner(context)).toBe(0);
+  expect(commands.cliContinueResumedRun).toHaveBeenCalledWith('run-1', { TRUSTED: '1' });
 });
 
-test.each([
-  { name: 'unowned invocation', detachedOwner: false },
-  { name: 'different launch', wrongToken: true },
-  { name: 'missing token', missingToken: true },
-  { name: 'ordinary invocation', detachedStatus: undefined },
-  ...(['running', 'completed', 'failed'] as const).map(detachedStatus => ({
-    name: detachedStatus,
-    detachedStatus,
-  })),
-])('source refusal preserves runs outside startup ownership: $name', async options => {
-  const result = await invoke({}, [repo], {
-    detachedStatus: 'pending',
-    ...options,
-    explicitSource: true,
+describe('workflow try', () => {
+  test('reads the cwd as the source unless --source names one', async () => {
+    const { context, commands } = route(['try'], { workflow: 'probe' });
+    expect(await runWorkflowTry(context)).toBe(0);
+    expect(commands.workflowTryCommand).toHaveBeenCalledWith({ workflow: 'probe' }, undefined, {
+      forgeTrustedEnv: { TRUSTED: '1' },
+      cwd: '/launch',
+      source: '.',
+    });
   });
-  expect(result.exitCode).toBe(1);
-  expect(result.output).toContain('--workflow-source is not a directory:');
-  expect(result.run).not.toHaveBeenCalled();
-  const expectedStatus = 'detachedStatus' in options ? options.detachedStatus : 'pending';
-  expect(result.storedRun?.status).toBe(expectedStatus);
-  expect(result.storedRun?.metadata?.error).toBe(
-    options.name === 'failed' ? 'original failure' : undefined
+
+  test('refuses a positional workflow name without starting anything', async () => {
+    const { context, commands } = route(['try', 'probe'], {});
+    expect(await refusal(() => runWorkflowTry(context))).toEqual({
+      code: 1,
+      message: "'probe' does not apply to this command; name the workflow with --workflow.",
+    });
+    expect(commands.workflowTryCommand).not.toHaveBeenCalled();
+  });
+});
+
+describe('workflow dry-run', () => {
+  test('traces in the checkout, with --config and --input-file paths read from --cwd', async () => {
+    const { context, commands } = route(['dry-run', 'probe'], {
+      message: 'hello',
+      config: 'config.yaml',
+      'input-file': ['notes=notes.md'],
+      input: ['diff=D1'],
+    });
+    expect(await runWorkflowDryRun(context)).toBe(0);
+    expect(commands.workflowDryRunCommand).toHaveBeenCalledWith(
+      '/repo',
+      'probe',
+      'hello',
+      expect.objectContaining({
+        configPath: join('/launch', 'config.yaml'),
+        inputFiles: { notes: join('/launch', 'notes.md') },
+        inputs: ['diff=D1'],
+      })
+    );
+  });
+
+  test.each([[['dry-run']], [['dry-run', 'probe', 'extra']]])(
+    'refuses %j with its usage',
+    async positionals => {
+      const { context, commands } = route(positionals, {});
+      const { code, message } = await refusal(() => runWorkflowDryRun(context));
+      expect(code).toBe(1);
+      expect(message).toStartWith('Usage: archon workflow dry-run <name>');
+      expect(commands.workflowDryRunCommand).not.toHaveBeenCalled();
+    }
   );
-});
-
-test.each(['acme/app', 'registered-id'])(
-  'selects registered repository %s without changing launch cwd',
-  async project => {
-    const result = await invoke({
-      project,
-      'no-worktree': true,
-      adopt: 'prior',
-    });
-    expect(result.exitCode).toBe(0);
-    expect(result.run).toHaveBeenCalledTimes(1);
-    const call = result.run.mock.calls[0];
-    expect(call?.slice(1, 4)).toEqual(['/launch', 'probe', 'message']);
-    expect(call?.[4]).toMatchObject({
-      codebaseId: repo.id,
-      noWorktree: true,
-      adoptRunId: 'prior',
-    });
-  }
-);
-
-test('id takes precedence over another registered name', async () => {
-  const result = await invoke({ project: repo.id }, [
-    repo,
-    { ...repo, id: 'other', name: repo.id },
-  ]);
-  expect(result.run.mock.calls[0]?.[4]?.codebaseId).toBe(repo.id);
-});
-
-test('flag absent preserves cwd and options without selecting a project', async () => {
-  const result = await invoke({ branch: 'feature', input: ['key=value'] });
-  expect(result.exitCode).toBe(0);
-  expect(result.run.mock.calls[0]?.[1]).toBe('/launch');
-  expect(result.run.mock.calls[0]?.[4]).toMatchObject({
-    codebaseId: undefined,
-    branchName: 'feature',
-    inputs: ['key=value'],
-    discoveryCwd: undefined,
-  });
-});
-
-test.each([...RUN_PROJECT_CONFLICT_FLAGS])('refuses --project with --%s', async flag => {
-  const result = await invoke({
-    project: repo.name,
-    [flag]: flag === 'base-branch' ? 'main' : true,
-  });
-  expect(result.exitCode).toBe(1);
-  expect(result.output).toContain(`--${flag}`);
-  expect(result.run).not.toHaveBeenCalled();
-});
-
-test.each(['', 'unknown/repo', '@cwd/unknown', '_folder/unknown', 'not a key'])(
-  'refuses unregistered selector %j before launch',
-  async project => {
-    const result = await invoke({ project });
-    expect(result.exitCode).toBe(1);
-    expect(result.output).toContain('archon project list');
-    expect(result.run).not.toHaveBeenCalled();
-  }
-);
-
-test('refuses ambiguous names, naming both ids', async () => {
-  const result = await invoke({ project: repo.name }, [repo, { ...repo, id: 'duplicate' }]);
-  expect(result.exitCode).toBe(1);
-  expect(result.output).toContain('matches 2 projects');
-  expect(result.output).toContain(repo.id);
-  expect(result.output).toContain('duplicate');
-  expect(result.run).not.toHaveBeenCalled();
-});
-
-describe('with acme/web and web-tools registered', () => {
-  const acmeWeb = { ...repo, id: 'acme-web-id', name: 'acme/web' };
-  const webTools = { ...repo, id: 'web-tools-id', name: 'web-tools' };
-
-  test('a part of a name is not registered and launches nothing', async () => {
-    const result = await invoke({ project: 'web' }, [acmeWeb, webTools]);
-    expect(result.exitCode).toBe(1);
-    expect(result.output).toContain('is not registered');
-    expect(result.run).not.toHaveBeenCalled();
-  });
-
-  test.each([
-    ['acme/web', 'acme-web-id'],
-    ['web-tools', 'web-tools-id'],
-  ])('%s selects its own project', async (project, id) => {
-    const result = await invoke({ project }, [acmeWeb, webTools]);
-    expect(result.run.mock.calls[0]?.[4]?.codebaseId).toBe(id);
-  });
-});
-
-test('refuses folder project selection', async () => {
-  const result = await invoke({ project: repo.id }, [{ ...repo, kind: 'folder' }]);
-  expect(result.exitCode).toBe(1);
-  expect(result.output).toContain('requires a registered repository');
-  expect(result.run).not.toHaveBeenCalled();
-});
-
-test('refuses a disappeared project', async () => {
-  const result = await invoke({ project: repo.id }, [repo], { missing: true });
-  expect(result.exitCode).toBe(1);
-  expect(result.output).toContain('no longer exists');
-  expect(result.run).not.toHaveBeenCalled();
-});
-
-test('registry failure preserves evidence in the JSON refusal', async () => {
-  const result = await invoke({ project: repo.name }, [repo], { lookupError: true, json: true });
-  expect(result.exitCode).toBe(1);
-  expect(JSON.parse(result.stdout)).toMatchObject({
-    ok: false,
-    error: expect.stringContaining('registry unavailable'),
-  });
-  expect(result.run).not.toHaveBeenCalled();
-});
-
-test.each([
-  { name: 'missing claim', rows: [], options: {}, error: 'is not registered' },
-  { name: 'missing row', rows: [repo], options: { missing: true }, error: 'no longer exists' },
-  {
-    name: 'list failure',
-    rows: [repo],
-    options: { lookupError: true },
-    error: 'registry unavailable',
-  },
-  {
-    name: 'get failure',
-    rows: [repo],
-    options: { getError: true },
-    error: 'project read unavailable',
-  },
-  {
-    name: 'changed kind',
-    rows: [{ ...repo, kind: 'folder' as const }],
-    options: {},
-    error: 'requires a registered repository',
-  },
-  {
-    name: 'ambiguous name',
-    rows: [repo, { ...repo, id: 'duplicate' }],
-    options: {},
-    error: 'matches 2 projects',
-  },
-])('records a detached project resolution refusal: $name', async ({ rows, options, error }) => {
-  const result = await invoke({ project: repo.name }, [...rows], {
-    ...options,
-    detachedStatus: 'pending',
-  });
-  expect(result.exitCode).toBe(1);
-  expect(result.output).toContain(error);
-  expect(result.run).not.toHaveBeenCalled();
-  expect(result.storedRun).toMatchObject({
-    status: 'failed',
-    metadata: {
-      error: expect.stringContaining(error),
-      stop_reason: { reason: 'launch_failed' },
-    },
-  });
-});
-
-test.each(['running', 'completed', 'failed'] as const)(
-  'project refusal leaves a %s detached run alone',
-  async detachedStatus => {
-    const result = await invoke({ project: 'missing' }, [], { detachedStatus });
-    expect(result.exitCode).toBe(1);
-    expect(result.storedRun?.status).toBe(detachedStatus);
-    expect(result.storedRun?.metadata?.error).toBe(
-      detachedStatus === 'failed' ? 'original failure' : undefined
-    );
-  }
-);
-
-test.each([...RUN_PROJECT_CONFLICT_FLAGS])(
-  'records a detached --project conflict with --%s',
-  async flag => {
-    const result = await invoke(
-      { project: repo.name, [flag]: flag === 'base-branch' ? 'main' : true },
-      [repo],
-      { detachedStatus: 'pending' }
-    );
-    expect(result.exitCode).toBe(1);
-    expect(result.run).not.toHaveBeenCalled();
-    expect(result.storedRun).toMatchObject({
-      status: 'failed',
-      metadata: { error: expect.stringContaining(`--${flag}`) },
-    });
-  }
-);
-
-test.each([
-  { name: 'unowned invocation', detachedOwner: false },
-  { name: 'same workflow, different launch', wrongToken: true },
-  { name: 'missing launch identity', missingToken: true },
-])('project refusal preserves another pending run: $name', async options => {
-  const result = await invoke({ project: 'missing' }, [], {
-    ...options,
-    detachedStatus: 'pending',
-  });
-  expect(result.exitCode).toBe(1);
-  expect(result.output).toContain('is not registered');
-  expect(result.run).not.toHaveBeenCalled();
-  expect(result.storedRun?.status).toBe('pending');
-  expect(result.storedRun?.metadata?.error).toBeUndefined();
-});
-
-test.each([false, true])(
-  'records project refusal with explicit source: %s',
-  async explicitSource => {
-    const result = await invoke({ project: 'missing' }, [], {
-      detachedStatus: 'pending',
-      rowWorkflowName: 'archon-probe',
-      workflowNames: ['archon-probe'],
-      explicitSource,
-    });
-    expect(result.exitCode).toBe(1);
-    expect(result.output).toContain('is not registered');
-    expect(result.run).not.toHaveBeenCalled();
-    expect(result.storedRun).toMatchObject({
-      status: 'failed',
-      metadata: { stop_reason: { reason: 'launch_failed' } },
-    });
-  }
-);
-
-test.each(['source', 'project'])(
-  'startup %s refusal preserves a concurrent execution claim',
-  async refusal => {
-    const result = await invoke(refusal === 'project' ? { project: 'missing' } : {}, [], {
-      explicitSource: refusal === 'source',
-      detachedStatus: 'pending',
-      claimBeforeFailure: true,
-    });
-    expect(result.exitCode).toBe(1);
-    expect(result.run).not.toHaveBeenCalled();
-    expect(result.storedRun?.status).toBe('running');
-    expect(result.storedRun?.metadata.error).toBeUndefined();
-    expect(result.storedRun?.metadata.stop_reason).toBeUndefined();
-  }
-);
-
-test('without a workflow name, --supersedes is refused with the usage: a restart is `workflow restart`', async () => {
-  const result = await invoke({ supersedes: '0b1ee8da-1111-2222-3333-444455556666' }, [repo], {
-    positionals: ['workflow', 'run'],
-  });
-  expect(result.exitCode).toBe(1);
-  expect(result.output).toContain('Usage: archon workflow run <name> [message]');
-  expect(result.output).not.toContain('--supersedes');
-  expect(result.run).not.toHaveBeenCalled();
 });

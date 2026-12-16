@@ -3,7 +3,7 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import { Database } from 'bun:sqlite';
 import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { join, resolve } from 'node:path';
 import { removeTempTree } from '@archon/paths/test-utils';
 import { requestDetachedRunStop } from '@archon/core/services/run-owner-stop';
 
@@ -60,6 +60,11 @@ function spawnCli(fixture: Fixture, args: string[]): Bun.ReadableSubprocess {
     cwd: fixture.projectRoot,
     env: {
       ...process.env,
+      // A suite run inside a workflow node inherits its run identity; no command here is a node.
+      WORKFLOW_ID: '',
+      ARCHON_NODE_EXECUTION: '',
+      ARCHON_TRIGGER_HOST: '',
+      DATABASE_URL: '',
       ARCHON_HOME: fixture.archonHome,
       ARCHON_TELEMETRY_DISABLED: '1',
     },
@@ -198,24 +203,24 @@ function expectCompleteTranscript(rows: Record<string, unknown>[], runId: string
 }
 
 describe('archon workflow transcript discovery and following', () => {
-  test('a foreground run can be discovered and followed from another process', async () => {
+  test('a followed run can be discovered and followed from another process', async () => {
     const workflowName = 'transcript-foreground';
     const fixture = makeFixture('archon-transcript-foreground-', workflowName);
-    const owner = spawnCli(fixture, [
-      'workflow',
-      'run',
-      workflowName,
-      'capture the foreground transcript',
-      '--folder',
+    const added = await runCli(fixture, [
+      ...['project', 'add', '--path', fixture.projectRoot, '--folder', '--name', 'transcript'],
     ]);
-    const runId = await waitFor('the foreground run row', () =>
-      readRunId(fixture.archonHome, workflowName)
-    );
+    if (added.exitCode !== 0) throw new Error(`project add failed: ${added.stderr}`);
+    // Without --no-follow, `workflow run` follows its run's transcript to the end.
+    const owner = spawnCli(fixture, [
+      ...['workflow', 'run', '--workflow', workflowName, '--project', 'transcript'],
+      ...['--message', 'capture the foreground transcript'],
+    ]);
+    const runId = await waitFor('the run row', () => readRunId(fixture.archonHome, workflowName));
     activeRunIds.add(runId);
 
     const follower = startFollower(fixture, runId);
     const transcriptPath = await follower.attached();
-    await waitFor('the foreground bash node to start', () =>
+    await waitFor('the bash node to start', () =>
       existsSync(fixture.readyPath) ? true : undefined
     );
     writeFileSync(fixture.releasePath, 'release\n');
@@ -227,10 +232,10 @@ describe('archon workflow transcript discovery and following', () => {
       follower.settled(),
     ]);
     activeRunIds.delete(runId);
-    if (ownerExit !== 0) throw new Error(`foreground run failed: ${ownerStderr || ownerStdout}`);
+    if (ownerExit !== 0) throw new Error(`followed run failed: ${ownerStderr || ownerStdout}`);
     if (followed.exitCode !== 0) throw new Error(`logs failed: ${followed.stderr}`);
 
-    expect(ownerStderr).toContain(`[workflow] Transcript: ${transcriptPath}`);
+    expect(ownerStdout).toContain('transcript-output');
     const detail = await runCli(fixture, ['workflow', 'get', runId, '--json']);
     expect(detail.exitCode).toBe(0);
     expect(JSON.parse(detail.stdout.trim())).toMatchObject({
@@ -239,45 +244,5 @@ describe('archon workflow transcript discovery and following', () => {
       transcript_path: transcriptPath,
     });
     expectCompleteTranscript(parseTranscript(followed.stdout), runId);
-  }, 60_000);
-
-  test('a detached ack distinguishes the transcript from child output and can be followed', async () => {
-    const workflowName = 'transcript-detached';
-    const fixture = makeFixture('archon-transcript-detached-', workflowName);
-    const launched = await runCli(fixture, [
-      'workflow',
-      'run',
-      workflowName,
-      'capture the detached transcript',
-      '--folder',
-      '--detach',
-      '--json',
-      '--conversation-id',
-      `transcript-${crypto.randomUUID()}`,
-    ]);
-    if (launched.exitCode !== 0) {
-      throw new Error(`detached launcher failed: ${launched.stderr || launched.stdout}`);
-    }
-    const ack = JSON.parse(launched.stdout.trim()) as {
-      runId: string;
-      transcriptPath: string;
-      logPath: string;
-    };
-    activeRunIds.add(ack.runId);
-    expect(ack.transcriptPath).toEndWith(`${ack.runId}.jsonl`);
-    expect(ack.logPath).not.toBe(ack.transcriptPath);
-    expect(dirname(ack.logPath)).not.toBe(dirname(ack.transcriptPath));
-
-    const follower = startFollower(fixture, ack.runId);
-    expect(await follower.attached()).toBe(ack.transcriptPath);
-    await waitFor('the detached bash node to start', () =>
-      existsSync(fixture.readyPath) ? true : undefined
-    );
-    writeFileSync(fixture.releasePath, 'release\n');
-
-    const followed = await follower.settled();
-    activeRunIds.delete(ack.runId);
-    if (followed.exitCode !== 0) throw new Error(`logs failed: ${followed.stderr}`);
-    expectCompleteTranscript(parseTranscript(followed.stdout), ack.runId);
   }, 60_000);
 });

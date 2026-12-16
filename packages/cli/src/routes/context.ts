@@ -40,7 +40,7 @@ export async function fail(json: boolean | undefined, message: string): Promise<
   return 1;
 }
 
-/** True when `path` exists and is a directory (used to validate `--workflow-source`). */
+/** True when `path` exists and is a directory (`validate workflows --workflow-source`). */
 export async function isPathDirectory(path: string): Promise<boolean> {
   try {
     return (await stat(path)).isDirectory();

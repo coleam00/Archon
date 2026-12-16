@@ -15,7 +15,6 @@ function route(positionals: string[], values: Record<string, unknown>) {
     cwd: '/repo',
     effectiveCwd: '/repo',
     json: undefined,
-    detachedRunConfig: undefined,
     inheritedEnv: {},
     forgeTrustedEnv: {},
     host: {} as WorkflowHost,
