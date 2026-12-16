@@ -5,9 +5,9 @@
  */
 import { describe, expect, test } from 'bun:test';
 import { execFileSync } from 'node:child_process';
+import { realpathSync, symlinkSync } from 'node:fs';
 import { mkdtemp } from 'node:fs/promises';
 import { join } from 'node:path';
-import { canonicalPath } from '@archon/paths/canonical-path';
 import type { Codebase } from '../schemas/codebase';
 import { PROJECT_REMOVAL_REFUSAL_CASES } from '../test/project-removal-refusals';
 import type { ConformanceHost, SurfaceOutcome } from './operation.conformance';
@@ -208,15 +208,20 @@ export function projectConformance(host: ConformanceHost): void {
     test('a project is moved by name to its canonical path, and a repeat changes nothing', async () => {
       const project = await registered('folder');
       projects += 1;
-      const path = await mkdtemp(join(host.home, `moved-${String(projects)}-`));
-      const landed = { id: project.id, name: project.name, path: await canonicalPath(path) };
-      expect(await call('projectMove', { project: project.name, path })).toEqual({
+      const target = realpathSync(await mkdtemp(join(host.home, `moved-${String(projects)}-`)));
+      // The caller names the directory through a symlink; the move stores the directory itself.
+      const link = join(host.home, `link-${String(projects)}`);
+      symlinkSync(target, link);
+      const landed = { id: project.id, name: project.name, path: target };
+      expect(await call('projectMove', { project: project.name, path: link })).toEqual({
         ok: true,
         result: { project: landed, previousPath: project.default_cwd, moved: true },
       });
-      expect(await call('projectMove', { project: project.id, path })).toEqual({
+      const { getCodebase } = await import('../db/codebases');
+      expect((await getCodebase(project.id))?.default_cwd).toBe(target);
+      expect(await call('projectMove', { project: project.id, path: link })).toEqual({
         ok: true,
-        result: { project: landed, previousPath: landed.path, moved: false },
+        result: { project: landed, previousPath: target, moved: false },
       });
     });
 
