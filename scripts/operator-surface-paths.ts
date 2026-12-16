@@ -56,8 +56,6 @@ const READS = { outOfScope: 'reads' } as const;
 const RUN_START = { leftover: 7877 } as const;
 const INTERNAL_ENGINE = { outOfScope: 'internal-engine' } as const;
 const EVENT_EMIT = { outOfScope: 'workflow-event-emit' } as const;
-/** #7843: `archon update` holds the install through the hold operations. */
-const UPDATE_HOLD = { leftover: 7843 } as const;
 /** #7844: a forge call's item records go through the item operations. */
 const FORGE_ITEM_RECORDS = { leftover: 7844 } as const;
 /** #7853: trigger withdraw and recover-preparation become operations on the table. */
@@ -129,8 +127,6 @@ export const operatorSurfacePaths: readonly OperatorSurfacePath[] = [
   { kind: 'writer', surface: 'cli', name: 'recordForgeMerge', reason: FORGE_ITEM_RECORDS },
   { kind: 'writer', surface: 'cli', name: 'withdrawQueuedStart', reason: TRIGGER_REPAIR },
   { kind: 'writer', surface: 'cli', name: 'resetTriggerPreparation', reason: TRIGGER_REPAIR },
-  { kind: 'writer', surface: 'cli', name: 'setInstallHold', reason: UPDATE_HOLD },
-  { kind: 'writer', surface: 'cli', name: 'withdrawInstallHold', reason: UPDATE_HOLD },
 
   // The chat host's run start: its dispatch builds the full store to start, resume or detach a run.
   ...[

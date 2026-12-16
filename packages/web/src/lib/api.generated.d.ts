@@ -15907,6 +15907,7 @@ export interface components {
         reason: string | null;
       };
       alreadySet: boolean;
+      setId: string | null;
     };
     HoldRefusalError: {
       error: string;
@@ -16408,6 +16409,8 @@ export interface components {
       project?: string;
       /** @description With project: the item in it, and the items part_of it */
       item?: string;
+      /** @description Withdraw only the scope's hold, and only while it is the set holdSet returned as setId */
+      setId?: string;
     };
     HoldListResult: {
       holds: {

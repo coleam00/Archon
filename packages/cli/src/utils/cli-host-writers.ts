@@ -60,11 +60,6 @@ export function cliHostWriters(host: Pick<WorkflowHost, 'deps' | 'records'>) {
     /** `archon trigger recover-preparation`: a stopped owner's binding preparation is reset. */
     resetTriggerPreparation: (input: Parameters<Store['resetStartBindingPreparation']>[0]) =>
       store.resetStartBindingPreparation(input),
-    /** `archon update` holds the install while it swaps the engine. */
-    setInstallHold: (setBy: string, reason: string) =>
-      store.setHold({ target: { scope: 'install' }, setBy, reason }),
-    /** The hold `setInstallHold` set, withdrawn only while it is that set (`setId`). */
-    withdrawInstallHold: (setId: string) => store.withdrawHold({ scope: 'install' }, { setId }),
   };
 }
 

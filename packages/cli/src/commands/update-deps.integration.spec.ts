@@ -90,8 +90,12 @@ test('the update reads the install through the engine and withdraws only the hol
   const mine = await writes.setHold();
   if (mine.alreadySet) throw new Error('the install was already held');
   expect(await deps.currentHold()).toEqual(mine.hold);
-  // Someone withdraws this update's hold and sets their own.
+  // The hold is set through the hold operation, recorded as `archon hold set` records it.
   const store = createWorkflowStore();
+  expect((await store.listHolds()).holds).toMatchObject([
+    { target: { scope: 'install' }, setBy: 'cli', reason: 'archon update' },
+  ]);
+  // Someone withdraws this update's hold and sets their own.
   await store.withdrawHold({ scope: 'install' });
   const { hold: theirs } = await store.setHold({
     target: { scope: 'install' },
