@@ -9,7 +9,7 @@
  *      network error.
  *   2. tokenCache:   `installationId → repository set → CachedInstallationToken`
  *      (1h GitHub TTL, we refresh 5min before expiry on access). Used for run
- *      tokens, clone credentials and the /internal/git-credential endpoint.
+ *      tokens, clone credentials and the git credential source.
  *      Keyed by installation first so a 401 evicts every set at once.
  *   3. octokitCache: `installationId → Octokit` (memoisation, no TTL). Each
  *      Octokit holds its OWN private `createAppAuth` token state, opaque to

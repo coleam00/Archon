@@ -602,7 +602,7 @@ describe("a run's definitions", () => {
     return read.discovered.workflows.map(entry => entry.workflow.name);
   };
 
-  test("a standalone binding check reads the project's default branch; a launch check reads the launching run's capture", async () => {
+  test("a standalone binding check reads the project's default branch", async () => {
     const { checkout, upstream } = project();
     git(upstream, 'switch', '-qc', 'release', 'dev');
     write(upstream, '.archon/workflows/release-stage.yaml', stage('release-stage'));
@@ -616,26 +616,6 @@ describe("a run's definitions", () => {
     };
 
     expect(await names(await discoverBindingWorkflows(launch, deps))).toContain('release-stage');
-
-    // The run starting now captured its definitions from another base.
-    const captured = join(dirname(checkout), 'captured');
-    write(captured, '.archon/workflows/captured-stage.yaml', stage('captured-stage'));
-    const source = await prepareWorkflowSource(deps, {
-      sourceRoot: captured,
-      definitions: {
-        from: 'base',
-        remote: 'origin',
-        branch: 'landing',
-        commit: 'c'.repeat(40),
-        merge_base: 'c'.repeat(40),
-        checkout,
-        local_files: [],
-      },
-    });
-    const launchRun = { metadata: { workflow_source: preparedWorkflowSourceRecord(source) } };
-    const onLaunch = await names(await discoverBindingWorkflows(launch, deps, launchRun));
-    expect(onLaunch).toContain('captured-stage');
-    expect(onLaunch).not.toContain('release-stage');
   }, 30_000);
 
   test('bindings checked in one operation share one read of the base; the next operation reads it afresh', async () => {

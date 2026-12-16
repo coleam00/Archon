@@ -28,11 +28,11 @@ import {
   checkRemoval,
   countUnpushedCommits,
   toUnpushedLock,
-  type ReleasedFailedRun,
   type RemoteTipsReader,
   type RemovalBlocker,
 } from './run-lock';
 import { removeEnvironment, type RemoveEnvironmentResult } from './remove-environment';
+import type { ReleasedFailedRun } from './reports';
 import { getLog } from './log';
 
 export interface CleanupReport {

@@ -1,3 +1,4 @@
+import { GIT_CREDENTIAL_PORT_ENV } from '@archon/paths/github-token-env';
 import { describe, expect, test } from 'bun:test';
 import { chmodSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -773,7 +774,7 @@ describe('the credential of a project forge read in GitHub App mode', () => {
       join(shim, 'gh'),
       `#!/bin/sh
 [ "$*" = "auth token --hostname github.com" ] || exit 3
-[ "$GH_TOKEN" = "${INSTALLATION}" ] && [ "$ARCHON_GITHUB_APP_REPO" = "acme/archon" ] && [ "$ARCHON_PORT" = "3090" ] || exit 4
+[ "$GH_TOKEN" = "${INSTALLATION}" ] && [ "$ARCHON_GITHUB_APP_REPO" = "acme/archon" ] && [ "$ARCHON_GIT_CREDENTIAL_PORT" = "3090" ] || exit 4
 echo ${REFRESHED}
 `
     );
@@ -819,7 +820,6 @@ answer({ ok: true, result: { op: 'repo.overview', value } });
         githubApp: {
           resolveInstallationToken: async () => INSTALLATION,
           installCliShim: () => shim,
-          folderHasTokenReach: async () => false,
           installCredentialHelper: () => '/archon/bin/git-credential-archon',
         },
         isPerUserGitHubEnabled: () => false,
@@ -832,14 +832,14 @@ answer({ ok: true, result: { op: 'repo.overview', value } });
 
   /** The App's loopback port, which the run resolver reads from the server's own environment. */
   async function withArchonPort<T>(port: string | undefined, read: () => Promise<T>): Promise<T> {
-    const saved = process.env.ARCHON_PORT;
-    if (port === undefined) delete process.env.ARCHON_PORT;
-    else process.env.ARCHON_PORT = port;
+    const saved = process.env[GIT_CREDENTIAL_PORT_ENV];
+    if (port === undefined) delete process.env[GIT_CREDENTIAL_PORT_ENV];
+    else process.env[GIT_CREDENTIAL_PORT_ENV] = port;
     try {
       return await read();
     } finally {
-      if (saved === undefined) delete process.env.ARCHON_PORT;
-      else process.env.ARCHON_PORT = saved;
+      if (saved === undefined) delete process.env[GIT_CREDENTIAL_PORT_ENV];
+      else process.env[GIT_CREDENTIAL_PORT_ENV] = saved;
     }
   }
 
@@ -874,11 +874,15 @@ answer({ ok: true, result: { op: 'repo.overview', value } });
   );
 
   // The installation token is the credential the plugin accepts; the server's own login
-  // would be refused.
-  test('without the refresh shim, the read takes the installation token from the environment', async () => {
-    const forge = await withArchonPort(undefined, () =>
-      appWorld(INSTALLATION, true)(codebases.archon, 'ada')
-    );
-    expect(forge).toMatchObject({ kind: 'forge', overview: { status: 'ok' } });
-  });
+  // would be refused. Only Windows has no refresh shim: elsewhere an App-mode process always
+  // serves a credential source, and a resolution without one is refused.
+  test.skipIf(process.platform !== 'win32')(
+    'without the refresh shim (Windows), the read takes the installation token from the environment',
+    async () => {
+      const forge = await withArchonPort(undefined, () =>
+        appWorld(INSTALLATION, true)(codebases.archon, 'ada')
+      );
+      expect(forge).toMatchObject({ kind: 'forge', overview: { status: 'ok' } });
+    }
+  );
 });

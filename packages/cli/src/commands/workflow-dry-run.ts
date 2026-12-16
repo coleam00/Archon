@@ -155,7 +155,6 @@ export async function runDryRun(
     ...(dryRunInputs ? { inputs: dryRunInputs } : {}),
     execCode: options.execCode,
     defaultStubs: options.defaultStubs,
-    pauseAtGates: options.pauseAtGates,
     config: dryRunConfig,
     aiProfile,
   });

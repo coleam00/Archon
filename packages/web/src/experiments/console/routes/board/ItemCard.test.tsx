@@ -87,6 +87,7 @@ function item(key: string, runs: ItemRead['runs']): ItemRead {
             fromRun: null,
           },
     landing: null,
+    runConfig: null,
     priority: null,
     ended: null,
     workOrder: null,
@@ -322,7 +323,7 @@ test('a card links to each run nothing moves, a sub-run too, and offers no answe
     item: { ...base.item, id: 'id-issue-13', key: 'issue-13' },
     standing: { runId: 'broken', state: 'waiting', pack: base.standing.pack },
     questions: [
-      { kind: 'unreadable', reason: 'malformed_gate', run: { id: 'broken' } },
+      { kind: 'unreadable', reason: 'paused_without_wait', run: { id: 'broken' } },
       { kind: 'unreadable', reason: 'continuation_given_up', run: { id: 'given-up-child' } },
       { kind: 'owner_lost', run: { id: 'lost-child' }, observedStatus: 'running' },
     ],

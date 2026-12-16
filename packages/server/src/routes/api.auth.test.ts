@@ -119,6 +119,9 @@ mock.module('@archon/git', () => ({
 }));
 
 mock.module('@archon/core/db/conversations', () => ({
+  bindConversationCheckout: mock(async () => true),
+  getConversationCheckoutFor: mock(async () => null),
+  selectConversationProject: mock(() => Promise.resolve()),
   listConversations: mockListConversations,
   findConversationByPlatformId: mock(async () => null),
   getOrCreateConversation: mock(async () => ({ id: 'c', platform_conversation_id: 'web-x' })),
@@ -149,10 +152,10 @@ mock.module('@archon/core/db/workflows', () => ({
   listWorkflowRuns: mockListWorkflowRuns,
   listDashboardRuns: makeListDashboardRunsMock(),
   getWorkflowRun: mock(async () => null),
-  getWorkflowRunByWorkerPlatformId: mock(async () => null),
 }));
 
 mock.module('@archon/core/db/workflow-events', () => ({
+  listUsageHistories: mock(async () => new Map()),
   listRunNodeActivity: mock(async () => new Map()),
   listLatestEventTimes: mock(async () => new Map()),
   listLatestAgentMessages: mock(async () => new Map()),

@@ -249,12 +249,6 @@ export type ExecuteWorkflowOptions = ResumePayload & {
   /** Validated sparse config supplied by a fresh CLI/HTTP workflow invocation. */
   runConfig?: WorkflowRunConfigInput;
   /**
-   * The run whose recorded AI configuration this fresh run restores, in place of the run it
-   * adopts: a restart replaying that run's record. `runConfig` is then that run's own layer,
-   * so it is restored with it, not refused as an override.
-   */
-  aiConfigurationRunId?: string;
-  /**
    * The frozen source this run executes, from {@link prepareWorkflowSource}.
    *
    * Callers that run a workflow read off disk MUST prepare one and discover the workflow
@@ -738,7 +732,7 @@ async function failRunLeftRunning(deps: WorkflowDeps, runId: string): Promise<vo
         recovery:
           'The finalization check could not run. Restore store access and inspect the run ' +
           'with archon workflow get <run-id>. After checking ownership, use ' +
-          'archon workflow abandon <run-id> only if the run should be stopped or discarded.',
+          'archon workflow abandon --run <run-id> only if the run should be stopped or discarded.',
       },
       'executor.backstop_status_read_failed'
     );

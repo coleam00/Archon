@@ -1,15 +1,15 @@
 // @archon-test-isolated
 /**
  * The item commands against a real SQLite store, in-process: `workflow run --item` and
- * `--supersedes`, `workflow runs --item` and `--item-of`, `workflow rule`, `workflow end`,
- * `workflow merged`,
+ * `--supersedes`, `workflow runs --item` and `--item-of` with the rulings they carry,
  * the merge record an applied forge `pr.merge` writes,
- * `workflow items` and `workflow link`. The store's conformance tests prove what is
- * recorded; these prove each command's request, refusal codes and JSON and text output.
+ * and `workflow items`. The store's conformance tests prove what is recorded; these prove
+ * each command's request, refusal codes and JSON and text output. Links are set up with
+ * `archon link record`, whose own proof is the operation conformance suite.
  * Which item a trigger start lands on needs detached runs and stays in the trigger spec; a
  * hand start cut from an item's landing branch is in `workflow-item-landing-base`.
  */
-import { afterAll, beforeAll, beforeEach, expect, mock, spyOn, test } from 'bun:test';
+import { afterAll, beforeAll, beforeEach, expect, spyOn, test } from 'bun:test';
 import { Database } from 'bun:sqlite';
 import {
   cpSync,
@@ -31,9 +31,6 @@ import { heldRunOf } from '@archon/workflows/attention-queue';
 import { type AttentionStreamLine, watchAttentionQueue } from '@archon/workflows/attention-watch';
 import { itemReadSchema } from '@archon/workflows/item-read';
 import { itemWindowSchema } from '@archon/workflows/item-window';
-import { itemLinkSchema } from '@archon/workflows/schemas/item-link';
-import { itemRulingSchema } from '@archon/workflows/schemas/item-ruling';
-import { itemEndSchema } from '@archon/workflows/schemas/item-end';
 import { itemStoppedMetadata } from '@archon/workflows/schemas/run-metadata';
 import { RUN_ENDED_SOURCE_ACTOR } from '@archon/workflows/schemas/resource-start';
 import {
@@ -44,34 +41,18 @@ import {
 import { usageEvents } from '../test-support/usage-fixtures';
 import * as workflowScope from '../workflow-scope';
 import { recordRunMerge } from './forge-merge-record';
-import { workflowLinkCommand } from './workflow-link';
 import { workflowItemsCommand } from './workflow-items';
-import { workflowLandingCommand } from './workflow-landing';
-import { workflowTitleCommand } from './workflow-title';
-import { workflowMergedCommand } from './workflow-merged';
 import { workflowRunsCommand } from './workflow-query';
-import { workflowRuleCommand } from './workflow-rule';
-import { runWorkflowEnd, runWorkflowPriority } from '../routes/workflow';
-import * as workflowCommands from './workflow';
+import { operatorOperationCommand } from './operator-operations';
 import { workflowAttentionCommand } from './workflow-attention';
 import { workflowRunCommand } from './workflow-run-owned';
 
-mock.module('@archon/core/services/title-generator', () => ({
-  generateAndSetTitle: async (): Promise<void> => undefined,
-}));
-
 const scopeSpy = spyOn(workflowScope, 'readChatProjectScope').mockReturnValue(undefined);
 // A suite run inside a workflow node inherits its run identity; the commands must not act
-// as that node's caller. Forge credentials from the operator's shell must not reach the
-// host either: a GitHub App id without its key fails host setup.
+// as that node's caller.
 const callerEnv: NodeJS.ProcessEnv = {
   WORKFLOW_ID: '',
   ARCHON_NODE_EXECUTION: '',
-  GITHUB_TOKEN: '',
-  GH_TOKEN: '',
-  GITHUB_APP_ID: '',
-  GITHUB_APP_PRIVATE_KEY: '',
-  GITHUB_APP_PRIVATE_KEY_PATH: '',
 };
 const savedEnv = Object.fromEntries(Object.keys(callerEnv).map(key => [key, process.env[key]]));
 
@@ -164,8 +145,38 @@ function succeeded(result: { exitCode: number; stdout: string; stderr: string })
   return JSON.parse(result.stdout) as unknown;
 }
 
+/** `archon item merge-record` on `item` of the seeded project, as an operator records it by hand. */
+function mergeRecord(item: string, merge: { change: string; at: string; commit?: string }) {
+  return invoke(async host => {
+    const codebase = await host.records.codebases.findCodebaseByDefaultCwd(projectRoot);
+    if (!codebase) throw new Error('The seed run did not register the project');
+    return operatorOperationCommand(
+      host,
+      'itemMergeRecord',
+      { project: codebase.id, item, ...merge },
+      true,
+      callerEnv
+    );
+  });
+}
+
 async function readJson(command: (host: WorkflowHost) => Promise<number | void>) {
   return succeeded(await invoke(command));
+}
+
+/** Record a link between items of the spec's project, as `archon link record` does. */
+function linkItems(link: { item: string; kind: string; to: string }): Promise<CommandOutput> {
+  return invoke(async host => {
+    const codebase = await host.records.codebases.findCodebaseByDefaultCwd(projectRoot);
+    if (!codebase) throw new Error('The seed run did not register the project');
+    return operatorOperationCommand(
+      host,
+      'linkRecord',
+      { project: codebase.id, ...link },
+      true,
+      callerEnv
+    );
+  });
 }
 
 async function run(options: { item?: string; supersedesRunId?: string } = {}): Promise<void> {
@@ -479,7 +490,7 @@ nodes:
 });
 
 test.serial(
-  'workflow priority marks a work order and its members in the item read and attention',
+  'item priority marks a work order and its members in the item read and attention',
   async () => {
     // A quiet outcome starts nothing and ends nothing, so the run stops its item.
     writeFileSync(
@@ -506,38 +517,22 @@ nodes:
       })
     );
     expect(result.exitCode, result.stderr).toBe(0);
-    // Through the route, so the flags it parses are what the command acts on.
-    const priority = (values: { item: string; clear?: true }) =>
-      invoke(host =>
-        runWorkflowPriority({
-          commands: workflowCommands,
+    const priority = (item: string, withdraw?: true) =>
+      invoke(async host => {
+        const codebase = await host.records.codebases.findCodebaseByDefaultCwd(projectRoot);
+        if (!codebase) throw new Error('The run did not register the project');
+        return operatorOperationCommand(
           host,
-          positionals: ['workflow', 'priority'],
-          values: { ...values, json: true },
-          command: 'workflow',
-          subcommand: 'priority',
-          cwd: projectRoot,
-          effectiveCwd: projectRoot,
-          json: true,
-          detachedRunConfig: undefined,
-          inheritedEnv: callerEnv,
-          forgeTrustedEnv: callerEnv,
-        })
-      );
-    expect(succeeded(await priority({ item: 'WO-urgent' }))).toEqual({
-      priority: { own: true, inheritedFrom: [] },
-    });
-    succeeded(
-      await invoke(host =>
-        workflowLinkCommand(
-          host,
-          projectRoot,
-          { item: 'item-urgent', kind: 'part_of', to: 'WO-urgent' },
+          withdraw ? 'itemPriorityWithdraw' : 'itemPrioritySet',
+          { project: codebase.id, item },
           true,
           callerEnv
-        )
-      )
-    );
+        );
+      });
+    expect(succeeded(await priority('WO-urgent'))).toMatchObject({
+      priority: { own: true, inheritedFrom: [] },
+    });
+    succeeded(await linkItems({ item: 'item-urgent', kind: 'part_of', to: 'WO-urgent' }));
     const workOrder = (await readItemJson('WO-urgent')).item;
     expect((await readItemJson('item-urgent')).priority).toEqual({
       own: false,
@@ -555,24 +550,16 @@ nodes:
     };
     expect((await stopped())?.priority).toBe(true);
 
-    // A member's own clear leaves what the work order gives it.
-    expect(succeeded(await priority({ item: 'item-urgent' }))).toEqual({
+    // A member's own withdrawal leaves what the work order gives it.
+    expect(succeeded(await priority('item-urgent'))).toMatchObject({
       priority: { own: true, inheritedFrom: [workOrder] },
     });
-    expect(succeeded(await priority({ item: 'item-urgent', clear: true }))).toEqual({
+    expect(succeeded(await priority('item-urgent', true))).toMatchObject({
       priority: { own: false, inheritedFrom: [workOrder] },
     });
-    expect(succeeded(await priority({ item: 'WO-urgent', clear: true }))).toEqual({
-      priority: null,
-    });
+    expect(succeeded(await priority('WO-urgent', true))).toMatchObject({ priority: null });
     expect((await readItemJson('item-urgent')).priority).toBeNull();
     expect((await stopped())?.priority).toBe(false);
-    // Clearing names an item; it never creates one.
-    const missing = await priority({ item: 'never-named', clear: true });
-    expect(missing.exitCode).toBe(1);
-    expect(
-      rows<{ key: string }>("SELECT key FROM remote_agent_items WHERE key = 'never-named'")
-    ).toEqual([]);
   }
 );
 
@@ -680,26 +667,25 @@ async function unpreparedStart(
   expect(result.status, result.stderr).toBe(0);
 }
 
+/** `archon item end` on item `key` of the project, as `triage-agent`. */
+function endItem(key: string, reason: string) {
+  return invoke(async host => {
+    const codebase = await host.records.codebases.findCodebaseByDefaultCwd(projectRoot);
+    if (!codebase) throw new Error('The seed run did not register the project');
+    return operatorOperationCommand(
+      host,
+      'itemEnd',
+      { project: codebase.id, item: key, reason, as: 'triage-agent' },
+      true,
+      callerEnv
+    );
+  });
+}
+
 test.serial(
   'a start not yet prepared neither reopens an ended item nor refuses its end, as during a hold',
   async () => {
-    const end = () =>
-      invoke(host =>
-        runWorkflowEnd({
-          commands: workflowCommands,
-          host,
-          positionals: ['workflow', 'end', 'Done by hand.'],
-          values: { item: 'item-held', as: 'triage-agent', json: true },
-          command: 'workflow',
-          subcommand: 'end',
-          cwd: projectRoot,
-          effectiveCwd: projectRoot,
-          json: true,
-          detachedRunConfig: undefined,
-          inheritedEnv: callerEnv,
-          forgeTrustedEnv: callerEnv,
-        })
-      );
+    const end = () => endItem('item-held', 'Done by hand.');
     const stopped = await seedEnded('item-held', 'stopped');
     succeeded(await end());
     // What the install hold keeps waiting: a fire of an observing workflow onto the item.
@@ -754,10 +740,8 @@ test.serial(
           )
         ) as { items: { kind: string; ref: string }[] }
       ).items.flatMap(item => (item.kind === 'stopped' ? [item.ref] : []));
-    const link = async (request: Parameters<typeof workflowLinkCommand>[2]) =>
-      succeeded(
-        await invoke(host => workflowLinkCommand(host, projectRoot, request, true, callerEnv))
-      );
+    const link = async (request: Parameters<typeof linkItems>[0]) =>
+      succeeded(await linkItems(request));
     const waiting = await seedEnded('item-waiting', 'stopped');
     // A stop that names a refused start waits on the blocker too: one dependency rule.
     const refused = await seedEnded('item-refused', 'stopped', {
@@ -788,24 +772,7 @@ test.serial(
     }
 
     // The blocker is ended and nothing starts on the waiting item: it is stopped again.
-    succeeded(
-      await invoke(host =>
-        runWorkflowEnd({
-          commands: workflowCommands,
-          host,
-          positionals: ['workflow', 'end', 'Nothing more on the blocker.'],
-          values: { item: 'item-blocker', as: 'triage-agent', json: true },
-          command: 'workflow',
-          subcommand: 'end',
-          cwd: projectRoot,
-          effectiveCwd: projectRoot,
-          json: true,
-          detachedRunConfig: undefined,
-          inheritedEnv: callerEnv,
-          forgeTrustedEnv: callerEnv,
-        })
-      )
-    );
+    succeeded(await endItem('item-blocker', 'Nothing more on the blocker.'));
     expect((await readItemJson('item-blocker')).workOrder).toMatchObject({ state: 'open' });
     expect((await readItemJson('item-waiting')).dependsOn).toMatchObject([{ state: 'ended' }]);
     expect(await stoppedRefs()).toContain(`stopped:${waiting}`);
@@ -817,7 +784,7 @@ test.serial(
 );
 
 test.serial(
-  'workflow cancel --item and abandon --item leave the item stopped: a run cancel decides nothing about it',
+  'workflow cancel and abandon by item leave the item stopped: a run cancel decides nothing about it',
   async () => {
     const pending = async (key: string) => {
       let id = '';
@@ -849,20 +816,23 @@ test.serial(
     const cancelled = await pending('item-cancel');
     const abandoned = await pending('item-abandon');
     expect(await stops()).toEqual([]);
-    succeeded(
-      await invoke(host =>
-        workflowCommands.workflowCancelItemCommand(host, 'item-cancel', projectRoot, {
-          json: true,
+    for (const [name, item] of [
+      ['runCancel', 'item-cancel'],
+      ['runAbandon', 'item-abandon'],
+    ] as const)
+      succeeded(
+        await invoke(async host => {
+          const codebase = await host.records.codebases.findCodebaseByDefaultCwd(projectRoot);
+          if (!codebase) throw new Error('The seed run did not register the project');
+          return operatorOperationCommand(
+            host,
+            name,
+            { project: codebase.id, item },
+            true,
+            process.env
+          );
         })
-      )
-    );
-    succeeded(
-      await invoke(host =>
-        workflowCommands.workflowAbandonItemCommand(host, 'item-abandon', projectRoot, {
-          json: true,
-        })
-      )
-    );
+      );
     const listed = await stops();
     expect(listed).toHaveLength(2);
     for (const runId of [cancelled, abandoned])
@@ -874,439 +844,93 @@ test.serial(
   }
 );
 
-test.serial(
-  'workflow end takes a stopped item out of attention, and the item read says who ended it and why',
-  async () => {
-    const attention = async () =>
-      (
-        await invoke(host =>
-          workflowAttentionCommand(host, projectRoot, undefined, { json: true, labels: [] })
-        )
-      ).stdout;
-    // `archon workflow end --item <key> [--as <name>] --json -- <reason>`, as argv routes it.
-    const end = (key: string, as: string | undefined, env: NodeJS.ProcessEnv = callerEnv) =>
-      invoke(host =>
-        runWorkflowEnd({
-          commands: workflowCommands,
-          host,
-          positionals: ['workflow', 'end', 'A duplicate of item-2.'],
-          values: { item: key, ...(as === undefined ? {} : { as }), json: true },
-          command: 'workflow',
-          subcommand: 'end',
-          cwd: projectRoot,
-          effectiveCwd: projectRoot,
-          json: true,
-          detachedRunConfig: undefined,
-          inheritedEnv: env,
-          forgeTrustedEnv: env,
-        })
-      );
-    const stopped = await seedEnded('item-stop', 'stopped');
-    expect(await attention()).toContain(`stopped:${stopped}`);
-    // The real command, through the CLI's own dispatch and argument parsing.
-    const child = Bun.spawn(
-      [
-        process.execPath,
-        join(import.meta.dir, '..', 'cli.ts'),
-        ...['workflow', 'end', '--item', 'item-stop', '--as', 'triage-agent', '--json'],
-        ...['--', 'A duplicate of item-2.'],
-      ],
-      {
-        cwd: projectRoot,
-        env: {
-          ...process.env,
-          ...callerEnv,
-          ARCHON_HOME: archonHome,
-          DATABASE_URL: '',
-          ARCHON_TELEMETRY_DISABLED: '1',
-        },
-        stdout: 'pipe',
-        stderr: 'pipe',
-      }
-    );
-    const [code, out, err] = await Promise.all([
-      child.exited,
-      new Response(child.stdout).text(),
-      new Response(child.stderr).text(),
-    ]);
-    expect(code, err || out).toBe(0);
-    itemEndSchema.parse(JSON.parse(out));
-    expect(await attention()).not.toContain(`stopped:${stopped}`);
-    expect((await readItemJson('item-stop')).ended).toMatchObject({
-      reason: 'A duplicate of item-2.',
-      by: { declared: 'triage-agent' },
+test.serial('an item read and --item-of carry the rulings on the item', async () => {
+  // Any run of an item reads the item's rulings by its own id, as `archon:script` item() does.
+  const onItem = runsWithItems().find(row => row.item_key === 'item-1');
+  const bare = runsWithItems().find(row => row.item_key === null);
+  if (!onItem || !bare) throw new Error('Expected a run on item-1 and a run with no item');
+  const { projectKey } = (await readItemJson('item-1')).item;
+  const recorded = await invoke(async host => {
+    await host.deps.store.recordItemRuling({
+      projectKey,
+      key: 'item-1',
+      text: 'do not accept an empty outcome',
       via: 'cli',
+      by: null,
+      fromRun: null,
     });
+  });
+  expect(recorded.exitCode, recorded.stderr).toBe(0);
+  const ofRun = itemReadSchema.parse(
+    await readJson(host =>
+      workflowRunsCommand(host, projectRoot, { itemOf: onItem.id, json: true })
+    )
+  );
+  expect(ofRun.item.key).toBe('item-1');
+  expect(ofRun.answers.flatMap(answer => (answer.kind === 'ruling' ? [answer.text] : []))).toEqual([
+    'do not accept an empty outcome',
+  ]);
+  const noItem = await invoke(host =>
+    workflowRunsCommand(host, projectRoot, { itemOf: bare.id, json: true })
+  );
+  expect(noItem.exitCode).toBe(1);
+  expect(JSON.parse(noItem.stdout)).toMatchObject({ ok: false, error: 'not_found' });
+});
 
-    // A failed item is ended by its key alone, and without --as the CLI identity says who.
-    await seedEnded('item-fail', 'failed');
-    succeeded(await end('item-fail', undefined, { ...callerEnv, ARCHON_USER_ID: 'ops' }));
-    expect((await readItemJson('item-fail')).ended).toMatchObject({
-      by: { declared: 'ops' },
-    });
+test.serial('workflow items pages the items it reads, each with its merge', async () => {
+  const change = 'https://github.com/acme/web/pull/1';
+  succeeded(await mergeRecord('item-1', { change, at: '2026-11-02T10:00:00Z' }));
 
-    // Refusals exit 1 with a code: a live run named, nobody named, an unknown key.
-    const running = await seedEnded('item-live', 'running');
-    const refusal = async (result: Promise<{ exitCode: number; stdout: string }>) => {
-      const { exitCode, stdout } = await result;
-      expect(exitCode).toBe(1);
-      return JSON.parse(stdout) as unknown;
-    };
-    expect(await refusal(end('item-live', 'triage-agent'))).toMatchObject({
-      error: 'run',
-      blocker: { kind: 'run', runId: running, status: 'running' },
-    });
-    const nobody = { ...callerEnv, ARCHON_USER_ID: '', USER: '', USERNAME: '' };
-    expect(await refusal(end('item-stop', undefined, nobody))).toMatchObject({
-      error: 'unattributed',
-    });
-    expect(await refusal(end('item-none', 'triage-agent'))).toEqual({
-      ok: false,
-      error: 'not_found',
-    });
-  }
-);
-
-test.serial(
-  'workflow rule records and withdraws rulings, and an item read and --item-of carry them',
-  async () => {
-    // A ruling is recorded with no question asked, here on a key nothing has named yet.
-    const ruling = itemRulingSchema.parse(
-      await readJson(host =>
-        workflowRuleCommand(
-          host,
-          projectRoot,
-          { item: 'item-new', text: 'leave the chat readers for a follow-up', as: 'triage-agent' },
-          true,
-          callerEnv
-        )
-      )
+  // The window read returns the items with a run in it, each read as --item reads it, and
+  // a page past the limit hands a cursor that returns the rest once.
+  const items = async (query: Parameters<typeof workflowItemsCommand>[2]) =>
+    itemWindowSchema.parse(
+      await readJson(host => workflowItemsCommand(host, projectRoot, query, true))
     );
-    expect(ruling).toMatchObject({
-      text: 'leave the chat readers for a follow-up',
-      by: { declared: 'triage-agent' },
-      via: 'cli',
-      withdrawn: null,
-    });
-    const fresh = await readItemJson('item-new');
-    expect(fresh.runs).toEqual([]);
-    expect(fresh.answers).toEqual([ruling]);
-
-    // Any run of an item reads the item's rulings by its own id, as `archon:script` item() does.
-    const onItem = runsWithItems().find(row => row.item_key === 'item-1');
-    const bare = runsWithItems().find(row => row.item_key === null);
-    if (!onItem || !bare) throw new Error('Expected a run on item-1 and a run with no item');
-    const recorded = await invoke(host =>
-      workflowRuleCommand(
-        host,
-        projectRoot,
-        { item: 'item-1', text: 'do not accept an empty outcome' },
-        undefined,
-        callerEnv
-      )
-    );
-    expect(recorded.exitCode, recorded.stderr).toBe(0);
-    expect(recorded.stdout).toMatch(/Ruling \S+ recorded\./);
-    const ofRun = itemReadSchema.parse(
-      await readJson(host =>
-        workflowRunsCommand(host, projectRoot, { itemOf: onItem.id, json: true })
-      )
-    );
-    expect(ofRun.item.key).toBe('item-1');
-    expect(
-      ofRun.answers.flatMap(answer => (answer.kind === 'ruling' ? [answer.text] : []))
-    ).toEqual(['do not accept an empty outcome']);
-    const noItem = await invoke(host =>
-      workflowRunsCommand(host, projectRoot, { itemOf: bare.id, json: true })
-    );
-    expect(noItem.exitCode).toBe(1);
-    expect(JSON.parse(noItem.stdout)).toMatchObject({ ok: false, error: 'not_found' });
-
-    // Withdrawn once; the record stays and says so.
-    const withdraw = (id: string) =>
-      invoke(host => workflowRuleCommand(host, projectRoot, { withdraw: id }, true, callerEnv));
-    const withdrawn = itemRulingSchema.parse(succeeded(await withdraw(ruling.id)));
-    expect(withdrawn.withdrawn).toMatchObject({ via: 'cli', by: null });
-    for (const [id, error] of [
-      [ruling.id, 'already_withdrawn'],
-      ['no-such-ruling', 'not_found'],
-    ] as const) {
-      const refused = await withdraw(id);
-      expect(refused.exitCode).toBe(1);
-      expect(JSON.parse(refused.stdout)).toMatchObject({ ok: false, error });
-    }
-    expect((await readItemJson('item-new')).answers).toEqual([withdrawn]);
-
-    // Under a selected project, a ruling on another project's item is not withdrawn.
-    const scratch = new Database(database);
-    let codebaseId: string;
-    try {
-      scratch.run(
-        "INSERT INTO remote_agent_items (project_key, key) VALUES ('other/project', 'x')"
-      );
-      scratch.run(
-        `INSERT INTO remote_agent_item_rulings (id, item_id, text, via)
-       SELECT 'foreign-ruling', id, 'not yours', 'cli' FROM remote_agent_items WHERE key = 'x'`
-      );
-      codebaseId =
-        scratch.query<{ id: string }, []>('SELECT id FROM remote_agent_codebases').get()?.id ?? '';
-    } finally {
-      scratch.close();
-    }
-    scopeSpy.mockReturnValue(codebaseId);
-    try {
-      const outside = await withdraw('foreign-ruling');
-      expect(outside.exitCode).toBe(1);
-      expect(JSON.parse(outside.stdout)).toMatchObject({ ok: false, error: 'outside_project' });
-    } finally {
-      scopeSpy.mockReturnValue(undefined);
-    }
-    // Without a selected project, a withdrawal by id is not scoped.
-    expect(
-      itemRulingSchema.parse(succeeded(await withdraw('foreign-ruling'))).withdrawn
-    ).not.toBeNull();
-  }
-);
-
-test.serial(
-  'workflow merged records once and workflow items pages the items it reads',
-  async () => {
-    // The merged fact is recorded once, never on a key nothing named, and the item read carries it.
-    const merged = (item: string, change: string) =>
-      invoke(host =>
-        workflowMergedCommand(
-          host,
-          projectRoot,
-          { item, change, at: '2026-11-02T10:00:00Z' },
-          true,
-          callerEnv
-        )
-      );
-    const change = 'https://github.com/acme/web/pull/1';
-    expect(succeeded(await merged('item-1', change))).toMatchObject({ recorded: true });
-    expect(succeeded(await merged('item-1', 'other'))).toMatchObject({
-      recorded: false,
-      merge: { change },
-    });
-    const notNamed = await merged('item-9', change);
-    expect(notNamed.exitCode).toBe(1);
-    expect(JSON.parse(notNamed.stdout)).toEqual({ ok: false, error: 'not_found' });
-
-    // The window read returns the items with a run in it, each read as --item reads it, and
-    // a page past the limit hands a cursor that returns the rest once.
-    const items = async (query: Parameters<typeof workflowItemsCommand>[2]) =>
-      itemWindowSchema.parse(
-        await readJson(host => workflowItemsCommand(host, projectRoot, query, true))
-      );
-    const page = await items({});
-    expect(page.items.map(entry => entry.item.key).sort()).toEqual(['item-1', 'item-2']);
-    const one = page.items.find(entry => entry.item.key === 'item-1');
-    // The list holds what the item's own read does, but for what the item spent and its coverage.
-    const single = await readItemJson('item-1');
-    const { spend, ...shared } = single;
-    expect(one).toEqual({
-      ...shared,
-      runs: single.runs.map(({ spend: { coverage: _, ...totals }, ...run }) => ({
-        ...run,
-        spend: totals,
-      })),
-    });
-    expect(one?.merged?.change).toBe(change);
-    expect(spend).toMatchObject({ usd: 0.5, inputTokens: 8, outputTokens: 4 });
-    expect(spend.coverage.usd).toMatchObject({
-      state: 'complete',
-      recordedNodes: 2,
-      expectedNodes: 2,
-    });
-    const mixed = await readItemJson('item-2');
-    expect(mixed.spend).toMatchObject({ usd: 0.25, inputTokens: 8, outputTokens: 4 });
-    // The sum is partial, and the gap that makes it so stands under its run alone.
-    expect(mixed.spend.coverage.usd).toMatchObject({
-      state: 'partial',
-      recordedNodes: 1,
-      expectedNodes: 2,
-      gaps: [],
-    });
-    expect(mixed.runs[0]?.spend.coverage.usd.gaps).toEqual([
-      { path: 'review', reason: 'unsupported' },
-    ]);
-    const first = await items({ limit: 1 });
-    const rest = await items({ after: first.next ?? '' });
-    expect(first.items).toHaveLength(1);
-    expect(rest.items).toHaveLength(1);
-    expect([...first.items, ...rest.items]).toEqual(page.items);
-    expect(rest.next).toBeNull();
-    const badCursor = await invoke(host =>
-      workflowItemsCommand(host, projectRoot, { after: 'nope' }, true)
-    );
-    expect(badCursor.exitCode).toBe(1);
-    expect(JSON.parse(badCursor.stdout)).toMatchObject({ ok: false });
-  }
-);
-
-test.serial(
-  'workflow link records a link read from both items, refuses bad ones and ends once',
-  async () => {
-    const link = (request: Parameters<typeof workflowLinkCommand>[2]) =>
-      invoke(host => workflowLinkCommand(host, projectRoot, request, true, callerEnv));
-    const toItem1 = { item: 'item-new', kind: 'depends_on', to: 'item-1' };
-    const recorded = itemLinkSchema.parse(
-      succeeded(await link({ ...toItem1, as: 'triage-agent' }))
-    );
-    expect(recorded).toMatchObject({
-      kind: 'depends_on',
-      from: { key: 'item-new' },
-      to: { key: 'item-1' },
-      by: { declared: 'triage-agent' },
-      ended: null,
-    });
-    const readLinks = async (key: string) => (await readItemJson(key)).links;
-    expect(await readLinks('item-new')).toMatchObject([
-      { id: recorded.id, direction: 'outgoing', other: { key: 'item-1' } },
-    ]);
-    expect(await readLinks('item-1')).toMatchObject([
-      { id: recorded.id, direction: 'incoming', other: { key: 'item-new' } },
-    ]);
-    // Recording it again leaves one link.
-    expect(succeeded(await link(toItem1))).toMatchObject({
-      id: recorded.id,
-      created: false,
-    });
-    expect(await readLinks('item-new')).toHaveLength(1);
-    // A self-link and an unknown kind are refused, saying why.
-    for (const [request, error] of [
-      [{ ...toItem1, to: 'item-new' }, 'self_link'],
-      [{ ...toItem1, kind: 'same_as' }, 'unknown_kind'],
-    ] as const) {
-      const refused = await link(request);
-      expect(refused.exitCode).toBe(1);
-      expect(JSON.parse(refused.stdout)).toEqual({ ok: false, error });
-    }
-    // Ended once: the fact stays readable with who ended it, and is no longer active.
-    const endedLink = itemLinkSchema.parse(
-      succeeded(await link({ end: recorded.id, as: 'alice' }))
-    );
-    expect(endedLink).toMatchObject({
-      ...recorded,
-      ended: { via: 'cli', by: { declared: 'alice' } },
-    });
-    expect(await readLinks('item-1')).toMatchObject([
-      { id: recorded.id, ended: { by: { declared: 'alice' } } },
-    ]);
-    const again = await link({ end: recorded.id });
-    expect(again.exitCode).toBe(1);
-    expect(JSON.parse(again.stdout)).toEqual({ ok: false, error: 'already_ended' });
-  }
-);
-
-test.serial(
-  'a title set on an item is read with it, and setting it again replaces it',
-  async () => {
-    const title = (request: Parameters<typeof workflowTitleCommand>[2]) =>
-      invoke(host => workflowTitleCommand(host, projectRoot, request, true));
-    succeeded(await title({ item: 'item-1', text: 'First try' }));
-    // By the run's own item, as a script sets it.
-    const onItem = runsWithItems().find(row => row.item_key === 'item-1');
-    if (!onItem) throw new Error('Expected a run on item-1');
-    expect(succeeded(await title({ itemOf: onItem.id, text: '  Ship the order  ' }))).toMatchObject(
-      {
-        key: 'item-1',
-        title: 'Ship the order',
-      }
-    );
-    expect((await readItemJson('item-1')).item.title).toBe('Ship the order');
-
-    const blank = await title({ item: 'item-1', text: '   ' });
-    expect(blank.exitCode).toBe(1);
-    expect((await readItemJson('item-1')).item.title).toBe('Ship the order');
-  }
-);
-
-test.serial(
-  "--item-of writes on the run's own item in its own project, whatever the directory",
-  async () => {
-    // A second registered project with its own item-1, and the writes made from inside it.
-    const other = join(root, 'other');
-    mkdirSync(other);
-    const registered = await captureWorkflowCommand(archonHome, async host => {
-      await host.records.codebases.createCodebase({ name: 'other', default_cwd: other });
-    });
-    expect(registered.status, registered.stderr).toBe(0);
-    const landing = (request: Parameters<typeof workflowLandingCommand>[2]) =>
-      invoke(host => workflowLandingCommand(host, other, request, true, callerEnv));
-    succeeded(await landing({ item: 'item-1', branch: 'feat/other' }));
-
-    const onItem = runsWithItems().find(row => row.item_key === 'item-1');
-    const bare = runsWithItems().find(row => row.item_key === null);
-    if (!onItem || !bare) throw new Error('Expected a run on item-1 and a run with no item');
-    // Thunks: the commands share process stdout, so each runs alone.
-    const writes = (itemOf: string) => [
-      () => landing({ itemOf, branch: 'feat/own' }),
-      () =>
-        invoke(host =>
-          workflowMergedCommand(
-            host,
-            other,
-            { itemOf, change: 'https://github.com/acme/web/pull/2', at: '2026-11-02T10:00:00Z' },
-            true,
-            callerEnv
-          )
-        ),
-      () =>
-        invoke(host =>
-          workflowLinkCommand(
-            host,
-            other,
-            { itemOf, kind: 'depends_on', to: 'item-2' },
-            true,
-            callerEnv
-          )
-        ),
-      () =>
-        invoke(host =>
-          workflowLinkCommand(
-            host,
-            other,
-            { itemOf, kind: 'part_of', from: 'item-3' },
-            true,
-            callerEnv
-          )
-        ),
-    ];
-    for (const write of writes(onItem.id)) succeeded(await write());
-
-    const own = await readItemJson('item-1');
-    expect(own.landing).toMatchObject({ branch: 'feat/own', from: { kind: 'own' } });
-    expect(own.merged?.change).toBe('https://github.com/acme/web/pull/2');
-    expect(own.links).toMatchObject([
-      { direction: 'outgoing', kind: 'depends_on', other: { key: 'item-2' } },
-      { direction: 'incoming', kind: 'part_of', other: { key: 'item-3' } },
-    ]);
-    const othersItem = itemReadSchema.parse(
-      await readJson(host => workflowRunsCommand(host, other, { item: 'item-1', json: true }))
-    );
-    expect(othersItem).toMatchObject({
-      landing: { branch: 'feat/other' },
-      merged: null,
-      links: [],
-    });
-
-    // A run on no item is refused before anything is written.
-    const facts = () =>
-      rows<{ n: number }>(
-        `SELECT (SELECT count(*) FROM remote_agent_item_landings)
-              + (SELECT count(*) FROM remote_agent_item_merges)
-              + (SELECT count(*) FROM remote_agent_item_links) AS n`
-      )[0]?.n;
-    const before = facts();
-    for (const write of writes(bare.id)) {
-      const refused = await write();
-      expect(refused.exitCode).toBe(1);
-      expect(JSON.parse(refused.stdout)).toEqual({ ok: false, error: 'no_item' });
-    }
-    expect(facts()).toBe(before);
-  }
-);
+  const page = await items({});
+  expect(page.items.map(entry => entry.item.key).sort()).toEqual(['item-1', 'item-2']);
+  const one = page.items.find(entry => entry.item.key === 'item-1');
+  // The list holds what the item's own read does, but for what the item spent and its coverage.
+  const single = await readItemJson('item-1');
+  const { spend, ...shared } = single;
+  expect(one).toEqual({
+    ...shared,
+    runs: single.runs.map(({ spend: { coverage: _, ...totals }, ...run }) => ({
+      ...run,
+      spend: totals,
+    })),
+  });
+  expect(one?.merged?.change).toBe(change);
+  expect(spend).toMatchObject({ usd: 0.5, inputTokens: 8, outputTokens: 4 });
+  expect(spend.coverage.usd).toMatchObject({
+    state: 'complete',
+    recordedNodes: 2,
+    expectedNodes: 2,
+  });
+  const mixed = await readItemJson('item-2');
+  expect(mixed.spend).toMatchObject({ usd: 0.25, inputTokens: 8, outputTokens: 4 });
+  // The sum is partial, and the gap that makes it so stands under its run alone.
+  expect(mixed.spend.coverage.usd).toMatchObject({
+    state: 'partial',
+    recordedNodes: 1,
+    expectedNodes: 2,
+    gaps: [],
+  });
+  expect(mixed.runs[0]?.spend.coverage.usd.gaps).toEqual([
+    { path: 'review', reason: 'unsupported' },
+  ]);
+  const first = await items({ limit: 1 });
+  const rest = await items({ after: first.next ?? '' });
+  expect(first.items).toHaveLength(1);
+  expect(rest.items).toHaveLength(1);
+  expect([...first.items, ...rest.items]).toEqual(page.items);
+  expect(rest.next).toBeNull();
+  const badCursor = await invoke(host =>
+    workflowItemsCommand(host, projectRoot, { after: 'nope' }, true)
+  );
+  expect(badCursor.exitCode).toBe(1);
+  expect(JSON.parse(badCursor.stdout)).toMatchObject({ ok: false });
+});
 
 test.serial(
   "a forge merge records itself on the run's item, and the script calls after it keep it",
@@ -1324,6 +948,29 @@ test.serial(
       WORKFLOW_ID: runId,
       ARCHON_NODE_EXECUTION: JSON.stringify({ runId, path: 'land' }),
     });
+    // `landing record` from inside the node: the CLI reads the calling node from its env.
+    const landing = (branch: string) =>
+      invoke(async host => {
+        const codebase = await host.records.codebases.findCodebaseByDefaultCwd(projectRoot);
+        if (!codebase) throw new Error('The seed run did not register the project');
+        const saved = {
+          WORKFLOW_ID: process.env.WORKFLOW_ID,
+          node: process.env.ARCHON_NODE_EXECUTION,
+        };
+        Object.assign(process.env, nodeEnv(onItem.id));
+        try {
+          return await operatorOperationCommand(
+            host,
+            'landingRecord',
+            { project: codebase.id, item: 'item-1', branch },
+            true,
+            process.env
+          );
+        } finally {
+          process.env.WORKFLOW_ID = saved.WORKFLOW_ID ?? '';
+          process.env.ARCHON_NODE_EXECUTION = saved.node ?? '';
+        }
+      });
     const record = async (runId: string, at: string | undefined) => {
       let outcome: Awaited<ReturnType<typeof recordRunMerge>> | undefined;
       const result = await invoke(async () => {
@@ -1342,17 +989,9 @@ test.serial(
 
     // A landing the operator set before the merge is recorded is kept, and the result says so.
     const env = nodeEnv(onItem.id);
-    succeeded(
-      await invoke(host =>
-        workflowLandingCommand(
-          host,
-          projectRoot,
-          { itemOf: onItem.id, branch: 'release/planned' },
-          true,
-          env
-        )
-      )
-    );
+    expect(succeeded(await landing('release/planned'))).toMatchObject({
+      landing: { branch: 'release/planned', fromRun: { runId: onItem.id, nodePath: 'land' } },
+    });
     expect(await record(onItem.id, facts.at)).toBe('landing_kept');
     const item = await readItemJson('item-1');
     expect(item.merged).toMatchObject({
@@ -1365,22 +1004,14 @@ test.serial(
     expect(item.landing).toMatchObject({ branch: 'release/planned', from: { kind: 'own' } });
 
     // A pack that still records the merge afterwards keeps the first; its own landing call
-    // sets the branch, as `workflow landing` always does.
-    const merged = await invoke(host =>
-      workflowMergedCommand(
-        host,
-        projectRoot,
-        { itemOf: onItem.id, change: facts.change, at: facts.at, commit: facts.commit },
-        true,
-        env
-      )
-    );
+    // sets the branch, as `landing record` always does.
+    const merged = await mergeRecord('item-1', {
+      change: facts.change,
+      at: facts.at,
+      commit: facts.commit,
+    });
     expect(succeeded(merged)).toMatchObject({ recorded: false, merge: { via: 'forge' } });
-    succeeded(
-      await invoke(host =>
-        workflowLandingCommand(host, projectRoot, { itemOf: onItem.id, branch: 'dev' }, true, env)
-      )
-    );
+    succeeded(await landing('dev'));
     const after = await readItemJson('item-1');
     expect(after.merged).toEqual(item.merged);
     expect(after.landing?.branch).toBe('dev');
@@ -1388,17 +1019,7 @@ test.serial(
 
     // A repeat, or the merge of another pull request, keeps both records as they are,
     // including a landing the operator corrected since.
-    succeeded(
-      await invoke(host =>
-        workflowLandingCommand(
-          host,
-          projectRoot,
-          { itemOf: onItem.id, branch: 'release/next' },
-          true,
-          env
-        )
-      )
-    );
+    succeeded(await landing('release/next'));
     for (const repeat of [facts, { ...facts, change: 'https://github.com/acme/web/pull/5' }]) {
       let outcome: Awaited<ReturnType<typeof recordRunMerge>> | undefined;
       await invoke(async () => {
@@ -1418,17 +1039,7 @@ test.serial(
     // answer for that same change; the merge stays as it was recorded.
     const second = runsWithItems().find(row => row.item_key === 'item-2');
     if (!second) throw new Error('Expected a run on item-2');
-    succeeded(
-      await invoke(host =>
-        workflowMergedCommand(
-          host,
-          projectRoot,
-          { item: 'item-2', change: facts.change, at: facts.at },
-          true,
-          env
-        )
-      )
-    );
+    succeeded(await mergeRecord('item-2', { change: facts.change, at: facts.at }));
     const byHand = (await readItemJson('item-2')).merged;
     expect(byHand).toMatchObject({ change: facts.change, via: 'cli' });
     let filled: Awaited<ReturnType<typeof recordRunMerge>> | undefined;
@@ -1451,31 +1062,12 @@ test.serial(
   'a work order reads open while a member is open, done once every member merged or ended, and open again when one reopens',
   async () => {
     for (const member of ['item-1', 'item-2'])
-      succeeded(
-        await invoke(host =>
-          workflowLinkCommand(
-            host,
-            projectRoot,
-            { item: member, kind: 'part_of', to: 'order-1' },
-            true,
-            callerEnv
-          )
-        )
-      );
+      succeeded(await linkItems({ item: member, kind: 'part_of', to: 'order-1' }));
     succeeded(
-      await invoke(host =>
-        workflowMergedCommand(
-          host,
-          projectRoot,
-          {
-            item: 'item-2',
-            change: 'https://github.com/acme/web/pull/2',
-            at: '2026-11-02T10:00:00Z',
-          },
-          true,
-          callerEnv
-        )
-      )
+      await mergeRecord('item-2', {
+        change: 'https://github.com/acme/web/pull/2',
+        at: '2026-11-02T10:00:00Z',
+      })
     );
     const order = async () => {
       const read = await readItemJson('order-1');

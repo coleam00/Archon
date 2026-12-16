@@ -1,4 +1,3 @@
-import { createLogger } from '@archon/paths';
 import { missingProviderMessage, type ProviderDefaults } from '@archon/provider-contract';
 import { providerRegistry } from '@archon/providers';
 import { readFile } from 'node:fs/promises';
@@ -15,7 +14,7 @@ import {
   type ModelAliasPreset,
 } from '@archon/workflows/model-validation';
 import {
-  deprecatedQuotaPolicyWarning,
+  retiredQuotaPolicyError,
   workflowRunConfigLayerSchema,
   type WorkflowRunConfigInput,
   type WorkflowRunConfigLayer,
@@ -23,20 +22,15 @@ import {
   type WorkflowRunConfigSource,
 } from '@archon/workflows/schemas/run-config';
 import { readWorkflowRunConfigMetadata } from '@archon/workflows/run-config';
-import {
-  isAttentionDegraded,
-  type AttentionRead,
-} from '@archon/workflows/schemas/attention-degraded';
+import type {
+  ItemRunConfig,
+  ItemRunConfigDegraded,
+} from '@archon/workflows/schemas/item-run-config';
+import type { WorkflowItem } from '@archon/workflows/schemas/workflow-run';
 import { encryptToken, getEncryptionKey } from '../utils/token-crypto';
 import type { GlobalConfig, RepoConfig } from './config-types';
 import { unsealWorkflowRunConfigStructure } from './run-config-handoff';
 import { isRecord } from '@archon/paths/record';
-
-let cachedLog: ReturnType<typeof createLogger> | undefined;
-function getLog(): ReturnType<typeof createLogger> {
-  if (!cachedLog) cachedLog = createLogger('config.run');
-  return cachedLog;
-}
 
 type ConfigKey = keyof GlobalConfig | keyof RepoConfig;
 type KeyClassification = { kind: 'runtime' } | { kind: 'unavailable'; reason: string };
@@ -200,11 +194,11 @@ export function parseWorkflowRunConfig(
   const docs = value.docs;
   assertRunConfigDocs(docs);
   assertRunConfigAliasNames(value.aliases);
+  const retired = retiredQuotaPolicyError(value.workflows);
+  if (retired) throw new Error(`Invalid run config at 'workflows': ${retired}`);
   const candidate = runConfigCandidate(value, docs);
   const parsed = workflowRunConfigLayerSchema.safeParse(candidate);
   if (!parsed.success) throw validationError(parsed.error);
-  const warning = parsed.data.workflows && deprecatedQuotaPolicyWarning(parsed.data.workflows);
-  if (warning) getLog().warn({ source: source.label, warning }, 'run_config.quota_keys_deprecated');
   return { layer: normalizeRunConfigSemantics(parsed.data), source };
 }
 
@@ -350,22 +344,27 @@ export function workflowRunConfigFromRun(run: {
 }
 
 /**
- * The run config an item's later start carries: the one its most recent run (last of
- * `runs`, in start order) was started with, labelled `run <id> (<label>)` so the new run
- * records where it came from. Undefined when the item has no run or its latest run
- * recorded no config. An unreadable latest run throws: reading an older run instead, or
- * none, would silently start on a config the item may have left.
+ * The run config an item's start carries when it names none: the one recorded on the item
+ * (`remote_agent_item_run_configs`), labelled `item <key> (<label>)` so the new run records
+ * where it came from. Undefined when the item records none. An unreadable record throws:
+ * starting without it would silently run on a config the item may have left.
  */
 export function itemRunConfig(
-  itemKey: string,
-  runs: readonly AttentionRead<{ id: string; metadata?: Record<string, unknown> }>[]
+  item: Pick<WorkflowItem, 'key'>,
+  record: ItemRunConfig | ItemRunConfigDegraded | null
 ): WorkflowRunConfigInput | undefined {
-  const latest = runs.at(-1);
-  if (!latest) return undefined;
-  if (isAttentionDegraded(latest)) {
+  if (record === null) return undefined;
+  if ('type' in record) {
     throw new Error(
-      `Run ${latest.runId}, the most recent on item '${itemKey}', cannot be read, so the run config the item runs on is unknown.`
+      `The run config recorded on item '${item.key}' cannot be read, so the config the item runs on is unknown. ` +
+        'Set it again with `archon workflow config`.'
     );
   }
-  return workflowRunConfigFromRun(latest);
+  return {
+    layer: unsealWorkflowRunConfig(record.config),
+    source: {
+      kind: record.config.source.kind,
+      label: `item ${item.key} (${record.config.source.label})`,
+    },
+  };
 }

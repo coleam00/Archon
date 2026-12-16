@@ -269,17 +269,19 @@ Archon provides the `archon:script` module to every `runtime: bun` script: named
 | `repository()` | The repository the run acts on, the one its `forge(...)` calls are for: `{ host, path }` as the forge plugin names it, or `null` when the project has no forge. See [The run's repository](#the-runs-repository) |
 | `items(query?)` | The items of the run's project with a run started in a window (`archon workflow items`), each read as `item()` reads one, a page at a time: `{ window, items, next }`; pass `next` as `after` for the following page. See [Reading a project's items over a window](/reference/workflow-language/#reading-a-projects-items-over-a-window) |
 | `runResult(id)` | Another run of the run's project by its full id (`archon workflow result`): its `status`, `outcome`, `cancelledByNode` (the `cancel:` node that ended it and why, or `null`), and `result`, the value its `returns:` node gave or why it has none. See [Reading another run's result](/reference/workflow-language/#reading-another-runs-result) |
-| `linkItem({ kind, to })`, `linkItem({ kind, from })` | Records a link (`archon workflow link`) from the run's own item to `to`, or to it from `from` |
-| `recordMerge({ change, at, commit? })` | Records that the run's own item's change merged (`archon workflow merged`) |
-| `recordLanding(branch)` | Records the branch the run's own item's change lands on (`archon workflow landing`) |
-| `recordChange(change)` | Records the change proposed for the run's own item, such as its pull request URL (`archon workflow change`); a run's end on the item then records its merge however it was merged |
-| `recordTitle(title)` | Sets what the run's own item is called (`archon workflow title`); setting it again replaces it |
+| `linkItem({ kind, to })`, `linkItem({ kind, from })` | Records a link (`archon link record`) from the run's own item to `to`, or to it from `from` |
+| `recordMerge({ change, at, commit? })` | Records that the run's own item's change merged (`archon item merge-record`) |
+| `recordLanding(branch)` | Records the branch the run's own item's change lands on (`archon landing record`) |
+| `recordChange(change)` | Records the change proposed for the run's own item, such as its pull request URL (`archon item change-record`); a run's end on the item then records its merge however it was merged |
+| `recordTitle(title)` | Sets what the run's own item is called (`archon item title-set`); setting it again replaces it |
 
 Write `input('<name>')` with a string literal. Archon checks at load that every input a script reads is provided, and it reads `input('pr-number')` in the node's own script the way it reads `process.env.INPUTS_PR_NUMBER`. A computed name, or a read inside an imported module, is not checked.
 
 Do not call `process.exit()`. Bun exits without draining stdout, so a large result written to a pipe arrives cut short and reads as a complete one. `refuse` sets the exit code instead; let the script end.
 
-**Forge errors.** `forge` throws `ForgeError` when the host answers with a failure. `kind` is the typed reason, and `mutation` is set for a write: `mutation.outcome` says whether it was refused, applied but unverified, or left with an unknown outcome. Never retry a write past an unknown outcome.
+**Forge errors.** `forge` throws `ForgeError` when the host answers with a failure. `kind` is the typed reason, and `mutation` is set for a write: `mutation.outcome` says whether it was refused, applied but unverified, or left with an unknown outcome. Never retry a write past an unknown outcome. `retryAt` is when a `rate_limited` limit ends, when the forge reported it.
+
+**Forge rate limits.** In a script or bash node, the host waits out a call the forge refused as `rate_limited` without applying anything (a read, or a write whose outcome is `refused`) and sends it once more, so `forge()` and `archon forge` can block for up to 65 minutes. A node `timeout` shorter than that ends the wait with the node. On POSIX, `archon forge` then records the refusal as the call's answer, without sending it again, and the run's notice says so; on Windows the node's process tree is force-stopped, and the run keeps only the refused attempt and the wait notice. A `ForgeError` with kind `rate_limited` means the limit outlasted that wait, the resend was refused too, or a signal ended the wait. While it waits, the run's latest [notice](/reference/cli/#workflow-notice) says so and until when. See [Temporary failures and read retries](/reference/forge/#temporary-failures-and-read-retries).
 
 ```typescript
 import { ForgeError, forge } from 'archon:script';
@@ -302,7 +304,7 @@ Every function that calls the host throws `HostCommandError` when the CLI gives 
 
 **Notices.** `notice('Merged pull request 7', { kind: 'merged', pr: '7' })` records one line about what the run did; a reader of `archon workflow attention --watch --notices` sees it, and `--notices --since 24h` lists it later. Call it when something real happened, not on a pass that found nothing to do. The text is one line of at most 300 characters and a run may emit 50; past a bound the call throws `HostCommandError`, so catch it where a refused notice must not fail the node. See [Notices](/getting-started/operate/#notices-what-the-work-did).
 
-**Recording on the item.** `linkItem`, `recordMerge`, `recordLanding`, `recordChange` and `recordTitle` run [`archon workflow link`](/reference/cli/#workflow-link), [`merged`](/reference/cli/#workflow-merged), [`landing`](/reference/cli/#workflow-landing), [`change`](/reference/cli/#workflow-change) and [`title`](/reference/cli/#workflow-title) with `--item-of` and the run's id, with the same refusals. So they write only on the item `item()` returns: the run's own item, or its root run's for a `workflow:` child, in that item's project whatever directory the script is in. A link goes from that item (`to:`) or to it (`from:`) and the other end is an item of the same project; a script cannot name another item to write on. They return what the command's `--json` form prints: `ItemLink & { created }`, `ItemMergeRecorded` (`{ merge, recorded }`), `ItemLanding`, `ItemChange` and, for `recordTitle`, the item (`{ id, projectKey, key, title }`). Recording a merge on an item that already carries one keeps the first and returns `recorded: false`; recording a landing or a change again replaces it. A refusal throws `ItemWriteError`, a `HostCommandError` whose `reason` is the CLI's `error`, such as `self_link` or `unknown_kind`; on a run that is on no item it is `no_item`, and nothing is written.
+**Recording on the item.** `linkItem`, `recordMerge`, `recordLanding`, `recordChange` and `recordTitle` read the item with `item()` and run [`archon link record`](/reference/cli/#link), [`item merge-record`](/reference/cli/#item-merge-record), [`landing record`](/reference/cli/#landing), [`item change-record`](/reference/cli/#item-change-record) and [`item title-set`](/reference/cli/#item) with that item's project key and key. So they write only on the item `item()` returns: the run's own item, or its root run's for a `workflow:` child, in that item's project whatever directory the script is in. A link goes from that item (`to:`) or to it (`from:`) and the other end is an item of the same project; a script cannot name another item to write on. They return what the command's `--json` form prints: `ItemLink & { created }`, `ItemMergeRecorded` (`{ merge, recorded }`), `ItemLanding` (the output's `landing`), `ItemChange` and, for `recordTitle`, the item (`{ id, projectKey, key, title }`). Recording a merge on an item that already carries one keeps the first and returns `recorded: false`; recording a landing or a change again replaces it. A refusal throws `ItemWriteError`, a `HostCommandError` whose `reason` is the operation's refusal code, such as `self_link`, `input_invalid` or `not_permitted`; on a run that is on no item it is `no_item`, and nothing is written.
 
 **Types in an editor.** `archon script types --out archon-script.d.ts` writes the module's declaration: every export above, and the request and result type of every forge operation. Include that file in the `tsconfig.json` that covers your scripts, and a wrong operation name, request field or result field is a compile error. The file describes the Archon that wrote it, so write it again after an upgrade; `--check` exits 1 when it is stale.
 
@@ -512,7 +514,7 @@ literally embedded into the code string at execution time.
 ## Environment and Isolation
 
 :::note[Shell injection prevention]
-User-controlled workflow variables like `$USER_MESSAGE` and `$ARGUMENTS` are passed to `bash:` nodes as environment variables (not inline-substituted into the shell command) to prevent shell injection — read an environment-delivered value with `"$ARGUMENTS"`. `script:` nodes receive these values the same way (`process.env.USER_MESSAGE`, `process.env.ARGUMENTS` in bun; `os.environ['USER_MESSAGE']`, `os.environ['ARGUMENTS']` in uv/python). A `loop_group` body's `bash:` node is the exception: the loop scope splices the reply (`$LOOP_USER_INPUT`) into its source, shell-quoted, so the reply arrives already quoted. Read the spliced reply as an already-quoted value — assign it and quote the variable (`value=$LOOP_USER_INPUT; printf '%s' "$value"`) — rather than as `"$LOOP_USER_INPUT"`.
+User-controlled workflow variables like `$USER_MESSAGE` and `$ARGUMENTS` are passed to `bash:` nodes as environment variables (not inline-substituted into the shell command) to prevent shell injection — read an environment-delivered value with `"$ARGUMENTS"`. `script:` nodes receive these values the same way (`process.env.USER_MESSAGE`, `process.env.ARGUMENTS` in bun; `os.environ['USER_MESSAGE']`, `os.environ['ARGUMENTS']` in uv/python). 
 :::
 
 Script subprocesses receive `process.env` merged with any codebase-scoped env
@@ -542,14 +544,17 @@ contents. A script gets its environment from Archon, not from a file beside it.
   owning workflow's `scripts/` directory, the pack's `.shared/scripts/`, or the
   legacy shared search path, with a matching extension for the declared runtime.
   Missing files fail validation, naming the directories that were searched.
-- **Runtime available on PATH** — `bun` or `uv` must be installed. Missing
+- **Runtime available on PATH** — `bun` or `uv` must be found on the PATH a run on
+  this host gets: the project's `env:` over Archon's own environment, with a
+  relative entry resolved against the run's directory. Missing
   runtimes emit a warning with the official install command:
   - `curl -fsSL https://bun.sh/install | bash`
   - `curl -LsSf https://astral.sh/uv/install.sh | sh`
 - **`deps` with `runtime: bun`** — warns that `deps` is a no-op under Bun.
 
-Runtime availability is cached per-process — the check spawns `which bun` /
-`which uv` once and memoizes the result.
+The check is the lookup the run makes before it spawns the runtime, so validation
+and the run agree. `archon doctor` reports the same thing once per runtime, for
+every workflow it discovers.
 
 ## Patterns
 

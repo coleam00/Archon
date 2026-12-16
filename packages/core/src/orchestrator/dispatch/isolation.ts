@@ -4,7 +4,6 @@ import { toBranchName } from '@archon/git';
 import type { ResolvedWorkflow } from '@archon/workflows/schemas/workflow';
 import type { OwnedWorktree, WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import * as db from '../../db/conversations';
-import { ConversationNotFoundError, type Conversation } from '../../types';
 import { toError } from '../../utils/error';
 import type { createWorkflowDeps } from '../../workflows/store-adapter';
 import { createRunWorktreeSetupExecutor } from '../../workflows/worktree-setup';
@@ -76,16 +75,21 @@ export async function resolveRunCheckout(
 /**
  * Adoption lane: the adopted run's worktree survives, so the run inherits it dirty-as-is
  * instead of cutting a fresh one. Linking the environment to the run's conversation keeps
- * isolation hygiene (list, cleanup, complete) pointed at this checkout.
+ * isolation hygiene (list, cleanup, complete) pointed at this checkout. The run takes the
+ * worktree either way; a conversation switched to another project meanwhile keeps the
+ * switch's binding.
  */
 async function inheritAdoptedWorktree(
-  { platform, conversationId }: DispatchScope,
+  { platform, conversationId, codebase }: DispatchScope,
   estate: RunEstate,
   adoptedEnvironment: AdoptedEnvironment
 ): Promise<string> {
   const cwd = adoptedEnvironment.working_path;
   await db
-    .updateConversation(estate.conversation.id, { cwd, isolation_env_id: adoptedEnvironment.id })
+    .bindConversationCheckout(estate.conversation.id, codebase.id, {
+      cwd,
+      isolation_env_id: adoptedEnvironment.id,
+    })
     .catch((e: unknown) => {
       getLog().warn(
         { err: toError(e), conversationId: estate.conversationId },
@@ -111,29 +115,23 @@ async function resolveNewIsolation(
 ): Promise<RunCheckout> {
   const { platform, conversationId, codebase, userId } = scope;
   // A thread's checkout is resolved detached, after earlier starts in the thread may have
-  // bound one to it, so its binding is read now rather than when the message arrived.
+  // bound one to it and a project switch may have replaced it, so its binding for this
+  // start's project is read now rather than when the message arrived.
   const conversation =
     estate.kind === 'thread'
-      ? await currentConversation(estate.conversation.id)
+      ? await db.getConversationCheckoutFor(estate.conversation.id, codebase.id)
       : estate.conversation;
   const ownCheckout =
     estate.kind === 'worker' ||
     adoptionLane?.kind === 'checkout-branch' ||
     adoptionLane?.kind === 'fresh-worktree' ||
     landing !== undefined;
-  // A thread switched to another project while this start waited is bound, if at all, to that
-  // project's checkout, which this run must not take: its binding counts only for this project.
-  const keepsBinding = !ownCheckout && conversation.codebase_id === codebase.id;
   const result = await validateAndResolveIsolation(
     // The resolver short-circuits on `existingEnvId` before hints are read (R7), so the
     // conversation's existing env would win over a checkout of its own: a worker's, a
     // checkout-branch or fresh-worktree adoption's, or a landing start's. Null it out, the
     // same shape the `stale_cleaned` retry sees.
-    {
-      ...conversation,
-      codebase_id: codebase.id,
-      ...(keepsBinding ? {} : { isolation_env_id: null }),
-    },
+    ownCheckout ? { ...conversation, isolation_env_id: null } : conversation,
     codebase,
     platform,
     // Its notices, a block's reason among them, go where the start was asked for.
@@ -143,13 +141,16 @@ async function resolveNewIsolation(
     userId,
     createRunWorktreeSetupExecutor(deps, run, preparedAiConfiguration.config)
   );
+  // A worker's record was created for this project, so its binding always applies.
   if (estate.kind === 'worker')
-    await db.updateConversation(estate.conversation.id, { cwd: result.cwd }).catch((e: unknown) => {
-      getLog().warn(
-        { err: toError(e), conversationId: estate.conversationId },
-        'orchestrator.run_cwd_persist_failed'
-      );
-    });
+    await db
+      .bindConversationCheckout(estate.conversation.id, codebase.id, { cwd: result.cwd })
+      .catch((e: unknown) => {
+        getLog().warn(
+          { err: toError(e), conversationId: estate.conversationId },
+          'orchestrator.run_cwd_persist_failed'
+        );
+      });
   return result.status === 'new'
     ? {
         cwd: result.cwd,
@@ -163,12 +164,6 @@ async function resolveNewIsolation(
         resolvedBaseBranch: result.resolvedBaseBranch,
         worktreeEnvId: result.env?.id,
       };
-}
-
-async function currentConversation(id: string): Promise<Conversation> {
-  const conversation = await db.getConversationById(id);
-  if (!conversation) throw new ConversationNotFoundError(id);
-  return conversation;
 }
 
 /**

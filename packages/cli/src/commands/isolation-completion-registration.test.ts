@@ -64,7 +64,11 @@ mock.module('@archon/isolation', () => ({
   ...isolation,
   getIsolationProvider: () => ({ destroy }),
 }));
-mock.module('@archon/core/db/conversations', () => ({}));
+mock.module('@archon/core/db/conversations', () => ({
+  bindConversationCheckout: mock(async () => true),
+  getConversationCheckoutFor: mock(async () => null),
+  selectConversationProject: mock(() => Promise.resolve()),
+}));
 mock.module('@archon/core/db/sessions', () => ({ SessionNotFoundError: class extends Error {} }));
 mock.module('@archon/core/db/workflows', () => ({
   pauseWorkflowRunForOperator: mock(async () => ({ paused: false })),
@@ -108,10 +112,6 @@ mock.module('@archon/core/db/codebases', () => ({
     }
     return { default_cwd: '/probe/repo' };
   },
-}));
-mock.module('@archon/core/operations/isolation-operations', () => ({
-  listEnvironments: mock(),
-  cleanupMergedWorktrees: mock(),
 }));
 mock.module('@archon/core', () => ({ loadRepoConfig: async () => ({}) }));
 mock.module('@archon/core/config/config-loader', () => ({ loadRepoConfig: async () => ({}) }));

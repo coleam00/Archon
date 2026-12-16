@@ -20,24 +20,20 @@ import { buildAiProfile } from '@archon/workflows/model-validation';
 import type { PreparedRunAiConfiguration } from '@archon/workflows/run-preflight';
 import { providerRegistry } from '@archon/providers';
 import { describe, it, expect, beforeEach, afterEach, spyOn, mock, jest } from 'bun:test';
-import { appendFileSync, chmodSync, mkdirSync, mkdtempSync } from 'node:fs';
+import { appendFileSync } from 'node:fs';
 import * as childProcess from 'node:child_process';
 import * as fs from 'node:fs';
 import { PassThrough } from 'node:stream';
-import { DETACHED_RESUME_RECEIPT } from '../utils/detached-resume-receipt';
-import { homedir, tmpdir } from 'node:os';
+import { detachedResumeReceipt } from '../utils/detached-resume-receipt';
+import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { getArchonHome, isDocker } from '@archon/paths';
-import { removeTempTree, trackTempRoots } from '@archon/paths/test-utils';
 import { makeTestWorkflowWithSource } from '@archon/workflows/test-utils';
-import {
-  workflowApproveCommand,
-  workflowRejectCommand,
-  workflowResumeCommand,
-} from './workflow-control';
 import { workflowRunCommand } from './workflow-run-owned';
+import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import {
   buildDetachedRunCmd,
+  cliContinueRun,
   resolveDetachedRunEncryptionEnv,
   spawnDetachedWorkflowRun,
 } from './workflow-detach';
@@ -304,100 +300,65 @@ describe('workflowRunCommand — detach', () => {
     expect(spawnCmd).not.toContain('--workflow-source');
   });
 
-  // A nameless --supersedes restart: the child re-enters that form and derives the source
-  // and lane from the run's record, which refuses them as flags. A named supersession
-  // keeps its pins: the lane, and the source as an absolute path the child's cwd cannot move.
-  it.each([
-    { lane: 'adopt', handoff: undefined, named: false },
-    { lane: 'supersede', handoff: 'copy', named: false },
-    { lane: 'supersede', handoff: undefined, named: true },
-  ] as const)(
-    'pins a detached $lane launch (named: $named) for its child',
-    async ({ lane, handoff, named }) => {
-      const restartOf = '0b1ee8da-1111-2222-3333-444455556666';
-      const laneRunId = '1c2ff9eb-1111-2222-3333-444455556666';
-      const checkoutHandoff = handoff && {
-        runId: laneRunId,
-        branch: 'archon/task-landed',
-        commit: 'a'.repeat(40),
-        lane: handoff,
-      };
-      const { discoverWorkflowsWithConfig } = await import('@archon/workflows/workflow-discovery');
-      const codebaseDb = await import('@archon/core/db/codebases');
-      const workflowDb = await import('@archon/core/db/workflows');
-      const { resolveWorkflowAdoption } = await import('@archon/core/operations/workflow-adoption');
-      (discoverWorkflowsWithConfig as ReturnType<typeof mock>).mockResolvedValue({
-        workflows: [makeTestWorkflowWithSource({ name: 'assist', description: 'Help' }, 'project')],
-        errors: [],
-      });
-      (codebaseDb.findCodebaseByDefaultCwd as ReturnType<typeof mock>).mockResolvedValueOnce({
-        id: 'cb-1',
-        name: 'test/folder',
-        default_cwd: '/test/path',
-        kind: 'folder',
-      });
-      // A supersede reads its run twice: for the item's run config, then as the lane.
-      const findByPrefix = workflowDb.findWorkflowRunsByIdPrefix as ReturnType<typeof mock>;
-      findByPrefix.mockResolvedValue([makeContinuationRun({ id: laneRunId })]);
-      (resolveWorkflowAdoption as ReturnType<typeof mock>).mockResolvedValueOnce({
-        adoptedRun: { id: laneRunId, status: 'completed', working_path: '/test/worktree' },
-        lane: {
-          kind: 'reuse-worktree',
-          environment: { id: 'env-detached', working_path: '/test/worktree' },
-        },
-      });
+  // A named supersession keeps its pins for its child: the lane, and the source as an absolute
+  // path the child's cwd cannot move.
+  it('pins a detached named supersede launch for its child', async () => {
+    const laneRunId = '1c2ff9eb-1111-2222-3333-444455556666';
+    const { discoverWorkflowsWithConfig } = await import('@archon/workflows/workflow-discovery');
+    const codebaseDb = await import('@archon/core/db/codebases');
+    const workflowDb = await import('@archon/core/db/workflows');
+    (discoverWorkflowsWithConfig as ReturnType<typeof mock>).mockResolvedValue({
+      workflows: [makeTestWorkflowWithSource({ name: 'assist', description: 'Help' }, 'project')],
+      errors: [],
+    });
+    (codebaseDb.findCodebaseByDefaultCwd as ReturnType<typeof mock>).mockResolvedValueOnce({
+      id: 'cb-1',
+      name: 'test/folder',
+      default_cwd: '/test/path',
+      kind: 'folder',
+    });
+    // A supersede reads its run twice: for the item's run config, then as the lane.
+    const findByPrefix = workflowDb.findWorkflowRunsByIdPrefix as ReturnType<typeof mock>;
+    findByPrefix.mockResolvedValue([makeContinuationRun({ id: laneRunId })]);
 
-      const child = createDetachedChildFixture();
-      const spawnSpy = spyOn(Bun, 'spawn').mockReturnValue(child.child);
-      const savedArgv = process.argv;
-      const name = named ? ['assist', 'the message'] : [];
-      process.argv = ['bun', '/abs/cli.ts', 'workflow', 'run', ...name, '--supersedes', '0b1e'];
+    const child = createDetachedChildFixture();
+    const spawnSpy = spyOn(Bun, 'spawn').mockReturnValue(child.child);
+    const savedArgv = process.argv;
+    process.argv = [
+      'bun',
+      '/abs/cli.ts',
+      'workflow',
+      'run',
+      'assist',
+      'the message',
+      '--supersedes',
+      '0b1e',
+    ];
 
-      let spawnCmd: string[] = [];
-      try {
-        const commandPromise = workflowRunCommand(
-          createTestWorkflowHost(),
-          '/test/path',
-          'assist',
-          'the message',
-          {
-            detach: true,
-            ...(named ? {} : { restartOf }),
-            discoveryCwd: '/recorded/source',
-            ...(lane === 'adopt'
-              ? { adoptRunId: '1c2ff9eb' }
-              : { supersedesRunId: '1c2ff9eb', checkoutHandoff }),
-          }
-        );
-        await finishStartupWindow(commandPromise, spawnSpy);
-        spawnCmd = firstDetachedSpawnOptions(spawnSpy).cmd.slice();
-      } finally {
-        process.argv = savedArgv;
-        spawnSpy.mockRestore();
-        findByPrefix.mockResolvedValue([]);
-      }
-
-      const last = (flag: string) => spawnCmd[spawnCmd.lastIndexOf(flag) + 1];
-      if (named) {
-        expect(last('--supersedes')).toBe(laneRunId);
-        expect(last('--workflow-source')).toBe('/recorded/source');
-      } else {
-        expect(last('--supersedes')).toBe(restartOf);
-        expect(spawnCmd).not.toContain('--adopt');
-        expect(spawnCmd).not.toContain('--workflow-source');
-        expect(spawnCmd).not.toContain('assist');
-        expect(spawnCmd).not.toContain(laneRunId);
-      }
-      expect(mockCreateWorkflowRun).toHaveBeenCalledWith(
-        expect.objectContaining({
-          adopted_from_run_id: laneRunId,
-          metadata: expect.objectContaining(
-            checkoutHandoff ? { checkout_handoff: checkoutHandoff } : {}
-          ),
-        })
+    let spawnCmd: string[] = [];
+    try {
+      const commandPromise = workflowRunCommand(
+        createTestWorkflowHost(),
+        '/test/path',
+        'assist',
+        'the message',
+        { detach: true, discoveryCwd: '/recorded/source', supersedesRunId: '1c2ff9eb' }
       );
+      await finishStartupWindow(commandPromise, spawnSpy);
+      spawnCmd = firstDetachedSpawnOptions(spawnSpy).cmd.slice();
+    } finally {
+      process.argv = savedArgv;
+      spawnSpy.mockRestore();
+      findByPrefix.mockResolvedValue([]);
     }
-  );
+
+    const last = (flag: string) => spawnCmd[spawnCmd.lastIndexOf(flag) + 1];
+    expect(last('--supersedes')).toBe(laneRunId);
+    expect(last('--workflow-source')).toBe('/recorded/source');
+    expect(mockCreateWorkflowRun).toHaveBeenCalledWith(
+      expect.objectContaining({ adopted_from_run_id: laneRunId })
+    );
+  });
 
   it('refuses a worktree-disabled adoption before forking the detached child', async () => {
     // Real timers: without the refusal this path spawns and waits out the startup window,
@@ -539,7 +500,8 @@ describe('workflowRunCommand — detach', () => {
       payload = payloadIndex >= 0 ? spawnOptions.cmd[payloadIndex + 1] : undefined;
       expect(spawnOptions.env?.ARCHON_INTERNAL_DETACHED_RUN_CONFIG).toBeUndefined();
       expect(spawnOptions.env?.TOKEN_ENCRYPTION_KEY).toBe('ab'.repeat(32));
-      expect(spawnOptions.env?.ARCHON_HOME).toBe('');
+      // The harness's getArchonHome default stands in for ~/.archon.
+      expect(spawnOptions.env?.ARCHON_HOME).toBe(testHome);
       expect(fs.readdirSync(join(testHome, 'logs'))).toHaveLength(1);
     } finally {
       process.argv = savedArgv;
@@ -1022,6 +984,26 @@ describe('workflowRunCommand — detach', () => {
     expect(consoleSpy).not.toHaveBeenCalled();
   });
 
+  // The engine's own processes keep ARCHON_HOME: an owner launched from an agent's shell,
+  // where ARCHON_HOME is blank and the home is carried in ARCHON_INSTALL_HOME, gets the home.
+  it("gives an owner launched from an agent's shell the install's ARCHON_HOME", async () => {
+    const child = createDetachedChildFixture();
+    const spawnSpy = spyOn(Bun, 'spawn').mockReturnValue(child.child);
+    const saved = process.env.ARCHON_HOME;
+    process.env.ARCHON_HOME = '';
+    process.env.ARCHON_INSTALL_HOME = testHome;
+    try {
+      const launch = spawnDetachedWorkflowRun('/test/path', 'agent-shell-owner', []);
+      await finishStartupWindow(launch, spawnSpy);
+      await launch;
+      expect(firstDetachedSpawnOptions(spawnSpy).env?.ARCHON_HOME).toBe(testHome);
+    } finally {
+      process.env.ARCHON_HOME = saved;
+      process.env.ARCHON_INSTALL_HOME = '';
+      spawnSpy.mockRestore();
+    }
+  });
+
   it('reports log close failure without changing a successful detached launch', async () => {
     const closeError = Object.assign(new Error('close failed'), { code: 'EIO' });
     const originalClose = fs.closeSync;
@@ -1465,515 +1447,73 @@ describe('workflowRunCommand — detached child adopts the pre-created run (#287
   });
 });
 
-describe('workflowApproveCommand / workflowRejectCommand / workflowResumeCommand — detach', () => {
-  const trackTempRoot = trackTempRoots();
-  let consoleSpy: ReturnType<typeof spyOn>;
-  let warnSpy: ReturnType<typeof spyOn>;
-  let stdoutSpy: ReturnType<typeof spyOn>;
-
-  beforeEach(() => {
-    jest.useFakeTimers();
-    consoleSpy = spyOn(console, 'log').mockImplementation(() => {});
-    warnSpy = spyOn(console, 'warn').mockImplementation(() => {});
-    stdoutSpy = spyOnJsonStdout();
-  });
-
-  afterEach(() => {
-    jest.useRealTimers();
-    consoleSpy.mockRestore();
-    warnSpy.mockRestore();
-    stdoutSpy.mockRestore();
-  });
-
-  // working_path is deliberately a distro-style path: the child must spawn with
-  // the PARENT's cwd (it re-resolves by run-id), because a container run's
-  // working_path is unreachable on the host and would ENOENT the spawn.
-  const pausedRun = {
-    origin: { conversationId: 'conv-123' },
+describe('cliContinueRun', () => {
+  // working_path is deliberately a distro-style path: the child must spawn in the command's
+  // cwd (it resolves the run by id), because a container run's working_path is unreachable
+  // on the host and would ENOENT the spawn.
+  const failedRun = {
     id: 'run-123',
-    status: 'paused',
+    status: 'failed',
     workflow_name: 'assist',
     working_path: '/distro/only/path',
-    conversation_id: 'conv-123',
-    user_message: 'hello',
-    metadata: { approval: { nodeId: 'gate', message: 'Approve?' } },
-    files_retired_at: null,
-  };
+  } as unknown as WorkflowRun;
 
-  it.each([
-    { verb: 'approve', command: workflowApproveCommand, comment: 'ship it' },
-    { verb: 'reject', command: workflowRejectCommand, comment: 'not good' },
-  ])(
-    '$verb --detach spawns a detached child (minus --detach) without changing run state in the parent',
-    async ({ verb, command, comment }) => {
-      const workflowDb = await import('@archon/core/db/workflows');
-      const { executeWorkflow } = await import('@archon/workflows/executor');
-      (workflowDb.getWorkflowRun as ReturnType<typeof mock>).mockResolvedValueOnce({
-        ...pausedRun,
-      });
-
-      const updateBefore = (workflowDb.updateWorkflowRun as ReturnType<typeof mock>).mock.calls
-        .length;
-      const execBefore = (executeWorkflow as ReturnType<typeof mock>).mock.calls.length;
-      const child = createDetachedChildFixture();
-      const spawnSpy = spyOn(Bun, 'spawn').mockReturnValue(child.child);
-      const savedArgv = process.argv;
-      process.argv = ['bun', '/abs/cli.ts', 'workflow', verb, 'run-123', comment, '--detach'];
-
-      let spawnCmd: string[] = [];
-      let spawnOptions: DetachedSpawnOptions | undefined;
-      try {
-        // Signature: (runId, comment, json, cwd, detach).
-        const commandPromise = command(
-          createTestWorkflowHost(),
-          'run-123',
-          comment,
-          undefined,
-          undefined,
-          true
-        );
-        await finishStartupWindow(commandPromise, spawnSpy);
-        spawnOptions = firstDetachedSpawnOptions(spawnSpy);
-        spawnCmd = (spawnOptions?.cmd ?? []).slice();
-      } finally {
-        process.argv = savedArgv;
-        spawnSpy.mockRestore();
-      }
-
-      expect(spawnOptions?.detached).toBe(true);
-      expect(spawnCmd).not.toContain('--detach');
-      expect(spawnCmd).toContain(verb);
-      expect(spawnCmd).toContain('run-123');
-      // Parent cwd, never the run's working_path (see pausedRun comment above).
-      expect(spawnOptions?.cwd).toBe(process.cwd());
-      expect(spawnCmd).not.toContain('/distro/only/path');
-      // ZERO state mutation in the detaching parent — the child owns the decision
-      // (a parent-side decision would be recorded twice).
-      expect((workflowDb.updateWorkflowRun as ReturnType<typeof mock>).mock.calls.length).toBe(
-        updateBefore
-      );
-      expect((executeWorkflow as ReturnType<typeof mock>).mock.calls.length).toBe(execBefore);
-      expect(consoleSpy).toHaveBeenCalledWith(
-        `Started '${verb}' for run run-123 in the background.`
-      );
-      expect(consoleSpy).toHaveBeenCalledWith(
-        `Child output: ${join(testHome, 'logs', 'detached-run-run-123.log')}`
-      );
-      expect(warnSpy).not.toHaveBeenCalled();
-    }
-  );
-
-  it('approve --detach --json acks on stdout without approving, and its child continues without --json', async () => {
-    const workflowDb = await import('@archon/core/db/workflows');
-    (workflowDb.getWorkflowRun as ReturnType<typeof mock>).mockResolvedValueOnce({ ...pausedRun });
-    const child = createDetachedChildFixture();
-    const spawnSpy = spyOn(Bun, 'spawn').mockReturnValue(child.child);
-    const savedArgv = process.argv;
-    process.argv = ['bun', '/abs/cli.ts', 'workflow', 'approve', 'run-123', '--detach', '--json'];
-
-    let spawnCmd: string[] = [];
-    try {
-      const commandPromise = workflowApproveCommand(
-        createTestWorkflowHost(),
-        'run-123',
-        undefined,
-        true,
-        undefined,
-        true
-      );
-      await finishStartupWindow(commandPromise, spawnSpy);
-      spawnCmd = firstDetachedSpawnOptions(spawnSpy).cmd.slice();
-    } finally {
-      process.argv = savedArgv;
-      spawnSpy.mockRestore();
-    }
-
-    // Both flags are stripped: the child runs the ordinary inline path, which
-    // auto-resumes. That is deliberate — --detach exists to host that execution.
-    expect(spawnCmd).not.toContain('--detach');
-    expect(spawnCmd).not.toContain('--json');
-    // The ack goes through writeJsonLine (flushed stdout), not console.log — a
-    // console.log ack can be truncated on a pipe (#2384). It tells the caller the
-    // child continues the run, so the caller does not own continuation.
-    const parsed = JSON.parse(firstJsonPayload(stdoutSpy)) as Record<string, unknown>;
-    expect(parsed).toMatchObject({
-      ok: true,
-      runId: 'run-123',
-      action: 'approve',
-      detached: true,
-      continues: true,
-      workflowName: 'assist',
-    });
-    expect(parsed.logPath).toBe(join(testHome, 'logs', 'detached-run-run-123.log'));
-  });
-
-  it('threads a caller-supplied --cwd to the child instead of the parent process.cwd()', async () => {
-    const workflowDb = await import('@archon/core/db/workflows');
-    (workflowDb.getWorkflowRun as ReturnType<typeof mock>).mockResolvedValueOnce({ ...pausedRun });
-    const child = createDetachedChildFixture();
-    const spawnSpy = spyOn(Bun, 'spawn').mockReturnValue(child.child);
-    const savedArgv = process.argv;
-    process.argv = [
-      'bun',
-      '/abs/cli.ts',
-      'workflow',
-      'approve',
-      'run-123',
-      '--cwd',
-      '/caller/repo',
-      '--detach',
-    ];
-
-    let spawnCmd: string[] = [];
-    let spawnOptions: DetachedSpawnOptions | undefined;
-    try {
-      const commandPromise = workflowApproveCommand(
-        createTestWorkflowHost(),
-        'run-123',
-        undefined,
-        undefined,
-        '/caller/repo',
-        true
-      );
-      await finishStartupWindow(commandPromise, spawnSpy);
-      spawnOptions = firstDetachedSpawnOptions(spawnSpy);
-      spawnCmd = (spawnOptions?.cmd ?? []).slice();
-    } finally {
-      process.argv = savedArgv;
-      spawnSpy.mockRestore();
-    }
-
-    expect(spawnOptions?.cwd).toBe('/caller/repo');
-    // buildDetachedRunCmd appends --cwd LAST (parser is last-wins), so the
-    // appended value is what the child actually resolves.
-    const lastCwdIdx = spawnCmd.lastIndexOf('--cwd');
-    expect(spawnCmd[lastCwdIdx + 1]).toBe('/caller/repo');
-  });
-
-  it('approve --detach rejects an immediate non-zero child exit instead of acking success', async () => {
-    // The parent awaits spawnDetachedWorkflowRun's startup window (#2279). Without
-    // that await the failure arrives as an unhandled rejection AFTER `{ok:true}`
-    // has already been printed — the exact hole --detach exists to close.
-    const workflowDb = await import('@archon/core/db/workflows');
-    const tempHome = testHome;
-    const logPath = join(tempHome, 'logs', 'detached-run-run-123.log');
-    (workflowDb.getWorkflowRun as ReturnType<typeof mock>).mockResolvedValueOnce({ ...pausedRun });
-    const child = createDetachedChildFixture();
-    const spawnSpy = spyOn(Bun, 'spawn').mockReturnValue(child.child);
-    const savedArgv = process.argv;
-    process.argv = ['bun', '/abs/cli.ts', 'workflow', 'approve', 'run-123', '--detach', '--json'];
-
-    try {
-      const commandPromise = workflowApproveCommand(
-        createTestWorkflowHost(),
-        'run-123',
-        undefined,
-        true,
-        undefined,
-        true
-      );
-      for (let attempt = 0; attempt < 200 && spawnSpy.mock.calls.length === 0; attempt++) {
-        await Promise.resolve();
-      }
-      expect(spawnSpy).toHaveBeenCalledTimes(1);
-      appendFileSync(logPath, 'database unavailable during startup\n');
-      const spawnOptions = firstDetachedSpawnOptions(spawnSpy);
-      spawnOptions.onExit?.(child.child, 1, null);
-      await commandPromise;
-    } finally {
-      process.argv = savedArgv;
-      spawnSpy.mockRestore();
-    }
-
-    // --json turns the throw into the standard { ok: false } line; either way the
-    // caller never sees a success ack for a child that died on startup.
-    const parsed = JSON.parse(firstJsonPayload(stdoutSpy)) as Record<string, unknown>;
-    expect(parsed).toMatchObject({ ok: false, runId: 'run-123', action: 'approve' });
-    expect(String(parsed.error)).toMatch(/exit code 1[\s\S]*database unavailable during startup/);
-  });
-
-  it('approve --detach --json reports a refusal as { ok: false } and spawns nothing', async () => {
-    const workflowDb = await import('@archon/core/db/workflows');
-    (workflowDb.getWorkflowRun as ReturnType<typeof mock>).mockResolvedValueOnce({
-      ...pausedRun,
-      status: 'completed',
-    });
-    const child = createDetachedChildFixture();
-    const spawnSpy = spyOn(Bun, 'spawn').mockReturnValue(child.child);
-
-    let spawnCallCount = -1;
-    try {
-      await workflowApproveCommand(
-        createTestWorkflowHost(),
-        'run-123',
-        undefined,
-        true,
-        undefined,
-        true
-      );
-      spawnCallCount = spawnSpy.mock.calls.length;
-    } finally {
-      spawnSpy.mockRestore();
-    }
-
-    expect(spawnCallCount).toBe(0);
-    const parsed = JSON.parse(firstJsonPayload(stdoutSpy)) as Record<string, unknown>;
-    expect(parsed).toMatchObject({ ok: false, runId: 'run-123', action: 'approve' });
-    expect(String(parsed.error)).toContain("Cannot approve run with status 'completed'");
-  });
-
-  it.each([
-    { refused: 'a non-paused run', run: { status: 'running' }, error: "status 'running'" },
-    {
-      refused: 'a child_workflow-blocked parent',
-      run: {
-        metadata: {
-          approval: {
-            nodeId: 'sub',
-            message: 'blocked',
-            type: 'child_workflow',
-            childRunId: 'c-9',
-          },
-        },
-      },
-      error: 'Approve it by run id: `archon workflow approve c-9`',
-    },
-    {
-      refused: 'an already-resolved gate',
-      run: {
-        metadata: { approval: { nodeId: 'gate', message: 'Approve?', resolved: 'approved' } },
-      },
-      error: 'already approved',
-    },
-    { refused: 'a missing approval context', run: { metadata: {} }, error: 'approval context' },
-    // The child always auto-resumes after approving, and a resume needs a working
-    // path. Refuse in the parent rather than letting the child throw into its log.
-    { refused: 'a run with no working path', run: { working_path: null }, error: 'working path' },
-  ])('approve --detach refuses $refused and spawns nothing', async ({ run, error }) => {
-    const workflowDb = await import('@archon/core/db/workflows');
-    (workflowDb.getWorkflowRun as ReturnType<typeof mock>).mockResolvedValueOnce({
-      ...pausedRun,
-      ...run,
-    });
-    const child = createDetachedChildFixture();
-    const spawnSpy = spyOn(Bun, 'spawn').mockReturnValue(child.child);
-    try {
-      await expect(
-        workflowApproveCommand(
-          createTestWorkflowHost(),
-          'run-123',
-          undefined,
-          undefined,
-          undefined,
-          true
-        )
-      ).rejects.toThrow(error);
-      expect(spawnSpy.mock.calls.length).toBe(0);
-    } finally {
-      spawnSpy.mockRestore();
-    }
-  });
-
-  it('resume --detach refuses a run with no recorded working path and spawns nothing', async () => {
-    const workflowDb = await import('@archon/core/db/workflows');
-    (workflowDb.getWorkflowRun as ReturnType<typeof mock>).mockResolvedValueOnce({
-      ...pausedRun,
-      status: 'failed',
-      working_path: null,
-    });
-    const child = createDetachedChildFixture();
-    const spawnSpy = spyOn(Bun, 'spawn').mockReturnValue(child.child);
-    try {
-      await expect(
-        workflowResumeCommand(createTestWorkflowHost(), 'run-123', undefined, undefined, true)
-      ).rejects.toThrow('failed before its checkout was prepared');
-      expect(spawnSpy.mock.calls.length).toBe(0);
-    } finally {
-      spawnSpy.mockRestore();
-    }
-  });
-
-  it('resume --detach refuses a run whose worktree is gone and spawns nothing (#4090)', async () => {
-    const workflowDb = await import('@archon/core/db/workflows');
-    (workflowDb.getWorkflowRun as ReturnType<typeof mock>).mockResolvedValueOnce({
-      ...pausedRun,
-      status: 'failed',
-      working_path: join(tmpdir(), 'archon-removed-worktree-4090'),
-    });
-    const child = createDetachedChildFixture();
-    const spawnSpy = spyOn(Bun, 'spawn').mockReturnValue(child.child);
-    try {
-      await expect(
-        workflowResumeCommand(createTestWorkflowHost(), 'run-123', undefined, undefined, true)
-      ).rejects.toThrow('its working path no longer exists');
-      expect(spawnSpy.mock.calls.length).toBe(0);
-    } finally {
-      spawnSpy.mockRestore();
-    }
-  });
-
-  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
-    'resume --detach reports an unreadable worktree as a filesystem error, not as removed (#4090)',
-    async () => {
-      const root = mkdtempSync(join(tmpdir(), 'archon-unreadable-worktree-'));
-      const workingPath = join(root, 'worktree');
-      mkdirSync(workingPath);
-      chmodSync(root, 0o000);
-      const workflowDb = await import('@archon/core/db/workflows');
-      (workflowDb.getWorkflowRun as ReturnType<typeof mock>).mockResolvedValueOnce({
-        ...pausedRun,
-        status: 'failed',
-        working_path: workingPath,
-      });
-      const child = createDetachedChildFixture();
-      const spawnSpy = spyOn(Bun, 'spawn').mockReturnValue(child.child);
-      try {
-        await expect(
-          workflowResumeCommand(createTestWorkflowHost(), 'run-123', undefined, undefined, true)
-        ).rejects.toMatchObject({ code: 'EACCES' });
-        expect(spawnSpy.mock.calls.length).toBe(0);
-      } finally {
-        spawnSpy.mockRestore();
-        chmodSync(root, 0o700);
-        await removeTempTree(root);
-      }
-    }
-  );
-
-  it('reject --detach refuses a child_workflow-blocked parent but TOLERATES missing context', async () => {
-    const workflowDb = await import('@archon/core/db/workflows');
-    (workflowDb.getWorkflowRun as ReturnType<typeof mock>).mockResolvedValueOnce({
-      ...pausedRun,
-      metadata: {
-        approval: { nodeId: 'sub', message: 'blocked', type: 'child_workflow', childRunId: 'c-9' },
-      },
-    });
-    const blockedChild = createDetachedChildFixture();
-    let spawnSpy = spyOn(Bun, 'spawn').mockReturnValue(blockedChild.child);
-    try {
-      await expect(
-        workflowRejectCommand(
-          createTestWorkflowHost(),
-          'run-123',
-          undefined,
-          undefined,
-          undefined,
-          true
-        )
-      ).rejects.toThrow(
-        'Reject the child run instead, or abandon this run to discard the whole tree. ' +
-          'Reject it by run id: `archon workflow reject c-9`'
-      );
-      expect(spawnSpy.mock.calls.length).toBe(0);
-    } finally {
-      spawnSpy.mockRestore();
-    }
-
-    // reject has no nodeId requirement — a malformed context must still spawn.
-    (workflowDb.getWorkflowRun as ReturnType<typeof mock>).mockResolvedValueOnce({
-      ...pausedRun,
-      metadata: {},
-    });
-    const child = createDetachedChildFixture();
-    spawnSpy = spyOn(Bun, 'spawn').mockReturnValue(child.child);
-    const savedArgv = process.argv;
-    process.argv = ['bun', '/abs/cli.ts', 'workflow', 'reject', 'run-123', '--detach'];
-    try {
-      const commandPromise = workflowRejectCommand(
-        createTestWorkflowHost(),
-        'run-123',
-        undefined,
-        undefined,
-        undefined,
-        true
-      );
-      await finishStartupWindow(commandPromise, spawnSpy);
-    } finally {
-      process.argv = savedArgv;
-      spawnSpy.mockRestore();
-    }
-  });
-
-  it('resume --detach spawns a detached child (minus --detach) and does NOT execute in the parent', async () => {
-    const workflowDb = await import('@archon/core/db/workflows');
+  it('names the child by run id, never by its own argv, and answers with its receipt', async () => {
     const { executeWorkflow } = await import('@archon/workflows/executor');
-    // resume validates read-only via resumeWorkflowOp, which reads getWorkflowRun;
-    // a failed run is resumable.
-    (workflowDb.getWorkflowRun as ReturnType<typeof mock>).mockResolvedValueOnce({
-      ...pausedRun,
-      status: 'failed',
-      working_path: trackTempRoot(mkdtempSync(join(tmpdir(), 'archon-resume-detach-'))),
-    });
-
     const execBefore = (executeWorkflow as ReturnType<typeof mock>).mock.calls.length;
     const child = new childProcess.ChildProcess();
     const receipt = new PassThrough();
     Object.defineProperty(child, 'stdio', { value: [null, null, null, receipt] });
     Object.defineProperty(child, 'pid', { value: 12345 });
+    spyOn(child, 'unref').mockImplementation(() => child);
     const spawnSpy = spyOn(childProcess, 'spawn').mockReturnValue(child);
     const savedArgv = process.argv;
-    process.argv = ['bun', '/abs/cli.ts', 'workflow', 'resume', 'run-123', '--detach'];
-
-    let spawnCmd: string[] = [];
+    // An item target: the child must not select again.
+    process.argv = ['bun', '/abs/cli.ts', 'workflow', 'resume', '--project', 'p', '--item', 'k'];
+    const refusal = {
+      code: 'item_held',
+      message: 'Run r-9 holds the item.',
+      final: false,
+      holderRunId: 'r-9',
+    } as const;
     try {
-      const commandPromise = workflowResumeCommand(
-        createTestWorkflowHost(),
-        'run-123',
-        undefined,
-        undefined,
-        true
-      );
+      const continued = cliContinueRun('/launch/cwd')(failedRun, { kind: 'operator' });
       for (let attempt = 0; attempt < 200 && spawnSpy.mock.calls.length === 0; attempt++) {
         await Promise.resolve();
       }
-      expect(spawnSpy).toHaveBeenCalledTimes(1);
-      jest.advanceTimersByTime(501);
-      await Promise.resolve();
-      await Promise.resolve();
-      expect(consoleSpy).not.toHaveBeenCalledWith(
-        "Started 'resume' for run run-123 in the background."
-      );
-      receipt.write(DETACHED_RESUME_RECEIPT);
-      await commandPromise;
-      spawnCmd = [...(spawnSpy.mock.calls[0][1] ?? [])];
+      receipt.write(detachedResumeReceipt({ ok: false, refusal }));
+      expect(await continued).toEqual({ ok: false, refusal });
+      const [, args, options] = spawnSpy.mock.calls[0] as [string, string[], { cwd: string }];
+      expect(args).toEqual([
+        '/abs/cli.ts',
+        'workflow',
+        'run',
+        '--cwd',
+        '/launch/cwd',
+        '--internal-resume-run',
+        'run-123',
+      ]);
+      expect(options.cwd).toBe('/launch/cwd');
     } finally {
       process.argv = savedArgv;
       spawnSpy.mockRestore();
       receipt.destroy();
     }
-
-    expect(spawnCmd).not.toContain('--detach');
-    expect(spawnCmd).toContain('resume');
-    expect(spawnCmd).toContain('run-123');
     expect((executeWorkflow as ReturnType<typeof mock>).mock.calls.length).toBe(execBefore);
   });
 
-  it('resume --detach fails fast with the executable when the child fails to spawn', async () => {
-    const workflowDb = await import('@archon/core/db/workflows');
-    (workflowDb.getWorkflowRun as ReturnType<typeof mock>).mockResolvedValueOnce({
-      ...pausedRun,
-      status: 'failed',
-      working_path: trackTempRoot(mkdtempSync(join(tmpdir(), 'archon-resume-detach-'))),
-    });
-
+  it('fails fast with the executable when the child fails to spawn', async () => {
     // Bun's failed spawn: no pid and no receipt pipe; the ENOENT arrives later as an event.
     const child = new childProcess.ChildProcess();
     Object.defineProperty(child, 'stdio', { value: [null, null, null, null] });
     const spawnSpy = spyOn(childProcess, 'spawn').mockReturnValue(child);
-    const savedArgv = process.argv;
-    process.argv = ['bun', '/abs/cli.ts', 'workflow', 'resume', 'run-123', '--detach'];
-
     try {
-      await expect(
-        workflowResumeCommand(createTestWorkflowHost(), 'run-123', undefined, undefined, true)
-      ).rejects.toThrow(/Failed to start detached workflow child \(executable: /);
+      await expect(cliContinueRun('/launch/cwd')(failedRun, { kind: 'operator' })).rejects.toThrow(
+        /Failed to start detached workflow child \(executable: /
+      );
     } finally {
-      process.argv = savedArgv;
       spawnSpy.mockRestore();
     }
-    expect(consoleSpy).not.toHaveBeenCalledWith(
-      "Started 'resume' for run run-123 in the background."
-    );
   });
 });
 
@@ -2118,42 +1658,48 @@ describe('buildDetachedRunCmd', () => {
 });
 
 describe('resolveDetachedRunEncryptionEnv', () => {
-  it('pins both absence and a relative home before the child changes cwd', () => {
-    expect(resolveDetachedRunEncryptionEnv({}, '/parent/repo')).toEqual({
+  it('pins the resolved home, relative or carried, before the child changes cwd', () => {
+    expect(resolveDetachedRunEncryptionEnv({})).toEqual({
       TOKEN_ENCRYPTION_KEY: '',
-      ARCHON_HOME: '',
+      ARCHON_HOME: testHome,
       ARCHON_DOCKER: '',
       WORKSPACE_PATH: '',
       HOME: '',
       USERPROFILE: '',
+      ARCHON_INSTALL_HOME: '',
     });
     expect(
-      resolveDetachedRunEncryptionEnv(
-        { TOKEN_ENCRYPTION_KEY: 'install-key', ARCHON_HOME: './relative-home' },
-        '/parent/repo'
-      )
+      resolveDetachedRunEncryptionEnv({
+        TOKEN_ENCRYPTION_KEY: 'install-key',
+        ARCHON_HOME: './relative-home',
+      })
     ).toEqual({
       TOKEN_ENCRYPTION_KEY: 'install-key',
-      ARCHON_HOME: resolve('/parent/repo', 'relative-home'),
+      ARCHON_HOME: resolve('relative-home'),
       ARCHON_DOCKER: '',
       WORKSPACE_PATH: '',
       HOME: '',
       USERPROFILE: '',
+      ARCHON_INSTALL_HOME: '',
     });
-    expect(resolveDetachedRunEncryptionEnv({ ARCHON_HOME: '~/.archon-custom' }, '/parent')).toEqual(
-      {
-        TOKEN_ENCRYPTION_KEY: '',
-        ARCHON_HOME: join(homedir(), '.archon-custom'),
-        ARCHON_DOCKER: '',
-        WORKSPACE_PATH: '',
-        HOME: '',
-        USERPROFILE: '',
-      }
-    );
-    const dockerHandoff = resolveDetachedRunEncryptionEnv(
-      { ARCHON_DOCKER: 'true', ARCHON_HOME: '/ignored-custom-home' },
-      '/parent'
-    );
+    const installHome = resolve('/install-home');
+    expect(
+      resolveDetachedRunEncryptionEnv({ ARCHON_HOME: '', ARCHON_INSTALL_HOME: installHome })
+        .ARCHON_HOME
+    ).toBe(installHome);
+    expect(resolveDetachedRunEncryptionEnv({ ARCHON_HOME: '~/.archon-custom' })).toEqual({
+      TOKEN_ENCRYPTION_KEY: '',
+      ARCHON_HOME: join(homedir(), '.archon-custom'),
+      ARCHON_DOCKER: '',
+      WORKSPACE_PATH: '',
+      HOME: '',
+      USERPROFILE: '',
+      ARCHON_INSTALL_HOME: '',
+    });
+    const dockerHandoff = resolveDetachedRunEncryptionEnv({
+      ARCHON_DOCKER: 'true',
+      ARCHON_HOME: '/ignored-custom-home',
+    });
     expect(dockerHandoff).toEqual({
       TOKEN_ENCRYPTION_KEY: '',
       ARCHON_HOME: '/.archon',
@@ -2161,6 +1707,7 @@ describe('resolveDetachedRunEncryptionEnv', () => {
       WORKSPACE_PATH: '',
       HOME: '',
       USERPROFILE: '',
+      ARCHON_INSTALL_HOME: '',
     });
     expect(isDocker(dockerHandoff)).toBe(true);
     expect(getArchonHome(dockerHandoff)).toBe('/.archon');

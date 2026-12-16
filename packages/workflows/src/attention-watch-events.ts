@@ -9,11 +9,7 @@ import { recordSurfaceSchema } from './schemas/record-surface';
 import type { WorkflowEventRow } from './schemas/workflow-event';
 import {
   attentionAnswererSchema,
-  attentionOccurrence,
   displayedRunOutcome,
-  gateOccurrence,
-  isApprovalContext,
-  isGateResolved,
   isWorkflowWaitContext,
   type AttentionAnswerer,
   type AttentionAnsweringRun,
@@ -22,7 +18,8 @@ import {
 } from './schemas/workflow-run';
 import type { IWorkflowStore, WorkflowEventPage } from './store';
 import type { StoredItemAsk } from './schemas/item-ask';
-import { failedOutcomeReason, getTerminalRecord } from './terminal-record';
+import { failedOutcomeReason, firstFailedNodeState, getTerminalRecord } from './terminal-record';
+import type { NodeFailureKind } from './schemas/node-execution';
 
 function getLog(): ReturnType<typeof createLogger> {
   return createLogger('workflow.attention_watch');
@@ -43,20 +40,11 @@ export type Answered = Omit<Extract<Resolution, { reason: 'answered' }>, 'answer
 /** How `occurrence` closed, from the row when it still records the answer. */
 export function rowResolution(run: WorkflowRun, occurrence: string | null): Answered | undefined {
   if (occurrence === null) return undefined;
-  const { approval, wait } = run.metadata;
-  if (isApprovalContext(approval) && gateOccurrence(approval) === occurrence)
-    return isGateResolved(approval)
-      ? {
-          reason: 'answered',
-          answeredVia: approval.answeredVia ?? null,
-          answeredBy: null,
-          answeredAt: approval.answeredAt ?? null,
-        }
-      : undefined;
+  const { wait } = run.metadata;
   if (
     isWorkflowWaitContext(wait) &&
     wait.kind === 'attention' &&
-    attentionOccurrence(wait) === occurrence &&
+    wait.pauseId === occurrence &&
     wait.answer !== undefined
   )
     return {
@@ -94,7 +82,13 @@ export function indexAnswers(page: WorkflowEventPage): Map<string, AnswerOrigin>
 export function terminalFacts(
   event: WorkflowEventRow,
   status: RunTerminalStatus
-): { outcome: string | null; firstFailedNode: string | null; reason: string[] } {
+): {
+  outcome: string | null;
+  firstFailedNode: string | null;
+  /** The first failed node's failure kind, as the terminal record folded it. */
+  firstFailedKind: NodeFailureKind | null;
+  reason: string[];
+} {
   try {
     const record = getTerminalRecord(status, [event]);
     return {
@@ -108,6 +102,7 @@ export function terminalFacts(
           })
         : null,
       firstFailedNode: record?.first_failed_node ?? null,
+      firstFailedKind: (record && firstFailedNodeState(record)?.failure_kind) ?? null,
       reason:
         status === 'failed' && event.data.exit_reason === 'launch_failed'
           ? [LAUNCH_FAILED_REASON]
@@ -120,7 +115,7 @@ export function terminalFacts(
       { err: error as Error, runId: event.workflow_run_id, eventId: event.id },
       'workflow.attention_watch_terminal_record_unreadable'
     );
-    return { outcome: null, firstFailedNode: null, reason: [] };
+    return { outcome: null, firstFailedNode: null, firstFailedKind: null, reason: [] };
   }
 }
 

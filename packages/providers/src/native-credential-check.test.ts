@@ -3,13 +3,28 @@ import { checkCredentialRequestSchema } from '@archon/provider-contract/plugin/w
 import { expect, mock, test } from 'bun:test';
 import { PassThrough } from 'node:stream';
 import * as childProcess from 'node:child_process';
-import type { AccountInfo, Options } from '@anthropic-ai/claude-agent-sdk';
+import type { AccountInfo, ModelInfo, Options } from '@anthropic-ai/claude-agent-sdk';
 import { ClaudeProvider } from './claude/provider';
 
 let account: AccountInfo = {};
 const close = mock(() => {});
 const accountInfo = mock(async () => account);
-const query = mock((_request: { options: Options; prompt: unknown }) => ({ accountInfo, close }));
+const supportedModels = mock(
+  async (): Promise<ModelInfo[]> => [
+    {
+      value: 'opus',
+      displayName: 'Opus',
+      description: 'Most capable',
+      supportedEffortLevels: ['low', 'medium', 'high', 'max'],
+    },
+    { value: 'haiku', displayName: 'Haiku', description: 'Fastest' },
+  ]
+);
+const query = mock((_request: { options: Options; prompt: unknown }) => ({
+  accountInfo,
+  supportedModels,
+  close,
+}));
 // Exports these tests never reach fail when called instead of running the real SDK.
 const unmocked = (name: string) => () => {
   throw new Error(`${name} is not mocked`);
@@ -83,6 +98,76 @@ test('Claude cannot admit a helper when the SDK does not expose its subprocess e
   });
 });
 
+const listRequest = (
+  over: Partial<Parameters<ClaudeProvider['listModels']>[0]> = {}
+): Parameters<ClaudeProvider['listModels']>[0] => ({
+  scope: 'install',
+  env: { PREFLIGHT_TEST: 'value' },
+  signal: new AbortController().signal,
+  ...over,
+});
+
+test('Claude lists the models its control session reports, with their effort levels', async () => {
+  account = { apiKeySource: 'ANTHROPIC_API_KEY' };
+  const before = close.mock.calls.length;
+  expect(await new ClaudeProvider().listModels(listRequest())).toEqual({
+    state: 'models',
+    models: [
+      { id: 'opus', label: 'Opus', reasoningLevels: ['low', 'medium', 'high', 'max'] },
+      { id: 'haiku', label: 'Haiku' },
+    ],
+  });
+  expect(close.mock.calls.length).toBe(before + 1);
+  const call = query.mock.calls.at(-1)?.[0];
+  expect(call?.options).toMatchObject({ tools: [], mcpServers: {}, strictMcpConfig: true });
+  expect(call?.options.plugins).toEqual([]);
+});
+
+test('Claude with no login lists nothing and answers not_connected', async () => {
+  account = { tokenSource: 'none', apiProvider: 'firstParty' };
+  const before = supportedModels.mock.calls.length;
+  expect(await new ClaudeProvider().listModels(listRequest())).toEqual({
+    state: 'not_connected',
+  });
+  expect(supportedModels.mock.calls.length).toBe(before);
+});
+
+test("a user's delivered Claude key is the only identity the listing session sees", async () => {
+  account = { apiKeySource: 'ANTHROPIC_API_KEY' };
+  const previous = process.env.ANTHROPIC_AUTH_TOKEN;
+  process.env.ANTHROPIC_AUTH_TOKEN = 'install-token';
+  try {
+    await new ClaudeProvider().listModels(
+      listRequest({
+        scope: 'user',
+        env: { ANTHROPIC_API_KEY: 'user-key' },
+        userCredentialEnvKeys: ['ANTHROPIC_API_KEY'],
+      })
+    );
+  } finally {
+    if (previous === undefined) delete process.env.ANTHROPIC_AUTH_TOKEN;
+    else process.env.ANTHROPIC_AUTH_TOKEN = previous;
+  }
+  const env = query.mock.calls.at(-1)?.[0].options.env;
+  expect(env?.ANTHROPIC_API_KEY).toBe('user-key');
+  expect(env?.ANTHROPIC_AUTH_TOKEN).toBeUndefined();
+  expect(env?.CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST).toBe('1');
+});
+
+test('a Claude model lookup error answers failed without the credential', async () => {
+  account = { apiKeySource: 'ANTHROPIC_API_KEY' };
+  supportedModels.mockRejectedValueOnce(new Error('models unavailable: secret-list-key'));
+  expect(
+    await new ClaudeProvider().listModels(
+      listRequest({
+        scope: 'user',
+        env: { ANTHROPIC_API_KEY: 'secret-list-key' },
+        userCredentialEnvKeys: ['ANTHROPIC_API_KEY'],
+      })
+    )
+  ).toEqual({ state: 'failed', reason: 'models unavailable: [REDACTED]' });
+});
+
 const { execFile: runInRunner } = childProcess;
 const helpers = { succeeds: 'echo helper-key', empty: 'true', fails: 'exit 1' } as const;
 for (const runnerKey of [
@@ -139,6 +224,7 @@ for (const runnerKey of [
         });
         return {
           accountInfo,
+          supportedModels,
           close,
           request: async () => ({ response: { effective: { apiKeyHelper: helper } } }),
         };

@@ -140,6 +140,9 @@ const mockSoftDeleteConversation = mock(async (_id: string) => {});
 const mockUpdateConversationTitle = mock(async (_id: string, _title: string) => {});
 
 mock.module('@archon/core/db/conversations', () => ({
+  bindConversationCheckout: mock(async () => true),
+  getConversationCheckoutFor: mock(async () => null),
+  selectConversationProject: mock(() => Promise.resolve()),
   findConversationByPlatformId: mockFindConversationByPlatformId,
   getConversationByPlatformId: mockGetConversationByPlatformId,
   getConversationById: mockGetConversationById,
@@ -160,7 +163,6 @@ mock.module('@archon/core/db/workflows', () => ({
   listWorkflowRuns: mock(async () => []),
   listDashboardRuns: makeListDashboardRunsMock(),
   getWorkflowRun: mock(async () => null),
-  getWorkflowRunByWorkerPlatformId: mock(async () => null),
   isRunTranscriptConversation: mockIsRunTranscriptConversation,
 }));
 
@@ -239,6 +241,7 @@ mock.module('@archon/core/db/isolation-environments', () => ({
 }));
 
 mock.module('@archon/core/db/workflow-events', () => ({
+  listUsageHistories: mock(async () => new Map()),
   listRunNodeActivity: mock(async () => new Map()),
   listLatestEventTimes: mock(async () => new Map()),
   listLatestAgentMessages: mock(async () => new Map()),

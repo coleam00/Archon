@@ -1,0 +1,335 @@
+/**
+ * The target of a run operation: one run by id, or an item with an explicit choice of its one
+ * matching run or each of them. Every run entry on the operator table (cancel, abandon, pause,
+ * resume and restart) takes this input and resolves it here, so the
+ * target, its refusals, and which of an item's runs a verb applies to have one owner.
+ * Restart takes the same target without `all` (`runTargetByRunSchema`, `runTargetByItemSchema`).
+ *
+ * It also owns how an operation names one item, `itemTargetSchema`: every item operation takes
+ * it, as a run target by item extends it.
+ *
+ * This module also owns the refusals for a project or item an operator names, for every
+ * operation that names one (projects, holds, item config and the attention feed too): their
+ * schemas, their kinds, and the unknown- and ambiguous-project refusal values. Each operation
+ * resolves the spec by its own rule and refuses with these, so one decision has one code, one
+ * shape and one message.
+ *
+ * The engine never chooses between runs: an item with no matching run, or several without
+ * `all`, is refused with its runs listed.
+ */
+import { readItemRuns } from '@archon/workflows/item-read';
+import type { ProjectRef } from '@archon/workflows/project-ref';
+import { itemKeySchema, type WorkflowRun } from '@archon/workflows/schemas/workflow-run';
+import type { IWorkflowStore } from '@archon/workflows/store';
+import { z } from 'zod';
+import type { IWorkflowHostStore } from '../workflows/host-store';
+import { ambiguousProjectNameMessage, unknownProjectMessage } from '../services/project-reference';
+import { projectRefOf } from './attention-queue';
+import type { RefusalKind } from './operation';
+
+/** A run named by its exact id. */
+export const runTargetByRunSchema = z.strictObject({ run: z.string().min(1) });
+
+/**
+ * One item, named by its project (codebase id, codebase name or project key) and its key: the
+ * target every item operation takes, with its flags in `ITEM_TARGET` (`./operator-declarations/item-target`).
+ * The project resolves with `resolveItemProject`, which refuses a project no codebase is
+ * registered as. Whether a key that names no item is refused (`unknownItemRefusal`) or written
+ * is each operation's own rule: a ruling writes it.
+ */
+export const itemTargetSchema = z.strictObject({
+  project: z.string().min(1),
+  item: itemKeySchema,
+});
+
+/**
+ * An item target: without `all`, the item's one matching run; with it, each matching run.
+ * Its fields are described as a run operation takes them, beside `run`.
+ */
+export const runTargetByItemSchema = itemTargetSchema.extend({
+  project: itemTargetSchema.shape.project.describe(
+    'With item: the project the item is in, by id, name or key'
+  ),
+  item: itemTargetSchema.shape.item.describe('Instead of run: the item whose run to act on'),
+  all: z
+    .literal(true)
+    .optional()
+    .describe("With item: act on each of the item's matching runs, not only one"),
+});
+
+export const runTargetSchema = z.union([runTargetByRunSchema, runTargetByItemSchema], {
+  error:
+    'Name one run with run, or one item with project and item, and all: true for each of its runs.',
+});
+export type RunTarget = z.infer<typeof runTargetSchema>;
+
+/** A run an item refusal lists, for the operator to choose from. */
+export const targetRunSchema = z.object({
+  id: z.string(),
+  workflow: z.string(),
+  status: z.string(),
+  startedAt: z.string(),
+});
+export type TargetRun = z.infer<typeof targetRunSchema>;
+
+/** A project an ambiguous-project refusal lists, to name one by id. */
+export const targetProjectSchema = z.object({ id: z.string(), name: z.string() });
+
+/**
+ * Why a named project or item names nothing to act on. Each operation that names one composes
+ * these into its own refusal set, with their kinds from {@link projectTargetRefusalKinds} and
+ * {@link itemTargetRefusalKinds}.
+ */
+/** No project matches the spec. */
+export const unknownProjectRefusalSchema = z.object({
+  code: z.literal('unknown_project'),
+  message: z.string(),
+});
+/** Several projects share the name; `candidates` are each of them, to name one by id. */
+export const projectAmbiguousRefusalSchema = z.object({
+  code: z.literal('project_ambiguous'),
+  message: z.string(),
+  candidates: z.array(targetProjectSchema),
+});
+/** The project has no item under the key. */
+export const unknownItemRefusalSchema = z.object({
+  code: z.literal('unknown_item'),
+  message: z.string(),
+});
+
+export const projectTargetRefusalKinds = {
+  unknown_project: 'unknown',
+  project_ambiguous: 'invalid',
+} as const satisfies Record<
+  z.infer<typeof unknownProjectRefusalSchema | typeof projectAmbiguousRefusalSchema>['code'],
+  RefusalKind
+>;
+
+export const itemTargetRefusalKinds = {
+  unknown_item: 'unknown',
+} as const satisfies Record<z.infer<typeof unknownItemRefusalSchema>['code'], RefusalKind>;
+
+/**
+ * The refusal for a project spec that names no project. `accepts.byKey` is whether the
+ * operation's selector takes a project key (see {@link unknownProjectMessage}).
+ */
+export function unknownProjectRefusal(
+  spec: string,
+  accepts: { byKey: boolean }
+): z.infer<typeof unknownProjectRefusalSchema> {
+  return { code: 'unknown_project', message: unknownProjectMessage(spec, accepts) };
+}
+
+/** The refusal for a project name `candidates` all share. */
+export function projectAmbiguousRefusal(
+  spec: string,
+  candidates: readonly { id: string; name: string }[]
+): z.infer<typeof projectAmbiguousRefusalSchema> {
+  return {
+    code: 'project_ambiguous',
+    message: ambiguousProjectNameMessage(spec, candidates),
+    candidates: candidates.map(({ id, name }) => ({ id, name })),
+  };
+}
+
+export const runTargetRefusalSchemas = [
+  /** No run has this id. */
+  z.object({ code: z.literal('unknown_run'), message: z.string() }),
+  unknownProjectRefusalSchema,
+  projectAmbiguousRefusalSchema,
+  unknownItemRefusalSchema,
+  /** A run of the item does not read, so which runs the verb applies to is not known. */
+  z.object({
+    code: z.literal('item_unreadable'),
+    message: z.string(),
+    runIds: z.array(z.string()),
+  }),
+  /** No run of the item is in a state the verb applies to; `runs` are its runs. */
+  z.object({ code: z.literal('no_run'), message: z.string(), runs: z.array(targetRunSchema) }),
+  /** Several runs of the item match and `all` was not asked for; `runs` are those runs. */
+  z.object({
+    code: z.literal('several_runs'),
+    message: z.string(),
+    runs: z.array(targetRunSchema),
+  }),
+] as const;
+export type RunTargetRefusal = z.infer<(typeof runTargetRefusalSchemas)[number]>;
+
+export const runTargetRefusalKinds = {
+  unknown_run: 'unknown',
+  ...projectTargetRefusalKinds,
+  ...itemTargetRefusalKinds,
+  item_unreadable: 'conflict',
+  no_run: 'conflict',
+  several_runs: 'conflict',
+} as const satisfies Record<RunTargetRefusal['code'], RefusalKind>;
+
+export interface RunTargetDeps {
+  runTargets: {
+    store: Pick<IWorkflowStore, 'getWorkflowRun' | 'getItemRuns'>;
+    codebases: Pick<IWorkflowHostStore['codebases'], 'listCodebases'>;
+  };
+}
+
+type Refused<C extends RunTargetRefusal['code']> = {
+  ok: false;
+  refusal: Extract<RunTargetRefusal, { code: C }>;
+};
+
+export function targetRun(run: WorkflowRun): TargetRun {
+  return {
+    id: run.id,
+    workflow: run.workflow_name,
+    status: run.status,
+    startedAt: run.started_at.toISOString(),
+  };
+}
+
+/** The project a target names by codebase id, codebase name or project key. */
+export async function resolveTargetProject(
+  codebases: RunTargetDeps['runTargets']['codebases'],
+  spec: string
+): Promise<{ ok: true; project: ProjectRef } | Refused<'unknown_project' | 'project_ambiguous'>> {
+  const project = await projectRefOf(codebases, spec);
+  if (project.kind === 'not_found')
+    return { ok: false, refusal: unknownProjectRefusal(spec, { byKey: true }) };
+  if (project.kind === 'ambiguous')
+    return { ok: false, refusal: projectAmbiguousRefusal(spec, project.candidates) };
+  return { ok: true, project: project.project };
+}
+
+/**
+ * The project an item target or a hold names: {@link resolveTargetProject}, refusing a
+ * project key no registered codebase has. Admission registers a project before it writes an
+ * item, so an item is only ever in a registered project, and a hold keeps starts in one; a
+ * key with no codebase is a mistake, and acting on it would read as "no item" or write an
+ * item or hold nothing ever reads.
+ */
+export async function resolveItemProject(
+  codebases: RunTargetDeps['runTargets']['codebases'],
+  spec: string
+): ReturnType<typeof resolveTargetProject> {
+  const resolved = await resolveTargetProject(codebases, spec);
+  if (!resolved.ok || resolved.project.codebaseId !== null) return resolved;
+  return { ok: false, refusal: unknownProjectRefusal(spec, { byKey: true }) };
+}
+
+/** The refusal for a key that names no item in `project`. */
+export function unknownItemRefusal(
+  project: ProjectRef,
+  key: string
+): z.infer<typeof unknownItemRefusalSchema> {
+  return {
+    code: 'unknown_item',
+    message:
+      `No item '${key}' in project ${project.name}. Check the item key and the project ` +
+      "(on the CLI: `archon workflow items` lists the project's items, and `archon workflow runs` the items its runs are on).",
+  };
+}
+
+/**
+ * Every run of the item `key` names in `project`, in start order. An unreadable run refuses
+ * the whole item: it may be the run the verb applies to, and acting on the readable ones would
+ * choose between runs.
+ */
+export async function readTargetItem(
+  store: Pick<IWorkflowStore, 'getItemRuns'>,
+  project: ProjectRef,
+  key: string
+): Promise<{ ok: true; runs: WorkflowRun[] } | Refused<'unknown_item' | 'item_unreadable'>> {
+  const found = await readItemRuns(store, project.key, key);
+  if (found === null) return { ok: false, refusal: unknownItemRefusal(project, key) };
+  if (found.degraded.length > 0) {
+    const runIds = found.degraded.map(report => report.runId);
+    return {
+      ok: false,
+      refusal: {
+        code: 'item_unreadable',
+        message:
+          `Run(s) ${runIds.join(', ')} on item '${key}' could not be read, so the item's runs ` +
+          'are not known. Name each run by its id instead.',
+        runIds,
+      },
+    };
+  }
+  return { ok: true, runs: found.runs };
+}
+
+/**
+ * A run verb as an item target reads it: which of the item's runs it applies to, by their
+ * state or by what the engine lists for them, how a refusal names that state, and whether
+ * the verb takes `all`, so a refusal of several runs offers it only where it exists.
+ */
+interface TargetVerb {
+  applies: (run: WorkflowRun) => boolean | Promise<boolean>;
+  /** A predicate: it completes "No run on item 'k' is …" and "2 runs on item 'k' are …". */
+  statePhrase: string;
+  takesAll: boolean;
+}
+
+/**
+ * The runs of `runs` the verb applies to: exactly one, or each one with `all`. None, or
+ * several without `all`, is refused with the runs listed.
+ */
+async function selectTargetRuns(
+  runs: readonly WorkflowRun[],
+  { applies, statePhrase, takesAll }: TargetVerb,
+  { key, all }: { key: string; all?: boolean }
+): Promise<{ ok: true; runs: WorkflowRun[] } | Refused<'no_run' | 'several_runs'>> {
+  const matching: WorkflowRun[] = [];
+  for (const run of runs) if (await applies(run)) matching.push(run);
+  if (matching.length === 0)
+    return {
+      ok: false,
+      refusal: {
+        code: 'no_run',
+        message:
+          `No run on item '${key}' is ${statePhrase}, so there is nothing on it to act on. ` +
+          'Its runs are listed with their states; name one by run id with the operation its state takes.',
+        runs: runs.map(targetRun),
+      },
+    };
+  if (matching.length > 1 && all !== true)
+    return {
+      ok: false,
+      refusal: {
+        code: 'several_runs',
+        message:
+          `${String(matching.length)} runs on item '${key}' are ${statePhrase}; ` +
+          `name one by run id${takesAll ? ', or ask for all of them' : ''}.`,
+        runs: matching.map(targetRun),
+      },
+    };
+  return { ok: true, runs: matching };
+}
+
+/**
+ * The runs a target names. By id, the run whatever its state: the operation decides what its
+ * state allows. By item, the item's runs `applies` accepts, chosen as {@link selectTargetRuns}
+ * chooses.
+ */
+export async function resolveRunTarget(
+  { runTargets }: RunTargetDeps,
+  target: RunTarget,
+  verb: TargetVerb
+): Promise<{ ok: true; runs: WorkflowRun[] } | { ok: false; refusal: RunTargetRefusal }> {
+  if ('run' in target) {
+    const run = await runTargets.store.getWorkflowRun(target.run);
+    return run === null
+      ? {
+          ok: false,
+          refusal: {
+            code: 'unknown_run',
+            message:
+              `No run has id '${target.run}'. Give the run's full id, not a prefix ` +
+              '(on the CLI: `archon workflow runs --json` lists each run with its full id).',
+          },
+        }
+      : { ok: true, runs: [run] };
+  }
+  const project = await resolveItemProject(runTargets.codebases, target.project);
+  if (!project.ok) return project;
+  const item = await readTargetItem(runTargets.store, project.project, target.item);
+  if (!item.ok) return item;
+  return selectTargetRuns(item.runs, verb, { key: target.item, all: target.all });
+}

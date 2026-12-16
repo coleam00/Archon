@@ -3,7 +3,8 @@ import { constants } from 'node:fs';
 import { delimiter, resolve } from 'node:path';
 import { envPath } from '@archon/paths/env-path';
 import type { ForgeError, PluginMetadata } from './operations';
-import { forgePluginNameSchema, pluginMetadataSchema } from './operations';
+import { pluginNameSchema } from '@archon/paths/plugin-command';
+import { pluginMetadataSchema } from './operations';
 import { isDefaultPortClaim, type RepoRef } from './identity';
 import {
   normalizeHost,
@@ -150,7 +151,7 @@ export function executableName(
   if (platform === 'win32' && !match[2]) return undefined;
   // Lower ASCII only: toLowerCase maps some non-ASCII letters (the Kelvin sign) to ASCII.
   const name = match[1].replace(/[A-Z]/g, letter => letter.toLowerCase());
-  return forgePluginNameSchema.safeParse(name).success ? name : undefined;
+  return pluginNameSchema.safeParse(name).success ? name : undefined;
 }
 
 async function scanDirectory(directory: string, source: string): Promise<CandidateInspection[]> {

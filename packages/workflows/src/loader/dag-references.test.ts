@@ -58,7 +58,7 @@ describe('DAG output ref validation', () => {
             {
               id: 'refine',
               loop_group: {
-                until: 'DONE',
+                until_bash: 'true',
                 max_iterations: 2,
                 nodes: [
                   {
@@ -103,9 +103,9 @@ describe('DAG output ref validation', () => {
 
   it.each([
     [
-      'nested output paths in approval messages',
-      `name: nested-approval-output
-description: Nested structured output in a gate
+      'nested output paths in attention messages',
+      `name: nested-attention-output
+description: Nested structured output in an attention wait
 nodes:
   - id: review
     prompt: Review the proposal
@@ -120,8 +120,8 @@ nodes:
           required: [action, text]
       required: [proposal]
   - id: gate
-    approval:
-      message: |
+    wait:
+      attention: |
         Proposed: $review.output.proposal.action
         $review.output.proposal.text
     depends_on: [review]
@@ -147,7 +147,7 @@ description: Nested structured output from a prior iteration
 nodes:
   - id: refine
     loop_group:
-      until: DONE
+      until_bash: "true"
       max_iterations: 2
       nodes:
         - id: work
@@ -165,7 +165,7 @@ description: Prior iteration condition
 nodes:
   - id: refine
     loop_group:
-      until: DONE
+      until_bash: "true"
       max_iterations: 2
       nodes:
         - id: work
@@ -221,7 +221,7 @@ nodes:
 `,
       [/unknown node/i, 'analyize'],
     ],
-    // bash: (like script/cancel/approval.message/until_bash) is substituted at
+    // bash: (like script/cancel/wait.attention/until_bash) is substituted at
     // runtime, so a dangling ref there silently resolves to '' — it must be caught
     // at load time, same as prompt/when refs.
     [
@@ -239,7 +239,7 @@ nodes:
     ],
     // A script node stands in for the other code/text surfaces the scan covers.
     [
-      'a dangling script/cancel/approval.message/until_bash ref',
+      'a dangling script/cancel/wait.attention/until_bash ref',
       `name: script-unknown-ref
 description: Script node with a dangling output ref
 nodes:
@@ -292,19 +292,6 @@ nodes:
 `,
       ["field 'when'", '$caller.status'],
     ],
-    [
-      'a dangling approval.on_reject.prompt ref',
-      `name: bad-rejection-ref
-description: dangling rejection prompt ref
-nodes:
-  - id: gate
-    approval:
-      message: Approve?
-      on_reject:
-        prompt: "Revise $caller.output"
-`,
-      ["field 'approval.on_reject.prompt'", '$caller.output'],
-    ],
     // The scan reads the body verbatim, so a real (unknown) ref in prose and a
     // fenced example are both live; the prose one is reported first.
     [
@@ -337,7 +324,7 @@ nodes:
         \`\`\`
         $other-node.output
         \`\`\`
-      until: DONE
+      until_bash: "true"
       max_iterations: 3
 `,
       ['$other-node.output'],
@@ -473,7 +460,7 @@ ${producers}
   it('rejects it for a loop producer', () => {
     const message = parseError(
       gated(
-        '  - id: refine\n    loop:\n      prompt: "Refine until done"\n      until: DONE\n      max_iterations: 3',
+        '  - id: refine\n    loop:\n      prompt: "Refine until done"\n      until_bash: "true"\n      max_iterations: 3',
         "$refine.output == 'DONE'",
         'refine'
       )
@@ -488,7 +475,7 @@ ${producers}
   it('rejects it for a loop_group producer', () => {
     const message = parseError(
       gated(
-        '  - id: refine\n    loop_group:\n      until: DONE\n      max_iterations: 3\n      nodes:\n        - id: body\n          prompt: "Do a pass"',
+        '  - id: refine\n    loop_group:\n      until_bash: "true"\n      max_iterations: 3\n      nodes:\n        - id: body\n          prompt: "Do a pass"',
         "$refine.output == 'DONE'",
         'refine'
       )
@@ -510,7 +497,7 @@ ${producers}
         status:
           type: string
     loop_group:
-      until: DONE
+      until_bash: "true"
       max_iterations: 3
       nodes:
         - id: body
@@ -533,7 +520,7 @@ nodes:
   - id: refine
     depends_on: [analyze]
     loop_group:
-      until: DONE
+      until_bash: "true"
       max_iterations: 3
       nodes:
         - id: body
@@ -597,7 +584,7 @@ nodes:
           type: string
     loop:
       prompt: "Refine until done"
-      until: DONE
+      until_bash: "true"
       max_iterations: 3`,
       "$refine.output == 'DONE'",
       'refine',
@@ -815,7 +802,7 @@ ${bodyNodes}`);
 
   it('checks a loop command body', () => {
     const yaml = body(`  - id: l
-    loop: { command: hello, until: DONE, max_iterations: 2 }
+    loop: { command: hello, until_bash: "true", max_iterations: 2 }
 `);
     expect(check(yaml, { hello: 'Use $nosuch.output' })).toContain(
       "Node 'l' field 'loop.command hello.md' references unknown node '$nosuch.output'"

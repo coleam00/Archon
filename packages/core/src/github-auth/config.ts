@@ -14,6 +14,7 @@
 import { createPrivateKey } from 'node:crypto';
 import { resolveGitHubHost } from '@archon/git';
 import { registerSecret } from '@archon/paths/credential-redaction';
+import { readGitHubAppEnv } from '@archon/paths/github-token-env';
 import { loadAppPrivateKey } from './private-key';
 import { AppPrivateKeyError } from './errors';
 import type { GitHubAppConfig } from './types';
@@ -43,20 +44,21 @@ export function resolveGitHubTokenFromEnv(
 }
 
 export function loadGitHubAppConfig(env: NodeJS.ProcessEnv = process.env): GitHubAppConfig | null {
-  if (!GITHUB_APP_CREDENTIAL_KEYS.some(key => Boolean(env[key]))) {
+  const app = readGitHubAppEnv(env);
+  if (!GITHUB_APP_CREDENTIAL_KEYS.some(key => Boolean(app[key]))) {
     return null;
   }
   const mode = selectGitHubAuthMode(env);
   if (mode.kind === 'conflict') throw new Error(mode.message);
-  const appId = env.GITHUB_APP_ID?.trim();
+  const appId = app.GITHUB_APP_ID?.trim();
   if (!appId || !/^[0-9]+$/.test(appId) || !/[1-9]/.test(appId)) {
     throw new AppPrivateKeyError('GITHUB_APP_ID must be a positive decimal App ID.');
   }
-  const slug = env.GITHUB_APP_SLUG === undefined ? 'archon' : env.GITHUB_APP_SLUG.trim();
+  const slug = app.GITHUB_APP_SLUG === undefined ? 'archon' : app.GITHUB_APP_SLUG.trim();
   if (!slug) throw new AppPrivateKeyError('GITHUB_APP_SLUG must not be blank.');
   let defaultInstallationId: number | undefined;
-  if (env.GITHUB_APP_INSTALLATION_ID !== undefined) {
-    const raw = env.GITHUB_APP_INSTALLATION_ID;
+  const raw = app.GITHUB_APP_INSTALLATION_ID;
+  if (raw !== undefined) {
     defaultInstallationId = Number(raw);
     if (
       !/^[0-9]+$/.test(raw) ||
@@ -88,7 +90,7 @@ export function loadGitHubAppConfig(env: NodeJS.ProcessEnv = process.env): GitHu
  * AND a token-encryption key is present.
  */
 export function isPerUserGitHubEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
-  return Boolean(env.GITHUB_APP_ID && env.TOKEN_ENCRYPTION_KEY);
+  return Boolean(readGitHubAppEnv(env).GITHUB_APP_ID && env.TOKEN_ENCRYPTION_KEY);
 }
 
 /**
@@ -97,7 +99,7 @@ export function isPerUserGitHubEnabled(env: NodeJS.ProcessEnv = process.env): bo
  * issuing a malformed device-code request.
  */
 export function loadDeviceFlowConfig(env: NodeJS.ProcessEnv = process.env): DeviceFlowConfig {
-  const clientId = env.GITHUB_APP_CLIENT_ID?.trim();
+  const clientId = readGitHubAppEnv(env).GITHUB_APP_CLIENT_ID?.trim();
   if (!clientId) {
     throw new Error(
       'GITHUB_APP_CLIENT_ID is required for the GitHub device flow. ' +

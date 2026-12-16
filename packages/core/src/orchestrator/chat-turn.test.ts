@@ -1,5 +1,6 @@
 // @archon-test-isolated
 /** Covers chat-turn.ts, mostly through `handleMessage`; shared mocks live in `../test/orchestrator-agent-harness`. */
+import { unusedOperatorDeps } from '../test/operator-deps';
 import { mock, describe, test, expect, beforeEach } from 'bun:test';
 import { makeTestWorkflowWithSource } from '@archon/workflows/test-utils';
 import type { IPlatformAdapter } from '../types';
@@ -28,7 +29,6 @@ import {
   mockListCodebases,
   mockLoadConfig,
   mockLogger,
-  mockParseCommand,
   mockRegisterFolder,
   mockRegisterRepository,
   mockSendQuery,
@@ -90,7 +90,10 @@ describe('stale session ID clearing on error_during_execution', () => {
           ),
         };
         (platform.getStreamingMode as ReturnType<typeof mock>).mockReturnValue(mode);
-        await handleMessage(platform, 'conv-1', 'launch the workflow', { actor: operator });
+        await handleMessage(platform, 'conv-1', 'launch the workflow', {
+          operatorDeps: unusedOperatorDeps,
+          actor: operator,
+        });
         expect(platform.sendMessage).toHaveBeenCalledWith(
           'conv-1',
           expect.stringContaining('A tool failed or was cancelled')
@@ -119,7 +122,10 @@ describe('stale session ID clearing on error_during_execution', () => {
         });
         const platform = makePlatform();
         (platform.getStreamingMode as ReturnType<typeof mock>).mockReturnValue(mode);
-        await handleMessage(platform, 'conv-1', 'launch the workflow', { actor: operator });
+        await handleMessage(platform, 'conv-1', 'launch the workflow', {
+          operatorDeps: unusedOperatorDeps,
+          actor: operator,
+        });
         expect(platform.sendMessage).toHaveBeenCalledWith(
           'conv-1',
           'The launch failed; please correct the workflow input.'
@@ -147,7 +153,10 @@ describe('stale session ID clearing on error_during_execution', () => {
       );
       const platform = makePlatform();
       (platform.getStreamingMode as ReturnType<typeof mock>).mockReturnValue(mode);
-      await handleMessage(platform, 'conv-1', 'hello', { actor: operator });
+      await handleMessage(platform, 'conv-1', 'hello', {
+        operatorDeps: unusedOperatorDeps,
+        actor: operator,
+      });
 
       expect(mockUpdateSession).toHaveBeenCalledWith('session-1', null);
       // An error the provider did not confirm as a missing session is not retried.
@@ -174,7 +183,10 @@ describe('stale session ID clearing on error_during_execution', () => {
     const platform = makePlatform();
     (platform.getStreamingMode as ReturnType<typeof mock>).mockReturnValue(mode);
     setup?.(platform);
-    await handleMessage(platform, 'conv-1', 'hello', { actor: operator });
+    await handleMessage(platform, 'conv-1', 'hello', {
+      operatorDeps: unusedOperatorDeps,
+      actor: operator,
+    });
     return platform;
   }
   const resumeArgs = (): unknown[] => mockSendQuery.mock.calls.map(call => call[2]);
@@ -278,7 +290,10 @@ describe('stale session ID clearing on error_during_execution', () => {
 
       const platform = makePlatform();
       (platform.getStreamingMode as ReturnType<typeof mock>).mockReturnValue(mode);
-      await handleMessage(platform, 'conv-1', 'hello', { actor: operator });
+      await handleMessage(platform, 'conv-1', 'hello', {
+        operatorDeps: unusedOperatorDeps,
+        actor: operator,
+      });
 
       const sentMessages = (platform.sendMessage as ReturnType<typeof mock>).mock.calls.map(
         (c: unknown[]) => c[1] as string
@@ -302,7 +317,10 @@ describe('stale session ID clearing on error_during_execution', () => {
     );
     const platform = makePlatform();
     (platform.getStreamingMode as ReturnType<typeof mock>).mockReturnValue(mode);
-    await handleMessage(platform, 'conv-1', 'hello', { actor: operator }).catch(() => undefined);
+    await handleMessage(platform, 'conv-1', 'hello', {
+      operatorDeps: unusedOperatorDeps,
+      actor: operator,
+    }).catch(() => undefined);
     return mockUpdateSession.mock.calls.map(call => call[1]);
   }
 
@@ -386,7 +404,10 @@ describe('stale session ID clearing on error_during_execution', () => {
 
     const platform = makePlatform();
     (platform.getStreamingMode as ReturnType<typeof mock>).mockReturnValue('stream');
-    await handleMessage(platform, 'conv-1', 'hello', { actor: operator });
+    await handleMessage(platform, 'conv-1', 'hello', {
+      operatorDeps: unusedOperatorDeps,
+      actor: operator,
+    });
 
     expect(mockUpdateSession).toHaveBeenCalledWith('session-1', 'sid-ok');
     const sentMessages = (platform.sendMessage as ReturnType<typeof mock>).mock.calls.map(
@@ -416,7 +437,10 @@ describe('a refusal for a call the turn never started', () => {
       });
       const platform = makePlatform();
       (platform.getStreamingMode as ReturnType<typeof mock>).mockReturnValue(mode);
-      await handleMessage(platform, 'conv-1', 'launch the workflow', { actor: operator });
+      await handleMessage(platform, 'conv-1', 'launch the workflow', {
+        operatorDeps: unusedOperatorDeps,
+        actor: operator,
+      });
 
       expect(platform.sendMessage).toHaveBeenCalledWith(
         'conv-1',
@@ -444,7 +468,10 @@ describe('a refusal for a call the turn never started', () => {
       });
       const platform = makePlatform();
       (platform.getStreamingMode as ReturnType<typeof mock>).mockReturnValue(mode);
-      await handleMessage(platform, 'conv-1', 'launch the workflow', { actor: operator });
+      await handleMessage(platform, 'conv-1', 'launch the workflow', {
+        operatorDeps: unusedOperatorDeps,
+        actor: operator,
+      });
 
       expect(platform.sendMessage).toHaveBeenCalledWith(
         'conv-1',
@@ -479,7 +506,6 @@ describe('assistant command examples are ordinary text', () => {
     mockGetPausedWorkflowRun.mockImplementation(() => Promise.resolve(null));
     mockListResumableRunsByParentConversation.mockReset();
     mockListResumableRunsByParentConversation.mockImplementation(() => Promise.resolve([]));
-    mockParseCommand.mockReset();
     mockCreateCodebase.mockClear();
     mockRegisterRepository.mockClear();
   });
@@ -533,7 +559,10 @@ describe('assistant command examples are ordinary text', () => {
         };
         platform.getStreamingMode.mockReturnValue(mode);
         try {
-          await handleMessage(platform, 'conv-1', 'Explain these commands', { actor: operator });
+          await handleMessage(platform, 'conv-1', 'Explain these commands', {
+            operatorDeps: unusedOperatorDeps,
+            actor: operator,
+          });
           const output = (platform.sendMessage as ReturnType<typeof mock>).mock.calls
             .map(c => c[1])
             .join('');
@@ -609,7 +638,10 @@ describe('chat turn telemetry', () => {
       });
       const platform = makePlatform();
       (platform.getStreamingMode as ReturnType<typeof mock>).mockReturnValue('batch');
-      await handleMessage(platform, 'conv-1', 'hello', { actor: operator });
+      await handleMessage(platform, 'conv-1', 'hello', {
+        operatorDeps: unusedOperatorDeps,
+        actor: operator,
+      });
       expect(platform.sendMessage).toHaveBeenNthCalledWith(1, 'conv-1', '⚠️ Waiting');
       // The block stays while fewer than 20 answers follow it; its fragments never stand alone.
       const block = '🔍 Findings' + ' and notes'.repeat(fragments);
@@ -625,7 +657,10 @@ describe('chat turn telemetry', () => {
       Promise.resolve(makeConversation({ codebase_id: null }))
     );
     const platform = makePlatform();
-    await handleMessage(platform, 'conv-1', 'hello there', { actor: operator });
+    await handleMessage(platform, 'conv-1', 'hello there', {
+      operatorDeps: unusedOperatorDeps,
+      actor: operator,
+    });
 
     expect(mockCaptureChatTurn).toHaveBeenCalledTimes(1);
     expect(mockCaptureChatTurn).toHaveBeenCalledWith(
@@ -656,7 +691,10 @@ describe('chat turn telemetry', () => {
           Promise.resolve()
         ),
       };
-      await handleMessage(platform, 'conv-1', 'hello', { actor: operator });
+      await handleMessage(platform, 'conv-1', 'hello', {
+        operatorDeps: unusedOperatorDeps,
+        actor: operator,
+      });
 
       expect(mockCaptureChatTurn).toHaveBeenCalledTimes(1);
       const footer = platform.sendResultFooter.mock.calls[0]?.[1];
@@ -689,7 +727,10 @@ describe('chat turn telemetry', () => {
           Promise.resolve()
         ),
       };
-      await handleMessage(platform, 'conv-1', 'hello', { actor: operator });
+      await handleMessage(platform, 'conv-1', 'hello', {
+        operatorDeps: unusedOperatorDeps,
+        actor: operator,
+      });
 
       expect(mockCaptureChatTurn.mock.calls[0]?.[0]?.costUsd).toBe(counted);
       expect(platform.sendResultFooter.mock.calls[0]?.[1]?.cost).toBe(counted);
@@ -702,7 +743,10 @@ describe('chat turn telemetry', () => {
       Promise.resolve(makeConversation({ codebase_id: null }))
     );
     const platform = makePlatform();
-    await handleMessage(platform, 'conv-1', 'hello again', { actor: operator });
+    await handleMessage(platform, 'conv-1', 'hello again', {
+      operatorDeps: unusedOperatorDeps,
+      actor: operator,
+    });
 
     expect(mockCaptureChatTurn).toHaveBeenCalledTimes(1);
     const arg = mockCaptureChatTurn.mock.calls[0]?.[0];
@@ -727,7 +771,10 @@ describe('chat turn telemetry', () => {
           });
           const platform = makePlatform();
           platform.getStreamingMode.mockReturnValue(mode);
-          await handleMessage(platform, 'conv-1', 'hello', { actor: operator });
+          await handleMessage(platform, 'conv-1', 'hello', {
+            operatorDeps: unusedOperatorDeps,
+            actor: operator,
+          });
 
           expect(mockCaptureChatTurn).toHaveBeenCalledTimes(1);
           expect(mockCaptureChatTurn).toHaveBeenCalledWith(
@@ -766,7 +813,10 @@ describe('chat turn telemetry', () => {
         });
         const platform = makePlatform();
         platform.getStreamingMode.mockReturnValue(mode);
-        await handleMessage(platform, 'conv-1', 'hello', { actor: operator });
+        await handleMessage(platform, 'conv-1', 'hello', {
+          operatorDeps: unusedOperatorDeps,
+          actor: operator,
+        });
 
         expect(mockCaptureChatTurn).toHaveBeenCalledTimes(1);
         expect(mockCaptureChatTurn).toHaveBeenCalledWith(
@@ -821,7 +871,10 @@ describe('message persistence for non-web platforms', () => {
       getStreamingMode: mock(() => 'stream' as const),
     };
 
-    await handleMessage(platform, 'conv-1', 'what is this repo?', { actor: operator });
+    await handleMessage(platform, 'conv-1', 'what is this repo?', {
+      operatorDeps: unusedOperatorDeps,
+      actor: operator,
+    });
 
     expect(platform.sendMessage.mock.calls).toEqual([
       ['conv-1', 'hello '],
@@ -847,7 +900,10 @@ describe('message persistence for non-web platforms', () => {
           getPlatformType: () => 'matrix-chat',
           getStreamingMode: () => mode,
         };
-        await handleMessage(platform, 'conv-1', 'what is this repo?', { actor: operator });
+        await handleMessage(platform, 'conv-1', 'what is this repo?', {
+          operatorDeps: unusedOperatorDeps,
+          actor: operator,
+        });
         expect(mockAddMessage).toHaveBeenCalledTimes(owner === 'core' ? 2 : 0);
         expect(platform.sendMessage).toHaveBeenCalled();
       });
@@ -866,7 +922,10 @@ describe('message persistence for non-web platforms', () => {
     };
     mockAddMessage.mockImplementation(() => Promise.reject(new Error('db down')));
 
-    await handleMessage(platform, 'conv-1', 'what is this repo?', { actor: operator });
+    await handleMessage(platform, 'conv-1', 'what is this repo?', {
+      operatorDeps: unusedOperatorDeps,
+      actor: operator,
+    });
     // The reply itself arrives, not an error reply.
     expect((platform.sendMessage as ReturnType<typeof mock>).mock.calls).toEqual([
       ['conv-1', 'hello back'],
@@ -882,6 +941,7 @@ describe('message persistence for non-web platforms', () => {
     };
 
     await handleMessage(platform, 'conv-1', 'what is this repo?', {
+      operatorDeps: unusedOperatorDeps,
       actor: { kind: 'user', userId: 'user-abc' },
     });
 
@@ -908,12 +968,14 @@ describe('message persistence for non-web platforms', () => {
       getPlatformType: mock(() => 'github'),
       getStreamingMode: mock(() => 'batch' as const),
     };
-    mockParseCommand.mockReturnValueOnce({ command: 'status', args: [] });
     mockHandleCommand.mockReturnValueOnce(
       Promise.resolve({ success: true, message: 'status ok', workflow: undefined })
     );
 
-    await handleMessage(platform, 'conv-1', '/status', { actor: operator });
+    await handleMessage(platform, 'conv-1', '/status', {
+      operatorDeps: unusedOperatorDeps,
+      actor: operator,
+    });
 
     // Deterministic slash commands return before the AI dispatch, so persisting a
     // user row here would orphan it (no paired assistant row in the Web UI history).
@@ -922,15 +984,11 @@ describe('message persistence for non-web platforms', () => {
 });
 
 test('direct explicit folder command uses the folder primitive and refuses an existing repo', async () => {
-  mockParseCommand.mockReset();
   mockRegisterFolder.mockClear();
   mockListCodebases.mockResolvedValueOnce([]);
-  mockParseCommand.mockReturnValueOnce({
-    command: 'register-project',
-    args: ['--folder', 'Platform', '/'],
-  });
   const platform = makePlatform();
   await handleMessage(platform, 'conv-1', '/register-project --folder Platform /', {
+    operatorDeps: unusedOperatorDeps,
     actor: operator,
   });
   expect(mockRegisterFolder).toHaveBeenCalledWith(await canonicalPath('/'), 'Platform');
@@ -941,11 +999,8 @@ test('direct explicit folder command uses the folder primitive and refuses an ex
   mockListCodebases.mockResolvedValueOnce([
     { ...makeCodebase(), name: 'Platform', kind: 'repo', default_cwd: '/' },
   ]);
-  mockParseCommand.mockReturnValueOnce({
-    command: 'register-project',
-    args: ['--folder', 'Platform', '/'],
-  });
   await handleMessage(platform, 'conv-1', '/register-project --folder Platform /', {
+    operatorDeps: unusedOperatorDeps,
     actor: operator,
   });
   expect(mockRegisterFolder).toHaveBeenCalledWith(await canonicalPath('/'), 'Platform');
@@ -963,10 +1018,6 @@ describe('explicit registration results', () => {
   });
 
   test('registers under the claimed name when the requested storage is taken', async () => {
-    mockParseCommand.mockReturnValueOnce({
-      command: 'register-project',
-      args: ['app', '/path/app'],
-    });
     mockRegisterRepository.mockResolvedValueOnce({
       codebaseId: 'repo-id',
       name: '_local/app-2',
@@ -974,7 +1025,10 @@ describe('explicit registration results', () => {
       alreadyExisted: false,
     });
     const platform = makePlatform();
-    await handleMessage(platform, 'conv-1', '/register-project app /path/app', { actor: operator });
+    await handleMessage(platform, 'conv-1', '/register-project app /path/app', {
+      operatorDeps: unusedOperatorDeps,
+      actor: operator,
+    });
 
     const defaultCwd = await canonicalPath('/path/app');
     expect(mockRegisterRepository).toHaveBeenCalledWith(defaultCwd, { name: 'app' });
@@ -985,15 +1039,14 @@ describe('explicit registration results', () => {
   });
 
   test('a repository registration refusal is reported without confirming a new project', async () => {
-    mockParseCommand.mockReturnValueOnce({
-      command: 'register-project',
-      args: ['app', '/path/app'],
-    });
     mockRegisterRepository.mockRejectedValueOnce(
       new Error('Project "acme/app" is already registered at /prod/app; use worktrees')
     );
     const platform = makePlatform();
-    await handleMessage(platform, 'conv-1', '/register-project app /path/app', { actor: operator });
+    await handleMessage(platform, 'conv-1', '/register-project app /path/app', {
+      operatorDeps: unusedOperatorDeps,
+      actor: operator,
+    });
     const messages = (platform.sendMessage as ReturnType<typeof mock>).mock.calls
       .map(call => String(call[1]))
       .join('\n');
@@ -1142,6 +1195,7 @@ describe('a turn the operator stops', () => {
       (platform.getStreamingMode as ReturnType<typeof mock>).mockReturnValue(mode);
 
       await handleMessage(platform, 'conv-1', 'write a long essay', {
+        operatorDeps: unusedOperatorDeps,
         actor: operator,
         abortSignal: controller.signal,
       });
@@ -1173,6 +1227,7 @@ describe('a turn the operator stops', () => {
     (platform.getStreamingMode as ReturnType<typeof mock>).mockReturnValue('stream');
 
     await handleMessage(platform, 'conv-1', 'write a long essay', {
+      operatorDeps: unusedOperatorDeps,
       actor: operator,
       abortSignal: controller.signal,
     });
@@ -1192,6 +1247,7 @@ describe('a turn the operator stops', () => {
     (platform.getStreamingMode as ReturnType<typeof mock>).mockReturnValue('stream');
 
     await handleMessage(platform, 'conv-1', 'write a long essay', {
+      operatorDeps: unusedOperatorDeps,
       actor: operator,
       abortSignal: controller.signal,
     });
@@ -1212,6 +1268,7 @@ describe('a turn the operator stops', () => {
     (platform.getStreamingMode as ReturnType<typeof mock>).mockReturnValue('stream');
 
     await handleMessage(platform, 'conv-1', 'run it in the background', {
+      operatorDeps: unusedOperatorDeps,
       actor: operator,
       abortSignal: controller.signal,
     });
@@ -1232,6 +1289,7 @@ describe('a turn the operator stops', () => {
     (platform.getStreamingMode as ReturnType<typeof mock>).mockReturnValue('stream');
 
     await handleMessage(platform, 'conv-1', 'write a long essay', {
+      operatorDeps: unusedOperatorDeps,
       actor: operator,
       abortSignal: controller.signal,
     });

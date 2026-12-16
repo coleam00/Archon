@@ -567,7 +567,14 @@ describe('one run of a workflow per item', () => {
       [
         parent,
         JSON.stringify({
-          approval: { type: 'child_workflow', nodeId: 'sub', message: '', childRunId: child.id },
+          wait: {
+            owner: 'node',
+            nodeId: 'sub',
+            kind: 'children',
+            pauseId: 'sub-1',
+            waitingSince: '2026-01-01T00:00:00.000Z',
+            childRunIds: [child.id],
+          },
         }),
       ]
     );

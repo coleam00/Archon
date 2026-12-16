@@ -365,29 +365,6 @@ describe('mapWorkflowEvent — container_lifecycle (Phase B)', () => {
   });
 });
 
-test('live approval frames retain the exact declared vocabulary', () => {
-  const decisions = [
-    { id: 'approve', label: 'Ship it' },
-    { id: 'revise', label: 'Try again' },
-    { id: 'cancel' },
-  ];
-  const payload: unknown = JSON.parse(
-    mapWorkflowEvent({
-      type: 'approval_pending',
-      runId: 'r1',
-      nodeId: 'review',
-      message: 'Choose',
-      decisions,
-      pauseId: 'pause-one',
-    }) ?? '{}'
-  );
-  expect(payload).toMatchObject({
-    type: 'workflow_status',
-    status: 'paused',
-    approval: { nodeId: 'review', message: 'Choose', decisions, pauseId: 'pause-one' },
-  });
-});
-
 test('attention publication and clearing invalidate existing dashboard readers without command contents', () => {
   expect(DASHBOARD_SOURCE_EVENT_TYPES).toContain('run_attention_changed');
   for (const hasAttention of [true, false]) {

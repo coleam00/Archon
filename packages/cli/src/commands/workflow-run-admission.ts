@@ -106,6 +106,12 @@ export interface RunSelection extends RunSourceSlot {
   readonly modelOverrides: RunModelOverrides | undefined;
   readonly runConfig: WorkflowRunConfigInput | undefined;
   /**
+   * Records `runConfig` on the item when this launch changes the item's config
+   * (`resolveLaunchRunConfig`). The launch runs it once it has registered its project and
+   * passed its refusals, just before it creates its run; a dry run never does.
+   */
+  readonly recordRunConfig: (() => Promise<void>) | undefined;
+  /**
    * A continuation never captures. With a record it reads that record; without one it is
    * a run created before captures existed, and reads live source — the same legacy path
    * the executor takes for it. Capturing would freeze bytes the run never agreed to and
@@ -147,10 +153,7 @@ export interface OwnedRunAdmission extends RunSelection {
    */
   readonly suppliedInputs: Record<string, JsonValue> | undefined;
   resolvedInputs: Record<string, JsonValue> | undefined;
-  /**
-   * The run whose recorded AI configuration this launch takes. A restart replaying its own
-   * record takes that run's, on either lane; else an adoption takes the adopted run's.
-   */
+  /** The run whose recorded AI configuration this launch takes: an adoption's adopted run. */
   aiConfigurationRun: WorkflowRun | undefined;
 }
 
@@ -172,7 +175,12 @@ export async function selectRunWorkflow(request: OwnedRunRequest): Promise<RunSe
     : undefined;
   const { continuationRun, continuation } = await locateContinuation(request);
   const isContinuation = options.resume === true || continuationRun !== undefined;
-  const runConfig = await resolveLaunchRunConfig(host, options, cwd, isContinuation);
+  const { runConfig, record: recordRunConfig } = await resolveLaunchRunConfig(
+    host,
+    options,
+    cwd,
+    isContinuation
+  );
   const preCreatedRun = await claimDetachedRunRow(request);
 
   const source: RunSourceSlot = { preparedSource: undefined, originalStagedRoot: undefined };
@@ -216,6 +224,7 @@ export async function selectRunWorkflow(request: OwnedRunRequest): Promise<RunSe
     ...source,
     modelOverrides,
     runConfig,
+    recordRunConfig,
     isContinuation,
     continuationRun,
     preCreatedRun,
@@ -235,7 +244,7 @@ export async function selectRunWorkflow(request: OwnedRunRequest): Promise<RunSe
  * risk — a change to the shared path would silently not reach CLI resume, and that is
  * exactly the shape that produced the mixed-vintage and default-settings bugs.
  *
- * Every resume form (`resume <id>`, approve, reject, answer, parent auto-resume) arrives
+ * Every resume form (`resume --run <id>`, a continuation host's wake, parent auto-resume) arrives
  * with the run it continues already in hand; nothing here selects one.
  */
 async function locateContinuation(request: OwnedRunRequest): Promise<{
@@ -290,7 +299,7 @@ async function claimDetachedRunRow(request: OwnedRunRequest): Promise<WorkflowRu
   if (row.status !== 'pending') {
     throw new Error(
       `Cannot execute run '${row.id}': it is ${row.status}, ` +
-        'not a run awaiting its first execution. Resume it with `archon workflow resume` instead.'
+        'not a run awaiting its first execution. Resume it with `archon workflow resume --run` instead.'
     );
   }
   return row;
@@ -579,37 +588,8 @@ export async function admitRunExecution(
     wantsIsolation,
     suppliedInputs,
     resolvedInputs,
-    aiConfigurationRun: await replayedRun(request, selection.modelOverrides),
+    aiConfigurationRun: undefined,
   };
-}
-
-/**
- * The run a restart replays when it takes that run's whole recorded config: the layer
- * (`configFromRun`, set by `applyRestartLane`) and the AI configuration it ran on, whatever
- * checkout the restart adopts. An explicit --config or --model is a fresh choice instead.
- */
-async function replayedRun(
-  { host, options }: OwnedRunRequest,
-  modelOverrides: RunModelOverrides | undefined
-): Promise<WorkflowRun | undefined> {
-  const { restartOf } = options;
-  if (restartOf === undefined || options.configFromRun !== restartOf || modelOverrides) {
-    return undefined;
-  }
-  const run = await host.deps.store.getWorkflowRun(restartOf);
-  if (!run) throw new Error(`Run ${restartOf} is gone; nothing to restart from.`);
-  return run;
-}
-
-/**
- * Whether the launch restores the AI configuration of the run it replays. That run's own
- * config layer is then part of what it restores, not an override of it.
- */
-export function restoresReplayedRun(
-  { options }: OwnedRunRequest,
-  { aiConfigurationRun }: OwnedRunAdmission
-): boolean {
-  return aiConfigurationRun !== undefined && aiConfigurationRun.id === options.restartOf;
 }
 
 /**
@@ -747,9 +727,7 @@ async function prepareCredentialPreflight(
     configRoot: preparedSourceConfigRoot(admission.preparedSource, configCwd),
     codebaseId,
     aiConfigurationRun: preCreatedRun ?? admission.aiConfigurationRun,
-    ...(preCreatedRun || restoresReplayedRun(request, admission)
-      ? { inheritAiConfiguration: true }
-      : {}),
+    ...(preCreatedRun ? { inheritAiConfiguration: true } : {}),
     userId: preCreatedRun ? (preCreatedRun.user_id ?? undefined) : cliUserIdOf(admission.cliUser),
     ...(admission.isContinuation && continuationRun
       ? { continuationRun }

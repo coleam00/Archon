@@ -4,14 +4,26 @@
  * configuration; protocol tests run real Git and the installed shell helper.
  * The packaging test checks that source and compiled installs share the asset.
  */
+import { GIT_CREDENTIAL_PORT_ENV } from '@archon/paths/github-token-env';
 import { describe, test, expect, beforeEach, afterEach, spyOn } from 'bun:test';
 import { cp, mkdtemp, readFile, writeFile, mkdir, stat, open } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import * as git from '@archon/git';
+import { parseGitHubHost } from '@archon/git';
 import { skipCompiledBinaryTests, trackTempRoots } from '@archon/paths/test-utils';
-import { archonCredentialHelperEnv } from '@archon/git/credential-helper-env';
+import {
+  archonCredentialHelperEnv,
+  credentialHelperCommand,
+} from '@archon/git/credential-helper-env';
+import {
+  formatGitCredential,
+  hashGitCredentialSecret,
+  newGitCredential,
+} from '@archon/workflows/run-git-credential-binding';
 import { installCredentialHelper } from './credential-helper-install';
+import { OutsideTokenReachError } from './errors';
+import { createGitCredentialHandler } from './git-credential-source';
 import { credentialHelperScript } from './credential-helper-script';
 
 const trackTempRoot = trackTempRoots();
@@ -306,7 +318,7 @@ describe('installCredentialHelper', () => {
       const { stdout } = await git.execFileAsync(binaryPath, [], { timeout: 5_000 });
 
       expect(stdout).toContain('Git credential helper for the Archon GitHub App');
-      expect(stdout).toContain('/internal/git-credential');
+      expect(stdout).toContain('/git-credential');
     }
   );
 
@@ -358,7 +370,7 @@ describe('installCredentialHelper', () => {
           'protocol=https\nhost=github.com\npath=owner/repo.git\n\n',
           {
             ...process.env,
-            ARCHON_PORT: '43210',
+            [GIT_CREDENTIAL_PORT_ENV]: '43210',
             PORT: '3000',
             CURL_ARGS: join(archonHome, 'curl-args'),
             CURL_BODY: join(archonHome, 'curl-body'),
@@ -375,7 +387,7 @@ describe('installCredentialHelper', () => {
         expect(stdout).toContain(`password=${credentials.password}\n`);
         expect(stderr).toBe('');
         const curlArgs = await readFile(join(archonHome, 'curl-args'), 'utf8');
-        expect(curlArgs).toContain('http://127.0.0.1:43210/internal/git-credential');
+        expect(curlArgs).toContain('http://127.0.0.1:43210/git-credential');
         // The credential travels in the request body on stdin, never in curl's arguments.
         expect(curlArgs).not.toContain(CREDENTIAL);
         expect(JSON.parse(await readFile(join(archonHome, 'curl-body'), 'utf8'))).toEqual({
@@ -420,7 +432,7 @@ describe('installCredentialHelper', () => {
           'protocol=https\nhost=github.com\npath=owner/repo\n\n',
           {
             ...process.env,
-            ARCHON_PORT: String(server.port),
+            [GIT_CREDENTIAL_PORT_ENV]: String(server.port),
             ARCHON_GIT_CREDENTIAL: CREDENTIAL,
             PORT: '3000',
             GIT_CONFIG_GLOBAL: '/dev/null',
@@ -434,7 +446,7 @@ describe('installCredentialHelper', () => {
         expect(requests).toEqual([
           {
             host: '127.0.0.1',
-            path: '/internal/git-credential',
+            path: '/git-credential',
             body: {
               protocol: 'https',
               host: 'github.com',
@@ -451,7 +463,7 @@ describe('installCredentialHelper', () => {
           'protocol=https\nhost=github.com\npath=owner/repo\n\n',
           {
             ...withoutCredential,
-            ARCHON_PORT: String(server.port),
+            [GIT_CREDENTIAL_PORT_ENV]: String(server.port),
             GIT_CONFIG_GLOBAL: '/dev/null',
             GIT_CONFIG_SYSTEM: '/dev/null',
             GIT_TERMINAL_PROMPT: '0',
@@ -499,7 +511,7 @@ describe('installCredentialHelper', () => {
       });
       const env = {
         ...process.env,
-        ARCHON_PORT: String(server.port),
+        [GIT_CREDENTIAL_PORT_ENV]: String(server.port),
         ARCHON_GIT_CREDENTIAL: CREDENTIAL,
         GIT_CONFIG_GLOBAL: '/dev/null',
         GIT_CONFIG_SYSTEM: '/dev/null',
@@ -588,7 +600,7 @@ describe('installCredentialHelper', () => {
             `url=${pushUrl.trim()}\n\n`,
             {
               ...process.env,
-              ARCHON_PORT: String(server.port),
+              [GIT_CREDENTIAL_PORT_ENV]: String(server.port),
               ARCHON_GIT_CREDENTIAL: CREDENTIAL,
               GIT_CONFIG_GLOBAL: '/dev/null',
               GIT_CONFIG_SYSTEM: '/dev/null',
@@ -640,12 +652,12 @@ describe('installCredentialHelper', () => {
           GIT_CONFIG_NOSYSTEM: '1',
           GIT_ASKPASS: askpass,
           GITHUB_URL: `http://127.0.0.1:${github.port}`,
-          ARCHON_PORT: deadPort,
+          [GIT_CREDENTIAL_PORT_ENV]: deadPort,
           ARCHON_GIT_CREDENTIAL: CREDENTIAL,
         };
         const env = {
           ...host,
-          ...archonCredentialHelperEnv(result.helperPath, 'none', host),
+          ...archonCredentialHelperEnv(result.helperPath, host),
         };
         const child = Bun.spawn(
           ['git', 'ls-remote', `http://127.0.0.1:${github.port}/acme/api.git`],
@@ -660,37 +672,93 @@ describe('installCredentialHelper', () => {
         expect(await Bun.file(askpassMarker).exists()).toBe(false);
         expect(await Bun.file(helperMarker).exists()).toBe(false);
 
-        // Without the server's port, a repository run asks for its own GH_TOKEN, which here is
-        // empty: that helper stops git too.
-        const noPort = { ...host, ARCHON_PORT: '', GH_TOKEN: '' };
-        const startToken = Bun.spawn(
-          ['git', 'ls-remote', `http://127.0.0.1:${github.port}/acme/api.git`],
-          {
-            env: {
-              ...noPort,
-              ...archonCredentialHelperEnv(result.helperPath, 'installation-token', noPort),
-            },
-            stdout: 'pipe',
-            stderr: 'pipe',
-          }
-        );
-        const [startExit, startStderr] = await Promise.all([
-          startToken.exited,
-          new Response(startToken.stderr).text(),
-        ]);
-        expect(startExit).not.toBe(0);
-        expect(startStderr).toContain('archon: no GitHub token for this process');
-        expect(await Bun.file(askpassMarker).exists()).toBe(false);
-        expect(await Bun.file(helperMarker).exists()).toBe(false);
-
-        // The same git without Archon's credential falls through, as in the operator's shell.
+        // Archon's helper as a checkout's own config registers it, plain, falls through to the
+        // next credential even with an Archon credential in the env: only the chain stops.
+        const helperKey = `credential.http://127.0.0.1:${github.port}.helper`;
         const operator = Bun.spawn(
-          ['git', 'ls-remote', `http://127.0.0.1:${github.port}/acme/api.git`],
-          { env: { ...env, ARCHON_GIT_CREDENTIAL: '' }, stdout: 'pipe', stderr: 'pipe' }
+          [
+            'git',
+            '-c',
+            `${helperKey}=`,
+            '-c',
+            `${helperKey}=${credentialHelperCommand(result.helperPath, 'fall-through')}`,
+            'ls-remote',
+            `http://127.0.0.1:${github.port}/acme/api.git`,
+          ],
+          { env: host, stdout: 'pipe', stderr: 'pipe' }
         );
         await operator.exited;
         expect(await Bun.file(askpassMarker).exists()).toBe(true);
       } finally {
+        github.stop(true);
+      }
+    }
+  );
+
+  test.skipIf(process.platform === 'win32')(
+    "a repository outside the run's token reach stops git with the tokenRepositories remedy",
+    async () => {
+      const result = await installCredentialHelper('/tmp/some-worktree');
+      if (result.kind !== 'installed') throw result.error;
+      const github = Bun.serve({
+        port: 0,
+        hostname: '127.0.0.1',
+        fetch: () =>
+          new Response('auth', { status: 401, headers: { 'WWW-Authenticate': 'Basic realm="p"' } }),
+      });
+      const githubUrl = `http://127.0.0.1:${github.port}`;
+      const host = parseGitHubHost(githubUrl);
+      if (!host) throw new Error('bad fixture host');
+      const run = newGitCredential('0f1e2d3c-4b5a-6978-8a9b-0c1d2e3f4a5b');
+      // The real handler, for a running folder run whose reach does not cover the repository.
+      const source = Bun.serve({
+        port: 0,
+        hostname: '127.0.0.1',
+        fetch: createGitCredentialHandler({
+          getProjectToken: async (_project, requested) => {
+            throw new OutsideTokenReachError(
+              '_folder/services',
+              `${requested.owner}/${requested.repo}`
+            );
+          },
+          github: host,
+          readRun: async () => ({
+            status: 'running',
+            metadata: { git_credential_sha256: hashGitCredentialSecret(run.secret) },
+            project: { kind: 'folder', slug: 'services' },
+          }),
+          engineCredentialHash: hashGitCredentialSecret('a'.repeat(64)),
+        }),
+      });
+      try {
+        const home = join(archonHome, 'home');
+        await mkdir(home);
+        const env: NodeJS.ProcessEnv = {
+          PATH: process.env.PATH,
+          HOME: home,
+          XDG_CONFIG_HOME: join(home, '.config'),
+          GIT_CONFIG_NOSYSTEM: '1',
+          GIT_TERMINAL_PROMPT: '0',
+          GITHUB_URL: githubUrl,
+          [GIT_CREDENTIAL_PORT_ENV]: String(source.port),
+          ARCHON_GIT_CREDENTIAL: formatGitCredential(run),
+        };
+        const child = Bun.spawn(['git', 'ls-remote', `${githubUrl}/acme/api.git`], {
+          env: { ...env, ...archonCredentialHelperEnv(result.helperPath, env) },
+          stdout: 'pipe',
+          stderr: 'pipe',
+        });
+        const [exitCode, stderr] = await Promise.all([
+          child.exited,
+          new Response(child.stderr).text(),
+        ]);
+        expect(exitCode).not.toBe(0);
+        expect(stderr).toContain(
+          'git-credential-archon: acme/api is outside the token reach of _folder/services; ' +
+            'list it under githubApp.tokenRepositories for _folder/services in ~/.archon/config.yaml'
+        );
+      } finally {
+        source.stop(true);
         github.stop(true);
       }
     }
@@ -711,7 +779,7 @@ describe('installCredentialHelper', () => {
       );
       const env = {
         ...process.env,
-        ARCHON_PORT: '43210',
+        [GIT_CREDENTIAL_PORT_ENV]: '43210',
         ARCHON_GIT_CREDENTIAL: CREDENTIAL,
         PATH: `${fakeBin}:${process.env.PATH ?? ''}`,
         CURL_ARGS: argsPath,
@@ -736,11 +804,22 @@ describe('installCredentialHelper', () => {
           port,
         })),
       ];
-      // A process holding an Archon credential stops git (`quit=1`) instead of letting it ask
-      // a later helper, askpass or the terminal. A credential that could break out of the
-      // JSON body is not forwarded.
+      // Called by the engine's chain (`--stop-on-failure`), the helper stops git (`quit=1`)
+      // instead of letting it ask a later helper, askpass or the terminal, whatever the env
+      // holds. Called plainly, as a checkout's config registers it, it lets git go on.
+      const failing = 'protocol=ssh\nhost=github.com\npath=owner/repo\n\n';
+      const { ARCHON_GIT_CREDENTIAL: _credential, ...unset } = env;
+      for (const credentialEnv of [env, { ...env, ARCHON_GIT_CREDENTIAL: '' }, unset])
+        expect(
+          (await runHelper([result.helperPath, '--stop-on-failure', 'get'], failing, credentialEnv))
+            .stdout
+        ).toBe('quit=1\n');
+      const plain = await runHelper([result.helperPath, 'get'], failing, env);
+      expect(plain.stdout).toBe('');
+      expect(plain.stderr).toContain('git-credential-archon:');
+      // A credential that could break out of the JSON body is not forwarded.
       const forged = await runHelper(
-        [result.helperPath, 'get'],
+        [result.helperPath, '--stop-on-failure', 'get'],
         'protocol=https\nhost=github.com\npath=owner/repo\n\n',
         { ...env, ARCHON_GIT_CREDENTIAL: 'engine.x","path":"victim/repo' }
       );
@@ -749,9 +828,9 @@ describe('installCredentialHelper', () => {
       expect(await Bun.file(argsPath).exists()).toBe(false);
       for (const { protocol, host, path, port } of invalidInputs) {
         const { exitCode, stdout, stderr } = await runHelper(
-          [result.helperPath, 'get'],
+          [result.helperPath, '--stop-on-failure', 'get'],
           `protocol=${protocol}\nhost=${host}\npath=${path}\n\n`,
-          { ...env, ARCHON_PORT: port }
+          { ...env, [GIT_CREDENTIAL_PORT_ENV]: port }
         );
         expect(exitCode).toBe(0);
         expect(stdout).toBe('quit=1\n');
@@ -789,11 +868,11 @@ describe('installCredentialHelper', () => {
         mode: 0o755,
       });
       const { exitCode, stdout, stderr } = await runHelper(
-        [result.helperPath, 'get'],
+        [result.helperPath, '--stop-on-failure', 'get'],
         'protocol=https\nhost=github.com\npath=owner/repo\n\n',
         {
           ...process.env,
-          ARCHON_PORT: '43210',
+          [GIT_CREDENTIAL_PORT_ENV]: '43210',
           ARCHON_GIT_CREDENTIAL: CREDENTIAL,
           PATH: `${fakeBin}:${process.env.PATH ?? ''}`,
         }

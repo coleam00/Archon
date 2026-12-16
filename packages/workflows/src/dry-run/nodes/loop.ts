@@ -12,7 +12,7 @@ import {
   withResolution,
   type DryRunContext,
 } from '../context';
-import { completionReason, loopIterationCompletes } from '../loop-completion';
+import { completionReason } from '../loop-completion';
 import { completedOutput, generatedStubFor } from '../stubs';
 import { evaluateLoopCompletion } from '../until-bash';
 import { nodeTypeName } from '../../node-type-name';
@@ -52,23 +52,9 @@ function missingLoopOutput(
     );
     return;
   }
-  const placeholder = completedOutput(node, generatedStubFor(node));
-  const toleratedCompletion = loopIterationCompletes(node.loop, placeholder);
-  if (
-    (!ctx.execCode || node.loop.until_bash === undefined) &&
-    toleratedCompletion.kind === 'incomplete'
-  ) {
-    recordFailed(
-      node,
-      outputs,
-      ctx,
-      `Missing reachable stub for node '${node.id}' — trigger_rule: all_done cannot tolerate it: a generated placeholder would run to max_iterations ${describeUnmetCompletion(node.loop)}`,
-      resolvedText,
-      iteration
-    );
-    return;
-  }
-  return placeholder;
+  // A generated placeholder always completes: `until_field` stubs as true, and an
+  // `until_bash` probe either runs (--exec-code) or is assumed to pass.
+  return completedOutput(node, generatedStubFor(node));
 }
 
 export async function simulateLoop(

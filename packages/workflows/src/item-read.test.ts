@@ -206,6 +206,15 @@ const source: ItemReadSource = {
         : null,
     listEventsForRuns: async ids =>
       new Map(ids.map(id => [id, events.filter(row => row.workflow_run_id === id)])),
+    listUsageHistories: async (ids, types) =>
+      new Map(
+        ids.map(id => [
+          id,
+          events.filter(
+            row => row.workflow_run_id === id && types.some(type => type === row.event_type)
+          ),
+        ])
+      ),
     listAttentionQueueRows: async () => [unrelated, child, sibling],
     getWorkflowRun: async id => runs.get(id) ?? null,
     getWorkflowRunForAttention: async id => runs.get(id) ?? null,
@@ -217,6 +226,7 @@ const source: ItemReadSource = {
     listItemRulings: async id => (id === item.id ? rulings : []),
     getItemMerge: async id => (id === item.id ? merge : null),
     getItemLanding: async id => (id === item.id ? landing : null),
+    getItemRunConfig: async () => null,
     getItemPriority: async () => null,
     getHoldingItemEnd: async () => null,
     listItemLinks: async id => (id === item.id ? links : []),
@@ -242,6 +252,7 @@ const source: ItemReadSource = {
             occurredAt: null,
             sourceActor: { source: 'archon-run-ended', id: 'first', display: 'built' },
             itemKey: item.key,
+            retries: null,
             outcome: 'matched',
             reason: null,
             bindings: [],
@@ -294,7 +305,7 @@ describe('reading an item', () => {
         ...source.store,
         getItemRuns: async () => ({ item, runs: [own], descendantIds: [child.id] }),
         getWorkflowRunsByIds: async () => [child],
-        listEventsForRuns: async (ids, types) =>
+        listUsageHistories: async (ids, types) =>
           new Map(
             ids.map(id => [
               id,
@@ -571,6 +582,31 @@ describe('reading an item', () => {
     ]);
   });
 
+  test("marks each queued start with whether it moves the item, as the engine's standing reads it", async () => {
+    const queued = (requestId: string, role: 'step' | 'observer') => ({
+      requestId,
+      workflow: 'review',
+      role,
+      resource: 'build',
+      hostId: 'host',
+      queuedAt: '2026-11-01T09:35:00.000Z',
+      ahead: 0,
+      blockedBy: null,
+    });
+    const starts: ItemReadSource = {
+      ...source,
+      store: {
+        ...source.store,
+        listQueuedItemStarts: async () => [queued('obs', 'observer'), queued('step', 'step')],
+      },
+    };
+    const read = await readItem(starts, item.projectKey, item.key);
+    expect(read?.queued.map(start => [start.requestId, start.movesItem])).toEqual([
+      ['obs', false],
+      ['step', true],
+    ]);
+  });
+
   test('an ended item whose last run failed stands at rest and reads its end', async () => {
     const end: ItemEnd = {
       kind: 'ended',
@@ -628,7 +664,14 @@ describe('reading an item', () => {
       store: {
         ...ended.store,
         listItemStarts: async () => [
-          { phase: 'queued', requestId: 'request-1', cause: null, role },
+          {
+            phase: 'queued',
+            requestId: 'request-1',
+            workflow: 'build',
+            receivedAt: null,
+            cause: null,
+            role,
+          },
         ],
       },
     });
@@ -680,6 +723,54 @@ describe('reading an item', () => {
     );
   });
 
+  test('the run config recorded on the item reads as its label, keys and who set it when, never its sealed layer', async () => {
+    const recorded = {
+      config: {
+        version: 1 as const,
+        ciphertext: 'sealed-layer',
+        source: { kind: 'cli' as const, label: 'claude.yaml' },
+        keys: ['aliases.reviewer'],
+      },
+      at: '2026-12-14T10:58:00.000Z',
+      via: 'cli',
+      by: { declared: 'ops' },
+      fromRun: null,
+    };
+    const read = (record: Awaited<ReturnType<ItemReadSource['store']['getItemRunConfig']>>) =>
+      readItem(
+        {
+          ...source,
+          store: {
+            ...source.store,
+            getItemRunConfig: async id => (id === item.id ? record : null),
+          },
+        },
+        item.projectKey,
+        item.key
+      );
+    const configured = await read(recorded);
+    expect(configured?.runConfig).toEqual({
+      source: { kind: 'cli', label: 'claude.yaml' },
+      keys: ['aliases.reviewer'],
+      at: '2026-12-14T10:58:00.000Z',
+      via: 'cli',
+      by: { declared: 'ops' },
+      fromRun: null,
+    });
+    expect(JSON.stringify(configured)).not.toContain('sealed-layer');
+    const unreadable = await read({
+      type: 'degraded',
+      reason: 'run_config_unreadable',
+      itemId: item.id,
+    });
+    expect(unreadable?.runConfig).toBeNull();
+    expect(unreadable?.degraded).toContainEqual({
+      type: 'degraded',
+      reason: 'run_config_unreadable',
+      itemId: item.id,
+    });
+  });
+
   test('an unknown key reads as null, an item with no runs as empty but for its rulings', async () => {
     expect(await readItem(source, item.projectKey, 'issue-8')).toBeNull();
     const empty: ItemReadSource = {
@@ -707,6 +798,7 @@ describe('reading an item', () => {
       answers: rulings,
       merged: merge,
       landing: { branch: 'feat/order-1', from: { kind: 'own' } },
+      runConfig: null,
       priority: null,
       links: [],
       ended: null,
@@ -870,6 +962,10 @@ describe('reading an item', () => {
         listEventsForRuns: async (ids, types) => {
           for (const type of types) asked.add(type);
           return source.store.listEventsForRuns(ids, types);
+        },
+        listUsageHistories: async (ids, types) => {
+          for (const type of types) asked.add(type);
+          return source.store.listUsageHistories(ids, types);
         },
       },
     };
@@ -1118,6 +1214,7 @@ describe('reading a work order', () => {
           listItemRulings: async () => [],
           getItemMerge: async id => (facts.merged?.includes(id) ? merge : null),
           getItemLanding: async () => null,
+          getItemRunConfig: async () => null,
           getHoldingItemEnd: async id => (facts.ended?.includes(id) ? end : null),
           listItemLinks: async id => linksOf(id),
           ...facts.store,
@@ -1155,7 +1252,14 @@ describe('reading a work order', () => {
 
   test('an ended member whose end no longer holds makes the order open again', async () => {
     // A step queued on the member reopens it; the store's newer-run rule is `getHoldingItemEnd`'s.
-    const queued = { phase: 'queued', requestId: 'request-a', cause: null, role: 'step' } as const;
+    const queued = {
+      phase: 'queued',
+      requestId: 'request-a',
+      workflow: 'build',
+      receivedAt: null,
+      cause: null,
+      role: 'step',
+    } as const;
     const read = await readOrder({
       links: [partOf(a, order)],
       ended: [a.id],
@@ -1278,6 +1382,7 @@ describe('placing an item through its links', () => {
           },
           listItemRulings: async () => [],
           getItemLanding: async () => null,
+          getItemRunConfig: async () => null,
           getItemMerge: async id => (facts.merged?.includes(id) ? merge : null),
           getHoldingItemEnd: async id =>
             facts.ended?.includes(id)

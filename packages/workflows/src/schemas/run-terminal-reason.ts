@@ -27,8 +27,23 @@ export const runExitReasonSchema = z.enum([
   'run_not_created',
   // The run held a node failure whose outcome is unknown, so nothing continues it by itself.
   'outcome_unknown',
+  // The run changed its checkout and ended with its worktree on another branch than its own.
+  // Older binaries read it as no stop reason (`readRunStopReason` parses safely).
+  'checkout_off_branch',
 ]);
 export type RunExitReason = z.infer<typeof runExitReasonSchema>;
+
+/**
+ * Exit reasons whose own error tells the operator to fix something and then resume the run,
+ * which continues in its worktree with its completed nodes; a restart would start over
+ * without them. Attention leads with resume for these (`resumesAfterFix`).
+ */
+const RESUME_AFTER_FIX_EXIT_REASONS: readonly RunExitReason[] = ['checkout_off_branch'];
+
+/** Whether a run that failed with this exit reason is cleared by a fix and then a resume. */
+export function exitReasonAsksResume(reason: RunExitReason | undefined): boolean {
+  return reason !== undefined && RESUME_AFTER_FIX_EXIT_REASONS.includes(reason);
+}
 
 /**
  * What attention says of a `launch_failed` run in place of its error. Launch preparation errors
@@ -39,7 +54,7 @@ export const LAUNCH_FAILED_REASON = 'launch failed before the first node';
 
 /** Why a run was cancelled, recorded by the canceller in the terminal event's `cancel_reason`. */
 export const runCancelReasonSchema = z.enum([
-  // A human rejected an approval gate that cancels the run.
+  // Written by versions before 0.20, when a reject at an approval gate cancelled the run.
   'approval_rejected',
   // An operator cancelled the run (CLI, web, chat command, API).
   'operator',

@@ -1,3 +1,7 @@
+import {
+  GIT_CREDENTIAL_PORT_ENV,
+  RUN_GITHUB_IDENTITY_HANDOFF_ENV,
+} from '@archon/paths/github-token-env';
 import { describe, expect, test } from 'bun:test';
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -12,7 +16,7 @@ import {
 
 const trackTempRoot = trackTempRoots();
 
-describe("Archon's own git in an App-mode server", () => {
+describe("Archon's own git in a process hosting the credential source", () => {
   /** A host whose global config has a helper that records every `store`, as the keychain does. */
   function host(): { env: NodeJS.ProcessEnv; stored: string } {
     const home = trackTempRoot(mkdtempSync(join(tmpdir(), 'archon-engine-git-home-')));
@@ -36,7 +40,7 @@ describe("Archon's own git in an App-mode server", () => {
       GIT_CONFIG_NOSYSTEM: '1',
       GITHUB_URL: '',
       ARCHON_GIT_CREDENTIAL: 'engine.placeholder',
-      ARCHON_PORT: '3090',
+      [GIT_CREDENTIAL_PORT_ENV]: '3090',
     };
     return { env, stored };
   }
@@ -46,7 +50,7 @@ describe("Archon's own git in an App-mode server", () => {
     const repo = trackTempRoot(mkdtempSync(join(tmpdir(), 'archon-engine-git-repo-')));
     spawnSync('git', ['init', '-q', repo], { env });
     if (managed) {
-      const helper = credentialHelperCommand(archonCredentialHelperPath());
+      const helper = credentialHelperCommand(archonCredentialHelperPath(), 'fall-through');
       spawnSync('git', ['-C', repo, 'config', 'credential.https://github.com.helper', helper], {
         env,
       });
@@ -72,6 +76,10 @@ describe("Archon's own git in an App-mode server", () => {
 
     const fetchEnv = await engineGitEnv(['fetch', 'origin'], { cwd: repo, env });
     expect(fetchEnv.GIT_CONFIG_PARAMETERS).toStartWith("'credential.https://github.com.helper='");
+    // The chain registers Archon's helper to stop git when it cannot answer.
+    expect(fetchEnv.GIT_CONFIG_PARAMETERS).toContain(
+      "git-credential-archon'\\'' --stop-on-failure'"
+    );
     const pushEnv = await engineGitEnv(['-C', repo, 'push', 'origin', 'main'], { env });
     expect(pushEnv.GIT_CONFIG_PARAMETERS).toBe(fetchEnv.GIT_CONFIG_PARAMETERS);
 
@@ -86,7 +94,7 @@ describe("Archon's own git in an App-mode server", () => {
     expect(await engineGitEnv(['fetch', 'origin'], { cwd: repo, env })).toBe(env);
 
     // Another process registers the helper; nothing in this one is told.
-    const helper = credentialHelperCommand(archonCredentialHelperPath());
+    const helper = credentialHelperCommand(archonCredentialHelperPath(), 'fall-through');
     spawnSync('git', ['-C', repo, 'config', 'credential.https://github.com.helper', helper], {
       env,
     });
@@ -106,5 +114,21 @@ describe("Archon's own git in an App-mode server", () => {
     expect(submodule.GIT_CONFIG_PARAMETERS).toBe(status.GIT_CONFIG_PARAMETERS);
     const pat = { ...env, ARCHON_GIT_CREDENTIAL: undefined };
     expect(await engineGitEnv(['fetch', 'origin'], { cwd: repo, env: pat })).toBe(pat);
+  });
+
+  test("git that carries a run's GitHub identity keeps it; the engine's App helper never replaces it", async () => {
+    const { env } = host();
+    const repo = checkout(env, true);
+    // A run-as user's scrub or connected helper, read as the run (`remoteReadEnv`) or in a
+    // `trigger execute` child the identity was handed to.
+    for (const marker of [{ [RUN_GITHUB_IDENTITY_HANDOFF_ENV]: '1' }, { WORKFLOW_ID: 'run-1' }]) {
+      const identity = {
+        ...env,
+        ...marker,
+        GH_TOKEN: '',
+        GIT_CONFIG_PARAMETERS: "'credential.helper='",
+      };
+      expect(await engineGitEnv(['fetch', 'origin'], { cwd: repo, env: identity })).toBe(identity);
+    }
   });
 });

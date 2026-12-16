@@ -9,33 +9,15 @@ import type {
 import { finishNodeExecution, observeExecutionSpend } from '../../../node-execution';
 import {
   serializeDeferredNodeUsage,
-  serializeNodeOutput,
   type NodeExecutionResult,
 } from '../../../node-record-serialization';
 import type { NodeExecutionRecord, NodeFailureKind } from '../../../schemas/node-execution';
 import { persistNodeEvent, recordNodeState } from '../../../node-event-write';
-import { incrementalLoopUsage } from '../../usage';
-import type { ApprovalContext, LoopNode } from '../../../schemas';
+import type { LoopNode } from '../../../schemas';
 import type { AttemptEventSequence } from '../../../provider-events';
 import type { getEffectiveNodeRetryConfig } from '../../retry';
 import { getLog } from '../../log';
 import type { RunLayersContext, SessionCheckpoint } from '../../run-context';
-
-/** Where a loop node starts: fresh, or resuming the interactive gate it paused at. */
-export interface LoopResume {
-  /** The gate this node paused at, when this execution resumes one; undefined on a fresh start. */
-  gate: ApprovalContext | undefined;
-  startIteration: number;
-  /** $LOOP_USER_INPUT for the first resumed iteration; '' otherwise. */
-  userInput: string;
-  feedbackGiven: boolean;
-  iterationLimit: number;
-  /** Usage consumed through the gate, which the resumed loop's totals start from. */
-  costUsd: number | undefined;
-  /** The gate recorded `costUsd` as complete; otherwise it is only a floor. A fresh start carries nothing in. */
-  priorCostKnown: boolean;
-  tokens: TokenUsage | undefined;
-}
 
 /** What one loop node execution holds fixed across its iterations. */
 export interface LoopRun {
@@ -52,18 +34,17 @@ export interface LoopRun {
   /** Iterations share the loop's attempt, so they share its provider-event sequence. */
   attemptEvents: AttemptEventSequence;
   promptTemplate: string;
-  resume: LoopResume;
   retryConfig: ReturnType<typeof getEffectiveNodeRetryConfig>;
   checkpointSession: SessionCheckpoint | undefined;
   /** When run activity was last written; every iteration's turn shares it. */
   activity: { at: number };
 }
 
-/** What a loop node accumulates across iterations; its failure, gate and completion records read it. */
+/** What a loop node accumulates across iterations; its failure and completion records read it. */
 export interface LoopState {
   execution: NodeExecutionRecord;
   lastStartedIteration: number;
-  /** Whether this invocation dispatched a call or resumed a gate with provider evidence. */
+  /** Whether this invocation dispatched a call. */
   providerCalled: boolean;
   sessionId: string | undefined;
   stopReason: string | undefined;
@@ -75,7 +56,7 @@ export interface LoopState {
    */
   resolvedModel: ResolvedModel | undefined;
   costUsd: number | undefined;
-  /** Every consumed attempt and result, including carried-in gate spend, reported finite nonnegative cost. */
+  /** Every consumed attempt and result reported finite nonnegative cost. */
   costKnown: boolean;
   tokens: TokenUsage | undefined;
   tokensUnknown: boolean;
@@ -169,35 +150,16 @@ export async function failLoopNode(
 export async function preserveInterruptedLoopUsage(run: LoopRun, state: LoopState): Promise<void> {
   const { ctx } = run;
   try {
-    const cumulative = {
-      ...state.execution,
-      spend: observeExecutionSpend(state.execution.spend, {
-        ...loopSpend(state),
-        costPartial: !state.costKnown,
-      }),
-    };
-    const baseline =
-      run.resume.gate === undefined
-        ? undefined
-        : observeExecutionSpend(state.execution.spend, {
-            tokens: run.resume.tokens,
-            costUsd: run.resume.costUsd,
-            costPartial: !run.resume.priorCostKnown,
-          });
-    const incremental = incrementalLoopUsage(serializeNodeOutput(cumulative), baseline);
     await persistNodeEvent(
       ctx.deps.store,
-      serializeDeferredNodeUsage(
-        {
-          ...state.execution,
-          spend: observeExecutionSpend(cumulative.spend, {
-            ...incremental,
-            tokensUnknown: state.tokensUnknown,
-            costPartial: !state.costKnown,
-          }),
-        },
-        baseline
-      )
+      serializeDeferredNodeUsage({
+        ...state.execution,
+        spend: observeExecutionSpend(state.execution.spend, {
+          ...loopSpend(state),
+          tokensUnknown: state.tokensUnknown,
+          costPartial: !state.costKnown,
+        }),
+      })
     );
   } catch (usageError) {
     getLog().error(

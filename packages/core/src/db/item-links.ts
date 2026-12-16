@@ -171,7 +171,7 @@ export async function recordItemLink(
 }
 
 /** With `projectKey`, a link from an item of another project is refused and not ended. */
-export async function endItemLink(
+export async function withdrawItemLink(
   input: { linkId: string; projectKey?: string } & ItemAct
 ): Promise<ItemLink> {
   return getDatabase().withTransaction(async query => {

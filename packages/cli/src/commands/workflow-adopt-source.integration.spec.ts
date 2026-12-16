@@ -1,5 +1,5 @@
 // @archon-test-isolated
-import { afterEach, describe, expect, test, mock } from 'bun:test';
+import { afterEach, describe, expect, test } from 'bun:test';
 import { Database } from 'bun:sqlite';
 import { spawnSync } from 'node:child_process';
 import {
@@ -25,11 +25,7 @@ import {
 } from '../test-support/detached-owner';
 import { DETACHED_RUN_OWNER_ENV } from '../utils/detached-run-control';
 
-mock.module('@archon/core/services/title-generator', () => ({
-  generateAndSetTitle: async (): Promise<void> => undefined,
-}));
-
-const CLI_ENTRY = join(import.meta.dir, 'fixtures', 'workflow-cli-without-title.ts');
+const CLI_ENTRY = join(import.meta.dir, '..', 'cli.ts');
 const roots: string[] = [];
 const activeRuns = new Map<string, { home: string; pidFile: string }>();
 const observers = new Map<string, Database>();
@@ -382,9 +378,23 @@ describe('public CLI adopted workflow source', () => {
       writePack(fixture.source, 'later source');
       writePack(fixture.target, 'later target');
       writeFileSync(join(fixture.target, 'allow-finish'), 'ready');
-      const resumed = runCli(fixture, ['workflow', 'resume', run.id, '--cwd', fixture.repo]);
+      const resumed = runCli(fixture, [
+        'workflow',
+        'resume',
+        '--run',
+        run.id,
+        '--cwd',
+        fixture.repo,
+      ]);
       expect(resumed.status, resumed.output).toBe(0);
+      // The resume returns once its detached owner claimed the run; that owner finishes it.
+      activeRuns.set(run.id, { home: fixture.home, pidFile: fixture.ownerPidFile });
+      const deadline = Date.now() + 30_000;
+      while (readRun(fixture, run.id).status === 'running' && Date.now() < deadline)
+        await Bun.sleep(25);
       expect(readRun(fixture, run.id).status).toBe('completed');
+      await waitForDetachedTestOwnerExit(fixture.ownerPidFile);
+      activeRuns.delete(run.id);
       expectProbe(fixture, 'fresh source');
     }, 120_000);
   }

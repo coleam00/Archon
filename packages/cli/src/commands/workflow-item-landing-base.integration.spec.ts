@@ -1,11 +1,11 @@
 // @archon-test-isolated
 /**
  * A hand start on an item is cut from the item's landing branch unless `--base` names
- * another, and `workflow landing` creates that branch on the remote: real SQLite and real
+ * another, and `landing record` creates that branch on the remote: real SQLite and real
  * git, every command in process. Apart from the other item commands because each start cuts
  * a real worktree.
  */
-import { afterAll, beforeAll, expect, mock, spyOn, test } from 'bun:test';
+import { afterAll, beforeAll, expect, spyOn, test } from 'bun:test';
 import { Database } from 'bun:sqlite';
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -16,26 +16,15 @@ import { removeTempTree } from '@archon/paths/test-utils';
 import { type CommandOutput, captureWorkflowCommandOutput } from '../test-support/command';
 import * as workflowScope from '../workflow-scope';
 import { projectAddCommand } from './project';
-import { workflowLandingCommand } from './workflow-landing';
-import { workflowLinkCommand } from './workflow-link';
+import { operatorOperationCommand } from './operator-operations';
 import { workflowRunCommand } from './workflow-run-owned';
-
-mock.module('@archon/core/services/title-generator', () => ({
-  generateAndSetTitle: async (): Promise<void> => undefined,
-}));
 
 const scopeSpy = spyOn(workflowScope, 'readChatProjectScope').mockReturnValue(undefined);
 // A suite run inside a workflow node inherits its run identity; the commands must not act
-// as that node's caller. Forge credentials from the operator's shell must not reach the
-// host either: a GitHub App id without its key fails host setup.
+// as that node's caller.
 const callerEnv: NodeJS.ProcessEnv = {
   WORKFLOW_ID: '',
   ARCHON_NODE_EXECUTION: '',
-  GITHUB_TOKEN: '',
-  GH_TOKEN: '',
-  GITHUB_APP_ID: '',
-  GITHUB_APP_PRIVATE_KEY: '',
-  GITHUB_APP_PRIVATE_KEY_PATH: '',
 };
 const savedEnv = Object.fromEntries(Object.keys(callerEnv).map(key => [key, process.env[key]]));
 
@@ -47,6 +36,21 @@ let database = '';
 /** One command in-process; its exit code, stdout (console and JSON lines) and stderr. */
 function invoke(command: (host: WorkflowHost) => Promise<number | void>): Promise<CommandOutput> {
   return captureWorkflowCommandOutput(archonHome, command);
+}
+
+/** Make `item` part of `to` in the spec's project, as `archon link record` does. */
+function partOf(item: string, to: string): Promise<CommandOutput> {
+  return invoke(async host => {
+    const codebase = await host.records.codebases.findCodebaseByDefaultCwd(projectRoot);
+    if (!codebase) throw new Error('The project is not registered');
+    return operatorOperationCommand(
+      host,
+      'linkRecord',
+      { project: codebase.id, item, kind: 'part_of', to },
+      true,
+      callerEnv
+    );
+  });
 }
 
 /** The JSON a command printed, after asserting it exited 0. */
@@ -121,20 +125,25 @@ test('a hand start on an item is cut from its landing branch unless --base names
   git(['push', '-q', 'origin', 'feat/order']);
   git(['checkout', '-q', 'main']);
 
-  const landing = (item: string, branch: string) =>
-    invoke(host => workflowLandingCommand(host, projectRoot, { item, branch }, true, callerEnv));
-  expect(succeeded(await landing('WO-1', 'feat/order'))).toMatchObject({ branch: 'feat/order' });
-  succeeded(
-    await invoke(host =>
-      workflowLinkCommand(
+  const [selected] = rows<{ id: string }>('SELECT id FROM remote_agent_codebases');
+  // `landing record` names its project, so it acts the same from any directory.
+  const record = (flags: Record<string, string>) =>
+    invoke(host =>
+      operatorOperationCommand(
         host,
-        projectRoot,
-        { item: 'member', kind: 'part_of', to: 'WO-1' },
+        'landingRecord',
+        { project: selected?.id ?? '', ...flags },
         true,
-        callerEnv
+        process.env,
+        root
       )
-    )
-  );
+    );
+  const landing = (item: string, branch: string) => record({ item, branch });
+  expect(succeeded(await landing('WO-1', 'feat/order'))).toMatchObject({
+    landing: { branch: 'feat/order' },
+    create: null,
+  });
+  succeeded(await partOf('member', 'WO-1'));
   const start = (
     options: Parameters<typeof workflowRunCommand>[4] & { item: string },
     cwd = projectRoot
@@ -163,7 +172,6 @@ test('a hand start on an item is cut from its landing branch unless --base names
   const elsewhere = join(root, 'elsewhere');
   mkdirSync(elsewhere);
   expect(Bun.spawnSync(['git', 'init', '-q'], { cwd: elsewhere }).exitCode).toBe(0);
-  const [selected] = rows<{ id: string }>('SELECT id FROM remote_agent_codebases');
   const projected = await start(
     { item: 'member', codebaseId: selected?.id, discoveryCwd: projectRoot },
     elsewhere
@@ -180,36 +188,26 @@ test('a hand start on an item is cut from its landing branch unless --base names
 
   // A branch the remote does not have refuses the start before a worktree is cut.
   writeFileSync(out, 'untouched');
-  succeeded(await landing('lonely', 'feat/missing'));
+  const { item: lonely } = succeeded(await landing('lonely', 'feat/missing')) as {
+    item: { projectKey: string; key: string };
+  };
   const worktrees = () =>
     Bun.spawnSync(['git', 'worktree', 'list'], { cwd: projectRoot }).stdout.toString();
   const before = worktrees();
   const refused = await start({ item: 'lonely' });
   expect(refused.exitCode).not.toBe(0);
   expect(refused.stderr).toContain("'feat/missing' is not on remote 'origin'");
-  const [{ default_cwd: checkout } = { default_cwd: '' }] = rows<{ default_cwd: string }>(
-    'SELECT default_cwd FROM remote_agent_codebases'
-  );
-  // Built by the same function, so a checkout path that needs quoting (Windows, a space)
-  // matches; the core test proves the quoting survives a shell.
-  const createCommand = landingCreateCommand('lonely', 'feat/missing', checkout);
+  // Built by the same function, so a project key that needs quoting matches; the core test
+  // proves the quoting survives a shell.
+  const createCommand = landingCreateCommand(lonely.projectKey, 'lonely', 'feat/missing');
+  expect(createCommand).toContain('archon landing record --project ');
   expect(createCommand).toContain('--item lonely --branch feat/missing --from <start-point>');
   expect(refused.stderr).toContain(createCommand);
   expect(worktrees()).toBe(before);
   expect(readFileSync(out, 'utf8')).toBe('untouched');
   // A member's refusal names the item that records the branch, and a start made from
-  // another directory with `--project` still names the selected project's checkout.
-  succeeded(
-    await invoke(host =>
-      workflowLinkCommand(
-        host,
-        projectRoot,
-        { item: 'lonely-member', kind: 'part_of', to: 'lonely' },
-        true,
-        callerEnv
-      )
-    )
-  );
+  // another directory with `--project` still names the selected project.
+  succeeded(await partOf('lonely-member', 'lonely'));
   const memberRefused = await start(
     { item: 'lonely-member', codebaseId: selected?.id, discoveryCwd: projectRoot },
     elsewhere
@@ -222,11 +220,9 @@ test('a hand start on an item is cut from its landing branch unless --base names
     Bun.spawnSync(['git', 'ls-remote', remote, `refs/heads/${branch}`])
       .stdout.toString()
       .split('\t')[0];
-  // Run from the directory the printed `--cwd` names, as the command would be.
-  const create = (item: string, branch: string, from: string) =>
-    invoke(host => workflowLandingCommand(host, checkout, { item, branch, from }, true, callerEnv));
+  const create = (item: string, branch: string, from: string) => record({ item, branch, from });
   expect(succeeded(await create('lonely', 'feat/missing', 'feat/order'))).toMatchObject({
-    branch: 'feat/missing',
+    landing: { branch: 'feat/missing' },
     create: { remote: 'origin', status: 'created', commit: remoteSha('feat/order') },
   });
   expect(remoteSha('feat/missing')).toBe(remoteSha('feat/order'));
@@ -255,48 +251,38 @@ test('a hand start on an item is cut from its landing branch unless --base names
   writeFileSync(config, `${saved}\nstore: files\n`);
   try {
     succeeded(await invoke(host => projectAddCommand(host, { path: projectRoot, json: true })));
-    const onFiles = await create('on-files', 'feat/on-files', 'main');
+    // By key: the file store registers the project under another id.
+    const onFiles = await record({
+      project: lonely.projectKey,
+      item: 'on-files',
+      branch: 'feat/on-files',
+      from: 'main',
+    });
     expect(onFiles.exitCode).not.toBe(0);
-    expect(JSON.parse(onFiles.stdout).error).toContain('store: files');
+    expect(`${onFiles.stdout}${onFiles.stderr}`).toContain('store: files');
   } finally {
     writeFileSync(config, saved);
   }
   expect(remoteSha('feat/on-files')).toBe('');
 
-  // `--item-of` finds the run's project wherever it is called from, and creates there.
-  const ofRun = await invoke(host =>
-    workflowLandingCommand(
-      host,
-      elsewhere,
-      { itemOf: memberRun?.id ?? '', branch: 'feat/of-run', from: 'main' },
-      true,
-      callerEnv
-    )
-  );
-  expect(succeeded(ofRun)).toMatchObject({
-    branch: 'feat/of-run',
-    create: { status: 'created' },
-  });
-  expect(remoteSha('feat/of-run')).toBe(remoteSha('main'));
-
   // A record the store would refuse is refused before anything is pushed.
-  expect((await create('', 'feat/no-item', 'main')).exitCode).toBe(1);
-  const noIdentity = await invoke(host =>
-    workflowLandingCommand(
-      host,
-      projectRoot,
-      { item: 'fresh', branch: 'feat/no-identity', from: 'main' },
-      true,
-      { ...callerEnv, WORKFLOW_ID: 'run-1' }
-    )
-  );
-  expect(noIdentity.exitCode).toBe(1);
+  expect((await create('', 'feat/no-item', 'main')).exitCode).toBe(2);
+  // A call from inside a node whose identity does not read is refused before the push.
+  process.env.WORKFLOW_ID = 'run-1';
+  let noIdentity: CommandOutput;
+  try {
+    noIdentity = await create('fresh', 'feat/no-identity', 'main');
+  } finally {
+    process.env.WORKFLOW_ID = '';
+  }
+  expect(noIdentity.exitCode).not.toBe(0);
   expect(remoteSha('feat/no-item')).toBe('');
   expect(remoteSha('feat/no-identity')).toBe('');
 
   // A start point that names no commit records nothing.
   const unresolved = await create('fresh', 'feat/fresh', 'no-such-ref');
-  expect(unresolved.exitCode).toBe(1);
+  expect(unresolved.exitCode).toBe(2);
+  expect(JSON.parse(unresolved.stdout).refusal.code).toBe('unknown_start_point');
   expect(remoteSha('feat/fresh')).toBe('');
   expect(
     rows(

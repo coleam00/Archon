@@ -3,7 +3,7 @@
  * worktree would be cut from. Both start paths (a trigger-file stage, a hand start with
  * `--item`) call this before any node runs, so a missing branch refuses the run instead of
  * cutting it from the base. A start never creates the branch: only `createLandingBranch`,
- * behind `archon workflow landing --from`, does, from a start point its caller names.
+ * behind `archon landing record --from`, does, from a start point its caller names.
  */
 import {
   execFileAsync,
@@ -19,6 +19,7 @@ import { landingSourceText, resolveItemLanding } from '@archon/workflows/item-la
 import type { ResolvedItemLanding } from '@archon/workflows/schemas/item-landing';
 import type { WorkflowItem } from '@archon/workflows/schemas/workflow-run';
 import type { IWorkflowStore } from '@archon/workflows/store';
+import { z } from 'zod';
 import { loadRepoConfig } from '../config/config-loader';
 import type { Codebase } from '../schemas/codebase';
 
@@ -53,13 +54,12 @@ function shellArgument(value: string): string {
 }
 
 /**
- * The command that creates `branch` on the remote of the project at `projectPath` and
- * records it on `itemKey`. `--cwd` keeps it on that project when it is run from another,
- * as after a `--project` start. A branch such as `feat/$USER` is valid to git, so the
- * values are shell-quoted when they need it.
+ * The command that creates `branch` on the remote of project `projectKey` and records it on
+ * item `itemKey`. A branch such as `feat/$USER` is valid to git, so the values are
+ * shell-quoted when they need it.
  */
-export function landingCreateCommand(itemKey: string, branch: string, projectPath: string): string {
-  return `archon workflow landing --cwd ${shellArgument(projectPath)} --item ${shellArgument(itemKey)} --branch ${shellArgument(branch)} --from <start-point>`;
+export function landingCreateCommand(projectKey: string, itemKey: string, branch: string): string {
+  return `archon landing record --project ${shellArgument(projectKey)} --item ${shellArgument(itemKey)} --branch ${shellArgument(branch)} --from <start-point>`;
 }
 
 /**
@@ -139,21 +139,32 @@ export async function resolveRunLanding(
     new LandingBranchRefusedError(`${subject}, but ${problem}. The run is refused.`, options);
   const { repoPath, remote } = await landingRemote(codebase, refuse);
   if (!(await landingOnRemote(repoPath, remote, landing.branch, refuse, await remoteEnv?.()))) {
-    const owner = landing.from.kind === 'own' ? item.key : landing.from.item.key;
+    const owner = landing.from.kind === 'own' ? item : landing.from.item;
     throw new LandingBranchRefusedError(
-      `${subject}, but '${landing.branch}' is not on remote '${remote}'. The run is refused. Record another branch, or create this one with: ${landingCreateCommand(owner, landing.branch, codebase.default_cwd)}`
+      `${subject}, but '${landing.branch}' is not on remote '${remote}'. The run is refused. Record another branch, or create this one with: ${landingCreateCommand(owner.projectKey, owner.key, landing.branch)}`
     );
   }
   return landing;
 }
 
-export type CreatedLandingBranch =
-  | { remote: string; status: 'created'; commit: string }
-  | { remote: string; status: 'exists' };
+/** What creating a landing branch did: pushed it from a commit, or found it already there. */
+export const createdLandingBranchSchema = z.discriminatedUnion('status', [
+  z.object({ remote: z.string(), status: z.literal('created'), commit: z.string() }),
+  z.object({ remote: z.string(), status: z.literal('exists') }),
+]);
+export type CreatedLandingBranch = z.infer<typeof createdLandingBranchSchema>;
 
-/** Creating a landing branch failed; nothing was recorded. */
+/**
+ * Creating a landing branch failed; nothing was recorded. `problem` says whose it is: the
+ * start point names no commit (`start_point`), or the project's remote could not take the
+ * branch (`remote`).
+ */
 export class LandingBranchCreateError extends Error {
-  constructor(message: string, options?: ErrorOptions) {
+  constructor(
+    message: string,
+    readonly problem: 'start_point' | 'remote',
+    options?: ErrorOptions
+  ) {
     super(message, options);
     this.name = 'LandingBranchCreateError';
   }
@@ -171,7 +182,7 @@ export async function createLandingBranch(
 ): Promise<CreatedLandingBranch> {
   const subject = `Creating '${branch}' from '${startPoint}'`;
   const refuse = (problem: string, options?: ErrorOptions) =>
-    new LandingBranchCreateError(`${subject}, but ${problem}.`, options);
+    new LandingBranchCreateError(`${subject}, but ${problem}.`, 'remote', options);
   const { repoPath, remote } = await landingRemote(codebase, refuse);
   const read = (): Promise<boolean> => landingOnRemote(repoPath, remote, branch, refuse);
   if (await read()) return { remote, status: 'exists' };
@@ -190,7 +201,8 @@ export async function createLandingBranch(
     if (!(error instanceof GitFailure) || typeof error.code !== 'number' || error.killed)
       throw error;
     throw new LandingBranchCreateError(
-      `--from '${startPoint}' does not name a commit in project '${codebase.name}'.`,
+      `Start point '${startPoint}' does not name a commit in project '${codebase.name}'.`,
+      'start_point',
       { cause: error }
     );
   }
@@ -221,6 +233,7 @@ export async function createLandingBranch(
     if (await read()) return { remote, status: 'exists' };
     throw new LandingBranchCreateError(
       `${subject}, but the push to remote '${remote}' failed: ${error.message}`,
+      'remote',
       { cause: error }
     );
   }

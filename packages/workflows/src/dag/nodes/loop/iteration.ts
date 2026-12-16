@@ -1,35 +1,15 @@
 import {
-  buildHonestGateMessage,
   checkLoopCompletion,
-  completionEndsLoop,
   loopCompletedNotice,
-  sendLoopGateNotice,
   stopStatusBetweenIterations,
   type CompletionResult,
 } from '../../loop-completion';
-import {
-  runOrStagePause,
-  pauseGateRespectingExternalTransition,
-  snapshotBodySessionCursorAncestry,
-} from '../../pause';
-import { finishNodeExecution, executionMetadata } from '../../../node-execution';
-import {
-  serializeNodeStateRecord,
-  serializeDeferredNodeUsage,
-  serializeNodeOutput,
-  type NodeExecutionResult,
-} from '../../../node-record-serialization';
-import {
-  persistNodeEvent,
-  recordDerivedExecution,
-  recordNodeState,
-} from '../../../node-event-write';
-import { gateOccurrence } from '../../../schemas/workflow-run';
-import type { ApprovalContext } from '../../../schemas';
+import { finishNodeExecution } from '../../../node-execution';
+import type { NodeExecutionResult } from '../../../node-record-serialization';
+import { recordNodeState } from '../../../node-event-write';
 import { getWorkflowEventEmitter } from '../../../event-emitter';
 import { declaredOutputPathsFromSchema } from '../../../output-ref';
 import { logNodeComplete } from '../../../logger';
-import { stripCompletionTags } from '../../../executor-shared';
 import { safeSendMessage } from '../../../platform-messages';
 import { runUntilBash } from '../../until-bash';
 import {
@@ -43,8 +23,8 @@ import { runIterationAttempts, type IterationReply } from './iteration-stream';
 
 /**
  * Run one loop iteration. Returns the node's result when the iteration ends the node —
- * a stop, a failure, completion or an interactive gate — and undefined when the loop
- * goes on to the next iteration.
+ * a stop, a failure or completion — and undefined when the loop goes on to the next
+ * iteration.
  */
 export async function runLoopIteration(
   run: LoopRun,
@@ -52,7 +32,6 @@ export async function runLoopIteration(
   i: number
 ): Promise<NodeExecutionResult | undefined> {
   const { ctx, node } = run;
-  const loop = node.loop;
   const iterationStart = Date.now();
 
   const stopped = await stopBeforeIteration(run, state, i);
@@ -66,7 +45,6 @@ export async function runLoopIteration(
 
   const completion = await checkCompletion(run, state, i, {
     reply,
-    structuredText: accepted.structuredText,
     prevIterationOutput: accepted.prevIterationOutput,
   });
   if (completion.kind === 'failed') return completion.failure;
@@ -83,35 +61,7 @@ export async function runLoopIteration(
     { durationMs: duration }
   );
 
-  // Local: a loop's first run is one not resumed from its own gate.
-  const interactiveFirstRun = loop.interactive === true && run.resume.gate === undefined;
-  if (
-    completionEndsLoop({
-      completionDetected,
-      interactiveFirstRun,
-      signalCompletes: loop.signal_completes === true,
-    })
-  ) {
-    return completeLoop(run, state, i);
-  }
-
-  // Interactive loop gate — pause after an iteration that did not complete (or, when
-  // interactiveFirstRun && !signalCompletes, an iteration that DID complete — the honest
-  // status line + persisted completion state (#2074) let a bare approve finalize it).
-  // On a non-completing gate, the user's feedback feeds the next iteration, which exits
-  // above once any declared completion channel fires.
-  if (loop.interactive && loop.gate_message) {
-    await ctx.interactionAdmission?.beforeInteraction();
-    const origin = ctx.interactionAdmission?.failure();
-    if (origin !== undefined) return suppressLoopGate(run, state, i, origin);
-    const honestMessage = buildHonestGateMessage(
-      completionChecks,
-      state.lastOutput,
-      loop.gate_message
-    );
-    return pauseAtLoopGate(run, state, i, { honestMessage, completionDetected });
-  }
-  return undefined;
+  return completionDetected ? completeLoop(run, state, i) : undefined;
 }
 
 /** Fail the loop when the run stopped before iteration `i`. */
@@ -133,7 +83,7 @@ async function stopBeforeIteration(
 
 function recordIterationStarted(run: LoopRun, i: number): void {
   const { ctx, node } = run;
-  const maxIterations = run.resume.iterationLimit;
+  const maxIterations = node.loop.max_iterations;
   getWorkflowEventEmitter().emit({
     type: 'loop_iteration_started',
     runId: ctx.workflowRun.id,
@@ -156,7 +106,7 @@ function recordIterationStarted(run: LoopRun, i: number): void {
 /**
  * Make the accepted reply the loop's last output. With `output_format` the serialized
  * payload — not the prose — is the node's output, so `$loop.output.field`,
- * `$LOOP_PREV_OUTPUT` and the gate excerpt all read the same validated value (mirrors
+ * and `$LOOP_PREV_OUTPUT` read the same validated value (mirrors
  * the AI node).
  */
 async function acceptIterationReply(
@@ -164,15 +114,12 @@ async function acceptIterationReply(
   state: LoopState,
   reply: IterationReply
 ): Promise<{ structuredText: string | undefined; prevIterationOutput: string }> {
-  const { ctx, node } = run;
+  const { ctx } = run;
   const { structuredText } = reply;
   if (reply.payload !== undefined) state.lastStructuredOutput = reply.payload;
 
-  // Stripped from the whole reply: a completion tag can span reply blocks, and each
-  // block's own whitespace is part of the text.
-  const cleanOutput = stripCompletionTags(reply.fullOutput, node.loop.until);
   // Batch mode: send accumulated output
-  const batchContent = structuredText ?? cleanOutput;
+  const batchContent = structuredText ?? reply.fullOutput;
   if (ctx.platform.getStreamingMode() === 'batch' && batchContent) {
     await safeSendMessage(ctx.platform, ctx.conversationId, batchContent, run.msgContext, {
       nodeText: { stepName: run.stepName },
@@ -180,7 +127,7 @@ async function acceptIterationReply(
   }
 
   const prevIterationOutput = state.lastOutput;
-  state.lastOutput = structuredText ?? (cleanOutput || reply.fullOutput);
+  state.lastOutput = structuredText ?? reply.fullOutput;
   return { structuredText, prevIterationOutput };
 }
 
@@ -189,15 +136,10 @@ function checkCompletion(
   run: LoopRun,
   state: LoopState,
   i: number,
-  iteration: {
-    reply: IterationReply;
-    structuredText: string | undefined;
-    prevIterationOutput: string;
-  }
+  iteration: { reply: IterationReply; prevIterationOutput: string }
 ): Promise<CompletionResult<NodeExecutionResult>> {
-  const { reply, structuredText } = iteration;
+  const { reply } = iteration;
   return checkLoopCompletion(run.node.loop, {
-    outputs: structuredText === undefined ? [reply.fullOutput] : [reply.fullOutput, structuredText],
     payload: reply.payload,
     runUntilBash: script =>
       loopUntilBash(run, state, i, { script, prevOutput: iteration.prevIterationOutput }),
@@ -215,7 +157,6 @@ async function loopUntilBash(
     script: check.script,
     iteration: i,
     references: run.ctx,
-    loopUserInput: i === run.resume.startIteration ? run.resume.userInput : '',
     loopPrevOutput: check.prevOutput,
     execution: state.execution,
   });
@@ -316,124 +257,5 @@ export async function completeLoop(
         },
       }
     )
-  );
-}
-
-async function suppressLoopGate(
-  run: LoopRun,
-  state: LoopState,
-  iteration: number,
-  origin: string
-): Promise<NodeExecutionResult> {
-  const { ctx } = run;
-  const skipped = finishNodeExecution(
-    state.execution,
-    { status: 'skipped', reason: 'trigger_rule', cause: { kind: 'upstream_failed', origin } },
-    {
-      ...loopSpend(state),
-      costPartial: !state.costKnown,
-      stopReason: state.stopReason,
-      numTurns: state.numTurns,
-      resolvedModel: state.resolvedModel?.id,
-      sessionId: state.sessionId,
-      diagnostics: { loopIterations: iteration },
-    }
-  );
-  // Skipped lifecycle rows settle the invocation; the accounting fold reads spend
-  // from the existing usage-only channel rather than skipped rows.
-  await persistNodeEvent(ctx.deps.store, serializeDeferredNodeUsage(skipped));
-  return recordNodeState({ store: ctx.deps.store, logDir: ctx.logDir }, skipped);
-}
-
-async function pauseAtLoopGate(
-  run: LoopRun,
-  state: LoopState,
-  i: number,
-  gate: { honestMessage: string; completionDetected: boolean }
-): Promise<NodeExecutionResult> {
-  const { ctx, node } = run;
-  const { deps, workflowRun, logDir } = ctx;
-  const { honestMessage, completionDetected } = gate;
-  const suspended = finishNodeExecution(
-    state.execution,
-    { status: 'suspended', point: 'interactive_loop' },
-    {
-      output: { text: state.lastOutput, structured: state.lastStructuredOutput },
-      tokens: state.tokens,
-      tokensUnknown: state.tokensUnknown,
-      costUsd: state.costUsd,
-      costPartial: !state.costKnown,
-      stopReason: state.stopReason,
-      numTurns: state.numTurns,
-      resolvedModel: state.resolvedModel?.id,
-      sessionId: state.sessionId,
-      diagnostics: { loopIterations: i },
-    }
-  );
-  const approvalContext: ApprovalContext = {
-    execution: executionMetadata(suspended),
-    nodeId: node.id,
-    message: honestMessage,
-    type: 'interactive_loop',
-    iteration: i,
-    // null = this pause has no session to restore.
-    sessionId: state.sessionId ?? null,
-    ...snapshotBodySessionCursorAncestry(ctx.bodySessionCursorAncestry),
-    // Signal state for finalize-on-bare-approve (#2074). The structured payload
-    // rides along (#2637) so the finalize attaches it like a natural completion.
-    completionSignaled: completionDetected,
-    signaledOutput: completionDetected ? state.lastOutput : null,
-    signaledStructuredOutput: completionDetected ? (state.lastStructuredOutput ?? null) : null,
-    iterationOutput: state.lastOutput,
-    // Cumulative usage consumed through this gate. A resumed loop seeds its
-    // totals from these values so later gates and terminal metadata preserve
-    // every pre-gate iteration; bare approval uses the same values directly.
-    signaledTokens: state.tokens ?? null,
-    signaledCostUsd: state.costUsd ?? null,
-    // Read-once resolved template for both prompt- and command-backed loops.
-    // Included command-backed loops use their load-time compiled body here, so
-    // snapshotting both forms preserves resume determinism after source deletion.
-    commandSnapshot: run.promptTemplate,
-  };
-  const deferredLoopOutput: NodeExecutionResult = {
-    ...serializeNodeOutput(suspended),
-    ...(state.costUsd !== undefined ? { costUsd: state.costUsd } : {}),
-    ...(state.tokens !== undefined ? { tokens: state.tokens } : {}),
-    ...(state.tokensUnknown ? { tokensUnknown: true } : {}),
-  };
-  return runOrStagePause(
-    ctx,
-    async () => {
-      const paused = await pauseGateRespectingExternalTransition(
-        deps,
-        workflowRun.id,
-        approvalContext,
-        { event: serializeNodeStateRecord(suspended), boundary: ctx.containerPause }
-      );
-      if (!paused) {
-        if (state.costUsd !== undefined || state.tokens !== undefined || state.tokensUnknown) {
-          await persistNodeEvent(deps.store, serializeDeferredNodeUsage(suspended));
-        }
-        return deferredLoopOutput;
-      }
-      await recordDerivedExecution({ logDir }, suspended);
-      await sendLoopGateNotice(ctx, node, {
-        stepName: run.stepName,
-        occurrence: gateOccurrence(paused),
-        iteration: i,
-        honestMessage,
-        completionDetected,
-      });
-      return serializeNodeOutput(suspended);
-    },
-    async selected => {
-      if (
-        !selected &&
-        (state.costUsd !== undefined || state.tokens !== undefined || state.tokensUnknown)
-      ) {
-        await persistNodeEvent(deps.store, serializeDeferredNodeUsage(suspended));
-      }
-      return deferredLoopOutput;
-    }
   );
 }

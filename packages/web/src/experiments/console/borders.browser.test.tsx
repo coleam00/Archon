@@ -54,12 +54,6 @@ const CASES: BorderCase[] = [
     inConsole: true,
   },
   {
-    name: 'a workflow builder handle',
-    html: '<div class="react-flow dark"><div data-subject class="react-flow__handle"></div></div>',
-    expected: 'var(--border)',
-    inConsole: true,
-  },
-  {
     name: 'the login error box, outside the console',
     html: '<div data-subject class="border border-destructive/40"></div>',
     expected: 'color-mix(in oklab, var(--destructive) 40%, transparent)',

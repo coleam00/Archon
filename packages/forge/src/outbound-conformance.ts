@@ -7,6 +7,7 @@ import {
   type ChecksState,
   type CheckObservation,
   type ChecksObservation,
+  type ForgeError,
   settledChecks,
   type ForgeMutationFailure,
   type ForgeMutationRequest,
@@ -134,6 +135,11 @@ export interface ForgeMutationConformanceCase {
   name: string;
   request: ForgeMutationRequest;
   expectedOutcome: 'applied' | ForgeMutationFailure['outcome'];
+  /**
+   * The error a failed answer must carry after validation: its `kind`, and its `retryAt`
+   * exactly, absent included. A rate-limit fixture that knows when the limit ends names it.
+   */
+  expectedError?: Pick<ForgeError, 'kind' | 'retryAt'>;
 }
 
 /**
@@ -164,8 +170,22 @@ export async function runForgeMutationConformance(
       failures.push(
         `${fixture.name}: expected ${fixture.expectedOutcome}, received ${String(outcome)}`
       );
+    const errorFailure = expectedErrorFailure(fixture, parsed.data);
+    if (errorFailure) failures.push(errorFailure);
   }
   return failures;
+}
+
+/** Why a case's response does not carry the error kind and reset the case expects, if it does not. */
+function expectedErrorFailure(
+  fixture: ForgeMutationConformanceCase,
+  response: ForgeResponse
+): string | undefined {
+  const expected = fixture.expectedError;
+  const error = response.ok ? undefined : response.error;
+  if (!expected || (error?.kind === expected.kind && error.retryAt === expected.retryAt))
+    return undefined;
+  return `${fixture.name}: expected error ${expected.kind} until ${String(expected.retryAt)}, received ${String(error?.kind)} until ${String(error?.retryAt)}`;
 }
 
 type OverviewStat = keyof RepoOverview['stats'];

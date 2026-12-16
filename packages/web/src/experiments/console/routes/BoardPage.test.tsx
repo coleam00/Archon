@@ -74,6 +74,7 @@ function item(key: string, stage: string | null, state: ItemRead['standing']['st
     links: [],
     merged: null,
     landing: null,
+    runConfig: null,
     priority: null,
     ended: null,
     workOrder: null,
@@ -134,6 +135,7 @@ const graph: PackGraph = {
   settingsFile: { path: '.archon/packs/flow.yaml', problems: [] },
   fanOutBlocks: [],
   discoveryErrors: [],
+  unreadTriggerFiles: [],
 };
 
 const ask: ItemAsk = {

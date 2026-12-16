@@ -3,6 +3,7 @@ import {
   listUserProviderKeys,
   type StoredCredential,
 } from '../db/user-provider-key-store';
+import type { StoredCredentialKind } from '@archon/provider-contract';
 import { normalizeCredentialVendor } from './delivery';
 
 export interface UserProviderCredential {
@@ -11,14 +12,18 @@ export interface UserProviderCredential {
   stored: StoredCredential;
 }
 
+/**
+ * The user's stored credentials, one per vendor, decrypted (and an OAuth grant refreshed)
+ * only for the rows `selects` keeps, so an unrelated vendor's credential is never touched.
+ */
 export async function resolveUserProviderCredentials(
   userId: string,
-  selectedVendor?: string
+  selects: (vendor: string, kind: StoredCredentialKind) => boolean = () => true
 ): Promise<UserProviderCredential[]> {
   const rows = new Map<string, string>();
-  for (const { provider } of await listUserProviderKeys(userId)) {
+  for (const { provider, kind } of await listUserProviderKeys(userId)) {
     const vendor = normalizeCredentialVendor(provider);
-    if (selectedVendor !== undefined && vendor !== selectedVendor) continue;
+    if (!selects(vendor, kind)) continue;
     if (!rows.has(vendor) || provider === vendor) rows.set(vendor, provider);
   }
   return Promise.all(

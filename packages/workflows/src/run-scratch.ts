@@ -14,19 +14,18 @@
  * execution owner must be this process, no longer executing the run, or a process on
  * this host that no longer exists. A run can be terminal while its executor still runs
  * nodes: a cooperative cancel, `halt` or a fan-out cancel commits while they write, a
- * gate pauses its run while sibling nodes in the same layer still execute, and a CLI
+ * wait pauses its run while sibling nodes in the same layer still execute, and a CLI
  * stopped by a signal records `failed` before it ends its node trees.
  * - The executor releases scratch when it exits and the run is terminal; its nodes have
  *   stopped by then. A host may defer deletion until it reports the settled outcome,
  *   then drain cleanup before sleeping or shutting down.
- * - Cancel, abandon, a conversation reset and a cancelling gate reject release the
+ * - Cancel, abandon and a conversation reset release the
  *   scratch of the runs they cancelled. Where the owner proof fails, scratch is kept: an
  *   owner on another host, a recorded owner process still alive, or an output holder a
  *   stop left running.
  * - A container run is skipped by all of these: its container mounts the artifacts
  *   directory and lives past the terminal write. The container backend calls
- *   `removeRunScratch` once the container is removed, so a gate reject that proves the
- *   owner gone reclaims the container.
+ *   `removeRunScratch` once the container is removed.
  *
  * Scratch and descendant directories carrying a valid CACHEDIR.TAG are disposable;
  * untagged evidence and the artifacts root are retained. Git worktrees a node added

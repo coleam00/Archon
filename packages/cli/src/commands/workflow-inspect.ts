@@ -18,7 +18,6 @@ import type {
 } from '@archon/core/services/run-attention-watch';
 import {
   displayedRunOutcome,
-  isApprovalContext,
   isScheduledWorkflowResume,
   isWorkflowWaitContext,
   readRunStopReason,
@@ -26,10 +25,13 @@ import {
   runAttention,
 } from '@archon/workflows/schemas/workflow-run';
 import { operatorPause } from '@archon/workflows/schemas/operator-pause';
+import { printEventWaitLine } from './event-wait-text';
 import {
+  childBlockLines,
   runAttentionLines,
   stallActionsLine,
   stalledCallLines,
+  unreadableRunLines,
 } from '@archon/workflows/attention-text';
 import { terminalReason, type getTerminalRecord } from '@archon/workflows/terminal-record';
 import type {
@@ -37,7 +39,8 @@ import type {
   WorkflowRunStatus,
   ExecutionOwnerRecord,
 } from '@archon/workflows/schemas/workflow-run';
-import { CLI_WORKFLOW_SURFACE, attentionAnswerLines } from '@archon/workflows/deps';
+import { CLI_WORKFLOW_SURFACE, spellRunCommand } from '@archon/workflows/deps';
+import { pauseAnswerLines } from '@archon/workflows/pause-answer';
 import { writeJsonLine, writeStderr } from '../utils/stdout';
 import { getLog } from './workflow-shared';
 import type { LatestWorkflowNotice } from '@archon/workflows/workflow-notice';
@@ -96,10 +99,11 @@ export async function printStatusRun(
   // Only a run reported unreachable has a move to name; `unknown` has none.
   const ownerLine =
     owner === 'unreachable'
-      ? `unreachable — resume: archon workflow resume ${run.id}   abandon: archon workflow abandon ${run.id}`
+      ? `unreachable — resume: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'resume', run.id)}   abandon: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'abandon', run.id)}`
       : (owner ?? null);
   if (ownerLine !== null) console.log(`  Owner:  ${ownerLine}`);
   for (const line of runAttentionLines(CLI_WORKFLOW_SURFACE, run)) console.log(`  ${line}`);
+  printEventWaitLine(run);
   await printStallMessages(host, run);
   const outcome = displayedRunOutcome(run);
   if (outcome !== null) console.log(`  Authored outcome: ${outcome}`);
@@ -185,13 +189,7 @@ export function waitOutcomePayload(runId: string, resolvedId: string, result: Ru
   } as const;
 }
 
-/**
- * One human-readable line naming the run and what it needs.
- *
- * `awaiting_response` deliberately names TWO runs when they differ: a parent blocked on
- * a sub-run wakes on the child's gate, and the address in the value is the whole
- * reason the caller can act on it.
- */
+/** One human-readable line naming the run and what it needs. */
 export function formatWaitOutcome(watchedRunId: string, result: RunWaitResult): string {
   switch (result.kind) {
     case 'deadline':
@@ -204,7 +202,7 @@ export function formatWaitOutcome(watchedRunId: string, result: RunWaitResult): 
       return (
         `Run ${watchedRunId} lost its execution owner while still ${result.observedStatus}. ` +
         'The run was not changed. After verifying its work has stopped, run: ' +
-        `archon workflow abandon ${watchedRunId}`
+        spellRunCommand(CLI_WORKFLOW_SURFACE, 'abandon', watchedRunId)
       );
     case 'attention':
       break;
@@ -220,29 +218,24 @@ export function formatWaitOutcome(watchedRunId: string, result: RunWaitResult): 
       ].join('\n');
     case 'terminal':
       return `Run ${watchedRunId} ${attention.status}.`;
-    case 'awaiting_response':
-      return attention.respondTo.runId === watchedRunId
-        ? `Run ${watchedRunId} is waiting for a response at gate '${attention.respondTo.nodeId}'.`
-        : `Run ${watchedRunId} is blocked on sub-run ${attention.respondTo.runId}, which is waiting ` +
-            `for a response at gate '${attention.respondTo.nodeId}'.`;
     case 'attention':
       return [
         `Run ${watchedRunId} needs attention: ${attention.message}`,
-        ...attentionAnswerLines(CLI_WORKFLOW_SURFACE, attention),
+        ...pauseAnswerLines(CLI_WORKFLOW_SURFACE, attention),
       ].join('\n');
-    case 'blocked_on_child':
-      // Unreachable through the waiter, which resolves the chain before returning.
-      return `Run ${watchedRunId} is blocked on sub-run ${attention.childRunId}.`;
     case 'blocked_on_children':
       // Unreachable through the waiter, which resolves every child before returning.
-      return `Run ${watchedRunId} is blocked on sub-runs ${attention.childRunIds.join(', ')}.`;
+      return [`Run ${watchedRunId}:`, ...childBlockLines(attention)].join('\n');
     case 'usage_limit':
       return (
         `Run ${watchedRunId} hit a provider usage or rate limit and tries again by itself at ` +
         `${attention.resumeAt}.`
       );
     case 'unreadable':
-      return `Run ${watchedRunId} needs a look: ${attention.detail}.`;
+      return [
+        `Run ${attention.runId}:`,
+        ...unreadableRunLines(CLI_WORKFLOW_SURFACE, attention),
+      ].join('\n');
   }
 }
 
@@ -573,14 +566,13 @@ function printReason(terminalRecord: TerminalRecord | null): void {
 
 /**
  * What a paused or running run needs and how to answer it, then the CLI's own facts beside
- * it: an interactive loop's completion, an event or time wait, an answered attention wait,
- * and a failed run's scheduled resume.
+ * it: an event or time wait, an answered attention wait, and a failed run's scheduled
+ * resume.
  */
 function printRunPauseLines(run: WorkflowRun): void {
   for (const line of runAttentionLines(CLI_WORKFLOW_SURFACE, run)) console.log(`  ${line}`);
-  // Any gate or wait beside an operator pause is history.
+  // Any wait beside an operator pause is history.
   if (operatorPause(run)?.state === 'paused') return;
-  printLoopGateLine(run);
   printWaitLines(run);
   const scheduledResume = run.metadata.scheduled_resume;
   if (
@@ -590,24 +582,6 @@ function printRunPauseLines(run: WorkflowRun): void {
   ) {
     console.log(
       `  Resume: scheduled for ${scheduledResume.resumeAt} (attempt ${String(scheduledResume.attempt)}/${String(scheduledResume.maxAttempts)})`
-    );
-  }
-}
-
-function printLoopGateLine(run: WorkflowRun): void {
-  // Paused interactive-loop gate: one honest line so a human (or an agent parsing
-  // the plain output) sees whether any declared completion condition completed
-  // the paused iteration (#2074). --json already carries the full metadata.approval.
-  const gateMeta = run.metadata.approval;
-  if (
-    run.status === 'paused' &&
-    !isWorkflowWaitContext(run.metadata.wait) &&
-    isApprovalContext(gateMeta) &&
-    gateMeta.type === 'interactive_loop'
-  ) {
-    const completionMet = gateMeta.completionSignaled === true ? 'yes' : 'no';
-    console.log(
-      `  Gate:   awaiting approval — completion condition met: ${completionMet} (iteration ${String(gateMeta.iteration ?? '?')})`
     );
   }
 }
@@ -629,7 +603,7 @@ function printWaitLines(run: WorkflowRun): void {
     case 'quota':
       return;
     case 'event':
-      console.log(`  Wait:   event '${waitMeta.event ?? '?'}' until ${waitMeta.resumeAt}`);
+      printEventWaitLine(run);
       return;
     case 'time':
       console.log(`  Wait:   until ${waitMeta.resumeAt}`);

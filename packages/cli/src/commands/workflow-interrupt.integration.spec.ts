@@ -202,6 +202,16 @@ async function waitFor<T>(
   throw new Error(`timed out waiting for ${what}`);
 }
 
+/**
+ * `workflow resume --run <id>`: it returns once a detached owner claimed the run, so a case
+ * waits for the run's row to see it settle.
+ */
+function resume(fixture: Fixture, runId: string): CliResult {
+  const resumed = runCli(fixture, ['workflow', 'resume', '--run', runId, '--cwd', fixture.repo]);
+  if (resumed.status !== 0) throw new Error(`resume of ${runId} failed: ${resumed.output}`);
+  return resumed;
+}
+
 function getRunJson(fixture: Fixture, runId: string): Record<string, unknown> {
   const result = runCli(fixture, ['workflow', 'get', runId, '--json']);
   if (result.status !== 0) throw new Error(`workflow get --json failed: ${result.output}`);
@@ -353,12 +363,13 @@ describe.skipIf(process.platform === 'win32')('an interrupted foreground run', (
       expect(human.status).toBe(0);
       expect(human.output).toContain('Stopped: interrupted by the operator (SIGINT)');
 
-      const resumed = runCli(fixture, ['workflow', 'resume', started.id, '--cwd', fixture.repo]);
-      if (resumed.status !== 0) throw new Error(`resume failed: ${resumed.output}`);
+      const resumed = resume(fixture, started.id);
+      expect(resumed.output).toContain(`Resuming workflow run: ${started.id} (was failed)`);
       // `hold` ran again and took its second-pass branch, so the run reached its end
       // rather than stalling at the node the interrupt left unfinished.
-      expect(resumed.output).toContain('resumed');
-      expect(readRun(fixture)?.status).toBe('completed');
+      await waitFor('the resumed run to complete', () =>
+        readRun(fixture)?.status === 'completed' ? true : undefined
+      );
 
       // A resumed run that completed must not go on claiming an operator interrupted it.
       const completed = getRunJson(fixture, started.id);
@@ -462,8 +473,10 @@ describe.skipIf(process.platform === 'win32')('a run stopped in its first node',
       writeWorkflow('edited');
       writeFileSync(configFile, 'docs:\n  path: edited-docs\n');
 
-      const resumed = runCli(fixture, ['workflow', 'resume', stopped.id, '--cwd', fixture.repo]);
-      if (resumed.status !== 0) throw new Error(`resume failed: ${resumed.output}`);
+      resume(fixture, stopped.id);
+      await waitFor('the resumed run to settle', () =>
+        readRun(fixture, 'first-node')?.status === 'completed' ? true : undefined
+      );
 
       const runs = readRuns(fixture, 'first-node') ?? [];
       expect(runs).toEqual([{ id: stopped.id, status: 'completed', item_id: stopped.item_id }]);
@@ -523,15 +536,19 @@ describe.skipIf(process.platform === 'win32')('a run stopped in its first node',
     if (!parent || !child) throw new Error('the parent or its sub-run was not recorded');
     expect(child.status).toBe('running');
 
-    const resumed = runCli(fixture, ['workflow', 'resume', parent.id, '--cwd', fixture.repo]);
-    expect(readRun(fixture, 'first-parent')?.status).toBe('paused');
+    resume(fixture, parent.id);
+    await waitFor('the resumed parent to pause on its sub-run', () =>
+      readRun(fixture, 'first-parent')?.status === 'paused' ? true : undefined
+    );
     // The parent waits on its sub-run, so it must name the command that moves the sub-run.
-    // `approve` is refused for a sub-run that is still marked running.
-    expect(resumed.output).toContain(`resume ${child.id}`);
-    expect(resumed.output).not.toContain(`approve ${child.id}`);
+    // The resumed parent runs in a detached owner, which writes what it says to its own log.
+    const ownerLog = join(fixture.archonHome, 'logs', `detached-run-${parent.id}.log`);
+    await waitFor('the resumed parent to name the sub-run command', () => {
+      const text = existsSync(ownerLog) ? readFileSync(ownerLog, 'utf8') : '';
+      return text.includes(`resume --run ${child.id}`) ? text : undefined;
+    });
 
-    const recovered = runCli(fixture, ['workflow', 'resume', child.id, '--cwd', fixture.repo]);
-    if (recovered.status !== 0) throw new Error(`sub-run resume failed: ${recovered.output}`);
+    resume(fixture, child.id);
     await waitFor('the parent to complete', () =>
       readRun(fixture, 'first-parent')?.status === 'completed' ? true : undefined
     );

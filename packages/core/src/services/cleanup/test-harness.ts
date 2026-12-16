@@ -37,7 +37,7 @@ import type * as ConfigLoader from '../../config/config-loader';
 import type * as RunRetention from './run-retention';
 import type * as WorkflowDb from '../../db/workflows';
 import type * as CheckoutPresence from './checkout-presence';
-import type { CleanupOperationResult } from './merged-sweep';
+import type { CleanupOperationResult } from './reports';
 
 export const ageBasedPolicies = ['test', 'github', 'slack', 'cli', 'web', 'new-forge'].map(id => ({
   id,
@@ -355,6 +355,9 @@ export const mockGetConversationByPlatformId =
   mock<typeof ConversationDb.getConversationByPlatformId>();
 export const mockUpdateConversation = mock<typeof ConversationDb.updateConversation>();
 mock.module('../../db/conversations', () => ({
+  bindConversationCheckout: mock(async () => true),
+  getConversationCheckoutFor: mock(async () => null),
+  selectConversationProject: mock(() => Promise.resolve()),
   getConversationByPlatformId: mockGetConversationByPlatformId,
   updateConversation: mockUpdateConversation,
 }));

@@ -1,3 +1,4 @@
+import { unusedOperatorDeps } from '../../test/operator-deps';
 import { expect, mock, test } from 'bun:test';
 import type { WorkflowExecutionResult } from '@archon/workflows/schemas/workflow';
 import {
@@ -46,6 +47,7 @@ export function registerThreadTests(fixture: ReturnType<typeof setupRoutingTests
       locks
         .acquireLock(conversationId, async () => {
           await handleMessage(platform, conversationId, message, {
+            operatorDeps: unusedOperatorDeps,
             actor: operator,
             onRunDetached: ({ settled }) => detached.push(settled),
           });
@@ -68,8 +70,11 @@ export function registerThreadTests(fixture: ReturnType<typeof setupRoutingTests
     return platform.sendMessage.mock.calls.filter(([to]) => to === conversationId).length;
   }
 
-  function startsAWorkflow(): void {
-    mockGetOrCreateConversation.mockResolvedValueOnce(makeDispatchConversation());
+  /** A start in `thread`, whose conversation is its own (a thread's starts share one). */
+  function startsAWorkflow(thread: string): void {
+    mockGetOrCreateConversation.mockResolvedValueOnce(
+      makeDispatchConversation({ id: `conv-${thread}`, platform_conversation_id: thread })
+    );
     mockGetCodebase.mockResolvedValueOnce(makeCodebase());
     mockHandleCommand.mockResolvedValueOnce(fixture.makeWorkflowResult());
   }
@@ -82,7 +87,7 @@ export function registerThreadTests(fixture: ReturnType<typeof setupRoutingTests
       const detached: Promise<void>[] = [];
       const run = runThatKeepsWorking();
 
-      startsAWorkflow();
+      startsAWorkflow('thread-1');
       await within(
         send(locks, platform, 'thread-1', '/workflow run test-workflow', detached),
         'the start'
@@ -105,7 +110,7 @@ export function registerThreadTests(fixture: ReturnType<typeof setupRoutingTests
     const runs = [runThatKeepsWorking(), runThatKeepsWorking()];
 
     for (const thread of ['thread-a', 'thread-b']) {
-      startsAWorkflow();
+      startsAWorkflow(thread);
       await within(send(locks, platform, thread, '/workflow run test-workflow', detached), thread);
     }
     await within(send(locks, platform, 'thread-c', '/status', detached), 'another chat');

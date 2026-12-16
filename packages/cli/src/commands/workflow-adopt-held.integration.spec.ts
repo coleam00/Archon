@@ -13,7 +13,7 @@ import { route } from '../test-support/cli-route';
 const track = trackTempRoots();
 
 const GATED =
-  'name: gated\ndescription: Waits.\nnodes:\n  - id: gate\n    approval: { message: Go on? }\n';
+  'name: gated\ndescription: Waits.\nnodes:\n  - id: gate\n    wait: { attention: Go on?, form: approval }\n';
 const FAILS = 'name: fails\ndescription: Fails.\nnodes:\n  - id: fail\n    bash: exit 1\n';
 
 /** An ended `first` run whose worktree a paused run holds. */
@@ -35,7 +35,12 @@ async function heldWorktree(first: string) {
 
 test('a failed run whose worktree another run holds is refused on resume and stays failed', async () => {
   const { fixture, ended, holder } = await heldWorktree('fails');
-  const resumed = await fixture.cli(route.resume, ['workflow', 'resume', ended.id]);
+  const resumed = await fixture.cli(route.run, [
+    'workflow',
+    'run',
+    '--internal-resume-run',
+    ended.id,
+  ]);
   expect(resumed.exitCode).not.toBe(0);
   expect(resumed.stderr + resumed.stdout).toContain(holder.id);
   expect(runs(fixture).map(run => run.status)).toEqual(['failed', 'paused']);

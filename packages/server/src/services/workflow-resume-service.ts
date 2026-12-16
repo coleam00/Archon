@@ -18,14 +18,22 @@ import { spellWorkflowCommand, type IWorkflowPlatform } from '@archon/workflows/
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import type { ResumeRequestCursor } from '@archon/workflows/store';
 import type { ResumeRefusal } from '@archon/core/operations/workflow-operations';
+import type { RunOperationDeps } from '@archon/core/operations/run-operations';
+import { notContinuableHere, resumeStateRefusal } from '@archon/core/operations/run-resume-refusal';
+import { createSqlWorkflowHost } from '@archon/core/workflows/sql-host';
+import { checkedResumeCursor } from '@archon/workflows/store';
+import type { WebAdapter } from '../adapters/web';
 
 const log = createLogger('workflow-resume-service');
 let continuationScheduler: ReturnType<typeof setInterval> | undefined;
 let scanInProgress = false;
 
 /** A platform that may also show a worker conversation's run in its parent conversation. */
-type WorkflowResumePlatform = IWorkflowPlatform &
+export type WorkflowResumePlatform = IWorkflowPlatform &
   Pick<IPlatformAdapter, 'prepareBackgroundConversation'>;
+
+/** The platforms a server hosts, by platform type: the live map chat hosting and adapters add to. */
+export type WorkflowResumePlatforms = ReadonlyMap<string, WorkflowResumePlatform>;
 
 export interface WorkflowResumeDestination {
   platform: WorkflowResumePlatform;
@@ -141,6 +149,55 @@ export async function resumeWorkflowRunFromServer(
     case 'unavailable':
       return { kind: 'unavailable', reason: admission.reason };
   }
+}
+
+/** The Web chat the run was started from, told when it resumes; none for any other start. */
+async function startingWebChat(
+  run: Pick<WorkflowRun, 'parent_conversation_id'>
+): Promise<string | undefined> {
+  // Every CLI-launched run (#2008).
+  if (!run.parent_conversation_id) return undefined;
+  const parent = await conversationDb.getConversationById(run.parent_conversation_id);
+  return parent?.platform_type === 'web'
+    ? (parent.platform_conversation_id ?? undefined)
+    : undefined;
+}
+
+/**
+ * How this server continues a resume the `runResume` operation admitted: on its own host, in
+ * the conversation the run came from on any platform this server hosts (Web chat is told it
+ * resumed), or headless for a run with no conversation. A run whose platform this server does
+ * not host is not continued here; its refusal names the CLI on the host that runs it.
+ */
+export function serverContinueRun(
+  platforms: WorkflowResumePlatforms,
+  webAdapter: WebAdapter
+): RunOperationDeps['continueRun'] {
+  return async (run, actor) => {
+    // Child worktrees belong to whoever resumed; credentials stay those of the run's starter.
+    const outcome = await resumeWorkflowRunFromServer(
+      createSqlWorkflowHost(),
+      run,
+      actor.kind === 'user' ? actor.userId : undefined,
+      await workflowResumeTargetForRun(run, platforms),
+      checkedResumeCursor(run)
+    );
+    if (outcome.kind === 'refused')
+      return { ok: false, refusal: resumeStateRefusal(outcome.refusal) };
+    if (outcome.kind === 'unavailable')
+      return { ok: false, refusal: notContinuableHere(run.id, outcome.reason) };
+    log.info({ runId: run.id, workflowName: run.workflow_name }, 'workflow_run_resumed');
+    const webChat = await startingWebChat(run);
+    if (webChat !== undefined) {
+      // The run continues whether or not its chat can be told.
+      await webAdapter
+        .sendNotice(webChat, `▶️ **Resuming** workflow \`${run.workflow_name}\`.`)
+        .catch((err: unknown) => {
+          log.warn({ err, runId: run.id }, 'workflow_run_resume_notice_failed');
+        });
+    }
+    return { ok: true };
+  };
 }
 
 /**
@@ -291,18 +348,32 @@ async function admitFromServer(
   return admission;
 }
 
-/** The server owns cadence and overlap; independent hosts compete through the engine CAS. */
+export interface WorkflowContinuationSchedulerOptions {
+  /** Continue due runs on each tick. Absent under `archon serve --no-wake`: this server then continues no run and writes no watch waker record. */
+  wake?: { host: WorkflowHost; resolveDestination?: WorkflowResumeDestinationResolver };
+  /** The server's other per-tick work, which runs whether or not this server wakes. */
+  onTick?: () => void;
+}
+
+/**
+ * The server owns the tick's cadence and overlap. The wake pass is one of the tick's jobs and
+ * optional; independent hosts that wake compete for a run through the engine CAS.
+ */
 export function startWorkflowContinuationScheduler(
-  host: WorkflowHost,
-  resolveDestination: WorkflowResumeDestinationResolver = async () => ({ kind: 'headless' }),
-  onTick?: () => void
+  options: WorkflowContinuationSchedulerOptions
 ): void {
   if (continuationScheduler !== undefined) return;
+  const { wake, onTick } = options;
   const tick = (): void => {
-    if (!scanInProgress) {
+    if (wake && !scanInProgress) {
       scanInProgress = true;
-      void wakeDueWorkflowContinuations(host.deps.store, new Date(), (run, cursor) =>
-        admitFromServer(host, run, resolveDestination, cursor)
+      void wakeDueWorkflowContinuations(wake.host.deps.store, new Date(), (run, cursor) =>
+        admitFromServer(
+          wake.host,
+          run,
+          wake.resolveDestination ?? (async () => ({ kind: 'headless' })),
+          cursor
+        )
       )
         .then(
           outcomes =>

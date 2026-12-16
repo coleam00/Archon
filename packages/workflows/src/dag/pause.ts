@@ -1,31 +1,22 @@
 import { WorkflowExecutionHandoffError } from '../engine-port';
 import type { NodeExecutionResult } from '../node-record-serialization';
-import { randomUUID } from 'node:crypto';
 import type { IWorkflowPlatform, WorkflowDeps } from '../deps';
-import { getWorkflowEventEmitter } from '../event-emitter';
 import { safeSendMessage } from '../platform-messages';
 import type {
-  ApprovalContext,
   WorkflowWaitContext,
   WorkflowRunStatus,
   WorkflowExecutionResult,
   WorkflowRun,
 } from '../schemas';
-import {
-  isApprovalContext,
-  isWorkflowWaitContext,
-  type BodySessionCursorAncestry,
-} from '../schemas';
-import type { GatePauseEventInput } from '../store';
-import { executionClaim, WorkflowRunPauseConflictError } from '../store';
+import { isWorkflowWaitContext, type BodySessionCursorAncestry } from '../schemas';
+import type { WorkflowWaitPause } from '../store';
+import { executionClaim } from '../store';
 import { getLog } from './log';
 import { type RunLayersContext } from './run-context';
 
 export interface ContainerPauseReceipt {
   kind: 'container_pause';
-  pause:
-    | { kind: 'gate'; context: ApprovalContext }
-    | { kind: 'wait'; context: WorkflowWaitContext };
+  pause: { kind: 'wait'; context: WorkflowWaitContext };
 }
 
 export async function readPublishedContainerPause(
@@ -69,10 +60,6 @@ function sameContainerPause(
   )
     return false;
   const { pause } = receipt;
-  if (pause.kind === 'gate') {
-    const current = currentRun.metadata.approval;
-    return isApprovalContext(current) && current.pauseId === pause.context.pauseId;
-  }
   const current = currentRun.metadata.wait;
   return isWorkflowWaitContext(current) && current.pauseId === pause.context.pauseId;
 }
@@ -183,76 +170,32 @@ export async function statusAfterPauseFailure(
 }
 
 /**
- * A same-run gate that loses the running-to-paused CAS stays unfinished for resume.
- * External stops retain ownership of terminal state; other store failures propagate.
- * Write-back requires a successful pause before its apply/teardown path can proceed.
- * `event` commits with the pause, so every gate pause reaches the event feed the
- * attention watch follows. Returns the persisted context, including its minted
- * `pauseId`; undefined when the gate did not pause.
+ * Pause a running run on a wait. A run that is no longer running when the write lands was
+ * stopped or paused from outside, and that transition stands: this returns false and the
+ * node stays unfinished. A failed write on a run that is still running propagates. A pause
+ * inside a container execution records its receipt on `boundary`.
  */
-export async function pauseGateRespectingExternalTransition(
+export async function pauseWaitRespectingExternalTransition(
   deps: WorkflowDeps,
   runId: string,
-  approvalContext: ApprovalContext,
-  options: {
-    event: GatePauseEventInput;
-    extraMetadata?: Record<string, unknown>;
-    failClosed?: boolean;
-    boundary?: ContainerPauseBoundary;
-  }
-): Promise<ApprovalContext | undefined> {
-  const { extraMetadata, failClosed = false } = options;
-  approvalContext = { ...approvalContext, pauseId: randomUUID() };
+  wait: WorkflowWaitContext,
+  pause: WorkflowWaitPause,
+  boundary: ContainerPauseBoundary | undefined
+): Promise<boolean> {
   try {
-    await deps.store.pauseWorkflowRun(runId, approvalContext, extraMetadata, options.event);
-  } catch (pauseErr) {
-    if (failClosed || !(pauseErr instanceof WorkflowRunPauseConflictError)) throw pauseErr;
-    return recoverGatePauseConflict(deps, runId, approvalContext, pauseErr);
-  }
-  if (options.boundary !== undefined) {
-    options.boundary.receipt = {
-      kind: 'container_pause',
-      pause: { kind: 'gate', context: approvalContext },
-    };
-  }
-  getWorkflowEventEmitter().emit({
-    type: 'approval_pending',
-    runId,
-    nodeId: approvalContext.nodeId,
-    message: approvalContext.message,
-    decisions: approvalContext.decisions,
-    pauseId: approvalContext.pauseId,
-  });
-  return approvalContext;
-}
-
-async function recoverGatePauseConflict(
-  deps: WorkflowDeps,
-  runId: string,
-  approvalContext: ApprovalContext,
-  pauseErr: WorkflowRunPauseConflictError
-): Promise<undefined> {
-  const status = await statusAfterPauseFailure(deps.store, runId, pauseErr);
-  if (status === 'running' || status === 'pending') throw pauseErr;
-  if (status === 'paused') {
-    const run = await deps.store.getWorkflowRun(runId);
-    const active = run?.metadata?.approval;
-    if (
-      !isApprovalContext(active) ||
-      (active.nodeId === approvalContext.nodeId && active.bodyGateId === approvalContext.bodyGateId)
-    )
-      throw pauseErr;
-    getLog().info(
-      { workflowRunId: runId, nodeId: approvalContext.nodeId, activeNodeId: active.nodeId },
-      'dag.gate_deferred'
+    await deps.store.pauseWorkflowRunForWait(runId, wait, pause);
+  } catch (pauseError) {
+    const status = await statusAfterPauseFailure(deps.store, runId, pauseError);
+    if (status === 'running') throw pauseError;
+    getLog().warn(
+      { workflowRunId: runId, nodeId: wait.nodeId, status: status ?? 'deleted' },
+      'dag.wait_pause_skipped_external_transition'
     );
-    return undefined;
+    return false;
   }
-  getLog().warn(
-    { workflowRunId: runId, status, err: pauseErr as Error },
-    'dag.gate_pause_skipped_external_transition'
-  );
-  return undefined;
+  if (boundary !== undefined)
+    boundary.receipt = { kind: 'container_pause', pause: { kind: 'wait', context: wait } };
+  return true;
 }
 
 export function snapshotBodySessionCursorAncestry(

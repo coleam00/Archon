@@ -19,13 +19,6 @@ import { providerSlotWaitEventDataSchema } from '../schemas/workflow-event';
 
 export const PROVIDER_SLOT_WAIT_EVENT_TYPE = 'provider_slot_wait';
 
-export const NODE_LIFECYCLE_EVENT_TYPES = [
-  ...Object.values(NODE_EXECUTION_EVENT_TYPES),
-  NODE_REPLAY_EVENT_TYPES.replayed,
-] as const;
-
-export type NodeLifecycleEventType = (typeof NODE_LIFECYCLE_EVENT_TYPES)[number];
-
 /** Node state writes must remain durable, including resume-cache invalidations. */
 export const NODE_STATE_EVENT_TYPES = [
   ...Object.values(NODE_EXECUTION_EVENT_TYPES),
@@ -79,7 +72,7 @@ export interface QueuedNode {
 
 /**
  * Fold one event into `queued` (step to provider): a `provider_slot_wait` that is `waiting`
- * queues its step, and its `admitted`, or any lifecycle event of the step, unqueues it. Read
+ * queues its step, and its `admitted`, or any node-state event of the step, unqueues it. Read
  * with the active set from `foldActiveNodeIds`, so a wait left by an ended node never counts.
  */
 export function foldQueuedNodes(
@@ -90,8 +83,7 @@ export function foldQueuedNodes(
 ): void {
   if (!stepName) return;
   if (eventType !== PROVIDER_SLOT_WAIT_EVENT_TYPE) {
-    if ((NODE_LIFECYCLE_EVENT_TYPES as readonly string[]).includes(eventType))
-      queued.delete(stepName);
+    if (NODE_STATE_EVENT_TYPES.some(type => type === eventType)) queued.delete(stepName);
     return;
   }
   // A state a newer binary added is not one this build can place; it leaves the step as it was.
@@ -214,8 +206,8 @@ export const WORKFLOW_EVENT_TYPES = [
   'container_stopped',
   'container_resumed',
   'container_destroyed',
-  // Container write-back gate (Phase C): the finished run's overlay diff is
-  // requested (paused for approval), then applied to / discarded from the live root.
+  // Container write-back (Phase C): the finished run's overlay diff is requested
+  // (paused at the write-back wait), then applied to / discarded from the live root.
   'writeback_requested',
   'writeback_applied',
   'writeback_discarded',
@@ -311,24 +303,3 @@ export type NodeStateEventInput = SerializedNodeEvent;
 export type ObservabilityEventInput = WorkflowEventInput<
   Exclude<WorkflowEventType, DurableWorkflowEventType>
 >;
-
-/**
- * The event a gate pause commits with its write, so the pause reaches the event feed: the
- * gate node's `node_suspended`, or the container write-back gate's `writeback_requested`.
- */
-export type GatePauseEventInput = NodeStateEventInput | WorkflowEventInput<'writeback_requested'>;
-
-/**
- * An audit event written atomically with a gate resolution (#2146). The winning
- * resolver inserts these in the SAME transaction as the resolution UPDATE, so a
- * failed event write rolls the resolution back — a resolved gate can never be
- * left with no audit trail, which the fast-path guard would then wrongly block
- * from retrying. `workflow_run_id` is supplied by the CAS function.
- */
-export type GateResolutionEvent =
-  | Omit<NodeStateEventInput, 'workflow_run_id'>
-  | {
-      event_type: Exclude<WorkflowEventType, NodeStateEventInput['event_type']>;
-      step_name: string;
-      data: Record<string, unknown>;
-    };

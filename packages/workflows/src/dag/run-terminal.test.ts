@@ -25,6 +25,7 @@ import { executeDagWorkflow } from '../dag-executor';
 import { ParentStatusReadError } from '../parent-status-read';
 import { getWorkflowEventEmitter, type WorkflowEmitterEvent } from '../event-emitter';
 import type { DagNode, ExecNode, WorkflowRun } from '../schemas';
+import type { OffBranch } from '../schemas/start-checkout';
 
 describe('executeDagWorkflow -- final status derivation', () => {
   // Invariant: if ANY non-skipped node has failed status, the run must be
@@ -49,6 +50,7 @@ describe('executeDagWorkflow -- final status derivation', () => {
     mockGetAgentProviderDag.mockImplementation(() => ({
       sendQuery: mockSendQueryDag,
       checkCredential: async () => ({ state: 'not_checked' as const, source: 'native' as const }),
+      listModels: async () => ({ state: 'unsupported' as const }),
       getType: () => 'claude',
       getCapabilities: mockClaudeCapabilities,
     }));
@@ -165,6 +167,7 @@ describe('executeDagWorkflow -- terminal reasons and failure kinds', () => {
     mockGetAgentProviderDag.mockImplementation(() => ({
       sendQuery: mockSendQueryDag,
       checkCredential: async () => ({ state: 'not_checked' as const, source: 'native' as const }),
+      listModels: async () => ({ state: 'unsupported' as const }),
       getType: () => 'claude',
       getCapabilities: mockClaudeCapabilities,
     }));
@@ -339,7 +342,7 @@ describe('executeDagWorkflow -- terminal reasons and failure kinds', () => {
       {
         id: 'my-loop',
         kind: 'loop',
-        loop: { fresh_context: false, prompt: 'Do task.', until: 'COMPLETE', max_iterations: 2 },
+        loop: { fresh_context: false, prompt: 'Do task.', until_bash: 'false', max_iterations: 2 },
       },
     ]);
     expect(failureKinds).toEqual({ 'my-loop': 'max_iterations' });
@@ -498,6 +501,7 @@ describe('executeDagWorkflow -- side effects survive a failed terminal write', (
     mockGetAgentProviderDag.mockImplementation(() => ({
       sendQuery: mockSendQueryDag,
       checkCredential: async () => ({ state: 'not_checked' as const, source: 'native' as const }),
+      listModels: async () => ({ state: 'unsupported' as const }),
       getType: () => 'claude',
       getCapabilities: mockClaudeCapabilities,
     }));
@@ -510,7 +514,7 @@ describe('executeDagWorkflow -- side effects survive a failed terminal write', (
             id: 'grp',
             kind: 'loop_group',
             loop_group: {
-              until: 'DONE',
+              until_bash: 'false',
               max_iterations: 2,
               fresh_context: false,
               nodes: [
@@ -581,7 +585,7 @@ describe('executeDagWorkflow -- side effects survive a failed terminal write', (
       });
       mockSendQueryDag.mockClear();
       mockSendQueryDag.mockImplementation(async function* () {
-        yield { type: 'agent_message_chunk', text: '<promise>DONE</promise>' };
+        yield { type: 'agent_message_chunk', text: 'DONE' };
         yield {
           type: 'result',
           sessionId: 'completion-test',
@@ -592,6 +596,7 @@ describe('executeDagWorkflow -- side effects survive a failed terminal write', (
       mockGetAgentProviderDag.mockImplementation(() => ({
         sendQuery: mockSendQueryDag,
         checkCredential: async () => ({ state: 'not_checked' as const, source: 'native' as const }),
+        listModels: async () => ({ state: 'unsupported' as const }),
         getType: () => 'claude',
         getCapabilities: mockClaudeCapabilities,
       }));
@@ -605,7 +610,7 @@ describe('executeDagWorkflow -- side effects survive a failed terminal write', (
                 kind: 'loop',
                 loop: {
                   prompt: 'finish once',
-                  until: 'DONE',
+                  until_bash: 'true',
                   max_iterations: 3,
                   fresh_context: false,
                 },
@@ -864,5 +869,98 @@ describe('executeDagWorkflow -- completed run worktree release', () => {
     expect(order).toEqual(['complete']);
     expect(store.failWorkflowRun).not.toHaveBeenCalled();
     expect(store.completeWorkflowRun.mock.calls[0]?.[2]).not.toHaveProperty('worktree_disposition');
+  });
+});
+
+describe('executeDagWorkflow -- a run that ends off its branch', () => {
+  let testDir: string;
+
+  beforeEach(async () => {
+    testDir = join(
+      tmpdir(),
+      `dag-branch-test-${Date.now()}-${Math.random().toString(36).slice(2)}`
+    );
+    await mkdir(testDir, { recursive: true });
+  });
+
+  afterEach(async () => {
+    await removeTempTree(testDir);
+  });
+
+  async function end(
+    endedOffBranch: (run: WorkflowRun) => Promise<OffBranch | undefined>,
+    mutatesCheckout?: false
+  ): Promise<{ store: MockWorkflowStore; calls: number; starts: number }> {
+    let calls = 0;
+    let starts = 0;
+    const mockDeps = createMockDeps();
+    const deps: MockWorkflowDeps<MockWorkflowStore> = {
+      ...mockDeps,
+      endedOffBranch: async run => {
+        calls++;
+        return endedOffBranch(run);
+      },
+      runEndedStarts: async () => {
+        starts++;
+        return { receipts: [], linked: [], unread: [] };
+      },
+    };
+    await executeDagWorkflow(
+      dagOptions({
+        deps,
+        platform: createMockPlatform(),
+        conversationId: 'conv-branch',
+        cwd: testDir,
+        workflow: {
+          name: 'branch-test',
+          nodes: [{ id: 'only', kind: 'exec', runtime: 'sh', script: 'echo done' }],
+          ...(mutatesCheckout === false ? { mutates_checkout: false } : {}),
+        },
+        workflowRun: makeWorkflowRun('branch-run-id'),
+      })
+    );
+    return { store: mockDeps.store, calls, starts };
+  }
+
+  it('fails the run naming both branches, before anything is handed on', async () => {
+    const { store, starts } = await end(async () => ({
+      path: '/wt',
+      branch: 'archon/task-1',
+      current: 'work',
+    }));
+
+    expect(store.completeWorkflowRun).not.toHaveBeenCalled();
+    expect(starts).toBe(0);
+    expect(store.failWorkflowRun).toHaveBeenCalledWith(
+      'branch-run-id',
+      expect.stringMatching(/'work'.*'archon\/task-1'/),
+      expect.objectContaining({ exitReason: 'checkout_off_branch' })
+    );
+  });
+
+  it('completes a run that ended on its branch', async () => {
+    const { store, starts } = await end(async () => undefined);
+
+    expect(store.failWorkflowRun).not.toHaveBeenCalled();
+    expect(store.completeWorkflowRun).toHaveBeenCalledTimes(1);
+    expect(starts).toBe(1);
+  });
+
+  it('does not check a run that declares it does not change its checkout', async () => {
+    const { store, calls } = await end(async () => {
+      throw new Error('not called');
+    }, false);
+
+    expect(calls).toBe(0);
+    expect(store.completeWorkflowRun).toHaveBeenCalledTimes(1);
+  });
+
+  it('completes a run whose checkout cannot be read; the next start refuses it', async () => {
+    const { store } = await end(async () => {
+      throw new Error('fatal: not a git repository');
+    });
+
+    expect(store.failWorkflowRun).not.toHaveBeenCalled();
+    expect(store.completeWorkflowRun).toHaveBeenCalledTimes(1);
   });
 });

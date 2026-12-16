@@ -135,11 +135,30 @@ export const checksSettledEventSchema = z.object({
 });
 
 /**
+ * The checks on the head of `branch` have settled: none is still pending, the checks the
+ * branch requires included, counting only the checks the branch's pushes ran. `revision` is
+ * the head that was read, whatever commit it is. No forge sends this; a source builds it from
+ * a read of the branch's head for a wait about the branch, so it is observed, never received.
+ * Such a wait waits for green, so a source may deliver only a green head. It names no subject.
+ */
+export const branchChecksSettledEventSchema = z.object({
+  kind: z.literal('branch.checks.settled'),
+  action: z.literal('settled'),
+  repo: repoRefSchema,
+  branch: z.string().min(1),
+  revision: gitObjectIdSchema,
+  result: settledChecksResultSchema,
+});
+
+/**
  * Whether no forge sends events of `kind`: a source builds them from what it reads, so only
  * a source that observes delivers them.
  */
 export function isObservedOnlyEvent(kind: string): boolean {
-  return kind === checksSettledEventSchema.shape.kind.value;
+  return (
+    kind === checksSettledEventSchema.shape.kind.value ||
+    kind === branchChecksSettledEventSchema.shape.kind.value
+  );
 }
 
 export const forgeEventSchema = z.discriminatedUnion('kind', [
@@ -150,6 +169,7 @@ export const forgeEventSchema = z.discriminatedUnion('kind', [
   reviewChangedEventSchema,
   checkChangedEventSchema,
   checksSettledEventSchema,
+  branchChecksSettledEventSchema,
 ]);
 export type ForgeEvent = z.infer<typeof forgeEventSchema>;
 

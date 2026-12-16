@@ -5,7 +5,6 @@ import { STEP_IDLE_TIMEOUT_MS } from '../../../utils/idle-timeout';
 import { substituteWorkflowVariables } from '../../../workflow-variables';
 import { writeInvocationListings, type InvocationListings } from '../../../invocation-listings';
 import { getWorkflowEventEmitter } from '../../../event-emitter';
-import { stripCompletionTags } from '../../../executor-shared';
 import { safeSendMessage } from '../../../platform-messages';
 import { sumTokenUsage } from '../../usage';
 import { resolveRunInputs, nodeTemplateReferences } from '../../references';
@@ -175,7 +174,7 @@ async function runIterationAttempt(
   try {
     // Substitution throws on a referenced but empty variable such as $BASE_BRANCH; that
     // fails the iteration like any other attempt failure, before a provider is called.
-    const prompt = attemptPrompt(run, state, i, listings);
+    const prompt = attemptPrompt(run, state, listings);
     state.providerCalled = true;
     const pc = iterationTurn(run, i, iterationStart, resumeSessionId);
     verdict = await runAgentTurn(pc, turn, prompt, {
@@ -301,7 +300,6 @@ function iterationTurn(
     attemptEvents: run.attemptEvents,
     nodeContext: run.msgContext,
     streamingMode: ctx.platform.getStreamingMode() === 'stream' ? 'stream' : 'silent',
-    presentText: text => stripCompletionTags(text, node.loop.until),
     abortController,
     idleTimeoutMs: node.idle_timeout ?? STEP_IDLE_TIMEOUT_MS,
     statusCheckAt: 0,
@@ -337,17 +335,10 @@ function iterationTurn(
 }
 
 /** The prompt one attempt sends: the iteration's template. */
-function attemptPrompt(
-  run: LoopRun,
-  state: LoopState,
-  i: number,
-  listings: InvocationListings
-): string {
+function attemptPrompt(run: LoopRun, state: LoopState, listings: InvocationListings): string {
   const { ctx } = run;
   // Build prompt — substituteWorkflowVariables throws if $BASE_BRANCH referenced but empty
-  // Pass loopUserInput on the first resumed iteration; '' on all others (non-interactive
-  // or subsequent iterations) so $LOOP_USER_INPUT substitutes to empty string explicitly.
-  // $LOOP_PREV_OUTPUT carries the previous iteration's cleaned output and is empty on
+  // $LOOP_PREV_OUTPUT carries the previous iteration's output and is empty on
   // the first iteration (no prior output exists).
   const { prompt } = substituteWorkflowVariables(
     run.promptTemplate,
@@ -357,8 +348,6 @@ function attemptPrompt(
     ctx.baseBranch,
     ctx.docsDir,
     ctx.issueContext,
-    i === run.resume.startIteration ? run.resume.userInput : '',
-    undefined, // rejectionReason
     state.lastOutput,
     {
       stateDir: ctx.stateDir,

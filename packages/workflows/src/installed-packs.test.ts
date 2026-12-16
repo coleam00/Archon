@@ -822,6 +822,52 @@ describe('a pack folder given as the source', () => {
   const flow = (name: string): string =>
     `name: ${name}\ndescription: d\nnodes:\n  - id: a\n    bash: echo ${name}\n`;
 
+  test('keys grouped workflows by path, so groups may reuse a file name, locally and installed (#7302)', async () => {
+    const grouped: PackFixture = {
+      id: 'acme/packs/grouped-kit',
+      name: 'grouped-kit',
+      commit: COMMIT_A,
+      entrypoints: { main: 'flows/main/main.yaml' },
+      files: {
+        '.pack/pack.yaml': 'groups: [flows, steps]\n',
+        'flows/main/main.yaml':
+          'name: main\ndescription: d\nnodes:\n  - id: a\n    include: step-a\n',
+        'steps/a/main.yaml': flow('step-a'),
+      },
+    };
+    await install(grouped);
+    const dir = join(dirname(project), 'grouped-kit-checkout');
+    for (const [path, content] of Object.entries({
+      ...grouped.files,
+      'archon-plugin.json': JSON.stringify({
+        schemaVersion: 1,
+        kind: 'workflow-pack',
+        name: 'grouped-kit',
+        description: 'fixture pack',
+        entrypoints: grouped.entrypoints,
+      }),
+    })) {
+      await mkdir(dirname(join(dir, path)), { recursive: true });
+      await writeFile(join(dir, path), content);
+    }
+
+    const { workflows, errors } = await discoverFrom(dir);
+    expect(errors).toEqual([]);
+    const names = workflows.map(entry => entry.workflow.name);
+    expect(names).toEqual(expect.arrayContaining(['main', 'step-a', 'acme/grouped-kit:main']));
+    const local = workflows.find(entry => entry.workflow.name === 'main')?.workflow;
+    expect(local?.nodes.map(node => node.id)).toEqual(['a__a']);
+  });
+
+  test('reports a declared entrypoint the pack does not load, as installing would', async () => {
+    const folder = await rawPackFolder('gap-kit', { 'two/workflow.yaml': flow('two') });
+    const live = await discoverFrom(folder);
+    expect(live.workflows.map(entry => entry.workflow.name)).toContain('two');
+    expect(live.errors).toContainEqual(
+      expect.objectContaining({ filename: 'one/workflow.yaml', errorType: 'validation_error' })
+    );
+  });
+
   test('two workflow files with one filename fail live as they fail from the capture', async () => {
     const folder = await rawPackFolder('twin-kit', {
       'one/workflow.yaml': flow('one'),

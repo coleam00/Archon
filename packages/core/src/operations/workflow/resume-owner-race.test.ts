@@ -35,7 +35,7 @@ test('a run another host just resumed is refused, not resumed a second time', as
   };
   const operations = createWorkflowOperations({
     getUserRole: async () => undefined,
-    store: { ...store, deleteWorkflowRun: unused },
+    store,
     hostStore: { isolation: {} as IIsolationStore },
     requestDetachedRunStop: unused,
     isRunOwnedByThisProcess,

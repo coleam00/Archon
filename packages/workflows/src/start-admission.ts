@@ -220,7 +220,7 @@ export function storedBlocker(held: StartHeldBy | null): ResourceBlocker | null 
  * The status a held binding start's request records under its binding's `overlap`. `skip`
  * refuses the start, except when a provider's usage limit is what holds it: that clears by
  * itself at a recorded reset, so the request queues in its place and the first drain after the
- * reset admits it, rather than waiting for a fire that may not come.
+ * reset decides it again, rather than waiting for a fire that may not come.
  */
 export function heldRequestStatus(
   held: StartHeldBy,

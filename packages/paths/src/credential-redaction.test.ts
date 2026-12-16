@@ -1,7 +1,19 @@
 import { afterEach, describe, expect, it } from 'bun:test';
-import { redactCredentialValues, redactLogLine, registerSecret } from './credential-redaction';
+import {
+  redactCredentialText,
+  redactCredentialValues,
+  redactLogLine,
+  registerSecret,
+} from './credential-redaction';
 
-const ENV_KEYS = ['GH_TOKEN', 'GITLAB_TOKEN', 'GITEA_TOKEN', 'SHORT_TOKEN', 'DB_PASSWORD'] as const;
+const ENV_KEYS = [
+  'GH_TOKEN',
+  'GH_ENTERPRISE_TOKEN',
+  'GITLAB_TOKEN',
+  'GITEA_TOKEN',
+  'SHORT_TOKEN',
+  'DB_PASSWORD',
+] as const;
 const savedEnv = Object.fromEntries(ENV_KEYS.map(key => [key, process.env[key]]));
 
 afterEach(() => {
@@ -56,6 +68,42 @@ describe('redactCredentialValues', () => {
   });
 });
 
+describe('redactCredentialText', () => {
+  it('masks a secret-named env value, an installation token and a URL login', () => {
+    process.env.GH_ENTERPRISE_TOKEN = 'entsecret123';
+    expect(
+      redactCredentialText(
+        'failed with entsecret123 and ghs_ABCDEF at https://tok123@github.com/o/r.git'
+      )
+    ).toBe('failed with [REDACTED] and [REDACTED] at https://***@github.com/o/r.git');
+  });
+
+  it('leaves a remote without credentials and plain text as written', () => {
+    for (const text of ['https://github.com/o/r.git', 'nothing secret here']) {
+      expect(redactCredentialText(text)).toBe(text);
+    }
+  });
+
+  it('masks a password holding a `#`', () => {
+    const masked = redactCredentialText('clone https://user:a#secret@git.example/acme/app failed');
+    expect(masked).toBe('clone https://*** failed');
+  });
+
+  it('masks the values a caller passes, after the URLs', () => {
+    expect(
+      redactCredentialText('clone https://clone-user:clone-pass@git.example/a as clone-user', {
+        values: ['clone-user', 'clone-pass'],
+      })
+    ).toBe('clone https://***@git.example/a as [REDACTED]');
+  });
+
+  it('reads the URL before a secret equal to its scheme is replaced', () => {
+    process.env.SHORT_TOKEN = 'https';
+    const masked = redactCredentialText('clone https://user:p/wsecret@git.example/acme/app');
+    expect(masked).toBe('clone [REDACTED]://***@git.example/acme/app');
+  });
+});
+
 describe('redactLogLine', () => {
   it('keeps the line valid JSON when a secret matches a number or an escape', () => {
     process.env.DB_PASSWORD = '12345678';
@@ -82,6 +130,11 @@ describe('redactLogLine', () => {
     const masked = redactLogLine(line);
     expect(masked.includes('word-123')).toBe(false);
     expect(JSON.parse(masked)).toEqual({ msg: 'payload {"p":"[REDACTED]"}' });
+  });
+
+  it('masks an installation token when it is the only secret on the line', () => {
+    const line = `${JSON.stringify({ msg: 'failed with ghs_ABCDEF' })}\n`;
+    expect(JSON.parse(redactLogLine(line))).toEqual({ msg: 'failed with [REDACTED]' });
   });
 
   it('returns a line without secrets unchanged', () => {

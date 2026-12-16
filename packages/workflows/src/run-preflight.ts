@@ -326,9 +326,9 @@ export function userAiPrefsRefusals(
       aiProfile,
       persistSessions: false,
     },
-    ({ invoked, resolved }) => {
+    ({ node, resolved }) => {
       if (!resolved.ok && resolved.error instanceof UserAiPrefsError) {
-        refusals.push({ nodeId: invoked.id, error: resolved.error });
+        refusals.push({ nodeId: node.id, error: resolved.error });
       }
     }
   );
@@ -459,15 +459,15 @@ export function collectRunCredentialRequirements(
       providers,
       persistSessions: false,
     },
-    ({ invoked, resolved }) => {
+    ({ node, resolved }) => {
       if (!resolved.ok) throw resolved.error;
       const { provider, model } = resolved.resolution;
       // A group calls no provider itself, and only a group resolves without one.
-      if (invoked.kind === 'loop_group' || provider === undefined) return;
-      requirements.set(JSON.stringify([provider, model, invoked.settingSources]), {
+      if (node.kind === 'loop_group' || provider === undefined) return;
+      requirements.set(JSON.stringify([provider, model, node.settingSources]), {
         provider,
         model,
-        ...(invoked.settingSources !== undefined ? { settingSources: invoked.settingSources } : {}),
+        ...(node.settingSources !== undefined ? { settingSources: node.settingSources } : {}),
         vendor: requireProvider(providers, provider).credentials.vendorFor(model),
       });
     }

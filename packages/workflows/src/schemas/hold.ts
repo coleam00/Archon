@@ -1,5 +1,5 @@
 /**
- * Holds (`archon hold set|allow|lift`): what keeps a new run from starting.
+ * Holds (`archon hold set|allow|withdraw`): what keeps a new run from starting.
  *
  * A hold has a scope: the install, one project, or one item, which also covers every item
  * `part_of` it through active links, at any depth. An allow on a project or item is an
@@ -23,20 +23,20 @@ export const holdScopeSchema = z.discriminatedUnion('scope', [
 export type HoldScope = z.infer<typeof holdScopeSchema>;
 
 // No `meta({ id })` here: an id makes JSON Schema readers emit `$defs`, which the script API
-// type generator does not read. The server names these for OpenAPI (`api.items.ts`).
-/** A hold on the install, a project or an item: no new run starts under it until it is lifted, unless an allow excepts it. */
+// type generator does not read. The hold operations' declarations name the results for OpenAPI.
+/** A hold on the install, a project or an item: no new run starts under it until it is withdrawn, unless an allow excepts it. */
 export const holdSchema = z.object({
   /** `install` for the install hold, else the hold's own id. */
   id: z.string(),
   target: holdScopeSchema,
-  /** The CLI identity that set it. */
+  /** Who set it: the name an operator declared, a user's id, or the surface it came through. */
   setBy: z.string(),
   setAt: z.string().datetime(),
   reason: z.string().nullable(),
 });
 export type Hold = z.infer<typeof holdSchema>;
 
-/** An exception for a project or item (and the items part_of it) to one broader hold; it ends when that hold is lifted. */
+/** An exception for a project or item (and the items part_of it) to one broader hold; it ends when that hold is withdrawn. */
 export const holdAllowSchema = z.object({
   target: z.discriminatedUnion('scope', [
     z.object({ scope: z.literal('project'), projectKey: z.string() }),
@@ -45,7 +45,7 @@ export const holdAllowSchema = z.object({
   setBy: z.string(),
   setAt: z.string().datetime(),
   reason: z.string().nullable(),
-  /** The broader hold this allow excepts; the allow ends when that hold is lifted. */
+  /** The broader hold this allow excepts; the allow ends when that hold is withdrawn. */
   excepts: holdSchema,
 });
 export type HoldAllow = z.infer<typeof holdAllowSchema>;
@@ -57,7 +57,7 @@ export const holdsSchema = z.object({
 });
 export type Holds = z.infer<typeof holdsSchema>;
 
-/** A scope an operator names to set, allow or lift: an item by its key in its project. */
+/** A scope an operator names to set, allow or withdraw: an item by its key in its project. */
 export type HoldTarget =
   | { scope: 'install' }
   | { scope: 'project'; projectKey: string }
@@ -111,6 +111,13 @@ export function describeHoldScope(target: HoldScope | HoldAllow['target']): stri
   return `item ${target.item.key}`;
 }
 
+/** How an operator's target reads: `the install`, `project <key>`, `item <key> in project <key>`. */
+export function describeHoldTarget(target: HoldTarget): string {
+  if (target.scope === 'install') return 'the install';
+  if (target.scope === 'project') return `project ${target.projectKey}`;
+  return `item ${target.key} in project ${target.projectKey}`;
+}
+
 /** `the hold on project sasha (set by x at t: reason)`. */
 export function describeHold(hold: Hold): string {
   const reason = hold.reason === null ? '' : `: ${hold.reason}`;
@@ -121,3 +128,34 @@ export function describeHold(hold: Hold): string {
 export function describeHolds(holds: readonly Hold[]): string {
   return holds.map(describeHold).join('; ');
 }
+
+/**
+ * A start waiting to start, oldest first, with the holds that keep it now (`holds`, empty when
+ * none does). `trigger` is a receipt binding not yet prepared: its workflow source, project and
+ * item are resolved, and admission or its `overlap` decides it, only once no hold keeps it.
+ * `queued` is a request waiting for capacity, its item, its checkout or a hold. `workflow`,
+ * `cwd` and `itemKey` are null when the stored intent does not read.
+ */
+export const heldStartSchema = z.discriminatedUnion('kind', [
+  z.object({
+    kind: z.literal('trigger'),
+    holds: z.array(holdSchema),
+    receiptId: z.string(),
+    bindingId: z.string(),
+    hostId: z.string().nullable(),
+    workflow: z.string().nullable(),
+    cwd: z.string().nullable(),
+    itemKey: z.string().nullable(),
+    receivedAt: z.string(),
+  }),
+  z.object({
+    kind: z.literal('queued'),
+    holds: z.array(holdSchema),
+    requestId: z.string(),
+    hostId: z.string(),
+    resource: z.string(),
+    workflow: z.string().nullable(),
+    queuedAt: z.string(),
+  }),
+]);
+export type HeldStart = z.infer<typeof heldStartSchema>;

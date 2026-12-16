@@ -1053,6 +1053,10 @@ describe('POST /api/workflows/:name/run', () => {
     [{ docsPath: 'handbook' }, "Unknown run config key 'docsPath'"],
     [{ docs: { unexpected: true } }, "Unknown run config key 'docs.unexpected'"],
     [{ env: { TOKEN: 7 } }, "Invalid run config at 'envVars.TOKEN'"],
+    [
+      { workflows: { quotaMaxAttempts: 2 } },
+      "Invalid run config at 'workflows': workflows.quotaMaxAttempts has been removed",
+    ],
   ])('raw config schema and parser refuse %j', async (config, error) => {
     expect(workflowRunLaunchConfigShape.safeParse(config).success).toBe(false);
     const { app } = makeApp();

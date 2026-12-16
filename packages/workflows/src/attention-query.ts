@@ -65,8 +65,8 @@ export function parseAttentionQueueCountBy(text: string): AttentionQueueCountBy 
 }
 
 /**
- * Parse `k=v` label assignments, for filters and label writes alike. The key ends at the
- * first `=`; the value is the rest, and may be empty. A key given twice is refused.
+ * Parse `--label k=v` filter assignments. The key ends at the first `=`; the value is the
+ * rest, and may be empty. A key given twice is refused.
  */
 export function parseAttentionLabelPairs(pairs: readonly string[]): AttentionLabels {
   const labels: AttentionLabels = {};
@@ -128,13 +128,18 @@ export function matchesAttentionLabels(
   );
 }
 
-/** True when an item is in the query's scope (`no_waker`: every one) and carries its labels. */
+/**
+ * True when an item is in the query's scope and carries its labels. An install's own items
+ * (`no_waker`, `unread_trigger_files`) are in every scope: they are about no one project.
+ */
 export function inQuery(
   item: Pick<AttentionQueueItem, 'project' | 'labels'> & { kind?: AttentionQueueItem['kind'] },
   query: AttentionQueueQuery
 ): boolean {
   return (
-    (item.kind === 'no_waker' || isInAttentionScope(item.project, query.scope)) &&
+    (item.kind === 'no_waker' ||
+      item.kind === 'unread_trigger_files' ||
+      isInAttentionScope(item.project, query.scope)) &&
     matchesAttentionLabels(item, query.labels)
   );
 }

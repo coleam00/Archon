@@ -72,6 +72,7 @@ function harness(turns: ({ resetAt?: string; rateLimited?: true } | 'ok')[]): {
       getType: () => 'claude',
       getCapabilities: () => getProviderCapabilities('claude'),
       checkCredential: async () => ({ state: 'not_checked', source: 'native' }),
+      listModels: async () => ({ state: 'unsupported' as const }),
       sendQuery: async function* (): AsyncGenerator<MessageChunk> {
         const turn = turns[calls++];
         if (turn === 'ok') {

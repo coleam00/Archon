@@ -1,0 +1,45 @@
+import { expect, test } from 'bun:test';
+import { RULING_OPERATION_TEXT } from './ruling-operation-text';
+
+const store = { getWorkflowRun: async () => null };
+const act = { via: 'cli' as const, by: null, fromRun: null };
+const ruling = {
+  kind: 'ruling' as const,
+  id: 'ruling-1',
+  text: 'Keep it behind a flag.',
+  at: '2026-12-15T10:00:00.000Z',
+  ...act,
+  withdrawn: null,
+};
+const item = { projectKey: 'acme/widgets', key: 'issue-1' };
+const unreached = [
+  {
+    phase: 'queued' as const,
+    requestId: 'request-1',
+    workflow: 'build',
+    receivedAt: '2026-12-15T10:30:00.000Z',
+  },
+];
+
+test('a record says a waiting start runs without the ruling', async () => {
+  const text = await RULING_OPERATION_TEXT.rulingRecord.text({ ruling, item, unreached }, store);
+  expect(text).toContain('runs without it:');
+  expect(text).toContain('`archon trigger withdraw request-1` stops it');
+  expect(text).not.toContain('Keep it behind a flag.');
+});
+
+test('a withdrawal says a waiting start runs with the withdrawn ruling, never without it', async () => {
+  const withdrawn = { ...ruling, withdrawn: { at: '2026-12-15T11:00:00.000Z', ...act } };
+  const text = await RULING_OPERATION_TEXT.rulingWithdraw.text(
+    { ruling: withdrawn, item, unreached },
+    store
+  );
+  expect(text).toContain('runs with the withdrawn ruling still in them:');
+  expect(text).not.toContain('runs without it');
+  expect(
+    await RULING_OPERATION_TEXT.rulingWithdraw.text(
+      { ruling: withdrawn, item, unreached: [] },
+      store
+    )
+  ).toContain('No start waiting on the item was caused while it stood.');
+});

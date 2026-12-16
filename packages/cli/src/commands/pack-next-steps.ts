@@ -1,8 +1,8 @@
 /**
  * The generated files of `archon pack bindings`, and the steps it prints that register each
- * kind: `trigger add` for a run-ended or asks-settled file unless `--apply` did, then
- * `trigger fire` and `trigger schedule install` for a timer, `trigger fire` for a fire-only
- * file, and the plugin config for an event binding.
+ * kind: `trigger add` for a run-ended or asks-settled file and `trigger schedule install` for
+ * a timer unless `--apply` did, `trigger fire` to check a timer or start a fire-only file,
+ * and the plugin config for an event binding.
  */
 import type { PackBindingKind } from '@archon/workflows/schemas/pack-bindings';
 import type { Target } from './pack-target';
@@ -38,7 +38,10 @@ function triggerAddSteps(files: readonly Generated[], heading: string, starts: s
   ];
 }
 
-/** What registers each file; an apply has registered the run-ended and asks-settled ones. */
+/**
+ * What registers each file. An apply has registered the run-ended and asks-settled ones, and
+ * its plan has scheduled each timer or printed the command that does.
+ */
 export function nextSteps(
   generated: readonly Generated[],
   target: Target,
@@ -60,10 +63,14 @@ export function nextSteps(
       ];
   const timers = generated.filter(g => g.kind === 'timer');
   const events = generated.filter(g => g.kind === 'event');
-  if (timers.length > 0) {
+  if (timers.length > 0 && applied) {
+    lines.push('', 'Timer bindings. Fire each once to check it:');
+    for (const timer of timers)
+      lines.push(`  archon trigger fire --binding ${shellQuote(timer.path)}`);
+  } else if (timers.length > 0) {
     lines.push(
       '',
-      'Timer bindings. Fire each once to check it, then schedule it. `schedule install` uses launchd on macOS, a systemd user timer on Linux and Task Scheduler on Windows; on another host it prints the command to schedule by hand:'
+      'Timer bindings. Fire each once to check it, then schedule it. `schedule install` uses launchd on macOS, a systemd user timer on Linux and Task Scheduler on Windows; on another host it prints the command to schedule by hand. `--apply --schedule` schedules them all:'
     );
     for (const timer of timers) {
       lines.push(
@@ -83,7 +90,7 @@ export function nextSteps(
   if (events.length > 0) {
     lines.push(
       '',
-      `Event bindings. Add each file's object to "bindings" in the GitHub source plugin's "config", in the file ARCHON_WEBHOOK_SOURCES names. A server starts them when its trigger host is ${target.hostId}: its ARCHON_TRIGGER_HOST, or its machine's host name when that is unset:`
+      `Event bindings. Add each file's "binding" object to "bindings" in the GitHub source plugin's "config", in the file ARCHON_WEBHOOK_SOURCES names. A server starts them when its trigger host is ${target.hostId}: its ARCHON_TRIGGER_HOST, or its machine's host name when that is unset:`
     );
     for (const event of events) lines.push(`  ${event.path}`);
   }

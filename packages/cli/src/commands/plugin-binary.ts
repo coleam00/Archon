@@ -1,7 +1,7 @@
 /**
- * Install a `forge`, `provider` or `chat` plugin: its executable comes from the
- * release assets, is checked against the release's checksums.txt and lands in the
- * plugins directory beside its receipt.
+ * Install a `forge`, `provider` or `chat` plugin: its executable and any companion
+ * files its manifest declares come from the release assets, are checked against the
+ * release's checksums.txt and land in the plugins directory beside its receipt.
  */
 import { createHash } from 'node:crypto';
 import { chmod, mkdir, writeFile } from 'node:fs/promises';
@@ -10,7 +10,8 @@ import { isDeepStrictEqual } from 'node:util';
 import {
   isMaintainedProviderPlugin,
   maintainedProviderPluginId,
-  pluginExecutableFile,
+  pluginCompanionAsset,
+  pluginInstalledFiles,
   pluginReleaseAsset,
   isBinaryReceipt,
   isProviderReceipt,
@@ -40,7 +41,9 @@ import {
   type ChatPluginDescriptor,
 } from '@archon/chat-contract/descriptor';
 import { getRegisteredProviders, maintainedDescriptors } from '@archon/providers';
+import { bunTarget } from '@archon/paths/release-asset';
 import type { PluginRef, ResolvedBinarySource } from './plugin-source';
+import { downloadVerifiedAsset, githubRelease } from '../utils/github-release';
 import { inspectChatPlugin } from '@archon/core/platforms/inspect-chat-plugin';
 import { publishPlugin } from './publish-plugin';
 import { removeUnlocked } from './unlocked-file';
@@ -51,22 +54,6 @@ import {
   stagingName,
   type PluginEnvironment,
 } from './plugin-common';
-
-async function download(url: string): Promise<Uint8Array<ArrayBuffer> | undefined> {
-  const response = await fetch(url);
-  if (response.status === 404) return undefined;
-  if (!response.ok) throw new Error(`${url} returned ${response.status}`);
-  return new Uint8Array(await response.arrayBuffer());
-}
-
-/** Reads the `sha256sum` output that release.yml publishes as checksums.txt. */
-function expectedDigest(checksums: string, asset: string): string | undefined {
-  for (const line of checksums.split('\n')) {
-    const match = /^([0-9a-f]{64}) [ *](.+?)\r?$/.exec(line);
-    if (match?.[2] === asset) return match[1];
-  }
-  return undefined;
-}
 
 async function inspectInstallableProvider(
   stagedBinary: string,
@@ -121,38 +108,47 @@ async function inspectInstallableChat(
 }
 
 interface BinaryPluginArtifact {
+  /** The file it installs as in the plugins directory. */
+  path: string;
   bytes: Uint8Array;
   sha256: string;
   label: string;
   digestSource: string;
 }
 
+/** The plugin's executable for this platform and each companion file, from the release. */
 export async function downloadBinary(
   ref: PluginRef,
   source: ResolvedBinarySource,
   env: PluginEnvironment
-): Promise<BinaryPluginArtifact> {
+): Promise<BinaryPluginArtifact[]> {
   const { tag, manifest } = source;
-  const githubUrl = env.githubUrl ?? 'https://github.com';
   const platform = env.platform ?? process.platform;
-  const bunTarget = `bun-${platform === 'win32' ? 'windows' : platform}-${env.arch ?? process.arch}`;
-  const asset = pluginReleaseAsset(manifest.executable, bunTarget);
-  const releaseUrl = `${githubUrl}/${ref.owner}/${ref.repo}/releases/download/${encodeURIComponent(tag)}`;
-  const bytes = await download(`${releaseUrl}/${asset}`);
-  if (!bytes) {
-    throw new Error(`Release ${tag} of ${ref.owner}/${ref.repo} has no ${asset} for this platform`);
+  const release = githubRelease(`${ref.owner}/${ref.repo}`, tag, env.githubUrl);
+  const [executableFile, ...companions] = pluginInstalledFiles(manifest, platform);
+  const files: [path: string, asset: string][] = [
+    [
+      executableFile,
+      pluginReleaseAsset(manifest.executable, bunTarget(platform, env.arch ?? process.arch)),
+    ],
+    ...companions.map((file): [string, string] => [
+      file,
+      pluginCompanionAsset(manifest.executable, file),
+    ]),
+  ];
+  const artifacts: BinaryPluginArtifact[] = [];
+  for (const [path, asset] of files) {
+    // Verified against checksums.txt already; the digest is what the receipt records.
+    const bytes = await downloadVerifiedAsset(release, asset);
+    artifacts.push({
+      path,
+      bytes,
+      sha256: createHash('sha256').update(bytes).digest('hex'),
+      label: asset,
+      digestSource: `checksums.txt of release ${tag}`,
+    });
   }
-  const checksums = await download(`${releaseUrl}/checksums.txt`);
-  if (!checksums)
-    throw new Error(`Release ${tag} of ${ref.owner}/${ref.repo} has no checksums.txt`);
-  const expected = expectedDigest(new TextDecoder().decode(checksums), asset);
-  if (!expected) throw new Error(`checksums.txt of release ${tag} has no entry for ${asset}`);
-  return {
-    bytes,
-    sha256: expected,
-    label: asset,
-    digestSource: `checksums.txt of release ${tag}`,
-  };
+  return artifacts;
 }
 
 export function canUpgradeProvider(
@@ -263,25 +259,44 @@ export async function installBinaryPlugin(
   broken: readonly BrokenReceipt[],
   previous: PluginReceipt | undefined,
   env: PluginEnvironment,
-  acquire: () => Promise<BinaryPluginArtifact>,
+  acquire: () => Promise<BinaryPluginArtifact[]>,
   expectedChatDescriptor?: ChatPluginDescriptor
 ): Promise<void> {
   const { tag, commit, manifest } = source;
   assertCompatible(`${ref.id}@${tag}`, manifest, env.archonVersion);
   const platform = env.platform ?? process.platform;
-  const fileName = pluginExecutableFile(manifest, platform);
-  const target = join(env.pluginsDir, fileName);
-  await assertTargetClaimable(ref, fileName, target, receipts, broken);
+  // The executable first, then the manifest's companion files.
+  const files = pluginInstalledFiles(manifest, platform);
+  const [executable, ...companions] = files;
+  await assertTargetClaimable(ref, executable, join(env.pluginsDir, executable), receipts, broken);
+  // A broken receipt's repair allowances cover the executable it was written for. An
+  // existing companion is replaced only when a readable receipt of this plugin owns it,
+  // so a file copied in by hand is refused rather than overwritten.
+  for (const file of companions) {
+    await assertTargetClaimable(ref, file, join(env.pluginsDir, file), receipts, []);
+  }
 
-  const artifact = await acquire();
-  const digest = verifiedDigest(artifact);
+  const artifacts = await acquire();
+  const acquired = artifacts.map(artifact => artifact.path);
+  if (!isDeepStrictEqual(acquired, files)) {
+    throw new Error(
+      `${ref.id}: got ${acquired.join(', ')} but its manifest installs ${files.join(', ')}. Nothing was installed.`
+    );
+  }
+  const digests = artifacts.map(verifiedDigest);
 
   const receiptFile = receiptPath(env.pluginsDir, ref.id);
-  const stagedBinary = join(env.pluginsDir, stagingName(fileName));
+  const staged = files.map(file => ({
+    from: join(env.pluginsDir, stagingName(file)),
+    to: join(env.pluginsDir, file),
+  }));
+  const stagedBinary = staged[0].from;
   const stagedReceipt = join(dirname(receiptFile), stagingName(RECEIPT_FILE));
   await mkdir(dirname(receiptFile), { recursive: true });
   try {
-    await writeFile(stagedBinary, artifact.bytes);
+    for (const [index, artifact] of artifacts.entries()) {
+      await writeFile(staged[index].from, artifact.bytes);
+    }
     await chmod(stagedBinary, 0o755);
     const descriptor = await inspectStagedBinary(
       stagedBinary,
@@ -300,23 +315,22 @@ export async function installBinaryPlugin(
       tag,
       commit,
       installedAt: new Date().toISOString(),
-      files: [{ path: fileName, sha256: digest }],
+      files: files.map((path, index) => ({ path, sha256: digests[index] })),
       ...(descriptor ? { descriptor } : {}),
     });
     await writeFile(stagedReceipt, `${JSON.stringify(receipt, null, 2)}\n`);
     await publishPlugin({
       stagedReceipt,
       receiptFile,
-      stagedBinary,
-      target,
+      staged,
       previousFiles:
         previous && isBinaryReceipt(previous)
           ? previous.files.map(file => join(env.pluginsDir, file.path))
           : [],
     });
   } catch (error) {
-    // Cleanup runs only on failure: success renamed both staged files away.
-    await removeStaged([stagedBinary, stagedReceipt]);
+    // Cleanup runs only on failure: success renamed every staged file away.
+    await removeStaged([...staged.map(file => file.from), stagedReceipt]);
     throw error;
   }
 
@@ -326,6 +340,8 @@ export async function installBinaryPlugin(
       ? `Updated ${ref.id}: ${previous.tag} (commit ${previous.commit}) -> ${from}`
       : `Installed ${ref.id} from ${from}`
   );
-  console.log(`  ${target}  sha256 ${digest}`);
+  for (const [index, file] of staged.entries()) {
+    console.log(`  ${file.to}  sha256 ${digests[index]}`);
+  }
   console.log(`  This runs code published by ${ref.owner}.`);
 }

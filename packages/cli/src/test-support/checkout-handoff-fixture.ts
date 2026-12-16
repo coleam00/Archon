@@ -195,8 +195,8 @@ export async function makeFixture(
   git('commit', '-qm', 'fixture');
   git('push', '-q', 'origin', 'main');
 
-  // A suite run inside a workflow node inherits its run identity and the operator's forge
-  // credentials; no command here may act as that node or reach a forge.
+  // A suite run inside a workflow node inherits its run identity; no command here may act
+  // as that node.
   const env = {
     WORKFLOW_ID: '',
     ARCHON_NODE_EXECUTION: '',
@@ -205,9 +205,6 @@ export async function makeFixture(
     ARCHON_HOME: home,
     // A runner may have no USER to name the operator by.
     ARCHON_USER_ID: 'checkout-handoff',
-    GITHUB_TOKEN: '',
-    GH_TOKEN: '',
-    GITHUB_APP_ID: '',
   };
   const cli = (cliRoute: CliRoute, args: string[]) => runRoute(env, repo, cliRoute, args);
   const whoami = await cli(route.trigger, ['trigger', 'whoami']);

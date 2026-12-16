@@ -1,10 +1,11 @@
 /**
- * The credential a process presents to Archon's loopback git credential endpoint
- * (`/internal/git-credential`), which hands out GitHub App installation tokens.
+ * The credential a process presents to Archon's loopback git credential source
+ * (`git-credential-source.ts` in `@archon/core`), which hands out GitHub App installation
+ * tokens.
  *
- * The value is `<holder>.<secret>`: the holder is a run id, or `engine` for the server's
- * own git. Only the secret's sha256 is kept: in the run's metadata for a run, in the
- * server's memory for the engine. The endpoint compares hashes, so neither the database
+ * The value is `<holder>.<secret>`: the holder is a run id, or `engine` for the own git of
+ * the process that hosts the source. Only the secret's sha256 is kept: in the run's metadata
+ * for a run, in that process's memory for the engine. The source compares hashes, so neither the database
  * nor a log holds a usable credential.
  *
  * This binds a token request to the run that makes it; it does not isolate processes.
@@ -20,7 +21,7 @@ export const GIT_CREDENTIAL_ENV_KEY = 'ARCHON_GIT_CREDENTIAL';
 /** The run metadata key holding the sha256 of the run's current secret. */
 export const GIT_CREDENTIAL_HASH_METADATA_KEY = 'git_credential_sha256';
 
-/** The holder that names the server's own git, which no run id can equal. */
+/** The holder that names the source's hosting process's own git, which no run id can equal. */
 export const ENGINE_GIT_CREDENTIAL_HOLDER = 'engine';
 
 /**

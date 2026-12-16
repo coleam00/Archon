@@ -26,24 +26,17 @@ export type ItemRulingDegraded = z.infer<typeof itemRulingDegradedSchema>;
 
 export type ItemRulingRead = ItemRuling | ItemRulingDegraded;
 
+/** A ruling as a write leaves it, with the item it is on. */
+export interface ItemRulingWritten {
+  ruling: ItemRuling;
+  item: { id: string; projectKey: string; key: string };
+}
+
 /** No ruling has this id; a withdrawal's own row is not a ruling either. */
 export class ItemRulingNotFoundError extends Error {
   constructor(readonly rulingId: string) {
     super(`No ruling '${rulingId}'.`);
     this.name = 'ItemRulingNotFoundError';
-  }
-}
-
-/** The ruling belongs to an item outside the project the withdrawal was scoped to. */
-export class ItemRulingOutsideProjectError extends Error {
-  constructor(
-    readonly rulingId: string,
-    readonly projectKey: string
-  ) {
-    super(
-      `Ruling '${rulingId}' is on an item outside project ${projectKey}; it was not withdrawn.`
-    );
-    this.name = 'ItemRulingOutsideProjectError';
   }
 }
 

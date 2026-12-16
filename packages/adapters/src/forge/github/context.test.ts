@@ -15,6 +15,7 @@
  * The package-cwd test preload checks its own temporary ARCHON_HOME after each
  * test (src/test/no-archon-home-writes.ts).
  */
+import { unusedOperatorDeps } from '@archon/core/test/operator-deps';
 import { describe, test, expect, mock, spyOn, beforeEach, afterEach, afterAll } from 'bun:test';
 
 // --- Module mocks (must be before imports that use them) ---
@@ -96,6 +97,9 @@ mock.module('@archon/git', () => ({
 }));
 
 mock.module('@archon/core/db/conversations', () => ({
+  bindConversationCheckout: mock(async () => true),
+  getConversationCheckoutFor: mock(async () => null),
+  selectConversationProject: mock(() => Promise.resolve()),
   getOrCreateConversation: mockGetOrCreateConversation,
   updateConversation: mockUpdateConversation,
 }));
@@ -222,12 +226,17 @@ function createIssueCommentPayload(
  * Create an adapter with mocked internals for testing handleWebhook.
  */
 function createTestAdapter(): GitHubAdapter {
-  const adapter = new GitHubAdapter({ kind: 'pat', token: 'fake-token' }, WEBHOOK_SECRET, {
-    acquireLock: mock(async (_id: string, handler: () => Promise<void>) => {
-      await handler();
-      return { status: 'started' as const, turnId: 'turn-1' };
-    }),
-  });
+  const adapter = new GitHubAdapter(
+    { kind: 'pat', token: 'fake-token' },
+    WEBHOOK_SECRET,
+    {
+      acquireLock: mock(async (_id: string, handler: () => Promise<void>) => {
+        await handler();
+        return { status: 'started' as const, turnId: 'turn-1' };
+      }),
+    },
+    unusedOperatorDeps
+  );
 
   // @ts-expect-error - mock private Octokit for API calls during webhook flow
   adapter.octokit = {

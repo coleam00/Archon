@@ -93,7 +93,6 @@ mock.module('@archon/core', () => ({
   loadConfig: mock(() =>
     Promise.resolve({ defaults: {}, assistant: 'claude', assistants: { claude: {} }, commands: {} })
   ),
-  generateAndSetTitle: mock(() => Promise.resolve()),
   resolveTitleRequest: mock((provider: string) => Promise.resolve({ provider, options: {} })),
   loadRepoConfig: mock(() => Promise.resolve({})),
   getUserAiPrefs: mock(() => Promise.resolve({})),
@@ -124,6 +123,7 @@ const {
   rejectExistingChoice,
   repositoryCredentials,
   setupAppRepository,
+  validateBaseBranch,
 } = await import('@archon/core/handlers/clone');
 mock.module('@archon/core/handlers/clone', () => ({
   existingRegistration,
@@ -131,6 +131,7 @@ mock.module('@archon/core/handlers/clone', () => ({
   rejectExistingChoice,
   repositoryCredentials,
   setupAppRepository,
+  validateBaseBranch,
   registerRepository: (
     _records: unknown,
     ...args: Parameters<typeof mockedCore.registerRepository>

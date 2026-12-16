@@ -230,7 +230,7 @@ describe('composed instance accounting segments', () => {
       node: {
         id: 'leaf',
         kind: 'loop',
-        loop: { prompt: 'Work', until: 'DONE', max_iterations: 1, fresh_context: false },
+        loop: { prompt: 'Work', until_bash: 'false', max_iterations: 1, fresh_context: false },
       },
     });
     const rows: DagResumeEvent[] = [
@@ -270,47 +270,6 @@ describe('composed instance accounting segments', () => {
   });
 });
 
-describe('interrupted loop accounting', () => {
-  it('counts carried gate spend once across repeated interrupted continuations', async () => {
-    const start = startNodeExecution({
-      runId: 'run',
-      path: 'loop',
-      provider: 'claude',
-      invocation: newNodeInvocation(),
-      node: {
-        id: 'loop',
-        kind: 'loop',
-        loop: { prompt: 'Work', until: 'DONE', max_iterations: 2, fresh_context: false },
-      },
-    });
-    const baseline = finishNodeExecution(
-      start,
-      { status: 'suspended', point: 'interactive_loop' },
-      {
-        costUsd: 0.04,
-        tokens: { input: 40, output: 4, cacheRead: 4, cacheWrite: 2 },
-      }
-    ).spend;
-    const rows = [
-      { costUsd: 0.02, tokens: { input: 20, output: 2, cacheRead: 2, cacheWrite: 1 } },
-      { costUsd: 0.04, tokens: { input: 40, output: 4, cacheRead: 4, cacheWrite: 2 } },
-    ].map(usage => {
-      const event = serializeDeferredNodeUsage(
-        finishNodeExecution(start, { status: 'suspended', point: 'interactive_loop' }, usage),
-        baseline
-      );
-      return { ...event, data: JSON.stringify(event.data) };
-    });
-
-    const snapshot = await foldDagResumeSnapshot(rows, 'run');
-
-    expect(snapshot.costUsd).toBeCloseTo(0.1);
-    expect(snapshot.costPartial).toBe(false);
-    expect(snapshot.tokens).toEqual({ input: 100, output: 10, cacheRead: 10, cacheWrite: 5 });
-    expect(snapshot.loopUsageBaselines).toEqual(new Map([[start.invocation.id, baseline]]));
-  });
-});
-
 describe('loop configuration failure accounting', () => {
   for (const exit of ['completed', 'skipped', 'suspended'] as const) {
     it.each([
@@ -328,7 +287,7 @@ describe('loop configuration failure accounting', () => {
           node: {
             id: 'loop',
             kind: 'loop',
-            loop: { prompt: 'Work', until: 'DONE', max_iterations: 2, fresh_context: false },
+            loop: { prompt: 'Work', until_bash: 'false', max_iterations: 2, fresh_context: false },
           },
         });
         const failed = serializeNodeStateRecord(
@@ -351,7 +310,7 @@ describe('loop configuration failure accounting', () => {
                 cause: { kind: 'upstream_failed', origin: 'peer' },
               }
             : exit === 'suspended'
-              ? { status: 'suspended', point: 'interactive_loop' }
+              ? { status: 'suspended', point: 'wait' }
               : { status: 'completed' },
           { costUsd: 0.07, tokens: { input: 70, output: 7 } }
         );
@@ -363,8 +322,6 @@ describe('loop configuration failure accounting', () => {
         expect(snapshot.tokens).toEqual(
           expected === 0.07 ? { input: 70, output: 7 } : { input: 110, output: 11 }
         );
-        if (failureKind === 'config' && sameInvocation)
-          expect(snapshot.loopUsageBaselines?.size).toBe(0);
         expect(snapshot.costUsd).toBeCloseTo(expected, 5);
         expect(snapshot.costPartial).toBe(!(failureKind === 'config' && sameInvocation));
         if (failureKind === 'config' && sameInvocation) {
@@ -379,6 +336,34 @@ describe('loop configuration failure accounting', () => {
       }
     );
   }
+});
+
+describe('unreadable usage rows', () => {
+  const build: DagResumeEvent = {
+    step_name: 'build',
+    event_type: 'node_completed',
+    data: { type: 'agent', node_output: 'built', cost_usd: 0.25 },
+  };
+
+  it('reruns a node whose completion is not JSON, with cost partial', async () => {
+    const snapshot = await foldDagResumeSnapshot(
+      [build, { step_name: 'review', event_type: 'node_completed', data: '{' }],
+      'run'
+    );
+    expect(snapshot).toMatchObject({ costUsd: 0.25, costPartial: true });
+    expect(snapshot.budget.costUnavailable).toBeUndefined();
+    expect(snapshot.completedNodeOutputs.has('review')).toBe(false);
+    expect(snapshot.completedNodeOutputs.get('build')?.output).toBe('built');
+  });
+
+  it('resumes past a deferred usage row that is not JSON, with cost partial', async () => {
+    const snapshot = await foldDagResumeSnapshot(
+      [build, { step_name: 'review', event_type: 'node_deferred_usage', data: '{' }],
+      'run'
+    );
+    expect(snapshot).toMatchObject({ costUsd: 0.25, costPartial: true });
+    expect(snapshot.budget.costUnavailable).toBeUndefined();
+  });
 });
 
 describe('a failed attempt followed by a scheduled retry', () => {
@@ -446,19 +431,31 @@ describe('a failed attempt followed by a scheduled retry', () => {
     expect(snapshot.unresolvedNodeStarts.size).toBe(0);
   });
 
-  it('folds a node row whose data is not JSON by its type', async () => {
-    const snapshot = await foldDagResumeSnapshot(
-      [
-        { step_name: 'agent', event_type: 'node_completed', data: { node_output: 'ok' } },
-        { step_name: 'agent', event_type: 'node_failed', data: '{not json' },
-      ],
-      'run'
+  // A start that cannot be read is not a start still running: a composed fan-out refuses to
+  // replay an instance with an unresolved start, which would block the resume by hand that the
+  // unknown outcome asks for.
+  for (const [kind, data] of [
+    ['not JSON', '{not json'],
+    ['an invalid record', { node: { id: 'agent' }, node_output: 'ok' }],
+  ] as const)
+    it.each(['node_completed', 'node_started'])(
+      `folds a %s row that is ${kind} as an unknown outcome`,
+      async eventType => {
+        const snapshot = await foldDagResumeSnapshot(
+          [
+            { step_name: 'agent', event_type: 'node_completed', data: { node_output: 'ok' } },
+            { step_name: 'agent', event_type: eventType, data },
+          ],
+          'run'
+        );
+        expect(snapshot.completedNodeOutputs.size).toBe(0);
+        expect(snapshot.unresolvedNodeStarts.size).toBe(0);
+        expect(snapshot.failedNodes.get('agent')).toMatchObject({
+          failureKind: 'outcome_unknown',
+        });
+        expect(snapshot.costPartial).toBe(true);
+      }
     );
-    expect(snapshot.completedNodeOutputs.size).toBe(0);
-    expect(snapshot.failedNodes.get('agent')).toEqual({
-      error: 'the node failed in an earlier pass',
-    });
-  });
 });
 
 describe('rows the resume fold does not own', () => {

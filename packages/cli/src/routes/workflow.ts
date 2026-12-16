@@ -3,9 +3,7 @@
  * mapping parsed argv onto the workflow command module.
  */
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
-import { isContinueSubcommand, rejectRunFlagsOnContinue } from '../dispatch-guards';
-import type { ItemTarget } from '../commands/item-target';
-import type { WorkflowLinkRequest } from '../commands/workflow-link';
+import { isContinueSubcommand, unknownWorkflowSubcommand } from '../dispatch-guards';
 import { writeJsonLine } from '../utils/stdout';
 import { type CliRouteContext, fail } from './context';
 import { loadRoute, usesDatabaseStore } from './route-loader';
@@ -69,18 +67,11 @@ export async function runWorkflowTypes({
 }
 
 /**
- * The checks and loading every gated workflow subcommand shares, unknown
- * subcommands included. Returns an exit code when a check refuses.
+ * The loading every gated workflow subcommand shares, unknown subcommands included. Its flags
+ * were checked before dispatch (`rejectFlags`).
  */
-export async function prepareWorkflowRoute(ctx: CliRouteContext): Promise<WorkflowRoute | number> {
-  const { subcommand, values, json } = ctx;
-  const runFlagOnContinue = rejectRunFlagsOnContinue(subcommand, values);
-  if (runFlagOnContinue) {
-    return await fail(json, runFlagOnContinue);
-  }
-  if (subcommand === 'answer' && values.detach) {
-    return await fail(json, 'Error: --detach cannot be used with workflow answer.');
-  }
+export async function prepareWorkflowRoute(ctx: CliRouteContext): Promise<WorkflowRoute> {
+  const { subcommand } = ctx;
   const commands = await loadRoute(() => import('../commands/workflow'), {
     database: await usesDatabaseStore(),
   });
@@ -185,9 +176,6 @@ export async function runWorkflowLogs(route: WorkflowRoute): Promise<number> {
   if (logsFormat !== 'jsonl' && logsFormat !== 'text') {
     return await fail(false, `Error: --format must be 'jsonl' or 'text', got '${logsFormat}'.`);
   }
-  if (values.events) {
-    return await fail(false, 'Error: --events applies to workflow status/get, not workflow logs.');
-  }
   return await route.commands.workflowLogsCommand(
     route.host,
     logsRunId,
@@ -197,35 +185,27 @@ export async function runWorkflowLogs(route: WorkflowRoute): Promise<number> {
   );
 }
 
-/**
- * The target of `wait`, `cancel` or `abandon`: one run id, or `--item <key>`. A usage
- * error is returned as its message.
- */
-function runOrItemTarget(
-  { positionals, values }: WorkflowRoute,
-  verb: 'wait' | 'cancel' | 'abandon'
-): { runId: string } | { item: string; allRuns: boolean } | { usage: string } {
+/** The target of `wait`: one run id, or `--item <key>`. A usage error is returned as its message. */
+function waitTarget({ positionals, values }: WorkflowRoute):
+  | {
+      runId: string;
+    }
+  | { item: string }
+  | { usage: string } {
   const runId = positionals[2];
   const item = values.item as string | undefined;
-  const allRuns = values['all-runs'] === true;
   const usage =
-    verb === 'wait'
-      ? 'Usage: archon workflow wait <run-id> | --item <key> [--json] [--timeout <seconds>]'
-      : `Usage: archon workflow ${verb} <run-id> | --item <key> [--all-runs]`;
-  if (verb === 'wait' && positionals[3] !== undefined) return { usage };
+    'Usage: archon workflow wait <run-id> | --item <key> [--json] [--timeout <seconds>]';
+  if (positionals[3] !== undefined) return { usage };
   if (runId !== undefined && item !== undefined)
     return { usage: `Error: Pass a run id or --item <key>, not both.\n${usage}` };
-  if (allRuns && verb === 'wait')
-    return { usage: 'Error: --all-runs applies to cancel and abandon.' };
-  if (allRuns && item === undefined)
-    return { usage: `Error: --all-runs applies with --item.\n${usage}` };
-  if (item !== undefined) return { item, allRuns };
+  if (item !== undefined) return { item };
   return runId === undefined ? { usage } : { runId };
 }
 
 export async function runWorkflowWait(route: WorkflowRoute): Promise<number> {
   const { values, json, effectiveCwd } = route;
-  const target = runOrItemTarget(route, 'wait');
+  const target = waitTarget(route);
   if ('usage' in target) return await fail(json, target.usage);
   const rawTimeout = values.timeout as string | undefined;
   let timeoutSeconds: number | undefined;
@@ -276,50 +256,6 @@ export async function runWorkflowRuns(route: WorkflowRoute): Promise<number> {
   });
 }
 
-export async function runWorkflowResume(route: WorkflowRoute): Promise<number> {
-  const resumeRunId = route.positionals[2];
-  if (!resumeRunId) {
-    return await fail(route.json, 'Usage: archon workflow resume <run-id>');
-  }
-  return await route.commands.workflowResumeCommand(
-    route.host,
-    resumeRunId,
-    route.json,
-    route.effectiveCwd,
-    route.values.detach as boolean | undefined
-  );
-}
-
-export async function runWorkflowPause(route: WorkflowRoute): Promise<number> {
-  const pauseRunId = route.positionals[2];
-  if (!pauseRunId) {
-    return await fail(route.json, 'Usage: archon workflow pause <run-id> [--as <name>]');
-  }
-  return await route.commands.workflowPauseCommand(route.host, pauseRunId, {
-    json: route.json,
-    cwd: route.effectiveCwd,
-    as: route.values.as as string | undefined,
-  });
-}
-
-export async function runWorkflowAbandon(route: WorkflowRoute): Promise<number> {
-  const target = runOrItemTarget(route, 'abandon');
-  if ('usage' in target) return await fail(route.json, target.usage);
-  if ('item' in target)
-    return await route.commands.workflowAbandonItemCommand(
-      route.host,
-      target.item,
-      route.effectiveCwd,
-      { json: route.json, allRuns: target.allRuns }
-    );
-  return await route.commands.workflowAbandonCommand(
-    route.host,
-    target.runId,
-    route.json,
-    route.effectiveCwd
-  );
-}
-
 export async function runWorkflowEndTurn(route: WorkflowRoute): Promise<number> {
   const endTurnRunId = route.positionals[2];
   if (!endTurnRunId) {
@@ -329,180 +265,12 @@ export async function runWorkflowEndTurn(route: WorkflowRoute): Promise<number> 
   return await workflowEndTurnCommand(route.host, endTurnRunId, route.json, route.effectiveCwd);
 }
 
-export async function runWorkflowCancel(route: WorkflowRoute): Promise<number> {
-  const target = runOrItemTarget(route, 'cancel');
-  if ('usage' in target) return await fail(route.json, target.usage);
-  if ('item' in target)
-    return await route.commands.workflowCancelItemCommand(
-      route.host,
-      target.item,
-      route.effectiveCwd,
-      { json: route.json, allRuns: target.allRuns }
-    );
-  return await route.commands.workflowCancelCommand(
-    route.host,
-    target.runId,
-    route.json,
-    route.effectiveCwd
-  );
-}
-
-/** A gate response's free text: the flag, else the trailing positionals; empty means none. */
-function responseText(flag: unknown, trailing: string[]): string | undefined {
-  // Explicit empty→undefined conversion (not `|| undefined`): "no comment" must
-  // reach approveWorkflow as undefined so a signal-bearing interactive-loop gate
-  // finalizes instead of re-running (#2074, loop_feedback_given).
-  const raw = (flag as string | undefined) || trailing.join(' ');
-  return raw.length > 0 ? raw : undefined;
-}
-
-export async function runWorkflowApprove(route: WorkflowRoute): Promise<number> {
-  const { positionals, values, json, effectiveCwd } = route;
-  const approveRunId = positionals[2];
-  if (!approveRunId) {
-    return await fail(json, 'Usage: archon workflow approve <run-id> [comment]');
-  }
-  // Accept comment as positional args (everything after run ID) or --comment flag.
-  return await route.commands.workflowApproveCommand(
-    route.host,
-    approveRunId,
-    responseText(values.comment, positionals.slice(3)),
-    json,
-    effectiveCwd,
-    values.detach as boolean | undefined,
-    values.occurrence as string | undefined,
-    values.as as string | undefined
-  );
-}
-
-export async function runWorkflowReject(route: WorkflowRoute): Promise<number> {
-  const { positionals, values, json, effectiveCwd } = route;
-  const rejectRunId = positionals[2];
-  if (!rejectRunId) {
-    return await fail(json, 'Usage: archon workflow reject <run-id> [reason]');
-  }
-  return await route.commands.workflowRejectCommand(
-    route.host,
-    rejectRunId,
-    responseText(values.reason, positionals.slice(3)),
-    json,
-    effectiveCwd,
-    values.detach as boolean | undefined,
-    values.occurrence as string | undefined,
-    values.as as string | undefined
-  );
-}
-
-export async function runWorkflowRespond(route: WorkflowRoute): Promise<number> {
-  const { positionals, values, json, effectiveCwd } = route;
-  const respondRunId = positionals[2];
-  // `--recommended` stands in for the decision. It accepts a recommendation the answerer
-  // read, so it must name the occurrence it read it on: without one it would accept the
-  // recommendation of whichever wait the run has moved to since.
-  if (values.recommended === true) {
-    const occurrence = values.occurrence as string | undefined;
-    if (!respondRunId || occurrence === undefined || positionals[3] !== undefined)
-      return await fail(
-        json,
-        'Usage: archon workflow respond <run-id> --recommended --occurrence <id> [--text <text>] [--as <name>] [--json]\n' +
-          '  --recommended takes the place of <decision>, so it takes no positional decision or text.'
-      );
-    if (values.detach === true)
-      return await fail(json, 'workflow respond --recommended takes no --detach');
-    return await route.commands.workflowAnswerCommand(
-      route.host,
-      respondRunId,
-      occurrence,
-      { recommended: true },
-      values.text as string | undefined,
-      json,
-      effectiveCwd,
-      values.as as string | undefined
-    );
-  }
-  const decision = positionals[3];
-  if (!respondRunId || !decision) {
-    return await fail(
-      json,
-      'Usage: archon workflow respond <run-id> <decision> [text]\n' +
-        "  'approve' and 'reject' are sugar for the equivalent dedicated commands; " +
-        'any other decision must be one the gate actually declared.'
-    );
-  }
-  return await route.commands.workflowRespondCommand(
-    route.host,
-    respondRunId,
-    decision,
-    responseText(values.text, positionals.slice(4)),
-    json,
-    effectiveCwd,
-    values.detach as boolean | undefined,
-    values.occurrence as string | undefined,
-    values.as as string | undefined
-  );
-}
-
-export async function runWorkflowAnswer(route: WorkflowRoute): Promise<number> {
-  const { positionals, values, json, effectiveCwd } = route;
-  const ref = values.ref as string | undefined;
-  const withdraw = values.withdraw as string | undefined;
-  if (ref !== undefined || withdraw !== undefined) return await runWorkflowAnswerByRef(route);
-  const answerRunId = positionals[2];
-  const answerOccurrence = values.occurrence as string | undefined;
-  const choose = (values.choose as string[] | undefined) ?? [];
-  const recommended = values.recommended === true;
-  if (
-    !answerRunId ||
-    answerOccurrence === undefined ||
-    positionals[3] !== undefined ||
-    (recommended && choose.length > 0)
-  ) {
-    return await fail(
-      json,
-      'Usage: archon workflow answer <run-id> --occurrence <id> [--choose <id>... | --recommended] [--text <text>] [--as <name>] [--json]'
-    );
-  }
-  return await route.commands.workflowAnswerCommand(
-    route.host,
-    answerRunId,
-    answerOccurrence,
-    recommended ? { recommended: true } : { choose },
-    values.text as string | undefined,
-    json,
-    effectiveCwd,
-    values.as as string | undefined
-  );
-}
-
-/** `workflow answer --ref <ref>` or `--withdraw <ref>`: an item named by its queue ref. */
-async function runWorkflowAnswerByRef(route: WorkflowRoute): Promise<number> {
-  const { positionals, values, json, commands } = route;
-  const ref = values.ref as string | undefined;
-  const withdraw = values.withdraw as string | undefined;
-  const choose = (values.choose as string[] | undefined) ?? [];
-  const recommended = values.recommended === true;
-  const text = values.text as string | undefined;
-  const as = values.as as string | undefined;
-  const extra = positionals[2] !== undefined || values.occurrence !== undefined;
-  const request =
-    withdraw !== undefined && ref === undefined && choose.length === 0 && !recommended && !extra
-      ? text === undefined
-        ? { withdraw, as }
-        : undefined
-      : ref !== undefined && withdraw === undefined && !extra && !(recommended && choose.length > 0)
-        ? { ref, selection: recommended ? { recommended: true as const } : { choose }, text, as }
-        : undefined;
-  if (request === undefined) return await fail(json, commands.WORKFLOW_ANSWER_REF_USAGE);
-  return await commands.workflowAnswerRefCommand(route.host, request, json);
-}
-
 export async function runWorkflowAttention(route: WorkflowRoute): Promise<number> {
   const { positionals, values, json, effectiveCwd } = route;
-  if (positionals[2] === 'label') return await runWorkflowAttentionLabel(route);
   if (positionals[3] !== undefined) {
     return await fail(
       json,
-      'Usage: archon workflow attention [<run-id>|ask:<id>] [--project <id|name|key> | --all] [--label k=v]... [--sort age|label:<key>] [--count-by project|label:<key>|answerer [--since <40m|24h|7d|2w|ISO>]] [--notices --since <40m|24h|7d|2w|ISO>] [--watch [--notices | --protocol [--after <cursor>]]] [--json]'
+      'Usage: archon workflow attention [<run-id> | --ref <ref>] [--project <id|name|key> | --all] [--label k=v]... [--sort age|label:<key>] [--count-by project|label:<key>|answerer [--since <40m|24h|7d|2w|ISO>]] [--notices --since <40m|24h|7d|2w|ISO>] [--watch [--notices | --protocol [--after <cursor>]]] [--json]'
     );
   }
   return await route.commands.workflowAttentionCommand(route.host, effectiveCwd, positionals[2], {
@@ -518,27 +286,6 @@ export async function runWorkflowAttention(route: WorkflowRoute): Promise<number
     notices: values.notices as boolean | undefined,
     after: values.after as string | undefined,
   });
-}
-
-async function runWorkflowAttentionLabel(route: WorkflowRoute): Promise<number> {
-  const { positionals, values, json, effectiveCwd } = route;
-  const labelRunId = positionals[3];
-  const labelOccurrence = values.occurrence as string | undefined;
-  if (!labelRunId || labelOccurrence === undefined || positionals[4] !== undefined) {
-    return await fail(
-      json,
-      'Usage: archon workflow attention label <run-id> --occurrence <id> [--set k=v]... [--unset k]... [--json]'
-    );
-  }
-  return await route.commands.workflowAttentionLabelCommand(
-    route.host,
-    labelRunId,
-    labelOccurrence,
-    (values.set as string[] | undefined) ?? [],
-    (values.unset as string[] | undefined) ?? [],
-    json,
-    effectiveCwd
-  );
 }
 
 export async function runWorkflowCleanup(route: WorkflowRoute): Promise<number> {
@@ -606,40 +353,6 @@ export async function runWorkflowNotice(route: WorkflowRoute): Promise<number> {
   );
 }
 
-export async function runWorkflowRule(route: WorkflowRoute): Promise<number> {
-  const { positionals, values, json, commands, effectiveCwd } = route;
-  const item = values.item as string | undefined;
-  const withdraw = values.withdraw as string | undefined;
-  const as = values.as as string | undefined;
-  const text = positionals[2];
-  // Exactly one of the two forms: a ruling's text after --, or the id of one to withdraw.
-  const request =
-    withdraw !== undefined && item === undefined && text === undefined
-      ? { withdraw, as }
-      : withdraw === undefined && item !== undefined && text?.trim() && positionals[3] === undefined
-        ? { item, text, as }
-        : undefined;
-  if (request === undefined) return await fail(json, commands.WORKFLOW_RULE_USAGE);
-  return await commands.workflowRuleCommand(route.host, effectiveCwd, request, json);
-}
-
-export async function runWorkflowEnd(route: WorkflowRoute): Promise<number> {
-  const { positionals, values, json, commands, effectiveCwd } = route;
-  const item = values.item as string | undefined;
-  const as = values.as as string | undefined;
-  const reason = positionals[2];
-  if (item === undefined || !reason?.trim() || positionals[3] !== undefined)
-    return await fail(json, commands.WORKFLOW_END_USAGE);
-  const request = { item, reason, as };
-  return await commands.workflowEndCommand(
-    route.host,
-    effectiveCwd,
-    request,
-    json,
-    route.inheritedEnv
-  );
-}
-
 export async function runWorkflowItems(route: WorkflowRoute): Promise<number> {
   const { positionals, values, json, commands, effectiveCwd } = route;
   if (positionals[2] !== undefined) return await fail(json, commands.WORKFLOW_ITEMS_USAGE);
@@ -668,117 +381,6 @@ export async function runWorkflowResult(route: WorkflowRoute): Promise<number> {
   if (runId === undefined || projectOf === undefined || positionals[3] !== undefined)
     return await fail(json, commands.WORKFLOW_RESULT_USAGE);
   return await commands.workflowResultCommand(route.host, runId, projectOf, json);
-}
-
-export async function runWorkflowMerged(route: WorkflowRoute): Promise<number> {
-  const { positionals, values, json, commands, effectiveCwd } = route;
-  const target = itemTarget(values);
-  const change = values.change as string | undefined;
-  const at = values.at as string | undefined;
-  const commit = values.commit as string | undefined;
-  if (
-    target === undefined ||
-    change === undefined ||
-    at === undefined ||
-    positionals[2] !== undefined
-  )
-    return await fail(json, commands.WORKFLOW_MERGED_USAGE);
-  return await commands.workflowMergedCommand(
-    route.host,
-    effectiveCwd,
-    { ...target, change, at, ...(commit === undefined ? {} : { commit }) },
-    json
-  );
-}
-
-/** Exactly one of `--item <key>` and `--item-of <run-id>`, or undefined. */
-function itemTarget(values: WorkflowRoute['values']): ItemTarget | undefined {
-  const item = values.item as string | undefined;
-  const itemOf = values['item-of'] as string | undefined;
-  if (item !== undefined && itemOf === undefined) return { item };
-  if (itemOf !== undefined && item === undefined) return { itemOf };
-  return undefined;
-}
-
-export async function runWorkflowLanding(route: WorkflowRoute): Promise<number> {
-  const { positionals, values, json, commands, effectiveCwd } = route;
-  const target = itemTarget(values);
-  const branch = values.branch as string | undefined;
-  const from = (values.from ?? values['from-branch']) as string | undefined;
-  if (target === undefined || branch === undefined || positionals[2] !== undefined)
-    return await fail(json, commands.WORKFLOW_LANDING_USAGE);
-  return await commands.workflowLandingCommand(
-    route.host,
-    effectiveCwd,
-    { ...target, branch, ...(from === undefined ? {} : { from }) },
-    json
-  );
-}
-
-export async function runWorkflowChange(route: WorkflowRoute): Promise<number> {
-  const { positionals, values, json, commands, effectiveCwd } = route;
-  const target = itemTarget(values);
-  const change = values.change as string | undefined;
-  if (target === undefined || change === undefined || positionals[2] !== undefined)
-    return await fail(json, commands.WORKFLOW_CHANGE_USAGE);
-  return await commands.workflowChangeCommand(
-    route.host,
-    effectiveCwd,
-    { ...target, change },
-    json
-  );
-}
-
-export async function runWorkflowTitle(route: WorkflowRoute): Promise<number> {
-  const { positionals, values, json, commands, effectiveCwd } = route;
-  const target = itemTarget(values);
-  const text = values.text as string | undefined;
-  if (target === undefined || text === undefined || positionals[2] !== undefined)
-    return await fail(json, commands.WORKFLOW_TITLE_USAGE);
-  return await commands.workflowTitleCommand(route.host, effectiveCwd, { ...target, text }, json);
-}
-
-export async function runWorkflowPriority(route: WorkflowRoute): Promise<number> {
-  const { positionals, values, json, commands, effectiveCwd } = route;
-  const target = itemTarget(values);
-  if (target === undefined || positionals[2] !== undefined)
-    return await fail(json, commands.WORKFLOW_PRIORITY_USAGE);
-  return await commands.workflowPriorityCommand(
-    route.host,
-    effectiveCwd,
-    { ...target, clear: values.clear === true },
-    json
-  );
-}
-
-/**
- * Exactly one form, or undefined: a link from `--item` to `--to`, a link from or to the
- * `--item-of` run's item (`--to` or `--from`), or the id of a link to end.
- */
-function linkRequest(values: WorkflowRoute['values']): WorkflowLinkRequest | undefined {
-  const text = (name: string) => values[name] as string | undefined;
-  const [item, itemOf, kind, to, from] = [
-    text('item'),
-    text('item-of'),
-    text('kind'),
-    text('to'),
-    text('from'),
-  ];
-  const [end, as] = [text('end'), text('as')];
-  const named = [item, itemOf, kind, to, from].filter(value => value !== undefined).length;
-  if (end !== undefined) return named === 0 ? { end, as } : undefined;
-  if (named !== 3 || kind === undefined) return undefined;
-  if (item !== undefined && to !== undefined) return { item, kind, to, as };
-  if (itemOf !== undefined && to !== undefined) return { itemOf, kind, to, as };
-  if (itemOf !== undefined && from !== undefined) return { itemOf, kind, from, as };
-  return undefined;
-}
-
-export async function runWorkflowLink(route: WorkflowRoute): Promise<number> {
-  const { positionals, values, json, commands, effectiveCwd } = route;
-  const request = positionals[2] === undefined ? linkRequest(values) : undefined;
-  if (request === undefined) return await fail(json, commands.WORKFLOW_LINK_USAGE);
-  return await commands.workflowLinkCommand(route.host, effectiveCwd, request, json);
 }
 
 const EVENT_EMIT_USAGE = 'Usage: archon workflow event emit --run-id <run-id> --type <event-type>';
@@ -825,16 +427,10 @@ function parseEventData(rawData: string | undefined): Record<string, unknown> | 
   }
 }
 
+/** The dispatch's fallback; `rejectFlags` refuses an unknown subcommand before it is reached. */
 export async function runUnknownWorkflowSubcommand({
   subcommand,
   json,
-}: WorkflowRoute): Promise<number> {
-  const problem =
-    subcommand === undefined
-      ? 'Missing workflow subcommand'
-      : `Unknown workflow subcommand: ${subcommand}`;
-  return await fail(
-    json,
-    `${problem}\nAvailable: list, run, test, types, status, get, artifacts, logs, wait, runs, pause, resume, cancel, abandon, end-turn, approve, reject, respond, answer, attention, rule, end, link, items, result, merged, landing, change, title, priority, cleanup, reset-sessions, event, notice, wake, signal`
-  );
+}: Pick<CliRouteContext, 'subcommand' | 'json'>): Promise<number> {
+  return await fail(json, unknownWorkflowSubcommand(subcommand));
 }

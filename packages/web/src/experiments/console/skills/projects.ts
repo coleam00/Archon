@@ -49,7 +49,9 @@ export async function renameProject(id: string, name: string): Promise<Project> 
 }
 
 export async function removeProject(id: string): Promise<void> {
-  await requestJson('/api/codebases/{id}', 'delete', { params: { id } });
+  await requestJson('/api/project/remove', 'post', {
+    body: { project: id } satisfies components['schemas']['ProjectRemoveInput'],
+  });
 }
 
 export type BaseBranchInspection = components['schemas']['InspectBaseBranchResponse'];

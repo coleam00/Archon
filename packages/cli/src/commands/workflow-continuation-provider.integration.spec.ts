@@ -79,7 +79,12 @@ describe('workflow continuation provider registration', () => {
     if (run === null) throw new Error(`no run row was recorded:\n${first.output}`);
     expect(run.status).toBe('failed');
 
-    const resumed = runCli(['workflow', 'resume', run.id, '--cwd', repo], archonHome);
+    // The process `workflow resume --run` starts to continue the run, run in the foreground so
+    // its output is the continuation's own.
+    const resumed = runCli(
+      ['workflow', 'run', '--internal-resume-run', run.id, '--cwd', repo],
+      archonHome
+    );
 
     // With an empty registry the loader drops the workflow for an unknown provider, and the
     // continuation reports the captured source as missing the workflow entirely.

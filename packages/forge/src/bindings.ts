@@ -50,6 +50,9 @@ export const forgeEventFieldSchema = z.enum([
   'check.result',
   'checks.revision',
   'checks.result',
+  'branch.name',
+  'branch.revision',
+  'branch.result',
 ]);
 export type ForgeEventField = z.infer<typeof forgeEventFieldSchema>;
 
@@ -156,6 +159,10 @@ const rawForgeEventSelectorSchema = z.discriminatedUnion('kind', [
     kind: z.literal('checks.settled'),
     actions: z.tuple([z.literal('settled')]),
   }),
+  selectorIdentitySchema.extend({
+    kind: z.literal('branch.checks.settled'),
+    actions: z.tuple([z.literal('settled')]),
+  }),
 ]);
 const fieldsByKind = {
   'issue.lifecycle': new Set<ForgeEventField>([
@@ -242,6 +249,15 @@ const fieldsByKind = {
     'checks.revision',
     'checks.result',
   ]),
+  'branch.checks.settled': new Set<ForgeEventField>([
+    'event.kind',
+    'event.action',
+    'repository.host',
+    'repository.path',
+    'branch.name',
+    'branch.revision',
+    'branch.result',
+  ]),
 } as const;
 
 /** Whether events of `kind` can carry `field`, so a binding may read it. */
@@ -253,11 +269,14 @@ export function isForgeEventFieldAvailable(
 }
 
 export const forgeEventSelectorSchema = rawForgeEventSelectorSchema.superRefine((selector, ctx) => {
-  if (selector.kind === 'check.changed' && selector.subject !== undefined) {
+  if (
+    (selector.kind === 'check.changed' || selector.kind === 'branch.checks.settled') &&
+    selector.subject !== undefined
+  ) {
     ctx.addIssue({
       code: 'custom',
       path: ['subject'],
-      message: 'check.changed has no single subject',
+      message: `${selector.kind} has no single subject`,
     });
   } else if (selector.kind === 'issue.lifecycle' && selector.subject?.kind === 'pr') {
     ctx.addIssue({
@@ -335,6 +354,7 @@ function eventRepo(event: ForgeEvent): RepoRef {
     case 'comment.changed':
       return event.subject.ref.repo;
     case 'check.changed':
+    case 'branch.checks.settled':
       return event.repo;
   }
 }
@@ -351,6 +371,7 @@ function eventSubject(event: ForgeEvent): { kind: 'issue' | 'pr'; number: number
     case 'comment.changed':
       return { kind: event.subject.kind, number: event.subject.ref.number };
     case 'check.changed':
+    case 'branch.checks.settled':
       return undefined;
   }
 }
@@ -410,6 +431,9 @@ const FIELD_READERS: Readonly<Record<ForgeEventField, FieldReader>> = {
   'check.result': fieldOf('check.changed', event => event.result),
   'checks.revision': fieldOf('checks.settled', event => event.revision),
   'checks.result': fieldOf('checks.settled', event => event.result),
+  'branch.name': fieldOf('branch.checks.settled', event => event.branch),
+  'branch.revision': fieldOf('branch.checks.settled', event => event.revision),
+  'branch.result': fieldOf('branch.checks.settled', event => event.result),
 };
 
 /** The field's value on `event`, or undefined when the event does not carry it. */

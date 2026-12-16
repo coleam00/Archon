@@ -68,7 +68,7 @@ describe('parseWorkflow with hooks', () => {
       for (let i = 0; i < depth; i++) {
         node = {
           id: `group-${i}`,
-          loop_group: { until: 'DONE', max_iterations: 2, nodes: [node] },
+          loop_group: { until_bash: 'true', max_iterations: 2, nodes: [node] },
         };
       }
       return node;
