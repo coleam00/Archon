@@ -170,7 +170,10 @@ ${fanOut ? "    fan_out:\n      items: '[1]'\n      as: item\n      join: all_su
           hydrated
         );
       };
-      deps.getUserProviderCredential = async () => ({
+      deps.selectRunCredential = async () => ({
+        state: 'stored',
+        name: 'work',
+        scope: 'install',
         kind: 'api_key',
         getStatus: async () => ({
           state: 'unusable',
@@ -189,7 +192,7 @@ ${fanOut ? "    fan_out:\n      items: '[1]'\n      as: item\n      join: all_su
       ).toBe(true);
       const refused = await store.getDagResumeSnapshot(parent.id);
       expect(refused.reportedChildUsage?.get(child.id)?.costUsd).toBeCloseTo(0.01);
-      deps.getUserProviderCredential = async () => undefined;
+      deps.selectRunCredential = async () => ({ state: 'native' });
       await retry();
       expect((await store.getWorkflowRun(child.id))?.metadata.total_cost_usd).toBeCloseTo(0.02);
       expect((await store.getWorkflowRun(parent.id))?.metadata).toMatchObject({
@@ -1880,7 +1883,10 @@ nodes:
       };
       const deps = makeDeps(store);
       if (failure === 'credential') {
-        deps.getUserProviderCredential = async () => ({
+        deps.selectRunCredential = async () => ({
+          state: 'stored',
+          name: 'work',
+          scope: 'install',
           kind: 'api_key',
           getStatus: async () => ({
             state: 'unusable',

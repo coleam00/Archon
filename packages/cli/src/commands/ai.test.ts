@@ -32,22 +32,31 @@ const LEGACY_ALIASES: Record<string, string> = {
 };
 const normalizeVendor = (id: string): string => LEGACY_ALIASES[id] ?? id;
 
-const mockPersist = mock(
-  async (_userId: string, provider: string, _apiKey: string, label?: string | null) => ({
-    provider,
-    kind: 'api_key' as const,
-    label: label ?? null,
-  })
+// The real name rule and refusal command, so the CLI is checked against core's own.
+const { credentialNameError } = await import('@archon/core/credentials/connect-service');
+const { credentialUseCommand } = await import('@archon/core/credentials/selection');
+
+const mockPersist = mock(async (vendor: string, name: string, _apiKey: string) => ({
+  vendor,
+  name,
+  kind: 'api_key' as const,
+}));
+const mockRemove = mock(async (_vendor: string, _name: string) => true);
+const mockListDefaults = mock(
+  async () =>
+    [] as {
+      vendor: string;
+      projectKey: string | null;
+      name: string;
+      setBy: string;
+      setAt: string;
+    }[]
 );
-const mockList = mock(
-  async (_userId: string) =>
-    [] as { provider: string; kind: 'api_key' | 'oauth'; label: string | null }[]
-);
-const mockDelete = mock(async (_userId: string, _provider: string) => {});
+const mockPersistSetupToken = mock(async (_name: string, _token: string) => {});
 
 const SUBSCRIPTION = new Set<string>(['anthropic', 'openai', 'github-copilot']);
 const mockStartOAuth = mock(
-  async (_userId: string, _provider: string) =>
+  async (_owner: string, _provider: string, _name: string) =>
     ({
       sessionId: 's1',
       mode: 'device',
@@ -64,7 +73,7 @@ const mockStartOAuth = mock(
     }
 );
 const mockPollOAuth = mock(
-  (_sessionId: string, _userId: string, _code?: string) =>
+  (_sessionId: string, _owner: string, _code?: string) =>
     ({ status: 'connected' }) as { status: 'pending' | 'connected' | 'error'; detail?: string }
 );
 
@@ -95,8 +104,10 @@ const mockSetUserDefault = mock(
 
 mock.module('@archon/core', () => ({
   persistProviderApiKey: mockPersist,
-  listUserProviderKeys: mockList,
-  deleteUserProviderKey: mockDelete,
+  removeCredential: mockRemove,
+  listDefaults: mockListDefaults,
+  credentialNameError,
+  credentialUseCommand,
   listConnectableVendors: () => [...KNOWN].sort(),
   isConnectableVendor: (id: string) => KNOWN.has(normalizeVendor(id)),
   normalizeCredentialVendor: normalizeVendor,
@@ -111,9 +122,13 @@ mock.module('@archon/core', () => ({
   setUserAliases: mockSetUserAliases,
   setUserDefault: mockSetUserDefault,
 }));
+mock.module('@archon/core/credentials/setup-token', () => ({
+  persistAnthropicSetupToken: mockPersistSetupToken,
+}));
+const mockFindOrCreateUser = mock(async () => ({ id: 'u1' }));
 mock.module('@archon/core/db/users', () => ({
   findUserByPlatformIdentity: mock(async () => null),
-  findOrCreateUserByPlatformIdentity: mock(async () => ({ id: 'u1' })),
+  findOrCreateUserByPlatformIdentity: mockFindOrCreateUser,
 }));
 mock.module('@archon/paths', () => ({ createLogger: noopLogger }));
 
@@ -137,7 +152,6 @@ registerProvider({
 
 import {
   aiKeySetCommand,
-  aiListCommand,
   aiLogoutCommand,
   aiLoginCommand,
   aiTierSetCommand,
@@ -170,8 +184,10 @@ const savedUserId = process.env.ARCHON_USER_ID;
 beforeEach(() => {
   process.env.ARCHON_USER_ID = 'cli-alice';
   mockPersist.mockClear();
-  mockList.mockClear();
-  mockDelete.mockClear();
+  mockRemove.mockClear();
+  mockListDefaults.mockClear();
+  mockPersistSetupToken.mockClear();
+  mockFindOrCreateUser.mockClear();
   mockUpdateGlobalConfig.mockClear();
   mockLoadConfig.mockClear();
   mockGetUserAiPrefs.mockClear();
@@ -196,132 +212,209 @@ afterEach(() => {
   stdoutSpy.mockRestore();
 });
 
-describe('aiKeySetCommand — validation before reading the key', () => {
-  it('missing provider → 1, no store write', async () => {
-    expect(await aiKeySetCommand(undefined)).toBe(1);
-    expect(mockPersist).not.toHaveBeenCalled();
-  });
-
-  it('unknown provider → 1 with the known list, no store write', async () => {
-    expect(await aiKeySetCommand('bogus')).toBe(1);
-    expect(out()).toContain("Unknown provider 'bogus'");
-    expect(mockPersist).not.toHaveBeenCalled();
-  });
-});
-
-describe('aiKeySetCommand — piped stdin (secret input, never argv)', () => {
+// The credential commands belong to the install: none resolves a CLI identity, so each runs
+// with ARCHON_USER_ID, USER and USERNAME unset and never looks a user up.
+describe('credential commands (no CLI identity)', () => {
+  const IDENTITY_KEYS = ['ARCHON_USER_ID', 'USER', 'USERNAME'] as const;
+  const savedIdentity: Partial<Record<(typeof IDENTITY_KEYS)[number], string>> = {};
   let savedTTY: boolean | undefined;
-  let stdinSpy: ReturnType<typeof spyOn> | undefined;
+  let stdinSpy: ReturnType<typeof spyOn<typeof Bun.stdin, 'text'>>;
+
+  /** Pipe `value` on stdin (non-TTY), the way a script hands the CLI a secret. */
+  function pipe(value: string): void {
+    stdinSpy.mockResolvedValue(value);
+  }
 
   beforeEach(() => {
+    for (const key of IDENTITY_KEYS) {
+      savedIdentity[key] = process.env[key];
+      delete process.env[key];
+    }
     const s = process.stdin as unknown as { isTTY?: boolean };
     savedTTY = s.isTTY;
     s.isTTY = false;
-  });
-  afterEach(() => {
-    (process.stdin as unknown as { isTTY?: boolean }).isTTY = savedTTY;
-    stdinSpy?.mockRestore();
-  });
-
-  it('stores a trimmed piped key and returns 0', async () => {
-    stdinSpy = spyOn(Bun.stdin, 'text').mockResolvedValue('  sk-piped-123  ');
-    expect(await aiKeySetCommand('openrouter')).toBe(0);
-    expect(mockPersist).toHaveBeenCalledWith('u1', 'openrouter', 'sk-piped-123');
-  });
-
-  it('empty piped stdin → 1 with a message, no store write (I4)', async () => {
-    stdinSpy = spyOn(Bun.stdin, 'text').mockResolvedValue('   ');
-    expect(await aiKeySetCommand('openrouter')).toBe(1);
-    expect(out()).toContain('No API key provided on stdin');
-    expect(mockPersist).not.toHaveBeenCalled();
-  });
-});
-
-describe('aiListCommand', () => {
-  it('prints a hint and returns 0 when nothing is connected', async () => {
-    mockList.mockResolvedValueOnce([]);
-    expect(await aiListCommand()).toBe(0);
-    expect(out()).toContain('No AI provider keys connected');
-  });
-
-  it('lists connections and returns 0', async () => {
-    mockList.mockResolvedValueOnce([{ provider: 'openrouter', kind: 'api_key', label: 'mine' }]);
-    expect(await aiListCommand()).toBe(0);
-    // The vault is read as the resolved Archon user, never the raw CLI identity.
-    expect(mockList).toHaveBeenCalledWith('u1');
-    expect(out()).toContain('openrouter');
-    expect(out()).toContain('mine');
-  });
-
-  it('DB failure → 1 (I2)', async () => {
-    mockList.mockRejectedValueOnce(new Error('db down'));
-    expect(await aiListCommand()).toBe(1);
-    expect(out()).toContain('Failed to list provider keys');
-  });
-});
-
-describe('aiLogoutCommand', () => {
-  it('unknown provider → 1, no delete (I1)', async () => {
-    expect(await aiLogoutCommand('bogus')).toBe(1);
-    expect(out()).toContain("Unknown provider 'bogus'");
-    expect(mockDelete).not.toHaveBeenCalled();
-  });
-
-  it('known provider → 0 and calls delete', async () => {
-    expect(await aiLogoutCommand('openrouter')).toBe(0);
-    expect(mockDelete).toHaveBeenCalledWith('u1', 'openrouter');
-  });
-
-  it('DB failure → 1 (I2)', async () => {
-    mockDelete.mockRejectedValueOnce(new Error('db down'));
-    expect(await aiLogoutCommand('openrouter')).toBe(1);
-    expect(out()).toContain("Failed to disconnect 'openrouter'");
-  });
-});
-
-describe('aiLoginCommand', () => {
-  beforeEach(() => {
+    stdinSpy = spyOn(Bun.stdin, 'text').mockResolvedValue('');
     mockStartOAuth.mockClear();
     mockPollOAuth.mockClear();
   });
-
-  it('missing provider → 1', async () => {
-    expect(await aiLoginCommand(undefined)).toBe(1);
-    expect(mockStartOAuth).not.toHaveBeenCalled();
+  afterEach(() => {
+    expect(mockFindOrCreateUser).not.toHaveBeenCalled();
+    for (const key of IDENTITY_KEYS) {
+      const value = savedIdentity[key];
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+    (process.stdin as unknown as { isTTY?: boolean }).isTTY = savedTTY;
+    stdinSpy.mockRestore();
   });
 
-  it('non-subscription provider → 1, no bridge call', async () => {
-    expect(await aiLoginCommand('openrouter')).toBe(1);
-    expect(out()).toContain('does not support subscription login');
-    expect(mockStartOAuth).not.toHaveBeenCalled();
-  });
-
-  it('device flow → connected → 0', async () => {
-    mockStartOAuth.mockResolvedValueOnce({
-      sessionId: 's1',
-      mode: 'device',
-      userCode: 'WXYZ',
-      verificationUri: 'https://x/dev',
-      expiresIn: 600,
+  describe('ai key set', () => {
+    it('missing vendor → 1, nothing read or stored', async () => {
+      expect(await aiKeySetCommand(undefined, 'work')).toBe(1);
+      expect(stdinSpy).not.toHaveBeenCalled();
+      expect(mockPersist).not.toHaveBeenCalled();
     });
-    mockPollOAuth.mockReturnValueOnce({ status: 'connected' });
-    expect(await aiLoginCommand('copilot')).toBe(0);
-    // Legacy 'copilot' arg normalizes to the vendor id before the bridge (#1955).
-    expect(mockStartOAuth).toHaveBeenCalledWith('u1', 'github-copilot');
-    expect(out()).toContain('WXYZ');
+
+    it('unknown vendor → 1 with the known list, nothing read or stored', async () => {
+      expect(await aiKeySetCommand('bogus', 'work')).toBe(1);
+      expect(out()).toContain("Unknown provider 'bogus'");
+      expect(stdinSpy).not.toHaveBeenCalled();
+      expect(mockPersist).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['missing', undefined, 'Every stored credential has a name'],
+      ['invalid', 'Work Key', "Credential name 'Work Key' is not valid"],
+    ])('%s --name → 1 before the key is read', async (_case, name, message) => {
+      expect(await aiKeySetCommand('openrouter', name)).toBe(1);
+      expect(out()).toContain(message);
+      expect(stdinSpy).not.toHaveBeenCalled();
+      expect(mockPersist).not.toHaveBeenCalled();
+    });
+
+    it('stores the trimmed piped key under the name and says how runs spend it', async () => {
+      pipe('  sk-piped-123  ');
+      expect(await aiKeySetCommand('openrouter', 'work')).toBe(0);
+      expect(mockPersist).toHaveBeenCalledWith('openrouter', 'work', 'sk-piped-123');
+      expect(out()).toContain("openrouter API key 'work'");
+      expect(out()).toContain('archon credential use --vendor openrouter --name work');
+      expect(out()).not.toContain('sk-piped-123');
+    });
+
+    it("a legacy agent id stores under the vendor ('claude' → 'anthropic')", async () => {
+      pipe('sk-ant-api03-x');
+      expect(await aiKeySetCommand('claude', 'work')).toBe(0);
+      expect(mockPersist).toHaveBeenCalledWith('anthropic', 'work', 'sk-ant-api03-x');
+    });
+
+    it('empty piped stdin → 1 with a message, nothing stored (I4)', async () => {
+      pipe('   ');
+      expect(await aiKeySetCommand('openrouter', 'work')).toBe(1);
+      expect(out()).toContain('No API key provided on stdin');
+      expect(mockPersist).not.toHaveBeenCalled();
+    });
+
+    it('a store failure → 1 with its message', async () => {
+      pipe('sk-x');
+      mockPersist.mockRejectedValueOnce(new Error('vault locked'));
+      expect(await aiKeySetCommand('openrouter', 'work')).toBe(1);
+      expect(out()).toContain('vault locked');
+    });
   });
 
-  it('device flow → error → 1', async () => {
-    mockStartOAuth.mockResolvedValueOnce({
-      sessionId: 's1',
-      mode: 'device',
-      userCode: 'WXYZ',
-      verificationUri: 'https://x/dev',
-      expiresIn: 600,
+  describe('ai logout', () => {
+    it('unknown vendor → 1, nothing removed (I1)', async () => {
+      expect(await aiLogoutCommand('bogus', 'work')).toBe(1);
+      expect(out()).toContain("Unknown provider 'bogus'");
+      expect(mockRemove).not.toHaveBeenCalled();
     });
-    mockPollOAuth.mockReturnValueOnce({ status: 'error', detail: 'denied' });
-    expect(await aiLoginCommand('copilot')).toBe(1);
-    expect(out()).toContain('denied');
+
+    it('missing --name → 1, nothing removed', async () => {
+      expect(await aiLogoutCommand('openrouter', undefined)).toBe(1);
+      expect(mockRemove).not.toHaveBeenCalled();
+    });
+
+    it('a name nothing is stored under → 1 naming it', async () => {
+      mockRemove.mockResolvedValueOnce(false);
+      expect(await aiLogoutCommand('openrouter', 'work')).toBe(1);
+      expect(out()).toContain("No openrouter credential is stored as 'work'");
+    });
+
+    it('removes the credential and prints each default that still names it, with the command to set another', async () => {
+      const at = new Date().toISOString();
+      mockListDefaults.mockResolvedValueOnce([
+        { vendor: 'openrouter', projectKey: null, name: 'work', setBy: 'operator', setAt: at },
+        { vendor: 'openrouter', projectKey: 'proj-a', name: 'work', setBy: 'operator', setAt: at },
+        { vendor: 'openrouter', projectKey: 'proj-b', name: 'home', setBy: 'operator', setAt: at },
+        { vendor: 'anthropic', projectKey: 'proj-c', name: 'work', setBy: 'operator', setAt: at },
+      ]);
+      expect(await aiLogoutCommand('openrouter', 'work')).toBe(0);
+      expect(mockRemove).toHaveBeenCalledWith('openrouter', 'work');
+      const text = out();
+      expect(text).toContain("Removed the openrouter credential 'work'");
+      expect(text).toContain(
+        `the install still names it as its default, so its openrouter runs refuse. Set another: ${credentialUseCommand('openrouter', 'install')}`
+      );
+      expect(text).toContain(
+        `project proj-a still names it as its default, so its openrouter runs refuse. Set another: ${credentialUseCommand('openrouter', 'project')}`
+      );
+      expect(text).not.toContain('proj-b');
+      expect(text).not.toContain('proj-c');
+    });
+
+    it('a store failure → 1 (I2)', async () => {
+      mockRemove.mockRejectedValueOnce(new Error('db down'));
+      expect(await aiLogoutCommand('openrouter', 'work')).toBe(1);
+      expect(out()).toContain("Failed to remove 'openrouter/work'");
+    });
+  });
+
+  describe('ai login', () => {
+    it('missing vendor → 1', async () => {
+      expect(await aiLoginCommand(undefined, { name: 'work' })).toBe(1);
+      expect(mockStartOAuth).not.toHaveBeenCalled();
+    });
+
+    it('missing --name → 1, no login started', async () => {
+      expect(await aiLoginCommand('copilot')).toBe(1);
+      expect(out()).toContain('Every stored credential has a name');
+      expect(mockStartOAuth).not.toHaveBeenCalled();
+    });
+
+    it('non-subscription vendor → 1, no login started', async () => {
+      expect(await aiLoginCommand('openrouter', { name: 'work' })).toBe(1);
+      expect(out()).toContain('does not support subscription login');
+      expect(mockStartOAuth).not.toHaveBeenCalled();
+    });
+
+    it('device flow → connected → 0, stored under the name', async () => {
+      mockPollOAuth.mockReturnValueOnce({ status: 'connected' });
+      expect(await aiLoginCommand('copilot', { name: 'work' })).toBe(0);
+      // Legacy 'copilot' arg normalizes to the vendor id before the bridge (#1955).
+      expect(mockStartOAuth).toHaveBeenCalledWith('cli', 'github-copilot', 'work');
+      expect(mockPollOAuth).toHaveBeenCalledWith('s1', 'cli', undefined);
+      expect(out()).toContain('WXYZ');
+      expect(out()).toContain('archon credential use --vendor github-copilot --name work');
+    });
+
+    it('device flow → error → 1', async () => {
+      mockPollOAuth.mockReturnValueOnce({ status: 'error', detail: 'denied' });
+      expect(await aiLoginCommand('copilot', { name: 'work' })).toBe(1);
+      expect(out()).toContain('denied');
+    });
+
+    it('--token imports the piped setup token under the name, with no OAuth flow', async () => {
+      pipe('  sk-ant-oat01-setup  ');
+      expect(await aiLoginCommand('anthropic', { name: 'work', token: true })).toBe(0);
+      expect(mockPersistSetupToken).toHaveBeenCalledWith('work', 'sk-ant-oat01-setup');
+      expect(mockStartOAuth).not.toHaveBeenCalled();
+      expect(mockPollOAuth).not.toHaveBeenCalled();
+      expect(out()).toContain("anthropic credential 'work'");
+      expect(out()).not.toContain('sk-ant-oat01-setup');
+    });
+
+    it.each([
+      ['missing', undefined, 'Every stored credential has a name'],
+      ['invalid', '-work', "Credential name '-work' is not valid"],
+    ])('--token with a %s --name → 1 before the token is read', async (_case, name, message) => {
+      expect(await aiLoginCommand('anthropic', { name, token: true })).toBe(1);
+      expect(out()).toContain(message);
+      expect(stdinSpy).not.toHaveBeenCalled();
+      expect(mockPersistSetupToken).not.toHaveBeenCalled();
+    });
+
+    it('--token for another vendor → 1 before the token is read', async () => {
+      expect(await aiLoginCommand('openai', { name: 'work', token: true })).toBe(1);
+      expect(stdinSpy).not.toHaveBeenCalled();
+      expect(mockPersistSetupToken).not.toHaveBeenCalled();
+    });
+
+    it('--token whose import is refused → 1 with the reason', async () => {
+      pipe('sk-ant-oat01-setup');
+      mockPersistSetupToken.mockRejectedValueOnce(new Error('Anthropic rejected the token'));
+      expect(await aiLoginCommand('anthropic', { name: 'work', token: true })).toBe(1);
+      expect(out()).toContain('Anthropic rejected the token');
+    });
   });
 });
 

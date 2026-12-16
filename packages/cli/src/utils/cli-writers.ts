@@ -12,15 +12,16 @@
  */
 import {
   connectGithubForUser,
-  deleteUserProviderKey,
   persistProviderApiKey,
   pollOAuth,
+  removeCredential,
   setUserAliases,
   setUserDefault,
   setUserTiers,
   startOAuth,
   updateGlobalConfig,
 } from '@archon/core';
+import { persistAnthropicSetupToken } from '@archon/core/credentials/setup-token';
 import * as userDb from '@archon/core/db/users';
 
 // Each writer calls through at call time, so a test's module mock of what it wraps applies.
@@ -38,8 +39,10 @@ export const cliWriters = {
   setUserDefault: (...args: Parameters<typeof setUserDefault>) => setUserDefault(...args),
   persistProviderApiKey: (...args: Parameters<typeof persistProviderApiKey>) =>
     persistProviderApiKey(...args),
-  deleteUserProviderKey: (...args: Parameters<typeof deleteUserProviderKey>) =>
-    deleteUserProviderKey(...args),
+  removeCredential: (...args: Parameters<typeof removeCredential>) => removeCredential(...args),
+  /** `archon ai login anthropic --token`: a setup token the vendor accepts, stored by name. */
+  importSetupToken: (...args: Parameters<typeof persistAnthropicSetupToken>) =>
+    persistAnthropicSetupToken(...args),
   /** Start a provider's OAuth login; `pollProviderOAuth` stores the credential once it completes. */
   startProviderOAuth: (...args: Parameters<typeof startOAuth>) => startOAuth(...args),
   pollProviderOAuth: (...args: Parameters<typeof pollOAuth>) => pollOAuth(...args),

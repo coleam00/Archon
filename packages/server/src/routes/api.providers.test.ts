@@ -51,7 +51,7 @@ mock.module('@archon/core', () => ({
   },
   getArchonWorkspacesPath: () => '/tmp/.archon/workspaces',
   toSafeConfig: (config: unknown) => config,
-  generateTitleForUser: mock(async () => {}),
+  generateTitle: mock(async () => {}),
   resolveTitleRequest: mock(async () => ({ provider: 'claude', options: {} })),
   updateGlobalConfig: mockUpdateGlobalConfig,
   createLogger: () => ({
@@ -451,24 +451,14 @@ describe('GET /api/providers/{id}/models', () => {
     });
   });
 
-  test("the user scope lists the calling user's own connection", async () => {
+  test("the user scope lists the install's chosen credentials without a web identity", async () => {
     mockListProviderModels.mockResolvedValueOnce({ state: 'failed', reason: 'key revoked' });
-    const res = await app.request('/api/providers/codex/models?scope=user', {
-      headers: { 'X-Archon-User': 'alice' },
-    });
+    const res = await app.request('/api/providers/codex/models?scope=user');
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ state: 'failed', reason: 'key revoked' });
-    expect(mockListProviderModels.mock.calls[0]?.[0]).toMatchObject({
-      providerId: 'codex',
-      scope: 'user',
-      userId: 'user-alice',
-    });
-  });
-
-  test('the user scope without an identity is a 401 and lists nothing', async () => {
-    const res = await app.request('/api/providers/claude/models?scope=user');
-    expect(res.status).toBe(401);
-    expect(mockListProviderModels).not.toHaveBeenCalled();
+    const request = mockListProviderModels.mock.calls[0]?.[0];
+    expect(request).toMatchObject({ providerId: 'codex', scope: 'user' });
+    expect(request).not.toHaveProperty('userId');
   });
 
   test('an unknown provider is a 404 and a missing scope a 400; neither lists', async () => {

@@ -478,6 +478,36 @@ export class SqliteAdapter implements IDatabase {
         UNIQUE(user_id)
       );
 
+      -- Named AI credentials and the defaults that pick one per vendor (#6520);
+      -- see migrations/000_combined.sql.
+      CREATE TABLE IF NOT EXISTS remote_agent_credentials (
+        id TEXT PRIMARY KEY DEFAULT (lower(hex(randomblob(16)))),
+        vendor TEXT NOT NULL,
+        name TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        api_key_encrypted TEXT,
+        oauth_creds_encrypted TEXT,
+        created_at TEXT DEFAULT (datetime('now')),
+        updated_at TEXT DEFAULT (datetime('now')),
+        UNIQUE(vendor, name)
+      );
+      CREATE TABLE IF NOT EXISTS remote_agent_credential_defaults (
+        id TEXT PRIMARY KEY DEFAULT (lower(hex(randomblob(16)))),
+        vendor TEXT NOT NULL,
+        project_key TEXT,
+        credential_name TEXT NOT NULL,
+        set_by TEXT NOT NULL,
+        set_at TEXT NOT NULL DEFAULT (datetime('now'))
+      );
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_credential_defaults_install
+        ON remote_agent_credential_defaults(vendor) WHERE project_key IS NULL;
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_credential_defaults_project
+        ON remote_agent_credential_defaults(vendor, project_key) WHERE project_key IS NOT NULL;
+      CREATE TABLE IF NOT EXISTS remote_agent_credential_adoptions (
+        source_id TEXT PRIMARY KEY,
+        adopted_at TEXT NOT NULL DEFAULT (datetime('now'))
+      );
+
       -- Codebases table
       CREATE TABLE IF NOT EXISTS remote_agent_codebases (
         id TEXT PRIMARY KEY DEFAULT (lower(hex(randomblob(16)))),

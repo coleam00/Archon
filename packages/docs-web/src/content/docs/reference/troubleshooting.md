@@ -70,7 +70,7 @@ repeat the original `archon workflow run` command after fixing the login.
 
 Each Claude request and credential check logs `provider.plugin.log` through `provider.claude` with a `credentialInput` field and the env key names in `credentialKeys`, never their values. The field says what Archon handed Claude Code, not which account Claude Code then chose:
 
-- `delivered`: a per-user credential the user connected in Archon replaced every install-wide Claude credential.
+- `delivered`: the stored `anthropic` credential the project or install chose replaced every install-wide Claude credential. The run's `run_credential_sources` event names which one.
 - `forwarded`: Archon passed install-wide credentials, an auth header or a cloud-backend selector (the names in `credentialKeys`); Claude Code picks among them and its own settings.
 - `none`: Archon passed no Claude credential, so Claude Code's own login (`claude /login`), its settings, or a container image's environment decide.
 

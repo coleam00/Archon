@@ -59,6 +59,14 @@ export const operatorHelp: HelpGroup = {
     ),
     operationEntry('holdList', 'List every hold and every allow through one'),
     operationEntry(
+      'credentialUse',
+      'Set (--name) or --clear the AI credential the install, or a --project, spends for a --vendor'
+    ),
+    operationEntry(
+      'credentialList',
+      'List stored AI credentials, never a value, and every default'
+    ),
+    operationEntry(
       'capacityList',
       "Show each resource's limit and its source, holders and queue (--resource <name> for one)"
     ),

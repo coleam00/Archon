@@ -12,6 +12,7 @@ import { LEGACY_VENDOR_ALIASES } from '@archon/providers/credential-catalog';
 import { getSchemaSQL } from '../bundled-schema';
 import { APP_VERSION } from '../schema-version';
 import { sqlState } from '../sql-state';
+import { PENDING_ADOPTION_SQL } from '../credential-adoption';
 
 const SCHEMA_LOCK_SQL = 'SELECT pg_advisory_xact_lock(1796)';
 const SCHEMA_CURRENT_SAVEPOINT = 'schema_current';
@@ -58,7 +59,8 @@ function schemaFingerprint(schemaSql: string): string {
 /**
  * True only when this build's fingerprint is recorded, the recorded applied build is
  * this build, and no data repair in the bundled schema has work left: legacy provider
- * ids an older build wrote, or an event-sequence head behind the events. The
+ * ids an older build wrote, per-user credentials not yet adopted as named ones, or an
+ * event-sequence head behind the events. The
  * app_version check catches an older released build that converged since and may have
  * replaced functions this build defines. It cannot catch a source checkout that
  * predates this fingerprint: every checkout stamps 'dev' and that one leaves the
@@ -71,6 +73,7 @@ SELECT
   EXISTS (SELECT 1 FROM remote_agent_schema_version
           WHERE id = 1 AND schema_fingerprint = $1 AND app_version = $2)
   AND NOT EXISTS (SELECT 1 FROM remote_agent_user_provider_keys WHERE provider = ANY($3))
+  AND NOT EXISTS (${PENDING_ADOPTION_SQL})
   AND EXISTS (SELECT 1 FROM remote_agent_workflow_event_sequence
               WHERE id = 1 AND value >= (SELECT COALESCE(MAX(event_order), 0)
                                          FROM remote_agent_workflow_events))

@@ -233,7 +233,7 @@ export function registerConversationRoutes(
                   message,
                   titleRequest,
                   getArchonWorkspacesPath(),
-                  userId
+                  conversation.codebase_id
                 )
               : undefined
           );

@@ -19,6 +19,51 @@ const selected = (
 });
 const complete = selected('pi');
 
+type Stored = { vendor: string; name: string; kind: 'api_key' | 'oauth' };
+
+/**
+ * Spy core's credential store and selection: `stored` are the install's credentials, and
+ * `defaults` names the one the install spends per vendor. A vendor with stored credentials
+ * and no default refuses; one with none is native, as `selectCredential` decides.
+ */
+async function spyInstallCredentials() {
+  const core = await import('@archon/core');
+  let stored: Stored[] = [];
+  let defaults: Record<string, string> = {};
+  const list = spyOn(core, 'listCredentials').mockImplementation(async () =>
+    stored.map(row => ({ ...row, id: `${row.vendor}/${row.name}`, createdAt: '', updatedAt: '' }))
+  );
+  const select = spyOn(core, 'selectCredential').mockImplementation(async vendor => {
+    const name = defaults[vendor];
+    const row = stored.find(entry => entry.vendor === vendor && entry.name === name);
+    if (row) {
+      return {
+        state: 'named',
+        vendor,
+        name: row.name,
+        scope: 'install',
+        id: `${row.vendor}/${row.name}`,
+        kind: row.kind,
+      };
+    }
+    if (stored.some(entry => entry.vendor === vendor)) {
+      return { state: 'refused', vendor, scope: 'install', message: 'none chosen' };
+    }
+    return { state: 'native', vendor };
+  });
+  return {
+    set(next: Stored[], nextDefaults: Record<string, string> = {}) {
+      stored = next;
+      defaults = nextDefaults;
+    },
+    list,
+    restore() {
+      list.mockRestore();
+      select.mockRestore();
+    },
+  };
+}
+
 describe('checkAssistantLogin', () => {
   const config: MergedConfig = {
     botName: 'test',
@@ -172,90 +217,62 @@ describe('checkAssistantLogin', () => {
     }
   });
 
-  it("skips native login only for the selected model's connected vendor", async () => {
+  it('skips native login only for the vendor whose stored credential the install spends for the selected model', async () => {
     const core = await import('@archon/core');
-    const userDb = await import('@archon/core/db/users');
     const { PiProvider, registerBuiltinProviders, registerCommunityProviders } = await import(
       '@archon/providers/in-process'
     );
     registerBuiltinProviders();
     registerCommunityProviders();
     const load = spyOn(core, 'loadConfig').mockResolvedValue({ ...config, assistant: 'pi' });
-    // Only the trimmed identity has a user, so a padded ARCHON_USER_ID finds the
-    // connected credentials only when doctor resolves the identity like every command.
-    const user = spyOn(userDb, 'findUserByPlatformIdentity').mockImplementation(async (_p, id) =>
-      id === 'operator'
-        ? {
-            id: 'cli-user',
-            display_name: null,
-            email: null,
-            role: 'member',
-            created_at: new Date(0),
-            updated_at: new Date(0),
-          }
-        : null
-    );
-    const rows = spyOn(core, 'listUserProviderKeys');
+    const install = await spyInstallCredentials();
     const native = spyOn(PiProvider.prototype, 'checkCredential').mockResolvedValue({
       state: 'not_connected',
       source: 'native',
     });
     let selection = selected('pi', ['anthropic/claude-sonnet-4-6']);
-    const check = async (id = 'operator') => {
-      const results = await checkAssistantLogin({ ARCHON_USER_ID: id }, selection);
+    // No CLI identity: the install's choice, not a user's, decides.
+    const check = async () => {
+      const results = await checkAssistantLogin({}, selection);
       expect(results).toHaveLength(1);
       return results[0];
     };
     try {
-      rows.mockResolvedValue([{ provider: 'openai', kind: 'api_key', label: null }]);
-      expect(await check()).toMatchObject({
-        status: 'fail',
-      });
+      install.set([{ vendor: 'openai', name: 'work', kind: 'api_key' }], { openai: 'work' });
+      expect(await check()).toMatchObject({ status: 'fail' });
       expect(native).toHaveBeenCalledTimes(1);
-      rows.mockResolvedValue([{ provider: 'anthropic', kind: 'api_key', label: null }]);
-      expect(await check('operator ')).toMatchObject({
-        status: 'pass',
-        message: 'pi: uses the credential connected in Archon',
-      });
-      expect(native).toHaveBeenCalledTimes(1);
-      // A pre-#1955 agent-keyed row is delivered as its vendor, so it counts as one.
-      rows.mockResolvedValue([{ provider: 'claude', kind: 'api_key', label: null }]);
+      install.set([{ vendor: 'anthropic', name: 'work', kind: 'api_key' }], { anthropic: 'work' });
       expect(await check()).toMatchObject({
         status: 'pass',
-        message: 'pi: uses the credential connected in Archon',
+        message: "pi: uses the install's stored credential",
       });
       expect(native).toHaveBeenCalledTimes(1);
-      // Pi cannot use a connected Claude subscription, so doctor checks the native login
-      // and, finding none, points at the provider that can.
-      rows.mockResolvedValue([{ provider: 'anthropic', kind: 'oauth', label: null }]);
-      expect(await check()).toEqual({
-        label: 'Assistant login',
-        status: 'fail',
-        message:
-          'pi: no native credential, and the anthropic subscription connected in Archon runs on `provider: claude`, not on pi. Use `provider: claude`, or give pi its own anthropic API key.',
-      });
+      // A stored credential the install does not spend (no default: runs refuse) stands in
+      // for nothing, so the native login is checked.
+      install.set([{ vendor: 'anthropic', name: 'work', kind: 'api_key' }]);
+      expect(await check()).toMatchObject({ status: 'fail' });
       expect(native).toHaveBeenCalledTimes(2);
-      // With no model selected, doctor cannot tell which connected vendor the run uses, so a
-      // missing native login is a warning that names the connected one.
+      // Pi cannot use a stored Claude subscription, so doctor checks the native login
+      // and, finding none, points at the provider that can.
+      install.set([{ vendor: 'anthropic', name: 'max', kind: 'oauth' }], { anthropic: 'max' });
+      const subscription = await check();
+      expect(subscription.status).toBe('fail');
+      expect(subscription.message).toContain('`provider: claude`');
+      expect(native).toHaveBeenCalledTimes(3);
+      // With no model selected, doctor cannot tell which stored vendor the run uses, so a
+      // missing native login is a warning that names the stored one.
       selection = selected('pi');
-      rows.mockResolvedValue([{ provider: 'anthropic', kind: 'api_key', label: null }]);
+      install.set([{ vendor: 'anthropic', name: 'work', kind: 'api_key' }], { anthropic: 'work' });
       expect(await check()).toMatchObject({
         status: 'warn',
         message: expect.stringContaining('anthropic'),
       });
-      expect(native).toHaveBeenCalledTimes(3);
-      // A credential Pi cannot use does not soften a missing native login.
-      rows.mockResolvedValue([{ provider: 'not-a-pi-vendor', kind: 'api_key', label: null }]);
-      expect(await check()).toMatchObject({
-        status: 'fail',
-      });
-      rows.mockResolvedValue([]);
-      expect(await check()).toMatchObject({
-        status: 'fail',
-      });
-      // A failed credential lookup still runs the native check, as if nothing were connected.
+      expect(native).toHaveBeenCalledTimes(4);
+      install.set([]);
+      expect(await check()).toMatchObject({ status: 'fail' });
+      // A failed credential lookup still runs the native check, as if nothing were stored.
       const callsBefore = native.mock.calls.length;
-      rows.mockRejectedValue(new Error('database unreachable'));
+      install.list.mockRejectedValue(new Error('database unreachable'));
       expect(await check()).toMatchObject({
         status: 'fail',
         message:
@@ -264,13 +281,12 @@ describe('checkAssistantLogin', () => {
       expect(native.mock.calls.length).toBe(callsBefore + 1);
     } finally {
       native.mockRestore();
-      rows.mockRestore();
-      user.mockRestore();
+      install.restore();
       load.mockRestore();
     }
   });
 
-  it('uses the connected credential without checking native login', async () => {
+  it("uses the install's stored credential without checking native login", async () => {
     const fixture = {
       ...deps({ state: 'unusable', source: 'native', evidence: 'dead native login' }),
       connectedVendors: ['anthropic'],
@@ -278,12 +294,12 @@ describe('checkAssistantLogin', () => {
     const [result] = await checkAssistantLogin({}, complete, async () => fixture);
     expect(result).toMatchObject({
       status: 'pass',
-      message: 'pi: uses the credential connected in Archon',
+      message: "pi: uses the install's stored credential",
     });
     expect(fixture.provider.checkCredential).not.toHaveBeenCalled();
   });
 
-  it('warns on a dead native login when an unconfigured model may use a connected credential', async () => {
+  it('warns on a dead native login when an unconfigured model may use a stored credential', async () => {
     const fixture = {
       ...deps({ state: 'unusable', source: 'native', evidence: 'dead native login' }),
       targets: [{}],
@@ -296,7 +312,7 @@ describe('checkAssistantLogin', () => {
   });
 
   it('fails a dead native login for a configured model with no credential vendor', async () => {
-    // A Pi models.json provider: the model is set, so no connected credential can stand in.
+    // A Pi models.json provider: the model is set, so no stored credential can stand in.
     const fixture = {
       ...deps({ state: 'unusable', source: 'native', evidence: 'dead native login' }),
       targets: [{ model: 'my-gateway/model' }],
@@ -331,39 +347,31 @@ describe('checkAssistantLogin', () => {
 
     async function withPi(
       selection: ProviderSelectionResult,
-      connected: { provider: string; kind: 'api_key' | 'oauth'; label: null }[] = [],
+      stored: Stored[] = [],
       native: (model: string | undefined) => CredentialStatus = () => ({
         state: 'not_connected',
         source: 'native',
       })
     ) {
       const core = await import('@archon/core');
-      const userDb = await import('@archon/core/db/users');
       const { PiProvider, registerBuiltinProviders, registerCommunityProviders } = await import(
         '@archon/providers/in-process'
       );
       registerBuiltinProviders();
       registerCommunityProviders();
       const load = spyOn(core, 'loadConfig').mockResolvedValue(piOnly);
-      const user = spyOn(userDb, 'findUserByPlatformIdentity').mockResolvedValue({
-        id: 'cli-user',
-        display_name: null,
-        email: null,
-        role: 'member',
-        created_at: new Date(0),
-        updated_at: new Date(0),
-      });
-      const rows = spyOn(core, 'listUserProviderKeys').mockResolvedValue(connected);
+      const install = await spyInstallCredentials();
+      // Every stored credential here is its vendor's install default.
+      install.set(stored, Object.fromEntries(stored.map(row => [row.vendor, row.name])));
       const check = spyOn(PiProvider.prototype, 'checkCredential').mockImplementation(
         async request => native(request.model)
       );
       try {
-        const results = await checkAssistantLogin({ ARCHON_USER_ID: 'operator' }, selection);
+        const results = await checkAssistantLogin({}, selection);
         return { results, models: check.mock.calls.map(([request]) => request.model) };
       } finally {
         check.mockRestore();
-        rows.mockRestore();
-        user.mockRestore();
+        install.restore();
         load.mockRestore();
       }
     }
@@ -381,14 +389,14 @@ describe('checkAssistantLogin', () => {
         },
       ]);
       const connected = await withPi(tierOnly, [
-        { provider: 'anthropic', kind: 'api_key', label: null },
+        { vendor: 'anthropic', name: 'work', kind: 'api_key' },
       ]);
       expect(connected.models).toEqual([]);
       expect(connected.results).toEqual([
         {
           label: 'Assistant login',
           status: 'pass',
-          message: 'pi: uses the credential connected in Archon',
+          message: "pi: uses the install's stored credential",
         },
       ]);
     });
@@ -398,7 +406,7 @@ describe('checkAssistantLogin', () => {
       // stand in for another's from the same vendor.
       const { models, results } = await withPi(
         selected('pi', ['google/extension-fixture', 'google/gemini-2.5-pro', 'openai/gpt-5.5']),
-        [{ provider: 'openai', kind: 'api_key', label: null }],
+        [{ vendor: 'openai', name: 'work', kind: 'api_key' }],
         model =>
           model === 'google/extension-fixture'
             ? { state: 'not_checked', source: 'native' }
@@ -411,7 +419,7 @@ describe('checkAssistantLogin', () => {
           'fail',
           'pi (google/gemini-2.5-pro): no native credential. Log in through pi or connect a credential with `archon ai`.',
         ],
-        ['pass', 'pi (openai/gpt-5.5): uses the credential connected in Archon'],
+        ['pass', "pi (openai/gpt-5.5): uses the install's stored credential"],
       ]);
     });
 

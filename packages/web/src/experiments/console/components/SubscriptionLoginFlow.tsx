@@ -10,7 +10,8 @@ import { useCancelledRef } from '../lib/use-cancelled-ref';
 type Phase = 'starting' | 'manual' | 'device' | 'error';
 
 /**
- * Drives one subscription (OAuth) login for `provider` through the held-session
+ * Drives one subscription (OAuth) login for `provider`, stored as the install's credential
+ * `name` when it completes, through the held-session
  * bridge. Mirrors GithubIdentityPanel's poll loop, generalized to both bridge
  * modes: `device` (copilot — show user-code + URL, poll) and `manual` (claude —
  * show URL + a paste-code input; the single poll loop submits the pasted code via
@@ -19,10 +20,13 @@ type Phase = 'starting' | 'manual' | 'device' | 'error';
  */
 export function SubscriptionLoginFlow({
   provider,
+  name,
   displayName,
   onDone,
 }: {
   provider: string;
+  /** The name the completed login is stored under. */
+  name: string;
   /** Human label for the heading; falls back to the raw provider id. */
   displayName?: string;
   onDone: () => void;
@@ -32,12 +36,12 @@ export function SubscriptionLoginFlow({
   const [code, setCode] = useState('');
   const [message, setMessage] = useState<string | null>(null);
 
-  // Unmount guard. The hook's ref is mount-scoped, so a `provider` change
+  // Unmount guard. The hook's ref is mount-scoped, so a `provider` or `name` change
   // would NOT flip it — the effect below adds a per-run `superseded` flag for
-  // that case (old poll loop must stop when a new provider's flow starts).
+  // that case (old poll loop must stop when a new flow starts).
   const cancelledRef = useCancelledRef();
   const pendingCodeRef = useRef<string | undefined>(undefined);
-  // Keep `onDone` in a ref so the start/poll effect depends only on `provider`.
+  // Keep `onDone` in a ref so the start/poll effect depends only on `provider` and `name`.
   // Otherwise the parent's inline `onDone={() => …}` is a fresh fn each render,
   // and a mid-flow parent re-render would tear down the effect and RESTART the
   // OAuth session (dropping the in-flight login + any pasted code). (#1926 I1)
@@ -45,7 +49,7 @@ export function SubscriptionLoginFlow({
   onDoneRef.current = onDone;
 
   useEffect(() => {
-    // `superseded` covers the provider-change case (effect cleanup re-runs but
+    // `superseded` covers the provider- or name-change case (effect cleanup re-runs but
     // the component stays mounted); `cancelledRef` covers unmount.
     let superseded = false;
     const stale = (): boolean => superseded || cancelledRef.current;
@@ -101,7 +105,7 @@ export function SubscriptionLoginFlow({
 
     void (async (): Promise<void> => {
       try {
-        const s = await skill.startProviderOAuth(provider);
+        const s = await skill.startProviderOAuth(provider, name);
         if (stale() || started) return;
         started = true;
         setStart(s);
@@ -117,7 +121,7 @@ export function SubscriptionLoginFlow({
     return (): void => {
       superseded = true;
     };
-  }, [provider, cancelledRef]);
+  }, [provider, name, cancelledRef]);
 
   const submitCode = (): void => {
     if (code.trim() === '') return;
@@ -130,7 +134,8 @@ export function SubscriptionLoginFlow({
     <div className="flex flex-col gap-2 rounded border border-border bg-surface-inset p-3 text-console-12 text-text-secondary">
       <div className="flex items-center justify-between gap-3">
         <span className="font-medium text-text-primary capitalize">
-          {displayName ?? provider} subscription login
+          {displayName ?? provider} subscription login as{' '}
+          <span className="font-mono normal-case">{name}</span>
         </span>
         <button
           type="button"

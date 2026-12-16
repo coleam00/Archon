@@ -545,6 +545,14 @@ const mockGenerateAndSetTitle = mock<typeof TitleGenerator.generateAndSetTitle>(
 mock.module('../services/title-generator', () => ({
   generateAndSetTitle: mockGenerateAndSetTitle,
 }));
+// No credential is stored: every chat turn and title runs on the provider's own login.
+// chat-request.test.ts covers delivery of a chosen credential.
+const credentialSelection = await import('../credentials/selection');
+mock.module('../credentials/selection', () => ({
+  ...credentialSelection,
+  projectKeyOfCodebase: mock(async () => null),
+  selectCredential: mock(async (vendor: string) => ({ state: 'native' as const, vendor })),
+}));
 
 // Workflow DB mock — dispatchOrchestratorWorkflow now consults listResumableRunsByParentConversation
 // for all platforms (not just web), so this module must be stubbed even when these tests don't

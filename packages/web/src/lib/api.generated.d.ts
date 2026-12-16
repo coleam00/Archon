@@ -233,7 +233,7 @@ export interface paths {
       path?: never;
       cookie?: never;
     };
-    /** List the current web user’s connected AI-provider keys */
+    /** The install's AI credential catalog and each agent's credential state */
     get: {
       parameters: {
         query?: never;
@@ -243,7 +243,7 @@ export interface paths {
       };
       requestBody?: never;
       responses: {
-        /** @description Connections (metadata only) + connectable provider catalog. On a solo install a request without an identity gets install-level status with no connections. */
+        /** @description Whether the caller may store credentials, the connectable vendors, and the agent credential matrix for the install's chosen credentials. The credentials and defaults themselves are `GET /api/credential/list`. */
         200: {
           headers: {
             [name: string]: unknown;
@@ -252,8 +252,8 @@ export interface paths {
             'application/json': components['schemas']['ProviderKeyListResponse'];
           };
         };
-        /** @description Web auth required (X-Archon-User header missing) */
-        401: {
+        /** @description The caller could not be looked up */
+        503: {
           headers: {
             [name: string]: unknown;
           };
@@ -271,7 +271,7 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
-  '/api/auth/providers/{provider}': {
+  '/api/auth/providers/{provider}/{name}': {
     parameters: {
       query?: never;
       header?: never;
@@ -279,13 +279,14 @@ export interface paths {
       cookie?: never;
     };
     get?: never;
-    /** Connect (upsert) an API key for a provider for the current web user */
+    /** Store an API key as a named credential of the install */
     put: {
       parameters: {
         query?: never;
         header?: never;
         path: {
           provider: string;
+          name: string;
         };
         cookie?: never;
       };
@@ -295,7 +296,7 @@ export interface paths {
         };
       };
       responses: {
-        /** @description Key stored (encrypted); response carries no secret value */
+        /** @description Key stored (encrypted); the response carries no secret value */
         200: {
           headers: {
             [name: string]: unknown;
@@ -304,7 +305,7 @@ export interface paths {
             'application/json': components['schemas']['ProviderKeySetResponse'];
           };
         };
-        /** @description Unknown provider or empty key */
+        /** @description Unknown provider, invalid name or empty key */
         400: {
           headers: {
             [name: string]: unknown;
@@ -322,22 +323,32 @@ export interface paths {
             'application/json': components['schemas']['Error'];
           };
         };
+        /** @description Only the operator or an admin may change stored credentials */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
       };
     };
     post?: never;
-    /** Disconnect the current web user’s key for a provider */
+    /** Remove a named credential of the install */
     delete: {
       parameters: {
         query?: never;
         header?: never;
         path: {
           provider: string;
+          name: string;
         };
         cookie?: never;
       };
       requestBody?: never;
       responses: {
-        /** @description Disconnected (idempotent) */
+        /** @description Whether a credential was removed. A default that names it stays, so the runs it covers refuse. */
         200: {
           headers: {
             [name: string]: unknown;
@@ -348,6 +359,15 @@ export interface paths {
         };
         /** @description Web auth required (X-Archon-User header missing) */
         401: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description Only the operator or an admin may change stored credentials */
+        403: {
           headers: {
             [name: string]: unknown;
           };
@@ -371,7 +391,7 @@ export interface paths {
     };
     get?: never;
     put?: never;
-    /** Begin a subscription (OAuth) login for the current web user */
+    /** Begin a subscription (OAuth) login, stored under a name when it completes */
     post: {
       parameters: {
         query?: never;
@@ -381,7 +401,11 @@ export interface paths {
         };
         cookie?: never;
       };
-      requestBody?: never;
+      requestBody?: {
+        content: {
+          'application/json': components['schemas']['ProviderOAuthStartBody'];
+        };
+      };
       responses: {
         /** @description Login session started (mode + URL/user-code) */
         200: {
@@ -392,7 +416,7 @@ export interface paths {
             'application/json': components['schemas']['ProviderOAuthStartResponse'];
           };
         };
-        /** @description Provider does not support subscription login */
+        /** @description Provider does not support subscription login, or the name is not valid */
         400: {
           headers: {
             [name: string]: unknown;
@@ -403,6 +427,15 @@ export interface paths {
         };
         /** @description Web auth required (X-Archon-User header missing) */
         401: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description Only the operator or an admin may change stored credentials */
+        403: {
           headers: {
             [name: string]: unknown;
           };
@@ -454,6 +487,15 @@ export interface paths {
         };
         /** @description Web auth required (X-Archon-User header missing) */
         401: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description Only the operator or an admin may change stored credentials */
+        403: {
           headers: {
             [name: string]: unknown;
           };
@@ -6620,6 +6662,154 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/api/credential/use': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Set or clear the credential the install or a project spends for a vendor */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          'application/json': components['schemas']['CredentialUseInput'];
+        };
+      };
+      responses: {
+        /** @description Done, or nothing changed because it already was */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['CredentialUseResult'];
+          };
+        };
+        /** @description The request does not fit: the input does not match, or the project name is ambiguous */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['CredentialRefusalError'];
+          };
+        };
+        /** @description Only the operator or an admin may set a credential default */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['CredentialRefusalError'];
+          };
+        };
+        /** @description No registered project, AI vendor or stored credential matches the one named */
+        404: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['CredentialRefusalError'];
+          };
+        };
+        /** @description The body is not a JSON document */
+        415: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description Server error */
+        500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description The caller could not be looked up */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/credential/list': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** The stored AI credentials, never a value, with the install's and each project's defaults */
+    get: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody?: never;
+      responses: {
+        /** @description Done, or nothing changed because it already was */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['CredentialListResult'];
+          };
+        };
+        /** @description The request does not fit: the input does not match, or the project name is ambiguous */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['CredentialRefusalError'];
+          };
+        };
+        /** @description Server error */
+        500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+      };
+    };
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/api/operator-token/create': {
     parameters: {
       query?: never;
@@ -8307,7 +8497,7 @@ export interface paths {
     };
     /**
      * List the models a provider connection offers
-     * @description Asks the provider which models the selected scope's connection offers: `install` uses the provider's own login and the server env, `user` uses only the calling user's connected credentials. It can start the provider process. A lookup that fails answers `failed` with a reason, never an empty list.
+     * @description Asks the provider which models the selected scope's connection offers: `install` uses the provider's own login and the server env, `user` uses only the install's chosen stored credentials. It can start the provider process. A lookup that fails answers `failed` with a reason, never an empty list.
      */
     get: {
       parameters: {
@@ -8331,26 +8521,8 @@ export interface paths {
             'application/json': components['schemas']['ProviderModelCatalog'];
           };
         };
-        /** @description Web authentication required for the user scope */
-        401: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
         /** @description No registered provider has this id */
         404: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-        /** @description The web identity could not be resolved */
-        503: {
           headers: {
             [name: string]: unknown;
           };
@@ -9344,6 +9516,7 @@ export interface components {
       | 'run_budget_refused'
       | 'workflow_parse_warnings'
       | 'credential_check_inconclusive'
+      | 'run_credential_sources'
       | 'workflow_cleanup_warning'
       | 'workflow_deprecation_notice'
       | 'workflow_notice'
@@ -9526,17 +9699,10 @@ export interface components {
       success: boolean;
     };
     ProviderKeyListResponse: {
-      enabled: boolean;
-      connections: components['schemas']['ProviderKeyConnection'][];
+      manage: boolean;
       available: string[];
       subscriptionAvailable: string[];
       agents: components['schemas']['AgentCredentials'][];
-    };
-    ProviderKeyConnection: {
-      provider: string;
-      /** @enum {string} */
-      kind: 'api_key' | 'oauth';
-      label: string | null;
     };
     AgentCredentials:
       | {
@@ -9569,14 +9735,13 @@ export interface components {
     };
     ProviderKeySetResponse: {
       success: boolean;
-      provider: string;
+      vendor: string;
+      name: string;
       /** @enum {string} */
-      kind: 'api_key';
-      label: string | null;
+      kind: 'api_key' | 'oauth';
     };
     ProviderKeySetBody: {
       apiKey: string;
-      label?: string;
     };
     ProviderKeyDeleteResponse: {
       success: boolean;
@@ -9589,6 +9754,9 @@ export interface components {
       userCode?: string;
       verificationUri?: string;
       expiresIn: number;
+    };
+    ProviderOAuthStartBody: {
+      name: string;
     };
     ProviderOAuthPollResponse: {
       /** @enum {string} */
@@ -16259,6 +16427,80 @@ export interface components {
           setAt: string;
           reason: string | null;
         };
+      }[];
+    };
+    CredentialUseResult: {
+      vendor: string;
+      projectKey: string | null;
+      default: {
+        vendor: string;
+        projectKey: string | null;
+        name: string;
+        setBy: string;
+        setAt: string;
+      } | null;
+      previous: string | null;
+    };
+    CredentialRefusalError: {
+      error: string;
+      refusal: components['schemas']['CredentialRefusal'];
+    };
+    CredentialRefusal:
+      | {
+          /** @enum {string} */
+          code: 'unknown_project';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'project_ambiguous';
+          message: string;
+          candidates: {
+            id: string;
+            name: string;
+          }[];
+        }
+      | {
+          /** @enum {string} */
+          code: 'not_permitted';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'unknown_vendor';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'unknown_credential';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'input_invalid';
+          message: string;
+        };
+    CredentialUseInput: {
+      vendor: string;
+      name?: string;
+      project?: string;
+      clear?: boolean;
+    };
+    CredentialListResult: {
+      credentials: {
+        vendor: string;
+        name: string;
+        /** @enum {string} */
+        kind: 'api_key' | 'oauth';
+      }[];
+      defaults: {
+        vendor: string;
+        projectKey: string | null;
+        name: string;
+        setBy: string;
+        setAt: string;
+        projectName: string | null;
+        missing: boolean;
       }[];
     };
     OperatorTokenCreateResult: {

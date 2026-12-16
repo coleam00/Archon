@@ -10,6 +10,7 @@ import {
   makeWorkflow,
   mockExecuteDagWorkflow,
   mockLogFn,
+  mocked,
   recordedEvents,
   resetExecutorMocks,
   resumeOf,
@@ -17,17 +18,24 @@ import {
 } from './executor/test-utils';
 import { GIT_CREDENTIAL_PORT_ENV } from '@archon/paths/github-token-env';
 import { removeTempTree } from '@archon/paths/test-utils';
-import { afterEach, beforeEach, describe, expect, it, mock, spyOn } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it, mock, spyOn, type Mock } from 'bun:test';
+import type { CredentialStatus } from '@archon/provider-contract';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'path';
-import type { StoredProviderCredential, WorkflowDeps } from './deps';
-import { StoredCredentialDeliveryError } from './run-preflight';
+import type { RunCredentialSelection, WorkflowDeps } from './deps';
+import {
+  assertRunCredentials,
+  prepareRunAiConfiguration,
+  StoredCredentialDeliveryError,
+  WorkflowCredentialPreflightError,
+} from './run-preflight';
+import type { IWorkflowStore } from './store';
 import { hashGitCredentialSecret } from './run-git-credential-binding';
 import type { WorkflowRun } from './schemas/workflow-run';
 import { currentRunRepository } from './workflow-variables';
 import * as forgeAccess from './run-forge-access';
 
-/** The environment a run's nodes see: DB env vars, per-user credentials and credential preflight. */
+/** The environment a run's nodes see: DB env vars, selected credentials and credential preflight. */
 
 beforeEach(resetExecutorMocks);
 
@@ -36,13 +44,93 @@ const asUser = { conversationId: 'db-c1', userId: 'u-1' };
 const repositoryOnlyApp = {
   installCredentialHelper: (): string => '/archon/bin/git-credential-archon',
 };
+const usable = async (): Promise<CredentialStatus> => ({ state: 'usable', source: 'archon' });
+const stored = (
+  name: string,
+  scope: 'project' | 'install',
+  kind: 'api_key' | 'oauth' = 'api_key',
+  getStatus: () => Promise<CredentialStatus> = usable
+): RunCredentialSelection => ({ state: 'stored', name, scope, kind, getStatus });
+
+type Deliver = NonNullable<WorkflowDeps['deliverRunCredentials']>;
 /** A delivery of `env` to the Claude provider. */
 const providerEnv = (env: Record<string, string>, protectedValues = Object.values(env)) =>
-  mock(async () => ({ providers: { claude: { env, userCredentials: [] } }, protectedValues }));
-const withProviderEnv = (
-  getUserProviderCredentials: WorkflowDeps['getUserProviderCredentials'],
-  deps = makeDeps()
-): WorkflowDeps => ({ ...deps, getUserProviderCredentials });
+  mock<Deliver>(async () => ({
+    providers: { claude: { env, userCredentials: [] } },
+    protectedValues,
+  }));
+/** Deps whose runs spend the install default `work` (any vendor), delivered by `deliverRunCredentials`. */
+const withProviderEnv = (deliverRunCredentials: Deliver, deps = makeDeps()): WorkflowDeps => ({
+  ...deps,
+  selectRunCredential: mock(async () => stored('work', 'install')),
+  deliverRunCredentials,
+});
+
+/**
+ * The install's stored credentials and defaults, selected the way the real rule does:
+ * the project's default, else the install's; a default whose credential is gone refuses
+ * rather than falling back; with no default, a vendor with stored credentials refuses
+ * and one without any authenticates natively. Projects are keyed by codebaseId.
+ */
+interface CredentialBook {
+  stored: Record<string, string[]>;
+  install: Record<string, string>;
+  projects: Record<string, Record<string, string>>;
+}
+
+function useCommand(vendor: string, scope: 'project' | 'install'): string {
+  return `archon credential use --vendor ${vendor} --name <name>${scope === 'project' ? ' --project <id|name|key>' : ''}`;
+}
+
+function selectFrom(book: CredentialBook): Mock<NonNullable<WorkflowDeps['selectRunCredential']>> {
+  return mock(async (codebaseId, vendor) => {
+    const project = codebaseId ? book.projects[codebaseId]?.[vendor] : undefined;
+    const chosen: [string, 'project' | 'install'] | undefined = project
+      ? [project, 'project']
+      : book.install[vendor]
+        ? [book.install[vendor], 'install']
+        : undefined;
+    if (!chosen) {
+      return book.stored[vendor]?.length
+        ? {
+            state: 'refused',
+            message: `No default ${vendor} credential is set. Set one with: ${useCommand(vendor, 'install')}`,
+          }
+        : { state: 'native' };
+    }
+    const [name, scope] = chosen;
+    if (!book.stored[vendor]?.includes(name)) {
+      return {
+        state: 'refused',
+        message: `The ${scope} default ${vendor} credential '${name}' no longer exists. Store it again, or set another with: ${useCommand(vendor, scope)}`,
+      };
+    }
+    return stored(name, scope);
+  });
+}
+
+/** Delivers each selected credential as an env value naming it, to every destination. */
+function deliverNamed(): Mock<Deliver> {
+  return mock<Deliver>(async (selected, destinations) => {
+    const env = Object.fromEntries(
+      selected.map(({ vendor, name }) => [`${vendor.toUpperCase()}_KEY`, `${vendor}:${name}`])
+    );
+    return {
+      providers: Object.fromEntries(
+        destinations.map(destination => [destination, { env, userCredentials: [] }])
+      ),
+      protectedValues: Object.values(env),
+    };
+  });
+}
+
+/** The `data` of every `run_credential_sources` event the run persisted. */
+function credentialSourceEvents(store: IWorkflowStore): unknown[] {
+  return mocked(store.persistWorkflowEvent)
+    .mock.calls.map(([event]) => event)
+    .filter(event => event.event_type === 'run_credential_sources')
+    .map(event => event.data);
+}
 
 describe('DB env var merge', () => {
   it('merges DB env vars on top of file config envVars when codebaseId provided', async () => {
@@ -62,32 +150,179 @@ describe('DB env var merge', () => {
   });
 });
 
-describe('user provider env injection', () => {
-  it('does not read credential delivery for a deterministic-only graph', async () => {
-    const getUserProviderCredentials = mock(async (): Promise<never> => {
+describe('the credential each project spends', () => {
+  const cases = [
+    {
+      vendor: 'anthropic',
+      provider: 'claude',
+      workflow: () => makeWorkflow(),
+    },
+    {
+      vendor: 'openai',
+      provider: 'codex',
+      workflow: () => makeWorkflow({ provider: 'codex' }),
+    },
+  ] as const;
+
+  /** `work` is the install default and `client` project B's. */
+  const twoCredentials = (vendor: string): CredentialBook => ({
+    stored: { [vendor]: ['work', 'client'] },
+    install: { [vendor]: 'work' },
+    projects: { 'project-b': { [vendor]: 'client' } },
+  });
+
+  for (const { vendor, provider, workflow } of cases) {
+    it(`a ${provider} run spends its project's default ${vendor} credential, else the install's`, async () => {
+      const deliver = deliverNamed();
+      for (const [codebaseId, name, scope] of [
+        ['project-a', 'work', 'install'],
+        ['project-b', 'client', 'project'],
+      ] as const) {
+        resetExecutorMocks();
+        deliver.mockClear();
+        const store = makeStore();
+        const result = await startWorkflow({
+          deps: {
+            ...makeDeps(store),
+            selectRunCredential: selectFrom(twoCredentials(vendor)),
+            deliverRunCredentials: deliver,
+          },
+          workflow: workflow(),
+          options: { codebaseId },
+        });
+        expect(result.success).toBe(true);
+        expect(deliver).toHaveBeenCalledWith([{ vendor, name }], [provider]);
+        expect(dagCall()?.config.providerCredentials?.[provider]?.env).toEqual({
+          [`${vendor.toUpperCase()}_KEY`]: `${vendor}:${name}`,
+        });
+        expect(credentialSourceEvents(store)).toEqual([
+          { credentials: [{ provider, vendor, source: 'archon', name, scope }] },
+        ]);
+      }
+    });
+
+    it(`a project whose default ${vendor} credential was removed refuses before its first node, never spending the install's`, async () => {
+      const book = twoCredentials(vendor);
+      book.stored[vendor] = ['work'];
+      const store = makeStore();
+      const deliver = deliverNamed();
+      const result = await startWorkflow({
+        deps: {
+          ...makeDeps(store),
+          selectRunCredential: selectFrom(book),
+          deliverRunCredentials: deliver,
+        },
+        workflow: workflow(),
+        options: { codebaseId: 'project-b' },
+      });
+      if (result.success) throw new Error('Expected credential refusal');
+      const message = `The project default ${vendor} credential 'client' no longer exists. Store it again, or set another with: ${useCommand(vendor, 'project')}`;
+      expect(result.error).toBe(
+        `Credential preflight failed for provider '${provider}' (vendor '${vendor}'): ${message}`
+      );
+      expect(result.error).toContain('archon credential use');
+      expect(deliver).not.toHaveBeenCalled();
+      expect(mockExecuteDagWorkflow).not.toHaveBeenCalled();
+      expect(credentialSourceEvents(store)).toEqual([]);
+      expect(store.failWorkflowRun).toHaveBeenCalledWith(
+        'run-123',
+        result.error,
+        expect.anything()
+      );
+    });
+  }
+
+  it('the refusal is a WorkflowCredentialPreflightError carrying the selection message', async () => {
+    const message = "The project default anthropic credential 'client' no longer exists.";
+    const select = mock<NonNullable<WorkflowDeps['selectRunCredential']>>(async () => ({
+      state: 'refused',
+      message,
+    }));
+    const deps = { ...makeDeps(), selectRunCredential: select };
+    const prepared = await prepareRunAiConfiguration(deps, makeWorkflow(), '/tmp', {
+      codebaseId: 'project-b',
+    });
+    const check = assertRunCredentials(deps, prepared, { cwd: '/tmp' });
+    await expect(check).rejects.toBeInstanceOf(WorkflowCredentialPreflightError);
+    await expect(check).rejects.toThrow(message);
+    expect(select).toHaveBeenCalledWith('project-b', 'anthropic');
+  });
+
+  it('a resume spends the install default chosen since the run started and records it', async () => {
+    const book: CredentialBook = {
+      stored: { anthropic: ['work', 'client'] },
+      install: { anthropic: 'work' },
+      projects: {},
+    };
+    const store = makeStore();
+    const deliver = deliverNamed();
+    const deps = {
+      ...makeDeps(store),
+      selectRunCredential: selectFrom(book),
+      deliverRunCredentials: deliver,
+    };
+    expect((await startWorkflow({ deps, options: { codebaseId: 'project-a' } })).success).toBe(
+      true
+    );
+    book.install.anthropic = 'client';
+    const resumed = await startWorkflow({
+      deps,
+      options: {
+        codebaseId: 'project-a',
+        ...resumeOf(makeRun({ status: 'paused' }), [['completed', { output: 'done' }]]),
+      },
+    });
+    expect(resumed.success).toBe(true);
+    expect(deliver.mock.calls.map(([selected]) => selected)).toEqual([
+      [{ vendor: 'anthropic', name: 'work' }],
+      [{ vendor: 'anthropic', name: 'client' }],
+    ]);
+    const named = (name: string) => ({
+      credentials: [
+        { provider: 'claude', vendor: 'anthropic', source: 'archon', name, scope: 'install' },
+      ],
+    });
+    expect(credentialSourceEvents(store)).toEqual([named('work'), named('client')]);
+  });
+
+  it('a vendor with no stored credential authenticates natively, recorded as native', async () => {
+    const store = makeStore();
+    const deliver = deliverNamed();
+    const result = await startWorkflow({
+      deps: {
+        ...makeDeps(store),
+        selectRunCredential: selectFrom({ stored: {}, install: {}, projects: {} }),
+        deliverRunCredentials: deliver,
+      },
+      options: { codebaseId: 'project-a' },
+    });
+    expect(result.success).toBe(true);
+    expect(deliver).not.toHaveBeenCalled();
+    expect(dagCall()?.config.providerCredentials).toBeUndefined();
+    expect(credentialSourceEvents(store)).toEqual([
+      { credentials: [{ provider: 'claude', vendor: 'anthropic', source: 'native' }] },
+    ]);
+  });
+});
+
+describe('provider credential delivery', () => {
+  it('does not select or deliver for a deterministic-only graph', async () => {
+    const deliver = mock<Deliver>(async (): Promise<never> => {
       throw new Error('unused vault unavailable');
     });
+    const deps = withProviderEnv(deliver);
     const result = await startWorkflow({
-      deps: withProviderEnv(getUserProviderCredentials),
+      deps,
       workflow: makeWorkflow({
         nodes: [{ id: 'exec', kind: 'exec', runtime: 'sh', script: 'true' }],
       }),
-      origin: asUser,
     });
     expect(result.success).toBe(true);
-    expect(getUserProviderCredentials).not.toHaveBeenCalled();
+    expect(deps.selectRunCredential).not.toHaveBeenCalled();
+    expect(deliver).not.toHaveBeenCalled();
   });
 
-  it('skips injection when no user is known', async () => {
-    const getUserProviderCredentials = providerEnv({ SHOULD_NOT_APPEAR: '1' });
-    await startWorkflow({
-      deps: withProviderEnv(getUserProviderCredentials),
-      origin: { conversationId: 'db-c1' },
-    });
-    expect(getUserProviderCredentials).not.toHaveBeenCalled();
-  });
-
-  it("keeps the user's provider env out of the run env, for its provider's requests only", async () => {
+  it("keeps the delivered provider env out of the run env, for its provider's requests only", async () => {
     const store = makeStore({
       getCodebaseEnvVars: mock(async () => ({
         DATABASE_URL: 'db_val',
@@ -97,49 +332,29 @@ describe('user provider env injection', () => {
     });
     await startWorkflow({
       deps: withProviderEnv(
-        providerEnv({ SHARED_KEY: 'user_wins', USER_KEY: 'u_val' }),
+        providerEnv({ SHARED_KEY: 'stored_wins', STORED_KEY: 's_val' }),
         makeDeps(store)
       ),
-      origin: asUser,
       options: { codebaseId: 'codebase-1' },
     });
     const config = dagCall()?.config;
-    // Shells, scripts and every provider read envVars; the user's env is not in it.
+    // Shells, scripts and every provider read envVars; the delivered env is not in it.
     expect(config?.envVars).toEqual({
       DATABASE_URL: 'db_val',
       BASE_BRANCH: 'reserved-db-secret',
       SHARED_KEY: 'db',
     });
     expect(config?.providerCredentials).toEqual({
-      claude: { env: { SHARED_KEY: 'user_wins', USER_KEY: 'u_val' }, userCredentials: [] },
+      claude: { env: { SHARED_KEY: 'stored_wins', STORED_KEY: 's_val' }, userCredentials: [] },
     });
     // The database's SHARED_KEY now reaches the run env, so it is scrubbed too.
     expect(config?.protectedCredentialValues).toEqual([
       'db_val',
       'reserved-db-secret',
       'db',
-      'user_wins',
-      'u_val',
+      'stored_wins',
+      's_val',
     ]);
-  });
-
-  it('uses the persisted user identity to rebuild credential provenance on resume', async () => {
-    const getUserProviderCredentials = providerEnv({ CODEX_HOME: '/run/codex-home' }, [
-      'persisted-user-token',
-    ]);
-    await startWorkflow({
-      deps: withProviderEnv(getUserProviderCredentials),
-      origin: { conversationId: 'db-c1', userId: 'transient-resumer' },
-      options: { preCreatedRun: makeRun({ user_id: 'persisted-user' }) },
-    });
-    // The run's AI-node providers are the destinations; nothing goes to a file.
-    expect(getUserProviderCredentials).toHaveBeenCalledWith(
-      'persisted-user',
-      ['claude'],
-      ['anthropic'],
-      ['anthropic']
-    );
-    expect(dagCall()?.config.protectedCredentialValues).toEqual(['persisted-user-token']);
   });
 
   it('removes credential files an older build left before a credential refresh failure', async () => {
@@ -515,34 +730,29 @@ describe('credential preflight lifecycle', () => {
   };
 
   it.each(['paused', 'failed'] as const)(
-    'blocks a %s continuation using its originating identity before DAG entry',
+    'blocks a %s continuation on an unusable project credential before DAG entry',
     async status => {
       const store = makeStore();
-      const getUserProviderCredential = mock(
-        async (): Promise<StoredProviderCredential> => ({
-          kind: 'api_key',
-          getStatus: async () => ({
+      const selectRunCredential = mock(
+        async (): Promise<RunCredentialSelection> =>
+          stored('client', 'project', 'api_key', async () => ({
             state: 'unusable',
             source: 'archon',
             evidence: 'stored credential unreadable',
-          }),
-        })
+          }))
       );
       const result = await startWorkflow({
-        deps: {
-          ...makeDeps(store),
-          getUserProviderCredential,
+        deps: { ...makeDeps(store), selectRunCredential },
+        options: {
+          codebaseId: 'project-b',
+          ...resumeOf(makeRun({ status }), [['completed', { output: 'done' }]]),
         },
-        origin: { conversationId: 'db', userId: 'resumer' },
-        options: resumeOf(makeRun({ status, user_id: 'origin' }), [
-          ['completed', { output: 'done' }],
-        ]),
       });
       if (result.success) throw new Error('Expected credential refusal');
       expect(result.error).toBe(
         "Credential preflight failed for provider 'claude' (vendor 'anthropic'): credential cannot be used: stored credential unreadable"
       );
-      expect(getUserProviderCredential).toHaveBeenCalledWith('origin', 'anthropic');
+      expect(selectRunCredential).toHaveBeenCalledWith('project-b', 'anthropic');
       expect(mockExecuteDagWorkflow).not.toHaveBeenCalled();
       expect(store.failWorkflowRun).toHaveBeenCalledWith(
         'run-123',
@@ -556,60 +766,49 @@ describe('credential preflight lifecycle', () => {
     const storedStatus = mock(async (): Promise<never> => {
       throw new Error('unused credential must not be refreshed');
     });
-    const getUserProviderCredentials = mock(async (): Promise<never> => {
+    const deliver = mock<Deliver>(async (): Promise<never> => {
       throw new Error('delivery must not be asked for an unconsumed credential');
     });
     const result = await startWorkflow({
       deps: {
-        ...withProviderEnv(getUserProviderCredentials),
-        getUserProviderCredential: mock(
-          async () => ({ kind: 'oauth', getStatus: storedStatus }) as const
+        ...withProviderEnv(deliver),
+        selectRunCredential: mock(
+          async (): Promise<RunCredentialSelection> =>
+            stored('work', 'install', 'oauth', storedStatus)
         ),
         getAgentProvider: nativeAuth('usable').getAgentProvider,
       },
       workflow: makeWorkflow({ provider: 'pi', model: 'anthropic/claude-sonnet-4-5' }),
-      origin: { conversationId: 'db', userId: 'origin' },
     });
     expect(result.success).toBe(true);
     expect(storedStatus).not.toHaveBeenCalled();
-    expect(getUserProviderCredentials).not.toHaveBeenCalled();
+    expect(deliver).not.toHaveBeenCalled();
     expect(mockExecuteDagWorkflow).toHaveBeenCalledTimes(1);
   });
 
-  it("a Pi node on a connected subscription gets the user's grant as request data, never env", async () => {
+  it('a Pi node on a stored subscription gets its grant as request data, never env', async () => {
     const grant = {
       vendor: 'openai',
       kind: 'oauth',
       grant: { access: 'pi-grant-access', refresh: 'pi-grant-refresh' },
     } as const;
     const current = async (): Promise<typeof grant> => grant;
-    const getUserProviderCredentials = mock<
-      NonNullable<WorkflowDeps['getUserProviderCredentials']>
-    >(async () => ({
+    const deliver = mock<Deliver>(async () => ({
       providers: { pi: { env: {}, userCredentials: [grant], current } },
       protectedValues: ['pi-grant-access', 'pi-grant-refresh'],
     }));
     const result = await startWorkflow({
       deps: {
-        ...withProviderEnv(getUserProviderCredentials),
-        getUserProviderCredential: mock(
-          async (): Promise<StoredProviderCredential> => ({
-            kind: 'oauth',
-            getStatus: async () => ({ state: 'usable', source: 'archon' }),
-          })
+        ...withProviderEnv(deliver),
+        selectRunCredential: mock(
+          async (): Promise<RunCredentialSelection> => stored('work', 'install', 'oauth')
         ),
         getAgentProvider: nativeAuth('unusable').getAgentProvider,
       },
       workflow: makeWorkflow({ provider: 'pi', model: 'openai-codex/gpt-5.5' }),
-      origin: { conversationId: 'db', userId: 'origin' },
     });
     expect(result.success).toBe(true);
-    expect(getUserProviderCredentials).toHaveBeenCalledWith(
-      'origin',
-      ['pi'],
-      ['openai'],
-      ['openai']
-    );
+    expect(deliver).toHaveBeenCalledWith([{ vendor: 'openai', name: 'work' }], ['pi']);
     const config = dagCall()?.config;
     // Shells, scripts and every provider read envVars; only Pi's requests read its credentials.
     expect(JSON.stringify(config?.envVars ?? {})).not.toContain('pi-grant');
@@ -668,27 +867,19 @@ describe('credential preflight lifecycle', () => {
   });
 
   it('a delivery refusal after a successful check blocks rather than using ambient credentials', async () => {
-    const getUserProviderCredentials = mock<
-      NonNullable<WorkflowDeps['getUserProviderCredentials']>
-    >(async () => {
+    const deliver = mock<Deliver>(async () => {
       throw new StoredCredentialDeliveryError('anthropic', {
         state: 'check_failed',
         source: 'archon',
         evidence: 'refresh unavailable',
       });
     });
-    const result = await startWorkflow({
-      deps: withProviderEnv(getUserProviderCredentials),
-      origin: { conversationId: 'db', userId: 'origin' },
-    });
+    const result = await startWorkflow({ deps: withProviderEnv(deliver) });
     if (result.success) throw new Error('Expected credential refusal');
     expect(result.error).toBe(
       "Credential preflight failed for provider 'claude' (vendor 'anthropic'): could not verify: refresh unavailable"
     );
-    expect(getUserProviderCredentials.mock.calls[0]?.slice(2)).toEqual([
-      ['anthropic'],
-      ['anthropic'],
-    ]);
+    expect(deliver).toHaveBeenCalledWith([{ vendor: 'anthropic', name: 'work' }], ['claude']);
     expect(mockExecuteDagWorkflow).not.toHaveBeenCalled();
   });
 
@@ -699,26 +890,22 @@ describe('credential preflight lifecycle', () => {
       source: 'archon',
       evidence: 'refresh unavailable',
     } as const;
-    const getUserProviderCredentials = mock<
-      NonNullable<WorkflowDeps['getUserProviderCredentials']>
-    >(async () => {
+    const deliver = mock<Deliver>(async () => {
       throw new StoredCredentialDeliveryError('anthropic', inconclusive);
     });
     const result = await startWorkflow({
       deps: {
-        ...withProviderEnv(getUserProviderCredentials, makeDeps(store)),
-        getUserProviderCredential: mock(
-          async (): Promise<StoredProviderCredential> => ({
-            kind: 'oauth',
-            getStatus: async () => inconclusive,
-          })
+        ...withProviderEnv(deliver, makeDeps(store)),
+        selectRunCredential: mock(
+          async (): Promise<RunCredentialSelection> =>
+            stored('work', 'install', 'oauth', async () => inconclusive)
         ),
       },
-      origin: { conversationId: 'db', userId: 'origin' },
     });
     if (result.success) throw new Error('Expected credential refusal');
     expect(result.error).toEndWith('could not verify: refresh unavailable');
     expect(recordedEvents(store, 'credential_check_inconclusive')).toEqual([]);
+    expect(credentialSourceEvents(store)).toEqual([]);
     expect(mockExecuteDagWorkflow).not.toHaveBeenCalled();
   });
 });
