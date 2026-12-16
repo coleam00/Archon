@@ -27,8 +27,8 @@ export async function projectCommand(args: string[], opts: ProjectCommandOptions
     (subcommand === 'list' && args.length === 1) ||
     (subcommand === 'config' && args.length === 2 && operand);
   if (!valid) return await refuse(USAGE, json);
-  const { createCliWorkflowHost } = await import('../utils/workflow-host');
-  const host = await createCliWorkflowHost();
+  const { createCliCommandHost } = await import('../utils/command-host');
+  const host = await createCliCommandHost();
   if (subcommand === 'list') return projectListCommand(host.records.codebases, { json });
   return projectConfigCommand(host.records.codebases, operand, { json });
 }

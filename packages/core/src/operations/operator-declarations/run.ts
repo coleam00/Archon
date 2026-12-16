@@ -69,6 +69,10 @@ export const runDeclarations = declareOperations({
           kind: 'boolean',
           description: "Run in the project's checkout, without a worktree",
         },
+        container: {
+          kind: 'boolean',
+          description: 'Run a folder project in a container',
+        },
         adopt: {
           kind: 'string',
           value: '<run-id>',

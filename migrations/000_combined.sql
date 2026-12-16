@@ -1129,6 +1129,19 @@ CREATE TABLE IF NOT EXISTS remote_agent_item_asks (
   replaced_by_run_id TEXT
 );
 
+-- Claims (#7839): an operator's lease on an attention item, so two operators never work or
+-- answer the same one. One row per claimed ref, as the queue hands refs out (an ask's, or a
+-- paused run's pause). Held while lease_ends_at is after now: nothing sweeps or marks a row,
+-- and a later claim write prunes lapsed ones. by_declared or by_user_id names the holder as
+-- an ask's close names its answerer; both NULL is the install operator. No foreign key: a
+-- ref names an ask or one pause of a run, and a claim on one that closed is simply moot.
+CREATE TABLE IF NOT EXISTS remote_agent_attention_claims (
+  ref TEXT PRIMARY KEY,
+  by_declared TEXT,
+  by_user_id TEXT,
+  lease_ends_at TIMESTAMP WITH TIME ZONE NOT NULL
+);
+
 -- Start-limit resets (#6109): a run completed on an item that has a start limit or a grant,
 -- recorded under the admission lock in the write that completes it. A limit whose resetOn
 -- names the workflow counts only the starts after it: requests with a queue_position above

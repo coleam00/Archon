@@ -2839,6 +2839,14 @@ declare module 'archon:script' {
         readonly runId: string;
         readonly workflow: string;
       };
+      readonly claim?: {
+        readonly by: {
+          readonly declared: string;
+        } | {
+          readonly userId: string;
+        } | null;
+        readonly leaseEnds: string;
+      };
     } | {
       readonly kind: 'usage_limit';
       readonly ref: string;
@@ -3061,7 +3069,7 @@ declare module 'archon:script' {
         readonly receiptId: string;
         readonly bindingId: string;
         readonly workflow: string;
-        readonly reason: 'checkout_refused' | 'inputs_unmapped' | 'link_refused' | 'no_default_provider' | 'file_setting_missing' | 'workflow_unknown' | 'inputs_missing' | 'run_as_user_failed' | 'run_configuration_failed' | 'launch_preparation_failed';
+        readonly reason: 'checkout_refused' | 'inputs_unmapped' | 'link_refused' | 'no_default_provider' | 'file_setting_missing' | 'workflow_unknown' | 'inputs_missing' | 'container_unavailable' | 'run_as_user_failed' | 'run_configuration_failed' | 'launch_preparation_failed';
         readonly refusedAt: string;
         readonly fileSetting?: {
           readonly setting: string;
@@ -3928,6 +3936,14 @@ declare module 'archon:script' {
           readonly runId: string;
           readonly workflow: string;
         };
+        readonly claim?: {
+          readonly by: {
+            readonly declared: string;
+          } | {
+            readonly userId: string;
+          } | null;
+          readonly leaseEnds: string;
+        };
       } | {
         readonly kind: 'usage_limit';
         readonly ref: string;
@@ -4150,7 +4166,7 @@ declare module 'archon:script' {
           readonly receiptId: string;
           readonly bindingId: string;
           readonly workflow: string;
-          readonly reason: 'checkout_refused' | 'inputs_unmapped' | 'link_refused' | 'no_default_provider' | 'file_setting_missing' | 'workflow_unknown' | 'inputs_missing' | 'run_as_user_failed' | 'run_configuration_failed' | 'launch_preparation_failed';
+          readonly reason: 'checkout_refused' | 'inputs_unmapped' | 'link_refused' | 'no_default_provider' | 'file_setting_missing' | 'workflow_unknown' | 'inputs_missing' | 'container_unavailable' | 'run_as_user_failed' | 'run_configuration_failed' | 'launch_preparation_failed';
           readonly refusedAt: string;
           readonly fileSetting?: {
             readonly setting: string;

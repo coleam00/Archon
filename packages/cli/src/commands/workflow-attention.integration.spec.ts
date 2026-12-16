@@ -37,6 +37,7 @@ import { emitWorkflowNotice, WORKFLOW_NOTICE_LIMITS } from '@archon/workflows/wo
 import * as workflowCommands from './workflow';
 import { operatorOperationCommand } from './operator-operations';
 import { unknownProjectMessage } from '@archon/core/services/project-reference';
+import { commandHostOf } from '../utils/command-host';
 
 const track = trackTempRoots();
 const scopeSpy = spyOn(chatScope, 'readChatProjectScope');
@@ -169,7 +170,7 @@ test('the queue scopes by project the way archon state names it, across a rename
     const output: unknown[] = [];
     expect(
       await stateCommand(
-        host,
+        commandHostOf(host),
         'get',
         ['probe/doc'],
         { cwd },
@@ -1146,7 +1147,7 @@ test('a notice is recorded only from a node of a running run, reaches the notice
     text = 'Merged pull request 7',
     labels = ['kind=merged']
   ): Promise<{ code: number; json: unknown }> =>
-    captured(() => workflowNoticeCommand(host, text, labels, true, env));
+    captured(() => workflowNoticeCommand(commandHostOf(host), text, labels, true, env));
   const watch = (level: { notices?: boolean }, emit: () => Promise<unknown>, done: string) => {
     let acted = false;
     return streamed(

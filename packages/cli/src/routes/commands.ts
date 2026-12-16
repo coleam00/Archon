@@ -156,11 +156,11 @@ export async function runState({
 }: CliRouteContext): Promise<number> {
   const database = await usesDatabaseStore();
   const { stateCommand } = await loadRoute(() => import('../commands/state'), { database });
-  const { createCliWorkflowHost } = await import('../utils/workflow-host');
+  const { createCliCommandHost } = await import('../utils/command-host');
   const { loadOpenedStoreKind } = await import('@archon/core/config/store-selection');
   const storeKind = await loadOpenedStoreKind();
   return await stateCommand(
-    await createCliWorkflowHost(),
+    await createCliCommandHost(),
     subcommand,
     positionals.slice(2),
     {
@@ -223,7 +223,7 @@ export async function runMetrics({ positionals, values }: CliRouteContext): Prom
   const { metricsCommand } = await loadRoute(() => import('../commands/metrics'), {
     database: await usesDatabaseStore(),
   });
-  const { createCliWorkflowHost } = await import('../utils/workflow-host');
+  const { createCliCommandHost } = await import('../utils/command-host');
   if (positionals[2] !== undefined) {
     return await fail(
       values.json === true,
@@ -232,7 +232,7 @@ export async function runMetrics({ positionals, values }: CliRouteContext): Prom
   }
   const option = (key: string): string | undefined =>
     typeof values[key] === 'string' ? values[key] : undefined;
-  return await metricsCommand(await createCliWorkflowHost(), positionals[1], {
+  return await metricsCommand(await createCliCommandHost(), positionals[1], {
     since: option('since'),
     until: option('until'),
     subject: option('subject'),
@@ -276,18 +276,10 @@ export async function runTrigger({
   values,
   forgeTrustedEnv,
 }: CliRouteContext): Promise<number> {
-  const { triggerCommand, spawnAdmitted } = await loadRoute(() => import('../commands/trigger'), {
+  const { cliTriggerCommand } = await loadRoute(() => import('../commands/trigger'), {
     database: await usesDatabaseStore(),
   });
-  const { createCliWorkflowHost } = await import('../utils/workflow-host');
-  // A `trigger execute` process was handed its run by a drain of the host it runs for, so
-  // the run it ends admits that host's next start.
-  const host = await createCliWorkflowHost(
-    { forgeTrustedEnv },
-    subcommand === 'execute' && typeof values.host === 'string' ? values.host : undefined
-  );
-  const status = await triggerCommand(
-    host,
+  const status = await cliTriggerCommand(
     subcommand,
     positionals.slice(2),
     {
@@ -306,7 +298,11 @@ export async function runTrigger({
       yes: values.yes === true,
       requireBindings: values['require-bindings'] === true,
     },
-    { dispatch: (requestId, hostId) => spawnAdmitted(host, requestId, hostId) }
+    {
+      forgeTrustedEnv,
+      executorHost:
+        subcommand === 'execute' && typeof values.host === 'string' ? values.host : undefined,
+    }
   );
   // `trigger check` returns its status after printing its report; the other actions throw.
   return status ?? 0;
@@ -359,17 +355,11 @@ export async function runChat({
   const chatMessage = positionals.slice(1).join(' ');
   if (json) return await fail(json, 'Chat does not support --json. Use archon chat <message>.');
   if (!chatMessage) return await fail(json, 'Usage: archon chat <message>');
-  const [{ chatCommand }, { cliOperatorDeps }, { createCliWorkflowHost }] = await loadRoute(
-    () =>
-      Promise.all([
-        import('../commands/chat'),
-        import('../commands/operator-operations'),
-        import('../utils/workflow-host'),
-      ]),
+  const [{ chatCommand }, { cliChatOperatorDeps }] = await loadRoute(
+    () => Promise.all([import('../commands/chat'), import('../commands/operator-operations')]),
     { database: true }
   );
-  const host = await createCliWorkflowHost();
-  await chatCommand(chatMessage, await cliOperatorDeps(host, cwd, forgeTrustedEnv));
+  await chatCommand(chatMessage, await cliChatOperatorDeps(cwd, forgeTrustedEnv));
   return 0;
 }
 

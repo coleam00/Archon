@@ -4,7 +4,7 @@ import {
   printModelThroughput,
   printListedRunThroughput,
 } from './workflow-throughput';
-import type { WorkflowHost } from '@archon/core/workflows/host-store';
+import type { CliReaders } from '../utils/command-host';
 import {
   attentionQueueSource,
   projectRefForCodebase,
@@ -60,7 +60,7 @@ import { findRunsCodebase, type RunsCodebase } from './workflow-item-runs';
 
 /** Show active workflow runs for the current project, or every project with `--all`. */
 export async function workflowStatusCommand(
-  host: WorkflowHost,
+  host: CliReaders,
   cwd: string,
   opts: {
     json?: boolean;
@@ -130,7 +130,7 @@ export async function workflowStatusCommand(
  * `runId` may be the short id printed by `workflow runs` (see resolveRunIdArg).
  */
 export async function workflowWaitCommand(
-  host: WorkflowHost,
+  host: CliReaders,
   runId: string,
   json?: boolean,
   cwd?: string,
@@ -170,7 +170,7 @@ export async function workflowWaitCommand(
 
 /** Print or follow one run's append-only JSONL transcript, verbatim or as text, without mutating the run. */
 export async function workflowLogsCommand(
-  host: WorkflowHost,
+  host: CliReaders,
   runId: string,
   follow: boolean,
   cwd?: string,
@@ -245,7 +245,7 @@ export { workflowGetCommand } from './workflow-get';
  * `--json --verbose` adds each run's `nodes` and `attention` (see `withRunDetail`).
  */
 export async function workflowRunsCommand(
-  host: WorkflowHost,
+  host: CliReaders,
   cwd: string,
   opts: RunsOptions = {}
 ): Promise<number> {
@@ -317,7 +317,7 @@ function parseRunsStatus(status: string | undefined): WorkflowRunStatus | undefi
 
 /** Read one item: its runs, open questions and answers (`readItem`), oldest first. */
 async function readItemCommand(
-  host: WorkflowHost,
+  host: CliReaders,
   item: string,
   opts: RunsOptions,
   codebase: RunsCodebase
@@ -363,7 +363,7 @@ async function readItemCommand(
  * `archon:script` `item()` export. A run with no item is `not_found`, like an unknown run.
  */
 async function readItemOfRunCommand(
-  host: WorkflowHost,
+  host: CliReaders,
   runId: string,
   opts: RunsOptions
 ): Promise<number> {
@@ -389,7 +389,7 @@ async function readItemOfRunCommand(
 }
 
 async function listOpenWorkRuns(
-  host: WorkflowHost,
+  host: CliReaders,
   opts: RunsOptions,
   codebase: RunsCodebase
 ): Promise<number> {
@@ -426,7 +426,7 @@ async function listOpenWorkRuns(
 }
 
 async function listRecentRuns(
-  host: WorkflowHost,
+  host: CliReaders,
   cwd: string,
   opts: RunsOptions,
   codebase: RunsCodebase,

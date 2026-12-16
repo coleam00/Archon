@@ -19,8 +19,8 @@ type Lane = PreparedWorkflowLaunch['execution']['isolation'];
  * own user. That covers a launch prepared with no record (an older binary, or a branch it
  * could not read) and an item whose branch changed while the start waited in the queue.
  * The second case is then refused by `definitionsStartCommit` rather than run on
- * definitions read from another branch. A missing branch, or an in-place start on an item
- * that has one, refuses the start here.
+ * definitions read from another branch. A missing branch, or an in-place or container start
+ * on an item that has one, refuses the start here.
  */
 export async function landingLane(
   host: WorkflowHost,
@@ -34,8 +34,8 @@ export async function landingLane(
     if (!item) throw new Error(`The run's item '${run.item_id}' is missing from the store.`);
     const base = await prepareLaunchBase(host.deps.store, codebase, {
       item,
-      // A hand-off lane is a worktree lane, so only a true in-place start is refused.
-      inPlace: prepared.kind === 'in-place',
+      // A hand-off lane is a worktree lane, so only an in-place or container start is refused.
+      inPlace: prepared.kind !== 'worktree',
       checkedLanding: prepared.landing,
       remoteEnv: () => remoteReadEnv(host.deps, codebase, run.user_id ?? undefined),
     });

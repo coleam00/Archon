@@ -1,4 +1,4 @@
-import type { WorkflowHost } from '@archon/core/workflows/host-store';
+import type { CliReaders } from '../utils/command-host';
 import { attentionQueueSource } from '@archon/core/operations/attention-queue';
 import { resolveTargetProject } from '@archon/core/operations/run-target';
 import { unknownProjectMessage } from '@archon/core/services/project-reference';
@@ -49,7 +49,7 @@ export interface MetricsCommandOptions {
 // Scripts branch on these, never on message text.
 const EXIT = { ok: 0, usage: 1, unknownSplit: 2, refused: 4 } as const;
 
-type MetricsHost = Pick<WorkflowHost, 'deps' | 'records'>;
+type MetricsHost = Pick<CliReaders, 'deps' | 'records'>;
 
 class MetricsUsageError extends Error {}
 

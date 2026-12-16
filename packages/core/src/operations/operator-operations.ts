@@ -8,6 +8,7 @@
  * own data.
  */
 import { attentionOperationEntries } from './attention-operations';
+import { attentionClaimOperationEntries } from './attention-claim-operations';
 import { eventWaitOperationEntries } from './event-wait-operations';
 import { projectOperationEntries } from './project-operations';
 import { capacityOperationEntries } from './capacity-operations';
@@ -47,6 +48,7 @@ function operatorTable<
 
 export const operatorOperations = operatorTable({
   ...attentionOperationEntries,
+  ...attentionClaimOperationEntries,
   ...eventWaitOperationEntries,
   ...projectOperationEntries,
   ...triggerOperationEntries,

@@ -19,6 +19,7 @@ import { z } from 'zod';
 import { artifactPointerSchema } from './artifact-pointer';
 import { type ItemAct, itemActFields } from './item-act';
 import type { SourceReceiptAcceptance } from './resource-start';
+import type { AttentionClaim } from './attention-claim';
 import { attentionAnswerSchema } from './run-wait';
 import { askOptionSchema, type DeclaredAskOption, refineOptionIds } from './ask-option';
 import { attentionRecommendationSchema, OTHER_ATTENTION_OPTION } from './wait-node';
@@ -297,7 +298,9 @@ export type ItemAskCloseResult =
   /** It was already closed the same way: nothing changed. */
   | { kind: 'unchanged'; ask: StoredItemAsk }
   /** It was already closed another way, which stands. */
-  | { kind: 'refused'; ask: StoredItemAsk };
+  | { kind: 'refused'; ask: StoredItemAsk }
+  /** Another operator holds the ask (`IAttentionClaimStore`): nothing was written. */
+  | { kind: 'claim_held'; claim: AttentionClaim };
 
 /** Data of the `asks_settled` event: how many asks of the set were answered and withdrawn. */
 export const asksSettledDataSchema = z.object({

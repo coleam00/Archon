@@ -17,7 +17,7 @@ import {
 import { kebab } from '@archon/core/operations/operation-names';
 import { type CliFlag, declaredFlags } from '../args';
 import { fail } from './context';
-import type { WorkflowRoute } from './workflow';
+import type { WorkflowCommandRoute } from './workflow';
 
 type Flags = Record<string, unknown>;
 
@@ -32,21 +32,18 @@ export type Declarations = Readonly<Record<string, OperationDeclaration>>;
  */
 export interface CliOperations<T extends Declarations = Declarations> {
   declarations: T;
-  run(route: WorkflowRoute, name: keyof T & string): Promise<number>;
+  run(route: WorkflowCommandRoute, name: keyof T & string): Promise<number>;
 }
 
-/** The operator operations, run over the CLI's workflow host. */
+/** The operator operations, each run over a workflow host the operation builds. */
 export const operatorCliOperations: CliOperations<OperatorDeclarations> = {
   declarations: operatorDeclarations,
   run: (route, name) =>
-    route.commands.operatorOperationCommand(
-      route.host,
-      name,
-      route.values,
-      route.json,
-      route.forgeTrustedEnv,
-      route.effectiveCwd
-    ),
+    route.commands.cliOperatorOperation(name, route.values, route.json, {
+      forgeTrustedEnv: route.forgeTrustedEnv,
+      cwd: route.effectiveCwd,
+      subcommand: route.subcommand,
+    }),
 };
 
 /** The flags an operation takes besides its input flags: its input as JSON, and the answerer (`takesAs`). */
@@ -188,7 +185,7 @@ export function operationPositionalRefusal(
 
 /** Run operation `name` of `operations` from its command, once its argv is checked. */
 export async function runOperation<T extends Declarations>(
-  route: WorkflowRoute,
+  route: WorkflowCommandRoute,
   operations: CliOperations<T>,
   name: keyof T & string
 ): Promise<number> {

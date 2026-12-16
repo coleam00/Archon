@@ -1856,7 +1856,7 @@ export interface paths {
             'application/json': components['schemas']['AttentionRefusalError'];
           };
         };
-        /** @description The item closed, moved, takes no answer or no labels, was answered differently, or its run was deleted */
+        /** @description The item closed, moved, takes no answer or no labels, was answered differently, another operator holds it, or its run was deleted */
         409: {
           headers: {
             [name: string]: unknown;
@@ -1943,7 +1943,7 @@ export interface paths {
             'application/json': components['schemas']['AttentionRefusalError'];
           };
         };
-        /** @description The item closed, moved, takes no answer or no labels, was answered differently, or its run was deleted */
+        /** @description The item closed, moved, takes no answer or no labels, was answered differently, another operator holds it, or its run was deleted */
         409: {
           headers: {
             [name: string]: unknown;
@@ -2046,7 +2046,7 @@ export interface paths {
             'application/json': components['schemas']['AttentionRefusalError'];
           };
         };
-        /** @description The item closed, moved, takes no answer or no labels, was answered differently, or its run was deleted */
+        /** @description The item closed, moved, takes no answer or no labels, was answered differently, another operator holds it, or its run was deleted */
         409: {
           headers: {
             [name: string]: unknown;
@@ -2149,7 +2149,7 @@ export interface paths {
             'application/json': components['schemas']['AttentionRefusalError'];
           };
         };
-        /** @description The item closed, moved, takes no answer or no labels, was answered differently, or its run was deleted */
+        /** @description The item closed, moved, takes no answer or no labels, was answered differently, another operator holds it, or its run was deleted */
         409: {
           headers: {
             [name: string]: unknown;
@@ -2269,6 +2269,212 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/api/attention/claim': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Claim an attention item by its ref, or renew the claim the caller holds */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          'application/json': components['schemas']['AttentionClaimInput'];
+        };
+      };
+      responses: {
+        /** @description Done, or nothing changed because it already was */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['AttentionClaimResult'];
+          };
+        };
+        /** @description The request does not fit the item */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['AttentionRefusalError'];
+          };
+        };
+        /** @description The caller may not act for the run behind the item */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['AttentionRefusalError'];
+          };
+        };
+        /** @description Nothing has this ref */
+        404: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['AttentionRefusalError'];
+          };
+        };
+        /** @description The item closed, moved, takes no answer or no labels, was answered differently, another operator holds it, or its run was deleted */
+        409: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['AttentionRefusalError'];
+          };
+        };
+        /** @description The body is not a JSON document */
+        415: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description Server error */
+        500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description The caller could not be looked up */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/attention/release': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Release the claim the caller holds on an attention item */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          'application/json': components['schemas']['AttentionReleaseInput'];
+        };
+      };
+      responses: {
+        /** @description Done, or nothing changed because it already was */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['AttentionReleaseResult'];
+          };
+        };
+        /** @description The request does not fit the item */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['AttentionRefusalError'];
+          };
+        };
+        /** @description The caller may not act for the run behind the item */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['AttentionRefusalError'];
+          };
+        };
+        /** @description Nothing has this ref */
+        404: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['AttentionRefusalError'];
+          };
+        };
+        /** @description The item closed, moved, takes no answer or no labels, was answered differently, another operator holds it, or its run was deleted */
+        409: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['AttentionRefusalError'];
+          };
+        };
+        /** @description The body is not a JSON document */
+        415: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description Server error */
+        500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description The caller could not be looked up */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/api/wait/signal': {
     parameters: {
       query?: never;
@@ -2328,7 +2534,7 @@ export interface paths {
             'application/json': components['schemas']['AttentionRefusalError'];
           };
         };
-        /** @description The item closed, moved, takes no answer or no labels, was answered differently, or its run was deleted */
+        /** @description The item closed, moved, takes no answer or no labels, was answered differently, another operator holds it, or its run was deleted */
         409: {
           headers: {
             [name: string]: unknown;
@@ -10350,6 +10556,19 @@ export interface components {
         runId: string;
         workflow: string;
       };
+      claim?: components['schemas']['AttentionClaim'];
+    };
+    AttentionClaim: {
+      by:
+        | {
+            declared: string;
+          }
+        | {
+            userId: string;
+          }
+        | unknown;
+      /** Format: date-time */
+      leaseEnds: string;
     };
     AttentionQueueUsageLimitItem: {
       /**
@@ -10648,6 +10867,7 @@ export interface components {
           | 'file_setting_missing'
           | 'workflow_unknown'
           | 'inputs_missing'
+          | 'container_unavailable'
           | 'run_as_user_failed'
           | 'run_configuration_failed'
           | 'launch_preparation_failed';
@@ -11095,6 +11315,12 @@ export interface components {
         }
       | {
           /** @enum {string} */
+          code: 'claim_held';
+          message: string;
+          claim: components['schemas']['AttentionClaim'];
+        }
+      | {
+          /** @enum {string} */
           code: 'answer_invalid';
           message: string;
         }
@@ -11364,6 +11590,29 @@ export interface components {
       label?: {
         [key: string]: string;
       };
+    };
+    AttentionClaimResult: {
+      ref: string;
+      /** @enum {string} */
+      action: 'claim';
+      claim: components['schemas']['AttentionClaim'];
+      renewed: boolean;
+    };
+    AttentionClaimInput: {
+      /** @description The pause or ask to claim, by the ref the attention queue lists */
+      ref: string;
+      /** @description How many minutes the claim holds, at most 120 (default 15) */
+      minutes?: number;
+    };
+    AttentionReleaseResult: {
+      ref: string;
+      /** @enum {string} */
+      action: 'release';
+      unchanged: boolean;
+    };
+    AttentionReleaseInput: {
+      /** @description The pause or ask whose claim to let go */
+      ref: string;
     };
     WaitSignalResult: {
       ref: string;
@@ -13310,6 +13559,7 @@ export interface components {
       from?: string;
       base?: string;
       noWorktree?: boolean;
+      container?: boolean;
       adopt?: string;
       supersedes?: string;
       conversation?: string;

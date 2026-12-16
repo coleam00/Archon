@@ -31,8 +31,6 @@ import { readSecret } from './ai-secret';
 import { writeJsonLine } from '../utils/stdout';
 import { createLogger } from '@archon/paths';
 import {
-  persistProviderApiKey,
-  removeCredential,
   listDefaults,
   credentialNameError,
   credentialUseCommand,
@@ -41,14 +39,8 @@ import {
   normalizeCredentialVendor,
   LEGACY_VENDOR_ALIASES,
   SUBSCRIPTION_PROVIDERS,
-  startOAuth,
-  pollOAuth,
   loadConfig,
-  updateGlobalConfig,
   getUserAiPrefs,
-  setUserTiers,
-  setUserAliases,
-  setUserDefault,
   isEffortRung,
   type TiersPatch,
   type EffortRung,
@@ -63,11 +55,11 @@ import {
   validEffortsForProvider,
 } from '@archon/workflows/model-validation';
 import type { TierName, RawAliasEntry } from '@archon/workflows/model-validation';
-import * as userDb from '@archon/core/db/users';
 import { listProviderAttemptHolders } from '@archon/core/db/provider-attempts';
 import { USER_DEFAULT_COVERAGE } from '../help-table/install';
 import { installOperatorId } from '@archon/core/operations/operator-identity';
 import { cliUserOrReport } from '../utils/cli-user';
+import { cliWriters } from '../utils/cli-writers';
 
 let cachedLog: ReturnType<typeof createLogger> | undefined;
 function getLog(): ReturnType<typeof createLogger> {
@@ -133,7 +125,7 @@ export async function aiKeySetCommand(
   if (apiKey === null) return 1; // cancelled or empty (message already printed)
 
   try {
-    const result = await persistProviderApiKey(vendor, name, apiKey);
+    const result = await cliWriters.persistProviderApiKey(vendor, name, apiKey);
     console.log(`✓ Stored the ${result.vendor} API key '${result.name}' (encrypted).`);
     console.log(useHint(result.vendor, result.name));
     return 0;
@@ -169,7 +161,7 @@ export async function aiLogoutCommand(
     return 1;
   }
   try {
-    if (!(await removeCredential(vendor, nameArg))) {
+    if (!(await cliWriters.removeCredential(vendor, nameArg))) {
       console.error(`No ${vendor} credential is stored as '${nameArg}'.`);
       return 1;
     }
@@ -234,7 +226,7 @@ export async function aiLoginCommand(
   }
 
   try {
-    const start = await startOAuth(CLI_LOGIN_OWNER, provider, name);
+    const start = await cliWriters.startProviderOAuth(CLI_LOGIN_OWNER, provider, name);
     if (start.mode === 'device') {
       console.log(
         `\n→ Visit ${start.verificationUri ?? '(pending)'} and enter code: ${start.userCode ?? '(pending)'}`
@@ -278,8 +270,7 @@ async function importSetupToken(provider: string, name: string): Promise<number>
   const token = await readSecret('setup token', provider);
   if (token === null) return 1;
   try {
-    const { persistAnthropicSetupToken } = await import('@archon/core/credentials/setup-token');
-    await persistAnthropicSetupToken(name, token);
+    await cliWriters.importSetupToken(name, token);
     console.log(
       `✓ Imported the Claude Code setup token as the anthropic credential '${name}' (encrypted).`
     );
@@ -303,7 +294,7 @@ async function pollLoginLoop(
   // The pasted code is submitted on the first poll only; later polls just check status.
   let pendingCode = code;
   for (let i = 0; i < MAX_POLLS; i++) {
-    const res = pollOAuth(sessionId, CLI_LOGIN_OWNER, pendingCode);
+    const res = cliWriters.pollProviderOAuth(sessionId, CLI_LOGIN_OWNER, pendingCode);
     pendingCode = undefined;
     if (res.status === 'connected') {
       console.log(`\n✓ Stored the ${provider} subscription '${name}' (encrypted).`);
@@ -411,13 +402,13 @@ export async function aiTierSetCommand(
   let dropped: DroppedUserAiPrefs | undefined;
   try {
     if (resolvedScope === 'user') {
-      const user = (await cliUserOrReport(userDb))?.user;
+      const user = (await cliUserOrReport(cliWriters.findOrCreateCliUser))?.user;
       if (!user) return 1;
-      dropped = await setUserTiers(user.id, { [tier]: entry });
+      dropped = await cliWriters.setUserTiers(user.id, { [tier]: entry });
     } else {
       const tiers: TiersPatch = {};
       tiers[tier] = entry;
-      await updateGlobalConfig({ tiers });
+      await cliWriters.updateGlobalConfig({ tiers });
     }
     const scopeLabel = resolvedScope === 'user' ? ' (just you)' : '';
     console.log(
@@ -445,15 +436,15 @@ export async function aiTierUnsetCommand(
   }
   try {
     if (resolvedScope === 'user') {
-      const user = (await cliUserOrReport(userDb))?.user;
+      const user = (await cliUserOrReport(cliWriters.findOrCreateCliUser))?.user;
       if (!user) return 1;
-      const dropped = await setUserTiers(user.id, { [tier]: null });
+      const dropped = await cliWriters.setUserTiers(user.id, { [tier]: null });
       console.log(`✓ Unset your tier '${tier}' (falls back to the install config).`);
       reportDropped('tiers', dropped);
     } else {
       const tiers: TiersPatch = {};
       tiers[tier] = null;
-      await updateGlobalConfig({ tiers });
+      await cliWriters.updateGlobalConfig({ tiers });
       // Only claude and codex ship built-in tier defaults — for any other
       // default provider an unset install tier resolves to nothing, and
       // claiming a fallback here would hide the very state the tier
@@ -487,7 +478,7 @@ async function readUserPrefsBestEffort(): Promise<UserAiPrefs> {
   const cliId = installOperatorId(process.env);
   if (!cliId) return {};
   try {
-    const user = await userDb.findOrCreateUserByPlatformIdentity('cli', cliId, cliId);
+    const user = await cliWriters.findOrCreateCliUser(cliId);
     return await getUserAiPrefs(user.id);
   } catch (err) {
     getLog().warn({ err: err as Error }, 'cli.ai_user_prefs_read_failed');
@@ -560,11 +551,11 @@ export async function aiAliasSetCommand(
   let dropped: DroppedUserAiPrefs | undefined;
   try {
     if (resolvedScope === 'user') {
-      const user = (await cliUserOrReport(userDb))?.user;
+      const user = (await cliUserOrReport(cliWriters.findOrCreateCliUser))?.user;
       if (!user) return 1;
-      dropped = await setUserAliases(user.id, { [name]: entry });
+      dropped = await cliWriters.setUserAliases(user.id, { [name]: entry });
     } else {
-      await updateGlobalConfig({ aliases: { [name]: entry } });
+      await cliWriters.updateGlobalConfig({ aliases: { [name]: entry } });
     }
     const scopeLabel = resolvedScope === 'user' ? ' (just you)' : '';
     console.log(
@@ -592,13 +583,13 @@ export async function aiAliasUnsetCommand(
   }
   try {
     if (resolvedScope === 'user') {
-      const user = (await cliUserOrReport(userDb))?.user;
+      const user = (await cliUserOrReport(cliWriters.findOrCreateCliUser))?.user;
       if (!user) return 1;
-      const dropped = await setUserAliases(user.id, { [name]: null });
+      const dropped = await cliWriters.setUserAliases(user.id, { [name]: null });
       console.log(`✓ Unset your alias '${name}'.`);
       reportDropped('aliases', dropped);
     } else {
-      await updateGlobalConfig({ aliases: { [name]: null } });
+      await cliWriters.updateGlobalConfig({ aliases: { [name]: null } });
       console.log(`✓ Unset alias '${name}'.`);
     }
     return 0;
@@ -664,7 +655,7 @@ export async function aiAliasListCommand(json?: boolean): Promise<number> {
  * and also drives workflow defaults). Caller validates the provider.
  */
 export async function setInstallDefault(provider: string, model?: string): Promise<void> {
-  await updateGlobalConfig({
+  await cliWriters.updateGlobalConfig({
     defaultAssistant: provider,
     ...(model ? { assistants: { [provider]: { model } } } : {}),
   });
@@ -696,9 +687,9 @@ export async function aiDefaultCommand(
   }
   try {
     if (resolvedScope === 'user') {
-      const user = (await cliUserOrReport(userDb))?.user;
+      const user = (await cliUserOrReport(cliWriters.findOrCreateCliUser))?.user;
       if (!user) return 1;
-      await setUserDefault(user.id, provider, model ?? null);
+      await cliWriters.setUserDefault(user.id, provider, model ?? null);
       if (model) {
         console.log(`✓ Your chat default set to '${provider}/${model}' (just you).`);
       } else {

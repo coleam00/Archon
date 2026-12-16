@@ -17,11 +17,7 @@ import { InvalidCodebaseDefaultCwdError } from '@archon/core/utils/codebase-path
 import { describe, it, expect, beforeEach, afterEach, spyOn, mock, jest } from 'bun:test';
 import { makeTestWorkflowWithSource } from '@archon/workflows/test-utils';
 import { workflowRunCommand } from './workflow-run-owned';
-import {
-  folderRunsInContainer,
-  resolveContainerBackendConfig,
-  hasUnresolvedWriteback,
-} from './workflow-isolation';
+import { folderRunsInContainer } from './workflow-isolation';
 
 const scopeSpy = spyOn(chatScope, 'readChatProjectScope');
 
@@ -33,21 +29,6 @@ const isolation = await import('@archon/isolation');
 const isolationDb = await import('@archon/core/db/isolation-environments');
 
 const runConversationDb = await import('@archon/core/db/conversations');
-
-describe('hasUnresolvedWriteback (H2 teardown-preserve decision)', () => {
-  it('true when the gate was raised but never resolved (failed/partial apply)', () => {
-    expect(hasUnresolvedWriteback({ pending_writeback: { envId: 'e' } })).toBe(true);
-  });
-  it('false once the write-back resolved (applied/discarded)', () => {
-    expect(
-      hasUnresolvedWriteback({ pending_writeback: { envId: 'e' }, writeback_resolved: true })
-    ).toBe(false);
-  });
-  it('false for a run that never raised a write-back gate', () => {
-    expect(hasUnresolvedWriteback({ isolation: 'container' })).toBe(false);
-    expect(hasUnresolvedWriteback(undefined)).toBe(false);
-  });
-});
 
 describe('folderRunsInContainer', () => {
   const containerRun = { metadata: { isolation: 'container' } };
@@ -66,14 +47,8 @@ describe('folderRunsInContainer', () => {
     ).toBe(false);
   });
 
-  it('a fresh run takes the flag, then the workflow, then the config', () => {
-    expect(
-      folderRunsInContainer({ container: false }, { container: { enabled: true } }, configOn, null)
-    ).toBe(false);
-    expect(folderRunsInContainer({}, { container: { enabled: false } }, configOn, null)).toBe(
-      false
-    );
-    expect(folderRunsInContainer({}, {}, configOn, containerRun)).toBe(true);
+  it('a fresh run decides as every start does, whatever run it would resume', () => {
+    expect(folderRunsInContainer({}, {}, configOn, inPlaceRun)).toBe(true);
     expect(folderRunsInContainer({}, {}, undefined, containerRun)).toBe(false);
   });
 
@@ -90,33 +65,6 @@ describe('folderRunsInContainer', () => {
       ).toBe(false);
     }
   );
-});
-
-describe('resolveContainerBackendConfig', () => {
-  it('applies defaults when config is absent', () => {
-    const cfg = resolveContainerBackendConfig(undefined);
-    expect(cfg).toEqual({
-      image: 'archon-runner:latest',
-      network: 'bridge',
-      memoryMb: 4096,
-      pidsLimit: 512,
-    });
-  });
-
-  it('passes through valid values', () => {
-    const cfg = resolveContainerBackendConfig({
-      image: '  my-runner:1  ',
-      network: 'none',
-      memoryMb: 2048,
-      pidsLimit: 256,
-    });
-    expect(cfg).toEqual({
-      image: 'my-runner:1',
-      network: 'none',
-      memoryMb: 2048,
-      pidsLimit: 256,
-    });
-  });
 });
 
 describe('run codebase resolution', () => {

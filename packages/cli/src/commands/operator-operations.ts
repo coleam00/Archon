@@ -64,7 +64,10 @@ import { writeJsonLine } from '../utils/stdout';
 import { kebab } from '@archon/core/operations/operation-names';
 import { inputFlagSpec, operationUsage, requiredFlagSpecs } from '../routes/operator-operations';
 import { OPERATION_REFUSAL_EXIT } from '../utils/workflow-exit-code';
-import { ATTENTION_OPERATION_TEXT } from './attention-operation-text';
+import {
+  ATTENTION_CLAIM_OPERATION_TEXT,
+  ATTENTION_OPERATION_TEXT,
+} from './attention-operation-text';
 import { EVENT_WAIT_OPERATION_TEXT } from './event-wait-text';
 import { TRIGGER_OPERATION_TEXT } from './trigger-operation-text';
 import { RUN_OPERATION_TEXT } from './run-operation-text';
@@ -122,6 +125,7 @@ export type OperationCommandDeps<T extends OperationTable> = TableDeps<T> & {
 
 export const OPERATOR_TEXT: OperationTexts<OperatorOperations> = {
   ...ATTENTION_OPERATION_TEXT,
+  ...ATTENTION_CLAIM_OPERATION_TEXT,
   ...EVENT_WAIT_OPERATION_TEXT,
   ...TRIGGER_OPERATION_TEXT,
   ...RUN_OPERATION_TEXT,
@@ -498,6 +502,38 @@ export async function cliOperatorDeps(
       runAs: async () => (await cliRunAsUser(host.records.users)).runAsUserId,
     }),
   };
+}
+
+/**
+ * Operator operation `name` from its CLI route (`subcommand` is the command's second word), on
+ * a workflow host of its own. An operation that continues a run in this process (`workflow
+ * signal`) builds a host that executes workflows, so a misconfigured GitHub App fails before
+ * anything is written.
+ */
+export async function cliOperatorOperation(
+  name: OperatorOperationName,
+  flags: OperationFlags,
+  json: boolean | undefined,
+  context: { forgeTrustedEnv: NodeJS.ProcessEnv; cwd: string; subcommand: string | undefined }
+): Promise<number> {
+  const [{ createCliWorkflowHost }, { isContinueSubcommand }] = await Promise.all([
+    import('../utils/workflow-host'),
+    import('../dispatch-guards'),
+  ]);
+  const { forgeTrustedEnv, cwd, subcommand } = context;
+  const host = await createCliWorkflowHost(
+    isContinueSubcommand(subcommand) ? { forgeTrustedEnv } : undefined
+  );
+  return operatorOperationCommand(host, name, flags, json, forgeTrustedEnv, cwd);
+}
+
+/** The operator deps `archon chat`'s operation tools run over, on a workflow host of their own. */
+export async function cliChatOperatorDeps(
+  cwd: string,
+  forgeTrustedEnv: NodeJS.ProcessEnv
+): Promise<OperatorDeps> {
+  const { createCliWorkflowHost } = await import('../utils/workflow-host');
+  return cliOperatorDeps(await createCliWorkflowHost(), cwd, forgeTrustedEnv);
 }
 
 /**

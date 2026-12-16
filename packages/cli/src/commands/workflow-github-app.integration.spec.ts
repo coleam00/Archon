@@ -42,7 +42,8 @@ import {
   waitForDetachedTestOwnerExit,
 } from '../test-support/detached-owner';
 import { DETACHED_RUN_OWNER_ENV } from '../utils/detached-run-control';
-import { prepareWorkflowRoute } from '../routes/workflow';
+import { loadWorkflowCommands } from '../routes/workflow';
+import { withRunHost } from '../routes/workflow-run';
 import { operatorCliOperations, runOperation } from '../routes/operator-operations';
 import type { CliRouteContext } from '../routes/context';
 import { workflowRunCommand } from './workflow-run-owned';
@@ -806,7 +807,7 @@ test('cold signal preflights configuration before mutation, then admits with bot
   const { pauseId } = (JSON.parse(paused.metadata) as { wait: { pauseId: string } }).wait;
   const signal = async () =>
     runOperation(
-      await prepareWorkflowRoute(
+      await loadWorkflowCommands(
         routeContext(f, ['workflow', 'signal'], { ref: `${paused.id}:${pauseId}`, json: true })
       ),
       operatorCliOperations,
@@ -833,7 +834,9 @@ test('invalid configuration prevents detached dispatch before a pending run exis
       detach: true,
       json: true,
     });
-    await expect(prepareWorkflowRoute(route)).rejects.toBeInstanceOf(AppPrivateKeyError);
+    await expect(withRunHost(await loadWorkflowCommands(route))).rejects.toBeInstanceOf(
+      AppPrivateKeyError
+    );
   });
   expect(row(f)).toBeNull();
   expect(markers(f)).toBe('');
@@ -971,7 +974,8 @@ test('trigger execution in a cold child delivers repository-scoped App credentia
       schedule: { intervalSeconds: 60, runAtLoad: false },
     })
   );
-  const { spawnAdmitted, triggerCommand } = await import('./trigger');
+  const { triggerCommand } = await import('./trigger');
+  const { spawnAdmitted } = await import('../utils/spawn-admitted');
   const fired = await asCli(f, ['trigger', 'fire', '--binding', config], () =>
     cli(f, host =>
       triggerCommand(

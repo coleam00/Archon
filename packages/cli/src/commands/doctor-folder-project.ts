@@ -7,10 +7,10 @@ export interface FolderProjectDeps {
 }
 
 async function loadFolderProjectDeps(): Promise<FolderProjectDeps> {
-  const { createCliWorkflowHost } = await import('../utils/workflow-host');
+  const { createCliCommandHost } = await import('../utils/command-host');
   const { listChildRepos } = await import('@archon/git');
   // No execution context: a read-only host, as the CLI cwd gate builds.
-  const host = await createCliWorkflowHost();
+  const host = await createCliCommandHost();
   return { codebases: host.records.codebases, listChildRepos };
 }
 

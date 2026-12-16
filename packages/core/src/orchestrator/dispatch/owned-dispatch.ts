@@ -1,7 +1,6 @@
 import { assertRunCredentials } from '@archon/workflows/run-preflight';
 import { assertRunForgeAccess } from '@archon/workflows/run-forge-access';
 import type { ResolvedWorkflow } from '@archon/workflows/schemas/workflow';
-import * as db from '../../db/conversations';
 import { createWorkflowDeps } from '../../workflows/store-adapter';
 import { getLog } from '../agent-log';
 import { launchRun } from './launch';
@@ -11,6 +10,7 @@ import { continueResume } from './resume';
 import { buildFailedRunResumePrompt } from './resume-prompt';
 import { createDispatchScope, type DispatchScope, type DispatchTarget } from './scope';
 import { prepareExecutableSource, prepareLaunchAiConfiguration } from './source';
+import { chatWriters } from '../chat-writers';
 
 /**
  * Dispatch a workflow after the orchestrator resolves a project: gate it, prepare it once,
@@ -42,7 +42,7 @@ export async function dispatchOrchestratorWorkflowOwned(target: DispatchTarget):
   // names another project drops that project's checkout; every later checkout binding of the
   // start is guarded by this project (`bindConversationCheckout`).
   const attachProject = (): Promise<void> =>
-    db.selectConversationProject(conversation.id, codebase.id, 'keep-same-project');
+    chatWriters.selectConversationProject(conversation.id, codebase.id, 'keep-same-project');
 
   if (executable.kind === 'continue') {
     await attachProject();
