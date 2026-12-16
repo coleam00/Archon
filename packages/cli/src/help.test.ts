@@ -685,7 +685,8 @@ Commands:
   home backup-schedule install|remove|status
                              Manage the OS timer that backs up the install to a directory and keeps its newest backups there
   tracker sync               Bring every tracked project's item tracker up to date in one pass (no server needed)
-  tracker release <project>  Let go of a project's tracker pass held by a process this host cannot prove gone
+  tracker release --project <key> [--data-file <path|->] [--json]
+                             Let go of a project's tracker pass held by a process this host cannot prove gone
   forge resolve              Resolve an explicit remote through optional forge plugins
   forge checks               Observe checks for an explicit qualified pull request
   user <list|role|link>      List users, link identities and manage roles as the operator
@@ -713,6 +714,9 @@ Commands:
   capacity set --resource <name> --limit <n> [--data-file <path|->] [--json]
                              Set how many runs a resource admits at once in the install config, then drain, so queued
                              starts that now fit start; lowering it ends no running run
+  capacity release --attempt <attempt-id> [--data-file <path|->] [--json]
+                             Release a provider attempt that ai capacity lists, once you have verified its owner
+                             process is gone
   pack graph <pack>          Show a pack's stages, their outcomes and the run-ended arrows between them,
                              each active in this install or declared and inactive (--json for the read)
   pack bindings <pack>       Write a pack's recommended trigger bindings as files for one repository;
@@ -888,7 +892,6 @@ Commands:
   ai alias list [--json]     Show configured @custom aliases (install + yours)
   ai alias unset <@name>     Remove a @custom alias [--scope user|install]
   ai capacity [--json]       Show provider attempts holding concurrency.providers capacity
-  ai capacity release <id>   Release a held attempt whose owner process you verified is gone
   ai default <p> [<model>]   Set the default assistant (+ chat model) [--scope user|install]
                              A --scope user default covers chat and, for claude and codex, the tiers nobody has set, unless --config sets an assistant.
                              A workflow node uses the install or repo default when it, its workflow and --config give no provider.

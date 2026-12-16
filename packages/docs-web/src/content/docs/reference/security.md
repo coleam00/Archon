@@ -258,6 +258,8 @@ A caller who may not is refused with `not_permitted` and nothing is written (for
 | `linkWithdraw` | `archon link withdraw` | `POST /api/link/withdraw` | Admin only |
 | `capacityList` | `archon capacity list` | `GET /api/capacity/list` | Anyone who reaches the install |
 | `capacitySet` | `archon capacity set` | `POST /api/capacity/set` | Admin only |
+| `capacityRelease` | `archon capacity release` | `POST /api/capacity/release` | Admin only |
+| `trackerRelease` | `archon tracker release` | `POST /api/tracker/release` | Admin only |
 | `backupCreate` | `archon home backup` | `POST /api/backup/create` | Admin only |
 | `backupList` | `archon home backups` | `GET /api/backup/list` | Admin only |
 | `backupRestore` | `archon home restore` | `POST /api/backup/restore` | Admin only |
