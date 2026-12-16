@@ -142,12 +142,6 @@ export const installHelp: HelpGroup = {
     },
     {
       command: 'ai',
-      subcommand: 'capacity',
-      spec: 'ai capacity release <id>',
-      description: 'Release a held attempt whose owner process you verified is gone',
-    },
-    {
-      command: 'ai',
       subcommand: 'default',
       spec: 'ai default <p> [<model>]',
       description: `Set the default assistant (+ chat model) [--scope user|install]\n${USER_DEFAULT_COVERAGE.join('\n')}`,

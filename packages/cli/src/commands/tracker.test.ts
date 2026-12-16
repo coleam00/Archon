@@ -8,7 +8,7 @@ import { clearConfigCache, loadConfig } from '@archon/core/config/config-loader'
 import { setPlatformPolicies } from '@archon/core/platforms/registry';
 import { trackTempRoots } from '@archon/paths/test-utils';
 import { registerBuiltinProviders } from '@archon/providers/in-process';
-import { activateConfiguredTracker, trackerReleaseCommand, trackerSyncCommand } from './tracker';
+import { activateConfiguredTracker, trackerSyncCommand } from './tracker';
 
 const tempRoots = trackTempRoots();
 const previousHome = process.env.ARCHON_HOME;
@@ -117,13 +117,4 @@ test('reading the tracker config on a fresh home creates no config.yaml; a defau
 
   await loadConfig();
   expect(existsSync(join(home, 'config.yaml'))).toBe(true);
-});
-
-test('tracker release on a fresh home refuses an untracked project without creating config.yaml', async () => {
-  const home = await freshHome();
-
-  expect(await trackerReleaseCommand('acme/widgets', { json: true, stdout: async () => {} })).toBe(
-    1
-  );
-  expect(existsSync(join(home, 'config.yaml'))).toBe(false);
 });

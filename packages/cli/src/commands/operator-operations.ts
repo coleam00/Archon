@@ -61,6 +61,7 @@ import { TRIGGER_OPERATION_TEXT } from './trigger-operation-text';
 import { RUN_OPERATION_TEXT } from './run-operation-text';
 import { RUN_CLEANUP_OPERATION_TEXT } from './run-cleanup-operation-text';
 import { CAPACITY_OPERATION_TEXT } from './capacity-operation-text';
+import { TRACKER_OPERATION_TEXT } from './tracker-operation-text';
 import { HOLD_OPERATION_TEXT } from './hold-operation-text';
 import { ISOLATION_OPERATION_TEXT } from './isolation-operation-text';
 import { ITEM_CONFIG_OPERATION_TEXT } from './item-config-operation-text';
@@ -117,6 +118,7 @@ export const OPERATOR_TEXT: OperationTexts<OperatorOperations> = {
   ...RUN_CLEANUP_OPERATION_TEXT,
   ...NODE_SESSION_OPERATION_TEXT,
   ...CAPACITY_OPERATION_TEXT,
+  ...TRACKER_OPERATION_TEXT,
   ...HOLD_OPERATION_TEXT,
   ...ISOLATION_OPERATION_TEXT,
   ...ITEM_CONFIG_OPERATION_TEXT,

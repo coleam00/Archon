@@ -70,7 +70,7 @@ owner and path. Inspect the named process before manually removing a lock. A str
 An owner record whose PID is not a positive integer, in the lock or in a resource-slot
 holder, fails the operation with `ProcessOwnerRecordError` naming its source; it is never
 read as a dead owner. `archon ai capacity` lists such a provider-attempt holder with the
-error, and `archon ai capacity release <attempt-id>` removes it. Each operation under the store lock removes `.lock-*` and
+error, and `archon capacity release --attempt <attempt-id>` removes it. Each operation under the store lock removes `.lock-*` and
 `.probe-*` scratch files left by a crashed process once their owner is provably gone.
 New scratch names carry owner identity, allowing cleanup even when a crash leaves empty
 or torn contents. Older UUID-only scratch files still require readable owner contents;
