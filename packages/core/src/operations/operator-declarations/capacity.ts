@@ -59,7 +59,7 @@ export const capacityDeclarations = declareOperations({
           kind: 'string',
           required: true,
           value: '<attempt-id>',
-          description: 'The provider attempt to release, as `archon ai capacity` lists it',
+          description: 'The provider attempt to release, by its id',
         },
       },
     },
