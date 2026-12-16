@@ -1,5 +1,5 @@
 import { describe, expect, mock, spyOn, test } from 'bun:test';
-import { join } from 'node:path';
+import { resolve } from 'node:path';
 import type { WorkflowCommandRoute } from './workflow';
 import { runResumeOwner, runWorkflowDryRun, runWorkflowTry } from './workflow-run';
 
@@ -76,8 +76,8 @@ describe('workflow dry-run', () => {
       'probe',
       'hello',
       expect.objectContaining({
-        configPath: join('/launch', 'config.yaml'),
-        inputFiles: { notes: join('/launch', 'notes.md') },
+        configPath: resolve('/launch', 'config.yaml'),
+        inputFiles: { notes: resolve('/launch', 'notes.md') },
         inputs: ['diff=D1'],
       })
     );
