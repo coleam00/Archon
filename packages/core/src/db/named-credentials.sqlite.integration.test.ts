@@ -76,8 +76,6 @@ describe('credentials', () => {
       state: 'usable',
       credential: { kind: 'api_key', apiKey: 'k2' },
     });
-    expect(await store.hasCredentialFor('openai')).toBe(true);
-    expect(await store.hasCredentialFor('anthropic')).toBe(false);
   });
 
   test('a removed credential reads as not_connected, and a reader of it says it was removed', async () => {

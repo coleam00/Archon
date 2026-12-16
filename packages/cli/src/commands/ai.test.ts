@@ -34,7 +34,9 @@ const normalizeVendor = (id: string): string => LEGACY_ALIASES[id] ?? id;
 
 // The real name rule and refusal command, so the CLI is checked against core's own.
 const { credentialNameError } = await import('@archon/core/credentials/connect-service');
-const { credentialUseCommand } = await import('@archon/core/credentials/selection');
+const { credentialUseCommand } = await import(
+  '@archon/core/operations/operator-declarations/credential'
+);
 
 const mockPersist = mock(async (vendor: string, name: string, _apiKey: string) => ({
   vendor,

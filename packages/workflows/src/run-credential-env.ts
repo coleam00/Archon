@@ -454,6 +454,7 @@ export async function layerRunCredentials(
     return delivered;
   });
   if (Object.keys(providers).length > 0) config.providerCredentials = providers;
+  config.credentialSources = prepared.credentialSources;
   if (protectedEnvKeys.size > 0) {
     config.protectedEnvKeys = [...protectedEnvKeys];
   }

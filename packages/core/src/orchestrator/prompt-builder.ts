@@ -164,7 +164,9 @@ export function formatPausedGateSection(gate: PausedGateContext): string {
         PAUSED_RUN_HEADER +
         `Run \`${runId}\` (**${workflowName}**) is paused on a provider usage or rate limit and ` +
         `tries again on its own at ${attention.resumeAt}; if the limit persists, it pauses ` +
-        `again. It has nothing you can answer. Resume it only if the user wants to try sooner: \`${spellRunCommand(surface, 'resume', runId)}\`. ` +
+        `again. It has nothing you can answer. If the user wants it to go on another account, ` +
+        `set the credential default with credentialUse: it goes again on the next pass, on the new one. ` +
+        `Resume it only if the user wants to try sooner: \`${spellRunCommand(surface, 'resume', runId)}\`. ` +
         `Abandon it only if the user wants it stopped: \`${spellRunCommand(surface, 'abandon', runId)}\`.`
       );
     case 'attention':

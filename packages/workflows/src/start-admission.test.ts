@@ -1,9 +1,12 @@
 import { expect, test } from 'bun:test';
+import { NO_STORED_CREDENTIALS, type UsageLimits } from './provider-usage-limits';
 import { itemHoldKey } from './item-hold';
 import { heldCheckouts, type ResourceSlotOccupancy } from './resource-start-store';
 import { type PreparedWorkflowLaunch } from './schemas/resource-start';
 import { START_PROVIDERS_METADATA_KEY } from './schemas/prepared-launch';
 import { decideStart, storedBlocker, type StartFacts } from './start-admission';
+
+const NO_USAGE_LIMITS: UsageLimits = { limits: [], choices: NO_STORED_CREDENTIALS };
 
 function launch(id: string, isolation: PreparedWorkflowLaunch['execution']['isolation']) {
   const metadata: PreparedWorkflowLaunch['run']['metadata'] = { admission_checkout_guard: true };
@@ -34,7 +37,7 @@ test('a start held by every step reports them in the one order, each in turn', (
     foreignHeldCheckouts: new Map(),
     heldItems: new Map([[itemHoldKey('test', 'item'), 'item-run']]),
     priorityItems: new Set(),
-    usageLimits: new Map(),
+    usageLimits: NO_USAGE_LIMITS,
   };
   const facts: StartFacts = {
     holds: [
@@ -64,9 +67,13 @@ test('a start held by every step reports them in the one order, each in turn', (
   slot.heldCheckouts = new Map();
   // A provider the start invokes waits for its usage limit: the full slot is reported first.
   start.run.metadata[START_PROVIDERS_METADATA_KEY] = ['claude'];
-  slot.usageLimits = new Map([
-    ['claude', { provider: 'claude', runId: 'limited-run', resumeAt: '2026-12-08T15:00:00.000Z' }],
-  ]);
+  const limit = {
+    provider: 'claude',
+    runId: 'limited-run',
+    codebaseId: null,
+    resumeAt: '2026-12-08T15:00:00.000Z',
+  };
+  slot.usageLimits = { limits: [limit], choices: NO_STORED_CREDENTIALS };
   expect(held()).toBe('slot:slot-run');
   // An unreadable run-limit config is thrown only when the decision reaches the limit.
   const full = facts.runLimit;
@@ -76,10 +83,10 @@ test('a start held by every step reports them in the one order, each in turn', (
   // The usage limit comes before the run limit, and stores the run that waits for it.
   expect(decideStart(facts)).toEqual({
     holds: 'usage-limit',
-    usageLimit: { provider: 'claude', runId: 'limited-run', resumeAt: '2026-12-08T15:00:00.000Z' },
+    usageLimit: limit,
   });
   expect(storedBlocker(decideStart(facts))).toEqual({ kind: 'run', id: 'limited-run' });
-  slot.usageLimits = new Map();
+  slot.usageLimits = NO_USAGE_LIMITS;
   expect(() => decideStart(facts)).toThrow('bad config');
   facts.runLimit = full;
   expect(decideStart(facts)).toEqual({
@@ -102,7 +109,7 @@ test("a claim's or resume's facts follow the same order, the run limit last", ()
     foreignHeldCheckouts: new Map(),
     heldItems: new Map(),
     priorityItems: new Set(),
-    usageLimits: new Map(),
+    usageLimits: NO_USAGE_LIMITS,
   };
   const facts: StartFacts = {
     itemHolder: 'item-run',

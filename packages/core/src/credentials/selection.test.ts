@@ -28,9 +28,8 @@ mock.module('../db/connection', () => ({
 }));
 
 const store = await import('../db/named-credentials');
-const { installCredentialKinds, projectKeyOfCodebase, selectCredential } = await import(
-  './selection'
-);
+const { installCredentialKinds, projectKeyOfCodebase, readCredentialChoices, selectCredential } =
+  await import('./selection');
 afterAll(async () => {
   await db.close();
   if (savedHome === undefined) delete process.env.ARCHON_HOME;
@@ -171,5 +170,32 @@ describe('projectKeyOfCodebase', () => {
     await expect(projectKeyOfCodebase('cb-missing')).rejects.toThrow(
       'Codebase cb-missing not found for credential selection.'
     );
+  });
+});
+
+describe('readCredentialChoices', () => {
+  test("reads the choice inside the caller's transaction, per project, by the same rule", async () => {
+    await db.query("DELETE FROM remote_agent_codebases WHERE id = 'cb-client'", []);
+    await db.query(
+      "INSERT INTO remote_agent_codebases (id, name, default_cwd) VALUES ('cb-client', 'client/app', $1)",
+      [join(root, 'client')]
+    );
+    const clientKey = projectKeyForCodebase(
+      { name: 'client/app', default_cwd: join(root, 'client') },
+      join(root, 'client')
+    );
+    // Nothing stored: every project uses the provider's own login.
+    const none = await db.withTransaction(query => readCredentialChoices(query));
+    expect(none('cb-client', 'anthropic')).toEqual({ kind: 'native' });
+    for (const name of ['work', 'personal']) await stored('anthropic', name);
+    await useDefault('anthropic', null, 'personal');
+    await useDefault('anthropic', clientKey, 'work');
+    await useDefault('openai', null, 'gone');
+    const choices = await db.withTransaction(query => readCredentialChoices(query));
+    expect(choices(null, 'anthropic')).toEqual({ kind: 'named', name: 'personal' });
+    expect(choices('cb-client', 'anthropic')).toEqual({ kind: 'named', name: 'work' });
+    expect(choices(null, 'openai')).toEqual({ kind: 'refused' });
+    // A codebase that is gone spends an unknown credential: it reads as refused, never install.
+    expect(choices('cb-missing', 'anthropic')).toEqual({ kind: 'refused' });
   });
 });

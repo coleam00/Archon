@@ -32,6 +32,7 @@ import {
 } from '../credentials/delivery';
 import { subscriptionOAuthProviderFor } from '../credentials/oauth-providers';
 import { toIsoTimestamp } from './timestamps';
+import type { TransactionQuery } from './resource-slots';
 
 let cachedLog: ReturnType<typeof createLogger> | undefined;
 function getLog(): ReturnType<typeof createLogger> {
@@ -113,9 +114,17 @@ export async function removeCredential(vendor: string, name: string): Promise<bo
   return result.rowCount === 1;
 }
 
+/**
+ * A read in a caller's transaction, else on the pool. Admission reads credentials and defaults
+ * inside its transaction, where on SQLite a `pool` read queues behind the transaction itself.
+ */
+const poolQuery: TransactionQuery = (sql, params) => pool.query(sql, params);
+
 /** Every stored credential, metadata only. */
-export async function listCredentials(): Promise<NamedCredential[]> {
-  const result = await pool.query<NamedCredential>(
+export async function listCredentials(
+  query: TransactionQuery = poolQuery
+): Promise<NamedCredential[]> {
+  const result = await query<NamedCredential>(
     'SELECT id, vendor, name, kind FROM remote_agent_credentials ORDER BY vendor, name'
   );
   return result.rows.map(row => ({ ...row, id: String(row.id) }));
@@ -132,14 +141,6 @@ export async function findCredential(
   );
   const row = result.rows[0];
   return row ? { ...row, id: String(row.id) } : null;
-}
-
-/** Whether the install stores any credential for `vendor`. */
-export async function hasCredentialFor(vendor: string): Promise<boolean> {
-  const result = await pool.query('SELECT 1 FROM remote_agent_credentials WHERE vendor = $1', [
-    vendor,
-  ]);
-  return result.rows.length > 0;
 }
 
 interface DefaultRow {
@@ -177,8 +178,10 @@ export async function findDefault(
 }
 
 /** Every default, the install's and every project's. */
-export async function listDefaults(): Promise<CredentialDefault[]> {
-  const result = await pool.query<DefaultRow>(
+export async function listDefaults(
+  query: TransactionQuery = poolQuery
+): Promise<CredentialDefault[]> {
+  const result = await query<DefaultRow>(
     `SELECT vendor, project_key, credential_name, set_by, set_at
      FROM remote_agent_credential_defaults ORDER BY vendor, project_key`
   );

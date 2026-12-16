@@ -15,6 +15,7 @@ import {
   restoreRunAiConfigurationDefaults,
 } from './run-ai-configuration';
 import type { RunAiConfigurationSnapshot } from './schemas/run-ai-configuration';
+import type { NodeCredential } from './schemas/node-execution';
 import type { CredentialSource, CredentialStatus } from '@archon/provider-contract';
 import type { RunCredentialSelection, WorkflowConfig, WorkflowDeps } from './deps';
 import type { DagNode, IncludeDirective, ResolvedWorkflow, WorkflowRun } from './schemas';
@@ -427,13 +428,10 @@ async function resolveCredentialModels(
  * credential by name, chosen at this start or resume, or the provider's native login.
  */
 export type RunCredentialSource =
-  | {
+  | (Extract<NodeCredential, { source: 'archon' }> & {
       provider: string;
-      vendor: string;
-      source: 'archon';
-      name: string;
       scope: 'project' | 'install';
-    }
+    })
   | { provider: string; vendor?: string; source: 'native' };
 
 export interface PreparedRunAiConfiguration {

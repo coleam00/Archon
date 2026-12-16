@@ -126,13 +126,14 @@ mock.module('../../../core/src/db/user-ai-prefs-store', () => ({
   requireUserAiPrefs,
 }));
 // The install stores an anthropic credential and chose none: selection refuses.
-const hasCredentialFor = mock(async (_vendor: string) => true);
+const listCredentials = mock(async () => [
+  { id: '1', vendor: 'anthropic', name: 'work', kind: 'api_key' as const },
+]);
 mock.module('../../../core/src/db/named-credentials', () => ({
   saveCredential: async () => {},
   removeCredential: async () => false,
-  listCredentials: async () => [],
+  listCredentials,
   findCredential: async () => null,
-  hasCredentialFor,
   findDefault: async () => null,
   listDefaults: async () => [],
   setDefault: async () => {},
@@ -196,7 +197,7 @@ function createTitleApp(): OpenAPIHono {
 
 describe('Web title credential isolation', () => {
   test('a conversation gets no title on the host login when the install stores a credential but chose none', async () => {
-    hasCredentialFor.mockClear();
+    listCredentials.mockClear();
     send.mockClear();
     process.env.ANTHROPIC_API_KEY = 'host-sentinel';
     mockFindConversationByPlatformId.mockResolvedValueOnce(untitledConversation);
@@ -207,14 +208,14 @@ describe('Web title credential isolation', () => {
     });
     expect(response.status).toBe(200);
     await new Promise(resolve => setTimeout(resolve, 10));
-    expect(hasCredentialFor).toHaveBeenCalledWith('anthropic');
+    expect(listCredentials).toHaveBeenCalled();
     expect(send).not.toHaveBeenCalled();
   });
 
   test('a conversation gets no title when the AI preferences cannot be used', async () => {
     const path = '/api/conversations';
     const body = { message: 'Explain the project' };
-    hasCredentialFor.mockClear();
+    listCredentials.mockClear();
     send.mockClear();
     const post = async () => {
       mockFindConversationByPlatformId.mockResolvedValueOnce(untitledConversation);
@@ -231,7 +232,7 @@ describe('Web title credential isolation', () => {
     await post();
     expect(requireUserAiPrefs).toHaveBeenCalledWith('requesting-user');
     // Title generation starts by resolving the credential it would run on.
-    expect(hasCredentialFor).not.toHaveBeenCalled();
+    expect(listCredentials).not.toHaveBeenCalled();
     expect(send).not.toHaveBeenCalled();
   });
 });

@@ -9,6 +9,7 @@
  */
 import { formatAge } from '@archon/paths/duration';
 import type { AttentionQueueItem, RunAttentionQueueItem } from './attention-queue';
+import { limitCredentialLabel } from './attention-queue-item';
 import { stoppedItemRef } from './attention-item-refs';
 import {
   CLI_WORKFLOW_SURFACE,
@@ -769,13 +770,18 @@ function unreadableStartLines(
   ];
 }
 
-/** A queued start a provider's usage limit holds: the limit, its reset and the waiting run. */
+/** A queued start a usage limit holds: the limit, its credential, its reset and the waiting run. */
 function usageLimitedStartLines(
   item: Extract<AttentionQueueItem, { kind: 'usage_limited_start' }>
 ): string[] {
   const { requestId, resource, hostId, workflow } = item.start;
+  const { credential, switchWith: to } = item;
+  const on = credential === undefined ? '' : ` on ${limitCredentialLabel(credential)}`;
   return [
-    `${workflow} queued on ${resource} (host ${hostId}) waits for ${item.provider}'s usage limit, which resets ${item.resetAt}; run ${item.heldBy} waits for it`,
+    `${workflow} queued on ${resource} (host ${hostId}) waits for ${item.provider}'s usage limit${on}, which resets ${item.resetAt}; run ${item.heldBy} waits for it`,
+    ...(to === undefined
+      ? []
+      : [`${to.operation} sets another ${to.vendor} default; the next drain retries it`]),
     `the first drain after the reset decides it again in queue order; show it: archon trigger inspect ${requestId}`,
   ];
 }

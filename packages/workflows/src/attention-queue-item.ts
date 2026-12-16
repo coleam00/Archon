@@ -25,6 +25,7 @@ import {
 import { bindingRefusalSchema, refusalCauseSchema } from './schemas/binding-refusal';
 import { projectRefSchema } from './project-ref';
 import { attentionClaimSchema } from './schemas/attention-claim';
+import { nodeCredentialSchema, type NodeCredential } from './schemas/node-execution';
 
 /** Where a fan-out child sits in its parent: the parent run, the fan-out node, the item index. */
 export const fanOutPositionSchema = z.object({
@@ -119,6 +120,50 @@ const attentionItemSchema = z
   })
   .meta({ id: 'AttentionQueueAttentionItem' });
 
+/**
+ * The operation that sets a vendor's credential default. Attention on a usage limit names it so
+ * the operator can switch without reading logs; core checks at compile time that it names a
+ * declared operation (`operator-declarations/credential.ts`).
+ */
+export const CREDENTIAL_SWITCH_OPERATION = 'credentialUse';
+
+/**
+ * Which credential ran out, by name and never by value, and the operation that switches its
+ * vendor's default. Both are absent when the limit's failure recorded no credential. After a
+ * switch, the paused run or held start goes again on the next wake pass or drain.
+ */
+const limitCredentialFields = {
+  credential: nodeCredentialSchema.optional(),
+  switchWith: z
+    .object({ operation: z.literal(CREDENTIAL_SWITCH_OPERATION), vendor: z.string() })
+    .optional(),
+};
+
+/**
+ * What an item on a usage limit carries for it: the provider, and the credential that ran out
+ * with the operation that switches its default when the limit recorded one.
+ */
+export function limitFields(limit: {
+  provider: string;
+  credential?: NodeCredential;
+}): { provider: string } & z.infer<z.ZodObject<typeof limitCredentialFields>> {
+  const { provider, credential } = limit;
+  return credential === undefined
+    ? { provider }
+    : {
+        provider,
+        credential,
+        switchWith: { operation: CREDENTIAL_SWITCH_OPERATION, vendor: credential.vendor },
+      };
+}
+
+/** The credential a usage limit ran out on, as a line names it: by name, never by value. */
+export function limitCredentialLabel(credential: NodeCredential): string {
+  return credential.source === 'archon'
+    ? `${credential.vendor} credential '${credential.name}'`
+    : `the provider's own ${credential.vendor} login`;
+}
+
 const usageLimitItemSchema = z
   .object({
     kind: z.literal('usage_limit'),
@@ -126,6 +171,7 @@ const usageLimitItemSchema = z
     run: z.object({ ...heldRunFields, node: z.string() }),
     resetAt: z.string().datetime(),
     provider: z.string().optional(),
+    ...limitCredentialFields,
   })
   .meta({ id: 'AttentionQueueUsageLimitItem' });
 
@@ -338,6 +384,7 @@ const usageLimitedStartItemSchema = z
       workflow: z.string(),
     }),
     provider: z.string(),
+    ...limitCredentialFields,
     resetAt: z.string().datetime(),
     heldBy: z.string(),
   })
