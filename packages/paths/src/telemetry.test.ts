@@ -44,10 +44,13 @@ function restoreEnv(saved: Record<string, string | undefined>): void {
   }
 }
 
+const TEST_FLUSH_TIMEOUT_MS = 10000;
+
 describe('first-run notice (via captureWorkflowInvoked)', () => {
   let saved: Record<string, string | undefined>;
   let tmpHome: string;
   let originalIsTTY: boolean | undefined;
+  let restoreFetch: () => void;
   const stampPath = (): string => join(tmpHome, NOTICE_STAMP_FILENAME);
 
   beforeEach(() => {
@@ -60,14 +63,26 @@ describe('first-run notice (via captureWorkflowInvoked)', () => {
     delete process.env.CI;
     delete process.env.POSTHOG_API_KEY;
     originalIsTTY = process.stderr.isTTY;
+    const fetchImpl = Object.assign(
+      (): Promise<Response> => Promise.resolve(new Response('{"status":"ok"}', { status: 200 })),
+      { preconnect: (): void => undefined }
+    );
+    const fetchSpy = spyOn(globalThis, 'fetch').mockImplementation(fetchImpl);
+    restoreFetch = () => fetchSpy.mockRestore();
     resetTelemetryForTests();
   });
 
   afterEach(async () => {
-    Object.defineProperty(process.stderr, 'isTTY', { value: originalIsTTY, configurable: true });
-    restoreEnv(saved);
-    resetTelemetryForTests();
-    await removeTempTree(tmpHome);
+    try {
+      // Discarding the singleton alone leaves its SDK flush timer alive.
+      await shutdownTelemetry(TEST_FLUSH_TIMEOUT_MS);
+    } finally {
+      restoreFetch();
+      Object.defineProperty(process.stderr, 'isTTY', { value: originalIsTTY, configurable: true });
+      restoreEnv(saved);
+      resetTelemetryForTests();
+      await removeTempTree(tmpHome);
+    }
   });
 
   function setTTY(value: boolean): void {
@@ -93,7 +108,7 @@ describe('first-run notice (via captureWorkflowInvoked)', () => {
     writeSpy.mockRestore();
   });
 
-  test('renews the notice for v7 installs and honors the v8 stamp across processes', () => {
+  test('renews the notice for v7 installs and honors the v8 stamp across processes', async () => {
     writeFileSync(join(tmpHome, 'telemetry-notice-shown-v7'), 'old');
     setTTY(true);
     const writeSpy = spyOn(process.stderr, 'write').mockImplementation(() => true);
@@ -122,6 +137,7 @@ describe('first-run notice (via captureWorkflowInvoked)', () => {
     }
     expect(NOTICE_STAMP_FILENAME).toBe('telemetry-notice-shown-v8');
     expect(existsSync(stampPath())).toBe(true);
+    await shutdownTelemetry(TEST_FLUSH_TIMEOUT_MS);
     resetTelemetryForTests();
     captureWorkflowInvoked({ runId: 'run-2', isChild: false, workflowName: 'w' });
     expect(writeSpy).toHaveBeenCalledTimes(1);
@@ -184,8 +200,6 @@ interface WireEvent {
   event: string;
   properties: Record<string, unknown>;
 }
-
-const TEST_FLUSH_TIMEOUT_MS = 10000;
 
 async function captureTelemetry(capture: () => void): Promise<WireEvent[]> {
   delete process.env.ARCHON_TELEMETRY_DISABLED;
