@@ -10,6 +10,7 @@
  */
 import type { RecordSurface } from '@archon/workflows/schemas/record-surface';
 import { z } from 'zod';
+import { modelMayCall, readsIntoModel } from './model-surfaces';
 import {
   ADMIN_GRANT,
   adminMay,
@@ -33,6 +34,16 @@ export const inputInvalidRefusalSchema = z.object({
   message: z.string(),
 });
 export type InputInvalidRefusal = z.infer<typeof inputInvalidRefusalSchema>;
+
+/**
+ * The operation answers with a secret and the caller came through a surface a model reads
+ * (`answersWithSecret`); `invokeOperation` refuses it before the input is read.
+ */
+export const surfaceUnsupportedRefusalSchema = z.object({
+  code: z.literal('surface_unsupported'),
+  message: z.string(),
+});
+export type SurfaceUnsupportedRefusal = z.infer<typeof surfaceUnsupportedRefusalSchema>;
 
 /**
  * What a refusal means, with no transport in it: nothing has what the input names
@@ -247,6 +258,11 @@ export interface OperationDeclaration {
   action: string;
   name: string;
   permission: OperationPermission;
+  /**
+   * Set when the result carries a secret (a token) that must not enter a model's transcript.
+   * A surface whose answer a model reads neither offers nor runs it (`modelMayCall`).
+   */
+  answersWithSecret?: true;
   cli: CliAddress;
   http: OperationHttp;
 }
@@ -361,6 +377,18 @@ type PermissionRefusals<
       : unknown;
 
 /**
+ * Whether the refusals fit a declaration that answers with a secret: `invokeOperation`
+ * refuses it on a model surface with `surface_unsupported`, so its set must carry that code.
+ */
+type SecretRefusals<D extends OperationDeclaration, R extends Refusal> = D extends {
+  answersWithSecret: true;
+}
+  ? SurfaceUnsupportedRefusal extends R
+    ? unknown
+    : 'an entry that answers with a secret needs a refusal set with surfaceUnsupportedRefusalSchema'
+  : unknown;
+
+/**
  * Operations whose `run` reads `Deps`: each joins a declaration to its implementation. The
  * declaration's CLI address is checked against the implementation's input, its permission
  * against the codes `run` returns, and the entry keeps the declaration's own type, so a
@@ -401,7 +429,8 @@ export function operationOver<Deps>() {
       Operation<D['name'], Deps, Input, Result, R, Code>,
       keyof OperationDeclaration | 'admit'
     > &
-      PermissionRefusals<D['permission'], R, Code>
+      PermissionRefusals<D['permission'], R, Code> &
+      SecretRefusals<D, R>
   ): Operation<D['name'], PermittedDeps<D['permission'], Deps>, Input, Result, R, Code> & D => {
     const admit: Admitter<D['permission']> = admitters[declaration.permission];
     return {
@@ -420,12 +449,14 @@ export type InputOf<Op extends AnyOperation> = z.output<Op['input']>;
 export type ResultOf<Op extends AnyOperation> = Extract<Outcome<Op>, { ok: true }>['result'];
 /**
  * Every refusal the operation can return through a surface: its declared ones,
- * `input_invalid`, and for an `admin` entry the table's `not_permitted`.
+ * `input_invalid`, for an `admin` entry the table's `not_permitted`, and for an entry that
+ * answers with a secret the table's `surface_unsupported`.
  */
 export type RefusalOf<Op extends AnyOperation> =
   | Extract<Outcome<Op>, { ok: false }>['refusal']
   | InputInvalidRefusal
-  | (Op['permission'] extends 'admin' ? NotPermittedRefusal : never);
+  | (Op['permission'] extends 'admin' ? NotPermittedRefusal : never)
+  | (Op extends { answersWithSecret: true } ? SurfaceUnsupportedRefusal : never);
 
 /** A table of operations, each under its own name. */
 export type OperationTable = Readonly<Record<string, AnyOperation>>;
@@ -499,10 +530,25 @@ export function adminOnlyRefusal(declaration: OperationDeclaration): NotPermitte
 }
 
 /**
+ * The refusal of an entry that answers with a secret, called through a surface a model reads,
+ * worded from its declaration as `adminOnlyRefusal` is.
+ */
+export function surfaceUnsupportedRefusal(
+  declaration: OperationDeclaration
+): SurfaceUnsupportedRefusal {
+  return {
+    code: 'surface_unsupported',
+    message: `${declaration.name} answers with a secret that would stay in a model's transcript; run it on the CLI or over HTTP (on the CLI: \`archon ${declaration.cli.command.join(' ')}\`).`,
+  };
+}
+
+/**
  * Run `operation` for `actor`: the one way every surface runs an entry. It checks the
  * declared permission first, so a caller who may not is refused before the input is read;
- * then parses `raw` as the input, lets the surface `prepare` it (fill a default only the
- * surface knows), and runs it. A caller who cannot be looked up on an `admin` entry throws
+ * then refuses an entry that answers with a secret on a surface a model reads (the catalogs
+ * do not offer it, so this holds for a surface that forgets to filter); then parses `raw` as
+ * the input, lets the surface `prepare` it (fill a default only the surface knows), and runs
+ * it. A caller who cannot be looked up on an `admin` entry throws
  * `UserLookupFailedError`: not knowing who asks is a failure, never a refusal.
  */
 export async function invokeOperation<Op extends AnyOperation>(
@@ -517,6 +563,9 @@ export async function invokeOperation<Op extends AnyOperation>(
   const refused = await own.admit(deps, actor);
   // Only an `admin` entry refuses here, and its refusals include `not_permitted`.
   if (refused !== undefined) return { ok: false, refusal: refused as RefusalOf<Op> };
+  // Only an entry that answers with a secret refuses here, and its refusals include it.
+  if (!modelMayCall(operation) && readsIntoModel(via))
+    return { ok: false, refusal: surfaceUnsupportedRefusal(operation) as RefusalOf<Op> };
   const parsed = parseOperationInput<Op['input']>(operation, raw);
   if (!parsed.ok) return parsed;
   const input = prepare === undefined ? parsed.input : await prepare(parsed.input);

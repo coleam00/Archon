@@ -502,9 +502,10 @@ describe('typed chat tools', () => {
     expect(mockLaunchRun).not.toHaveBeenCalled();
   });
 
-  test('scoped and unscoped chats get the same tools: launch and every operator operation', async () => {
+  test('scoped and unscoped chats get the same tools: launch and every operator operation a model may call', async () => {
     const { operatorOperations } = await import('../operations/operator-operations');
-    const chatTools = ['invoke_workflow', ...Object.keys(operatorOperations)];
+    const { modelOperationNames } = await import('./operation-tools');
+    const chatTools = ['invoke_workflow', ...modelOperationNames(operatorOperations)];
     await handleMessage(makePlatform(), 'conv-1', 'hello', {
       operatorDeps: unusedOperatorDeps,
       actor: operator,

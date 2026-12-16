@@ -4,10 +4,9 @@
  * local agent with a shell uses the CLI.
  *
  * Every call acts as the operator a named token names (`Authorization: Bearer archon_op_…`). The
- * API gate (`api-gate.ts`) has already answered an unknown or revoked token and a failed lookup;
- * this route refuses a request with no token, as MCP has no unnamed operator and no session.
- * Nothing is kept between requests: each one gets a fresh server, and the attention cursor is
- * the client's resume.
+ * API gate (`api-gate.ts`) answers every request without a live token, and a failed lookup,
+ * before this route. Nothing is kept between requests: each one gets a fresh server, and the
+ * attention cursor is the client's resume.
  */
 import type { OpenAPIHono } from '@hono/zod-openapi';
 import {
@@ -21,7 +20,6 @@ import type { RunActor } from '@archon/core/operations/run-authorization';
 import type { OperationToolReply } from '@archon/core/orchestrator/operation-tools';
 import { appVersion } from '../app-version';
 import { getLog } from '../server-log';
-import { apiError } from '../routes/api-route-kit';
 import { operatorTokenOf, resolveRunActor } from '../routes/api-request-auth';
 import {
   attentionToolDefinition,
@@ -114,14 +112,8 @@ export function registerMcpRoute(app: OpenAPIHono, deps: OperatorDeps): void {
   );
   app.all('/mcp', async c => {
     const token = await operatorTokenOf(c);
-    if (token.kind !== 'operator') {
-      c.header('WWW-Authenticate', 'Bearer');
-      return apiError(
-        c,
-        401,
-        'MCP takes a named operator token: Authorization: Bearer archon_op_… (an admin creates one with operatorTokenCreate; on the CLI: `archon operator-token create --name <name>`).'
-      );
-    }
+    if (token.kind !== 'operator')
+      throw new Error('/mcp was reached without an operator token; the API gate answers that.');
     // Never the token itself: the SDK and its logs see only who the token names.
     const authInfo: AuthInfo = { token: '', clientId: token.declared, scopes: [] };
     actors.set(authInfo, await resolveRunActor(c));

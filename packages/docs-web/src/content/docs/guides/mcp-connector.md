@@ -53,8 +53,8 @@ with 401, as is one with a revoked token. Create one per operator on the machine
 archon operator-token create --name factory-agent
 ```
 
-The token is printed once. A chat or MCP client cannot create one (`surface_unsupported`): the
-token would stay in a model's transcript. Revoke a leaked token with
+The token is printed once. Chat and MCP do not offer `operatorTokenCreate`: the token would
+stay in a model's transcript. Revoke a leaked token with
 `archon operator-token revoke --id <id>`.
 
 A claim's holder answers under the name it claimed with, so give each operator its own token.

@@ -13,6 +13,7 @@ import {
   runOperatorConformance,
   type ConformanceHost,
 } from '@archon/core/operations/operation.conformance';
+import { modelMayCall } from '@archon/core/operations/model-surfaces';
 import { operationNames } from '@archon/core/operations/operation';
 import { operatorOperations } from '@archon/core/operations/operator-operations';
 import { DEFAULT_WEB_AUTH_HEADER } from '../auth/config';
@@ -30,17 +31,21 @@ function mcpCallers(host: ConformanceHost): void {
     expect(response.headers.get('www-authenticate')).toBe('Bearer');
   });
 
-  test('a revoked token is refused 401', async () => {
+  test('a revoked token is refused 401 with an invalid_token challenge', async () => {
     const { createOperatorToken, revokeOperatorToken } = await import(
       '@archon/core/db/operator-tokens'
     );
     const { id, token } = await createOperatorToken('revoked-mcp');
     await revokeOperatorToken(id);
-    expect((await list({ authorization: `Bearer ${token}` })).status).toBe(401);
+    const response = await list({ authorization: `Bearer ${token}` });
+    expect(response.status).toBe(401);
+    expect(response.headers.get('www-authenticate')).toBe('Bearer error="invalid_token"');
   });
 
-  test('a signed-in user without a token is refused 401', async () => {
-    expect((await list({ [DEFAULT_WEB_AUTH_HEADER]: 'signed-in-user' })).status).toBe(401);
+  test('a signed-in user without a token is refused 401 with a Bearer challenge', async () => {
+    const response = await list({ [DEFAULT_WEB_AUTH_HEADER]: 'signed-in-user' });
+    expect(response.status).toBe(401);
+    expect(response.headers.get('www-authenticate')).toBe('Bearer');
   });
 }
 
@@ -51,7 +56,7 @@ function mcpCatalog(host: ConformanceHost): void {
     return { authorization: `Bearer ${(await createOperatorToken('catalog')).token}` };
   }
 
-  test('tools/list lists the seven tools with their hints, and operate names every operation', async () => {
+  test('tools/list lists the seven tools with their hints, and operate names every operation a model may call and no other', async () => {
     const answer = await mcpAnswer(
       await mcpRequest(operatorApp(host.deps), 'tools/list', {}, await bearer())
     );
@@ -72,8 +77,32 @@ function mcpCatalog(host: ConformanceHost): void {
       required: ['after'],
     });
     const operate = tools.find(tool => tool.name === 'operate');
+    const description = String(operate?.description);
     for (const name of operationNames(operatorOperations))
-      expect(operate?.description).toContain(`- ${name}: `);
+      expect({ name, listed: description.includes(`- ${name}: `) }).toEqual({
+        name,
+        listed: modelMayCall(operatorOperations[name]),
+      });
+  });
+
+  test('operate does not run an operation a model may not call: its name is not one it accepts', async () => {
+    const answer = await mcpAnswer(
+      await mcpRequest(
+        operatorApp(host.deps),
+        'tools/call',
+        { name: 'operate', arguments: { name: 'operatorTokenCreate', input: { name: 'leak' } } },
+        await bearer()
+      )
+    );
+    expect(answer.result).toMatchObject({
+      isError: true,
+      structuredContent: {
+        ok: false,
+        refusal: { code: 'input_invalid', message: expect.stringMatching(/^name: /) },
+      },
+    });
+    const listed = await host.deps.operatorTokens.listOperatorTokens();
+    expect(listed.map(({ name }) => name)).not.toContain('leak');
   });
 
   test('a client that still sends initialize is served by the stateless fallback', async () => {
@@ -122,7 +151,11 @@ function mcpCatalog(host: ConformanceHost): void {
       await mcpRequest(app, 'resources/read', { uri: reference }, await bearer())
     );
     const { text } = (read.result as { contents: { text: string }[] }).contents[0] ?? {};
-    for (const name of operationNames(operatorOperations)) expect(text).toContain(`## ${name}`);
+    for (const name of operationNames(operatorOperations))
+      expect({ name, listed: text?.includes(`## ${name}\n`) }).toEqual({
+        name,
+        listed: modelMayCall(operatorOperations[name]),
+      });
   });
 }
 

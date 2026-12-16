@@ -11,10 +11,13 @@
  *
  * An identity is one of three: a Better Auth session, the trusted proxy header, or a named
  * operator token (`Authorization: Bearer archon_op_…`). A token passes only on
- * `TOKEN_ROUTES`: the operator table, the attention queue and /mcp, where it acts as the
- * operator. Conversation, message and credential routes stay sign-in only, by the maintainer
- * ruling of 2026-12-16 (issue 6028). An unknown or revoked token is refused on every install,
- * gated or not, so revoking one takes effect on its next request.
+ * `TOKEN_ROUTES`: the operator table and the attention queue, where it acts as the operator.
+ * Conversation, message and credential routes stay sign-in only, by the maintainer ruling of
+ * 2026-12-16 (issue 6028). An unknown or revoked token is refused on every install, gated or
+ * not, with `WWW-Authenticate: Bearer error="invalid_token"`, so revoking one takes effect on
+ * its next request. /mcp takes only a live operator token, on every install: MCP has no
+ * session and no unnamed operator, so a request without one gets 401 with
+ * `WWW-Authenticate: Bearer`, the challenge an MCP client reads to ask for a token.
  *
  * SECURITY: resolveAuthContext also accepts the trusted reverse-proxy header
  * (`webAuthHeaderName()`) as an identity. That header is only safe to trust when the app is
@@ -32,28 +35,34 @@ import {
   requireWebUser,
   resolveAuthContext,
 } from './api-request-auth';
+import { apiError } from './api-route-kit';
 import { RUN_ATTENTION_PATHS } from './api.run-attention';
 
 const PUBLIC_API_GATE_PREFIXES = ['/api/auth/', '/api/health'];
 
-/** The routes an operator token reaches on a gated install, besides /mcp. */
+/** The /api routes an operator token reaches on a gated install. */
 const TOKEN_ROUTES = new Set<string>([
   ...Object.values(operatorDeclarations).map(({ http }) => http.path),
   ...RUN_ATTENTION_PATHS,
 ]);
 
-function tokenReaches(path: string): boolean {
-  return TOKEN_ROUTES.has(path) || path === '/mcp' || path.startsWith('/mcp/');
-}
-
 const gate: MiddlewareHandler = async (c, next) => {
   const refused = await operatorTokenRefusal(c);
   if (refused) return refused;
-  if (!isApiGateEnabled()) return next();
   const path = c.req.path;
-  if (PUBLIC_API_GATE_PREFIXES.some(p => path === p || path.startsWith(p))) return next();
   const token = await operatorTokenOf(c);
-  if (token.kind === 'operator' && tokenReaches(path)) return next();
+  if (path === '/mcp' || path.startsWith('/mcp/')) {
+    if (token.kind === 'operator') return next();
+    c.header('WWW-Authenticate', 'Bearer');
+    return apiError(
+      c,
+      401,
+      'MCP takes a named operator token: Authorization: Bearer archon_op_… (an admin creates one with operatorTokenCreate; on the CLI: `archon operator-token create --name <name>`).'
+    );
+  }
+  if (!isApiGateEnabled()) return next();
+  if (PUBLIC_API_GATE_PREFIXES.some(p => path === p || path.startsWith(p))) return next();
+  if (token.kind === 'operator' && TOKEN_ROUTES.has(path)) return next();
   if (await resolveAuthContext(c)) return next();
   // Soft resolution reads an identity-backend outage as "signed out"; the strict
   // path tells the two apart so an outage is a 503, not a 401.

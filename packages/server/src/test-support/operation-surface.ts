@@ -14,6 +14,7 @@ import type {
   OperatorOperationName,
 } from '@archon/core/operations/operator-operations';
 import { createOperatorToken } from '@archon/core/db/operator-tokens';
+import { offSurfaceCliText } from '@archon/core/orchestrator/operation-tools.test-fixture';
 import { installOperatorId } from '@archon/core/operations/operator-identity';
 import { registerOperationRoutes } from '../routes/api.operator-operations';
 import { registerApiGate } from '../routes/api-gate';
@@ -205,7 +206,11 @@ export function mcpSurface(app: OpenAPIHono): OperationSurface<OperatorOperation
       refusal: Extract<SurfaceOutcome, { ok: false }>['refusal'];
     };
     if ((isError === true) === ok) throw new Error(`${tool}: isError disagrees with ok.`);
-    return ok ? { ok: true, result } : { ok: false, refusal };
+    if (ok) return { ok: true, result };
+    // A model reads this message and may have no shell: it names arguments and operations.
+    if (offSurfaceCliText(refusal.message))
+      throw new Error(`${tool} refused with CLI text: ${refusal.message}`);
+    return { ok: false, refusal };
   };
   let operator: Promise<string> | undefined;
   return {
