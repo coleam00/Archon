@@ -40,6 +40,9 @@ describe('the runStart input', () => {
     expect(refusal({ ...start, adopt: 'a', supersedes: 'b' })).toContain('not both');
     expect(refusal({ ...start, adopt: 'a', branch: 'b' })).toContain('adopt');
     expect(refusal({ ...start, config: {}, configFromRun: 'r' })).toContain('not both');
+    expect(refusal({ ...start, from: 'abc', container: true })).toContain('container run');
+    expect(refusal({ ...start, adopt: 'a', container: false })).toContain('adopt');
+    expect(refusal({ ...start, noWorktree: true, container: true })).toBeUndefined();
   });
 
   test("refuses a config layer and a model binding by their parsers' rules", () => {

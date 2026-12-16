@@ -24,6 +24,7 @@ import {
   type RunDefinitions,
 } from '@archon/workflows/schemas/run-metadata';
 import {
+  isContainerRun,
   TERMINAL_WORKFLOW_STATUSES,
   type WorkflowRun,
 } from '@archon/workflows/schemas/workflow-run';
@@ -181,6 +182,9 @@ export async function restartStart(
         handoff?.lane === 'continue'
           ? { runId: handoff.runId, mode: 'adopt' }
           : { runId: run.id, mode: 'supersede' },
+      // A container run starts again in a container; any other run lets the workflow and
+      // config decide, so a restart never drops a container they now ask for.
+      ...(isContainerRun(run) ? { container: true } : {}),
     },
   };
   const item = run.item_id === null ? null : await deps.store.getItem(run.item_id);

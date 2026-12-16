@@ -31,14 +31,21 @@ const HANDOFF = {
 };
 
 /** The receipt a restart of a failed run with a copy hand-off and typed inputs writes. */
-async function restartReceipt(): Promise<SourceReceiptAcceptance> {
+async function restartReceipt(
+  metadata: Record<string, unknown> = {}
+): Promise<SourceReceiptAcceptance> {
   const run = makePausedRun({
     id: RUN_ID,
     status: 'failed',
     user_message: 'the message',
     user_id: 'user-1',
     item_id: null,
-    metadata: { inputs: { count: '7' }, inputs_values: { count: 7 }, checkout_handoff: HANDOFF },
+    metadata: {
+      inputs: { count: '7' },
+      inputs_values: { count: 7 },
+      checkout_handoff: HANDOFF,
+      ...metadata,
+    },
   });
   const described = restartOfRun(run);
   if (!described.ok) throw new Error(described.refusal.message);
@@ -92,6 +99,11 @@ describe('a restart start read by a binary that predates restarts', () => {
     });
     expect(startOverridesBeforeRestart.parse(stored)).toEqual({});
   });
+});
+
+test('a restart of a container run starts in a container again', async () => {
+  const [binding] = (await restartReceipt({ isolation: 'container' })).bindings;
+  expect(binding?.startOverrides?.container).toBe(true);
 });
 
 test('the run list reads a restart receipt as a restart of its run', async () => {

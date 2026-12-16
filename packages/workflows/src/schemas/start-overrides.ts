@@ -23,7 +23,9 @@ export type StartContinuation = z.infer<typeof startContinuationSchema>;
  * - `restart`: the run a restart starts again, whose config and AI configuration it replays;
  * - `message`: the run's message (`$ARGUMENTS`), which a trigger never supplies;
  * - `continuation`: the run this start is recorded as continuing;
- * - `conversation`: the correlation id the run's conversation takes, which an operator names.
+ * - `conversation`: the correlation id the run's conversation takes, which an operator names;
+ * - `container`: whether a folder project's run works in a container, over the workflow's and
+ *   the config's `container.enabled`. A binary that predates it drops it and decides as before.
  * Never a resolved profile, which belongs to the install at preparation time.
  *
  * A run keeps them beside its stored intent rather than inside it, because the intent is what
@@ -42,6 +44,7 @@ export const startOverridesSchema = z.object({
   message: z.string().optional(),
   continuation: startContinuationSchema.optional(),
   conversation: z.string().min(1).optional(),
+  container: z.boolean().optional(),
 });
 export type StartOverrides = z.infer<typeof startOverridesSchema>;
 

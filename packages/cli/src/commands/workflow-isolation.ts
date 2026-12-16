@@ -10,7 +10,6 @@ import {
   classifyIsolationError,
   resolveFolderBackend,
   type ContainerBackend,
-  type ContainerBackendConfig,
   type ExecutionContext,
   type IsolationEnvironmentRow,
   type PreparedEnv,
@@ -19,12 +18,8 @@ import {
 import * as git from '@archon/git';
 import type { LaunchBase } from './workflow-run-config';
 import type { RunWorkspace } from './workflow-run-launch';
-import { mkdir } from 'node:fs/promises';
 import { loadRepoConfig } from '@archon/core/config/config-loader';
-import type { ContainerConfig } from '@archon/core/config';
 import type { OverlayMode } from '@archon/workflows/container-context';
-import { getWorkflowEventEmitter } from '@archon/workflows/event-emitter';
-import { resolveProjectPaths } from '@archon/workflows/run-paths';
 import {
   finalizeWorkflowSource,
   type CapturedSourceOwner,
@@ -36,50 +31,18 @@ import { getArchonHome } from '@archon/paths';
 import { join } from 'node:path';
 import { resolveCodebaseForPath } from '@archon/core/services/codebase-checkout-resolver';
 import {
+  containerMounts,
+  destroyRunContainer as destroyContainer,
+  folderCodebase,
+  resolveContainerBackendConfig,
+  runsInContainer,
+} from '@archon/core/workflows/run-container';
+import {
   assertInheritedWorkflowCodebase,
   inheritedWorkflowCodebase,
   getLog,
   type WorkflowRunOptions,
 } from './workflow-shared';
-
-/**
- * Default runner image when `.archon/config.yaml > container.image` is unset.
- * The build script (`bun run build:runner-image`) tags both
- * `archon-runner:<version>` and `archon-runner:latest`; defaulting to `latest`
- * always matches the most recently built image without coupling to the
- * dev-vs-binary version string. Operators pin `container.image` for reproducibility.
- */
-const DEFAULT_RUNNER_IMAGE = 'archon-runner:latest';
-
-/**
- * The container backend config from the merged `container` config, with its defaults
- * (bridge network, 4 GiB memory, 512 pids). The config file schema has already refused a
- * `network` other than `bridge`/`none` (no `docker run --network host`) and a count that
- * is not a positive integer.
- */
-export function resolveContainerBackendConfig(
-  cfg: ContainerConfig | undefined
-): ContainerBackendConfig {
-  return {
-    image: cfg?.image?.trim() || DEFAULT_RUNNER_IMAGE,
-    network: cfg?.network ?? 'bridge',
-    memoryMb: cfg?.memoryMb ?? 4096,
-    pidsLimit: cfg?.pidsLimit ?? 512,
-  };
-}
-
-/**
- * H2 — a container run has an UNRESOLVED write-back when its overlay diff was raised
- * for review (`pending_writeback` set) but never applied or discarded
- * (`writeback_resolved !== true`). This happens on a failed/partial apply, or an apply
- * whose outcome is unknown after a crash. The CLI teardown must PRESERVE the
- * container+volume in this state (the overlay may be the only copy of the changes)
- * rather than destroy it. Pure so the decision is unit-testable.
- */
-export function hasUnresolvedWriteback(metadata: Record<string, unknown> | undefined): boolean {
-  if (!metadata) return false;
-  return metadata.pending_writeback !== undefined && metadata.writeback_resolved !== true;
-}
 
 /**
  * Wraps a codebase auto-registration failure. Preserves the original error message;
@@ -406,17 +369,9 @@ export interface FolderExecution {
   };
 }
 
-interface FolderCodebase {
-  id: string;
-  defaultCwd: string;
-  name: string;
-  kind: 'folder';
-}
-
 /**
- * Whether a folder project's run executes in a container rather than in place.
- * Precedence: --container flag > workflow `container.enabled` > config
- * `container.enabled` (default off). A resume honors the original run's stamped
+ * Whether a folder project's run executes in a container rather than in place: a fresh run
+ * decides as every start does (`runsInContainer`). A resume honors the original run's stamped
  * isolation, never the current flag or config, so it cannot switch a container run
  * to in-place on the live root.
  */
@@ -430,10 +385,7 @@ export function folderRunsInContainer(
 ): boolean {
   return options.resume
     ? resumable != null && isContainerRun(resumable)
-    : (options.container ??
-        workflow.container?.enabled ??
-        folderConfig?.container?.enabled ??
-        false);
+    : runsInContainer(options.container, workflow, folderConfig);
 }
 
 /**
@@ -454,12 +406,7 @@ export async function prepareFolderExecution(input: {
   workingCwd: string;
 }): Promise<FolderExecution> {
   const { host, codebase, options, workflow, resumable, owner } = input;
-  const folderCodebase: FolderCodebase = {
-    id: codebase.id,
-    defaultCwd: codebase.default_cwd,
-    name: codebase.name,
-    kind: 'folder' as const,
-  };
+  const folder = folderCodebase(codebase);
 
   // Do NOT swallow loadConfig errors: a malformed/unreadable config that would carry
   // `container.*` policy must FAIL the run, never silently downgrade to an in-place
@@ -468,7 +415,7 @@ export async function prepareFolderExecution(input: {
 
   if (folderRunsInContainer(options, workflow, folderConfig, resumable)) {
     const containerConfig = resolveContainerBackendConfig(folderConfig?.container);
-    const backend = resolveFolderBackend(folderCodebase, {
+    const backend = resolveFolderBackend(folder, {
       container: true,
       store: host.records.isolation,
       containerConfig,
@@ -489,8 +436,8 @@ export async function prepareFolderExecution(input: {
         // destination and skips its own move.
         if (preparedSource) {
           preparedSource = await finalizeWorkflowSource(host.deps, preparedSource, {
-            cwd: folderCodebase.defaultCwd,
-            codebaseId: folderCodebase.id,
+            cwd: codebase.default_cwd,
+            codebaseId: codebase.id,
           });
           // Finalization moved the capture, so keep ownership on the path that now
           // exists. If container preparation fails below, the wrap reclaims the
@@ -498,8 +445,13 @@ export async function prepareFolderExecution(input: {
           owner.hold(preparedSource);
         }
         prepared = await backend.prepare({
-          codebase: folderCodebase,
-          ...((await containerMounts(host, folderCodebase, preparedSource)) ?? {}),
+          codebase: folder,
+          ...(preparedSource
+            ? await containerMounts(host, codebase, {
+                runId: preparedSource.runId,
+                sourceRoot: preparedSource.anchor.root,
+              })
+            : {}),
         });
       } catch (prepErr) {
         // Map docker/daemon/image failures to an actionable message (daemon
@@ -524,8 +476,8 @@ export async function prepareFolderExecution(input: {
   // workingCwd, only annotate the host execContext.
   console.log('Folder project — running in place (no worktree isolation).');
   getLog().info({ cwd: input.workingCwd }, 'workflow.running_without_isolation');
-  const backend = resolveFolderBackend(folderCodebase, { container: false });
-  const prepared = await backend.prepare({ codebase: folderCodebase });
+  const backend = resolveFolderBackend(folder, { container: false });
+  const prepared = await backend.prepare({ codebase: folder });
   return {
     workingCwd: input.workingCwd,
     execContext: prepared.execContext,
@@ -571,30 +523,6 @@ async function resumeFolderContainer(
     getLog().error({ err, envId: resumeEnvId }, 'workflow.container_resume_failed');
     throw new Error(classifyIsolationError(err));
   }
-}
-
-/**
- * `$ARTIFACTS_DIR` is the run's output channel on both sides of the boundary,
- * so it is bound read-write at the same absolute path. Created here by the host
- * user: a bind target Docker has to create itself would be owned by root.
- */
-async function containerMounts(
-  host: WorkflowHost,
-  folderCodebase: FolderCodebase,
-  preparedSource: PreparedWorkflowSource | undefined
-): Promise<{ sourceMount: string; artifactsMount: string } | undefined> {
-  if (!preparedSource) return undefined;
-  const { artifactsDir } = await resolveProjectPaths(
-    host.deps,
-    folderCodebase.defaultCwd,
-    preparedSource.runId,
-    folderCodebase.id
-  );
-  await mkdir(artifactsDir, { recursive: true });
-  // Read-only source and read-write artifacts, both at the same absolute path
-  // inside the container, so a path means one thing on either side of the
-  // boundary.
-  return { sourceMount: preparedSource.anchor.root, artifactsMount: artifactsDir };
 }
 
 /**
@@ -667,29 +595,6 @@ export async function warnOnReusedWorktree(
 
 type RunStore = WorkflowHost['deps']['store'];
 
-/**
- * Whether a settled run's write-back is still un-applied. FAIL CLOSED (R2-F1): if the
- * run's metadata cannot be read, whether an un-applied write-back is pending is unknown
- * — answer true so the volume, which may be the only copy of the changes, is kept and
- * surfaced like an unresolved write-back.
- */
-export async function readUnresolvedWriteback(
-  store: RunStore,
-  runId: string,
-  envId: string
-): Promise<boolean> {
-  try {
-    const finalRun = await store.getWorkflowRun(runId);
-    return hasUnresolvedWriteback(finalRun?.metadata);
-  } catch (lookupErr) {
-    getLog().error(
-      { err: lookupErr as Error, envId, runId },
-      'workflow.teardown_run_lookup_failed'
-    );
-    return true;
-  }
-}
-
 export function warnPreservedContainer(envId: string, runId: string | undefined): void {
   console.error(
     '\nWARNING: the write-back did not complete — the container + overlay volume are ' +
@@ -703,10 +608,10 @@ export function warnPreservedContainer(envId: string, runId: string | undefined)
 }
 
 /**
- * Destroy a settled run's container and record it. Returns the error of a GENUINE docker
- * failure (destroy is idempotent on not-found), already surfaced loudly, so the caller
- * can fail an otherwise-successful run instead of reporting success with a leaked
- * privileged container.
+ * Destroy a settled run's container and record it (`destroyRunContainer` in core), telling
+ * the operator. Returns the error of a GENUINE docker failure, already surfaced loudly, so
+ * the caller can fail an otherwise-successful run instead of reporting success with a
+ * leaked privileged container.
  */
 export async function destroyRunContainer(
   store: RunStore,
@@ -714,45 +619,17 @@ export async function destroyRunContainer(
   envId: string,
   runId: string | undefined
 ): Promise<Error | undefined> {
-  try {
-    await backend.destroy(envId);
-    // Persist a container_destroyed event (console timeline) and emit for any
-    // live subscriber. The row commits after this process closed its progress
-    // subscription, so it is not rendered here. No runId on the pre-result throw
-    // path — skip the event, still destroy.
-    if (runId) {
-      getWorkflowEventEmitter().emit({
-        type: 'container_lifecycle',
-        runId,
-        phase: 'destroyed',
-      });
-      await store
-        .createWorkflowEvent({
-          workflow_run_id: runId,
-          event_type: 'container_destroyed',
-          step_name: 'container',
-          data: {},
-        })
-        .catch((eventErr: Error) => {
-          getLog().warn(
-            { err: eventErr, runId },
-            'workflow.container_destroyed_event_persist_failed'
-          );
-        });
-    }
+  const error = await destroyContainer(store, backend, envId, runId);
+  if (!error) {
     console.log('Container and overlay volume removed.');
     return undefined;
-  } catch (destroyErr) {
-    // Surface it LOUD (console.error, not a --quiet log) so the operator cleans up
-    // the privileged container manually.
-    console.error(
-      `\nWARNING: failed to remove the isolation container/volume: ${
-        (destroyErr as Error).message
-      }\n` +
-        'Remove it manually: docker ps -a --filter label=diy.archon.managed=true ' +
-        '(then `docker rm -f <name>` and `docker volume rm <name>-upper`).'
-    );
-    getLog().error({ err: destroyErr as Error, envId }, 'workflow.container_destroy_failed');
-    return destroyErr as Error;
   }
+  // Surface it LOUD (console.error, not a --quiet log) so the operator cleans up the
+  // privileged container manually.
+  console.error(
+    `\nWARNING: failed to remove the isolation container/volume: ${error.message}\n` +
+      'Remove it manually: docker ps -a --filter label=diy.archon.managed=true ' +
+      '(then `docker rm -f <name>` and `docker volume rm <name>-upper`).'
+  );
+  return error;
 }
