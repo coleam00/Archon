@@ -404,7 +404,7 @@ async function startConversation(
     ok: false,
     refusal: {
       code: 'not_permitted',
-      message: `No conversation you can reach has the id '${named}'. Name the conversation the run streams into by its record id.`,
+      message: `No conversation you can reach has the record id '${named}'. Name the conversation by its record id: the \`id\` that GET /api/conversations lists, not its platform conversation id.`,
     },
   };
 }

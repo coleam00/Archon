@@ -897,9 +897,9 @@ async function prepareAdmittedResourceSubmission(
   });
   if (execution.container) onContainer(execution.container);
   if (run.conversation_id)
-    await host.records.conversations.updateConversation(run.conversation_id, {
+    // Guarded by project, as chat's binding is: a thread on another project keeps its own.
+    await host.records.conversations.bindConversationCheckout(run.conversation_id, codebase.id, {
       cwd: execution.cwd,
-      codebase_id: codebase.id,
       isolation_env_id: execution.envId ?? null,
     });
 

@@ -34,7 +34,11 @@ import { OpenAPIHono } from '@hono/zod-openapi';
 import { closeDatabase, getDatabase, resetDatabase } from '@archon/core/db/connection';
 import { setPlatformPolicies } from '@archon/core/platforms/registry';
 import { registerFolder, registerRepository } from '@archon/core';
-import { updateCodebase, findCodebaseByDefaultCwd } from '@archon/core/db/codebases';
+import {
+  createCodebase,
+  updateCodebase,
+  findCodebaseByDefaultCwd,
+} from '@archon/core/db/codebases';
 import { getStartReceipt, hasStartReceiptForDelivery } from '@archon/core/db/resource-starts';
 import { getItem, getItemRuns } from '@archon/core/db/items';
 import { claimPendingWorkflowRun } from '@archon/core/db/workflows';
@@ -1440,15 +1444,10 @@ describe('where a drained start streams', () => {
     await until(() => (web.finished() === 1 ? true : undefined));
   });
 
-  test('a start naming a thread on another hosted platform streams into that thread', async () => {
+  test('a start naming a thread on another hosted platform streams into that thread, which keeps its own project', async () => {
     const slack = hostedPlatform('slack', false);
-    const thread = await getOrCreateConversation(
-      'slack',
-      'C1:111.0',
-      undefined,
-      undefined,
-      USER_ID
-    );
+    const other = await createCodebase({ name: 'other-project', default_cwd: join(root, 'other') });
+    const thread = await getOrCreateConversation('slack', 'C1:111.0', other.id, undefined, USER_ID);
     const { id, engine } = await drainStartNaming(thread.id, new Map([['slack', slack.platform]]));
 
     const submitted = await until(() => engine.submitted[0]);
@@ -1457,6 +1456,11 @@ describe('where a drained start streams', () => {
     expect(await getWorkflowRun(id)).toMatchObject({
       conversation_id: thread.id,
       parent_conversation_id: null,
+    });
+    // The run's checkout binds only to a conversation on the run's project.
+    expect(await getConversationById(thread.id)).toMatchObject({
+      codebase_id: other.id,
+      cwd: null,
     });
   });
 

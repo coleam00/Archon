@@ -113,7 +113,11 @@ curl -X POST http://localhost:3090/api/conversations \
   -d '{"codebaseId": "your-codebase-id"}'
 ```
 
-Returns the created conversation with its `conversationId`.
+Returns the created conversation as `{ conversationId, id }`.
+
+A conversation has two ids. `conversationId` (`platform_conversation_id` in a listed row) is
+its platform id: the `{id}` in every `/api/conversations/{id}` path. `id` is its record id, which [starting a run](#start-a-run) takes as `conversation`. `GET
+/api/conversations` lists both for each conversation.
 
 ### Send a Message
 
@@ -362,7 +366,9 @@ that machine (`ARCHON_USER_ID`, else `$USER`). On an install with distinct users
 proxy identity header), a caller nobody identified starts nothing (`not_permitted`). Nothing is uploaded: a workflow that reads a file takes it
 as a declared input, sent as the file's content.
 
-`conversation` names an Archon conversation by its record id. The run is recorded on it and
+`conversation` names an Archon conversation by its record id: the `id` that [creating or
+listing conversations](#create-a-conversation) returns, not the platform id in
+`/api/conversations/{id}` paths. The run is recorded on it and
 streams into it on its platform, as a run started from that chat does: a web chat sees it through
 a hidden worker conversation, with its progress and result in the chat; a chat plugin's thread
 gets it in the thread. A conversation that does not exist, or that the caller cannot reach, is
