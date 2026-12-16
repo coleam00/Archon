@@ -32,11 +32,9 @@ const LEGACY_ALIASES: Record<string, string> = {
 };
 const normalizeVendor = (id: string): string => LEGACY_ALIASES[id] ?? id;
 
-// The real name rule and refusal command, so the CLI is checked against core's own.
+// The real name rule and refusal command, so the CLI is checked against their owners.
 const { credentialNameError } = await import('@archon/core/credentials/connect-service');
-const { credentialUseCommand } = await import(
-  '@archon/core/operations/operator-declarations/credential'
-);
+const { credentialUseCommand } = await import('@archon/workflows/credential-switch');
 
 const mockPersist = mock(async (vendor: string, name: string, _apiKey: string) => ({
   vendor,
@@ -109,7 +107,6 @@ mock.module('@archon/core', () => ({
   removeCredential: mockRemove,
   listDefaults: mockListDefaults,
   credentialNameError,
-  credentialUseCommand,
   listConnectableVendors: () => [...KNOWN].sort(),
   isConnectableVendor: (id: string) => KNOWN.has(normalizeVendor(id)),
   normalizeCredentialVendor: normalizeVendor,

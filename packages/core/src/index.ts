@@ -170,7 +170,6 @@ export {
   type NamedCredential,
   type CredentialDefault,
 } from './db/named-credentials';
-export { credentialUseCommand } from './operations/operator-declarations/credential';
 export {
   selectCredential,
   installCredentialKinds,

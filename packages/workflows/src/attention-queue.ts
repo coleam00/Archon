@@ -54,7 +54,6 @@ export {
   attentionQueueContextSchema,
   attentionQueueItemVariants,
   attentionQueueItemSchema,
-  CREDENTIAL_SWITCH_OPERATION,
   limitCredentialLabel,
   type FanOutPosition,
   type AttentionQueueItem,

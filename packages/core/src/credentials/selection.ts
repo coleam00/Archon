@@ -29,7 +29,7 @@ import {
   type CredentialChoiceReader,
 } from '@archon/workflows/provider-usage-limits';
 import { createLogger } from '@archon/paths';
-import { credentialUseCommand } from '../operations/operator-declarations/credential';
+import { credentialUseCommand } from '@archon/workflows/credential-switch';
 import { normalizeCredentialVendor } from './delivery';
 
 let cachedLog: ReturnType<typeof createLogger> | undefined;

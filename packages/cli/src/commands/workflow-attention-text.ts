@@ -20,7 +20,7 @@ import {
   stalledLines,
   unreadableRunLines,
 } from '@archon/workflows/attention-text';
-import { credentialUseCommand } from '@archon/core/operations/operator-declarations/credential';
+import { credentialUseCommand } from '@archon/workflows/credential-switch';
 import type { AttentionStreamLine } from '@archon/workflows/attention-watch';
 import { formatAge } from '@archon/paths/duration';
 import {
@@ -202,7 +202,7 @@ const limitSwitchLines = (item: UsageLimitItem): string[] =>
   item.switchWith === undefined
     ? []
     : [
-        `switch to a credential with usage left: ${credentialUseCommand(item.switchWith.vendor, 'install')} (a project's default: add --project); it goes again on the next wake pass`,
+        `switch to a credential with usage left: ${credentialUseCommand(item.switchWith.vendor)} (a project's default: add --project); it goes again on the next wake pass`,
       ];
 
 /** The key of the one limit an item waits on: its provider and the credential that ran out. */

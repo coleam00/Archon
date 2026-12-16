@@ -33,6 +33,7 @@
     "./host-start-decision": "./src/host-start-decision.ts",
     "./start-admission": "./src/start-admission.ts",
     "./provider-usage-limits": "./src/provider-usage-limits.ts",
+    "./credential-switch": "./src/credential-switch.ts",
     "./store": "./src/store.ts",
     "./store-reader": "./src/store-reader.ts",
     "./attention-queue": "./src/attention-queue.ts",

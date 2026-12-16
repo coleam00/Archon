@@ -26,6 +26,7 @@ import { bindingRefusalSchema, refusalCauseSchema } from './schemas/binding-refu
 import { projectRefSchema } from './project-ref';
 import { attentionClaimSchema } from './schemas/attention-claim';
 import { nodeCredentialSchema, type NodeCredential } from './schemas/node-execution';
+import { CREDENTIAL_SWITCH_OPERATION } from './credential-switch';
 
 /** Where a fan-out child sits in its parent: the parent run, the fan-out node, the item index. */
 export const fanOutPositionSchema = z.object({
@@ -119,13 +120,6 @@ const attentionItemSchema = z
     claim: attentionClaimSchema.optional(),
   })
   .meta({ id: 'AttentionQueueAttentionItem' });
-
-/**
- * The operation that sets a vendor's credential default. Attention on a usage limit names it so
- * the operator can switch without reading logs; core checks at compile time that it names a
- * declared operation (`operator-declarations/credential.ts`).
- */
-export const CREDENTIAL_SWITCH_OPERATION = 'credentialUse';
 
 /**
  * Which credential ran out, by name and never by value, and the operation that switches its
