@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { Database } from 'bun:sqlite';
 import { existsSync } from 'node:fs';
-import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -153,6 +154,20 @@ describe('run', () => {
       );
     expect(await Bun.file(outside).text()).toBe('kept');
     expect(existsSync(to)).toBe(false);
+  });
+
+  test("a refused backup prunes none of the schedule's earlier backups", async () => {
+    const db = new Database(join(home, 'archon.db'));
+    db.run('CREATE TABLE runs (id TEXT)');
+    db.close();
+    const run = { to, keep: '1', 'schedule-id': homeBackupScheduleTarget().id };
+    expect(await runHomeBackupSchedule(run)).toBe(0);
+    const kept = await readdir(to);
+    expect(kept).toHaveLength(1);
+
+    process.env.DATABASE_URL = 'postgresql://scratch.invalid/archon';
+    expect(await runHomeBackupSchedule(run)).toBe(1);
+    expect(await readdir(to)).toEqual(kept);
   });
 });
 
