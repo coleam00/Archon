@@ -283,7 +283,8 @@ nodes:
 This restricts which tools the node can call, not what those tools can do.
 An MCP server that exposes file or shell tools can still provide filesystem
 access or command execution. Codex does not support Archon's `allowed_tools` /
-`denied_tools` restrictions, so this pattern is not enforced on Codex.
+`denied_tools` restrictions, so a Codex node naming either fails the run before any
+node starts (see [Tool Restrictions](/reference/workflow-language/#allowed_tools-and-denied_tools-for-tool-restrictions)).
 
 ## Connection Failure Handling
 
@@ -498,7 +499,8 @@ bun run cli workflow run my-workflow "Review PR #123"
 ## Limitations
 
 - **Codex tool restrictions** — Codex nodes support `mcp`, but Archon's
-  `allowed_tools` / `denied_tools` restrictions are still ignored by Codex.
+  `allowed_tools` / `denied_tools` restrictions are not applied by Codex: a node naming
+  either fails the run before any node starts, naming the field.
 - **Haiku model** — Tool search (lazy loading for many tools) is not supported on
   Haiku. You'll see a warning. Consider using Sonnet or Opus for MCP nodes.
 - **No load-time validation** — Loading the workflow YAML does not read the MCP config
@@ -520,7 +522,7 @@ bun run cli workflow run my-workflow "Review PR #123"
 | `undefined env vars: VAR_NAME` | Environment variable not set | Export the variable or add it to your `.env` |
 | `MCP server connection failed` / `Required MCP server ... could not connect` | Server process crashed, URL unreachable, or authentication needed | Check command/URL, test the server standalone |
 | Plugin MCP missing from workflow output | User-level plugin MCPs are filtered out of workflow warnings | Run with `--verbose` and look for provider MCP debug logs |
-| `allowed_tools` ignored with Codex | Codex provider does not support Archon's tool restrictions yet | Do not rely on `allowed_tools: []` to restrict Codex tools |
+| `Node '<id>' (provider 'codex') names allowed_tools/denied_tools` | Codex cannot apply Archon's tool restrictions, so the run refuses the node before it starts | Remove `allowed_tools`/`denied_tools` from the node or run it on Claude or Pi |
 | `Haiku model with MCP servers` | Haiku doesn't support tool search | Use `model: sonnet` or `model: opus` instead |
 
 ## Finding MCP Servers

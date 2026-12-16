@@ -764,7 +764,7 @@ nodes:
 - If both are set on Claude or Pi, `denied_tools` wins: a tool named in both lists is removed.
 - A Claude workflow node never has `ScheduleWakeup`, even when `allowed_tools` names it. The node's query ends with its turn, so a scheduled wake-up would never run.
 - When neither field is set, the node uses the provider's default tool set. On Pi, setting only `denied_tools` does not start from that default set, as explained below.
-- These node fields are supported on Claude and Pi. A node naming either on a provider without the `toolRestrictions` capability — Codex, which does not support per-call tool restrictions — fails the run before any node starts, naming the field.
+- These node fields are supported on Claude and Pi. A node naming either on a provider without the `toolRestrictions` capability — Codex, which does not support per-call tool restrictions — fails the run before any node starts, naming the field. Every node that calls a provider is covered: an agent node, a node reached through a composed `include:` with `fan_out:`, and a `loop:` node, which sends the node's restrictions to its provider on every iteration. A node kind that never calls a provider — a `loop_group:`, an `include:` — names no requirement, so the loader warns that the field is ignored and the run proceeds.
 
 On **Pi**, these lists filter only `read`, `bash`, `edit`, `write`, `grep`, `find`, and `ls` (case-insensitive). An empty allow list selects none of these tools; a deny list subtracts from the allow list, or from this full set when no allow list is given. Names outside this set produce a `pi.unknown_tools` warning and do not filter other tools. Explicit restrictions select from this set rather than Pi's configured `defaultTools`, so a deny-only node can gain built-ins its `defaultTools` leave out: with Pi's default four (`read`, `bash`, `edit`, `write`), `denied_tools: [bash]` gives the node `read`, `edit`, `write`, `grep`, `find`, and `ls`. List the tools you want in `allowed_tools` instead when the node must stay within its defaults.
 
@@ -798,7 +798,7 @@ Keys:
 - Agent IDs must be **kebab-case** (`^[a-z0-9]+(-[a-z0-9]+)*$`)
 - Each definition requires `description` and `prompt`; `model`, `tools`, `disallowedTools`, `skills`, and `maxTurns` are optional
 - Map is merged with any SDK-level agents and composes independently with native Claude `skills:` selection
-- Claude only. A node naming `agents:` on a provider without the `agents` capability — Codex, and community providers that don't support inline agents — fails the run before any node starts, naming the field
+- Claude only. A node naming `agents:` on a provider without the `agents` capability — Codex, and community providers that don't support inline agents — fails the run before any node starts, naming the field. A `loop:` drops `agents:` from the call it makes, so a loop naming it is refused as well: the declared role would never start. A composed `include:` with `fan_out:` is judged on its body nodes' own providers when the run starts, and an `include:` whose target does not exist fails to load.
 
 **When to use `agents:` vs `.claude/agents/*.md` files:**
 

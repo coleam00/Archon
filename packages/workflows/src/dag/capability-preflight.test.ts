@@ -855,6 +855,78 @@ nodes:
       })
     ).toThrow("Node 'grind' (provider 'codex') names allowed_tools/denied_tools");
   });
+
+  // An empty allow list selects no tools, so it is a restriction like any other and not
+  // the absence of one.
+  it('refuses a loaded loop that names only an empty allow list its provider cannot apply', () => {
+    const parsed = parseWorkflow(
+      `
+name: loop-empty-allow
+description: a loop whose provider cannot apply the empty allow list it names
+nodes:
+  - id: grind
+    provider: codex
+    allowed_tools: []
+    loop:
+      prompt: work
+      max_iterations: 2
+      until_bash: "false"
+`,
+      'loop-empty-allow.yaml',
+      providerRegistry
+    );
+    expect(parsed.error).toBeNull();
+    if (parsed.workflow === null) throw new Error(parsed.error.error);
+    expect(() =>
+      assertRunCapabilities(providerRegistry, ready(parsed.workflow), runStart('codex'), {
+        kind: 'host',
+      })
+    ).toThrow("Node 'grind' (provider 'codex') names allowed_tools/denied_tools");
+  });
+});
+
+describe('each node is judged on the provider it runs with', () => {
+  it('refuses a Pi agents: node after a Claude node, before the Claude node runs', async () => {
+    const testDir = await mkdtemp(join(tmpdir(), 'dag-pi-agents-'));
+    try {
+      const parsed = parseWorkflow(
+        `
+name: pi-agents
+description: a Claude node, then a Pi node that names a role Pi cannot start
+nodes:
+  - id: draft
+    provider: claude
+    prompt: draft it
+  - id: review
+    provider: pi
+    depends_on: [draft]
+    prompt: review it
+    agents:
+      helper:
+        description: d
+        prompt: p
+`,
+        'pi-agents.yaml',
+        providerRegistry
+      );
+      expect(parsed.error).toBeNull();
+      if (parsed.workflow === null) throw new Error(parsed.error.error);
+      mockSendQueryDag.mockClear();
+      await expect(
+        executeDagWorkflow(
+          dagOptions({
+            deps: createMockDeps(),
+            cwd: testDir,
+            workflow: parsed.workflow,
+            workflowRun: makeWorkflowRun('pi-agents'),
+          })
+        )
+      ).rejects.toThrow("Node 'review' (provider 'pi') names agents");
+      expect(mockSendQueryDag).not.toHaveBeenCalled();
+    } finally {
+      await removeTempTree(testDir);
+    }
+  });
 });
 
 describe('composed fan-out bodies reach the run preflight', () => {
