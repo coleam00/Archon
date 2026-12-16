@@ -10,11 +10,13 @@ import {
   nodeExecutionMetadataSchema,
   type ExecutionBinding,
   type ExecutionOutput,
+  type NodeCredential,
   type NodeDescriptor,
   type NodeExecutionMetadata,
   type NodeExecutionRecord,
   type NodeInvocation,
 } from './schemas/node-execution';
+import type { RunCredentialSource } from './run-preflight';
 
 export function describeExecutionNode(node: DagNode): NodeDescriptor {
   const meta = readComposedMeta(node);
@@ -89,12 +91,21 @@ function defaultNodeAccounting(node: NodeDescriptor): NodeExecutionRecord['accou
   }
 }
 
+/** What a node records of its provider's source (`ExecutionBinding.credential`): no scope. */
+export function nodeCredentialOf(source: RunCredentialSource): NodeCredential | undefined {
+  if (source.source === 'archon')
+    return { vendor: source.vendor, source: 'archon', name: source.name };
+  return source.vendor === undefined ? undefined : { vendor: source.vendor, source: 'native' };
+}
+
 export function startNodeExecution(input: {
   runId: string;
   path: string;
   node: DagNode | Extract<NodeDescriptor, { kind: 'compose_fan_out_instance' }>;
   invocation: NodeInvocation;
   provider?: string;
+  /** The credential the provider spends for the node's vendor (`ExecutionBinding.credential`). */
+  credential?: NodeCredential;
   model?: string;
   tier?: TierName;
   effort?: EffortLevel;
@@ -122,6 +133,7 @@ export function startNodeExecution(input: {
     },
     binding: {
       ...(input.provider ? { provider: input.provider } : {}),
+      ...(input.credential !== undefined ? { credential: input.credential } : {}),
       ...(hasProvider
         ? {
             model: {

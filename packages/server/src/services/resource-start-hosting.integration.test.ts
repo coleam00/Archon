@@ -7,7 +7,13 @@ import { listMessages } from '@archon/core/db/messages';
 import { createSqlWorkflowHost } from '@archon/core/workflows/sql-host';
 import { execFileSync } from 'node:child_process';
 import { registerBuiltinProviders, registerCommunityProviders } from '@archon/providers/in-process';
+import * as namedCredentials from '@archon/core/db/named-credentials';
 import { saveCredential, setDefault } from '@archon/core/db/named-credentials';
+import { invokeOperation } from '@archon/core/operations/operation';
+import { operatorOperations } from '@archon/core/operations/operator-operations';
+import { deadlineWaitCursor } from '@archon/workflows/store';
+import { usageLimitedStartItems } from '@archon/workflows/queue-items-without-run';
+import type { WorkflowWaitContext } from '@archon/workflows/schemas/workflow-run';
 import {
   getWorkflowRun,
   pauseWorkflowRunForWait,
@@ -62,12 +68,15 @@ const originalDatabaseUrl = process.env.DATABASE_URL;
 function recordingEngine(): IWorkflowEngine & {
   submitted: WorkflowEngineSubmitInput[];
   claimed: string[];
+  resumed: string[];
 } {
   const submitted: WorkflowEngineSubmitInput[] = [];
   const claimed: string[] = [];
+  const resumed: string[] = [];
   return {
     submitted,
     claimed,
+    resumed,
     async submit(input) {
       submitted.push(input);
       const run = input.options?.preCreatedRun;
@@ -77,8 +86,10 @@ function recordingEngine(): IWorkflowEngine & {
       claimed.push(run.id);
       return { success: true, workflowRunId: run.id };
     },
-    async resume() {
-      throw new Error('not used');
+    // Records the run a continuation host resumes; executing it is the engine's own test.
+    async resume(input) {
+      resumed.push(input.run.id);
+      throw new Error('resume recorded');
     },
     async subscribe() {
       throw new Error('not used');
@@ -808,6 +819,118 @@ describe('server resource-start host', () => {
     });
     expect(admitted).toHaveLength(2);
   });
+
+  test('switching the default reaches a run paused on the old credential and a start it holds, on the running server', async () => {
+    const savedToken = process.env.CLAUDE_CODE_OAUTH_TOKEN;
+    // What the server loaded at boot; no start may spend it once credentials are stored.
+    process.env.CLAUDE_CODE_OAUTH_TOKEN = 'boot-env-token';
+    try {
+      const { deliver, engine, host } = await fixture(false, { kind: 'worktree' });
+      await writeFile(
+        join(root, 'project', '.archon', 'workflows', 'hosted.yaml'),
+        'name: hosted\ndescription: AI start\nnodes:\n  - id: one\n    provider: claude\n    prompt: do work\n'
+      );
+      for (const name of ['work', 'personal'])
+        await saveCredential({ vendor: 'anthropic', name, kind: 'api_key', apiKey: `${name}-key` });
+      await setDefault({ vendor: 'anthropic', projectKey: null, name: 'work', setBy: USER_ID });
+      const workflowHost = { ...createSqlWorkflowHost(), engine };
+      const { store } = workflowHost.deps;
+
+      // A run starts on `work`, and its node hits `work`'s usage limit.
+      expect((await deliver('limited', 'queue')).status).toBe(200);
+      await host.requestDrain();
+      const limited = await until(() => engine.claimed[0]);
+      // The recording engine runs nothing, so it records no checkout; the real one does.
+      await getDatabase().query(
+        'UPDATE remote_agent_workflow_runs SET working_path = $1 WHERE id = $2',
+        [await realpath(join(root, 'project')), limited]
+      );
+      await store.persistWorkflowEvent({
+        workflow_run_id: limited,
+        event_type: 'node_failed',
+        step_name: 'one',
+        data: {
+          provider: 'claude',
+          binding: {
+            provider: 'claude',
+            credential: { vendor: 'anthropic', source: 'archon', name: 'work' },
+          },
+          error: 'usage limit',
+        },
+      });
+      const wait: Extract<WorkflowWaitContext, { kind: 'quota' }> = {
+        owner: 'node',
+        nodeId: 'one',
+        kind: 'quota',
+        pauseId: 'limit',
+        waitingSince: new Date().toISOString(),
+        resumeAt: new Date(Date.now() + 3_600_000).toISOString(),
+      };
+      await store.pauseWorkflowRunForWait(limited, wait, { kind: 'started', stepName: 'one' });
+      expect(await store.releasePausedRunSlot(limited, deadlineWaitCursor(wait))).toEqual({
+        released: true,
+      });
+
+      // A start that would spend `work` is held by its limit, and the paused run is not due.
+      expect((await deliver('held', 'queue')).status).toBe(200);
+      await host.requestDrain();
+      const held = await bindingOf('held');
+      expect(held.disposition).toMatchObject({
+        status: 'queued',
+        blocker: { kind: 'run', id: limited },
+      });
+      expect((await store.listDueWorkflowContinuations(new Date())).map(run => run.id)).toEqual([]);
+      // Its attention names the credential that ran out and the operation that switches it.
+      expect(await usageLimitedStartItems(store)).toMatchObject([
+        {
+          kind: 'usage_limited_start',
+          provider: 'claude',
+          credential: { vendor: 'anthropic', source: 'archon', name: 'work' },
+          switchWith: { operation: 'credentialUse', vendor: 'anthropic' },
+          heldBy: limited,
+        },
+      ]);
+
+      // The operator switches the install's default, through the operation every surface runs.
+      const switched = await invokeOperation(
+        operatorOperations.credentialUse,
+        {
+          credentials: { store: namedCredentials, codebases: workflowHost.records.codebases },
+          roleOf: async () => undefined,
+        },
+        { vendor: 'anthropic', name: 'personal' },
+        { kind: 'operator' },
+        'test'
+      );
+      expect(switched).toMatchObject({ ok: true, result: { previous: 'work' } });
+      // The server's own selection port reads the switch; it kept nothing from boot.
+      const codebaseId = (await store.getWorkflowRun(limited))?.codebase_id ?? undefined;
+      expect(await workflowHost.deps.selectRunCredential?.(codebaseId, 'anthropic')).toMatchObject({
+        state: 'stored',
+        name: 'personal',
+      });
+
+      // The continuation scheduler's next pass resumes the paused run before its reset.
+      const nativeSetInterval = globalThis.setInterval;
+      const timer = spyOn(globalThis, 'setInterval').mockImplementation((callback: () => void) =>
+        nativeSetInterval(callback, 60_000)
+      );
+      try {
+        startWorkflowContinuationScheduler({ wake: { host: workflowHost } });
+        await until(() => (engine.resumed.includes(limited) ? true : undefined));
+      } finally {
+        stopWorkflowContinuationScheduler();
+        timer.mockRestore();
+      }
+
+      // The next drain admits the start the limit held.
+      await host.requestDrain();
+      await until(() => (engine.claimed.includes(held.disposition!.requestId) ? true : undefined));
+    } finally {
+      if (savedToken === undefined) delete process.env.CLAUDE_CODE_OAUTH_TOKEN;
+      else process.env.CLAUDE_CODE_OAUTH_TOKEN = savedToken;
+    }
+  }, 30000);
 
   test('two starters of one admitted request execute it once', async () => {
     const { deliver, engine } = await fixture(false);

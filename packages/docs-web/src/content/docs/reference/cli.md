@@ -1850,7 +1850,7 @@ labels, the question's first line, the recommendation and its reason, each optio
 it does, and the commands that answer that occurrence, including the `--recommended` form
 when a recommendation exists; a failed run, a lost owner and an unreadable item name the run and the reason a failed outcome gave, and the
 command that shows more; a lost owner also names the item the run holds, if any (`item` on the JSON line), and gives `resume` beside `abandon`; the close of an ask is one line. The list prints the same blocks, except that the
-usage-limit waits of one provider print as one block naming each run it holds, and `workflow attention <run-id>` prints the whole message. An open ask a completed run left
+usage-limit waits of one provider and credential print as one block naming each run it holds and the `credential use` command that switches it, and `workflow attention <run-id>` prints the whole message. An open ask a completed run left
 is headed by its ref, `open ask`, its project and item key, and when it opened, and prints
 its whole question and context in every form, since its run is no longer paused. Read the watch unfiltered: a
 filter in the pipe can hold lines until the watch ends. Scope and `--label` work as for the list;

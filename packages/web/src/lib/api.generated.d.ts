@@ -9146,6 +9146,18 @@ export interface components {
         };
         binding: {
           provider?: string;
+          credential?:
+            | {
+                vendor: string;
+                /** @enum {string} */
+                source: 'archon';
+                name: string;
+              }
+            | {
+                vendor: string;
+                /** @enum {string} */
+                source: 'native';
+              };
           model?: {
             requested?: string;
             resolved:
@@ -9327,6 +9339,18 @@ export interface components {
                 evidence: string;
               };
               failureProvider?: string;
+              failureCredential?:
+                | {
+                    vendor: string;
+                    /** @enum {string} */
+                    source: 'archon';
+                    name: string;
+                  }
+                | {
+                    vendor: string;
+                    /** @enum {string} */
+                    source: 'native';
+                  };
               exitCode?: number;
             }
           | {
@@ -10866,6 +10890,23 @@ export interface components {
       /** Format: date-time */
       resetAt: string;
       provider?: string;
+      credential?:
+        | {
+            vendor: string;
+            /** @enum {string} */
+            source: 'archon';
+            name: string;
+          }
+        | {
+            vendor: string;
+            /** @enum {string} */
+            source: 'native';
+          };
+      switchWith?: {
+        /** @enum {string} */
+        operation: 'credentialUse';
+        vendor: string;
+      };
     };
     AttentionQueueStalledItem: {
       /**
@@ -11375,6 +11416,23 @@ export interface components {
         workflow: string;
       };
       provider: string;
+      credential?:
+        | {
+            vendor: string;
+            /** @enum {string} */
+            source: 'archon';
+            name: string;
+          }
+        | {
+            vendor: string;
+            /** @enum {string} */
+            source: 'native';
+          };
+      switchWith?: {
+        /** @enum {string} */
+        operation: 'credentialUse';
+        vendor: string;
+      };
       /** Format: date-time */
       resetAt: string;
       heldBy: string;

@@ -30,10 +30,10 @@ import { text, isCancel, cancel } from '@clack/prompts';
 import { readSecret } from './ai-secret';
 import { writeJsonLine } from '../utils/stdout';
 import { createLogger } from '@archon/paths';
+import { credentialUseCommand } from '@archon/workflows/credential-switch';
 import {
   listDefaults,
   credentialNameError,
-  credentialUseCommand,
   listConnectableVendors,
   isConnectableVendor,
   normalizeCredentialVendor,

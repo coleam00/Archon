@@ -1,5 +1,9 @@
 /** The `credential` operator operations, joined into the one table in `../operator-declarations`. */
 import { declareOperations } from '../operation-names';
+import type {
+  CREDENTIAL_SWITCH_CLI_COMMAND,
+  CREDENTIAL_SWITCH_OPERATION,
+} from '@archon/workflows/credential-switch';
 
 /** Why `--chat-project-id` does not apply to a credential operation. */
 const CREDENTIAL_SCOPE = 'a credential default: its scope is its --project.';
@@ -58,3 +62,16 @@ export const credentialDeclarations = declareOperations({
     },
   },
 });
+
+// Attention and refusals name the operation that switches a default, and spell its CLI command,
+// from `@archon/workflows/credential-switch` (`credentialUseCommand`): a rename here fails the
+// build rather than leaving them naming an operation or a command that is gone. Type-only, so
+// the declarations stay plain data.
+type SwitchDeclared =
+  typeof credentialDeclarations.credentialUse.cli.command extends typeof CREDENTIAL_SWITCH_CLI_COMMAND
+    ? typeof CREDENTIAL_SWITCH_OPERATION extends keyof typeof credentialDeclarations
+      ? true
+      : never
+    : never;
+const switchDeclared: SwitchDeclared = true;
+void switchDeclared;

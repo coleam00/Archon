@@ -33,6 +33,7 @@ import {
   waitItemRef,
 } from './attention-item-refs';
 import { refusalReasonText, stopCause } from './attention-text';
+import { limitFields } from './attention-queue-item';
 import { isAttentionDegraded, type AttentionRead } from './schemas/attention-degraded';
 import {
   queueItemOf,
@@ -611,11 +612,10 @@ export type UsageLimitedStartItemStore = Pick<
 >;
 
 /**
- * The queued starts a provider's usage limit holds (`listUsageLimitedStarts`), as queue items,
- * for `AttentionQueueSource.itemsWithoutRun`: each names its request, the provider, the reset
- * and the paused run that waits for it. On its item, and in that item's project, when its item
- * reads; otherwise in the project of the codebase its launch runs in, as a project's own view
- * lists it.
+ * The queued starts a usage limit holds (`listUsageLimitedStarts`), as queue items for
+ * `AttentionQueueSource.itemsWithoutRun`: each names its request, the limit (`limitFields`),
+ * the reset and the paused run that waits for it. On its item and that item's project when its
+ * item reads; otherwise in the project of the codebase its launch runs in.
  */
 export async function usageLimitedStartItems(
   store: UsageLimitedStartItemStore
@@ -644,7 +644,7 @@ export async function usageLimitedStartItems(
         hostId: start.hostId,
         workflow: start.workflow,
       },
-      provider: start.usageLimit.provider,
+      ...limitFields(start.usageLimit),
       resetAt: start.usageLimit.resumeAt,
       heldBy: start.usageLimit.runId,
     });
