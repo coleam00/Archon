@@ -220,7 +220,7 @@ A relative path is refused with `input_invalid`: it would resolve against the se
 ```bash
 curl -X POST http://localhost:3090/api/project/rename \
   -H "Content-Type: application/json" \
-  -d '{"project": "acme/widget", "name": "widget"}'
+  -d '{"project": "widget", "name": "widget-api"}'
 ```
 
 The name is trimmed and must be 1 to 255 characters. A name another project already uses is refused with `name_taken`, and a name that would change where Archon stores the project's worktrees, state, logs and artifacts with `storage_would_move`. Repository state, logs and artifacts use the `owner/repo` name when supplied, otherwise `_local/<directory name>`; folder storage uses the slug of its name. Default worktree locations also use repository identity, which can come from the checkout path. A configured repo-local `worktree.path` instead anchors worktrees to the checkout. Rename checks the actual storage and worktree locations and succeeds only when they stay unchanged. The Web UI renames from the project's **More actions** menu or by double-clicking its name.

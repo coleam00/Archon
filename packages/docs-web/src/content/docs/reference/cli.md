@@ -4162,7 +4162,7 @@ archon project add --path "$PWD" --json                # { "ok": true, "project"
 `archon project rename --project <id|name> --name <name>` renames a registered project. It refuses a name another project already has (`name_taken`), and a name that would move the project's worktrees, state, logs or artifacts (`storage_would_move`): a folder project's storage is named after the project, so a folder project keeps its name. `POST /api/project/rename` is the same operation.
 
 ```bash
-archon project rename --project _local/widget --name widget --json   # { "ok": true, "project": { "id", "name" } }
+archon project rename --project widget --name widget-api --json   # { "ok": true, "project": { "id", "name" } }
 ```
 
 ### `project config`
