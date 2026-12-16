@@ -31,6 +31,8 @@ import { changeHandOffIncomplete, recordRefusedHandoffStops } from './item-stops
 import { insertWorkflowEvent } from './workflow-events';
 import { readItemRulingsIn } from './item-rulings';
 import { getLog } from './workflow-run-shared';
+import { claimBlockingIn } from './attention-claims';
+import { askItemRef } from '@archon/workflows/attention-item-refs';
 
 interface AskRow {
   id: string;
@@ -358,6 +360,9 @@ async function closeItemAsk(
     const before = readAskOrThrow(row);
     const prior = priorClose(before, write);
     if (prior !== undefined) return prior;
+    // Another operator's claim keeps this close out; an ask already closed reports its close.
+    const heldBy = await claimBlockingIn(query, askItemRef(input.askId), input.by);
+    if (heldBy !== undefined) return { kind: 'claim_held', claim: heldBy };
 
     const at = new Date().toISOString();
     const by = input.by;

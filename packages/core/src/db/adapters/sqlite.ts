@@ -726,6 +726,8 @@ export class SqliteAdapter implements IDatabase {
       );
       CREATE INDEX IF NOT EXISTS idx_item_asks_open ON remote_agent_item_asks(item_id, workflow_name) WHERE closed_as IS NULL;
       CREATE INDEX IF NOT EXISTS idx_item_asks_run_id ON remote_agent_item_asks(run_id);
+      -- Claims on attention items; lease_ends_at is an ISO string. See migrations/000_combined.sql.
+      CREATE TABLE IF NOT EXISTS remote_agent_attention_claims (ref TEXT PRIMARY KEY, by_declared TEXT, by_user_id TEXT, lease_ends_at TEXT NOT NULL);
       -- Start-limit resets; see migrations/000_combined.sql.
       CREATE TABLE IF NOT EXISTS remote_agent_start_limit_resets (
         id INTEGER PRIMARY KEY AUTOINCREMENT,

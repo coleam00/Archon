@@ -30,6 +30,7 @@ export type WorkflowStoreReadMethod =
   | 'getWorkflowRunsByIds'
   | 'holdsKeeping'
   | 'listAllHeldItemStarts'
+  | 'listAttentionClaims'
   | 'listAttentionQueueRows'
   | 'listDueWorkflowContinuations'
   | 'listEventsForRuns'

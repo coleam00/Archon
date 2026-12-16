@@ -2839,6 +2839,14 @@ declare module 'archon:script' {
         readonly runId: string;
         readonly workflow: string;
       };
+      readonly claim?: {
+        readonly by: {
+          readonly declared: string;
+        } | {
+          readonly userId: string;
+        } | null;
+        readonly leaseEnds: string;
+      };
     } | {
       readonly kind: 'usage_limit';
       readonly ref: string;
@@ -3927,6 +3935,14 @@ declare module 'archon:script' {
         readonly askedIn?: {
           readonly runId: string;
           readonly workflow: string;
+        };
+        readonly claim?: {
+          readonly by: {
+            readonly declared: string;
+          } | {
+            readonly userId: string;
+          } | null;
+          readonly leaseEnds: string;
         };
       } | {
         readonly kind: 'usage_limit';

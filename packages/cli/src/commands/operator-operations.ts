@@ -63,7 +63,10 @@ import { writeJsonLine } from '../utils/stdout';
 import { kebab } from '@archon/core/operations/operation-names';
 import { inputFlagSpec, operationUsage, requiredFlagSpecs } from '../routes/operator-operations';
 import { OPERATION_REFUSAL_EXIT } from '../utils/workflow-exit-code';
-import { ATTENTION_OPERATION_TEXT } from './attention-operation-text';
+import {
+  ATTENTION_CLAIM_OPERATION_TEXT,
+  ATTENTION_OPERATION_TEXT,
+} from './attention-operation-text';
 import { EVENT_WAIT_OPERATION_TEXT } from './event-wait-text';
 import { TRIGGER_OPERATION_TEXT } from './trigger-operation-text';
 import { RUN_OPERATION_TEXT } from './run-operation-text';
@@ -120,6 +123,7 @@ export type OperationCommandDeps<T extends OperationTable> = TableDeps<T> & {
 
 export const OPERATOR_TEXT: OperationTexts<OperatorOperations> = {
   ...ATTENTION_OPERATION_TEXT,
+  ...ATTENTION_CLAIM_OPERATION_TEXT,
   ...EVENT_WAIT_OPERATION_TEXT,
   ...TRIGGER_OPERATION_TEXT,
   ...RUN_OPERATION_TEXT,

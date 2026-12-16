@@ -28,6 +28,7 @@ import {
 } from '@archon/workflows/deps';
 import { pauseAnswerLines, queueItemPause } from '@archon/workflows/pause-answer';
 import type { AttentionAnswerer } from '@archon/workflows/schemas/workflow-run';
+import { claimText } from '@archon/workflows/schemas/attention-claim';
 import type { WorkflowNotice } from '@archon/workflows/workflow-notice';
 
 /**
@@ -156,7 +157,7 @@ const withoutRunHeading: Record<AttentionQueueItemWithoutRun['kind'], [string, s
   unread_trigger_files: ['unread trigger files', 'opened'],
 };
 
-/** An item's heading line, then what its run is part of and its labels. */
+/** An item's heading line, then what its run is part of, its labels, and who holds it. */
 function headLines(item: AttentionQueueItem): string[] {
   const run = isHeldByRun(item) ? item.run : undefined;
   const lines = [headingLine(item)];
@@ -167,6 +168,8 @@ function headLines(item: AttentionQueueItem): string[] {
   const labels = Object.entries(item.labels);
   if (labels.length > 0)
     lines.push(`    labels: ${labels.map(([key, value]) => `${key}=${value}`).join(', ')}`);
+  if (item.kind === 'attention' && item.claim !== undefined)
+    lines.push(`    ${claimText(item.claim)}`);
   return lines;
 }
 
