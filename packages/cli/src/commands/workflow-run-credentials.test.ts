@@ -41,17 +41,6 @@ afterEach(async () => {
 });
 
 describe('workflow run credential launch refusal', () => {
-  // Stored-credential preflight runs only for an identified CLI user; pin one so the
-  // shell's USER cannot decide whether these cases reach it.
-  let savedUserId: string | undefined;
-  beforeEach(() => {
-    savedUserId = process.env.ARCHON_USER_ID;
-    process.env.ARCHON_USER_ID = 'credential-fixture-user';
-  });
-  afterEach(() => {
-    if (savedUserId === undefined) delete process.env.ARCHON_USER_ID;
-    else process.env.ARCHON_USER_ID = savedUserId;
-  });
   it.each(
     [false, true].flatMap(detach => [
       { detach, adopt: false },
@@ -59,17 +48,24 @@ describe('workflow run credential launch refusal', () => {
     ])
   )('blocks before isolation and spawning (%j)', async ({ detach, adopt }) => {
     const host = createTestWorkflowHost();
-    host.deps.getUserProviderCredential = async (_userId, vendor) => ({
-      kind: 'api_key',
-      getStatus: async () =>
-        adopt && vendor === 'anthropic'
-          ? { state: 'usable', source: 'archon' }
-          : {
-              state: 'unusable',
-              source: 'archon',
-              evidence: 'stored credential unreadable',
-            },
-    });
+    const selectedFor: [string | undefined, string][] = [];
+    host.deps.selectRunCredential = async (codebaseId, vendor) => {
+      selectedFor.push([codebaseId, vendor]);
+      return {
+        state: 'stored',
+        name: 'work',
+        scope: 'install',
+        kind: 'api_key',
+        getStatus: async () =>
+          adopt && vendor === 'anthropic'
+            ? { state: 'usable', source: 'archon' }
+            : {
+                state: 'unusable',
+                source: 'archon',
+                evidence: 'stored credential unreadable',
+              },
+      };
+    };
     const isolation = await import('@archon/isolation');
     const codebases = await import('@archon/core/db/codebases');
     const { executeWorkflow } = await import('@archon/workflows/executor');
@@ -116,6 +112,8 @@ describe('workflow run credential launch refusal', () => {
       ).rejects.toThrow(
         `Credential preflight failed for provider '${adopt ? 'codex' : 'claude'}' (vendor '${adopt ? 'openai' : 'anthropic'}'): credential cannot be used: stored credential unreadable`
       );
+      // The project's codebase, not the CLI user, chooses the credential.
+      expect(selectedFor).toContainEqual(['cb', adopt ? 'openai' : 'anthropic']);
       expect(codebases.findCodebaseByDefaultCwd).toHaveBeenCalledTimes(1);
       expect(isolation.getIsolationProvider).not.toHaveBeenCalled();
       expect(mockResolveFolderBackend).not.toHaveBeenCalled();
@@ -125,6 +123,41 @@ describe('workflow run credential launch refusal', () => {
       spawn.mockRestore();
     }
   });
+
+  it.each([false, true])(
+    "a refused selection stops the launch with the selection's message before its run row and worktree (detach: %p)",
+    async detach => {
+      const isolation = await import('@archon/isolation');
+      const codebases = await import('@archon/core/db/codebases');
+      mockDiscoverWorkflowsWithConfig.mockResolvedValueOnce({
+        workflows: [makeTestWorkflowWithSource({ name: 'refused-run', provider: 'claude' })],
+        errors: [],
+      });
+      (codebases.findCodebaseByDefaultCwd as ReturnType<typeof mock>).mockResolvedValueOnce({
+        id: 'cb',
+        name: 'test/repo',
+        default_cwd: '/test/path',
+        kind: 'repo',
+      });
+      const message =
+        "The project's default anthropic credential 'gone' no longer exists. Store it again.";
+      const host = createTestWorkflowHost();
+      host.deps.selectRunCredential = async () => ({ state: 'refused', message });
+      (isolation.getIsolationProvider as ReturnType<typeof mock>).mockClear();
+      mockCreateWorkflowRun.mockClear();
+      const spawn = spyOn(Bun, 'spawn');
+      try {
+        await expect(
+          workflowRunCommand(host, '/test/path', 'refused-run', 'go', { detach })
+        ).rejects.toThrow(message);
+        expect(mockCreateWorkflowRun).not.toHaveBeenCalled();
+        expect(isolation.getIsolationProvider).not.toHaveBeenCalled();
+        expect(spawn).not.toHaveBeenCalled();
+      } finally {
+        spawn.mockRestore();
+      }
+    }
+  );
 
   it.each([false, true])(
     'a database-store worktree run with no native login is refused before its run row and worktree (detach: %p)',

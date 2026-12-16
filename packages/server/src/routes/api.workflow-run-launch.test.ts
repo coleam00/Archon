@@ -517,10 +517,11 @@ describe('POST /api/workflows/:name/run', () => {
     });
   }
 
-  test('fires title generation for conversations without title', async () => {
+  test("fires title generation for conversations without title, on the conversation's project", async () => {
     mockFindConversationByPlatformId.mockImplementationOnce(async () => ({
       ...MOCK_CONV,
       title: null,
+      codebase_id: 'cb-title',
     }));
     mockHandleMessage.mockImplementationOnce(startsRun);
 
@@ -537,7 +538,7 @@ describe('POST /api/workflows/:name/run', () => {
       'Deploy',
       { provider: 'claude', options: {} },
       expect.any(String),
-      undefined,
+      'cb-title',
       'deploy'
     );
   });

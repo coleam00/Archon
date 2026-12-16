@@ -9,7 +9,7 @@ import { type OpenAPIHono, createRoute, z } from '@hono/zod-openapi';
 import type { Context } from 'hono';
 import type { AttachedFile, Conversation, StartActor } from '@archon/core';
 import { executionUserIdOf } from '@archon/core/operations/run-authorization';
-import { generateTitleForUser, resolveTitleRequest, createWorkflowDeps } from '@archon/core';
+import { generateTitle, resolveTitleRequest, createWorkflowDeps } from '@archon/core';
 import { workflowStartRefusal } from '@archon/core/operations/workflow-start-admission';
 import type { LaunchOutcome, StartRefusal } from '@archon/core/operations/workflow/launch-outcome';
 import { parseWorkflowRunConfig } from '@archon/core/config';
@@ -254,12 +254,12 @@ async function recordLaunchMessage(conv: Conversation, launch: RunLaunch): Promi
     // assistant default (#1855). Both calls never throw.
     void resolveTitleRequest(conv.ai_assistant_type, userId).then(titleRequest =>
       titleRequest
-        ? generateTitleForUser(
+        ? generateTitle(
             conv.id,
             request.message,
             titleRequest,
             getArchonWorkspacesPath(),
-            userId,
+            conv.codebase_id,
             workflowName
           )
         : undefined

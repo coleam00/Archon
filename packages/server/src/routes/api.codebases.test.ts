@@ -198,7 +198,7 @@ mock.module('@archon/core', () => ({
     }
   },
   getArchonWorkspacesPath: () => workspacesRoot,
-  generateTitleForUser: mock(async () => {}),
+  generateTitle: mock(async () => {}),
   resolveTitleRequest: mock(async () => ({ provider: 'claude', options: {} })),
   createLogger: () => ({
     fatal: mock(() => undefined),

@@ -887,12 +887,12 @@ number that is not a positive whole number, returns **400**; an unknown `codebas
 | PATCH | `/api/config/tiers` | Update model-tier presets (`small`/`medium`/`large`) |
 | PATCH | `/api/config/aliases` | Update `@custom` model aliases (per-key merge; `null` unsets) |
 | GET | `/api/providers` | List registered AI providers |
-| GET | `/api/providers/{id}/models` | List the models a provider connection offers: `?scope=install` for the install's own login, `?scope=user` for the calling user's connected credentials (401 without an identity). Answers `models` (each with `id`, `label` and, when reported, `reasoningLevels`), `not_connected`, `unsupported` or `failed` with a `reason`; can start the provider process |
+| GET | `/api/providers/{id}/models` | List the models a provider connection offers: `?scope=install` for the install's own login, `?scope=user` for the stored credentials the install spends (its defaults). Answers `models` (each with `id`, `label` and, when reported, `reasoningLevels`), `not_connected`, `unsupported` or `failed` with a `reason`; can start the provider process |
 | POST | `/api/providers/{id}/credential-check` | Run an agent's own login check (can start the provider process) |
 
 `GET /api/config` returns the safe config subset, now including the configured `tiers`, the built-in `tierDefaults` for the current default provider (what an unset tier resolves to), and the configured `aliases`.
 
-These config routes write non-secret model config to `~/.archon/config.yaml` and work on solo installs without an identity or `TOKEN_ENCRYPTION_KEY`. They follow the general API authentication gate when enabled. Contrast with the [AI Provider Credentials](#ai-provider-credentials) routes below, which require an identity except for the solo read of `GET /api/auth/providers`.
+These config routes write non-secret model config to `~/.archon/config.yaml` and work on solo installs without an identity or `TOKEN_ENCRYPTION_KEY`. They follow the general API authentication gate when enabled. Contrast with the [AI Provider Credentials](#ai-provider-credentials) routes below, whose writes are open only to the operator or an admin.
 
 A `PATCH` whose resulting config would be invalid is refused with `400` and nothing is written. The `error` field names the refused key, for example `Invalid assistants config: 'assistants.codex.modelReasoningEffort': ...`. This includes an invalid value already in the file that the patch leaves in place: fix that key (in the same request or by editing the file) before other changes save.
 
@@ -964,73 +964,84 @@ The field is absent when nothing was removed.
 
 ## AI Provider Credentials
 
-Per-user provider credentials let each user bill their runs and chats to **their own** API key or subscription instead of the shared install key. These endpoints require a resolved web identity (`X-Archon-User` header or a Better Auth session). `GET /api/auth/providers` returns `401` without one when distinct users reach the install (Better Auth or `ARCHON_WEB_AUTH_HEADER`); on a solo install it answers with install-level status instead: `enabled: false`, no `connections`, and the `agents` matrix from env and ambient credentials. The encryption key is auto-provisioned on every install; `TOKEN_ENCRYPTION_KEY` is an optional override for managed deployments.
+The install stores named AI credentials, several per vendor, and spends one per vendor: a project's default, else the install's (see [Which credential a run spends](/getting-started/ai-assistants/#which-credential-a-run-spends)). Storing and removing a credential, and setting a default, are open only to the operator or an admin: a non-admin user gets `403`, and a caller without an identity on an install that distinct users reach (Better Auth or `ARCHON_WEB_AUTH_HEADER`) gets `401`. The encryption key is auto-provisioned on every install; `TOKEN_ENCRYPTION_KEY` is an optional override for managed deployments.
 
 | Method | Path | Description |
 |--------|------|-------------|
-| GET | `/api/auth/providers` | List the current user's connected credentials (metadata only) |
-| PUT | `/api/auth/providers/{provider}` | Connect (upsert) an API key for a provider |
-| DELETE | `/api/auth/providers/{provider}` | Disconnect a provider credential (idempotent) |
-| POST | `/api/auth/providers/{provider}/oauth/start` | Begin a subscription (OAuth) login |
+| GET | `/api/auth/providers` | The connectable vendors, whether the caller may store credentials, and each agent's credential state |
+| PUT | `/api/auth/providers/{provider}/{name}` | Store an API key under a name |
+| DELETE | `/api/auth/providers/{provider}/{name}` | Remove a stored credential |
+| POST | `/api/auth/providers/{provider}/oauth/start` | Begin a subscription (OAuth) login, stored under the body's `name` |
 | POST | `/api/auth/providers/{provider}/oauth/poll` | Poll a subscription login session |
+| POST | `/api/credential/use` | Set or clear the install's or a project's default for a vendor (operator operation `credentialUse`, as `archon credential use`) |
+| GET | `/api/credential/list` | The stored credentials and every default (operator operation `credentialList`, as `archon credential list`) |
 
-Credentials are encrypted at rest; **no endpoint ever returns a secret value** -- responses carry only `provider`/`kind`/`label` metadata.
+Credentials are encrypted at rest; **no endpoint ever returns a secret value** -- responses carry only vendor, name and kind.
 
-### List Connected Providers
+### Credential catalog
 
 ```bash
-curl http://localhost:3090/api/auth/providers \
-  -H "X-Archon-User: your-user-id"
+curl http://localhost:3090/api/auth/providers
 ```
 
-Returns `{ enabled, connections: [{ provider, kind, label }], available, subscriptionAvailable, agents }`:
-- `available` -- every **vendor** id you can connect an API key for (`anthropic`, `openai`, `github-copilot`, plus the Pi backends). Legacy `claude`/`codex`/`copilot` ids are accepted on writes and normalized.
+Returns `{ manage, available, subscriptionAvailable, agents }`:
+- `manage` -- whether this caller may store and remove credentials (the operator or an admin).
+- `available` -- every **vendor** id you can store an API key for (`anthropic`, `openai`, `github-copilot`, plus the Pi backends). Legacy `claude`/`codex`/`copilot` ids are accepted on writes and normalized.
 - `subscriptionAvailable` -- the subset that supports subscription (OAuth) login: **`anthropic`**, **`openai`**, and **`github-copilot`**. (The ChatGPT/Codex subscription runs an Archon-owned PKCE flow -- see [#1924](https://github.com/coleam00/Archon/issues/1924).)
-- `agents` -- the agent -> credential matrix: per registered agent `{ id, displayName, catalog: 'static', readiness: 'ready'|'not_checked', credentials: [{ vendor, displayName, kinds, connected, connectionConsumed, subscriptionAvailable, installEnv, ambientConfigured?, usable }] }`, or `{ id, displayName, catalog: 'dynamic', credentials: [] }`. `connectionConsumed` says whether the agent uses the `connected` credential's kind (a connected `anthropic` subscription is consumed by Claude Code, not Pi). `usable` is true for a consumed connection, install env, or detected ambient chain. `readiness` is `ready` when any credential is `usable`, and `not_checked` otherwise: Archon sees no credential, and the agent's own login (`claude /login`, `codex login`) was not checked. This endpoint never runs that check; `POST /api/providers/{id}/credential-check` does, and returns the provider's answer (`usable`, `not_connected`, `unusable`, `check_failed` or `not_checked`, never a credential value). `installEnv` counts only the env vars that agent reads; `installEnv`/`ambientConfigured` report server-side detection so readiness renders on solo installs too. An agent with `catalog:'dynamic'` resolves its own credentials, lists none here and has no `readiness`.
+- `agents` -- the agent -> credential matrix: per registered agent `{ id, displayName, catalog: 'static', readiness: 'ready'|'not_checked', credentials: [{ vendor, displayName, kinds, connected, connectionConsumed, subscriptionAvailable, installEnv, ambientConfigured?, usable }] }`, or `{ id, displayName, catalog: 'dynamic', credentials: [] }`. `connected` is the kind of the stored credential the install spends for the vendor (its default), or null. `connectionConsumed` says whether the agent uses that kind (a stored `anthropic` subscription is consumed by Claude Code, not Pi). `usable` is true for a consumed credential, install env, or detected ambient chain. `readiness` is `ready` when any credential is `usable`, and `not_checked` otherwise: Archon sees no credential, and the agent's own login (`claude /login`, `codex login`) was not checked. This endpoint never runs that check; `POST /api/providers/{id}/credential-check` does, and returns the provider's answer (`usable`, `not_connected`, `unusable`, `check_failed` or `not_checked`, never a credential value). `installEnv` counts only the env vars that agent reads; `installEnv`/`ambientConfigured` report server-side detection. An agent with `catalog:'dynamic'` resolves its own credentials, lists none here and has no `readiness`.
 
-### Connect an API Key
+### Store an API key
 
 ```bash
-curl -X PUT http://localhost:3090/api/auth/providers/openrouter \
-  -H "X-Archon-User: your-user-id" \
+curl -X PUT http://localhost:3090/api/auth/providers/openrouter/work \
   -H "Content-Type: application/json" \
-  -d '{"apiKey": "sk-...", "label": "personal"}'
+  -d '{"apiKey": "sk-..."}'
 ```
 
-Returns `{ success, provider, kind: "api_key", label }`. An unknown provider or a blank key returns `400`.
+Returns `{ success, vendor, name, kind: "api_key" }`. Storing under a name already used replaces that credential. An unknown provider, a name that is not 1 to 64 lowercase letters, digits, `-` or `_`, or a blank key returns `400`.
 
-### Disconnect a Provider
+### Remove a credential
 
 ```bash
-curl -X DELETE http://localhost:3090/api/auth/providers/openrouter \
-  -H "X-Archon-User: your-user-id"
+curl -X DELETE http://localhost:3090/api/auth/providers/openrouter/work
 ```
 
-Idempotent -- disconnecting a provider that was never connected still returns `{ success: true }`.
+Returns `{ success }`: whether a credential was removed. A default that names it stays, so the runs it covers refuse rather than spend another credential.
 
 ### Subscription Login (OAuth)
 
-Subscription login is a two-step `start` -> `poll` flow held server-side. `start` returns a `mode`:
-- `manual` (`anthropic`, Claude Pro/Max) -- show the returned `url`; the user authorizes in a browser and pastes the resulting code back via `poll`.
+Subscription login is a two-step `start` -> `poll` flow held server-side; only the caller who started it may poll it. `start` returns a `mode`:
+- `manual` (`anthropic`, Claude Pro/Max; `openai`) -- show the returned `url`; the user authorizes in a browser and pastes the resulting code back via `poll`.
 - `device` (`github-copilot`) -- show `userCode` + `verificationUri`; `poll` until connected.
 
 ```bash
-# 1. Start a login session
+# 1. Start a login session, stored as `personal` when it completes
 curl -X POST http://localhost:3090/api/auth/providers/anthropic/oauth/start \
-  -H "X-Archon-User: your-user-id"
+  -H "Content-Type: application/json" \
+  -d '{"name": "personal"}'
 # {"sessionId":"...","mode":"manual","url":"https://...","expiresIn":600}
 
 # 2. Poll (pass the pasted `code` once, for manual flows)
 curl -X POST http://localhost:3090/api/auth/providers/anthropic/oauth/poll \
-  -H "X-Archon-User: your-user-id" \
   -H "Content-Type: application/json" \
   -d '{"sessionId": "...", "code": "the-pasted-code"}'
 # {"status":"connected"}
 ```
 
-`poll` returns `{ status: "pending" | "connected" | "error", detail? }`. A provider that does not support subscription login returns `400` on `start`.
+`poll` returns `{ status: "pending" | "connected" | "error", detail? }`. A provider that does not support subscription login, or a name that is not valid, returns `400` on `start`.
 
-The CLI equivalent of this whole surface is [`archon ai`](/reference/cli/#ai). For the end-to-end setup walkthrough, see [Per-user credentials and AI Settings](/getting-started/ai-assistants/#per-user-credentials-and-ai-settings).
+### Defaults
+
+```bash
+curl -X POST http://localhost:3090/api/credential/use \
+  -H "Content-Type: application/json" \
+  -d '{"vendor": "anthropic", "name": "client", "project": "client-repo"}'
+curl http://localhost:3090/api/credential/list
+```
+
+`use` takes `{ vendor, name?, project?, clear? }` (exactly one of `name` and `clear`) and returns `{ vendor, projectKey, default, previous }`; `list` returns `{ credentials: [{ vendor, name, kind }], defaults: [{ vendor, projectKey, projectName, name, setBy, setAt, missing }] }`. Refusals are those of [`archon credential`](/reference/cli/#credential).
+
+The CLI equivalent of this whole surface is [`archon ai`](/reference/cli/#ai) and [`archon credential`](/reference/cli/#credential). For the end-to-end setup walkthrough, see [Named credentials and AI Settings](/getting-started/ai-assistants/#named-credentials-and-ai-settings).
 
 ---
 

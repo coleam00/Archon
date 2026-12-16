@@ -48,7 +48,7 @@ mock.module('@archon/core', () => ({
       this.name = 'ConversationNotFoundError';
     }
   },
-  generateTitleForUser: mockGenerateAndSetTitle,
+  generateTitle: mockGenerateAndSetTitle,
   resolveTitleRequest: mockResolveTitleRequest,
   getArchonWorkspacesPath: () => '/tmp/.archon/workspaces',
   createLogger: () => ({

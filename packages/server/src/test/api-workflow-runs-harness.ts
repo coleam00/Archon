@@ -221,7 +221,7 @@ mock.module('@archon/core', () => ({
     }
   },
   getArchonWorkspacesPath: () => '/tmp/.archon/workspaces',
-  generateTitleForUser: mockGenerateAndSetTitle,
+  generateTitle: mockGenerateAndSetTitle,
   resolveTitleRequest: mockResolveTitleRequest,
   createWorkflowDeps: mock(() => ({
     store: {

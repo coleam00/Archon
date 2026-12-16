@@ -1,6 +1,6 @@
 // @archon-test-isolated
 /**
- * One connected ChatGPT subscription serves a Codex node and a Pi node in the same run.
+ * One stored ChatGPT subscription serves a Codex node and a Pi node in the same run.
  * Codex receives it as the env its CLI reads; Pi receives it as request data. Neither
  * channel reaches anything else: not the real Pi process or its Bash tool, not a script
  * tool the Pi node declares, not a shell node, not Pi's transcript and not the run's
@@ -177,6 +177,7 @@ nodes:
     );
     const codexRequests: SendQueryOptions[] = [];
     const hostReads: string[] = [];
+    const deliveredSelections: (readonly { vendor: string; name: string }[])[] = [];
     const codex: IAgentProvider = {
       checkCredential: async () => ({ state: 'not_checked', source: 'native' }),
       listModels: async () => ({ state: 'unsupported' as const }),
@@ -201,21 +202,29 @@ nodes:
         defaults: { loadDefaultCommands: false, loadDefaultWorkflows: false },
       }),
       getAgentProvider: id => (id === 'pi' ? pi : codex),
-      // The user's stored subscription, without the vault: delivery itself is real.
-      getUserProviderCredential: async (_userId, vendor) =>
+      // The project's chosen subscription, without the store: delivery itself is real.
+      selectRunCredential: async (_codebaseId, vendor) =>
         vendor === 'openai'
-          ? { kind: 'oauth', getStatus: async () => ({ state: 'usable', source: 'archon' }) }
-          : undefined,
-      getUserProviderCredentials: async (_userId, destinations) =>
-        deliverUserCredentials(
+          ? {
+              state: 'stored',
+              name: 'work',
+              scope: 'install',
+              kind: 'oauth',
+              getStatus: async () => ({ state: 'usable', source: 'archon' }),
+            }
+          : { state: 'native' },
+      deliverRunCredentials: async (selected, destinations) => {
+        deliveredSelections.push(selected);
+        return deliverUserCredentials(
           [{ provider: 'openai', cred: { kind: 'oauth', oauthApiKey: ACCESS, rawCreds: grant } }],
           destinations,
-          // The key store's answer once it refreshed the expired grant.
+          // The store's answer once it refreshed the expired grant.
           async vendor => {
             hostReads.push(vendor);
             return { kind: 'oauth', oauthApiKey: CURRENT_ACCESS, rawCreds: currentGrant };
           }
-        ),
+        );
+      },
     };
     const discovered = await discoverWorkflows(repo, {
       providers: deps.providers,
@@ -235,6 +244,8 @@ nodes:
     });
 
     expect(result.success).toBe(true);
+    // The run delivered exactly the credential its selection named, once.
+    expect(deliveredSelections).toEqual([[{ vendor: 'openai', name: 'work' }]]);
     // Codex got the subscription as the env its CLI reads.
     expect(codexRequests).toHaveLength(1);
     expect(codexRequests[0]?.env?.[CODEX_CREDENTIAL_ENV.chatgptAccessToken]).toBe(ACCESS);

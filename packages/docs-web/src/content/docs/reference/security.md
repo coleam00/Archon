@@ -262,3 +262,5 @@ A caller who may not is refused with `not_permitted` and nothing is written (for
 | `holdAllow` | `archon hold allow` | `POST /api/hold/allow` | Admin only |
 | `holdWithdraw` | `archon hold withdraw` | `POST /api/hold/withdraw` | Admin only |
 | `holdList` | `archon hold list` | `GET /api/hold/list` | Anyone who reaches the install |
+| `credentialUse` | `archon credential use` | `POST /api/credential/use` | Admin only |
+| `credentialList` | `archon credential list` | `GET /api/credential/list` | Anyone who reaches the install |

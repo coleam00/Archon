@@ -13,6 +13,7 @@ import {
   operatorAttentionQueue,
 } from '@archon/core/operations/attention-queue';
 import { deleteProject } from '@archon/core/operations/project-delete';
+import * as namedCredentials from '@archon/core/db/named-credentials';
 import { FileStoreUnsupportedError } from '@archon/workflows/file-store';
 import {
   drainFailureReasons,
@@ -61,6 +62,7 @@ import { TRIGGER_OPERATION_TEXT } from './trigger-operation-text';
 import { RUN_OPERATION_TEXT } from './run-operation-text';
 import { CAPACITY_OPERATION_TEXT } from './capacity-operation-text';
 import { HOLD_OPERATION_TEXT } from './hold-operation-text';
+import { CREDENTIAL_OPERATION_TEXT } from './credential-operation-text';
 import { ISOLATION_OPERATION_TEXT } from './isolation-operation-text';
 import { ITEM_CONFIG_OPERATION_TEXT } from './item-config-operation-text';
 import { ITEM_OPERATION_TEXT } from './item-operation-text';
@@ -114,6 +116,7 @@ export const OPERATOR_TEXT: OperationTexts<OperatorOperations> = {
   ...RUN_OPERATION_TEXT,
   ...CAPACITY_OPERATION_TEXT,
   ...HOLD_OPERATION_TEXT,
+  ...CREDENTIAL_OPERATION_TEXT,
   ...ISOLATION_OPERATION_TEXT,
   ...ITEM_CONFIG_OPERATION_TEXT,
   ...ITEM_OPERATION_TEXT,
@@ -427,6 +430,7 @@ export async function cliOperatorDeps(
     drainQueuedStarts: () => drainInstallStarts(forgeTrustedEnv),
     capacity: { store: host.deps.store },
     holds: { store: host.deps.store, codebases: host.records.codebases },
+    credentials: { store: namedCredentials, codebases: host.records.codebases },
     itemConfig: { store: host.deps.store },
     items: { store: host.deps.store },
     itemEnds: { store: host.deps.store },

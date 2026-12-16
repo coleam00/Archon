@@ -4,6 +4,7 @@ import type {
   AttentionAnsweringRun,
 } from '@archon/workflows/schemas/workflow-run';
 import { z } from 'zod';
+import type { RecordSurface } from '@archon/workflows/schemas/record-surface';
 import type { UserRole } from '../schemas/user';
 
 /**
@@ -41,6 +42,17 @@ export class UserLookupFailedError extends Error {
 export function requireStartActor(actor: RunActor): StartActor {
   if (actor.kind === 'unresolved') throw new UserLookupFailedError(actor.error);
   return actor;
+}
+
+/**
+ * The name a write an admin-only operation makes records as who made it (a hold, a
+ * credential default): the operator by the name it declared (`--as`), else by its surface;
+ * a user by id. The table let only the operator or an admin through, so the actor is known.
+ */
+export function recordedActorName(actor: RunActor, via: RecordSurface): string {
+  const known = requireStartActor(actor);
+  if (known.kind === 'user') return known.userId;
+  return known.kind === 'operator' ? (known.declared ?? via) : via;
 }
 
 /** The user a start or chat turn by `actor` executes as; undefined when it has none. */

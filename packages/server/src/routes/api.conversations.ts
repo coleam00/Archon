@@ -1,6 +1,6 @@
 import { type OpenAPIHono, createRoute } from '@hono/zod-openapi';
 import { executionUserIdOf } from '@archon/core/operations/run-authorization';
-import { ConversationNotFoundError, generateTitleForUser, resolveTitleRequest } from '@archon/core';
+import { ConversationNotFoundError, generateTitle, resolveTitleRequest } from '@archon/core';
 import * as codebaseDb from '@archon/core/db/codebases';
 import * as conversationDb from '@archon/core/db/conversations';
 import * as messageDb from '@archon/core/db/messages';
@@ -228,12 +228,12 @@ export function registerConversationRoutes(
         if (!message.startsWith('/')) {
           void resolveTitleRequest(conversation.ai_assistant_type, userId).then(titleRequest =>
             titleRequest
-              ? generateTitleForUser(
+              ? generateTitle(
                   conversation.id,
                   message,
                   titleRequest,
                   getArchonWorkspacesPath(),
-                  userId
+                  conversation.codebase_id
                 )
               : undefined
           );

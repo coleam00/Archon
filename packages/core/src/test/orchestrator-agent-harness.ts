@@ -37,12 +37,13 @@ import {
   mockGetWorkflowRunDb,
   mockListCodebases,
   mockListDashboardRuns,
-  mockListUserProviderKeys,
+  mockProjectKeyOfCodebase,
+  mockReadCredential,
+  mockSelectCredential,
   mockRegisterFolder,
   mockRegisterRepository,
   mockRepairCodebaseRegistration,
   mockResumedEnvironment,
-  mockStoredProviderCredentials,
   mockTransitionSession,
   mockUpdateCodebase,
   mockUpdateConversation,
@@ -74,7 +75,6 @@ import type * as IsolationResolver from '../orchestrator/dispatch/isolation-reso
 import type * as WorkflowSourceRoot from '../utils/workflow-source-root';
 import type * as TitleGenerator from '../services/title-generator';
 import type * as Paths from '@archon/paths';
-import type * as UserProviderKeyStore from '../db/user-provider-key-store';
 export * from './run-live-owner-mock';
 import {
   mockCloseRunLiveOwner,
@@ -638,34 +638,39 @@ mock.module('fs', () => ({
   existsSync: mockExistsSync,
   // token-crypto.ts imports these from node:fs for the auto-provisioned credential
   // key. readFileSync returns a valid 64-hex key, so getEncryptionKey() finds a key
-  // and never creates one on disk when the per-user credential path is exercised.
+  // and never creates one on disk when the stored-credential path is exercised.
   readFileSync: mock(() => 'a'.repeat(64)),
   writeFileSync,
   mkdirSync: mock(() => undefined),
   chmodSync: mock(() => undefined),
 }));
 
-mock.module('../db/user-provider-key-store', () => ({
-  // Reads the vendor's credential from the stored fixture again, as the real reader reads
-  // the key store: a test that changes the fixture mid-turn sees the change.
-  storedCredentialReader: (userId: string) => async (vendor: string) => {
-    const row = (await mockStoredProviderCredentials(userId)).find(r => r.provider === vendor);
-    if (!row || !('cred' in row)) throw new Error(`No usable stored '${vendor}' credential.`);
-    return row.cred;
+mock.module('../credentials/selection', () => ({
+  selectCredential: mockSelectCredential,
+  projectKeyOfCodebase: mockProjectKeyOfCodebase,
+  installCredentialKinds: mock(async () => []),
+  credentialUseCommand: (vendor: string) =>
+    `archon credential use --vendor ${vendor} --name <name>`,
+}));
+mock.module('../db/named-credentials', () => ({
+  // Reads the vendor's credential from the fixture again, as the real reader reads the
+  // store: a test that changes the fixture mid-turn sees the change.
+  storedCredentialReader: () => async (vendor: string) => {
+    const stored = await mockReadCredential(vendor);
+    if (stored.state !== 'usable') throw new Error(`No usable stored '${vendor}' credential.`);
+    return stored.credential;
   },
-  saveUserProviderKey: mock(() => Promise.resolve()),
-  getUserProviderKeyRecord: mock(() => Promise.resolve(null)),
-  listUserProviderKeys: mockListUserProviderKeys,
-  deleteUserProviderKey: mock(() => Promise.resolve()),
-  getDecryptedProviderCredential: mock(
-    async (userId: string, provider: string): Promise<UserProviderKeyStore.StoredCredential> => {
-      const row = (await mockStoredProviderCredentials(userId)).find(r => r.provider === provider);
-      if (!row) return { state: 'not_connected', source: 'archon' };
-      return 'cred' in row
-        ? { state: 'usable', source: 'archon', credential: row.cred }
-        : row.status;
-    }
-  ),
+  readCredential: mockReadCredential,
+  getCredentialStatus: mock(async () => ({ state: 'usable', source: 'archon' })),
+  saveCredential: mock(() => Promise.resolve()),
+  removeCredential: mock(() => Promise.resolve(false)),
+  listCredentials: mock(() => Promise.resolve([])),
+  findCredential: mock(() => Promise.resolve(null)),
+  hasCredentialFor: mock(() => Promise.resolve(false)),
+  findDefault: mock(() => Promise.resolve(null)),
+  listDefaults: mock(() => Promise.resolve([])),
+  setDefault: mock(() => Promise.reject(new Error('no chat test sets a default'))),
+  clearDefault: mock(() => Promise.resolve(false)),
 }));
 mock.module('../db/user-ai-prefs-store', () => ({
   getUserAiPrefs: mock(() => Promise.resolve({})),

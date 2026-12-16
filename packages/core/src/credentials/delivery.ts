@@ -103,7 +103,7 @@ function deliverOpenAi(cred: ResolvedCredential): DeliveryResult {
   const accountId = cred.rawCreds.accountId;
   if (typeof accountId !== 'string' || accountId === '') {
     throw new Error(
-      'Stored OpenAI subscription has no ChatGPT account id; reconnect it with `archon ai login openai`.'
+      'Stored OpenAI subscription has no ChatGPT account id; store it again with `archon ai login openai --name <name>`.'
     );
   }
   return {

@@ -309,10 +309,19 @@ The tables defined in `migrations/000_combined.sql` are prefixed with `remote_ag
   - Encrypted at rest (AES-256-GCM); one row per Archon user (`UNIQUE(user_id)`), cascades on user deletion
   - Numeric `github_user_id` anchors the commit no-reply email
 
-- **`remote_agent_user_provider_keys`** - Per-user AI-provider credentials (API key or OAuth subscription blob)
+- **`remote_agent_user_provider_keys`** - Per-user AI-provider credentials older builds stored (API key or OAuth subscription blob). This build only reads it, once per row, to adopt each as a named credential; older binaries may still use it
   - Encrypted at rest (AES-256-GCM, same `TOKEN_ENCRYPTION_KEY`); one row per `(user_id, provider)`, cascades on user deletion
-  - `kind` records `api_key` vs `oauth`; resolved + injected into the user's runs/chat env at execution time
   - `provider` holds **vendor-canonical** credential ids (`anthropic`, `openai`, `github-copilot`, plus Pi backend vendors) — legacy `claude`/`codex`/`copilot` rows are renamed by an idempotent startup data fix (the vendor row wins when both exist)
+
+- **`remote_agent_credentials`** - The install's named AI credentials (#6520): API keys, OAuth subscription blobs and Claude Code setup tokens
+  - Encrypted at rest (AES-256-GCM, same key); one row per `(vendor, name)`; `kind` records `api_key` vs `oauth`
+  - `vendor` has no CHECK, so a new vendor needs no schema change
+
+- **`remote_agent_credential_defaults`** - Which credential the install (`project_key` NULL) or a project spends per vendor, by credential name
+  - One install default per vendor and one per `(vendor, project_key)` (partial unique indexes); written only by `archon credential use` (`credentialUse`)
+  - No foreign key to `remote_agent_credentials`: a default whose credential was removed stays, so the runs it covers refuse instead of falling back
+
+- **`remote_agent_credential_adoptions`** - Each `remote_agent_user_provider_keys` row already adopted as a named credential, so the adoption runs once per row and a credential the operator removes never comes back. The adopted credential is named after its user's display name (lowercased, spaces as hyphens) when that is unique for the vendor, else the user id; a vendor with a single row also gets it as the install default
 
 - **`remote_agent_user_ai_prefs`** - Per-user AI preferences (personal model tiers, `@custom` aliases, default assistant + default chat model)
   - NON-encrypted (model names aren't secrets); one row per user (`UNIQUE(user_id)`), cascades on user deletion

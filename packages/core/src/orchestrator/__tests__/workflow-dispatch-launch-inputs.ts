@@ -189,7 +189,10 @@ export function registerLaunchInputTests(fixture: ReturnType<typeof setupRouting
     const original = adapter.createWorkflowDeps();
     const factory = spyOn(adapter, 'createWorkflowDeps').mockImplementation(() => ({
       ...original,
-      getUserProviderCredential: async () => ({
+      selectRunCredential: async () => ({
+        state: 'stored',
+        name: 'work',
+        scope: 'project',
         kind: 'api_key',
         getStatus: async () => ({ state: 'unusable', source: 'archon', evidence: 'cannot read' }),
       }),

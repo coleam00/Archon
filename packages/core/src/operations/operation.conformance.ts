@@ -27,6 +27,7 @@ import { itemConfigConformance } from './item-config-operations.conformance';
 import { itemConformance } from './item-operations.conformance';
 import { itemRecordConformance } from './item-record-operations.conformance';
 import { holdConformance } from './hold-operations.conformance';
+import { credentialConformance } from './credential-operations.conformance';
 import { itemEndConformance } from './item-end-operations.conformance';
 import { rulingConformance } from './ruling-operations.conformance';
 import { landingConformance } from './landing-operations.conformance';
@@ -117,6 +118,7 @@ const FIXTURES: readonly ((host: ConformanceHost) => void)[] = [
   linkConformance,
   homeBackupConformance,
   holdConformance,
+  credentialConformance,
   permissionConformance,
 ];
 
@@ -229,6 +231,7 @@ export function runOperatorConformance(
       const { triggerRetryDeps } = await import('./trigger-operations');
       const { createCodebase } = await import('../db/codebases');
       const { deleteProject } = await import('./project-delete');
+      const namedCredentials = await import('../db/named-credentials');
       const { createSqlWorkflowHost } = await import('../workflows/sql-host');
       const { drainResourceStartHost, startReceiptBindings } = await import(
         '../workflows/resource-start-host'
@@ -290,6 +293,7 @@ export function runOperatorConformance(
         landings: { store },
         links: { store },
         holds: { store, codebases: records.codebases },
+        credentials: { store: namedCredentials, codebases: records.codebases },
         install: {
           engineVersion: 'conformance',
           storeKind: async () => 'sqlite',

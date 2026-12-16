@@ -96,7 +96,6 @@
     "packages/core/src/config/test-harness.ts": ["@archon/paths", "fs/promises"],
     "packages/core/src/credentials/connect-service.test.ts": ["../db/connection"],
     "packages/core/src/credentials/github-copilot-oauth.test.ts": ["node:timers/promises"],
-    "packages/core/src/credentials/oauth-bridge.integration.test.ts": ["./connect-service"],
     "packages/core/src/credentials/oauth-bridge.test.ts": ["../db/connection"],
     "packages/core/src/db/adapters/postgres.test.ts": ["pg"],
     "packages/core/src/db/codebase-assistant.integration.test.ts": ["./connection"],
@@ -133,7 +132,6 @@
       "../github-auth/device-flow",
       "./connection"
     ],
-    "packages/core/src/db/user-provider-key-store.test.ts": ["./connection", "@archon/paths"],
     "packages/core/src/db/users.postgres.integration.test.ts": ["./connection"],
     "packages/core/src/db/users.sqlite.integration.test.ts": ["./connection"],
     "packages/core/src/db/users.test.ts": ["./connection"],
@@ -254,11 +252,6 @@
       "@archon/paths",
       "@archon/providers"
     ],
-    "packages/core/src/services/user-title-generator.test.ts": [
-      "../db/conversations",
-      "../db/user-provider-key-store",
-      "./provider-admission"
-    ],
     "packages/core/src/test/orchestrator-agent-harness.ts": [
       "../config/config-loader",
       "../db/codebases",
@@ -266,7 +259,6 @@
       "../db/env-vars",
       "../db/isolation-environments",
       "../db/sessions",
-      "../db/user-provider-key-store",
       "../db/workflow-events",
       "../db/workflows",
       "../handlers/sql-registration",
@@ -469,7 +461,6 @@
     "packages/server/src/routes/api.title-credentials.test.ts": [
       "../../../core/src/config/config-loader",
       "../../../core/src/db/user-ai-prefs-store",
-      "../../../core/src/db/user-provider-key-store",
       "../../../core/src/services/provider-admission",
       "@archon/core",
       "@archon/core/db/codebases",
@@ -1421,10 +1412,6 @@
       "writeConfigFile"
     ],
     "packages/core/src/config/store-selection.ts": ["assertFileStoreConfiguration"],
-    "packages/core/src/credentials/connect-service.ts": [
-      "InvalidProviderKeyError",
-      "persistProviderApiKey"
-    ],
     "packages/core/src/db/codebases.ts": [
       "CodebaseNameTakenError",
       "CodebaseNotFoundError",
@@ -1518,12 +1505,6 @@
       "getUserGithubNoreplyEmail",
       "getUserGithubTokenRecord",
       "saveUserGithubToken"
-    ],
-    "packages/core/src/db/user-provider-key-store.ts": [
-      "deleteUserProviderKey",
-      "getStoredCredentialStatus",
-      "getUserProviderKeyRecord",
-      "saveUserProviderKey"
     ],
     "packages/core/src/db/users.ts": [
       "GithubIdentityConflictError",
@@ -1654,26 +1635,29 @@
       "createGitHubAppAuthProvider",
       "createWorkflowDeps",
       "createWorkflowStore",
+      "credentialNameError",
+      "credentialUseCommand",
       "deleteUserGithubToken",
-      "deleteUserProviderKey",
-      "generateTitleForUser",
+      "generateTitle",
+      "getCredentialStatus",
       "getDatabaseType",
       "getDbNotificationListener",
       "getDecryptedAccessToken",
       "getPort",
       "getSchemaVersion",
-      "getStoredCredentialStatus",
       "getUserAiPrefs",
       "getUserGithubTokenRecord",
       "handleMessage",
       "initializeWorkflowGitHubAppAuth",
       "inspectProjectBaseBranch",
+      "installCredentialKinds",
       "isConnectableVendor",
       "isEffortRung",
       "isPerUserGitHubEnabled",
       "isolationEnvDb",
       "listConnectableVendors",
-      "listUserProviderKeys",
+      "listCredentials",
+      "listDefaults",
       "loadConfig",
       "loadDeviceFlowConfig",
       "loadGitHubAppConfig",
@@ -1690,8 +1674,10 @@
       "processProviderRegistration",
       "registerFolder",
       "registerRepository",
+      "removeCredential",
       "resolveGitHubTokenFromEnv",
       "resolveTitleRequest",
+      "selectCredential",
       "sessionDb",
       "setUserAliases",
       "setUserDefault",
@@ -2012,6 +1998,7 @@
       "listRunArtifacts",
       "listRuns",
       "listRunsNeedingAttention",
+      "listStoredCredentials",
       "listWorkflows",
       "pollGithubDeviceFlow",
       "pollProviderOAuth",
@@ -2021,6 +2008,7 @@
       "seedAliasRows",
       "sendMessage",
       "setEnvVar",
+      "setInstallCredentialDefault",
       "setProviderKey",
       "startGithubDeviceFlow",
       "startProviderOAuth",

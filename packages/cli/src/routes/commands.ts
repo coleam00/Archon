@@ -612,19 +612,18 @@ type AiCommands = typeof import('../commands/ai');
 export async function runAi(ctx: CliRouteContext): Promise<number> {
   const { subcommand, positionals, values, json } = ctx;
   const ai = await loadRoute(() => import('../commands/ai'), { database: true });
+  const name = typeof values.name === 'string' ? values.name : undefined;
   switch (subcommand) {
     case 'key': {
       if (positionals[2] !== 'set') {
-        return await fail(json, 'Usage: archon ai key set <provider>');
+        return await fail(json, 'Usage: archon ai key set <vendor> --name <name>');
       }
-      return await ai.aiKeySetCommand(positionals[3]);
+      return await ai.aiKeySetCommand(positionals[3], name);
     }
-    case 'list':
-      return await ai.aiListCommand();
     case 'logout':
-      return await ai.aiLogoutCommand(positionals[2]);
+      return await ai.aiLogoutCommand(positionals[2], name);
     case 'login':
-      return await ai.aiLoginCommand(positionals[2]);
+      return await ai.aiLoginCommand(positionals[2], { name, token: values.token === true });
     case 'tier':
       return await runAiTier(ctx, ai);
     case 'alias':

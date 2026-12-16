@@ -23,7 +23,7 @@ const mockFindConversationByPlatformId = mock(
 const mockSoftDeleteConversation = mock(async (_id: string) => {});
 const mockUpdateConversationTitle = mock(async (_id: string, _title: string) => {});
 
-import { generateTitleForUser } from '../../../core/src/services/user-title-generator';
+import { generateTitle } from '../../../core/src/services/title-credential';
 import { resolveTitleRequest } from '../../../core/src/orchestrator/chat-request';
 // The run route asks the engine before it dispatches; these suites test who may reach it.
 mock.module('@archon/core/operations/workflow-start-admission', () => ({
@@ -56,7 +56,7 @@ mock.module('@archon/core', () => ({
       this.name = 'ConversationNotFoundError';
     }
   },
-  generateTitleForUser,
+  generateTitle,
   resolveTitleRequest,
   getArchonWorkspacesPath: () => '/tmp/.archon/workspaces',
   createLogger: () => ({
@@ -134,10 +134,22 @@ mock.module('../../../core/src/db/user-ai-prefs-store', () => ({
   getUserAiPrefsWithProblems: async () => ({}),
   requireUserAiPrefs,
 }));
-const listCredentials = mock(async (_userId: string) => []);
-mock.module('../../../core/src/db/user-provider-key-store', () => ({
-  listUserProviderKeys: listCredentials,
-  getDecryptedProviderCredential: async () => ({ state: 'not_connected', source: 'archon' }),
+// The install stores an anthropic credential and chose none: selection refuses.
+const hasCredentialFor = mock(async (_vendor: string) => true);
+mock.module('../../../core/src/db/named-credentials', () => ({
+  saveCredential: async () => {},
+  removeCredential: async () => false,
+  listCredentials: async () => [],
+  findCredential: async () => null,
+  hasCredentialFor,
+  findDefault: async () => null,
+  listDefaults: async () => [],
+  setDefault: async () => {},
+  clearDefault: async () => false,
+  readCredential: async () => {
+    throw new Error('no test reads a stored credential');
+  },
+  getCredentialStatus: async () => ({ state: 'not_connected', source: 'archon' }),
   storedCredentialReader: () => async () => {
     throw new Error('no test reads the stored credential again');
   },
@@ -156,16 +168,10 @@ mock.module('../../../core/src/services/provider-admission', () => ({
 import { registerInProcessProviders } from '@archon/providers/in-process';
 registerInProcessProviders();
 import { registerApiRoutes } from './api';
-const previous = {
-  GITHUB_APP_ID: process.env.GITHUB_APP_ID,
-  TOKEN_ENCRYPTION_KEY: process.env.TOKEN_ENCRYPTION_KEY,
-  ANTHROPIC_API_KEY: process.env.ANTHROPIC_API_KEY,
-};
+const previousHostKey = process.env.ANTHROPIC_API_KEY;
 afterAll(() => {
-  for (const [key, value] of Object.entries(previous)) {
-    if (value === undefined) delete process.env[key];
-    else process.env[key] = value;
-  }
+  if (previousHostKey === undefined) delete process.env.ANTHROPIC_API_KEY;
+  else process.env.ANTHROPIC_API_KEY = previousHostKey;
 });
 const untitledConversation = {
   id: 'workflow-conversation',
@@ -198,39 +204,31 @@ function createTitleApp(): OpenAPIHono {
 }
 
 describe('Web title credential isolation', () => {
-  test('skips a per-user title with no connection despite a host login', async () => {
-    listCredentials.mockClear();
-    process.env.GITHUB_APP_ID = '123';
-    process.env.TOKEN_ENCRYPTION_KEY = 'a'.repeat(64);
-    process.env.ANTHROPIC_API_KEY = 'host-sentinel';
-    const app = createTitleApp();
-    const response = await app.request('/api/conversations', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'X-Archon-User': 'requesting-user' },
-      body: JSON.stringify({ message: 'Explain the project' }),
-    });
-    expect(response.status).toBe(200);
-    await new Promise(resolve => setTimeout(resolve, 10));
-    expect(send).not.toHaveBeenCalled();
-    expect(listCredentials).toHaveBeenCalledWith('requesting-user');
-  });
-  test('workflow title skips absent credentials while dispatch still succeeds', async () => {
-    listCredentials.mockClear();
-    process.env.GITHUB_APP_ID = '123';
-    process.env.TOKEN_ENCRYPTION_KEY = 'a'.repeat(64);
-    send.mockClear();
-    mockFindConversationByPlatformId.mockResolvedValueOnce(untitledConversation);
-    const app = createTitleApp();
-    const response = await app.request('/api/workflows/deploy/run', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'X-Archon-User': 'requesting-user' },
-      body: JSON.stringify({ conversationId: 'web-workflow', message: 'Deploy the project' }),
-    });
-    expect(response.status).toBe(200);
-    await new Promise(resolve => setTimeout(resolve, 10));
-    expect(send).not.toHaveBeenCalled();
-    expect(listCredentials).toHaveBeenCalledWith('requesting-user');
-  });
+  test.each([
+    ['a conversation', '/api/conversations', { message: 'Explain the project' }],
+    [
+      'a workflow launch',
+      '/api/workflows/deploy/run',
+      { conversationId: 'web-workflow', message: 'Deploy the project' },
+    ],
+  ])(
+    '%s gets no title on the host login when the install stores a credential but chose none',
+    async (_case, path, body) => {
+      hasCredentialFor.mockClear();
+      send.mockClear();
+      process.env.ANTHROPIC_API_KEY = 'host-sentinel';
+      mockFindConversationByPlatformId.mockResolvedValueOnce(untitledConversation);
+      const response = await createTitleApp().request(path, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Archon-User': 'requesting-user' },
+        body: JSON.stringify(body),
+      });
+      expect(response.status).toBe(200);
+      await new Promise(resolve => setTimeout(resolve, 10));
+      expect(hasCredentialFor).toHaveBeenCalledWith('anthropic');
+      expect(send).not.toHaveBeenCalled();
+    }
+  );
 
   test.each([
     ['a conversation', '/api/conversations', { message: 'Explain the project' }],
@@ -240,7 +238,7 @@ describe('Web title credential isolation', () => {
       { conversationId: 'web-workflow', message: 'Deploy the project' },
     ],
   ])('%s gets no title when the AI preferences cannot be used', async (_case, path, body) => {
-    listCredentials.mockClear();
+    hasCredentialFor.mockClear();
     send.mockClear();
     const post = async () => {
       mockFindConversationByPlatformId.mockResolvedValueOnce(untitledConversation);
@@ -257,7 +255,7 @@ describe('Web title credential isolation', () => {
     await post();
     expect(requireUserAiPrefs).toHaveBeenCalledWith('requesting-user');
     // Title generation starts by resolving the credential it would run on.
-    expect(listCredentials).not.toHaveBeenCalled();
+    expect(hasCredentialFor).not.toHaveBeenCalled();
     expect(send).not.toHaveBeenCalled();
   });
 });

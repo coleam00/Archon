@@ -16,7 +16,7 @@ import {
 } from './run-ai-configuration';
 import type { RunAiConfigurationSnapshot } from './schemas/run-ai-configuration';
 import type { CredentialSource, CredentialStatus } from '@archon/provider-contract';
-import type { StoredProviderCredential, WorkflowConfig, WorkflowDeps } from './deps';
+import type { RunCredentialSelection, WorkflowConfig, WorkflowDeps } from './deps';
 import type { DagNode, IncludeDirective, ResolvedWorkflow, WorkflowRun } from './schemas';
 import {
   buildBaseAiProfile,
@@ -194,12 +194,13 @@ async function prepareAiConfiguration(
     effectiveRunConfig,
     runConfigMetadata,
     executionUserId,
+    ...(options.codebaseId !== undefined ? { codebaseId: options.codebaseId } : {}),
     requirements: collectRunCredentialRequirements(deps.providers, workflow, {
       config,
       aiProfile,
       scope,
     }),
-    connectedVendors: new Set(),
+    credentialSources: [],
   };
 }
 
@@ -421,10 +422,29 @@ async function resolveCredentialModels(
   }
 }
 
+/**
+ * Where one provider of a run execution takes its credential for a vendor: a stored
+ * credential by name, chosen at this start or resume, or the provider's native login.
+ */
+export type RunCredentialSource =
+  | {
+      provider: string;
+      vendor: string;
+      source: 'archon';
+      name: string;
+      scope: 'project' | 'install';
+    }
+  | { provider: string; vendor?: string; source: 'native' };
+
 export interface PreparedRunAiConfiguration {
   aiConfigurationSnapshot: RunAiConfigurationSnapshot;
   requirements: readonly RunCredentialRequirement[];
-  connectedVendors: Set<string>;
+  /**
+   * Per provider and vendor, the credential this execution spends, filled by
+   * {@link assertRunCredentials} at this start or resume. Delivery delivers exactly the
+   * stored ones, by name, and the run records all of them (`run_credential_sources`).
+   */
+  credentialSources: RunCredentialSource[];
   config: WorkflowConfig;
   dbEnvVars: Record<string, string>;
   baseAiProfile: ResolvedAiProfile;
@@ -434,7 +454,10 @@ export interface PreparedRunAiConfiguration {
   scope: WorkflowModelScope;
   effectiveRunConfig?: WorkflowRunConfigInput;
   runConfigMetadata?: WorkflowRunConfigMetadata;
+  /** The user the run executes as: their AI preferences apply. Never chooses a credential. */
   executionUserId?: string;
+  /** The run's project, whose credential defaults apply; none: the install's. */
+  codebaseId?: string;
 }
 export interface RunCredentialRequirement {
   settingSources?: NodeConfig['settingSources'];
@@ -604,12 +627,15 @@ async function checkNativeCredential(
 
 type CredentialCheckDeps = Pick<
   WorkflowDeps,
-  'providers' | 'getAgentProvider' | 'getUserProviderCredential' | 'credentialStore'
+  'providers' | 'getAgentProvider' | 'selectRunCredential' | 'credentialStore'
 >;
 
-/** Stored credentials and statuses already read for this preflight, by vendor. */
+const NO_SELECTION = 'could not read which stored credential to use';
+const NO_STATUS = 'could not verify the stored credential';
+
+/** Selections and statuses already read for this preflight, by vendor. */
 interface StoredCredentialReads {
-  credentials: Map<string, StoredProviderCredential | undefined>;
+  selections: Map<string, RunCredentialSelection>;
   statuses: Map<string, CredentialStatus>;
 }
 
@@ -619,12 +645,19 @@ interface StoredCredentialReads {
  * cannot consume, which only explains a missing native login.
  */
 type StoredCredentialOutcome =
-  | { connected: true; inconclusive?: InconclusiveCredentialCheck }
+  | {
+      connected: true;
+      selected: { name: string; scope: 'project' | 'install' };
+      inconclusive?: InconclusiveCredentialCheck;
+    }
   | { connected: false; unconsumedKind?: StoredCredentialKind };
 
 /**
- * Refuses the run on a definite bad credential and returns the checks that could not
- * decide, which do not refuse it. The caller that owns a run records them.
+ * Selects the credential this execution spends for each vendor it needs (its project's
+ * default, else the install's, see `selectRunCredential`), refuses the run on a refusal or a
+ * definite bad credential, and returns the checks that could not decide, which do not refuse
+ * it. The caller that owns a run records them. Each call selects again, so a start and every
+ * resume spend what is chosen at that moment.
  */
 export async function assertRunCredentials(
   deps: CredentialCheckDeps,
@@ -635,10 +668,18 @@ export async function assertRunCredentials(
   // check stored credentials only; executeWorkflow checks it in the container context.
   context: { cwd: string; execContext?: ExecutionContext } | 'pending-container'
 ): Promise<InconclusiveCredentialCheck[]> {
-  const reads: StoredCredentialReads = { credentials: new Map(), statuses: new Map() };
+  const reads: StoredCredentialReads = { selections: new Map(), statuses: new Map() };
+  const sources = new Map<string, RunCredentialSource>();
   const inconclusive = new Map<string, InconclusiveCredentialCheck>();
   for (const requirement of prepared.requirements) {
     const stored = await checkStoredCredential(deps, prepared, requirement, reads);
+    const { provider, vendor } = requirement;
+    sources.set(
+      JSON.stringify([provider, vendor]),
+      stored.connected && vendor
+        ? { provider, vendor, source: 'archon', ...stored.selected }
+        : { provider, ...(vendor !== undefined ? { vendor } : {}), source: 'native' }
+    );
     let check = stored.connected ? stored.inconclusive : undefined;
     if (!stored.connected && context !== 'pending-container') {
       check = await assertNativeCredential(
@@ -655,6 +696,7 @@ export async function assertRunCredentials(
   for (const check of inconclusive.values()) {
     log.warn(check, 'workflow.credential_check_inconclusive');
   }
+  prepared.credentialSources = [...sources.values()];
   return [...inconclusive.values()];
 }
 
@@ -665,76 +707,55 @@ async function checkStoredCredential(
   reads: StoredCredentialReads
 ): Promise<StoredCredentialOutcome> {
   const { provider, vendor } = requirement;
-  const userId = prepared.executionUserId;
-  const getStored = deps.getUserProviderCredential;
+  const select = deps.selectRunCredential;
   // A file store, or a host without the stored-credential port, holds no stored
   // credentials: the provider authenticates natively.
-  if (deps.credentialStore === 'files' || !getStored || !userId || !vendor) {
-    return { connected: false };
+  if (deps.credentialStore === 'files' || !select || !vendor) return { connected: false };
+  const selection = await readOnce(reads.selections, vendor, requirement, NO_SELECTION, () =>
+    select(prepared.codebaseId, vendor)
+  );
+  if (selection.state === 'refused') {
+    throw new WorkflowCredentialPreflightError(requirement, selection.message);
   }
-  const stored = await storedCredentialFor(getStored, userId, requirement, vendor, reads);
+  if (selection.state === 'native') return { connected: false };
   // A stored credential this provider cannot consume is never delivered to it, so the
   // provider must authenticate natively; the stored kind only explains a missing login.
   if (
-    stored &&
     !consumesStoredCredential(
       requireProvider(deps.providers, provider).credentials,
       vendor,
-      stored.kind
+      selection.kind
     )
   ) {
-    return { connected: false, unconsumedKind: stored.kind };
+    return { connected: false, unconsumedKind: selection.kind };
   }
-  const status = await storedStatusFor(stored, requirement, vendor, reads);
-  if (status.state === 'not_connected') {
-    if (prepared.connectedVendors.has(vendor)) assertCredentialStatus(requirement, status);
-    return { connected: false };
-  }
+  // A selected credential removed since it was selected is `not_connected`, which refuses.
+  const status = await readOnce(reads.statuses, vendor, requirement, NO_STATUS, () =>
+    selection.getStatus()
+  );
   const inconclusive = assertCredentialStatus(requirement, status);
-  prepared.connectedVendors.add(vendor);
-  return inconclusive ? { connected: true, inconclusive } : { connected: true };
+  const selected = { name: selection.name, scope: selection.scope };
+  return inconclusive ? { connected: true, selected, inconclusive } : { connected: true, selected };
 }
 
-async function storedCredentialFor(
-  getStored: NonNullable<WorkflowDeps['getUserProviderCredential']>,
-  userId: string,
+/** `read` once per preflight under `key`; a read that throws refuses the requirement. */
+async function readOnce<T>(
+  cache: Map<string, T>,
+  key: string,
   requirement: RunCredentialRequirement,
-  vendor: string,
-  reads: StoredCredentialReads
-): Promise<StoredProviderCredential | undefined> {
-  if (reads.credentials.has(vendor)) return reads.credentials.get(vendor);
-  let stored: StoredProviderCredential | undefined;
+  failure: string,
+  read: () => Promise<T>
+): Promise<T> {
+  const cached = cache.get(key);
+  if (cached !== undefined) return cached;
+  let value: T;
   try {
-    stored = await getStored(userId, vendor);
+    value = await read();
   } catch {
-    throw new WorkflowCredentialPreflightError(
-      requirement,
-      'could not verify the stored credential'
-    );
+    throw new WorkflowCredentialPreflightError(requirement, failure);
   }
-  reads.credentials.set(vendor, stored);
-  return stored;
-}
-
-async function storedStatusFor(
-  stored: StoredProviderCredential | undefined,
-  requirement: RunCredentialRequirement,
-  vendor: string,
-  reads: StoredCredentialReads
-): Promise<CredentialStatus> {
-  const read = reads.statuses.get(vendor);
-  if (read) return read;
-  let status: CredentialStatus;
-  try {
-    status = (await stored?.getStatus()) ?? { state: 'not_connected', source: 'archon' };
-  } catch {
-    throw new WorkflowCredentialPreflightError(
-      requirement,
-      'could not verify the stored credential'
-    );
-  }
-  reads.statuses.set(vendor, status);
-  return status;
+  cache.set(key, value);
+  return value;
 }
 
 async function assertNativeCredential(
