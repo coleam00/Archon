@@ -717,7 +717,7 @@ Commands:
   hold allow --project <id|name|key> [--item <key>] [--reason <text>] [--data-file <path|->] [--as <name>] [--json]
                              Allow a project, or an --item in it, through every broader hold that keeps it,
                              then drain, so what that opens starts
-  hold withdraw [--project <id|name|key>] [--item <key>] [--data-file <path|->] [--json]
+  hold withdraw [--project <id|name|key>] [--item <key>] [--set-id <id>] [--data-file <path|->] [--json]
                              Withdraw the hold, or the allows, on the install, a --project or an --item in it,
                              then drain, so what it kept starts
   hold list [--data-file <path|->] [--json]

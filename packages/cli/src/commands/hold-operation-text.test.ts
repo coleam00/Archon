@@ -8,6 +8,7 @@ const hold = {
   setBy: 'operator',
   setAt: '2026-12-14T00:00:00.000Z',
   reason: null,
+  setId: 'set-1',
 };
 
 test('a withdrawal says drained only of the hosts whose drain ran, and names the retry for one that failed', async () => {
@@ -32,4 +33,9 @@ test('a withdrawal says drained only of the hosts whose drain ran, and names the
   expect(text).toContain('the executor did not start');
   // An undrained host is another machine's.
   expect(lines.find(line => line.includes('other'))).toContain('no trigger file here names');
+});
+
+test('hold list names each set id, which hold withdraw --set-id takes', async () => {
+  const text = await HOLD_OPERATION_TEXT['holdList'].text({ holds: [hold], allows: [] }, store);
+  expect(text).toEndWith(', set set-1');
 });

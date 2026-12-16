@@ -46,11 +46,6 @@ export function cliHostWriters(host: Pick<WorkflowHost, 'deps' | 'records'>) {
       registerRepository(host.records.codebases, localPath),
     /** The user this CLI identity acts as, created on first sight. */
     cliRunAsUser: () => cliRunAsUser(host.records.users),
-    /** `archon update` holds the install while it swaps the engine. */
-    setInstallHold: (setBy: string, reason: string) =>
-      store.setHold({ target: { scope: 'install' }, setBy, reason }),
-    /** The hold `setInstallHold` set, withdrawn only while it is that set (`setId`). */
-    withdrawInstallHold: (setId: string) => store.withdrawHold({ scope: 'install' }, { setId }),
   };
 }
 

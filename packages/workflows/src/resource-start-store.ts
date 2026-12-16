@@ -542,14 +542,14 @@ export interface IResourceStartStore extends IHandOffStore {
   listHolds(): Promise<Holds>;
   /**
    * Hold the scope; a hold already set is kept as it was. Refused (`HoldRefusedError`) on a
-   * scope an allow opens: withdraw the allow first. `setId` names this set of the hold, for
-   * `withdrawHold`'s `expected`; null for an install hold an older binary set.
+   * scope an allow opens: withdraw the allow first. The hold's `setId` names the set in place,
+   * for `withdrawHold`'s `expected`.
    */
   setHold(input: {
     target: HoldTarget;
     setBy: string;
     reason: string | null;
-  }): Promise<{ hold: Hold; alreadySet: boolean; setId: string | null }>;
+  }): Promise<{ hold: Hold; alreadySet: boolean }>;
   /**
    * Except the scope from every broader hold that keeps it now, one allow per hold. Refused
    * (`HoldRefusedError`) when the scope is held itself, or no broader hold keeps it.
@@ -561,7 +561,7 @@ export interface IResourceStartStore extends IHandOffStore {
   }): Promise<{ allows: HoldAllow[]; alreadySet: boolean }>;
   /**
    * Remove what the scope has set: its hold, with the allows that except it, or its allows.
-   * With `expected`, only the scope's hold, and only while it is the set `setHold` named
+   * With `expected`, only the scope's hold, and only while it is the set whose `setId` is
    * `expected.setId`; otherwise nothing is withdrawn (`withdrawn: null`). A caller that set a hold
    * withdraws it this way, so a hold set again by someone else in between is kept.
    */

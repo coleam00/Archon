@@ -25,6 +25,7 @@ test('a hold refuses a resume until it is withdrawn, and a wake pass tries again
     setBy: 'operator',
     setAt: '2026-12-08T09:00:00.000Z',
     reason: null,
+    setId: 'set-1',
   };
   const refusal = resumeRefusalOf(new StartHeldError([hold]));
   expect(refusal).toEqual({

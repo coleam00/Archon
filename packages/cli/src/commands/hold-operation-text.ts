@@ -107,7 +107,10 @@ export const HOLD_OPERATION_TEXT: {
     text: async ({ holds, allows }) =>
       [
         ...(holds.length === 0 ? ['No hold is set.'] : []),
-        ...holds.map(hold => `Held: ${describeHold(hold)}`),
+        // The set id is what `hold withdraw --set-id` takes to withdraw only this set.
+        ...holds.map(
+          hold => `Held: ${describeHold(hold)}${hold.setId === null ? '' : `, set ${hold.setId}`}`
+        ),
         ...allows.map(allow => `Allowed: ${allowLine(allow)}`),
       ].join('\n'),
   },

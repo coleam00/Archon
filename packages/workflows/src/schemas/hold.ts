@@ -33,6 +33,12 @@ export const holdSchema = z.object({
   setBy: z.string(),
   setAt: z.string().datetime(),
   reason: z.string().nullable(),
+  /**
+   * This set of the hold: a withdrawal that names it removes the hold only while it is still
+   * this set, so a hold withdrawn and set again since is kept. The install hold's `id` is
+   * always `install`, so this tells its sets apart. Null for an install hold an older binary set.
+   */
+  setId: z.string().nullable(),
 });
 export type Hold = z.infer<typeof holdSchema>;
 

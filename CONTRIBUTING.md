@@ -367,7 +367,7 @@ closed list under #7877, which moves it onto `runStart` and `runResume`.
 
 What still goes around the table is on one closed list, `scripts/operator-surface-paths.ts`:
 each import, writer and Web route with its reason. A writer's entry names its surface and key
-(`writer cli setInstallHold`), so the same key on two surfaces is two entries. The reason is typed, so an entry without one
+(`writer cli putStateDocument`), so the same key on two surfaces is two entries. The reason is typed, so an entry without one
 does not compile. It is out of scope under the operator-operations lane rule (#7511), or a
 leftover that names the open issue moving it onto the table. To add a path, add its entry with
 the reason that is true of it; a new leftover needs an open issue first. To remove one, delete

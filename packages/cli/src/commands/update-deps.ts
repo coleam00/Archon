@@ -6,9 +6,9 @@
  *
  * The store is first opened read-only (`getDatabase({ readOnly: true })`): preflight and a
  * dry run create, migrate and write nothing, and a SQLite file that does not exist yet stays
- * absent. `openForWrites` closes that connection and opens the install for writes, with the
- * execution host a hold write from the CLI uses (`installUpdateWrites`), only when the update
- * is allowed to write; its hold writes are the CLI's named writers.
+ * absent. `openForWrites` closes that connection and opens the install for writes, with an
+ * executing workflow host (`installUpdateHoldDeps`), only when the update is allowed to write;
+ * its hold is set and withdrawn through the operator table's hold operations, as the operator.
  */
 import { realpathSync } from 'node:fs';
 import { BUNDLED_IS_BINARY, getPluginsPath } from '@archon/paths';
@@ -22,13 +22,13 @@ import { invokeOperation } from '@archon/core/operations/operation';
 import { operatorOperations } from '@archon/core/operations/operator-operations';
 import { getTriggersPath, readOnBindings } from '@archon/core/workflows/trigger-files';
 import { INSTALL_HOLD_ID, type Hold } from '@archon/workflows/schemas/hold';
-import { requireCliUserId } from '../utils/cli-user';
+import { cliActor } from '../utils/calling-node';
 import { installationOf } from '../utils/cli-program-arguments';
 import { engineFingerprint } from '../utils/engine-fingerprint';
 import { githubRelease, latestReleaseTag } from '../utils/github-release';
-import { queuedStartDrainOf } from '@archon/core/operations/queued-start-drain';
+import type { QueuedStartDrain } from '@archon/core/operations/queued-start-drain';
 import { createCliStoreReader } from '../utils/command-host';
-import { drainFailureAdvice, installUpdateWrites } from '../utils/install-hosts';
+import { drainFailureAdvice, installUpdateHoldDeps } from '../utils/install-hosts';
 import { cliInstallDeps } from './operator-operations';
 import type { CommandResult, InstallWrites, Store, UpdateDeps, WorkflowSource } from './update';
 import type { InstallHold, Restart } from './update-report';
@@ -127,21 +127,49 @@ export async function connectUpdateDeps(
   const openForWrites = async (): Promise<InstallWrites> => {
     await closeDatabase();
     database = 'open';
-    const { hold, drain } = await installUpdateWrites(forgeTrustedEnv, archon);
+    const deps = {
+      ...(await installUpdateHoldDeps(forgeTrustedEnv, archon)),
+      ...(await cliInstallDeps()),
+    };
+    const actor = cliActor(undefined);
+    // The withdrawal drains what the hold kept; `startHeld` reports that drain's failures.
+    let drainFailures: QueuedStartDrain['failures'] = [];
     return {
       setHold: async () => {
-        const result = await hold.setInstallHold(requireCliUserId(), 'archon update');
-        const { alreadySet, setId } = result;
-        if (alreadySet) return { hold: installHold(result.hold), alreadySet };
+        const outcome = await invokeOperation(
+          operatorOperations.holdSet,
+          deps,
+          { reason: 'archon update' },
+          actor,
+          'cli'
+        );
+        if (!outcome.ok) throw new Error(outcome.refusal.message);
+        const { hold, alreadySet } = outcome.result;
+        if (alreadySet) return { hold: installHold(hold), alreadySet };
         // This binary wrote the row just now, with a set id.
+        const { setId } = hold;
         if (setId === null) throw new Error('The install hold was set without a set id.');
-        return { hold: installHold(result.hold), alreadySet, setId };
+        return { hold: installHold(hold), alreadySet, setId };
       },
-      withdrawIfSet: async setId => (await hold.withdrawInstallHold(setId)).withdrawn === 'hold',
+      withdrawIfSet: async setId => {
+        const outcome = await invokeOperation(
+          operatorOperations.holdWithdraw,
+          deps,
+          { setId },
+          actor,
+          'cli'
+        );
+        if (!outcome.ok) {
+          // The hold is no longer the update's set: someone withdrew it or set it again.
+          if (outcome.refusal.code === 'nothing_to_withdraw') return false;
+          throw new Error(outcome.refusal.message);
+        }
+        drainFailures = outcome.result.failures;
+        return outcome.result.withdrawn === 'hold';
+      },
+      // Called only after `withdrawIfSet` withdrew, whose drain already ran.
       startHeld: async () =>
-        queuedStartDrainOf(await drain()).failures.map(failure =>
-          drainFailureAdvice(failure, 'The hold is withdrawn')
-        ),
+        drainFailures.map(failure => drainFailureAdvice(failure, 'The hold is withdrawn')),
     };
   };
 

@@ -56,8 +56,6 @@ const READS = { outOfScope: 'reads' } as const;
 const RUN_START = { leftover: 7877 } as const;
 const INTERNAL_ENGINE = { outOfScope: 'internal-engine' } as const;
 const EVENT_EMIT = { outOfScope: 'workflow-event-emit' } as const;
-/** #7843: `archon update` holds the install through the hold operations. */
-const UPDATE_HOLD = { leftover: 7843 } as const;
 
 export const operatorSurfacePaths: readonly OperatorSurfacePath[] = [
   // The OS timer's backup job: the engine on a schedule the operator set up once. It takes its
@@ -119,8 +117,6 @@ export const operatorSurfacePaths: readonly OperatorSurfacePath[] = [
   { kind: 'writer', surface: 'cli', name: 'emitWorkflowNotice', reason: EVENT_EMIT },
   // `archon state` on an unregistered repository registers it, as a first run there does.
   { kind: 'writer', surface: 'cli', name: 'registerRepository', reason: INTERNAL_ENGINE },
-  { kind: 'writer', surface: 'cli', name: 'setInstallHold', reason: UPDATE_HOLD },
-  { kind: 'writer', surface: 'cli', name: 'withdrawInstallHold', reason: UPDATE_HOLD },
 
   // The chat host's run start: its dispatch builds the full store to start or detach a run.
   ...['detached-run.ts', 'launch.ts', 'owned-dispatch.ts', 'scope.ts', 'source.ts'].map(
