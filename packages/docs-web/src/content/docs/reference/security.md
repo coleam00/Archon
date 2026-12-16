@@ -199,6 +199,26 @@ Put install credentials such as `GH_TOKEN` in `~/.archon/.env`. Archon's own env
 - A fresh container has no `claude /login` session, so set `CLAUDE_CODE_OAUTH_TOKEN` or `CLAUDE_API_KEY`.
 - For Caddy Basic Auth, follow the [Docker authentication recipe](/deployment/docker/#caddy-basic-auth). Its single-quoted multiline `.env` value preserves literal `$` characters in the hash.
 
+## Operator tokens
+
+An [operator token](/reference/api/#operator-tokens) (`archon operator-token create`) makes an
+HTTP or MCP request the local operator under the token's name. It identifies the caller; it
+grants nothing beyond what the operator may already do. Treat it as a credential all the same:
+
+- On an install with web login, a token is an access credential for the operator role. Without
+  signing in, its holder passes the API gate on the operator operations, the attention queue
+  and `/mcp`, and may do there everything the operator may, including creating or revoking
+  other tokens. Conversation, message and credential routes still need a signed-in user.
+- Only the operator or an admin creates, lists or revokes tokens, and never through chat, whose
+  tool results go to the model.
+- Archon stores only the SHA-256 hash of a token and never logs a token. The token is shown once,
+  when it is created.
+- If a token leaks, revoke it with `archon operator-token revoke --id <id>`. Its next request is
+  refused with 401.
+
+On an install without web login, anyone who reaches the server URL already acts as the operator;
+a token only adds a name to what they write.
+
 ## Who can act on a run
 
 Answers, resume, cancel, abandon, restart, ending a stalled turn, signal and delete are authorized in core operations. `/reset` authorizes every resumable run in the conversation atomically before cancelling any of them. A refusal records no decision, changes no run, and stops no owner. HTTP returns 403; chat, forge comments, tools and Slack buttons report the refusal. Reads remain open.
@@ -210,7 +230,7 @@ Answers, resume, cancel, abandon, restart, ending a stalled turn, signal and del
 | Member or unknown user ID | Allowed only for the starter | Refused |
 | Unidentified | Refused | Refused |
 
-The CLI is always the local operator. On a single-user install (web auth off and `ARCHON_WEB_AUTH_HEADER` unset), the console with no resolved identity is also the operator, so the install cannot be locked out. Chat and forge identities never become the operator. Where web auth is on or `ARCHON_WEB_AUTH_HEADER` is set, a request without an identity is unidentified and refused, even when anonymous requests are admitted by the API configuration; this is the same rule that makes conversations private there.
+The CLI is always the local operator, and so is an HTTP or MCP request with a valid [operator token](#operator-tokens). On a single-user install (web auth off and `ARCHON_WEB_AUTH_HEADER` unset), the console with no resolved identity is also the operator, so the install cannot be locked out. Chat and forge identities never become the operator. Where web auth is on or `ARCHON_WEB_AUTH_HEADER` is set, a request without an identity is unidentified and refused, even when anonymous requests are admitted by the API configuration; this is the same rule that makes conversations private there.
 
 Roles are read on each action. An operator can grant admin with `archon user role <user-id> admin`. Users are identified per platform: a member who starts a run on Slack cannot approve it from the web with a separate identity. Named gate approvers are not supported.
 
@@ -272,3 +292,6 @@ A caller who may not is refused with `not_permitted` and nothing is written (for
 | `holdAllow` | `archon hold allow` | `POST /api/hold/allow` | Admin only |
 | `holdWithdraw` | `archon hold withdraw` | `POST /api/hold/withdraw` | Admin only |
 | `holdList` | `archon hold list` | `GET /api/hold/list` | Anyone who reaches the install |
+| `operatorTokenCreate` | `archon operator-token create` | `POST /api/operator-token/create` | Admin only |
+| `operatorTokenList` | `archon operator-token list` | `GET /api/operator-token/list` | Admin only |
+| `operatorTokenRevoke` | `archon operator-token revoke` | `POST /api/operator-token/revoke` | Admin only |

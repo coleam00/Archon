@@ -2033,7 +2033,7 @@ the engine records the same end, `via engine`, naming the workflow and the outco
 
 ```bash
 archon item end --project acme/widgets --item issue-42 --reason "Folded into issue-40" --as triage-agent
-archon item end --data-file <path|-> --as <name> [--json]
+archon item end --data-file <path|-> [--as <name>] [--json]
 ```
 
 `item end` is an operator operation: the CLI and the HTTP API
@@ -2048,7 +2048,7 @@ changes how every reader sees an item other users' runs are on. Ends need the da
 | `--project <id\|name\|key>` | The project the item is in, by codebase id, codebase name or project key |
 | `--item <key>` | The item to end. A key nothing has named is refused; an end never writes an item |
 | `--reason <text>` | Why nothing more will happen on the item; not blank |
-| `--as <name>` | Who ends the item, recorded as a claim nothing checks. Required: an end with nobody named is refused. Over HTTP only a signed-in user is recorded, so on an install without web auth items are ended here |
+| `--as <name>` | Who ends the item, recorded as a claim nothing checks. Without it the end records no name. Over HTTP an [operator token](/reference/api/#operator-tokens) names who ends it |
 
 Called from inside a workflow node, an end records the node's run and node as `fromRun`, read
 from the node's environment.
@@ -2083,7 +2083,6 @@ A refusal exits `2` and writes nothing. Under `--json` it prints
 
 | `code` | Meaning |
 | --- | --- |
-| `unattributed` | Nobody is named: pass `--as <name>`. Over HTTP only a signed-in user names who ends it; on an install without web auth, end the item on the CLI. |
 | `unknown_project` | No project matches `--project`. |
 | `project_ambiguous` | Several projects share the name; `candidates` lists each `{ id, name }`, to name one by ID. |
 | `unknown_item` | The project has no item under the key. |
@@ -4216,6 +4215,34 @@ archon user link <id> slack:U123 --move # Reassign an identity from another user
 Linking requires an existing full user id and a valid platform id. The first colon separates the platform from its opaque user id. A conflicting link fails and names both Archon users unless `--move` is supplied. Moving changes only the identity mapping; both users, their roles and their other data remain unchanged. Linking to the run starter lets chat actions use that user’s existing permissions and record that user as the actor.
 
 Roles must be `admin` or `member`; unknown ids and invalid roles fail with a non-zero exit code. New users are members, while upgrades preserve existing roles. There is no last-admin restriction because the CLI is the operator. Only a run's starter or an admin can act on it; the local operator can always act through the CLI. See [Who can act on a run](/reference/security/#who-can-act-on-a-run) for the action policy and [Users and roles](/reference/security/#users-and-roles) for the upgrade policy and Docker commands.
+
+### `operator-token`
+
+`archon operator-token` manages the named tokens an HTTP or MCP caller sends to say who it is:
+an operator's agent, a connector client, a script. A request with
+`Authorization: Bearer <token>` acts as the operator, and every write it makes records the
+token's name, as `--as <name>` does here. See [Operator tokens](/reference/api/#operator-tokens)
+for what a token reaches.
+
+```bash
+archon operator-token create --name factory-agent   # Print a new token once
+archon operator-token list                          # Live tokens by id, name and creation time
+archon operator-token revoke --id <id>              # Its next request is refused
+```
+
+`create` prints the token once; Archon keeps only its SHA-256 hash, so a lost token is revoked
+and replaced, never shown again. The name is 1 to 64 characters on one line, the same rule as
+`--as`; names may repeat, so a new token can take over an old one's name before the old one is
+revoked. `list` never shows a token. `revoke` deletes the token, and its next request is refused
+with 401.
+
+These are operator operations: the CLI, the HTTP API (`POST /api/operator-token/create`,
+`GET /api/operator-token/list`, `POST /api/operator-token/revoke`) and chat reach the same
+`operatorTokenCreate`, `operatorTokenList` and `operatorTokenRevoke` entries, and only the
+operator or an admin may use them. Chat cannot create a token: its tool results stay in the
+transcript and go to the model, so `create` there is refused `surface_unsupported`. A refusal
+exits `2` and writes nothing; `unknown_token` means no live token has the id, and
+`input_invalid` that the input does not fit.
 
 ## Projects, state and integrations
 

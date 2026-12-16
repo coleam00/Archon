@@ -10,10 +10,12 @@ import type {
   SurfaceOutcome,
 } from '@archon/core/operations/operation.conformance';
 import type { OperatorDeps } from '@archon/core/operations/operator-operations';
+import { createOperatorToken } from '@archon/core/db/operator-tokens';
 import {
   registerOperationRoutes,
   registerOperatorOperationRoutes,
 } from '../routes/api.operator-operations';
+import { registerApiGate } from '../routes/api-gate';
 import { webAuthHeaderName } from '../auth/config';
 import { validationErrorHook } from '../routes/openapi-defaults';
 
@@ -24,9 +26,10 @@ export function operationApp<T extends OperationTable>(table: T, deps: TableDeps
   return app;
 }
 
-/** The server's own operator operation routes, built as the server builds them. */
+/** The server's own operator operation routes behind its API gate, built as the server builds them. */
 export function operatorApp(deps: OperatorDeps): OpenAPIHono {
   const app = new OpenAPIHono({ defaultHook: validationErrorHook });
+  registerApiGate(app);
   registerOperatorOperationRoutes(app, deps);
   return app;
 }
@@ -35,7 +38,8 @@ export function operatorApp(deps: OperatorDeps): OpenAPIHono {
  * `table`'s operations through the HTTP API `app` serves. `status` is the status the caller
  * expects for each refusal code, stated by the test rather than read from the server's own
  * map, so a status that moves fails here. `headers` go on every request, such as the
- * trusted-proxy identity header that makes the caller a user rather than the operator.
+ * trusted-proxy identity header that makes the caller a user rather than the operator. The
+ * operator names itself as a client does, with an operator token created under that name.
  */
 export function httpSurface<T extends OperationTable>(
   table: T,
@@ -43,16 +47,14 @@ export function httpSurface<T extends OperationTable>(
   status: Readonly<Record<string, number>>,
   headers: Readonly<Record<string, string>> = {}
 ): OperationSurface<keyof T & string> {
-  /** `as`, a `web` platform identity, signs the request in through the trusted proxy header,
-   * in place of any identity `headers` carries. */
+  /** `identity` names the caller in place of any identity `headers` carries. */
   const send = async (
     name: keyof T & string,
     input: Record<string, unknown>,
-    as?: string
+    identity: Record<string, string> = {}
   ): Promise<SurfaceOutcome> => {
     const operation = table[name];
     const { method, path } = operation.http;
-    const identity: Record<string, string> = as === undefined ? {} : { [webAuthHeaderName()]: as };
     const response =
       method === 'get'
         ? await app.request(
@@ -74,6 +76,11 @@ export function httpSurface<T extends OperationTable>(
   };
   return {
     call: (name, input) => send(name, input),
-    callAs: (webIdentity, name, input) => send(name, input, webIdentity),
+    // A `web` platform identity signs the request in through the trusted proxy header.
+    callAs: (webIdentity, name, input) => send(name, input, { [webAuthHeaderName()]: webIdentity }),
+    callNamed: async (declared, name, input) => {
+      const { token } = await createOperatorToken(declared);
+      return send(name, input, { authorization: `Bearer ${token}` });
+    },
   };
 }

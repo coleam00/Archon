@@ -63,6 +63,18 @@ const mockFindOrCreateUser = mock(
   })
 );
 
+// --- Operator tokens: each live token by the name it stands for ---
+const operatorTokens = new Map<string, string>();
+mock.module('@archon/core/db/operator-tokens', () => ({
+  OPERATOR_TOKEN_PREFIX: 'archon_op_',
+  createOperatorToken: mock(async () => {
+    throw new Error('not used here');
+  }),
+  listOperatorTokens: mock(async () => []),
+  revokeOperatorToken: mock(async () => false),
+  operatorTokenName: async (token: string) => operatorTokens.get(token) ?? null,
+}));
+
 mock.module('@archon/core/db/users', () => ({
   findUserByPlatformIdentity: mock(async () => null),
   findOrCreateUserByPlatformIdentity: mockFindOrCreateUser,
@@ -690,4 +702,75 @@ describe('per-request auth helpers', () => {
       });
     });
   }
+});
+
+describe('operator tokens', () => {
+  const TOKEN = 'archon_op_factory-agent-token';
+  const bearer = (token: string) => ({ authorization: `Bearer ${token}` });
+  beforeEach(() => {
+    authEnabled = false;
+    apiGateEnabled = false;
+    distinctUsers = false;
+    authInstance = null;
+    operatorTokens.clear();
+    operatorTokens.set(TOKEN, 'factory-agent');
+    mockLogger.warn.mockClear();
+    mockLogger.error.mockClear();
+  });
+  afterEach(() => {
+    apiGateEnabled = false;
+    distinctUsers = false;
+  });
+
+  test('a valid token is the operator under its name, with or without web login', async () => {
+    for (const gated of [false, true]) {
+      apiGateEnabled = gated;
+      distinctUsers = gated;
+      const res = await makeApp().request('/api/operator-token/list', { headers: bearer(TOKEN) });
+      expect({ gated, status: res.status }).toEqual({ gated, status: 200 });
+    }
+  });
+
+  test('an unknown or revoked token is refused 401 on every install, and the token is never logged', async () => {
+    for (const gated of [false, true]) {
+      apiGateEnabled = gated;
+      const res = await makeApp().request('/api/conversations', {
+        headers: bearer('archon_op_revoked'),
+      });
+      expect({ gated, status: res.status }).toEqual({ gated, status: 401 });
+    }
+    const logged = JSON.stringify([...mockLogger.warn.mock.calls, ...mockLogger.error.mock.calls]);
+    expect(logged).not.toContain('archon_op_');
+  });
+
+  test('an Authorization value that is not an operator token is ignored', async () => {
+    const res = await makeApp().request('/api/conversations', {
+      headers: bearer('some-proxy-credential'),
+    });
+    expect(res.status).toBe(200);
+  });
+
+  test('on a gated install a token reaches the operator table and run attention, and is 401 on conversation and credential routes', async () => {
+    apiGateEnabled = true;
+    authEnabled = true;
+    distinctUsers = true;
+    authInstance = { api: { getSession: async () => null } };
+    const app = makeApp();
+    const end = await app.request('/api/item/end', {
+      method: 'POST',
+      headers: { ...bearer(TOKEN), 'content-type': 'application/json' },
+      body: JSON.stringify({}),
+    });
+    // Through the gate to the operation, which refuses the empty input.
+    expect(end.status).toBe(400);
+    expect(await end.json()).toMatchObject({ refusal: { code: 'input_invalid' } });
+    expect(
+      (await app.request('/api/runs/attention?countBy=kind', { headers: bearer(TOKEN) })).status
+    ).not.toBe(401);
+    for (const path of ['/api/conversations', '/api/auth/providers'])
+      expect({
+        path,
+        status: (await app.request(path, { headers: bearer(TOKEN) })).status,
+      }).toEqual({ path, status: 401 });
+  });
 });

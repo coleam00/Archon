@@ -23,6 +23,7 @@ import { landingOperationEntries } from './landing-operations';
 import { linkOperationEntries } from './link-operations';
 import { holdOperationEntries } from './hold-operations';
 import { nodeSessionOperationEntries } from './node-session-operations';
+import { operatorTokenOperationEntries } from './operator-token-operations';
 import type { AnyOperation, TableDeps } from './operation';
 import type { OperatorDeclarations, OperatorOperationName } from './operator-declarations';
 import { trackerOperationEntries } from './tracker-operations';
@@ -65,6 +66,7 @@ export const operatorOperations = operatorTable({
   ...homeBackupOperationEntries,
   ...homeRestoreOperationEntries,
   ...holdOperationEntries,
+  ...operatorTokenOperationEntries,
 });
 export type OperatorOperations = typeof operatorOperations;
 /** What the table's operations read, all together. */

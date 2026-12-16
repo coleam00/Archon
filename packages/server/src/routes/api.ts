@@ -28,7 +28,8 @@ import type { ItemTracker } from '@archon/adapters/item-tracker/item-tracker';
 import type { WebPushDestination } from '../services/web-push';
 import { type OperatorRoutes, webOnlyOperatorRoutes } from '../services/operator-routes';
 import { routeStores } from '../services/route-stores';
-import { identifyOptionalWebUser, requireWebUser, resolveAuthContext } from './api-request-auth';
+import { identifyOptionalWebUser, requireWebUser } from './api-request-auth';
+import { registerApiGate } from './api-gate';
 import { registerArtifactRoutes } from './api.artifacts';
 import { registerAuthRoutes } from './api.auth';
 import { registerCodebaseEnvironmentRoute, registerCodebaseRoutes } from './api.codebases';
@@ -117,32 +118,7 @@ export function registerApiRoutes(
   // Override with WEB_UI_ORIGIN env var to restrict if exposing publicly.
   app.use('/api/*', cors({ origin: process.env.WEB_UI_ORIGIN || '*' }));
 
-  // Server-side access gate: when web auth is enabled (and not opted out via
-  // ARCHON_WEB_AUTH_REQUIRED=false), every /api/* request must resolve to an
-  // identity or get 401 — this is what makes Better Auth the real access
-  // boundary so a reverse-proxy auth sidecar can retire. Public exceptions:
-  //   - /api/auth/* — the login/status/device-flow surface (can't gate login)
-  //   - /api/health* — the Docker/uptime healthcheck MUST stay reachable
-  // /webhooks/* (HMAC-verified) is outside /api/* and untouched. No-op when web
-  // auth is disabled (solo/local unchanged).
-  //
-  // SECURITY: resolveAuthContext also accepts the trusted reverse-proxy header
-  // (`webAuthHeaderName()`) as an identity. That header
-  // is only safe to trust when the app is reachable solely through a proxy that
-  // STRIPS it from inbound requests (or the app binds 127.0.0.1). If you retire
-  // the proxy auth sidecar, the proxy MUST still strip that header — otherwise a
-  // client can forge it and walk straight through this gate.
-  const PUBLIC_API_GATE_PREFIXES = ['/api/auth/', '/api/health'];
-  app.use('/api/*', async (c, next) => {
-    if (!isApiGateEnabled()) return next();
-    const path = c.req.path;
-    if (PUBLIC_API_GATE_PREFIXES.some(p => path === p || path.startsWith(p))) return next();
-    if (await resolveAuthContext(c)) return next();
-    // Soft resolution reads an identity-backend outage as "signed out"; the strict
-    // path tells the two apart so an outage is a 503, not a 401.
-    const strict = await requireWebUser(c, 'Authentication required');
-    return 'error' in strict ? strict.error : next();
-  });
+  registerApiGate(app);
 
   registerAuthRoutes(app);
   registerProviderKeyRoutes(app);
