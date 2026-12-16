@@ -95,7 +95,6 @@ export const COMMAND_FLAGS: Readonly<Record<string, Flags>> = {
   'pack graph': ['workflow-source'],
   plugin: [],
   project: [],
-  'project add': ['folder', 'base-branch'],
   provider: [],
   script: ['out', 'check'],
   serve: ['port', 'download-only', 'no-wake'],

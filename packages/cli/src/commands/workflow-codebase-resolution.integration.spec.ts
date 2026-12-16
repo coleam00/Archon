@@ -216,7 +216,7 @@ test.each(['primary', 'external linked worktree'])(
       const resolved = await captureWorkflowCommand(home, async host => {
         expect((await resolveRunCodebase(host, cwd, {})).codebase?.id).toBe(project.id);
         await expect(resolveRunCodebase(host, cwd, { codebaseId: legacyId })).rejects.toThrow(
-          '/register-project "legacy" <absolute-path>'
+          '/update-project "legacy" <absolute-path>'
         );
         expect(await listCodebaseRegistrations()).toContainEqual({
           id: legacyId,
@@ -356,7 +356,7 @@ test('legacy relative registration fails with recovery guidance', async () => {
       const legacy = await run(args);
       expect(legacy.status, legacy.output).not.toBe(0);
       expect(legacy.output).toContain(project.name);
-      expect(legacy.output).toContain('/register-project');
+      expect(legacy.output).toContain('/update-project');
     }
     expect(
       recorded().filter(

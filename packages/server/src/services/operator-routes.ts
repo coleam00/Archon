@@ -6,7 +6,7 @@
  * Route modules may not import `operator-deps.ts` (`scripts/check-operator-surface.ts`).
  */
 import type { OpenAPIHono } from '@hono/zod-openapi';
-import type { ConversationLockManager } from '@archon/core';
+import type { CloneOptions, ConversationLockManager } from '@archon/core';
 import type { OperatorDeps } from '@archon/core/operations/operator-operations';
 import type { WebAdapter } from '../adapters/web';
 import { appVersion } from '../app-version';
@@ -38,9 +38,13 @@ export function operatorRoutes(deps: OperatorDeps): OperatorRoutes {
 
 /**
  * The routes over deps for a server that hosts only Web chat, drains no queued starts and
- * wakes no run: what the API-types generator and route tests register.
+ * wakes no run: what the API-types generator and route tests register. A registration clones
+ * with `registration`'s GitHub App, as the routes' own inspect does.
  */
-export function webOnlyOperatorRoutes(webAdapter: WebAdapter): OperatorRoutes {
+export function webOnlyOperatorRoutes(
+  webAdapter: WebAdapter,
+  registration: Pick<CloneOptions, 'githubAppAuth'> = {}
+): OperatorRoutes {
   return operatorRoutes(
     serverOperatorDeps({
       platforms: new Map([['web', webAdapter]]),
@@ -48,6 +52,7 @@ export function webOnlyOperatorRoutes(webAdapter: WebAdapter): OperatorRoutes {
       drainQueuedStarts: async () => ({ hostIds: [], failures: [] }),
       wakes: false,
       appVersion,
+      githubAppAuth: registration.githubAppAuth,
     })
   );
 }

@@ -24,7 +24,7 @@ import { parseSlashCommand, quoteCommandArg } from '../utils/command-args';
 import { getAgentProvider } from '../services/provider-admission';
 import { operationTools } from './operation-tools';
 import { operatorOperations } from '../operations/operator-operations';
-import { buildInvokeWorkflowTool, buildRegisterProjectTool, type ChatLaunch } from './chat-tools';
+import { buildInvokeWorkflowTool, type ChatLaunch } from './chat-tools';
 import { ensureArchonWorkspacesPath } from '@archon/paths';
 import type { ResolvedWorkflow, WorkflowWithSource } from '@archon/workflows/schemas/workflow';
 import { loadConfig } from '../config/config-loader';
@@ -46,7 +46,6 @@ import {
   loadWorkflowResultContext,
   reportWorkspaceSync,
 } from './chat-context';
-import { registerProject } from './project-commands';
 import * as messageDb from '../db/messages';
 import { dispatchOrchestratorWorkflow, handleWorkflowRunCommand } from './workflow-dispatch';
 
@@ -566,9 +565,9 @@ function attachNativeTools(
   // a `let` assigned only from a callback narrows to `null`.
   const pendingLaunch: { launch: ChatLaunch | null } = { launch: null };
 
-  // Providers with in-process native tools launch workflows and register projects through
-  // their own tools, and reach every operator operation (attention, runs, holds, projects,
-  // worktrees, the install) through one tool per table entry, run over the host's deps like
+  // Providers with in-process native tools launch workflows through their own tool, and reach
+  // every operator operation (attention, runs, holds, projects, worktrees, the install)
+  // through one tool per table entry, run over the host's deps like
   // the CLI and the HTTP API run it.
   if (caps.nativeTools) {
     requestOptions.nativeTools = [
@@ -581,7 +580,6 @@ function attachNativeTools(
           return null;
         },
       }),
-      buildRegisterProjectTool({ registerProject }),
       ...operationTools(operatorOperations, context.operatorDeps, context.actor, 'chat_tool'),
     ];
   }

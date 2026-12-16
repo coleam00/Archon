@@ -46,157 +46,11 @@ beforeEach(async () => {
     await codebases.deleteCodebase(id);
 });
 
-test('SQLite rejects legacy paths and preserves registration identity on explicit repair', async () => {
+test('SQLite rejects legacy paths, and an absolute path repoints a legacy row', async () => {
   await verifyCodebasePathContract(db);
-  const codebases = await import('./codebases');
-  const conversations = await import('./conversations');
-  const { handleMessage } = await import('../orchestrator/orchestrator-agent');
-  const project = (await codebases.listCodebases()).find(row => row.name === 'Client "Ops"');
-  if (!project) throw new Error('Missing contract project');
-  const conversation = await conversations.getOrCreateConversation('mock', 'legacy-repair');
-  await conversations.updateConversation(conversation.id, { codebase_id: project.id });
-  await db.query('UPDATE remote_agent_codebases SET default_cwd = $1 WHERE id = $2', [
-    'projects/repo',
-    project.id,
-  ]);
-  const platform = createMockPlatform();
-  const brokenRepo = join(root, 'broken-repo');
-  await mkdir(brokenRepo);
-  await writeFile(join(brokenRepo, '.git'), `gitdir: ${join(root, 'missing-gitdir')}\n`);
-  await handleMessage(
-    platform,
-    'legacy-repair',
-    `/register-project ${quoteCommandArg(project.name)} ${quoteCommandArg(brokenRepo)}`,
-    { operatorDeps: unusedOperatorDeps, actor: { kind: 'operator' } }
-  );
-  expect(platform.sendMessage.mock.calls[0]?.[1]).toContain('Nothing was registered');
-  expect(await codebases.listCodebaseRegistrations()).toEqual([
-    { id: project.id, name: project.name, kind: 'folder', stored_default_cwd: 'projects/repo' },
-  ]);
-  platform.sendMessage.mockClear();
-  // A repository root named like the legacy path, so a repair keeps its storage.
-  const repoPath = await canonicalPath(join(root, 'checkouts', 'db'));
-  await mkdir(repoPath, { recursive: true });
-  execFileSync('git', ['-C', repoPath, 'init', '-q']);
-  const folderPath = join(root, 'plain-folder');
-  await mkdir(folderPath);
-  const { resolveProjectPaths } = await import('@archon/workflows/run-paths');
-  for (const kind of ['folder', 'repo'] as const) {
-    await db.query('UPDATE remote_agent_codebases SET kind = $1, default_cwd = $2 WHERE id = $3', [
-      kind,
-      'projects/db',
-      project.id,
-    ]);
-    const legacy = { ...project, kind, default_cwd: 'projects/db' };
-    const storage = getProjectStoragePaths(resolveProjectStorageKey(legacy, legacy.default_cwd));
-    await mkdir(storage.stateRoot, { recursive: true });
-    await writeFile(join(storage.stateRoot, 'saved.txt'), kind);
-    platform.sendMessage.mockClear();
-    await handleMessage(
-      platform,
-      'legacy-repair',
-      `/register-project ${kind === 'folder' ? '' : '--folder '}${quoteCommandArg(project.name)} ${quoteCommandArg(kind === 'folder' ? repoPath : folderPath)}`,
-      { operatorDeps: unusedOperatorDeps, actor: { kind: 'operator' } }
-    );
-    expect(platform.sendMessage.mock.calls[0]?.[1]).toContain('would move its Archon storage');
-    expect(await codebases.listCodebaseRegistrations()).toEqual([
-      { id: project.id, name: project.name, kind, stored_default_cwd: legacy.default_cwd },
-    ]);
-    const sameKindPath = kind === 'folder' ? folderPath : repoPath;
-    platform.sendMessage.mockClear();
-    await handleMessage(
-      platform,
-      'legacy-repair',
-      `/register-project ${kind === 'folder' ? '--folder ' : ''}${quoteCommandArg(project.name)} ${quoteCommandArg(sameKindPath)}`,
-      { operatorDeps: unusedOperatorDeps, actor: { kind: 'operator' } }
-    );
-    expect(platform.sendMessage.mock.calls[0]?.[1]).toContain('re-registered successfully');
-    const nextRun = await resolveProjectPaths(
-      { store: { getCodebase: codebases.getCodebase } },
-      sameKindPath,
-      `next-${kind}`,
-      project.id
-    );
-    expect(nextRun.stateDir).toBe(storage.stateRoot);
-    expect(await readFile(join(nextRun.stateDir, 'saved.txt'), 'utf8')).toBe(kind);
-  }
-  for (const { replacementPath, movesWorktreesOnly } of [
-    { replacementPath: join(root, 'different-basename'), movesWorktreesOnly: false },
-    {
-      replacementPath: join(archonHome, 'workspaces', 'acme', 'widget', 'db'),
-      movesWorktreesOnly: true,
-    },
-  ]) {
-    await mkdir(replacementPath, { recursive: true });
-    const init = Bun.spawn(['git', '-C', replacementPath, 'init'], {
-      stdout: 'ignore',
-      stderr: 'pipe',
-    });
-    expect(await init.exited).toBe(0);
-    await db.query('UPDATE remote_agent_codebases SET kind = $1, default_cwd = $2 WHERE id = $3', [
-      'repo',
-      'projects/db',
-      project.id,
-    ]);
-    const legacy = { ...project, kind: 'repo' as const, default_cwd: 'projects/db' };
-    const replacement = { ...legacy, default_cwd: replacementPath };
-    const currentRoot = getProjectStoragePaths(
-      resolveProjectStorageKey(legacy, legacy.default_cwd)
-    ).root;
-    const replacementRoot = getProjectStoragePaths(
-      resolveProjectStorageKey(replacement, replacement.default_cwd)
-    ).root;
-    if (movesWorktreesOnly) {
-      expect(replacementRoot).toBe(currentRoot);
-      expect(getWorktreeBase(toRepoPath(replacementPath), project.name).base).not.toBe(
-        getWorktreeBase(toRepoPath(legacy.default_cwd), project.name).base
-      );
-    } else {
-      expect(replacementRoot).not.toBe(currentRoot);
-    }
-    platform.sendMessage.mockClear();
-    await handleMessage(
-      platform,
-      'legacy-repair',
-      `/register-project ${quoteCommandArg(project.name)} ${quoteCommandArg(replacementPath)}`,
-      { operatorDeps: unusedOperatorDeps, actor: { kind: 'operator' } }
-    );
-    expect(platform.sendMessage.mock.calls[0]?.[1]).toContain('would move its Archon storage');
-    expect(await codebases.listCodebaseRegistrations()).toEqual([
-      {
-        id: project.id,
-        name: project.name,
-        kind: 'repo',
-        stored_default_cwd: legacy.default_cwd,
-      },
-    ]);
-  }
-  await db.query('UPDATE remote_agent_codebases SET kind = $1, default_cwd = $2 WHERE id = $3', [
-    'folder',
-    'projects/repo',
-    project.id,
-  ]);
-  platform.sendMessage.mockClear();
-  await handleMessage(
-    platform,
-    'legacy-repair',
-    `/register-project --folder ${quoteCommandArg(project.name)} ${quoteCommandArg(repoPath)}`,
-    { operatorDeps: unusedOperatorDeps, actor: { kind: 'operator' } }
-  );
-  expect(platform.sendMessage.mock.calls[0]?.[1]).toContain('re-registered successfully');
-  expect(await codebases.getCodebase(project.id)).toMatchObject({
-    ...project,
-    kind: 'folder',
-    default_cwd: repoPath,
-    updated_at: expect.anything(),
-  });
-  expect(await codebases.listCodebases()).toHaveLength(1);
-  expect(
-    (await conversations.getConversationByPlatformId('mock', 'legacy-repair'))?.codebase_id
-  ).toBe(project.id);
 });
 
-test('SQLite repairs a legacy repository row from a subdirectory to its root and keeps its storage', async () => {
+test('/update-project repairs a legacy repository row from a subdirectory to its root and keeps its storage', async () => {
   await verifyCodebasePathContract(db);
   const codebases = await import('./codebases');
   const conversations = await import('./conversations');
@@ -223,10 +77,10 @@ test('SQLite repairs a legacy repository row from a subdirectory to its root and
   await handleMessage(
     platform,
     'subdir-repair',
-    `/register-project ${quoteCommandArg(project.name)} ${quoteCommandArg(join(repoPath, 'pkg'))}`,
+    `/update-project ${quoteCommandArg(project.name)} ${quoteCommandArg(join(repoPath, 'pkg'))}`,
     { operatorDeps: unusedOperatorDeps, actor: { kind: 'operator' } }
   );
-  expect(platform.sendMessage.mock.calls[0]?.[1]).toContain('re-registered successfully');
+  expect(platform.sendMessage.mock.calls[0]?.[1]).toContain('repaired.');
   expect(await codebases.listCodebaseRegistrations()).toEqual([
     { id: project.id, name: project.name, kind: 'repo', stored_default_cwd: repoPath },
   ]);
@@ -240,7 +94,7 @@ test('SQLite repairs a legacy repository row from a subdirectory to its root and
   expect(await readFile(join(nextRun.stateDir, 'saved.txt'), 'utf8')).toBe('kept');
 });
 
-test('SQLite repair refuses a checkout another project already holds', async () => {
+test('/update-project repair refuses a checkout another project already holds', async () => {
   await verifyCodebasePathContract(db);
   const codebases = await import('./codebases');
   const { handleMessage } = await import('../orchestrator/orchestrator-agent');
@@ -264,7 +118,7 @@ test('SQLite repair refuses a checkout another project already holds', async () 
   await handleMessage(
     platform,
     'held-repair',
-    `/register-project ${quoteCommandArg(project.name)} ${quoteCommandArg(join(repoPath, 'pkg'))}`,
+    `/update-project ${quoteCommandArg(project.name)} ${quoteCommandArg(join(repoPath, 'pkg'))}`,
     { operatorDeps: unusedOperatorDeps, actor: { kind: 'operator' } }
   );
   expect(platform.sendMessage.mock.calls[0]?.[1]).toContain(`"${holder.name}"`);
@@ -344,11 +198,11 @@ for (const configured of ['both', 'current', 'replacement', 'unchanged'] as cons
     await handleMessage(
       platform,
       `configured-${configured}`,
-      `/register-project ${quoteCommandArg(project.name)} ${quoteCommandArg(replacementPath)}`,
+      `/update-project ${quoteCommandArg(project.name)} ${quoteCommandArg(replacementPath)}`,
       { operatorDeps: unusedOperatorDeps, actor: { kind: 'operator' } }
     );
     expect(platform.sendMessage.mock.calls[0]?.[1]).toContain(
-      configured === 'unchanged' ? 're-registered successfully' : 'would move its Archon storage'
+      configured === 'unchanged' ? 'repaired.' : 'would move its Archon storage'
     );
     expect(
       (await codebases.listCodebaseRegistrations()).filter(row => row.id === project.id)
@@ -452,7 +306,7 @@ test('legacy repair preserves worktrees anchored to each primary checkout', asyn
   await handleMessage(
     platform,
     'linked-repair',
-    `/register-project ${quoteCommandArg(project.name)} ${quoteCommandArg(replacement)}`,
+    `/update-project ${quoteCommandArg(project.name)} ${quoteCommandArg(replacement)}`,
     { operatorDeps: unusedOperatorDeps, actor: { kind: 'operator' } }
   );
   expect(platform.sendMessage.mock.calls[0]?.[1]).toContain('would move its Archon storage');

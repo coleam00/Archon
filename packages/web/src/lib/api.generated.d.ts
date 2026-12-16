@@ -1359,67 +1359,7 @@ export interface paths {
       };
     };
     put?: never;
-    /** Register a codebase (clone from URL or register local path) */
-    post: {
-      parameters: {
-        query?: never;
-        header?: never;
-        path?: never;
-        cookie?: never;
-      };
-      requestBody: {
-        content: {
-          'application/json': components['schemas']['AddCodebaseBody'];
-        };
-      };
-      responses: {
-        /** @description Codebase already existed */
-        200: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Codebase'];
-          };
-        };
-        /** @description Codebase created */
-        201: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Codebase'];
-          };
-        };
-        /** @description Bad request */
-        400: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-        /** @description The path is in no git repository and the request did not set "folder": true */
-        422: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-        /** @description Server error */
-        500: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-      };
-    };
+    post?: never;
     delete?: never;
     options?: never;
     head?: never;
@@ -1479,72 +1419,7 @@ export interface paths {
     delete?: never;
     options?: never;
     head?: never;
-    /**
-     * Rename a codebase
-     * @description Changes the display name. Refused with 409 when another codebase already uses the name, or when the new name would move the project storage (worktrees, state, logs, artifacts).
-     */
-    patch: {
-      parameters: {
-        query?: never;
-        header?: never;
-        path: {
-          id: string;
-        };
-        cookie?: never;
-      };
-      requestBody: {
-        content: {
-          'application/json': components['schemas']['RenameCodebaseBody'];
-        };
-      };
-      responses: {
-        /** @description Renamed codebase */
-        200: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Codebase'];
-          };
-        };
-        /** @description Bad request */
-        400: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-        /** @description Codebase not found */
-        404: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-        /** @description Name already used, or the rename would move project storage */
-        409: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-        /** @description Server error */
-        500: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-      };
-    };
+    patch?: never;
     trace?: never;
   };
   '/api/codebases/base-branch': {
@@ -2455,6 +2330,196 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/api/project/add': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Register a project: clone a repository URL, or register a local directory */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          'application/json': components['schemas']['ProjectAddInput'];
+        };
+      };
+      responses: {
+        /** @description Done, or nothing changed because it already was */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ProjectAddResult'];
+          };
+        };
+        /** @description The request does not fit: the project name is shared by several projects, the path is in no git repository and folder was not set, registration refused the URL, path or checkout, or the base branch is refused */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ProjectRefusalError'];
+          };
+        };
+        /** @description Only the operator or an admin may register, rename, change or remove a project */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ProjectRefusalError'];
+          };
+        };
+        /** @description The body is not a JSON document */
+        415: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description The operator must act: Git could not say whether the path to register is a repository, and nothing was registered; or part of a removal was done, or could not be done, because Git refused to remove a worktree or the managed clone stayed after the registration was deleted. The refusal says what was already removed; or a server error */
+        500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json':
+              | components['schemas']['ProjectRefusalError']
+              | components['schemas']['Error'];
+          };
+        };
+        /** @description The caller could not be looked up */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/project/rename': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Rename a registered project */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          'application/json': components['schemas']['ProjectRenameInput'];
+        };
+      };
+      responses: {
+        /** @description Done, or nothing changed because it already was */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ProjectRenameResult'];
+          };
+        };
+        /** @description The request does not fit: the project name is shared by several projects, the path is in no git repository and folder was not set, registration refused the URL, path or checkout, or the base branch is refused */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ProjectRefusalError'];
+          };
+        };
+        /** @description Only the operator or an admin may register, rename, change or remove a project */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ProjectRefusalError'];
+          };
+        };
+        /** @description No registered project has this ID or name */
+        404: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ProjectRefusalError'];
+          };
+        };
+        /** @description The project is kept: another project has the new name, or the new name would move its storage; or, for a removal, a run, a waiting start, or open asks or waits hold its checkouts, or its managed clone holds another checkout, found before anything was removed; or its environments changed during the removal, found after its worktrees were removed. Retrying finishes the removal once that is resolved */
+        409: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ProjectRefusalError'];
+          };
+        };
+        /** @description The body is not a JSON document */
+        415: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description Server error */
+        500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description The caller could not be looked up */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/api/project/set': {
     parameters: {
       query?: never;
@@ -2487,7 +2552,7 @@ export interface paths {
             'application/json': components['schemas']['ProjectSetResult'];
           };
         };
-        /** @description The request does not fit: the project name is shared by several projects, or the base branch is refused */
+        /** @description The request does not fit: the project name is shared by several projects, the path is in no git repository and folder was not set, registration refused the URL, path or checkout, or the base branch is refused */
         400: {
           headers: {
             [name: string]: unknown;
@@ -2496,7 +2561,7 @@ export interface paths {
             'application/json': components['schemas']['ProjectRefusalError'];
           };
         };
-        /** @description Only the operator or an admin may change or remove a project */
+        /** @description Only the operator or an admin may register, rename, change or remove a project */
         403: {
           headers: {
             [name: string]: unknown;
@@ -2581,7 +2646,7 @@ export interface paths {
             'application/json': components['schemas']['ProjectRemoveResult'];
           };
         };
-        /** @description The request does not fit: the project name is shared by several projects, or the base branch is refused */
+        /** @description The request does not fit: the project name is shared by several projects, the path is in no git repository and folder was not set, registration refused the URL, path or checkout, or the base branch is refused */
         400: {
           headers: {
             [name: string]: unknown;
@@ -2590,7 +2655,7 @@ export interface paths {
             'application/json': components['schemas']['ProjectRefusalError'];
           };
         };
-        /** @description Only the operator or an admin may change or remove a project */
+        /** @description Only the operator or an admin may register, rename, change or remove a project */
         403: {
           headers: {
             [name: string]: unknown;
@@ -2608,7 +2673,7 @@ export interface paths {
             'application/json': components['schemas']['ProjectRefusalError'];
           };
         };
-        /** @description The project is kept: a run, a waiting start, or open asks or waits hold its checkouts, or its managed clone holds another checkout, found before anything was removed; or its environments changed during the removal, found after its worktrees were removed. Retrying finishes the removal once that is resolved */
+        /** @description The project is kept: another project has the new name, or the new name would move its storage; or, for a removal, a run, a waiting start, or open asks or waits hold its checkouts, or its managed clone holds another checkout, found before anything was removed; or its environments changed during the removal, found after its worktrees were removed. Retrying finishes the removal once that is resolved */
         409: {
           headers: {
             [name: string]: unknown;
@@ -2626,7 +2691,7 @@ export interface paths {
             'application/json': components['schemas']['Error'];
           };
         };
-        /** @description Part of the removal was done, or could not be done, and the operator must act: Git refused to remove a worktree, or the managed clone stayed after the registration was deleted. The refusal says what was already removed; or a server error */
+        /** @description The operator must act: Git could not say whether the path to register is a repository, and nothing was registered; or part of a removal was done, or could not be done, because Git refused to remove a worktree or the managed clone stayed after the registration was deleted. The refusal says what was already removed; or a server error */
         500: {
           headers: {
             [name: string]: unknown;
@@ -9285,19 +9350,6 @@ export interface components {
       | {
           path: string;
         };
-    AddCodebaseBody:
-      | {
-          url: string;
-          base_branch?: string | null;
-        }
-      | {
-          path: string;
-          base_branch?: string | null;
-          folder?: boolean;
-        };
-    RenameCodebaseBody: {
-      name: string;
-    };
     CodebaseEnvVarsResponse: {
       keys: string[];
     };
@@ -11285,12 +11337,16 @@ export interface components {
       /** @description The event data the wait's node reads as its payload */
       data?: unknown;
     };
-    ProjectSetResult: {
+    ProjectAddResult: {
       project: {
         id: string;
         name: string;
+        /** @enum {string} */
+        kind: 'repo' | 'folder';
+        key: string;
+        path: string;
       };
-      baseBranch: string | null;
+      registered: boolean;
     };
     ProjectRefusalError: {
       error: string;
@@ -11315,6 +11371,31 @@ export interface components {
             id: string;
             name: string;
           }[];
+        }
+      | {
+          /** @enum {string} */
+          code: 'not_a_repository';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'registration_refused';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'kind_detection_failed';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'name_taken';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'storage_would_move';
+          message: string;
         }
       | {
           /** @enum {string} */
@@ -11344,6 +11425,31 @@ export interface components {
           code: 'input_invalid';
           message: string;
         };
+    ProjectAddInput: {
+      url?: string;
+      path?: string;
+      /** @enum {boolean} */
+      folder?: true;
+      baseBranch?: string;
+      name?: string;
+    };
+    ProjectRenameResult: {
+      project: {
+        id: string;
+        name: string;
+      };
+    };
+    ProjectRenameInput: {
+      project: string;
+      name: string;
+    };
+    ProjectSetResult: {
+      project: {
+        id: string;
+        name: string;
+      };
+      baseBranch: string | null;
+    };
     ProjectSetInput: {
       project: string;
       baseBranch?: string;

@@ -21,6 +21,7 @@ import {
 } from '@archon/core/workflows/sql-host';
 import { createWorkflowDeps, createWorkflowStore } from '@archon/core/workflows/store-adapter';
 import { defaultTriggerHost } from '@archon/core/workflows/trigger-host';
+import type { CloneOptions } from '@archon/core/handlers/clone';
 import type { WebAdapter } from '../adapters/web';
 import { installHasDistinctUsers } from '../auth';
 import { serverContinueRun, type WorkflowResumePlatforms } from './workflow-resume-service';
@@ -39,6 +40,8 @@ export interface ServerOperatorHost {
   /** Whether this server's continuation scheduler wakes due runs (false under `--no-wake`). */
   wakes: boolean;
   appVersion: string;
+  /** The GitHub App a project registration clones with; none when the install has no App. */
+  githubAppAuth?: CloneOptions['githubAppAuth'];
 }
 
 export function serverOperatorDeps(host: ServerOperatorHost): OperatorDeps {
@@ -50,7 +53,12 @@ export function serverOperatorDeps(host: ServerOperatorHost): OperatorDeps {
     operations: createSqlWorkflowOperations(),
     // The one role lookup the table reads to check an admin-only operation's caller.
     roleOf: async userId => (await getUserById(userId))?.role,
-    projects: { codebases: codebaseDb, deleteProject },
+    projects: {
+      codebases: codebaseDb,
+      renameProject: codebaseDb.renameCodebase,
+      deleteProject,
+      githubAppAuth: host.githubAppAuth,
+    },
     // A retry's start is prepared by its host's drain, as an answer's starts are: on this
     // server's trigger host at its next continuation tick, or by another host's drain.
     ...triggerRetryDeps({ deps: createWorkflowDeps(), records }),

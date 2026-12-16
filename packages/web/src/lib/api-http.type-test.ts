@@ -42,7 +42,7 @@ export function apiHttpTypeChecks(): void {
   // @ts-expect-error query cannot widen path
   requestJson('/api/health', 'get', { query: { codebaseId: 'p1' } });
   // @ts-expect-error form unsupported
-  requestJson('/api/codebases', 'post', { body: new FormData() });
+  requestJson('/api/project/add', 'post', { body: new FormData() });
   // @ts-expect-error arbitrary request body unsupported
   requestJson('/api/providers/{id}/credential-check', 'post', { params: { id: 'p1' }, body: {} });
   void health;

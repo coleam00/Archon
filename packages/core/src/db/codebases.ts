@@ -142,8 +142,8 @@ async function insertCodebase(
     throw new Error('Failed to create codebase: INSERT succeeded but no row returned');
   }
   // Anonymous count-only telemetry (activation funnel: install → registered a
-  // project). Every registration surface (HTTP clone/register, /register-project
-  // chat command) funnels through this INSERT — no name/path/URL is ever sent.
+  // project). Every registration path (the projectAdd operation, a first
+  // workflow run, webhook readiness) funnels through this INSERT — no name/path/URL is ever sent.
   captureCodebaseRegistered();
   return validateCodebase(result.rows[0]);
 }
@@ -303,6 +303,11 @@ export async function updateCodebase(
   }
 }
 
+/**
+ * Re-root a row an older version stored with a relative `default_cwd`, keeping its ID and
+ * history. Refused, with nothing written, when the replacement would move the project's
+ * Archon storage or worktrees.
+ */
 export async function repairCodebaseRegistration(
   id: string,
   replacement: Pick<Codebase, 'default_cwd' | 'kind'>
