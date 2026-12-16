@@ -156,6 +156,19 @@ export function projectConformance(host: ConformanceHost): void {
       expect(await findCodebaseByDefaultCwd(await canonicalPath(path))).toBeNull();
     });
 
+    test('a missing folder and a failing clone are refused with their reason', async () => {
+      const missing = join(host.home, 'no-such-folder');
+      expect(await call('projectAdd', { path: missing, folder: true })).toEqual(
+        refused('registration_refused', { message: expect.stringContaining(missing) })
+      );
+      // Nothing listens on port 1, so the clone fails at once, without a network.
+      expect(await call('projectAdd', { url: 'https://127.0.0.1:1/acme/widget.git' })).toEqual(
+        refused('registration_refused', {
+          message: expect.stringContaining('Failed to clone repository'),
+        })
+      );
+    });
+
     test('a url with a path, neither, a relative path, or folder with a url is input_invalid', async () => {
       for (const input of [
         { url: 'https://git.example/acme/app', path: host.home },

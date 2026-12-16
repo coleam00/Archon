@@ -391,7 +391,7 @@ async function cloneCheckout(
         detail = 'Git clone failed.';
         break;
     }
-    throw new Error(`Failed to clone repository: ${detail}`);
+    throw new ProjectRegistrationError(`Failed to clone repository: ${detail}`);
   }
 }
 
@@ -698,7 +698,7 @@ async function createRegisteredProjectStorage(name: string, localPath: string): 
  * and mislabeling them "Path does not exist" sends the user chasing a typo
  * instead of a permissions/symlink problem. The raw errno message is preserved.
  */
-function pathValidationError(path: string, error: Error): Error {
+function pathValidationError(path: string, error: Error): ProjectRegistrationError {
   const reasonByCode: Record<string, string> = {
     EACCES: 'Permission denied',
     ENOTDIR: 'A path segment is not a directory',
@@ -706,7 +706,7 @@ function pathValidationError(path: string, error: Error): Error {
   };
   const code = (error as NodeJS.ErrnoException).code ?? '';
   const reason = reasonByCode[code] ?? 'Path does not exist';
-  return new Error(`${reason}: ${path} (${error.message})`);
+  return new ProjectRegistrationError(`${reason}: ${path} (${error.message})`);
 }
 
 /**
@@ -745,7 +745,7 @@ export async function registerFolder(
     throw pathValidationError(resolvedPath, error as Error);
   }
   if (!isDirectory) {
-    throw new Error(`Path is not a directory: ${resolvedPath}`);
+    throw new ProjectRegistrationError(`Path is not a directory: ${resolvedPath}`);
   }
 
   // Already registered by path — return the existing record unchanged.
