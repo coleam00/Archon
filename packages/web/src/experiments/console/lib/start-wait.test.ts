@@ -90,7 +90,7 @@ test('a queued start says what keeps it, most specific first', () => {
     "Waits for a slot on resource 'build' or for its checkout"
   );
   expect(itemStartWait(read({ queued: [queued({ blockedBy: 'q0' })] }))?.text).toContain(
-    'archon trigger withdraw q0'
+    'archon trigger withdraw --request q0'
   );
 });
 

@@ -10,7 +10,7 @@
  */
 import { afterEach, expect, test } from 'bun:test';
 import { Database } from 'bun:sqlite';
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { removeTempTree } from '@archon/paths/test-utils';
@@ -165,7 +165,7 @@ test('Ctrl-C stops following and leaves the run running', async () => {
   await runStatus(s, runId as string, status => status === 'completed');
 }, 90_000);
 
-test('--no-queue refuses a start its slot would queue, and leaves no queued request', async () => {
+test('--no-queue refuses a start its slot would queue, and leaves no queued request or its source', async () => {
   const s = await registered(scratch());
   const first = await cli(s, start('slotted', '--no-follow', '--json'));
   expect(JSON.parse(first.stdout)).toMatchObject({ ok: true, status: 'admitted' });
@@ -180,6 +180,17 @@ test('--no-queue refuses a start its slot would queue, and leaves no queued requ
       )
       .get();
     expect(queued?.n).toBe(0);
+    // The withdrawn start's captured source goes with it, as `trigger withdraw` releases it.
+    const withdrawn = database
+      .query<{ launch: string }, []>(
+        "SELECT launch FROM remote_agent_resource_start_requests WHERE status = 'withdrawn'"
+      )
+      .all();
+    expect(withdrawn).toHaveLength(1);
+    const sourceRoot = JSON.parse(withdrawn[0]?.launch ?? '{}').run?.metadata?.workflow_source
+      ?.root as string | undefined;
+    expect(sourceRoot).toBeString();
+    expect(existsSync(sourceRoot as string)).toBe(false);
   } finally {
     database.close();
   }

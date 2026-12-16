@@ -38,7 +38,8 @@ export type WaitingHandoff = { waitingFor: HandoffWait } & (
       fromRunId: string;
     } & (
       | { waitingFor: 'preparation' }
-      // Prepared and queued for a resource slot; `archon trigger withdraw` takes `requestId`.
+      // Prepared and queued for a resource slot; `archon trigger withdraw --request` takes
+      // `requestId`.
       | { waitingFor: 'capacity'; requestId: string }
     ))
   // No start exists yet: the run's asks are open, or its waits are.

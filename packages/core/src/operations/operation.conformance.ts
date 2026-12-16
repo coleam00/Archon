@@ -343,6 +343,7 @@ export function runOperatorConformance(
         },
         capacity: { store },
         runCleanup: { store },
+        triggerRepairs: { store },
         itemConfig: { store },
         items: { store },
         itemEnds: { store },

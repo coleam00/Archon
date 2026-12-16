@@ -55,11 +55,6 @@ export function cliHostWriters(host: Pick<WorkflowHost, 'deps' | 'records'>) {
       facts: Parameters<typeof recordForgeMerge>[2],
       source: Parameters<typeof recordForgeMerge>[3]
     ) => recordForgeMerge(store, item, facts, source),
-    /** `archon trigger withdraw`: an untouched queued start leaves the queue. */
-    withdrawQueuedStart: (requestId: string) => store.withdrawQueuedResourceStart(requestId),
-    /** `archon trigger recover-preparation`: a stopped owner's binding preparation is reset. */
-    resetTriggerPreparation: (input: Parameters<Store['resetStartBindingPreparation']>[0]) =>
-      store.resetStartBindingPreparation(input),
     /** `archon update` holds the install while it swaps the engine. */
     setInstallHold: (setBy: string, reason: string) =>
       store.setHold({ target: { scope: 'install' }, setBy, reason }),

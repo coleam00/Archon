@@ -473,7 +473,9 @@ test('a lost preparation names its start and the recovery that returns it to pen
   ).join('\n');
   expect(block).toContain('preparer gone');
   expect(block).toContain('on item issue-1');
-  expect(block).toContain('archon trigger recover-preparation r-1 build --owner o-1 --yes');
+  expect(block).toContain(
+    'archon trigger recover-preparation --receipt r-1 --binding build --owner o-1 --yes'
+  );
   expect(block).toContain('archon trigger drain --host h1');
 });
 
@@ -489,7 +491,7 @@ test('an unreadable queued start names what it holds and the withdrawal that fre
   ).join('\n');
   expect(block).toContain('unreadable start');
   expect(block).toContain('the 2 starts queued behind it wait');
-  expect(block).toContain('archon trigger withdraw q-1');
+  expect(block).toContain('archon trigger withdraw --request q-1');
 });
 
 test('a failed observing run names its reason and each way to clear it', () => {

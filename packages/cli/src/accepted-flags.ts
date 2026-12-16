@@ -97,7 +97,6 @@ export const COMMAND_FLAGS: Readonly<Record<string, Flags>> = {
     'priority',
   ],
   'trigger list': ['limit'],
-  'trigger recover-preparation': ['owner', 'yes'],
   // An installed timer's job still spells the binding file `--config`.
   'trigger schedule': ['binding', 'config'],
   update: ['dry-run', 'ref', 'backup-dir', 'workflow-source', 'wait-minutes', 'database-backed-up'],
