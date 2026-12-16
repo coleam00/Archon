@@ -327,7 +327,7 @@ const projectAdd = operation(operatorDeclarations.projectAdd, {
         if (local.status === 'not_a_repository')
           return refuse({
             code: 'not_a_repository',
-            message: `Not a git repository: ${local.path}. Set folder to register it as a folder project.`,
+            message: `Not a git repository: ${local.path}. Set folder (--folder) to register it as a folder project.`,
           });
         registered = local.result;
       }

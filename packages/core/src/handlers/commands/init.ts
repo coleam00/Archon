@@ -2,6 +2,7 @@ import { writeFile, access } from 'fs/promises';
 import { join } from 'path';
 import type { CommandResult, Conversation } from '../../types';
 import * as codebaseDb from '../../db/codebases';
+import { REGISTER_PROJECT_HINT } from '../../orchestrator/project-commands';
 import { getLog } from './log';
 
 /**
@@ -18,8 +19,7 @@ export async function handleInitCommand(conversation: Conversation): Promise<Com
   if (!initCwd) {
     return {
       success: false,
-      message:
-        'No project selected. Pick one with /setproject <name> (register it first with projectAdd if needed).',
+      message: `No project selected. Pick one with /setproject <name>; to register a new one first, ${REGISTER_PROJECT_HINT}.`,
     };
   }
 

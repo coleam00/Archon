@@ -46,7 +46,7 @@ export const orderedExamples: ExampleHelp[] = [
   },
   { text: 'archon project list --json', owner: { command: 'project', subcommand: 'list' } },
   {
-    text: 'archon project add --path "$PWD" --json',
+    text: 'archon project add --path . --json',
     owner: { command: 'project', subcommand: 'add' },
   },
   {

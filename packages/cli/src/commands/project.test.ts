@@ -316,6 +316,27 @@ describe('archon project add, rename, set and remove through the CLI', () => {
     expect((await cli('project', 'list')).body).toEqual({ projects: [] });
   });
 
+  it('resolves a relative --path, including ., against the working directory', async () => {
+    const dir = trackTempRoot(realpathSync(mkdtempSync(join(tmpdir(), 'archon-add-relative-'))));
+    mkdirSync(join(dir, 'notes'));
+    const home = trackTempRoot(mkdtempSync(join(tmpdir(), 'archon-home-')));
+    const add = async (path: string) => {
+      const result = await captureCli(
+        ['project', 'add', '--path', path, '--folder', '--json', '--cwd', dir],
+        { ARCHON_HOME: home, DATABASE_URL: '' }
+      );
+      return { status: result.status, body: JSON.parse(result.stdout || result.stderr) };
+    };
+    expect(await add('notes')).toMatchObject({
+      status: 0,
+      body: { ok: true, registered: true, project: { path: join(dir, 'notes') } },
+    });
+    expect(await add('.')).toMatchObject({
+      status: 0,
+      body: { ok: true, registered: true, project: { path: dir } },
+    });
+  });
+
   it('takes the directory as --path, never as a positional', async () => {
     const dir = trackTempRoot(mkdtempSync(join(tmpdir(), 'archon-add-positional-')));
     const home = trackTempRoot(mkdtempSync(join(tmpdir(), 'archon-home-')));

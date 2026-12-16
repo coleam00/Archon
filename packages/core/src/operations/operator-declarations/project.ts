@@ -16,10 +16,10 @@ export const projectDeclarations = declareOperations({
           description: 'A repository URL to clone as a managed checkout; or path',
         },
         path: {
-          kind: 'string',
+          kind: 'path',
           value: '<path>',
           description:
-            'A local directory to register in place: absolute, or starting with ~; a path in a\ngit repository registers its root',
+            'A local directory to register in place: absolute, or starting with ~ (the CLI\nresolves a relative one against its working directory); a path in a git repository\nregisters its root',
         },
         folder: {
           kind: 'boolean',

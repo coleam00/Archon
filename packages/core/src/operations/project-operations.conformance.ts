@@ -169,11 +169,10 @@ export function projectConformance(host: ConformanceHost): void {
       );
     });
 
-    test('a url with a path, neither, a relative path, or folder with a url is input_invalid', async () => {
+    test('a url with a path, neither, or folder with a url is input_invalid', async () => {
       for (const input of [
         { url: 'https://git.example/acme/app', path: host.home },
         {},
-        { path: 'relative/dir', folder: true },
         { url: 'https://git.example/acme/app', folder: true },
       ])
         expect(await call('projectAdd', input)).toEqual(refused('input_invalid'));

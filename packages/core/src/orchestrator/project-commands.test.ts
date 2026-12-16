@@ -250,7 +250,7 @@ describe('handleMessage — /setproject dispatch', () => {
     expect(msg).toContain('project-b');
   });
 
-  test('returns not-found with a projectAdd hint when no codebases registered', async () => {
+  test('returns not-found with how to register when no codebases registered', async () => {
     mockListCodebases.mockImplementation(() => Promise.resolve([]));
 
     const platform = makePlatform();
@@ -262,7 +262,7 @@ describe('handleMessage — /setproject dispatch', () => {
     expect(mockUpdateConversation).not.toHaveBeenCalled();
     expect(mockSelectConversationProject).not.toHaveBeenCalled();
     const msg = (platform.sendMessage as ReturnType<typeof mock>).mock.calls[0]?.[1] as string;
-    expect(msg).toContain('projectAdd');
+    expect(msg).toContain('archon project add --path');
   });
 
   test('returns usage message when no args', async () => {
@@ -323,7 +323,7 @@ describe('handleMessage — /update-project dispatch', () => {
 
     const msg = (platform.sendMessage as ReturnType<typeof mock>).mock.calls[0]?.[1] as string;
     expect(msg).toContain('removed');
-    expect(msg).toContain('projectAdd');
+    expect(msg).toContain('archon project add --path');
     expect(msg).not.toContain('database error');
   });
 

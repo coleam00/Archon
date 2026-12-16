@@ -752,6 +752,18 @@ describe('POST /api/project/add', () => {
     );
   });
 
+  test('a relative path is refused input_invalid: only the CLI resolves one', async () => {
+    mockRegisterFolder.mockClear();
+    const response = await makeApp().request('/api/project/add', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ path: 'relative/dir', folder: true }),
+    });
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({ refusal: { code: 'input_invalid' } });
+    expect(mockRegisterFolder).not.toHaveBeenCalled();
+  });
+
   test('the codebase registration and rename routes are gone', async () => {
     const app = makeApp();
     const json = { headers: { 'Content-Type': 'application/json' } };

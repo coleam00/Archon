@@ -22,6 +22,13 @@ import { getLog } from './agent-log';
 import { parseSlashCommand } from '../utils/command-args';
 import { resolveProjectReference } from '../services/project-reference';
 
+/**
+ * How a chat user registers a project: the assistant does it with its `projectAdd` tool, or
+ * the user runs the CLI. A reply names the way, not the tool, which the user cannot call.
+ */
+export const REGISTER_PROJECT_HINT =
+  'ask the assistant to register its directory, or run `archon project add --path <dir>`';
+
 /** The refusal /update-project and /remove-project give for a name more than one project shares. */
 function ambiguousRegistration(
   projectName: string,
@@ -61,7 +68,7 @@ export async function handleUpdateProject(message: string): Promise<string> {
     projectName
   );
   if (reference.kind === 'not_found')
-    return `Project "${projectName}" not found. Register it with projectAdd.`;
+    return `Project "${projectName}" not found. To register it, ${REGISTER_PROJECT_HINT}.`;
   if (reference.kind === 'ambiguous')
     return ambiguousRegistration(
       projectName,
@@ -79,7 +86,7 @@ export async function handleUpdateProject(message: string): Promise<string> {
     // case where "removed" is the honest answer; anything else is an
     // operational DB failure and should say so instead of blaming data state.
     if (err instanceof codebaseDb.CodebaseNotFoundError) {
-      return `Project "${codebase.name}" could not be updated — it appears to have been removed. Register it again with projectAdd.`;
+      return `Project "${codebase.name}" could not be updated — it appears to have been removed. To register it again, ${REGISTER_PROJECT_HINT}.`;
     }
     return `Project "${codebase.name}" could not be updated — database error. Please try again.`;
   }
@@ -198,7 +205,7 @@ export async function handleSetProject(
     const available = codebases.map(c => c.name).join(', ');
     return available
       ? `Project "${projectName}" not found.\nRegistered projects: ${available}`
-      : `Project "${projectName}" not found. No projects registered — register one with projectAdd.`;
+      : `Project "${projectName}" not found. No projects registered — to register one, ${REGISTER_PROJECT_HINT}.`;
   }
   if (reference.kind === 'ambiguous') {
     const candidates = reference.candidates.map(c => `  - ${c.id} (${c.default_cwd})`).join('\n');

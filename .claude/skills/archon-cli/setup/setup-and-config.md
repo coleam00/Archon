@@ -20,7 +20,7 @@ person needs them, else to Config files. Only set up what is actually broken. To
 move a working install to a newer release, read "Update Archon" below.
 
 The first run in a checkout Archon has not seen registers the project before it
-starts; `archon project add --path "$PWD"` registers it ahead of time.
+starts; `archon project add --path .` registers it ahead of time.
 To set up the SDLC pack on a project, read `../operate/queues.md` ("Setting up the
 pack"): it points at the pack README's setup guide, which is the source of truth.
 

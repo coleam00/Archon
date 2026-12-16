@@ -987,7 +987,7 @@ Examples:
   archon workflow get <run-id> --json
   archon workflow artifacts <run-id> plan.md
   archon project list --json
-  archon project add --path "$PWD" --json
+  archon project add --path . --json
   archon project config <id|name> --json
   archon project set --project <id|name> --clear-base-branch
   archon project remove --project <id|name> --json
