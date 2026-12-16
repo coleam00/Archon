@@ -2313,7 +2313,7 @@ it('CLI isolation complete ignores an unrelated legacy codebase path', async () 
 });
 
 describe('registration base branch parsing', () => {
-  it('rejects the registration flag outside workflow run and project add', async () => {
+  it('rejects the registration flag outside project add and project set', async () => {
     const result = await captureCli([
       'version',
       '--base-branch',

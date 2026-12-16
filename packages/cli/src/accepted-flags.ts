@@ -154,7 +154,7 @@ export const COMMAND_FLAGS: Readonly<Record<string, Flags>> = {
 
 /**
  * Command modes a flag selects within a path, each with every flag it reads, ahead of the
- * path's own mode or the operation it serves. `attention --watch` streams the queue, so it
+ * path's own mode or its default operation, though not of an operation a flag selects. `attention --watch` streams the queue, so it
  * reads the scope flags but no list shape (`--sort`, `--count-by`) and no window
  * (`--since`): the stream starts now. `run --internal-resume-run` is a resume's detached owner
  * (`cliContinueRun`), which continues the run its id names and reads no other flag.
@@ -204,14 +204,19 @@ export type CommandMode =
   | { kind: 'command'; path: string; flags: ReadonlySet<string> }
   | { kind: 'operation'; path: string; cli: CliAddress; flags: ReadonlySet<string> };
 
+/** An operation its path runs when no flag selects another: `workflow run` is `runStart`. */
+function isPathDefault(cli: CliAddress): boolean {
+  return cli.selectedBy === undefined && cli.modeFlag === undefined;
+}
+
 /**
  * The mode `archon <positionals>` with these flags runs: the one decision of which flags an
  * invocation accepts, which the dispatch guard enforces and the help test checks help
- * against. A mode a flag selects on the command (`FLAG_MODES`) comes first; then the
- * operation argv selects, chosen as dispatch chooses it (`operationOf`); else the command mode
- * of the longest declared path argv's first four positionals begin with. A path lists every
- * flag it reads (with those of the operation it calls, `COMMAND_OPERATIONS`), and inherits
- * none from a shorter path. Undefined when the command itself is undeclared: that is refused
+ * against. The operation argv selects, chosen as dispatch chooses it (`operationOf`), unless
+ * it is the path's default and a flag selects a command mode there (`FLAG_MODES`); else the
+ * command mode of the longest declared path argv's first four positionals begin with. A path
+ * lists every flag it reads (with those of the operation it calls, `COMMAND_OPERATIONS`), and
+ * inherits none from a shorter path. Undefined when the command itself is undeclared: that is refused
  * as an unknown command.
  */
 export function modeOf(
@@ -221,15 +226,20 @@ export function modeOf(
 ): CommandMode | undefined {
   const command = positionals.slice(0, 2).join(' ');
   const flagMode = Object.hasOwn(FLAG_MODES, command) ? FLAG_MODES[command] : undefined;
-  if (flagMode !== undefined && values[flagMode.selectedBy] !== undefined)
+  const operation = operationOf(declarations, positionals[0], positionals[1], values);
+  const cli = operation === undefined ? undefined : declarations[operation].cli;
+  // A flag-selected operation outranks a flag mode; a flag mode outranks the path's default.
+  if (
+    flagMode !== undefined &&
+    values[flagMode.selectedBy] !== undefined &&
+    (cli === undefined || isPathDefault(cli))
+  )
     return {
       kind: 'command',
       path: `${command} --${flagMode.selectedBy}`,
       flags: new Set([...GLOBAL_FLAGS, ...flagMode.flags]),
     };
-  const operation = operationOf(declarations, positionals[0], positionals[1], values);
-  if (operation !== undefined) {
-    const { cli } = declarations[operation];
+  if (cli !== undefined) {
     const flags = new Set([...GLOBAL_FLAGS, ...operationFlags(cli)]);
     return { kind: 'operation', path: cli.command.join(' '), cli, flags };
   }

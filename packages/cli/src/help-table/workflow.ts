@@ -20,7 +20,7 @@ export const workflowHelp: HelpGroup = {
     },
     operationEntry(
       'runStart',
-      "Start a run as the console, the API and chat do: recorded for this install's host,\nwhich admits, queues or refuses it, then follow its output to its end and exit with\nits result (0 completed, 1 failed or cancelled; 0 when it waits for an operator).\nCtrl-C stops following and leaves the run running; 'workflow cancel' cancels it.\nA refusal exits 2; with --json it prints the start, or { ok: false, refusal: { code, message } }"
+      "Start a run as the console, the API and chat do: recorded for this install's host,\nwhich admits, queues or refuses it, then follow its output to its end and exit with\nits result (0 completed, 1 failed or cancelled; 0 when it waits for an operator).\nCtrl-C stops following and leaves the run running; 'workflow cancel' cancels it.\nA refusal exits 2. --json does not follow: it prints the start once it is admitted or\nqueued, as --no-follow does, or { ok: false, refusal: { code, message } }"
     ),
     {
       command: 'workflow',

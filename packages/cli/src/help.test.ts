@@ -746,7 +746,8 @@ Commands:
                              which admits, queues or refuses it, then follow its output to its end and exit with
                              its result (0 completed, 1 failed or cancelled; 0 when it waits for an operator).
                              Ctrl-C stops following and leaves the run running; 'workflow cancel' cancels it.
-                             A refusal exits 2; with --json it prints the start, or { ok: false, refusal: { code, message } }
+                             A refusal exits 2. --json does not follow: it prints the start once it is admitted or
+                             queued, as --no-follow does, or { ok: false, refusal: { code, message } }
   workflow dry-run <name>    Trace a workflow's DAG through the simulator from this directory's workflows,
                              without creating a run or contacting a provider
   workflow try --workflow <name> --project <project> [--source <dir>]
