@@ -44,6 +44,17 @@ describe('operationTools', () => {
     }
   });
 
+  test("a tool states who may use it as its entry's permission: a start is not an act on a run", () => {
+    const tools = operationTools(operatorOperations, {} as OperatorDeps, operator, 'chat_tool');
+    const described = (name: string): string =>
+      tools.find(tool => tool.name === name)?.description ?? '';
+    expect(described('runStart')).toContain('Any identified user may use it;');
+    expect(described('runStart')).not.toContain('Refused unless the user started the run');
+    expect(described('runRestart')).toContain(
+      'Refused unless the user started the run or is an admin.'
+    );
+  });
+
   test('no tool or input description is CLI text: no flag, placeholder, exit code or command', () => {
     const tools = operationTools(operatorOperations, {} as OperatorDeps, operator, 'chat_tool');
     const texts = tools.flatMap(tool => {

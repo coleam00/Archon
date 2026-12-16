@@ -1,7 +1,7 @@
 // @archon-test-isolated
 import { describe, test, expect, mock, afterAll } from 'bun:test';
 import { OpenAPIHono } from '@hono/zod-openapi';
-import type { ConversationLockManager, HandleMessageContext } from '@archon/core';
+import type { ConversationLockManager } from '@archon/core';
 import type { WebAdapter } from '../adapters/web';
 import { validationErrorHook } from './openapi-defaults';
 import { mockAllWorkflowModules } from '../test/workflow-mock-factories';
@@ -25,17 +25,8 @@ const mockUpdateConversationTitle = mock(async (_id: string, _title: string) => 
 
 import { generateTitle } from '../../../core/src/services/title-credential';
 import { resolveTitleRequest } from '../../../core/src/orchestrator/chat-request';
-// The run route asks the engine before it dispatches; these suites test who may reach it.
-mock.module('@archon/core/operations/workflow-start-admission', () => ({
-  workflowStartRefusal: mock(async () => undefined),
-}));
 mock.module('@archon/core', () => ({
-  // A dispatch that starts its run, so a workflow launch gets its answer.
-  handleMessage: mock(
-    async (_platform: unknown, _id: string, _message: string, context: HandleMessageContext) => {
-      context.onLaunchOutcome?.({ started: true, runId: 'run-started' });
-    }
-  ),
+  handleMessage: mock(async () => {}),
   getDatabaseType: () => 'sqlite',
   loadConfig: mock(async () => ({})),
   getWorkflowFolderSearchPaths: mock(() => ['.archon/workflows']),
@@ -204,40 +195,25 @@ function createTitleApp(): OpenAPIHono {
 }
 
 describe('Web title credential isolation', () => {
-  test.each([
-    ['a conversation', '/api/conversations', { message: 'Explain the project' }],
-    [
-      'a workflow launch',
-      '/api/workflows/deploy/run',
-      { conversationId: 'web-workflow', message: 'Deploy the project' },
-    ],
-  ])(
-    '%s gets no title on the host login when the install stores a credential but chose none',
-    async (_case, path, body) => {
-      hasCredentialFor.mockClear();
-      send.mockClear();
-      process.env.ANTHROPIC_API_KEY = 'host-sentinel';
-      mockFindConversationByPlatformId.mockResolvedValueOnce(untitledConversation);
-      const response = await createTitleApp().request(path, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'X-Archon-User': 'requesting-user' },
-        body: JSON.stringify(body),
-      });
-      expect(response.status).toBe(200);
-      await new Promise(resolve => setTimeout(resolve, 10));
-      expect(hasCredentialFor).toHaveBeenCalledWith('anthropic');
-      expect(send).not.toHaveBeenCalled();
-    }
-  );
+  test('a conversation gets no title on the host login when the install stores a credential but chose none', async () => {
+    hasCredentialFor.mockClear();
+    send.mockClear();
+    process.env.ANTHROPIC_API_KEY = 'host-sentinel';
+    mockFindConversationByPlatformId.mockResolvedValueOnce(untitledConversation);
+    const response = await createTitleApp().request('/api/conversations', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Archon-User': 'requesting-user' },
+      body: JSON.stringify({ message: 'Explain the project' }),
+    });
+    expect(response.status).toBe(200);
+    await new Promise(resolve => setTimeout(resolve, 10));
+    expect(hasCredentialFor).toHaveBeenCalledWith('anthropic');
+    expect(send).not.toHaveBeenCalled();
+  });
 
-  test.each([
-    ['a conversation', '/api/conversations', { message: 'Explain the project' }],
-    [
-      'a workflow launch',
-      '/api/workflows/deploy/run',
-      { conversationId: 'web-workflow', message: 'Deploy the project' },
-    ],
-  ])('%s gets no title when the AI preferences cannot be used', async (_case, path, body) => {
+  test('a conversation gets no title when the AI preferences cannot be used', async () => {
+    const path = '/api/conversations';
+    const body = { message: 'Explain the project' };
     hasCredentialFor.mockClear();
     send.mockClear();
     const post = async () => {

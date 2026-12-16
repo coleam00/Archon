@@ -84,6 +84,8 @@ export const bindingRefusalSchema = z.object({
   binding: triggerFileReportSchema.optional(),
   route: sourceRefusalRouteSchema.optional(),
   problem: z.string().optional(),
+  /** The required inputs an `inputs_missing` refusal had no value for. */
+  inputs: z.array(z.string()).optional(),
 });
 export type BindingRefusal = z.infer<typeof bindingRefusalSchema>;
 /**
@@ -174,8 +176,9 @@ export function rejectedPreparationRefusal(input: {
   checkoutHeld?: BindingRefusal['checkoutHeld'];
   binding?: BindingRefusal['binding'];
   problem?: string;
+  inputs?: string[];
 }): BindingRefusal | undefined {
-  const { retryable, refusal, fileSetting, checkoutHeld, binding, problem } = input;
+  const { retryable, refusal, fileSetting, checkoutHeld, binding, problem, inputs } = input;
   if (retryable || refusal === undefined) return undefined;
   return {
     reason: refusal,
@@ -183,6 +186,7 @@ export function rejectedPreparationRefusal(input: {
     ...(checkoutHeld === undefined ? {} : { checkoutHeld }),
     ...(binding === undefined ? {} : { binding }),
     ...(problem === undefined ? {} : { problem }),
+    ...(inputs === undefined ? {} : { inputs }),
   };
 }
 

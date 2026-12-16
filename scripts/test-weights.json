@@ -451,7 +451,6 @@
     "src/routes/api.run-records.test.ts": 0.5,
     "src/routes/api.title-credentials.test.ts": 1.3,
     "src/routes/api.user-ai-prefs.test.ts": 1.3,
-    "src/routes/api.workflow-run-launch.test.ts": 1.8,
     "src/routes/api.workflow-runs.test.ts": 1.4,
     "src/routes/api.workflows.test.ts": 2.1,
     "src/routes/auth-poll-status.test.ts": 0.1,

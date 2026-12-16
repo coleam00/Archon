@@ -1,12 +1,6 @@
+import { installOperatorId } from '@archon/core/operations/operator-identity';
 import type { RunActor } from '@archon/core/operations/run-authorization';
 import { createLogger } from '@archon/paths';
-
-export function resolveCliUserId(env: NodeJS.ProcessEnv = process.env): string | null {
-  const explicit = env.ARCHON_USER_ID?.trim();
-  if (explicit) return explicit;
-  const sys = env.USER?.trim() || env.USERNAME?.trim();
-  return sys || null;
-}
 
 /** No CLI identity resolves: `ARCHON_USER_ID`, `$USER` and `$USERNAME` are all unset or blank. */
 export class CliIdentityMissingError extends Error {
@@ -18,7 +12,7 @@ export class CliIdentityMissingError extends Error {
 
 /** The CLI identity, or throw: for commands that cannot act without one. */
 export function requireCliUserId(env: NodeJS.ProcessEnv = process.env): string {
-  const cliId = resolveCliUserId(env);
+  const cliId = installOperatorId(env);
   if (!cliId) throw new CliIdentityMissingError();
   return cliId;
 }
@@ -72,7 +66,7 @@ export function cliUserIdOf(user: CliUser): string | undefined {
 export async function resolveCliUser(
   lookup: (cliId: string) => Promise<{ id: string } | null>
 ): Promise<CliUser> {
-  const cliId = resolveCliUserId();
+  const cliId = installOperatorId(process.env);
   if (!cliId) return { kind: 'unidentified' };
   try {
     const user = await lookup(cliId);

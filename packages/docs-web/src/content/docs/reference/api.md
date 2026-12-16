@@ -302,7 +302,7 @@ Returns `{ workflows: [...], recommended: [...], errors?: [...] }`.
 
 | Method | Path | Description |
 |--------|------|-------------|
-| POST | `/api/workflows/{name}/run` | Run a workflow (JSON or multipart). Returns **503** and starts nothing when the caller's user [cannot be looked up](#failed-user-lookup). A start the engine refuses (a workflow that does not resolve, a missing required input, an undeclared input, an unmet `requires:`) returns **400** with the engine's reason, and nothing is written or queued; for the input refusals it is the text `archon workflow run` prints. A start that names `adopt_run_id` is also refused with **400** when admission refuses the adoption: the run cannot be adopted, or the workflow it resolves disables worktrees. A start whose conversation sits in a worktree, or that continues a paused run of the same workflow in the conversation, is judged on the definition it will run. The response waits until the run exists or the start is [refused](#launch-outcome) |
+| POST | `/api/run/start` | Start a workflow run in a project: `{ workflow, project, item?, message?, inputs?, config?, configFromRun?, model?, branch?, from?, base?, noWorktree?, adopt?, supersedes?, conversation? }`. The start is written as a start receipt that the server's trigger host admits, queues or refuses like any resource start, and the response waits for that drain. 200 with `{ receiptId, workflowName, status, runId, start }`, the result `archon workflow run --workflow --json` prints: `status` is `admitted`, `queued` (behind the runs holding its slot) or `pending` (not prepared yet), and `runId` the run once admitted or queued. Returns **503** and starts nothing when the caller's user [cannot be looked up](#failed-user-lookup). A refusal answers `{ error, refusal: { code, message, ... } }`: **404** for `unknown_project`, `unknown_workflow` (with `receiptId`) or `unknown_run` (`configFromRun` names no run of the project); **403** for `not_permitted`; **409** for `continuation_refused` (the run `adopt` or `supersedes` names cannot be continued) and `refused` (the start was written and preparation or admission refused it; with `receiptId`, `reason` and `refusal?`); **400** for `missing_inputs` (with `receiptId` and `inputs`, the required inputs with no value), `project_ambiguous` and `input_invalid`. See [Start a run](#start-a-run) |
 | GET | `/api/workflows/runs` | List workflow runs |
 | GET | `/api/workflows/runs/{runId}` | Get run details with events (provider events are served by the route below). `run.nodes[]` is the engine's per-node state; a `workflow:` fan-out node also carries `fan_out_outcome`, its [per-slot record and tally](/reference/workflow-language/#a-completed-fan-out-node-is-not-completed-child-work). A loop body node in `nodes[]` holds its latest round; `run.loop_rounds[]` lists every round of each `loop_group` the run entered, with its body nodes' state, timing and output, and is absent for a run with no loop. `run.known_paths[]` names the directories the run's record holds (`worktree`, `run_artifacts`, `artifact_runs`, `workflow_source`), derived per request for display only; a kind is absent when the run does not record that directory. See [node execution records](/reference/node-execution/) for event fields, reporting availability, and cost scope |
 | GET | `/api/workflows/runs/records` | The records of up to 100 runs without their events: `?runId=` repeated once per run. Each record has the run's `status`, `completed_at`, its terminal record's `returns` (absent without one), `node_outcomes` (every node invocation with a completed node's structured output, as `$NODE_OUTCOMES_FILE` lists them), `loop_iterations` (each loop iteration started, its `group`, bound and whether it completed) and `running` (the steps running now, in start order). `?outputKey=` and `?resultKey=`, each repeatable, keep only those top-level fields of each output and of the result. An unknown id is listed under `missing`, a run whose events do not fold under `unreadable`. More than 100 ids returns **400** |
@@ -346,133 +346,74 @@ example, `{"status":"completed","outcome":"failed"}` means execution finished bu
 rejected its result. `null` means no verdict has been authored, including undeclared and historical
 runs. The list, detail, and dashboard run endpoints preserve both fields.
 
-#### Run a Workflow
+#### Start a run
 
 ```bash
-# JSON (no attachments)
-curl -X POST http://localhost:3090/api/workflows/archon-investigate/run \
+curl -X POST http://localhost:3090/api/run/start \
   -H "Content-Type: application/json" \
-  -d '{"message": "Why does login fail after a password reset?", "conversationId": "conv-123"}'
-
-# multipart (with file attachments — max 5 files, ≤10 MB each)
-curl -X POST http://localhost:3090/api/workflows/archon-investigate/run \
-  -F "conversationId=conv-123" \
-  -F "message=Investigate this trace" \
-  -F "files=@stacktrace.txt" \
-  -F "files=@screenshot.png"
+  -d '{"workflow": "archon-investigate", "project": "my-project",
+       "message": "Why does login fail after a password reset?"}'
 ```
 
-**Adoption and supersede.** JSON and multipart requests may supply `adopt_run_id` or
-`supersedes_run_id`, but cannot supply both. Unique prefixes resolve within the conversation's
-selected project; a prefix without a selected project is refused. Full IDs select the exact run
-without prefix lookup; adoption still requires the same project. Unknown or ambiguous targets and
-non-terminal targets return HTTP 400 before uploads, history writes or queuing. An ambiguous
-prefix's error names up to five matching run IDs, newest first, and counts the rest. An adoption admission refuses is answered as `continuation_refused` (HTTP 409)
-before uploads, history writes or queuing: one whose worktree and branch are both gone (unless the prior run recorded
-releasing a clean worktree, which continues on a fresh worktree), one whose reused worktree is not
-this repository's, or one whose workflow disables worktrees (only a folder project adopts in
-place). Execution then judges an adoption again on the definition its lane executes, and answers
-a refusal there as a [launch outcome](#launch-outcome). Targets are checked again when execution begins, since their status can change while queued.
-If the conversation holds a run of the same workflow it would continue, or several it would
-list, either declaration is refused as `continuation_refused` (HTTP 409) before uploads, history
-writes or queuing, and is
-refused again at execution before any of those runs is resumed. The refusal names the existing
-runs: resume one with `archon workflow resume --run <id>`, abandon it with `archon workflow abandon --run <id>`
-(or the run's controls in the Web UI) before retrying, or use a conversation with no open run. Beside one run the conversation would only offer to
-resume, a failed run or one an operator paused, the declaration starts a fresh run and leaves that run
-as it is. A failed run can itself be the target, since it is terminal; a paused one cannot, so declare
-a different terminal run. An accepted fresh supersede records the replaced run ID in
-`adopted_from_run_id` and `metadata.continuation.mode: "supersede"` on the new run.
+`project` names a registered project by id, name or key. The start runs as the caller: a
+signed-in user as themselves, and the operator (a request without web auth, the default
+self-hosted setup) as the install operator user, the same user `archon workflow run` records on
+that machine (`ARCHON_USER_ID`, else `$USER`). On an install with distinct users (web auth, or a
+proxy identity header), a caller nobody identified starts nothing (`not_permitted`). Nothing is uploaded: a workflow that reads a file takes it
+as a declared input, sent as the file's content.
 
-#### Launch outcome
-
-The launch answers once the dispatch has created or continued the run, or has refused the start
-before any run exists. A started or continued run answers **200** with its id:
+The answer names the run once its start was admitted or queued:
 
 ```json
-{ "accepted": true, "status": "started", "turnId": "<turn-id>", "runId": "<run-id>" }
+{ "receiptId": "<receipt-id>", "workflowName": "archon-investigate", "status": "admitted",
+  "runId": "<run-id>", "start": { "receiptId": "<receipt-id>", "outcome": "matched", "bindings": [] } }
 ```
 
-A refused start answers with the refusal, which the conversation also shows:
+Follow the run with `GET /api/workflows/runs/{runId}`. A refused start answers with the refusal:
 
 ```json
 {
-  "error": "Workflow review-block requires input 'diff'.",
-  "refusal": { "kind": "missing_inputs", "inputs": ["diff"] }
+  "error": "Workflow 'review-block' requires input 'diff'.",
+  "refusal": { "code": "missing_inputs", "message": "...", "receiptId": "<receipt-id>", "inputs": ["diff"] }
 }
 ```
 
-`refusal.kind` names the reason and decides the status. The route's own check before the
-dispatch answers the same way. **400**: `no_project`, `workflow_unavailable`, `missing_inputs`
-(required inputs with no value; `refusal.inputs` names them, so a form can mark its fields),
-`gate_refused` (an undeclared input or an unmet `requires:`), `access_refused` (provider
-credentials or forge access). **409**: `continuation_refused` (the run it would continue, adopt
-or supersede cannot be taken) and `resume_offered` (a failed run of the workflow in the
-conversation is offered for resume, abandon or a fresh start). **500**: `source_unavailable`
-and `start_failed`. An error without `refusal` is not a dispatch refusal.
+`refusal.code` names the reason and decides the status; the [row above](#runs) lists each.
 
-A run that fails after it was created is still answered with its id; read the run for its
-outcome. A start queued behind another turn of the same conversation answers **200** with
-`status: "queued-conversation"` (or `"queued-capacity"`) and no `runId`; its outcome arrives on
-the conversation's SSE stream when it runs.
-
-**Supplying declared inputs.** A workflow that declares [`inputs:`](/reference/workflow-language/#running-a-workflow-that-declares-inputs) takes their values through an optional `inputs` map — a flat object of string values. Omit a name to take its declared `default:`.
+**Supplying declared inputs.** A workflow that declares [`inputs:`](/reference/workflow-language/#running-a-workflow-that-declares-inputs) takes their values through an optional `inputs` map. Omit a name to take its declared `default:`; an empty object is the same as omitting the field. A missing **required** input is refused as `missing_inputs`, and an **undeclared** name is refused as `refused`, before any worktree, clone or AI cost.
 
 ```bash
-# JSON: inputs is a nested object
-curl -X POST http://localhost:3090/api/workflows/review-block/run \
+curl -X POST http://localhost:3090/api/run/start \
   -H "Content-Type: application/json" \
-  -d '{"message": "review it", "conversationId": "conv-123",
+  -d '{"workflow": "review-block", "project": "my-project", "message": "review it",
        "inputs": {"diff": "...", "style": "terse"}}'
-
-# multipart: form fields are strings, so the same map travels JSON-encoded
-curl -X POST http://localhost:3090/api/workflows/review-block/run \
-  -F "conversationId=conv-123" \
-  -F "message=review it" \
-  -F 'inputs={"diff":"...","style":"terse"}' \
-  -F "files=@context.md"
 ```
 
-Values are validated against the workflow's declaration before any worktree, clone, or AI cost: a missing **required** input and an **undeclared** name are both refused up front, through the same contract a composing `with:` map goes through. `400` if `inputs` is not an object of strings (or, on multipart, not valid JSON). An empty object is the same as omitting the field.
-
-**Rebinding models for one run.** Optional `tiers` and `aliases` maps change only the named tier or existing `@alias` for this invocation. Every other binding keeps its normal user → repo → global → built-in value.
+**Rebinding models for one run.** An optional `model` map changes only the named tier or existing `@alias` for this run, as `--model` does on the CLI. Every other binding keeps its normal user → repo → global → built-in value.
 
 ```bash
-# JSON: only `large` changes
-curl -X POST http://localhost:3090/api/workflows/issue-to-pr/run \
+curl -X POST http://localhost:3090/api/run/start \
   -H "Content-Type: application/json" \
-  -d '{"message":"fix #2481","conversationId":"conv-123",
-       "tiers":{"large":"openai/gpt-5.6"},
-       "aliases":{"@reviewer":"codex/gpt-6.1-sol"}}'
-
-# multipart: each map is one JSON-encoded form field
-curl -X POST http://localhost:3090/api/workflows/issue-to-pr/run \
-  -F "conversationId=conv-123" \
-  -F "message=fix #2481" \
-  -F 'tiers={"large":"openai/gpt-5.6"}'
+  -d '{"workflow": "issue-to-pr", "project": "my-project", "message": "fix #2481",
+       "model": {"large": "openai/gpt-5.6", "@reviewer": "codex/gpt-6.1-sol"}}'
 ```
 
-Tier keys are `small`, `medium`, and `large`; an alias key is `@` followed by a name, and a tier name or `@` alone is refused with a 400. A model spec can name an Archon agent/model, a Pi vendor/model, an unqualified model under the binding's current provider, or another tier/alias preset. Literal model pins in the workflow remain unchanged. To replace all default tiers, author all three mappings explicitly. The run's `metadata.model_bindings` records the effective non-secret bindings for attribution and the sparse resolved overrides for reuse on resume.
+Tier keys are `small`, `medium`, and `large`; an alias key is `@` followed by a name, and a tier name or `@` alone is refused as `input_invalid`. A model spec can name an Archon agent/model, a Pi vendor/model, an unqualified model under the binding's current provider, or another tier/alias preset. Literal model pins in the workflow remain unchanged. The run's `metadata.model_bindings` records the effective non-secret bindings for attribution and the sparse resolved overrides for reuse on resume.
 
-**Loading inline config for one run.** Optional `config` content uses the same sparse runtime keys as a CLI run config file. JSON sends it as an object; multipart sends the object JSON-encoded in one form field. Explicit `tiers` and `aliases` fields are the final model layer and replace only matching names from `config`.
+**Loading a config for one run.** An optional `config` object uses the same sparse runtime keys as a CLI run config file; `configFromRun` names a run of the project, by id or id prefix, whose recorded config the run takes instead. Supported `config` keys are `assistant` or `defaultAssistant`, `assistants`, `tiers`, `aliases`, `workflows`, `docs.path`, and `env`. Unknown or ineffective keys are refused as `input_invalid`, naming the key, and `configPath` is always refused: an HTTP caller cannot ask the server to read a filesystem path. `model` is the final model layer and replaces only matching names from the config. A start on an item records the config it names on the item, as `archon workflow run --config` does.
 
 ```bash
-# JSON content
-curl -X POST http://localhost:3090/api/workflows/issue-to-pr/run \
+curl -X POST http://localhost:3090/api/run/start \
   -H "Content-Type: application/json" \
-  -d '{"message":"fix #2482","conversationId":"conv-123",
-       "config":{"tiers":{"large":{"provider":"pi","model":"minimax/MiniMax-M3"}},
-                 "env":{"BENCH_MODE":"1"}},
-       "tiers":{"large":"openai/gpt-5.6"}}'
-
-# multipart content
-curl -X POST http://localhost:3090/api/workflows/issue-to-pr/run \
-  -F "conversationId=conv-123" \
-  -F "message=fix #2482" \
-  -F 'config={"docs":{"path":"handbook"},"workflows":{"toolCallAttentionMs":600000}}'
+  -d '{"workflow": "issue-to-pr", "project": "my-project", "message": "fix #2482",
+       "config": {"docs": {"path": "handbook"}, "env": {"BENCH_MODE": "1"}}}'
 ```
 
-Supported inline keys are `assistant` or `defaultAssistant`, `assistants`, `tiers`, `aliases`, `workflows`, `docs.path`, and `env`. Unknown or ineffective keys fail with `400` and name the key. `configPath` is always rejected: HTTP callers cannot ask the server to read a filesystem path. Run metadata stores sealed replay content plus redacted source/key attribution, and resume uses the original layer without accepting replacement content.
+**Checkout.** `branch` works in a worktree on that branch, `from` cuts the run's worktree from a branch or commit, `base` cuts it from (and reads its workflows on) that base branch, and `noWorktree` runs in the project's checkout. `noWorktree` cannot be combined with the other three. The workflow's own `worktree:` setting and the project's kind decide the rest, as for any start.
+
+**Adoption and supersede.** `adopt` or `supersedes` names an ended run, by full id or by id prefix within the project; a request cannot name both. Adoption continues the adopted run's checkout (its worktree, or its branch checked out again when the worktree is gone; a run that ran in place is adopted in place), so it takes no `branch`, `from`, `base` or `noWorktree`. A run that cannot be continued (unknown, ambiguous, still live, or its checkout gone) is refused as `continuation_refused`. A signed-in user may continue only a run they started, unless they are an admin. The new run records the continued run's id in `adopted_from_run_id` and the mode in `metadata.continuation.mode`. To continue a paused run, resume it with `POST /api/run/resume`.
+
+`conversation` sets the run's conversation id, so a caller can correlate the run with its own; without it the run gets one of its own.
 
 #### List Run Artifacts
 
@@ -528,7 +469,7 @@ abandoned, or whose worktree is gone. The body is `{ "run": "<run-id>" }`, or
 `{ "project", "item" }` to restart an item's stopped run. Equivalent to
 `archon workflow restart --run <run-id>` from the CLI; both reach the same `runRestart`
 operation, and the `restartCommand` a resume or abandon returns names it. To start the run
-with other inputs or another workflow, start a run with `supersedes_run_id` instead.
+with other inputs or another workflow, start a run with `supersedes` on `POST /api/run/start` instead.
 
 #### Answer a paused run
 
@@ -1130,16 +1071,12 @@ curl http://localhost:3090/api/conversations/$CONV_ID/messages
 ### Run a Workflow via the API
 
 ```bash
-# 1. Create a conversation scoped to a codebase
-CONV_ID=$(curl -s -X POST http://localhost:3090/api/conversations \
+# 1. Start the workflow; the response carries the run's id, or why it did not start
+RUN_ID=$(curl -s -X POST http://localhost:3090/api/run/start \
   -H "Content-Type: application/json" \
-  -d '{"codebaseId": "your-codebase-id"}' | jq -r '.conversationId')
+  -d '{"workflow": "archon-investigate", "project": "your-project",
+       "message": "Why does login fail after a password reset?"}' | jq -r '.runId')
 
-# 2. Start the workflow; the response carries the run's id, or why it did not start
-curl -X POST http://localhost:3090/api/workflows/archon-investigate/run \
-  -H "Content-Type: application/json" \
-  -d "{\"message\": \"Why does login fail after a password reset?\", \"conversationId\": \"$CONV_ID\"}"
-
-# 3. Monitor via SSE
-curl -N http://localhost:3090/api/stream/$CONV_ID
+# 2. Read the run and its events
+curl http://localhost:3090/api/workflows/runs/$RUN_ID
 ```

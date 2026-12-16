@@ -46,6 +46,7 @@ import type { OperatorDeps, OperatorOperationName } from './operator-operations'
 import { runOperationsConformance } from './run-operations.conformance';
 import { runResumeConformance } from './run-resume.conformance';
 import { runRestartConformance } from './run-restart.conformance';
+import { runStartConformance } from './run-start.conformance';
 import { runCleanupConformance } from './run-cleanup.conformance';
 import { runEndTurnConformance } from './end-turn.conformance';
 import { nodeSessionConformance } from './node-session-operations.conformance';
@@ -100,6 +101,8 @@ export interface ConformanceHost extends ConformanceInstall {
 }
 
 const CONFORMANCE_HOST_ID = 'conformance-host';
+/** The `cli` identity an operator's start runs as on the conformance install (`runAs`). */
+export const CONFORMANCE_OPERATOR = 'conformance-operator';
 
 /** Every operation family's fixtures. */
 const FIXTURES: readonly ((host: ConformanceHost) => void)[] = [
@@ -111,6 +114,7 @@ const FIXTURES: readonly ((host: ConformanceHost) => void)[] = [
   runOperationsConformance,
   runResumeConformance,
   runRestartConformance,
+  runStartConformance,
   runCleanupConformance,
   runEndTurnConformance,
   nodeSessionConformance,
@@ -245,6 +249,7 @@ export function runOperatorConformance(
         '../workflows/resource-start-host'
       );
       const { runRestartDeps } = await import('./run-restart-operation');
+      const { runStartDeps } = await import('./run-start-operation');
       const store = createWorkflowStore();
       const records = createWorkflowHostStore();
       const workflowHost = createSqlWorkflowHost();
@@ -280,6 +285,27 @@ export function runOperatorConformance(
                 new Set(written.map(({ receipt }) => receipt.id))
                 // Thrown as well as recorded; the operation reports it from the receipt.
               ).catch(() => undefined),
+          }
+        ),
+        // A start is prepared and admitted on the conformance host, as a restart is; an
+        // operator's start runs as the user the conformance host names.
+        ...runStartDeps(
+          { deps: { ...createWorkflowDeps(), store }, records },
+          {
+            hostId: CONFORMANCE_HOST_ID,
+            started: async written =>
+              startReceiptBindings(
+                { ...workflowHost, hostId: CONFORMANCE_HOST_ID, startAdmitted: async () => null },
+                new Set(written.map(({ receipt }) => receipt.id))
+              ).catch(() => undefined),
+            runAs: async () => {
+              const user = await records.users.findOrCreateUserByPlatformIdentity(
+                'cli',
+                CONFORMANCE_OPERATOR
+              );
+              if (user === null) throw new Error('The conformance operator was not created.');
+              return user.id;
+            },
           }
         ),
         // The store's real claim of the run, so a lost claim is a real conflict; nothing

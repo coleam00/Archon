@@ -234,8 +234,7 @@ async function resolveWorkflowCwd(conversation: WorkflowScope): Promise<string> 
 
 /**
  * Resolve a workflow by name and return the request that starts it with `workflowArgs`
- * as its message. Chat reaches this through `/workflow run`; the run route calls it
- * directly so the message is never tokenized as a command.
+ * as its message. Chat reaches this through `/workflow run`.
  */
 export async function startWorkflow(
   conversation: WorkflowScope,

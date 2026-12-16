@@ -210,7 +210,7 @@ export type ExecuteWorkflowOptions = ResumePayload & {
   resolveChildIsolation?: ChildIsolationResolver;
   /**
    * Declared inputs supplied by a DIRECT top-level invocation (#2554) — the CLI's
-   * `--input name=value`, the run route's `inputs` map, or the console's run form —
+   * `--input name=value`, `runStart`'s `inputs` map, or the console's run form —
    * which may also set one of the workflow's pack settings for this run.
    * The top layer of the run's `$INPUTS`: the fresh run layers them over its pack's
    * settings and its declared defaults and stamps the result onto the row's
@@ -220,7 +220,7 @@ export type ExecuteWorkflowOptions = ResumePayload & {
    *
    * Logical values: a restart or detached child passes the map its row recorded
    * (`readSubrunMetadata`), so a binding's number or boolean stays one. Text from
-   * `--input`, the run route or chat arrives as strings.
+   * `--input` or chat arrives as strings.
    *
    * ALREADY RESOLVED by the invocation gate (`resolveTopLevelInputs`), which validates
    * against the workflow's declared `inputs:` and its pack's settings before any

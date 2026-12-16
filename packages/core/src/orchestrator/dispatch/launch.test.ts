@@ -187,13 +187,11 @@ async function launch(
   overrides: {
     worktreeEnabled?: false;
     inputs?: Record<string, string>;
-    adoptedEnvironment?: IsolationEnvironmentRow;
     isolationHints?: { workflowType: 'issue'; workflowId: string };
     actor?: { kind: 'user'; userId: string };
   } = {}
-): Promise<{ settled: () => Promise<void>; reported: unknown[] }> {
+): Promise<{ settled: () => Promise<void> }> {
   const detached: Promise<void>[] = [];
-  const reported: unknown[] = [];
   const workflow = makeTestResolvedWorkflow({
     name: 'wf',
     nodes: [],
@@ -210,9 +208,6 @@ async function launch(
       actor: overrides.actor ?? { kind: 'operator' },
       isolationHints: overrides.isolationHints,
       options: {
-        reportLaunch: outcome => {
-          reported.push({ ...outcome, executed: mockExecuteWorkflow.mock.calls.length > 0 });
-        },
         onRunDetached: ({ settled }) => {
           detached.push(settled);
         },
@@ -221,21 +216,17 @@ async function launch(
     return launchRun(scope, {
       workflow,
       captured: { preparedSource: preparedSource(), workflow },
-      adoptedEnvironment: overrides.adoptedEnvironment,
-      adoptionLane: undefined,
       preparedAiConfiguration: {
         config: {},
         aiConfigurationSnapshot: {},
       } as unknown as Parameters<typeof launchRun>[1]['preparedAiConfiguration'],
       inputs: overrides.inputs,
-      landing: undefined,
     });
   });
   return {
     settled: async () => {
       await Promise.all(detached);
     },
-    reported,
   };
 }
 
@@ -410,10 +401,9 @@ describe('launchRun', () => {
     else expect(after[0]?.text).toContain(card);
   });
 
-  test('the run is owned and published before it is reported, and reported before it executes', async () => {
+  test('the run is owned before it is published', async () => {
     const platform = new MockPlatformAdapter();
-    const { settled, reported } = await launch(platform, { inputs: { issue: '42' } });
-    expect(reported).toEqual([{ started: true, runId: 'prepared-run-id', executed: false }]);
+    const { settled } = await launch(platform, { inputs: { issue: '42' } });
     await settled();
 
     expect(runLiveOwnerCalls).toEqual(['start:prepared-run-id', 'create', 'close']);
@@ -431,22 +421,6 @@ describe('launchRun', () => {
 
     expect(mockResolveIsolation).not.toHaveBeenCalled();
     expect(mockExecuteWorkflow.mock.calls[0]?.[3]).toBe('/repos/test-repo');
-  });
-
-  test('an adopted worktree is inherited as-is', async () => {
-    const platform = new MockPlatformAdapter();
-    const adopted = makeEnv({ id: 'adopted-env', working_path: '/wt/adopted' });
-    const { settled } = await launch(platform, { adoptedEnvironment: adopted });
-    await settled();
-
-    expect(mockResolveIsolation).not.toHaveBeenCalled();
-    expect(mockBindConversationCheckout).toHaveBeenCalledWith('thread-db', 'codebase-1', {
-      cwd: '/wt/adopted',
-      isolation_env_id: 'adopted-env',
-    });
-    const [, , , cwd, , , , opts] = mockExecuteWorkflow.mock.calls[0] ?? [];
-    expect(cwd).toBe('/wt/adopted');
-    expect(opts?.worktreeEnvId).toBe('adopted-env');
   });
 
   test.each([

@@ -6,13 +6,15 @@
  */
 import * as codebaseDb from '@archon/core/db/codebases';
 import * as namedCredentials from '@archon/core/db/named-credentials';
-import { getUserById } from '@archon/core/db/users';
+import { findOrCreateUserByPlatformIdentity, getUserById } from '@archon/core/db/users';
 import { operatorAttentionQueue } from '@archon/core/operations/attention-queue';
 import { homeBackupInstall } from '@archon/core/operations/home-backup-install';
+import { installOperatorId } from '@archon/core/operations/operator-identity';
 import type { OperatorDeps } from '@archon/core/operations/operator-operations';
 import { deleteProject } from '@archon/core/operations/project-delete';
 import type { QueuedStartDrain } from '@archon/core/operations/queued-start-drain';
 import { runRestartDeps } from '@archon/core/operations/run-restart-operation';
+import { runStartDeps } from '@archon/core/operations/run-start-operation';
 import { triggerRetryDeps } from '@archon/core/operations/trigger-retry';
 import {
   createSqlWorkflowOperations,
@@ -32,7 +34,7 @@ export interface ServerOperatorHost {
   webAdapter: WebAdapter;
   /**
    * Drain this server's resource-start host, for an operation that opens room for queued
-   * starts or writes one (`capacity set`, `run restart`). A server that hosts no starts (the
+   * starts or writes one (`capacity set`, `run restart`, `run start`). A server that hosts no starts (the
    * API-types generator) drains nothing and says so.
    */
   drainQueuedStarts: () => Promise<QueuedStartDrain>;
@@ -70,6 +72,23 @@ export function serverOperatorDeps(host: ServerOperatorHost): OperatorDeps {
         hostId: defaultTriggerHost().hostId,
         started: async () => {
           await drainQueuedStarts();
+        },
+      }
+    ),
+    // A start is recorded for this server's trigger host and drained there, as a restart is.
+    // The operator's side names no user, so its start runs as the install operator user: the
+    // CLI's identity rule, on the CLI's platform, so a start from the console and one from the
+    // CLI on this machine record the same user.
+    ...runStartDeps(
+      { deps: createWorkflowDeps(), records },
+      {
+        hostId: defaultTriggerHost().hostId,
+        started: async () => {
+          await drainQueuedStarts();
+        },
+        runAs: async () => {
+          const id = installOperatorId(process.env) ?? 'operator';
+          return (await findOrCreateUserByPlatformIdentity('cli', id, id)).id;
         },
       }
     ),

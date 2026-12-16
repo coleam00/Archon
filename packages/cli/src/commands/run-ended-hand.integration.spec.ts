@@ -382,7 +382,7 @@ bindings:
       kind: 'refused_start',
       start: {
         bindingId: 'gone-after-plan',
-        reason: 'launch_preparation_failed',
+        reason: 'workflow_unknown',
         causedBy: { runId: runs[0]?.id, workflow: 'stage-a' },
         binding: diagnostic,
       },
@@ -390,9 +390,7 @@ bindings:
     const stop = {
       kind: 'stopped',
       stoppedIn: { runId: runs[0]?.id },
-      refused: [
-        { bindingId: 'gone-after-plan', reason: 'launch_preparation_failed', binding: diagnostic },
-      ],
+      refused: [{ bindingId: 'gone-after-plan', reason: 'workflow_unknown', binding: diagnostic }],
     };
     const attention = JSON.parse(
       await fixture.cli(route.attention, ['workflow', 'attention', '--json'])
@@ -437,7 +435,7 @@ bindings:
       kind: 'refused_start',
       start: {
         bindingId: 'gone-after-plan',
-        reason: 'launch_preparation_failed',
+        reason: 'workflow_unknown',
         causedBy: { runId: planRun?.id, workflow: 'stage-a' },
       },
     };
@@ -547,7 +545,7 @@ bindings:
     const fix = `fix ${external}, then fire it again: archon trigger fire --binding ${external}`;
     expect(refused?.start).toMatchObject({
       bindingId: 'one',
-      reason: 'launch_preparation_failed',
+      reason: 'workflow_unknown',
       binding: { file: external, reason: expect.stringContaining('missing-stage'), fix },
     });
     expect(String(refused?.start?.binding && JSON.stringify(refused.start.binding))).not.toContain(
