@@ -13,7 +13,7 @@ export const projectDeclarations = declareOperations({
         url: {
           kind: 'string',
           value: '<url>',
-          description: 'A repository URL to clone as a managed checkout; or --path',
+          description: 'A repository URL to clone as a managed checkout; or path',
         },
         path: {
           kind: 'string',
@@ -23,8 +23,7 @@ export const projectDeclarations = declareOperations({
         },
         folder: {
           kind: 'boolean',
-          description:
-            'Register --path, with or without git, as a folder project that runs in place',
+          description: 'Register path, with or without git, as a folder project that runs in place',
         },
         baseBranch: {
           kind: 'string',
@@ -35,7 +34,7 @@ export const projectDeclarations = declareOperations({
         name: {
           kind: 'string',
           value: '<name>',
-          description: "The project's name, for --path; a clone is named owner/repo",
+          description: "The project's name, for path; a clone is named owner/repo",
         },
       },
     },

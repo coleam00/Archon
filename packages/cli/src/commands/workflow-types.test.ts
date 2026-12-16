@@ -126,10 +126,14 @@ describe('workflow types', () => {
         }).stderr;
 
       expect(check()).toContain(`No pack or workflow 'alpha' in ${inside}`);
-      const added = spawnSync(process.execPath, [CLI_ENTRY, 'project', 'add', notes, '--folder'], {
-        encoding: 'utf8',
-        env,
-      });
+      const added = spawnSync(
+        process.execPath,
+        [CLI_ENTRY, 'project', 'add', '--path', notes, '--folder'],
+        {
+          encoding: 'utf8',
+          env,
+        }
+      );
       expect(added.status).toBe(0);
       expect(existsSync(join(root, 'home', 'archon.db'))).toBe(true);
       expect(check()).toContain(
