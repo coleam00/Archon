@@ -3372,6 +3372,203 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/api/run/end-turn': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Record a request to end a running run's stalled turns, discarding their unfinished work, without cancelling the run; by run id or by item */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          'application/json': components['schemas']['RunEndTurnInput'];
+        };
+      };
+      responses: {
+        /** @description Done, or nothing changed because it already was */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['RunEndTurnResult'];
+          };
+        };
+        /** @description The target is not one run or one item of one project */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['RunEndTurnRefusalError'];
+          };
+        };
+        /** @description The caller may not end the run's stalled turns */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['RunEndTurnRefusalError'];
+          };
+        };
+        /** @description No run, project or item matches the target */
+        404: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['RunEndTurnRefusalError'];
+          };
+        };
+        /** @description The run is not running, has nothing stalled, its stalls cannot be read or changed since they were confirmed, or the item names no one such run */
+        409: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['RunEndTurnRefusalError'];
+          };
+        };
+        /** @description The body is not a JSON document */
+        415: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description Server error */
+        500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description The caller could not be looked up */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/node-session/reset': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Delete a workflow's persisted per-node provider sessions in one scope, or in every scope */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          'application/json': components['schemas']['NodeSessionResetInput'];
+        };
+      };
+      responses: {
+        /** @description Done, or nothing changed because it already was */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['NodeSessionResetResult'];
+          };
+        };
+        /** @description The input names neither one scope nor every scope */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['NodeSessionResetRefusalError'];
+          };
+        };
+        /** @description The caller is not signed in, or asked for every scope while conversations are private */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['NodeSessionResetRefusalError'];
+          };
+        };
+        /** @description No conversation the caller may reach has the scope as its id */
+        404: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['NodeSessionResetRefusalError'];
+          };
+        };
+        /** @description The body is not a JSON document */
+        415: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description Server error */
+        500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description The caller could not be looked up */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/api/item/config-set': {
     parameters: {
       query?: never;
@@ -5929,196 +6126,6 @@ export interface paths {
     put?: never;
     post?: never;
     delete?: never;
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
-  '/api/workflows/runs/{runId}/end-turn': {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    get?: never;
-    put?: never;
-    /** Record a request to end stalled tool turns without cancelling the run */
-    post: {
-      parameters: {
-        query?: never;
-        header?: never;
-        path: {
-          runId: string;
-        };
-        cookie?: never;
-      };
-      requestBody: {
-        content: {
-          'application/json': {
-            stalls: {
-              streamId: string;
-              toolCallId: string;
-              /** Format: date-time */
-              raisedAt: string;
-            }[];
-          };
-        };
-      };
-      responses: {
-        /** @description End-turn request recorded */
-        200: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['WorkflowRunActionResponse'];
-          };
-        };
-        /** @description Run has no stalled tools or background work to end */
-        400: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-        /** @description Run action forbidden */
-        403: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-        /** @description Not found */
-        404: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-        /** @description The run stopped, its stalls changed, or its attention became unreadable */
-        409: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-        /** @description Server error */
-        500: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-      };
-    };
-    delete?: never;
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
-  '/api/workflows/{name}/node-sessions': {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    get?: never;
-    put?: never;
-    post?: never;
-    /** Reset persisted per-node provider sessions for a workflow. Optional scope and node filters narrow the deletion. */
-    delete: {
-      parameters: {
-        query?: {
-          scope?: string;
-          node?: string;
-          confirm?: 'all-scopes';
-        };
-        header?: never;
-        path: {
-          name: string;
-        };
-        cookie?: never;
-      };
-      requestBody?: never;
-      responses: {
-        /** @description Sessions deleted (deleted count may be 0) */
-        200: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['ResetWorkflowNodeSessionsResponse'];
-          };
-        };
-        /** @description Bad request */
-        400: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-        /** @description Authentication required */
-        401: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-        /** @description All-scopes reset is unavailable while conversations are private */
-        403: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-        /** @description Not found */
-        404: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-        /** @description Server error */
-        500: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-        /** @description Identity backend unavailable */
-        503: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-      };
-    };
     options?: never;
     head?: never;
     patch?: never;
@@ -12350,6 +12357,170 @@ export interface components {
           /** @description Instead of run: the item whose run to act on */
           item: string;
         };
+    RunEndTurnResult: {
+      runs: {
+        runId: string;
+        workflowName: string;
+        nodes: string[];
+      }[];
+    };
+    RunEndTurnRefusalError: {
+      error: string;
+      refusal: components['schemas']['RunEndTurnRefusal'];
+    };
+    RunEndTurnRefusal:
+      | {
+          /** @enum {string} */
+          code: 'unknown_run';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'unknown_project';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'project_ambiguous';
+          message: string;
+          candidates: {
+            id: string;
+            name: string;
+          }[];
+        }
+      | {
+          /** @enum {string} */
+          code: 'unknown_item';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'item_unreadable';
+          message: string;
+          runIds: string[];
+        }
+      | {
+          /** @enum {string} */
+          code: 'no_run';
+          message: string;
+          runs: {
+            id: string;
+            workflow: string;
+            status: string;
+            startedAt: string;
+          }[];
+        }
+      | {
+          /** @enum {string} */
+          code: 'several_runs';
+          message: string;
+          runs: {
+            id: string;
+            workflow: string;
+            status: string;
+            startedAt: string;
+          }[];
+        }
+      | {
+          /** @enum {string} */
+          code: 'not_permitted';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'not_running';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'nothing_stalled';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'unreadable_attention';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'stalls_changed';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'input_invalid';
+          message: string;
+        };
+    RunEndTurnInput:
+      | {
+          run: string;
+          /** @description The stalls the request confirms, as attention lists them; refused when they changed since */
+          stalls?: {
+            streamId: string;
+            toolCallId: string;
+            /** Format: date-time */
+            raisedAt: string;
+          }[];
+        }
+      | {
+          /** @description With item: the project the item is in, by id, name or key */
+          project: string;
+          /** @description Instead of run: the item whose run to act on */
+          item: string;
+          /** @description The stalls the request confirms, as attention lists them; refused when they changed since */
+          stalls?: {
+            streamId: string;
+            toolCallId: string;
+            /** Format: date-time */
+            raisedAt: string;
+          }[];
+        };
+    NodeSessionResetResult: {
+      workflow: string;
+      scope: string | null;
+      node: string | null;
+      deleted: number;
+    };
+    NodeSessionResetRefusalError: {
+      error: string;
+      refusal: components['schemas']['NodeSessionResetRefusal'];
+    };
+    NodeSessionResetRefusal:
+      | {
+          /** @enum {string} */
+          code: 'not_permitted';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'unknown_scope';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'input_invalid';
+          message: string;
+        };
+    NodeSessionResetInput:
+      | {
+          /** @description The workflow whose persisted sessions to delete */
+          workflow: string;
+          /** @description Only this node's sessions */
+          node?: string;
+          /** @description The scope to delete them in: a conversation id, or item:<item-id> for a context: same node */
+          scope: string;
+        }
+      | {
+          /** @description The workflow whose persisted sessions to delete */
+          workflow: string;
+          /** @description Only this node's sessions */
+          node?: string;
+          /**
+           * @description Instead of scope: delete them in every scope
+           * @enum {boolean}
+           */
+          allScopes: true;
+        };
     ItemConfigSetResult: {
       items: {
         item: {
@@ -16128,14 +16299,6 @@ export interface components {
         oldestEnqueuedAt: string;
         oldestAgeMs: number;
       }[];
-    };
-    WorkflowRunActionResponse: {
-      success: boolean;
-      message: string;
-    };
-    ResetWorkflowNodeSessionsResponse: {
-      success: boolean;
-      deleted: number;
     };
     WorkflowRunListResponse: {
       runs: components['schemas']['WorkflowRun'][];

@@ -2,9 +2,10 @@ import { CLI_WORKFLOW_SURFACE, spellWorkflowCommand } from '@archon/workflows/de
 import type { CommandResult } from '../../types';
 
 /**
- * A chat command that once operated runs or worktrees. Chat has no command that performs
- * an operator operation: a removed name answers as an unknown command and names the CLI
- * command that replaces it. It is data, not a handler, so it cannot run anything.
+ * A chat command that once performed an operator operation: operated runs or worktrees, or
+ * reset sessions. Chat has no command that performs one: a removed name answers as an
+ * unknown command and names the CLI command that replaces it. It is data, not a handler, so
+ * it cannot run anything.
  */
 export interface RemovedCommand {
   /** The name as typed: after `/` for a top-level command, after `/workflow` for a verb. */
@@ -25,6 +26,10 @@ export const REMOVED_WORKFLOW_SUBCOMMANDS: readonly RemovedCommand[] = [
   { name: 'cancel', instead: [cli('cancel --run <run-id>')] },
   { name: 'resume', instead: [cli('resume --run <run-id>')] },
   { name: 'abandon', instead: [cli('abandon --run <run-id>')] },
+  {
+    name: 'reset-sessions',
+    instead: [cli('reset-sessions --workflow <name> --scope <conversation-id>')],
+  },
   ...['approve', 'reject', 'respond'].map(name => ({ name, instead: [ANSWER_BY_REF] })),
 ];
 
@@ -55,7 +60,7 @@ export function removedCommandReply(typed: string, removed: RemovedCommand): Com
     message: [
       `Unknown command: ${typed}`,
       '',
-      'Chat no longer operates runs or worktrees. Use the CLI:',
+      'Chat commands no longer perform operator operations. Use the CLI:',
       ...removed.instead.map(command => `  ${command}`),
       '',
       'Run controls are also on the run in the Web UI. Type /help to see chat commands.',

@@ -62,7 +62,7 @@ ${groupLines('projects').join('\n')}
 ${groupLines('session').join('\n')}
 
 **Run control**
-Chat does not operate runs or worktrees. Use the CLI, or the run's controls in the Web UI:
+Chat commands do not operate runs, worktrees or saved sessions. Use the CLI, or the run's controls in the Web UI:
 ${runControlLines.join('\n')}
 - \`archon workflow logs <run-id>\` and the rest of \`archon --help\`
 

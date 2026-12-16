@@ -82,7 +82,6 @@ describe('CommandHandler', () => {
           CLI_WORKFLOW_SURFACE
         );
 
-        expect(message).toContain('`/workflow reset-sessions <workflow-name> [<node-id>]`');
         expect(message).toContain('`/workflow reload`');
         expect(message).toContain('`/workflow list` or `/workflow ls`');
       });

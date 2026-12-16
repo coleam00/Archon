@@ -84,8 +84,8 @@ export const CHAT_COMMANDS: readonly ChatCommand[] = [
     summary: 'Run and drive workflows; the subcommands follow',
     group: 'workflows',
     phase: 'conversation',
-    handler: ({ operations, conversation, args, surface }) =>
-      handleWorkflowCommand(operations, conversation, args, surface),
+    handler: ({ conversation, args, surface }) =>
+      handleWorkflowCommand(conversation, args, surface),
   },
   {
     name: 'register-project',

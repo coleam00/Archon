@@ -19,7 +19,7 @@ packages/cli/
 │   ├── cli.ts              # Entry point: process boot (env loading, console, exit)
 │   ├── run-cli.ts          # Argument parsing, project gate, routing, exit codes
 │   ├── commands/
-│   │   ├── workflow.ts     # workflow route module: loads each subcommand's module on first call; reset-sessions/event
+│   │   ├── workflow.ts     # workflow route module: loads each subcommand's module on first call; event emit
 │   │   ├── workflow-control.ts # a resumed run's detached owner (`workflow run --internal-resume-run`)
 │   │   ├── operator-operations.ts # serves every operator-table operation from its declaration (flags, JSON envelope, exit 2 on a refusal)
 │   │   ├── workflow-list.ts # workflow list/test: the commands that discover workflow definitions

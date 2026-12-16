@@ -43,9 +43,6 @@ export const mockCancelResumableRunsForConversation = mock<
 >(() => Promise.resolve([]));
 export const mockFindChildRuns = mock<IWorkflowStore['findChildRuns']>(() => Promise.resolve([]));
 export const mockGetRunAncestry = mock<IWorkflowStore['getRunAncestry']>(() => Promise.resolve([]));
-export const mockDeleteWorkflowNodeSessions = mock<IWorkflowStore['deleteWorkflowNodeSessions']>(
-  () => Promise.resolve({ deleted: 0 })
-);
 
 export const mockReleaseRunResources = mock<(runId: string) => Promise<void>>(
   async () => undefined
@@ -139,7 +136,6 @@ export const store: WorkflowOperationsDeps['store'] = {
   answerAttentionWait: async () => {
     throw new Error('Unexpected answerAttentionWait');
   },
-  deleteWorkflowNodeSessions: mockDeleteWorkflowNodeSessions,
 };
 export const operationsDeps: WorkflowOperationsDeps = {
   getUserRole: async () => undefined,
@@ -158,7 +154,6 @@ export const {
   abandonWorkflow,
   cancelWorkflow,
   abandonResumableRunsForConversation,
-  resetWorkflowNodeSessions,
 } = createWorkflowOperations(operationsDeps);
 // ---------------------------------------------------------------------------
 // Fixtures
