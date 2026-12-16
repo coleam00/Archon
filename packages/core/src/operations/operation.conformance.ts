@@ -101,7 +101,7 @@ export interface ConformanceHost extends ConformanceInstall {
   callNamed: NonNullable<OperationSurface<OperatorOperationName>['callNamed']>;
   /**
    * Whether what the surface answers goes into a model's transcript, as a chat's tool results
-   * do, so an operation that answers with a secret refuses there.
+   * do, so it offers no operation that answers with a secret (`modelMayCall`).
    */
   transcribed: boolean;
 }

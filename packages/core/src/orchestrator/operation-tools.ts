@@ -4,10 +4,10 @@
  * Schema, its description, the reply envelope, and the call by name through `invokeOperation`,
  * as the CLI and the HTTP API call it. A new table entry is a chat tool with no change here.
  *
- * Every entry is offered to every actor. The table refuses a caller who may not use an entry
- * (`not_permitted`) when the tool is called, before it reads the input; a per-actor catalog
- * would protect nothing more, and would change a Codex thread's fixed catalog whenever a
- * different user spoke in a shared thread.
+ * Every entry a model may call (`modelMayCall`) is offered to every actor. The table refuses a
+ * caller who may not use an entry (`not_permitted`) when the tool is called, before it reads
+ * the input; a per-actor catalog would protect nothing more, and would change a Codex thread's
+ * fixed catalog whenever a different user spoke in a shared thread.
  */
 import type { NativeTool } from '@archon/providers/types';
 import { createLogger } from '@archon/paths';
@@ -23,6 +23,7 @@ import {
   type Refusal,
   type TableDeps,
 } from '../operations/operation';
+import { modelMayCall } from '../operations/model-surfaces';
 import type { RunActor } from '../operations/run-authorization';
 import { toError } from '../utils/error';
 
@@ -114,6 +115,11 @@ export function operationToolDescription(
   return `${summary}. ${MAY_USE[operation.permission]} ${REPLY}`;
 }
 
+/** The names of `table`'s entries a model may call: what every tool surface offers. */
+export function modelOperationNames<T extends OperationTable>(table: T): (keyof T & string)[] {
+  return operationNames(table).filter(name => modelMayCall(table[name]));
+}
+
 /** The reply every operation tool gives, on every tool surface: the envelope `--json` prints. */
 export type OperationToolReply =
   | { readonly ok: true; readonly [key: string]: unknown }
@@ -144,8 +150,8 @@ export async function invokeOperationTool<T extends OperationTable, N extends ke
 }
 
 /**
- * Every entry of `table` as a chat tool for `actor`, run over `deps` and recorded as coming
- * through `via`.
+ * Every entry of `table` a model may call as a chat tool for `actor`, run over `deps` and
+ * recorded as coming through `via`.
  */
 export function operationTools<T extends OperationTable>(
   table: T,
@@ -153,7 +159,7 @@ export function operationTools<T extends OperationTable>(
   actor: RunActor,
   via: RecordSurface
 ): NativeTool[] {
-  return operationNames(table).map(name => {
+  return modelOperationNames(table).map(name => {
     const operation = table[name];
     return {
       name,

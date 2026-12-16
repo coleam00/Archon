@@ -6,6 +6,7 @@
 import { describe, expect, test } from 'bun:test';
 import type { UserRole } from '../schemas/user';
 import type { ConformanceHost } from './operation.conformance';
+import { modelMayCall } from './model-surfaces';
 import { operationNames, type AnyOperation } from './operation';
 import { operatorOperations } from './operator-operations';
 
@@ -38,6 +39,8 @@ export function permissionConformance(host: ConformanceHost): void {
       const admin = await signedIn(host, 'admin');
       for (const name of operationNames(operatorOperations)) {
         const entry: AnyOperation = operatorOperations[name];
+        // A surface a model reads does not offer an entry a model may not call.
+        if (host.transcribed && !modelMayCall(entry)) continue;
         const { permission } = entry;
         const asMember = await host.callAs(member, name, REFUSED_INPUT);
         const code = asMember.ok ? 'ok' : asMember.refusal.code;

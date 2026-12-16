@@ -9,15 +9,15 @@ import {
   operationToolDescription,
   toolInputSchema,
 } from '@archon/core/orchestrator/operation-tools';
-import { operationNames } from '@archon/core/operations/operation';
 import { operatorOperations } from '@archon/core/operations/operator-operations';
+import { OPERATE_NAMES } from './mcp-tools';
 import skill from './skill/SKILL.md' with { type: 'text' };
 
 export const MCP_SKILL_NAME = 'archon-attention';
 
-/** Every operation, its description and its input schema, as `operate` takes it. */
+/** Every operation `operate` accepts, its description and its input schema. */
 function operationsReference(): string {
-  const sections = operationNames(operatorOperations).map(name => {
+  const sections = OPERATE_NAMES.map(name => {
     const operation = operatorOperations[name];
     return [
       `## ${name}`,

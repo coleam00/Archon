@@ -734,13 +734,28 @@ describe('operator tokens', () => {
   test('an unknown or revoked token is refused 401 on every install, and the token is never logged', async () => {
     for (const gated of [false, true]) {
       apiGateEnabled = gated;
-      const res = await makeApp().request('/api/conversations', {
-        headers: bearer('archon_op_revoked'),
-      });
-      expect({ gated, status: res.status }).toEqual({ gated, status: 401 });
+      for (const path of ['/api/conversations', '/mcp']) {
+        const res = await makeApp().request(path, { headers: bearer('archon_op_revoked') });
+        expect({
+          gated,
+          path,
+          status: res.status,
+          challenge: res.headers.get('www-authenticate'),
+        }).toEqual({ gated, path, status: 401, challenge: 'Bearer error="invalid_token"' });
+      }
     }
     const logged = JSON.stringify([...mockLogger.warn.mock.calls, ...mockLogger.error.mock.calls]);
     expect(logged).not.toContain('archon_op_');
+  });
+
+  test('/mcp without a token is refused 401 with a Bearer challenge on every install', async () => {
+    for (const gated of [false, true]) {
+      apiGateEnabled = gated;
+      const res = await makeApp().request('/mcp', { method: 'POST' });
+      expect({ gated, status: res.status, challenge: res.headers.get('www-authenticate') }).toEqual(
+        { gated, status: 401, challenge: 'Bearer' }
+      );
+    }
   });
 
   test('an Authorization value that is not an operator token is ignored', async () => {

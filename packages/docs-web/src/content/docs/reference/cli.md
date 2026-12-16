@@ -4312,8 +4312,8 @@ with 401.
 These are operator operations: the CLI, the HTTP API (`POST /api/operator-token/create`,
 `GET /api/operator-token/list`, `POST /api/operator-token/revoke`) and chat reach the same
 `operatorTokenCreate`, `operatorTokenList` and `operatorTokenRevoke` entries, and only the
-operator or an admin may use them. Chat cannot create a token: its tool results stay in the
-transcript and go to the model, so `create` there is refused `surface_unsupported`. A refusal
+operator or an admin may use them. Chat and MCP do not offer `operatorTokenCreate`: their tool
+results stay in the transcript and go to the model. A refusal
 exits `2` and writes nothing; `unknown_token` means no live token has the id, and
 `input_invalid` that the input does not fit.
 

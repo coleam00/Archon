@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { nativeToolInputParser } from '@archon/provider-contract';
 import { echoOperations } from '../operations/operation.test-fixture';
+import { modelMayCall } from '../operations/model-surfaces';
 import { operationNames } from '../operations/operation';
 import { operatorOperations, type OperatorDeps } from '../operations/operator-operations';
 import { operationTools } from './operation-tools';
@@ -34,10 +35,14 @@ describe('operationTools', () => {
     });
   });
 
-  test('every operator operation is a tool named as its entry, with an object schema every provider takes', () => {
+  test('every operator operation a model may call is a tool named as its entry, and no other, with an object schema every provider takes', () => {
     // Building the tools reads no deps; only a call does.
     const tools = operationTools(operatorOperations, {} as OperatorDeps, operator, 'chat_tool');
-    expect(tools.map(tool => tool.name)).toEqual(operationNames(operatorOperations));
+    expect(tools.map(tool => tool.name)).toEqual(
+      operationNames(operatorOperations).filter(name => modelMayCall(operatorOperations[name]))
+    );
+    // Its answer is the token itself, which would stay in the transcript.
+    expect(tools.map(tool => tool.name)).not.toContain('operatorTokenCreate');
     for (const tool of tools) {
       expect(nativeToolInputParser(tool.inputSchema)).toBeDefined();
       expect(tool.inputSchema).toMatchObject({ jsonSchema: { type: 'object' } });

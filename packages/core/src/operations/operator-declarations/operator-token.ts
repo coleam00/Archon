@@ -7,6 +7,8 @@ export const operatorTokenDeclarations = declareOperations({
     action: 'create',
     // A token lets whoever holds it act as the operator over HTTP and MCP.
     permission: 'admin',
+    // The answer is the token itself, so no surface a model reads offers or runs it.
+    answersWithSecret: true,
     cli: {
       command: ['operator-token', 'create'],
       input: {
