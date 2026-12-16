@@ -583,8 +583,6 @@ async function dispatchGatedCommand(
       return await routes.runIsolation(ctx);
     case 'validate':
       return await routes.runValidate(ctx);
-    case 'complete':
-      return await routes.runComplete(ctx);
     case 'serve':
       return await routes.runServe(ctx);
     case 'doctor':

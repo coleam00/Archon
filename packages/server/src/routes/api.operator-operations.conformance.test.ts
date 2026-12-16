@@ -119,6 +119,11 @@ const REFUSAL_STATUS = {
   store_unreadable: 409,
   other_store_history: 409,
   retention_off: 409,
+  unknown_branch: 404,
+  branch_ambiguous: 409,
+  not_a_worktree: 400,
+  completion_blocked: 409,
+  not_removable: 409,
   removal_incomplete: 500,
 };
 
