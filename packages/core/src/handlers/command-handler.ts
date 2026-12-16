@@ -11,7 +11,6 @@ import type { WorkflowCommandSurface } from '@archon/workflows/deps';
 import type { Conversation, CommandResult, IPlatformAdapter } from '../types';
 import {
   handleDetachProject,
-  handleRegisterProject,
   handleRemoveProject,
   handleSetProject,
   handleUpdateProject,
@@ -86,14 +85,6 @@ export const CHAT_COMMANDS: readonly ChatCommand[] = [
     phase: 'conversation',
     handler: ({ conversation, args, surface }) =>
       handleWorkflowCommand(conversation, args, surface),
-  },
-  {
-    name: 'register-project',
-    args: '<name> <path>',
-    summary: 'Register a local project',
-    group: 'projects',
-    phase: 'conversation',
-    handler: ({ message }) => projectReply(handleRegisterProject(message)),
   },
   {
     name: 'update-project',

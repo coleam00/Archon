@@ -623,7 +623,7 @@ mock.module('@archon/git', () => ({
   verifyWorktreeOwnership: mock(async () => {}),
   getDefaultRemote: mockGetDefaultRemote,
   syncWorkspace: mockSyncWorkspace,
-  // /register-project marks a path whose findRepoRoot root is non-null as kind: 'repo'.
+  // Registration marks a path whose findRepoRoot root is non-null as kind: 'repo'.
   findRepoRoot: mock((p: string) => Promise.resolve(p)),
   trustRegisteredPath: mock(async () => {}),
   // post-message-reminder (via orchestrator-agent): null/0/false makes it emit nothing.

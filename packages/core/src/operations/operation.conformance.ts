@@ -235,7 +235,7 @@ export function runOperatorConformance(
         '../workflows/store-adapter'
       );
       const { triggerRetryDeps } = await import('./trigger-retry');
-      const { createCodebase } = await import('../db/codebases');
+      const { createCodebase, renameCodebase } = await import('../db/codebases');
       const { deleteProject } = await import('./project-delete');
       const { createSqlWorkflowHost } = await import('../workflows/sql-host');
       const { drainResourceStartHost, startReceiptBindings } = await import(
@@ -252,7 +252,7 @@ export function runOperatorConformance(
         queue: operatorAttentionQueue(store, records.isolation),
         operations: createSqlWorkflowOperations(store, records),
         roleOf: async userId => (await records.users.getUserById(userId))?.role,
-        projects: { codebases: records.codebases, deleteProject },
+        projects: { codebases: records.codebases, renameProject: renameCodebase, deleteProject },
         // No surface starts what a retry writes here; its host's drain would.
         ...triggerRetryDeps({ deps: { ...createWorkflowDeps(), store }, records }),
         runTargets: { store, codebases: records.codebases },

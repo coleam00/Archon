@@ -151,8 +151,8 @@ function localCloneSource(url: string): string | null {
 export function rejectExistingChoice(options: RegistrationOptions): void {
   if (options.baseBranch !== undefined)
     throw new ProjectRegistrationError(
-      '--base-branch applies only to initial registration. This project is already registered; ' +
-        'change it with archon project set <project> --base-branch <name>, or use --base for a run override.'
+      'baseBranch (--base-branch) applies only to initial registration; this project is already registered. Change it with projectSet ' +
+        "(on the CLI: `archon project set --project <id|name> --base-branch <name>`), or set a run's base (--base) for one run."
     );
 }
 
@@ -391,7 +391,7 @@ async function cloneCheckout(
         detail = 'Git clone failed.';
         break;
     }
-    throw new Error(`Failed to clone repository: ${detail}`);
+    throw new ProjectRegistrationError(`Failed to clone repository: ${detail}`);
   }
 }
 
@@ -698,7 +698,7 @@ async function createRegisteredProjectStorage(name: string, localPath: string): 
  * and mislabeling them "Path does not exist" sends the user chasing a typo
  * instead of a permissions/symlink problem. The raw errno message is preserved.
  */
-function pathValidationError(path: string, error: Error): Error {
+function pathValidationError(path: string, error: Error): ProjectRegistrationError {
   const reasonByCode: Record<string, string> = {
     EACCES: 'Permission denied',
     ENOTDIR: 'A path segment is not a directory',
@@ -706,7 +706,7 @@ function pathValidationError(path: string, error: Error): Error {
   };
   const code = (error as NodeJS.ErrnoException).code ?? '';
   const reason = reasonByCode[code] ?? 'Path does not exist';
-  return new Error(`${reason}: ${path} (${error.message})`);
+  return new ProjectRegistrationError(`${reason}: ${path} (${error.message})`);
 }
 
 /**
@@ -726,10 +726,10 @@ export async function registerFolder(
 ): Promise<RegisterResult> {
   if (options.baseBranch !== undefined)
     throw new ProjectRegistrationError(
-      'Folder projects have no base branch; remove --base-branch.'
+      'Folder projects have no base branch; remove baseBranch (--base-branch).'
     );
   // `canonicalPath` is the one canonicalizer for `default_cwd`; the CLI
-  // gate, `archon doctor` and `/register-project` all resolve through it, so a
+  // gate, `archon doctor` and the `projectAdd` operation all resolve through it, so a
   // symlinked root (macOS `/tmp` → `/private/tmp`) or a Windows 8.3 short path
   // registers under exactly the string those lookups will ask for (#2927).
   const resolvedPath = await canonicalPath(localPath);
@@ -745,7 +745,7 @@ export async function registerFolder(
     throw pathValidationError(resolvedPath, error as Error);
   }
   if (!isDirectory) {
-    throw new Error(`Path is not a directory: ${resolvedPath}`);
+    throw new ProjectRegistrationError(`Path is not a directory: ${resolvedPath}`);
   }
 
   // Already registered by path — return the existing record unchanged.

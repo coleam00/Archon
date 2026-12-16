@@ -4228,21 +4228,28 @@ archon project list          # ID, KIND, NAME, KEY and PATH per project
 archon project list --json   # { "projects": [ { ...project row, "key" } ] }
 ```
 
-`key` is the value `workflow attention --project` and `archon state --project` accept. A credential in `repository_url` is shown as `***`. The list is read-only; register a project with [`project add`](#project-add), change its base branch with [`project set`](#project-set), and remove it with [`project remove`](#project-remove).
+`key` is the value `workflow attention --project` and `archon state --project` accept. A credential in `repository_url` is shown as `***`. The list is read-only; register a project with [`project add`](#project-add), rename it with [`project rename`](#project-rename), change its base branch with [`project set`](#project-set), and remove it with [`project remove`](#project-remove).
 
 ### `project add`
 
-`archon project add [path]` registers a project before anything runs in it, so a setup step can register the project and check it before the first run. It registers by the same rule as the API and chat `/register-project`, so a checkout gets the same row and key a first `workflow run` gives it. `path` resolves against `--cwd` or the current directory and defaults to it. A subdirectory of a git repository registers the repository root, and a linked worktree registers its repository's primary checkout when Git can name it. A directory that is not a git checkout needs `--folder`, which registers the directory itself as a [folder project](/guides/multi-repo-projects/); `--folder` on a git checkout registers it as a folder project too, as `workflow run --folder` does. `--base-branch <name>` stores the project base branch, with the same checks as on a first `workflow run`.
+`archon project add --path <dir>` registers a local directory before anything runs in it, so a setup step can register the project and check it before the first run; `archon project add --url <url>` clones a repository into a managed checkout and registers it. Exactly one of the two is required. It registers by the same rule a first `workflow run` uses, so a checkout gets the same row and key. A relative `--path`, such as `.`, resolves against `--cwd` or the current directory; there is no default, so pass `--path .` for the current directory. Through `--data-file`, HTTP or chat the path must be absolute or start with `~`. A subdirectory of a git repository registers the repository root, and a linked worktree registers its repository's primary checkout when Git can name it. A directory that is not a git checkout needs `--folder`, which registers the directory itself as a [folder project](/guides/multi-repo-projects/); `--folder` on a git checkout registers it as a folder project too, as `workflow run --folder` does. `--name <name>` names a `--path` project; a clone is named `owner/repo`. `--base-branch <name>` stores the project base branch, with the same checks as on a first `workflow run`. `POST /api/project/add` is the same operation.
 
-Run again on a registered project, it changes nothing, says the project is already registered, and exits 0, even when the directory is unavailable. It refuses, with exit 1, a missing directory that is not registered, a non-git directory without `--folder`, `--folder` on a project registered as a repository, `--base-branch` on a folder or an already registered project, a second clone of a registered remote, and a base branch the remote does not advertise. It needs no server.
+Run again on a registered project, it changes nothing and prints `registered: false`, even when the directory is unavailable. It refuses, with exit 2, a missing directory that is not registered and `--folder` on a project registered as a repository (`registration_refused`), a non-git directory without `--folder` (`not_a_repository`), `--base-branch` on a folder or an already registered project, a second clone of a registered remote, and a base branch the remote does not advertise. It needs no server and works on either store.
 
 ```bash
-archon project add                       # register this checkout
-archon project add ../notes --folder     # register a non-git directory as a folder project
-archon project add --json                # { "project": { ...project row, "key" }, "registered": true|false }
+archon project add --path .                            # register this checkout
+archon project add --path ~/notes --folder             # register a non-git directory as a folder project
+archon project add --url https://github.com/acme/widget
+archon project add --path . --json                     # { "ok": true, "project": { "id", "name", "kind", "key", "path" }, "registered": true|false }
 ```
 
-The text output names the project, then its ID, kind, key and path. In JSON, `project` is the row `project list` prints and `registered` is `false` when the project was already registered.
+### `project rename`
+
+`archon project rename --project <id|name> --name <name>` renames a registered project. It refuses a name another project already has (`name_taken`), and a name that would move the project's worktrees, state, logs or artifacts (`storage_would_move`): a folder project's storage is named after the project, so a folder project keeps its name. `POST /api/project/rename` is the same operation.
+
+```bash
+archon project rename --project widget --name widget-api --json   # { "ok": true, "project": { "id", "name" } }
+```
 
 ### `project config`
 
@@ -4273,15 +4280,20 @@ archon project remove --project acme/widget
 archon project remove --project <project-id> --force --json   # { "ok": true, "removed": { "id", "name" } }
 ```
 
-Both commands match the project by ID, then by exact name. `--data-file <path|->` reads the operation's JSON input instead of the flags, from a file or, for `-`, from stdin: `{ "project": "<id|name>", "baseBranch": "<name>" }` or `{ "project": "<id|name>", "clearBaseBranch": true }` for `project set`, and `{ "project": "<id|name>", "force": true }` for `project remove`; see [Operator operation input](#operator-operation-input) for how its keys relate to the flags.
+`project rename`, `project set` and `project remove` match the project by ID, then by exact name. `--data-file <path|->` reads the operation's JSON input instead of the flags, from a file or, for `-`, from stdin: `{ "path": "<dir>", "folder": true }` or `{ "url": "<url>" }` for `project add`, `{ "project": "<id|name>", "name": "<name>" }` for `project rename`, `{ "project": "<id|name>", "baseBranch": "<name>" }` or `{ "project": "<id|name>", "clearBaseBranch": true }` for `project set`, and `{ "project": "<id|name>", "force": true }` for `project remove`; see [Operator operation input](#operator-operation-input) for how its keys relate to the flags.
 
 `--json` prints `{ ok: true, ...result }`. A refusal exits `2` and prints `{ ok: false, refusal: { code, message, ... } }`; scripts branch on `code`, never on `message`:
 
 | `code` | Meaning |
 | --- | --- |
-| `not_permitted` | The caller may not change projects: only the operator or an admin may ([Who can use each operator operation](/reference/security/#who-can-use-each-operator-operation)). The CLI always acts as the operator, so it sees this code only from the API |
+| `not_permitted` | The caller may not register or change projects: only the operator or an admin may ([Who can use each operator operation](/reference/security/#who-can-use-each-operator-operation)). The CLI always acts as the operator, so it sees this code only from the API |
 | `unknown_project` | No registered project has this ID or name |
 | `project_ambiguous` | Several projects share the name; `candidates` lists each `{ id, name }`, to name one by ID |
+| `not_a_repository` | `project add`: the path is in no git repository and `--folder` was not given; nothing is registered |
+| `registration_refused` | `project add`: registration refused the URL, the path, or the checkout there, such as a missing directory, `--folder` on a repository registration, or a second clone of a registered remote |
+| `kind_detection_failed` | `project add`: Git could not say whether the path is a repository (is git installed and the path readable?); nothing is registered |
+| `name_taken` | `project rename`: another project has the name |
+| `storage_would_move` | `project rename`: the name would move the project's storage |
 | `base_branch_invalid` | A folder project has no base branch, or the name is not a valid branch name |
 | `base_branch_not_found` | The project's reachable remote does not advertise the branch |
 | `checkouts_held` | Nothing removed: a run of the project is not terminal, wherever it works; a waiting start, or open asks or waits, hold one of its worktrees; or a run works in its managed clone. `--force` removes it anyway |
@@ -4292,9 +4304,9 @@ Both commands match the project by ID, then by exact name. `--data-file <path|->
 | `registration_changed` | A worktree's registration changed, or another process is removing it, when the removal claimed it |
 | `worktree_cleanup_failed` | Git refused to remove a worktree. Refused with nothing removed when the check finds it first: the worktree is locked, holds an initialized submodule, holds uncommitted or untracked work, or is missing from disk while Git still registers it (storage that may only be unmounted). When Git refuses a removal that check did not foresee, the message names the worktrees already removed |
 | `workspace_retained` | The registration is gone but the managed clone could not be removed from disk; the message names the path |
-| `input_invalid` | The input does not match the operation's schema, such as both `baseBranch` and `clearBaseBranch`, or neither |
+| `input_invalid` | The input does not match the operation's schema, such as both `baseBranch` and `clearBaseBranch`, or neither, both `url` and `path`, or a relative `path` in `--data-file` input |
 
-Exit `1` is a usage error (`{ ok: false, error }`), such as a positional or both `--data-file` and an input flag, or a failure of Archon's own. Removal reads the database directly, so an install with `store: files` refuses `project remove` with exit `1` and keeps the project.
+Exit `1` is a usage error (`{ ok: false, error }`), such as a positional or both `--data-file` and an input flag, or a failure of Archon's own. Rename and removal read the database directly, so an install with `store: files` refuses `project rename` and `project remove` with exit `1` and keeps the project.
 
 ### state
 
@@ -4860,18 +4872,18 @@ archon workflow run archon-investigate --project owner/repo --cwd /other/clone -
 
 `--project` selects the run's registered identity, managed project environment variables, artifacts and logs. For an ordinary fresh run, `--cwd` supplies workflow source, launch configuration and in-place execution. Adoption retains its existing lane, source and configuration rules. `--workflow-source` can still override the authoring directory. With isolation enabled, execution and worktree creation use the registered checkout, including its remote/ref operations and worktree configuration; branches that exist only in the separate clone are not available there. Use `--no-worktree` to execute in the launch clone. This selector applies only to fresh `workflow run` invocations, requires a registered repository, and does not register a second clone. Unknown, ambiguous, or deleted selections fail before launch.
 
-A new project whose name or storage folder is already taken by a different path registers under the first free suffixed name, such as `_local/api-2` or `my-app-2` for a folder project. This also applies to `/register-project` and URL cloning. Existing project names and storage stay unchanged, so projects that an older version registered into one storage folder keep sharing it.
+A new project whose name or storage folder is already taken by a different path registers under the first free suffixed name, such as `_local/api-2` or `my-app-2` for a folder project. This also applies to `project add`, by path or by URL. Existing project names and storage stay unchanged, so projects that an older version registered into one storage folder keep sharing it.
 
 When using `--branch`, workflows run inside the worktree directory.
 
 > **Commands and workflows load from the working directory at runtime.** The CLI reads directly from disk, including uncommitted changes. The server uses the registered project's saved checkout path, including an existing local checkout or a subdirectory of it. A new webhook registration creates a managed clone at `~/.archon/workspaces/owner/repo/source/`, or at a suffixed path such as `owner/repo-2/source/` when that project name is taken; commit and push edits from another checkout so that clone can receive them when it syncs. Existing-registration webhook readiness skips sync to preserve local changes. Worktree runs use files in their worktree.
 
 Legacy registrations with a relative stored project path fail with a project-named
-error. Attempt repair in Archon chat with
-`/register-project "project-name" /absolute/path/to/project`; changing the CLI's
+error. Repair it in Archon chat with
+`/update-project "project-name" /absolute/path/to/project`; changing the CLI's
 working directory does not repair the stored path. Repair refuses a replacement
-path or kind that would move managed storage or worktrees. A successful repair
-preserves the existing project's identity and history. See
+path that another project holds or that would move managed storage or worktrees.
+A successful repair preserves the existing project's identity and history. See
 [Stored project path is relative](/reference/troubleshooting/#stored-project-path-is-relative)
 for recovery details.
 

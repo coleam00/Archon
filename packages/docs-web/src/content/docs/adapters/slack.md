@@ -177,9 +177,9 @@ For streaming mode details, see [Configuration](/getting-started/configuration/)
 
 ## Usage
 
-Select a registered project by posting `@your-bot /setproject <name>` in the target thread. To register a local directory first, post `@your-bot /register-project [--folder] <name> <path>`, then select it; registration alone does not bind the conversation. Projectless questions still work. Selection applies to that conversation, not every channel.
+Select a registered project by posting `@your-bot /setproject <name>` in the target thread. To register a local directory first, ask the bot to register it (the `projectAdd` tool, which needs an admin), or run [`archon project add`](/reference/cli/#project-add), then select it; registration alone does not bind the conversation. Projectless questions still work. Selection applies to that conversation, not every channel.
 
-Slack registers `/archon` and `/archon-workflow`, not raw `/setproject` or `/register-project` slash commands. `/archon <message>` creates a new thread; use an @mention in the existing thread to scope that conversation.
+Slack registers `/archon` and `/archon-workflow`, not raw `/setproject` slash commands. `/archon <message>` creates a new thread; use an @mention in the existing thread to scope that conversation.
 
 Once scoped, the assistant launches and manages runs through its native tools (Claude, Codex, Pi). See [Chat tools](/getting-started/ai-assistants/#chat-tools).
 

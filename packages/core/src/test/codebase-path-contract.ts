@@ -44,7 +44,7 @@ export async function verifyCodebasePathContract(db: IDatabase): Promise<void> {
     env.id,
   ]);
   await expect(codebases.updateCodebase(project, { default_cwd: './repo' })).rejects.toThrow(
-    '/register-project ' + quoteCommandArg(project.name) + ' <absolute-path>'
+    '/update-project ' + quoteCommandArg(project.name) + ' <absolute-path>'
   );
   expect((await codebases.getCodebase(project.id))?.default_cwd).toBe(absolutePath);
   await db.query('UPDATE remote_agent_codebases SET default_cwd = $1 WHERE id = $2', [

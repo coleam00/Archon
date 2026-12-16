@@ -37,8 +37,8 @@ export interface LocalProjectRequest {
 
 /**
  * What registering a local path did. `not_a_repository` is the refusal of a
- * path in no git repository when the caller did not choose folder; each surface
- * says how to choose it (`--folder`, `"folder": true`, `/register-project --folder`).
+ * path in no git repository when the caller did not choose folder; the caller
+ * says how to choose it (`projectAdd`'s `folder` input, `workflow run --folder`).
  */
 export type LocalProjectRegistration =
   | { status: 'registered'; result: RegisterResult }
