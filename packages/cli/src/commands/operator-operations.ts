@@ -534,7 +534,8 @@ export async function cliInstallDeps(): Promise<HomeBackupDeps & PermissionDeps>
  * Start what an operation wrote here, before the operation reads it back, as a settlement's
  * starts are after the close. Their receipts are durable either way: a preparation that refused
  * or failed is recorded on its binding, which the operation reports, so the failure is logged
- * with the receipts rather than thrown over that report.
+ * with the receipts rather than thrown over that report. It is logged at info: the operation's
+ * translated refusal is what the operator reads, and the CLI prints warn and above by default.
  */
 function startedHere(
   host: WorkflowHost,
@@ -543,7 +544,7 @@ function startedHere(
   return async written => {
     const failures = await startWrittenStarts(host, written);
     if (failures.length > 0)
-      createLogger(`cli.${operation}`).warn(
+      createLogger(`cli.${operation}`).info(
         {
           receiptIds: written.map(({ receipt }) => receipt.id),
           reasons: drainFailureReasons(failures),

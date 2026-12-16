@@ -429,18 +429,23 @@ async function resolveStart(
 
 /**
  * The refusal a written start's recorded refusal reads as: an unknown workflow and missing
- * inputs by their typed reasons, anything else as `refused` with its cause.
+ * inputs by their typed reasons, anything else as `refused` with its cause. A start from a
+ * workflow source (`discoveryCwd`) misses the workflow in that source, which the problem
+ * names, so it is not sent to the project's workflow list.
  */
 function refusalOfStart(
   workflow: string,
-  projectName: string,
+  { projectName, discoveryCwd }: { projectName: string; discoveryCwd: string | undefined },
   receiptId: string,
   { reason, refusal }: RefusedStart
 ): Refusal {
   if (refusal?.reason === 'workflow_unknown')
     return {
       code: 'unknown_workflow',
-      message: `Project ${projectName} cannot start it: ${refusal.problem ?? reason}. List the project's workflows (on the CLI: \`archon workflow list\`).`,
+      message:
+        discoveryCwd === undefined
+          ? `Project ${projectName} cannot start it: ${refusal.problem ?? reason}. List the project's workflows (on the CLI: \`archon workflow list\`).`
+          : `The workflow source cannot start it: ${refusal.problem ?? reason}`,
       receiptId,
     };
   if (refusal?.reason === 'inputs_missing')
@@ -501,7 +506,14 @@ const runStart = operation(operatorDeclarations.runStart, {
     await deps.runStart.started([acceptance]);
     const read = await readStartBack(deps.runStart.store.getStartReceipt, receiptId, acceptance);
     if (read.refused !== undefined)
-      return refuse(refusalOfStart(input.workflow, projectName, receiptId, read.refused));
+      return refuse(
+        refusalOfStart(
+          input.workflow,
+          { projectName, discoveryCwd: start.discoveryCwd },
+          receiptId,
+          read.refused
+        )
+      );
     return {
       ok: true,
       result: {

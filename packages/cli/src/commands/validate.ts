@@ -138,7 +138,7 @@ function formatWorkflowResult(result: WorkflowValidationResult): string {
  * a repository subdirectory is checked too.
  *
  * `source` is an explicit `--workflow-source`. It is read live, as a fresh
- * `workflow run --workflow-source` discovers it: workflows, commands, scripts, the manifest
+ * `workflow try --source` discovers it: workflows, commands, scripts, the manifest
  * and the source's command settings come from the source; config, `.archon/.env` names,
  * MCP configs, skills and pack settings come from the project at `cwd`. Only the source's
  * own workflows are reported: a bundled, global or installed one stays available to resolve

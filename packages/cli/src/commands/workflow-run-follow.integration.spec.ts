@@ -199,13 +199,16 @@ test('try starts from a local checkout that has the workflow, and refuses one th
   ]);
   expect(tried.stdout).toContain('drafted');
   expect(tried.exitCode).toBe(0);
-  // `ok` lives in the project, not in the draft source, so the drain refuses it.
+  // `ok` lives in the project, not in the draft source, so the drain refuses it. The refusal
+  // names the source, not the project's workflow list, and no drain log line precedes it.
   const refused = await cli(s, [
     ...['workflow', 'try', '--workflow', 'ok', '--project', 'follow', '--no-worktree'],
-    ...['--source', draft, '--json'],
+    ...['--source', draft],
   ]);
   expect(refused.exitCode).toBe(2);
-  expect(JSON.parse(refused.stdout).refusal.message).toContain('is not in the workflow source');
+  expect(refused.stderr).toContain('is not in the workflow source');
+  expect(refused.stderr).not.toContain('archon workflow list');
+  expect(refused.stderr).not.toContain('start_failed');
 }, 90_000);
 
 test('dry-run traces a workflow and writes no run', async () => {
