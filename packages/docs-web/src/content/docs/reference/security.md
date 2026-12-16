@@ -218,7 +218,7 @@ Existing users keep their admin role on upgrade. Existing multi-user installs st
 
 ## Who can use each operator operation
 
-Every operator operation declares who may use it, and the operator table enforces that one declaration on every surface. The rule is the one above: anyone who reaches the install may read; the local operator may do everything; a signed-in user may act on a run they started, or on anything as an admin; what has no starter, such as a project, a hold, the install's capacity or its backups, needs an admin. Listing backups is admin only too, as it reads any directory on the server's machine. An admin-only operation is checked by the table before it reads its input; for an operation on a run, the run's own check decides whose run it is.
+Every operator operation declares who may use it, and the operator table enforces that one declaration on every surface. The rule is the one above: anyone who reaches the install may read; the local operator may do everything; a signed-in user may act on a run they started, or on anything as an admin; what has no starter, such as a project, a hold, the install's capacity or its backups, needs an admin. Listing backups is admin only too, as it reads any directory on the server's machine. An admin-only operation is checked by the table before it reads its input; for an operation on a run, the run's own check decides whose run it is. Anyone identified may start a run; a start that adopts or supersedes another user's run needs that run's starter or an admin.
 
 A caller who may not is refused with `not_permitted` and nothing is written (for an admin-only operation, nothing is read either): HTTP answers 403, and chat replies with the refusal. A caller whose user record cannot be looked up gets 503 over HTTP. The CLI, and the cleanup timer that `archon isolation cleanup schedule install` installs, act as the operator. Chat's `/remove-project` follows `projectRemove`.
 
@@ -236,6 +236,7 @@ A caller who may not is refused with `not_permitted` and nothing is written (for
 | `isolationCleanupStale` | `archon isolation cleanup` | `POST /api/isolation/cleanup-stale` | Admin only |
 | `isolationCleanupMerged` | `archon isolation cleanup` | `POST /api/isolation/cleanup-merged` | Admin only |
 | `triggerRetry` | `archon trigger retry` | `POST /api/trigger/retry` | Admin only |
+| `runStart` | `archon workflow run` | `POST /api/run/start` | Anyone identified; continuing a run needs its starter or an admin |
 | `runCancel` | `archon workflow cancel` | `POST /api/run/cancel` | The run's starter or an admin |
 | `runAbandon` | `archon workflow abandon` | `POST /api/run/abandon` | The run's starter or an admin |
 | `runPause` | `archon workflow pause` | `POST /api/run/pause` | The run's starter or an admin |

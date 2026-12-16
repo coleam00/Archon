@@ -6,7 +6,7 @@ export const runDeclarations = declareOperations({
   runStart: {
     resource: 'run',
     action: 'start',
-    permission: 'runStarter',
+    permission: 'identified',
     cli: {
       command: ['workflow', 'run'],
       // `archon workflow run <name>` stays the CLI's own launch until it moves onto the table.

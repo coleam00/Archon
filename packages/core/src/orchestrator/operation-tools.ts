@@ -34,6 +34,8 @@ function getLog(): ReturnType<typeof createLogger> {
 const MAY_USE: { readonly [P in OperationPermission]: string } = {
   anyone: 'Anyone may use it.',
   runStarter: 'Refused unless the user started the run or is an admin.',
+  identified:
+    'Any identified user may use it; continuing (adopting or superseding) a run is refused unless the user started that run or is an admin.',
   admin: 'Only the operator or an admin may use it.',
 };
 

@@ -210,10 +210,14 @@ export interface OperationHttp {
  * - `runStarter`: the starter of the run it acts on, or an admin. Only the engine knows whose
  *   run it is, so its own check refuses (`assertMayAct`) and the entry lists `not_permitted`
  *   among the codes `run` returns; the table decides nothing a second time.
+ * - `identified`: anyone the install identifies, for an operation that starts a run. Continuing
+ *   a run (adopting or superseding it) needs that run's starter or an admin. As for
+ *   `runStarter`, `run` refuses (an unidentified caller, or another user's run) and lists
+ *   `not_permitted`.
  * - `admin`: the operator or an admin. `invokeOperation` checks it before the input is read,
  *   so `run` never sees a caller who may not and lists no `not_permitted` among its codes.
  */
-export type OperationPermission = 'anyone' | 'runStarter' | 'admin';
+export type OperationPermission = 'anyone' | 'runStarter' | 'identified' | 'admin';
 
 /** What the table reads to check an `admin` entry's caller; `operationOver` adds it to its deps. */
 export interface PermissionDeps {
@@ -311,14 +315,16 @@ const admitters: { readonly [P in OperationPermission]: Admitter<P> } = {
   anyone: async () => undefined,
   // The engine refuses who did not start the run (`assertMayAct`).
   runStarter: async () => undefined,
+  // `run` refuses an unidentified caller, and the engine another user's run it continues.
+  identified: async () => undefined,
   // A caller who cannot be looked up throws `UserLookupFailedError`: a failure, not a refusal.
   admin: async (deps, actor, declaration) =>
     (await adminMay(actor, deps.roleOf)) ? undefined : adminOnlyRefusal(declaration),
 };
 
 /**
- * Whether the refusals fit the declared permission: only a `runStarter` entry's `run` returns
- * `not_permitted`, from the engine's check, and it must list it. An `admin` entry is refused
+ * Whether the refusals fit the declared permission: only a `runStarter` or `identified` entry's
+ * `run` returns `not_permitted`, from its own check, and it must list it. An `admin` entry is refused
  * by the table before `run`, with `not_permitted` from its set; an `anyone` entry refuses no
  * one.
  */
@@ -327,11 +333,11 @@ type PermissionRefusals<
   R extends Refusal,
   Code,
 > = 'not_permitted' extends Code
-  ? P extends 'runStarter'
+  ? P extends 'runStarter' | 'identified'
     ? unknown
-    : 'only a runStarter entry lists not_permitted: the table refuses for an admin entry'
-  : P extends 'runStarter'
-    ? 'a runStarter entry lists not_permitted: the engine refuses who did not start the run'
+    : 'only a runStarter or identified entry lists not_permitted: the table refuses for an admin entry'
+  : P extends 'runStarter' | 'identified'
+    ? 'a runStarter or identified entry lists not_permitted: its run refuses who may not'
     : P extends 'admin'
       ? NotPermittedRefusal extends R
         ? unknown
