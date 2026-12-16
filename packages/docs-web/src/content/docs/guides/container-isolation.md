@@ -51,9 +51,9 @@ The overlay's upper layer **is** the diff by overlayfs construction, so computin
 ## Running
 
 ```bash
-# Register the folder + run in a container in one go
-cd /path/to/ops-root
-bun run cli workflow run my-workflow --folder --container "reorganize the invoices"
+# Register the folder once, then run in a container
+bun run cli project add --path /path/to/ops-root --folder
+bun run cli workflow run --workflow my-workflow --project ops-root --container --message "reorganize the invoices"
 ```
 
 You'll see the container come up, nodes execute inside it, and — when the run finishes with changes — a **write-back wait**: an [attention wait](/reference/workflow-language/#attention-waits) that the engine raises itself, carrying the change summary and two choices, `apply` and `discard`:

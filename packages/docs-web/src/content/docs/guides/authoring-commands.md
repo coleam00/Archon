@@ -642,7 +642,7 @@ Extract:
 
 ## Testing Your Command
 
-1. **Run it manually**: `bun run cli workflow run {workflow} "test input"`
+1. **Run it manually**: `bun run cli workflow run --workflow {workflow} --project {project} --message "test input"`
 2. **Check artifact output**: Does it contain everything needed?
 3. **Simulate next step**: Can another agent work from just the artifact?
 4. **Edge cases**: What happens with bad input? Missing files?

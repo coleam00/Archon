@@ -302,7 +302,7 @@ model is Pi's inner `<vendor>/<model>` reference, such as
 binding such as `--model large=pi/minimax/MiniMax-M3`.
 
 ```bash
-archon workflow run archon-ship --branch fix/x "..." --config .archon/config.free.yaml
+archon workflow run --workflow archon-ship --project <project> --branch fix/x --message "..." --config .archon/config.free.yaml
 ```
 
 Notes:

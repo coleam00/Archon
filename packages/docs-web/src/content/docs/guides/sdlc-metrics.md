@@ -20,12 +20,12 @@ Two workflows record them. Neither holds state; each reads its pull requests aga
 `archon-metrics-prs` records one window per run: the pull requests opened, merged or closed and the issues built or merged in the last seven days, or since `--input since=<date or Nd>`. The engine keeps the latest record per metric and subject, so the records of older pull requests and issues stand. A node's output is capped at 64 MiB, which every record of a long history exceeds. To record an install's history for the first time, run one slice at a time, about three days each on an install that built many issues a day, and use a shorter slice if a run fails on the output cap:
 
 ```bash
-archon workflow run archon-metrics-prs --input since=2026-01-01 --input until=2026-01-04
+archon workflow run --workflow archon-metrics-prs --project my-app --input since=2026-01-01 --input until=2026-01-04
 ```
 
 ```bash
-archon workflow run archon-metrics-prs
-archon workflow run archon-metrics-test-value --input since=7d
+archon workflow run --workflow archon-metrics-prs --project my-app
+archon workflow run --workflow archon-metrics-test-value --project my-app --input since=7d
 ```
 
 The pack installs no binding. The `metrics-prs` and `metrics-test-value` bindings that [`archon pack bindings sdlc`](/reference/cli/#pack-bindings) writes refresh the records on a schedule, with `overlap: skip`; the test-value binding judges the last day's merges.
@@ -124,7 +124,7 @@ Given `lines_since`, `archon-metrics-prs` also records the lines each factory pu
 A test file is one under a `__tests__`, `test`, `tests` or `spec` directory, or named `*.test.*`, `*.spec.*`, `*_test.*`, `*_spec.*` or `test_*`. Lines are counted from the patches the forge's `pr.files` reports, one read per pull request, so the window sets the cost. A pull request with a file the forge reports without a patch, such as a binary or a very large diff, is listed in `lines_skipped` and counts in neither. The records are evidence and gate nothing. The test-to-production ratio across a pack change is the two values divided, on each side of the cut:
 
 ```bash
-archon workflow run archon-metrics-prs --input lines_since=30d
+archon workflow run --workflow archon-metrics-prs --project my-app --input lines_since=30d
 archon metrics sdlc.test_lines_added --compare <when this checkout picked up a pack change>
 archon metrics sdlc.production_lines_added --compare <when this checkout picked up a pack change>
 ```

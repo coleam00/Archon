@@ -434,8 +434,8 @@ curl -X POST http://localhost:3090/api/run/resume \
 Resumes the run from where it left off, skipping already-completed nodes. The body is
 `{ "run": "<run-id>" }`, or `{ "project", "item", "all"? }` to resume an item's failed or
 paused run. Equivalent to `archon workflow resume --run <run-id>` from the CLI; both reach the
-same `runResume` operation. Plain `archon workflow run <name>` invocations never resume
-implicitly.
+same `runResume` operation. A start, `archon workflow run` or `POST /api/run/start`, never
+resumes implicitly.
 
 A refused resume leaves the run unchanged and says why:
 

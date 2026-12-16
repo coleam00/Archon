@@ -484,7 +484,7 @@ to generate a meaningful summary.
 curl -d "Hello from Archon" ntfy.sh/YOUR_TOPIC_NAME
 
 # Run one of your workflows that includes the notify node
-bun run cli workflow run my-workflow "Review PR #123"
+bun run cli workflow run --workflow my-workflow --project my-app --message "Review PR #123"
 ```
 
 ## MCP vs allowed_tools/denied_tools vs hooks

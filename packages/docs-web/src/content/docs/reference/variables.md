@@ -85,15 +85,15 @@ projects can derive the same one — two no-remote local repos both called `api`
 projects whose display names slugify identically. Registration keeps them apart: a new project
 whose segment is taken registers under the first free suffixed name, such as `_local/api-2` or
 `my-app-2`. A second clone of an already-registered remote is refused; use worktrees for
-parallel checkouts. To start a fresh run in a separate clone under the existing project's
-identity and storage, use:
+parallel checkouts. A run started for the existing project works in its registered checkout
+or a worktree cut from it, whatever directory you start it from:
 
 ```bash
-archon workflow run archon-investigate --project owner/repo --cwd /other/clone --no-worktree
+archon workflow run --workflow archon-investigate --project owner/repo
 ```
 
-Find the registered name or ID with `archon project list`. `--no-worktree` executes in the
-clone; isolated execution uses the registered checkout. See [workflow run](/reference/cli/#workflow-run-name-message).
+Find the registered name or ID with `archon project list`. `--no-worktree` runs in the
+registered checkout, not in a separate clone. See [workflow run](/reference/cli/#workflow-run).
 
 Inspect the run with `archon workflow get <full-run-id>`, or run `archon workflow runs`
 from the registered checkout. From the separate clone, `workflow runs` falls back to
