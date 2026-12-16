@@ -22,6 +22,7 @@ import { rulingOperationEntries } from './ruling-operations';
 import { landingOperationEntries } from './landing-operations';
 import { linkOperationEntries } from './link-operations';
 import { holdOperationEntries } from './hold-operations';
+import { nodeSessionOperationEntries } from './node-session-operations';
 import type { AnyOperation, TableDeps } from './operation';
 import type { OperatorDeclarations, OperatorOperationName } from './operator-declarations';
 import { triggerOperationEntries } from './trigger-operations';
@@ -49,6 +50,7 @@ export const operatorOperations = operatorTable({
   ...triggerOperationEntries,
   ...runOperationEntries,
   ...runCleanupOperationEntries,
+  ...nodeSessionOperationEntries,
   ...itemConfigOperationEntries,
   ...itemOperationEntries,
   ...itemRecordOperationEntries,

@@ -1305,13 +1305,15 @@ A node with `context: fresh` skips persistence (and in-run threading). The expli
 
 ### Clearing memory
 
+Resetting a workflow's saved sessions is the `nodeSessionReset` operator operation, the same on every surface:
+
 | Surface | Command |
 | --- | --- |
-| Chat | `/workflow reset-sessions <workflow-name> [<node-id>]` (scoped to current conversation) |
-| CLI | `archon workflow reset-sessions <workflow-name> [--scope <key>] [--node <id>] [--yes]` |
-| REST | `DELETE /api/workflows/{name}/node-sessions?scope=<key>&node=<id>` |
+| CLI | `archon workflow reset-sessions --workflow <name> (--scope <key> \| --all-scopes) [--node <id>]` |
+| HTTP | `POST /api/node-session/reset` with `{ workflow, scope \| allScopes: true, node? }` |
+| Chat | Ask the assistant: it is told the conversation's id as the scope, and resets through the `nodeSessionReset` tool when its provider runs Archon's tools in process. `/workflow reset-sessions` replies with the CLI command, this conversation's id filled in |
 
-Cross-scope resets are guarded so a dropped scope can't silently wipe every conversation's memory: the CLI requires `--yes` when `--scope` is omitted, and REST requires `?confirm=all-scopes`. When conversations are private to their owner (web auth enabled, or `ARCHON_WEB_AUTH_HEADER` set), REST refuses the cross-scope reset with `403`, and `scope` must name an existing conversation: a web or CLI conversation must be one you own, while a chat or forge conversation (Slack, GitHub) keeps its platform's own access model and needs no ownership. Chat always scopes automatically to the current conversation.
+The scope of a conversation's sessions is the conversation's id. The input names exactly one of `scope` and `allScopes`, so a dropped scope can't silently wipe every conversation's memory. When conversations are private to their owner (web auth enabled, or `ARCHON_WEB_AUTH_HEADER` set), only the operator (the CLI) may reset every scope, and a signed-in user's `scope` must name a conversation they may reach: a web or CLI conversation must be one they own, while a chat or forge conversation (Slack, GitHub) keeps its platform's own access model and needs no ownership. See [`workflow reset-sessions`](/reference/cli/#workflow-reset-sessions).
 
 ### Cost caveat
 

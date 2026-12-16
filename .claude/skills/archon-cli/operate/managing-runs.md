@@ -71,7 +71,7 @@ For reusable alternate setups, prefer a config layer instead of long flag lists
 | Read one item by its ref, as the list shows it | `archon workflow attention --ref <ref> --json` |
 | Answer an attention wait or an ask by its ref | `archon workflow answer --ref <ref> [--choose <id>... \| --recommended] [--text <t>] [--as <name>] --json` |
 | Withdraw an ask a completed run left (it has no `run`) | `archon workflow withdraw --ref <ref>` |
-| End a stalled turn on a running run, keep the run | `archon workflow end-turn <run-id>` |
+| End a stalled turn on a running run, keep the run | `archon workflow end-turn --run <run-id>` (or `--project <p> --item <key>`) |
 | Pause a running run before its next node (it keeps its slot and item) | `archon workflow pause --run <run-id>` (or `--project <p> --item <key>`) |
 | Stop a running run (its live owner first), or a queued one before it starts | `archon workflow cancel --run <run-id>` (or `--project <p> --item <key>`) |
 | Mark paused/failed/orphaned run cancelled | `archon workflow abandon --run <run-id>` (or `--project <p> --item <key> [--all]`) |
@@ -312,13 +312,13 @@ nothing. Set the limit in global or repository config; a run config file refuses
 - **Stop the one process** an open call names, when only that command hangs. The node
   continues with its work intact, so prefer this over `end-turn`, which discards the
   turn's unfinished work.
-- **`archon workflow end-turn <run-id>`** when the stalled work is done or useless and
+- **`archon workflow end-turn --run <run-id>`** when the stalled work is done or useless and
   the rest of the run is worth keeping. It records a request; the live owner checks
   about every ten seconds and ends that turn if the same stall is still there. The
   attempt fails as `timeout`, and the node's retry policy decides what happens next.
   By default that is a fresh attempt, which can stall the same way. Exit `0` means the
   request was recorded, not acted on: follow with `workflow wait <run-id>`. It refuses
-  a run that is not `running` or has nothing stalled.
+  (exit 2, with a `refusal.code`) a run that is not `running` or has nothing stalled.
 - **`cancel`** when the whole run should stop.
 - **`resume`** refuses a running run whose owner still answers, which a stalled run's
   does. Use it once the run has failed or paused, for example after an ended turn

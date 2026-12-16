@@ -204,16 +204,20 @@ export interface OperationHttp {
 /**
  * Who may use an operation. Everyone who reaches the install may read; the operator's own
  * side (the CLI, a workflow node) may do everything; a signed-in user may act on a run they
- * started, or on anything as an admin; what has no starter needs an admin.
+ * started, or on anything as an admin; on a conversation they may reach; what has neither
+ * needs an admin.
  *
  * - `anyone`: everyone who reaches the install. Nothing is checked.
  * - `runStarter`: the starter of the run it acts on, or an admin. Only the engine knows whose
  *   run it is, so its own check refuses (`assertMayAct`) and the entry lists `not_permitted`
  *   among the codes `run` returns; the table decides nothing a second time.
+ * - `conversationAccess`: whoever may reach the conversation it names, as a conversation route
+ *   decides (`conversationVisibilityOf`). Only the input names the conversation, so `run`
+ *   checks it and lists `not_permitted` among its codes, as a `runStarter` entry does.
  * - `admin`: the operator or an admin. `invokeOperation` checks it before the input is read,
  *   so `run` never sees a caller who may not and lists no `not_permitted` among its codes.
  */
-export type OperationPermission = 'anyone' | 'runStarter' | 'admin';
+export type OperationPermission = 'anyone' | 'runStarter' | 'conversationAccess' | 'admin';
 
 /** What the table reads to check an `admin` entry's caller; `operationOver` adds it to its deps. */
 export interface PermissionDeps {
@@ -311,27 +315,32 @@ const admitters: { readonly [P in OperationPermission]: Admitter<P> } = {
   anyone: async () => undefined,
   // The engine refuses who did not start the run (`assertMayAct`).
   runStarter: async () => undefined,
+  // `run` refuses who may not reach the conversation its input names.
+  conversationAccess: async () => undefined,
   // A caller who cannot be looked up throws `UserLookupFailedError`: a failure, not a refusal.
   admin: async (deps, actor, declaration) =>
     (await adminMay(actor, deps.roleOf)) ? undefined : adminOnlyRefusal(declaration),
 };
 
+/** The permissions whose check is the entry's own `run`, which lists `not_permitted`. */
+type CheckedInRun = 'runStarter' | 'conversationAccess';
+
 /**
- * Whether the refusals fit the declared permission: only a `runStarter` entry's `run` returns
- * `not_permitted`, from the engine's check, and it must list it. An `admin` entry is refused
- * by the table before `run`, with `not_permitted` from its set; an `anyone` entry refuses no
- * one.
+ * Whether the refusals fit the declared permission: only an entry whose `run` checks the
+ * caller (a `runStarter` or `conversationAccess` entry) returns `not_permitted`, and it must
+ * list it. An `admin` entry is refused by the table before `run`, with `not_permitted` from
+ * its set; an `anyone` entry refuses no one.
  */
 type PermissionRefusals<
   P extends OperationPermission,
   R extends Refusal,
   Code,
 > = 'not_permitted' extends Code
-  ? P extends 'runStarter'
+  ? P extends CheckedInRun
     ? unknown
-    : 'only a runStarter entry lists not_permitted: the table refuses for an admin entry'
-  : P extends 'runStarter'
-    ? 'a runStarter entry lists not_permitted: the engine refuses who did not start the run'
+    : 'only a runStarter or conversationAccess entry lists not_permitted: the table refuses for an admin entry'
+  : P extends CheckedInRun
+    ? 'a runStarter or conversationAccess entry lists not_permitted: its run refuses who may not'
     : P extends 'admin'
       ? NotPermittedRefusal extends R
         ? unknown

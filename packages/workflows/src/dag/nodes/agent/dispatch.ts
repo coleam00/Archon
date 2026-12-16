@@ -433,7 +433,7 @@ async function reportLookupFailed(
   await safeSendMessage(
     ctx.platform,
     ctx.conversationId,
-    `⚠️ Could not load the persisted session for node \`${node.id}\` — it will run without prior context. Session continuity may be broken; if this recurs, check server logs or run \`${spellWorkflowCommand(ctx.platform, `reset-sessions ${scope.workflowName}`)}\`.`,
+    `⚠️ Could not load the persisted session for node \`${node.id}\` — it will run without prior context. Session continuity may be broken; if this recurs, check server logs or run \`${spellWorkflowCommand(ctx.platform, `reset-sessions --workflow ${scope.workflowName} --scope ${scope.key}`)}\`.`,
     { workflowId: ctx.workflowRun.id, nodeName: node.id }
   );
 }

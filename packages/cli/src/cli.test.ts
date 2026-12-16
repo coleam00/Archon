@@ -617,23 +617,19 @@ describe('workflow answer flag rejection and command discovery', () => {
     }
   });
 
-  it('routes end-turn to its run lookup', async () => {
-    const result = await invoke(['end-turn', 'missing-run', '--json']);
-    expect(result.status).toBe(1);
+  it('routes end-turn through the operator table, by run', async () => {
+    const result = await invoke(['end-turn', '--run', 'missing-run', '--json']);
+    expect(result.status).toBe(2);
     expect(JSON.parse(result.stdout)).toMatchObject({
       ok: false,
-      action: 'end_turn',
-      error: 'not_found',
+      refusal: { code: 'unknown_run' },
     });
   });
 
-  it('requires a run ID for end-turn', async () => {
-    const result = await invoke(['end-turn', '--json']);
+  it('refuses the old positional end-turn form', async () => {
+    const result = await invoke(['end-turn', 'missing-run', '--json']);
     expect(result.status).toBe(1);
-    expect(JSON.parse(result.stdout)).toMatchObject({
-      ok: false,
-      error: 'Usage: archon workflow end-turn <run-id>',
-    });
+    expect(result.stdout).toContain('archon workflow end-turn [--run <run-id>]');
   });
 
   it('advertises every workflow dispatch route and no others', async () => {
@@ -2298,11 +2294,6 @@ describe('workflow run flag conflicts', () => {
 
 describe('workflow argument refusals', () => {
   const cases: [string, string[], string][] = [
-    [
-      'extra reset-sessions positionals',
-      ['reset-sessions', 'wf', 'planner'],
-      'unexpected positional argument(s): planner',
-    ],
     [
       'a non-positive wait timeout',
       ['wait', 'some-run-id', '--timeout', '0'],

@@ -3281,13 +3281,26 @@ warnings are in the run's `cleanupWarnings` array.
 ### `workflow end-turn`
 
 Record a request to end the stalled tools or reported background work named by a
-running run's `stalled_tool_calls.calls` advisory.
+running run's `stalled_tool_calls.calls` advisory. The run keeps running.
 
 ```bash
-archon workflow end-turn <run-id>
-archon workflow end-turn <run-id> --json
+archon workflow end-turn --run <run-id> [--json]
+archon workflow end-turn --project <project> --item <key> [--json]
+archon workflow end-turn --data-file <path|-> [--json]
 archon workflow wait <run-id> --json
 ```
+
+`workflow end-turn` is an operator operation: the CLI, the HTTP API
+([`POST /api/run/end-turn`](/reference/api/)), chat's `runEndTurn` tool and the Web console's
+"End the run's stalled turns" action reach the same `runEndTurn` entry, take the same input and
+give the same result and refusals. It takes no positional and no `--chat-project-id`. `--run`
+takes the run's full id; a prefix names no run. With `--project <project> --item <key>`, it acts
+on the [item's](#items) one running run with a stalled turn. `--data-file` takes the same input
+as JSON: `{ "run" }` or `{ "project", "item" }`, optionally with `stalls`, the
+`[{ "streamId", "toolCallId", "raisedAt" }]` you saw in attention. A request that names `stalls`
+is refused when the run's stalls are no longer exactly those, so a stall that appeared since is
+not ended unseen. Only the user who started the run, or an admin, may end its turn; the CLI acts
+as the operator.
 
 Before a result, open tools and reported background work remain running when silent. After
 `workflows.toolCallAttentionMs` without progress (30 minutes by default), a `stalled` item in
@@ -3317,13 +3330,28 @@ Use `workflow wait <run-id>` to inspect attention or the terminal result; it can
 return the same advisory while recovery is pending. An `owner_lost` result requires
 operator recovery of the run's ownership. The CLI itself kills nothing and does not cancel the run or answer a pause.
 
-Exit `1` refuses an unknown run, any run outside `running` (including paused runs),
-no stalled work, or unreadable attention. `--json` prints
-`{ ok: true, runId, action: "end_turn", requestRecorded: true, nodes }`, or
-`{ ok: false, runId, action: "end_turn", error }` with `error` one of `not_found`,
-`not_running`, `nothing_stalled`, and `unreadable_attention`. Thrown failures use the
-same failure envelope with the error message; `runId` is the resolved id, or the
-supplied argument if resolution failed.
+Under `--json` a recorded request prints
+`{ "ok": true, "runs": [{ "runId", "workflowName", "nodes" }] }`, `nodes` naming each node whose
+stalled turn it ends.
+
+A refusal exits `2` and records nothing. Under `--json` it prints
+`{ "ok": false, "refusal": { "code", "message", ... } }`; branch on `code`, never on the
+message.
+
+| `code` | Meaning |
+| --- | --- |
+| `unknown_run`, `unknown_project`, `unknown_item` | Nothing has the run, project or item named. |
+| `project_ambiguous` | Several projects share the name; `candidates` lists each `{ id, name }`, to name one by ID. |
+| `item_unreadable` | A run of the item does not read; `runIds` names it. Name the run by `--run`. |
+| `no_run`, `several_runs` | The item has no running run with a stalled turn, or several; `runs` lists the item's runs, or the matching ones. |
+| `not_permitted` | Only the user who started the run, or an admin, may end its turn. |
+| `not_running` | The run is not running (a paused run included), or stopped before the request was written. |
+| `nothing_stalled` | The run has no stalled tool or background work to end. |
+| `unreadable_attention` | The run's record of its stalls cannot be read. |
+| `stalls_changed` | The request named `stalls` the run no longer has exactly. Review them and confirm again. |
+| `input_invalid` | The input names neither one run nor one item, or its `stalls` are malformed. |
+
+A usage error, such as a positional run id, exits `1`.
 
 ### `workflow wake`
 
@@ -3482,16 +3510,36 @@ it, every PostgreSQL run's files are listed, and `--yes` removes them.
 
 ### `workflow reset-sessions`
 
-Delete a workflow's persisted per-node AI sessions: the cross-run memory kept by nodes that opt in with `persist_session` (or workflow-level `persist_sessions: true`) or `context: same`. Use it when a workflow should forget its earlier conversation. A `context: same` node's sessions are scoped `item:<item_id>`, and its `--node` id is the node's path (`<group>.<node>` inside a `loop_group`).
+Delete a workflow's persisted per-node AI sessions: the cross-run memory kept by nodes that opt in with `persist_session` (or workflow-level `persist_sessions: true`) or `context: same`. Use it when a workflow should forget its earlier conversation. A `persist_session` node's sessions are scoped by the conversation the runs started from; a `context: same` node's are scoped `item:<item_id>`, and its `--node` id is the node's path (`<group>.<node>` inside a `loop_group`).
 
 ```bash
-archon workflow reset-sessions <workflow-name> --scope <key>      # one scope: a conversation UUID, or item:<item_id>
-archon workflow reset-sessions <workflow-name> --yes              # every scope
-archon workflow reset-sessions <workflow-name> --node <id> --yes  # one node, every scope
-archon workflow reset-sessions <workflow-name> --scope <key> --json
+archon workflow reset-sessions --workflow <name> --scope <key>             # one scope: a conversation id, or item:<item_id>
+archon workflow reset-sessions --workflow <name> --all-scopes              # every scope
+archon workflow reset-sessions --workflow <name> --node <id> --all-scopes  # one node, every scope
+archon workflow reset-sessions --workflow <name> --scope <key> --json
 ```
 
-Without `--scope` the command deletes across every scope, and it refuses unless you pass `--yes`; there is no interactive prompt. `--json` prints `{ workflow, deleted, scope, node }`, with `null` for an omitted filter. Extra positional arguments are rejected rather than reinterpreted; filter by node with `--node <id>`.
+`workflow reset-sessions` is an operator operation: the CLI, the HTTP API
+([`POST /api/node-session/reset`](/reference/api/)) and chat's `nodeSessionReset` tool reach the
+same `nodeSessionReset` entry, take the same input and give the same result and refusals. It
+takes no positional. The input names exactly one of `--scope <key>` and `--all-scopes`, so a
+dropped scope never widens to every scope; there is no interactive prompt. `--data-file` takes
+the same input as JSON: `{ "workflow", "scope" | "allScopes": true, "node"? }`.
+
+Under `--json` it prints `{ "ok": true, "workflow", "scope", "node", "deleted" }`, with `null`
+for every scope or every node. Where [conversations are private](/reference/security/#adapter-authorization)
+(web auth on, or `ARCHON_WEB_AUTH_HEADER` set), a signed-in user of the HTTP API or chat may
+reset only a scope that is a conversation they may reach, and nobody but the operator may reset
+every scope; the CLI is always the operator.
+
+A refusal exits `2` and deletes nothing. Under `--json` it prints
+`{ "ok": false, "refusal": { "code", "message" } }`.
+
+| `code` | Meaning |
+| --- | --- |
+| `input_invalid` | The input names neither one scope nor every scope, or both. |
+| `not_permitted` | While conversations are private: the caller is not signed in, or asked for every scope. |
+| `unknown_scope` | While conversations are private: no conversation the caller may reach has the scope's id. |
 
 ### `workflow event emit`
 
