@@ -54,6 +54,25 @@ test('standard branch admission omits unrelated tracked files', async () => {
   });
 });
 
+test('a regular file named .archon retains the full snapshot', async () => {
+  await git(['checkout', '-q', 'adopted']);
+  await writeFile(join(root, '.archon'), 'plain file');
+  await prepareBranch(async snapshot => {
+    expect(await readFile(join(snapshot, '.archon'), 'utf8')).toBe('plain file');
+    expect(await readFile(join(snapshot, 'model.txt'), 'utf8')).toBe('provider-b');
+  });
+});
+
+test('a gitlink named .archon retains the full snapshot', async () => {
+  await git(['checkout', '-q', 'adopted']);
+  await mkdir(join(root, '.archon'));
+  const commit = (await git(['rev-parse', 'HEAD'])).trim();
+  await git(['update-index', '--add', '--cacheinfo', '160000', commit, '.archon']);
+  await prepareBranch(async snapshot => {
+    expect(await readFile(join(snapshot, 'model.txt'), 'utf8')).toBe('provider-b');
+  });
+});
+
 test('the adopted config can name a command folder outside .archon', async () => {
   await addDefinitions('commands:\n  folder: custom\n');
   await mkdir(join(root, 'custom'));

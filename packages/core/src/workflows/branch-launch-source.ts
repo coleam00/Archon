@@ -12,7 +12,8 @@ async function canExportArchonDirectory(repo: string, commit: string): Promise<b
     ['ls-tree', '-rz', commit, '--', '.archon', PLUGIN_MANIFEST_FILE],
     { cwd: repo, maxBuffer: 256 * 1024 * 1024 }
   );
-  if (!stdout) return false;
+  // A file or gitlink named .archon has no descendants in the recursive tree listing.
+  if (!stdout.includes('\t.archon/')) return false;
   return !stdout
     .split('\0')
     .some(entry => entry.startsWith('120000 ') || entry.endsWith(`\t${PLUGIN_MANIFEST_FILE}`));
