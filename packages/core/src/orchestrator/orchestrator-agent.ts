@@ -47,6 +47,7 @@ import {
 } from './chat-context';
 import { dispatchOrchestratorWorkflow, handleWorkflowRunCommand } from './workflow-dispatch';
 import { chatWriters } from './chat-writers';
+import { MODEL_SURFACES } from '../operations/model-surfaces';
 
 /** A message whose sender is known, or who has none by design. */
 type MessageContext = HandleMessageContext & { readonly actor: StartActor };
@@ -579,7 +580,12 @@ function attachNativeTools(
           return null;
         },
       }),
-      ...operationTools(operatorOperations, context.operatorDeps, context.actor, 'chat_tool'),
+      ...operationTools(
+        operatorOperations,
+        context.operatorDeps,
+        context.actor,
+        MODEL_SURFACES.chat
+      ),
     ];
   }
   return { pendingLaunch };

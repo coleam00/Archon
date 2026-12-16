@@ -16,6 +16,7 @@
     "./db/*": "./src/db/*.ts",
     "./operations": "./src/operations/index.ts",
     "./operations/*": "./src/operations/*.ts",
+    "./orchestrator/operation-tools": "./src/orchestrator/operation-tools.ts",
     "./workflows": "./src/workflows/index.ts",
     "./workflows/*": "./src/workflows/*.ts",
     "./isolation-store": "./src/db/isolation-environments.ts",

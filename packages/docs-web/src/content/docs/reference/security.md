@@ -209,8 +209,9 @@ grants nothing beyond what the operator may already do. Treat it as a credential
   signing in, its holder passes the API gate on the operator operations, the attention queue
   and `/mcp`, and may do there everything the operator may, including creating or revoking
   other tokens. Conversation, message and credential routes still need a signed-in user.
-- Only the operator or an admin creates, lists or revokes tokens, and never through chat, whose
-  tool results go to the model.
+- Only the operator or an admin creates, lists or revokes tokens, and never through chat or MCP,
+  whose tool results go to the model.
+- `/mcp` takes nothing but a token: every MCP call acts as the operator the token names.
 - Archon stores only the SHA-256 hash of a token and never logs a token. The token is shown once,
   when it is created.
 - If a token leaks, revoke it with `archon operator-token revoke --id <id>`. Its next request is

@@ -1,7 +1,7 @@
 /**
  * The operator token operations' conformance fixtures: every surface (core called directly, the
- * CLI, HTTP, chat) runs them through its own transport, from `runOperatorConformance`. Who may
- * manage tokens is the table's admin check, proven for every admin entry by
+ * CLI, HTTP, chat, MCP) runs them through its own transport, from `runOperatorConformance`. Who
+ * may manage tokens is the table's admin check, proven for every admin entry by
  * `operator-permissions.conformance`; that a token names its caller over HTTP is the HTTP
  * surface's `callNamed`, which every fixture recording a declared name runs through. A token
  * the list and revoke cases need is created through the store, so they run on every surface.

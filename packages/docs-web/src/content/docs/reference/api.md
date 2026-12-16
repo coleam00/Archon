@@ -1027,8 +1027,8 @@ token is not read, so a proxy's own credential can sit beside it on another head
 These are the operations `archon operator-token create`, `list` and `revoke` call, and only the
 operator or an admin may call them. A refusal answers `{ error, refusal: { code, message } }`:
 403 for `not_permitted`; 404 for `unknown_token` (no live token has the id); 400 for
-`input_invalid` and, when the chat agent asks to create one, `surface_unsupported` (a chat keeps
-the token in its transcript and sends it to the model).
+`input_invalid` and, when a chat agent or an MCP client asks to create one, `surface_unsupported`
+(the token would stay in a model's transcript).
 
 A request with an unknown or revoked token is refused with **401** before any route runs, on
 every install. **503** means the token could not be looked up.
@@ -1042,6 +1042,17 @@ on the operator operations (every `/api/<resource>/<action>` route the
 `/api/runs/attention`, `/api/runs/attention/stream` and `/mcp`. Every other route, including
 conversations, messages and credentials, answers 401 to a token: sign in for those. See
 [Security](/reference/security/#operator-tokens) for what a token lets its holder do.
+
+### MCP
+
+| Method | Path | Description |
+|--------|------|-------------|
+| POST | `/mcp` | The MCP server (Streamable HTTP, protocol revision 2026-07-28, stateless, with a fallback for clients that send `initialize`): the `attention_*` tools, `operate` and the `archon-attention` skill |
+
+`/mcp` takes only an operator token: a request without one, including a signed-in or
+proxy-identified user's, is refused with **401** and `WWW-Authenticate: Bearer`. It is not in
+the OpenAPI document. [Work attention from an MCP client](/guides/mcp-connector/) says how to
+connect Claude Code, Codex and claude.ai.
 
 ---
 

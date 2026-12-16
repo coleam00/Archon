@@ -15,11 +15,12 @@ import {
   type OrchestratorDispatch,
 } from '../routes/api-message-dispatch';
 import { registerOperatorOperationRoutes } from '../routes/api.operator-operations';
+import { registerMcpRoute } from '../mcp/mcp-route';
 import type { RunAttentionRouteDeps } from '../routes/api.run-attention';
 import { serverOperatorDeps } from './operator-deps';
 
 export interface OperatorRoutes {
-  /** Registers an HTTP route for every operator operation. */
+  /** Registers an HTTP route for every operator operation, and the MCP server at `/mcp`. */
   register(app: OpenAPIHono): void;
   /** Web chat's dispatch into the orchestrator, whose chat tools run the operations. */
   dispatch(webAdapter: WebAdapter, lockManager: ConversationLockManager): OrchestratorDispatch;
@@ -29,7 +30,10 @@ export interface OperatorRoutes {
 
 export function operatorRoutes(deps: OperatorDeps): OperatorRoutes {
   return {
-    register: app => registerOperatorOperationRoutes(app, deps),
+    register: app => {
+      registerOperatorOperationRoutes(app, deps);
+      registerMcpRoute(app, deps);
+    },
     dispatch: (webAdapter, lockManager) =>
       createOrchestratorDispatch(webAdapter, lockManager, deps),
     attention: { queue: deps.queue, operations: deps.operations },
