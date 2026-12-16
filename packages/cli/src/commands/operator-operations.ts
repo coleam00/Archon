@@ -17,6 +17,7 @@ import {
 import { deleteProject } from '@archon/core/operations/project-delete';
 import * as namedCredentials from '@archon/core/db/named-credentials';
 import { renameCodebase } from '@archon/core/db/codebases';
+import * as operatorTokens from '@archon/core/db/operator-tokens';
 import { FileStoreUnsupportedError } from '@archon/workflows/file-store';
 import {
   drainFailureReasons,
@@ -85,6 +86,7 @@ import { LINK_OPERATION_TEXT } from './link-operation-text';
 import { NODE_SESSION_OPERATION_TEXT } from './node-session-operation-text';
 import { RULING_OPERATION_TEXT } from './ruling-operation-text';
 import { LANDING_OPERATION_TEXT } from './landing-operation-text';
+import { OPERATOR_TOKEN_OPERATION_TEXT } from './operator-token-operation-text';
 import { getArchonVersion } from './version';
 
 /** The parsed flags of one invocation, as the CLI's `parseArgs` gives them. */
@@ -143,6 +145,7 @@ export const OPERATOR_TEXT: OperationTexts<OperatorOperations> = {
   ...RULING_OPERATION_TEXT,
   ...LANDING_OPERATION_TEXT,
   ...LINK_OPERATION_TEXT,
+  ...OPERATOR_TOKEN_OPERATION_TEXT,
 };
 
 const string = (value: unknown): string | undefined =>
@@ -486,6 +489,7 @@ export async function cliOperatorDeps(
     itemRecords: { store: host.deps.store },
     landings: { store: host.deps.store },
     links: { store: host.deps.store },
+    operatorTokens,
     ...(await cliInstallDeps()),
     // A retry's starts are prepared here, before the operation reads them back.
     ...triggerRetryDeps(host, startedHere(host, 'trigger_retry')),

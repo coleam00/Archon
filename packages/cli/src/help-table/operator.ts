@@ -9,6 +9,12 @@ export const operatorHelp: HelpGroup = {
       spec: 'user <list|role|link>',
       description: 'List users, link identities and manage roles as the operator',
     },
+    operationEntry(
+      'operatorTokenCreate',
+      'Create a named operator token for HTTP and MCP callers; it is shown only once'
+    ),
+    operationEntry('operatorTokenList', 'List the live operator tokens by id and name'),
+    operationEntry('operatorTokenRevoke', 'Revoke an operator token; its next request is refused'),
     {
       command: 'project',
       subcommand: 'list',

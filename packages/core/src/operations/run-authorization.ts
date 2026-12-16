@@ -7,6 +7,7 @@ import { z } from 'zod';
 import type { RecordSurface } from '@archon/workflows/schemas/record-surface';
 import type { ConversationVisibility } from '../db/conversation-visibility';
 import type { UserRole } from '../schemas/user';
+import { installOperatorId } from './operator-identity';
 
 /**
  * Who acts on a run. `declared` is the name an operator-side answerer gave for itself
@@ -61,11 +62,16 @@ export function executionUserIdOf(actor: StartActor): string | undefined {
   return actor.kind === 'user' ? actor.userId : undefined;
 }
 
-/** Who an answer by `actor` is recorded as coming from, when the actor says. */
+/**
+ * Who an answer, claim or item fact by `actor` is recorded as coming from. The operator with no
+ * declared name (the CLI without `--as`, HTTP without an operator token on an install without
+ * web login) is the install operator, by the rule a run start uses (`installOperatorId`:
+ * `ARCHON_USER_ID`, else `$USER`), else `operator`. Undefined for a caller nobody identified.
+ */
 export function answererOf(actor: RunActor): AttentionAnswerer | undefined {
   switch (actor.kind) {
     case 'operator':
-      return actor.declared === undefined ? undefined : { declared: actor.declared };
+      return { declared: actor.declared ?? installOperatorId(process.env) ?? 'operator' };
     case 'user':
       return { userId: actor.userId };
     case 'unidentified':

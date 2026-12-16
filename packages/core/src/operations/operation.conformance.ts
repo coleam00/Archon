@@ -42,6 +42,7 @@ import {
   type TableDeps,
 } from './operation';
 import { projectConformance } from './project-operations.conformance';
+import { operatorTokenConformance } from './operator-token-operations.conformance';
 import { permissionConformance } from './operator-permissions.conformance';
 import type { OperatorDeps, OperatorOperationName } from './operator-operations';
 import { runOperationsConformance } from './run-operations.conformance';
@@ -59,9 +60,8 @@ export type SurfaceOutcome = { ok: true; result: unknown } | { ok: false; refusa
  * A surface under test: it carries `input` to operation `name` through its own transport,
  * as the operator. A surface that can also carry a signed-in user (`callAs`, named by the
  * user's `web` platform identity) runs the fixtures that judge who asks; the CLI cannot, as
- * it always acts as the operator. A surface whose operator can declare a name (`callNamed`,
- * the CLI's `--as`) runs the fixtures that need one; HTTP cannot, as its operator names
- * nobody.
+ * it always acts as the operator. A surface whose operator can declare a name (`callNamed`:
+ * the CLI's `--as`, an operator token over HTTP) runs the fixtures that need one.
  */
 export interface OperationSurface<Name extends string> {
   call(name: Name, input: Record<string, unknown>): Promise<SurfaceOutcome>;
@@ -99,6 +99,11 @@ export interface ConformanceHost extends ConformanceInstall {
   namesOperator: boolean;
   /** The surface's `callNamed`; it throws on a surface whose operator cannot name itself. */
   callNamed: NonNullable<OperationSurface<OperatorOperationName>['callNamed']>;
+  /**
+   * Whether what the surface answers goes into a model's transcript, as a chat's tool results
+   * do, so an operation that answers with a secret refuses there.
+   */
+  transcribed: boolean;
 }
 
 const CONFORMANCE_HOST_ID = 'conformance-host';
@@ -133,6 +138,7 @@ const FIXTURES: readonly ((host: ConformanceHost) => void)[] = [
   homeBackupConformance,
   holdConformance,
   credentialConformance,
+  operatorTokenConformance,
   permissionConformance,
 ];
 
@@ -160,7 +166,8 @@ export function coreSurface<T extends OperationTable>(
  * `surface` names it in the test titles. `ownFixtures` are cases only this surface's transport
  * can carry, such as a caller named on an HTTP request; they run over the same install.
  * `signsIn` says whether the surface has `callAs`, and `namesOperator` whether it has
- * `callNamed`; the install refuses to open when either disagrees.
+ * `callNamed`; the install refuses to open when either disagrees. `transcribed` says whether
+ * its answers go into a model's transcript.
  */
 export function runOperatorConformance(
   surface: string,
@@ -168,7 +175,11 @@ export function runOperatorConformance(
     install: ConformanceInstall
   ) => OperationSurface<OperatorOperationName> | Promise<OperationSurface<OperatorOperationName>>,
   ownFixtures: readonly ((host: ConformanceHost) => void)[] = [],
-  { signsIn = false, namesOperator = false }: { signsIn?: boolean; namesOperator?: boolean } = {}
+  {
+    signsIn = false,
+    namesOperator = false,
+    transcribed = false,
+  }: { signsIn?: boolean; namesOperator?: boolean; transcribed?: boolean } = {}
 ): void {
   describe(`operator operations through ${surface}`, () => {
     let open: ConformanceHost | undefined;
@@ -197,6 +208,7 @@ export function runOperatorConformance(
       callAs: (webIdentity, name, input) => live().callAs(webIdentity, name, input),
       namesOperator,
       callNamed: (declared, name, input) => live().callNamed(declared, name, input),
+      transcribed,
       call: (name, input) => live().call(name, input),
     };
 
@@ -252,6 +264,7 @@ export function runOperatorConformance(
       );
       const { runRestartDeps } = await import('./run-restart-operation');
       const { runStartDeps } = await import('./run-start-operation');
+      const operatorTokens = await import('../db/operator-tokens');
       const store = createWorkflowStore();
       const records = createWorkflowHostStore();
       const workflowHost = createSqlWorkflowHost();
@@ -344,6 +357,7 @@ export function runOperatorConformance(
           storeKind: async () => 'sqlite',
           now: () => new Date(Date.UTC(2026, 0, 1) + 1000 * tick++),
         },
+        operatorTokens,
       };
       const connected = await connect({ home, deps, store, users: records.users });
       // Through JSON, so every surface is compared as it would be read on the wire.
@@ -374,6 +388,7 @@ export function runOperatorConformance(
           if (callNamed === undefined) throw new Error(`${surface}'s operator cannot name itself.`);
           return wire(callNamed.call(connected, declared, name, input));
         },
+        transcribed,
       };
     });
 
