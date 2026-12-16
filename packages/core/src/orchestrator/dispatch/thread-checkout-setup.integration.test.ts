@@ -1,3 +1,11 @@
+// @archon-test-isolated
+/**
+ * A thread's runs share its worktree, and its first start creates it detached: a second start
+ * typed while that worktree is still being set up waits for the setup, says so, and can be
+ * cancelled while it waits, and a project switch typed meanwhile keeps its binding. Real git,
+ * SQLite and engine. Chat has no command that operates a run, so the tests end and cancel runs
+ * through the operations every surface calls.
+ */
 import { expect, test } from 'bun:test';
 import { existsSync } from 'node:fs';
 import { mkdir, writeFile } from 'node:fs/promises';
