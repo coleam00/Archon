@@ -10,7 +10,7 @@
 import { formatAge } from '@archon/paths/duration';
 import type { AttentionQueueItem, RunAttentionQueueItem } from './attention-queue';
 import { limitCredentialLabel } from './attention-queue-item';
-import { credentialSwitchLine } from './credential-switch';
+import { credentialSwitchLine, storeCredentialLine } from './credential-switch';
 import { stoppedItemRef } from './attention-item-refs';
 import {
   CLI_WORKFLOW_SURFACE,
@@ -780,6 +780,7 @@ function usageLimitedStartLines(
   const on = credential === undefined ? '' : ` on ${limitCredentialLabel(credential)}`;
   return [
     `${workflow} queued on ${resource} (host ${hostId}) waits for ${item.provider}'s usage limit${on}, which resets ${item.resetAt}; run ${item.heldBy} waits for it`,
+    ...(credential?.source === 'native' ? [storeCredentialLine(credential.vendor)] : []),
     ...(to === undefined ? [] : [credentialSwitchLine(to.vendor, 'the next drain retries it')]),
     `the first drain after the reset decides it again in queue order; show it: archon trigger inspect ${requestId}`,
   ];

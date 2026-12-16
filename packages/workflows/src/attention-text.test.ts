@@ -288,3 +288,24 @@ test('a start a usage limit holds names the credential and the command that swit
     'credentialUse (on the CLI: `archon credential use --vendor anthropic --name <name>`) sets another anthropic default; the next drain retries it'
   );
 });
+
+test("a start held by a limit on the provider's own login says to store a credential first", () => {
+  const lines = attentionItemWithoutRunLines({
+    project: null,
+    priority: false,
+    revision: 1,
+    labels: {},
+    pausedAt: null,
+    kind: 'usage_limited_start',
+    ref: 'usage-limited:req-1',
+    start: { requestId: 'req-1', resource: 'repo', hostId: 'h1', workflow: 'deliver' },
+    ...limitFields({ provider: 'claude', credential: { vendor: 'anthropic', source: 'native' } }),
+    resetAt: '2026-12-16T18:00:00.000Z',
+    heldBy: 'run-1',
+  });
+  expect(lines[0]).toContain("on the provider's own anthropic login");
+  // credentialUse only names a stored credential, so the store step comes before the switch.
+  expect(lines[1]).toContain('archon ai key set anthropic --name <name>');
+  expect(lines[1]).toContain('archon ai login anthropic --name <name>');
+  expect(lines[2]).toContain('archon credential use --vendor anthropic --name <name>');
+});

@@ -31,3 +31,13 @@ export function credentialUseCommand(
 export function credentialSwitchLine(vendor: string, after: string): string {
   return `${CREDENTIAL_SWITCH_OPERATION} (on the CLI: \`${credentialUseCommand(vendor)}\`) sets another ${vendor} default; ${after}`;
 }
+
+/**
+ * The line that comes first when the limit ran out on the provider's own `vendor` login: a
+ * default can only name a stored credential, so one with usage left is stored before the
+ * switch. The `ai` commands are the CLI's own; a subscription login needs a vendor that
+ * offers one, and the CLI says which do when it refuses.
+ */
+export function storeCredentialLine(vendor: string): string {
+  return `it ran out on the provider's own ${vendor} login, which ${CREDENTIAL_SWITCH_OPERATION} cannot choose: first store a ${vendor} credential with usage left (on the CLI: \`echo "$KEY" | archon ai key set ${vendor} --name <name>\` for an API key, or \`archon ai login ${vendor} --name <name>\` for a subscription)`;
+}

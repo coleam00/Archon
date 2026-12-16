@@ -158,6 +158,29 @@ test('a limit is one per credential, names the credential that ran out and how t
   );
 });
 
+test("a limit on the provider's own login says to store a credential before switching", () => {
+  const item: Extract<AttentionQueueItem, { kind: 'usage_limit' }> = {
+    ...base,
+    labels: {},
+    kind: 'usage_limit',
+    ref: 'a',
+    run: { ...held, id: 'a', node: 'node-a' },
+    resetAt: '2026-11-27T10:00:00.000Z',
+    provider: 'claude',
+    credential: { vendor: 'anthropic', source: 'native' },
+    switchWith: { operation: 'credentialUse', vendor: 'anthropic' },
+  };
+  for (const text of [
+    attentionItemLines(item, 'full').join('\n'),
+    attentionListBlocks([item]).join('\n'),
+  ]) {
+    const store = text.indexOf('archon ai key set anthropic --name <name>');
+    expect(store).toBeGreaterThan(-1);
+    expect(text).toContain('archon ai login anthropic --name <name>');
+    expect(text.indexOf('archon credential use --vendor anthropic')).toBeGreaterThan(store);
+  }
+});
+
 test('an unreadable item, a failed run and a lost owner say which run and what shows more', () => {
   const more = 'archon workflow get run-1';
   const unreadable = (reason: 'paused_without_wait' | 'removed_approval_gate') =>
