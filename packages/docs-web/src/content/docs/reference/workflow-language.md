@@ -3127,25 +3127,23 @@ A `--input`, or a trigger binding's input (event-mapped ones included), may also
 the workflow's [pack settings](#pack-settings): it overrides the project's value for this one
 run, and is checked against the setting's type.
 
-One consequence worth knowing on **chat, the run route, and the console**: the surfaces that reuse a
-conversation. Invoking a workflow there when exactly one resumable run of it exists in that
-conversation normally *continues that run* rather than starting a new one, without any resume vocabulary
+One consequence worth knowing in **chat**, which reuses a conversation: invoking a workflow there
+when exactly one resumable run of it exists in that conversation normally *continues that run*
+rather than starting a new one, without any resume vocabulary
 (see [DAG Resume on Failure](#dag-resume-on-failure)). With more than one, it continues none and lists
 them so you can name one by id. New `inputs` values passed on such a call are
 **not applied**: the continued run keeps what it started with, and Archon says so, naming the
 values it ignored. To run fresh with different values, abandon the existing run first
-(`archon workflow abandon --run <id>`, or the run's controls in the Web UI) and invoke again. The CLI has no such implicit continuation: a plain
-`archon workflow run` always starts fresh, and `archon workflow resume --run <run-id>` takes no `--input`.
+(`archon workflow abandon --run <id>`, or the run's controls in the Web UI) and invoke again. A start
+through `runStart` (the console's launch, `POST /api/run/start`, chat's `runStart` tool) and a plain
+`archon workflow run` have no such implicit continuation: they always start fresh. Continue a paused
+or failed run with `runResume` (`archon workflow resume --run <run-id>`, which takes no `--input`).
 
-Adoption and supersede declarations are exceptions: if the dispatch would continue an existing run,
-or list several, Archon refuses the declaration before it resumes or lists any of them. The refusal
-names the existing runs and tells you to resume or abandon them first, or use a conversation with no
-open run. Beside one run the dispatch would only offer to resume, a failed run or one an operator
-paused, a declared start goes ahead as a fresh run without the resume / abandon / force choice, and
-leaves that run as it is. A failed run can itself be the declared target, since it is terminal; a
-paused one cannot, so beside it you declare a different terminal run.
-An accepted fresh supersede records the replaced run ID and `supersede` continuation mode on the
-new run. Adoption and supersede cannot be declared together.
+A start can instead declare that it continues an ended run: `--adopt` or `--supersedes` on the CLI,
+`adopt` or `supersedes` on `runStart`. An adoption continues the adopted run's checkout; a supersede
+records the new run as replacing it. Either records the continued run's ID and its continuation mode
+on the new run, and keeps the new run on the continued run's item. A paused run is not ended, so it
+cannot be the target: resume it instead. Adoption and supersede cannot be declared together.
 
 In chat (Slack, GitHub, Web UI), the assistant sees each workflow's declared
 inputs, asks you for missing required values in conversation, and passes them through its

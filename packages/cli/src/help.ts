@@ -104,8 +104,13 @@ function selectFlagsFor(selected: HelpEntry[]): FlagHelp[] {
         : []
     ),
   ];
+  // One flag, one row: a flag an operation and its command's own mode both take (`workflow run
+  // --branch`) is the first row naming it.
   const seen = new Set<string>();
-  return rows.filter(f => !seen.has(f.spec) && seen.add(f.spec));
+  return rows.filter(f => {
+    const key = flagsIn(f.spec).join(' ') || f.spec;
+    return !seen.has(key) && seen.add(key);
+  });
 }
 
 function selectExamplesFor(selected: HelpEntry[]): ExampleHelp[] {

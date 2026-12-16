@@ -1,0 +1,124 @@
+/**
+ * An operator's start (`runStart`): the receipt it writes. Like a restart's, it is one matched
+ * binding on this host, and the host that drains it prepares and admits it like any other
+ * resource start (`resource-start-host`): the drain is the only place a start is admitted.
+ */
+import { createHash, randomUUID } from 'node:crypto';
+import { execFileAsync } from '@archon/git';
+import type { JsonValue } from '@archon/workflows/output-ref';
+import {
+  OPERATOR_START_BINDING_ID,
+  OPERATOR_START_SOURCE_ACTOR,
+  type CheckoutHandoff,
+  type ResourceStartBindingIntent,
+  type SourceReceiptAcceptance,
+  withCheckoutFrom,
+} from '@archon/workflows/schemas/resource-start';
+import type { StartOverrides } from '@archon/workflows/schemas/start-overrides';
+import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
+import type { IWorkflowStore } from '@archon/workflows/store';
+import { resolveWorkflowAdoption } from '../operations/workflow-adoption';
+import type { Codebase } from '../schemas/codebase';
+import type { IWorkflowHostStore } from './host-store';
+
+/** What an operator's start records, once its project, caller and continuation are resolved. */
+export interface OperatorStart {
+  hostId: string;
+  runAsUserId: string;
+  /** The project's checkout: where the start reads its workflows and works. */
+  cwd: string;
+  workflowName: string;
+  inputs: Record<string, JsonValue>;
+  isolation: ResourceStartBindingIntent['launch']['isolation'];
+  itemKey: string | undefined;
+  /** The checkout an adoption continues, when the adopted run left one. */
+  checkoutFrom: CheckoutHandoff | undefined;
+  startOverrides: StartOverrides;
+}
+
+/** The receipt that starts `start`: one matched binding, queued behind its resource's slot. */
+export function operatorStart(start: OperatorStart): SourceReceiptAcceptance {
+  const id = randomUUID();
+  const binding: ResourceStartBindingIntent = {
+    bindingId: OPERATOR_START_BINDING_ID,
+    bindingRevision: null,
+    hostId: start.hostId,
+    runAsUserId: start.runAsUserId,
+    // A declared `workflow.resource` still wins at preparation.
+    resource: start.workflowName,
+    overlap: 'queue',
+    launch: {
+      cwd: start.cwd,
+      workflowName: start.workflowName,
+      inputs: start.inputs,
+      isolation: start.isolation,
+    },
+    startOverrides: start.startOverrides,
+  };
+  return {
+    receipt: {
+      id,
+      sourceInstanceId: OPERATOR_START_SOURCE_ACTOR,
+      deliveryId: null,
+      contentDigest: createHash('sha256').update(id).digest('hex'),
+      receivedAt: new Date().toISOString(),
+      occurredAt: null,
+      sourceActor: { source: OPERATOR_START_SOURCE_ACTOR, id },
+      ...(start.itemKey === undefined ? {} : { itemKey: start.itemKey }),
+    },
+    outcome: 'matched',
+    // An older binary reads no hand-off, so the launch names its branch for it.
+    bindings: [withCheckoutFrom(binding, start.checkoutFrom)],
+  };
+}
+
+/**
+ * Where an adoption of `run` works, by the lane adoption resolves (`resolveWorkflowAdoption`,
+ * which refuses with `WorkflowAdoptionError`): in place for a run that ran in place, a fresh
+ * worktree for one that released a clean worktree, else the run's checkout handed on at its
+ * branch's tip, which the drain's `continue` lane takes up as a restart's hand-off is.
+ */
+export async function adoptionCheckout(
+  deps: {
+    store: Pick<IWorkflowStore, 'getWorkflowRun'>;
+    isolation: Pick<IWorkflowHostStore['isolation'], 'findLatestByCodebaseAndWorkingPath'>;
+  },
+  run: WorkflowRun,
+  codebase: Pick<Codebase, 'id' | 'default_cwd' | 'kind'>
+): Promise<
+  { isolation: OperatorStart['isolation']; checkoutFrom?: CheckoutHandoff } | { refused: string }
+> {
+  const { lane } = await resolveWorkflowAdoption({
+    adoptedRunId: run.id,
+    deps: {
+      getRun: id => deps.store.getWorkflowRun(id),
+      findEnvironmentByPath: (...args) =>
+        deps.isolation.findLatestByCodebaseAndWorkingPath(...args),
+    },
+    codebaseId: codebase.id,
+    codebasePath: codebase.default_cwd,
+    codebaseKind: codebase.kind,
+  });
+  if (lane.kind === 'in-place') return { isolation: { kind: 'in-place' } };
+  if (lane.kind === 'fresh-worktree') return { isolation: { kind: 'default' } };
+  const branch =
+    lane.kind === 'reuse-worktree' ? lane.environment.branch_name : lane.taskBranch.branch;
+  let commit: string;
+  try {
+    commit = (
+      await execFileAsync(
+        'git',
+        ['-C', codebase.default_cwd, 'rev-parse', '--verify', `refs/heads/${branch}^{commit}`],
+        { timeout: 10000 }
+      )
+    ).stdout.trim();
+  } catch (error) {
+    return {
+      refused: `Branch '${branch}' of run '${run.id}' could not be read: ${(error as Error).message}`,
+    };
+  }
+  return {
+    isolation: { kind: 'worktree', branch },
+    checkoutFrom: { runId: run.id, branch, commit },
+  };
+}

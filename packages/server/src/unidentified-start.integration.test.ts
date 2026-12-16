@@ -220,7 +220,6 @@ test('the web routes that can start work answer 503 and leave no row and no uplo
     ['/api/conversations', { message: 'hello' }],
     ['/api/conversations/web-1/message', upload({ message: 'hello' })],
     ['/api/conversations/web-1/message', { message: '/help' }],
-    ['/api/workflows/proof/run', upload({ conversationId: 'web-1', message: 'hello' })],
   ] as const;
   for (const [path, body] of requests) {
     const response = await post(path, body);

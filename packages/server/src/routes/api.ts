@@ -59,7 +59,6 @@ import { registerOperatorOperationRoutes } from './api.operator-operations';
 import { registerRunCleanupRoutes, registerRunControlRoutes } from './api.run-control';
 import { registerUserAiPrefsRoutes } from './api.user-ai-prefs';
 import { registerWebPushRoutes } from './api.web-push';
-import { registerWorkflowRunLaunchRoute } from './api.workflow-run-launch';
 import { registerDashboardRunsRoute, registerWorkflowRunReadRoutes } from './api.workflow-runs';
 import { registerWorkflowListRoute } from './api.workflows';
 import type { AppCommit } from './schemas/system.schemas';
@@ -174,7 +173,6 @@ export function registerApiRoutes(
   });
 
   registerWorkflowListRoute(app);
-  registerWorkflowRunLaunchRoute(app, { dispatchToOrchestrator });
   registerRunAttentionRoutes(app, operatorDeps);
   registerOperatorOperationRoutes(app, operatorDeps);
   registerItemRoutes(app);

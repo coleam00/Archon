@@ -3,6 +3,90 @@ import { declareOperations } from '../operation-names';
 import { RUN_TARGET_SCOPE } from './scopes';
 
 export const runDeclarations = declareOperations({
+  runStart: {
+    resource: 'run',
+    action: 'start',
+    permission: 'runStarter',
+    cli: {
+      command: ['workflow', 'run'],
+      // `archon workflow run <name>` stays the CLI's own launch until it moves onto the table.
+      selectedBy: 'workflow',
+      input: {
+        workflow: {
+          kind: 'string',
+          value: '<name>',
+          description: 'The workflow to start, by name',
+          required: true,
+        },
+        project: {
+          kind: 'string',
+          value: '<project>',
+          description: 'The project to start it in, by id, name or key',
+          required: true,
+        },
+        item: {
+          kind: 'string',
+          value: '<key>',
+          description: 'The item the run is on',
+        },
+        message: {
+          kind: 'string',
+          value: '<text>',
+          description: "The run's message, its $ARGUMENTS",
+        },
+        model: {
+          kind: 'pairs',
+          value: '<tier|@alias=model>',
+          description: 'Rebind a tier or @alias for this run; repeatable',
+        },
+        configFromRun: {
+          kind: 'string',
+          value: '<run-id>',
+          description: 'Run on the config the run with this id, or id prefix, started with',
+        },
+        branch: {
+          kind: 'string',
+          value: '<name>',
+          description: 'Work in a worktree on this branch, reusing its checkout when one exists',
+        },
+        from: {
+          kind: 'string',
+          value: '<ref>',
+          description: "Cut the run's worktree from this branch or commit",
+        },
+        base: {
+          kind: 'string',
+          value: '<branch>',
+          description: "Cut the run's worktree from, and read its workflows on, this base branch",
+        },
+        noWorktree: {
+          kind: 'boolean',
+          description: "Run in the project's checkout, without a worktree",
+        },
+        adopt: {
+          kind: 'string',
+          value: '<run-id>',
+          description: "Continue an ended run's checkout, by id or id prefix in the project",
+        },
+        supersedes: {
+          kind: 'string',
+          value: '<run-id>',
+          description: 'Record the run as replacing an ended run, by id or id prefix',
+        },
+        conversation: {
+          kind: 'string',
+          value: '<id>',
+          description: "The run's conversation id, to correlate it with the caller's own",
+        },
+      },
+    },
+    http: {
+      method: 'post',
+      summary:
+        'Start a workflow run in a project: recorded as a start the host admits, queues or refuses; answers with the run once admitted',
+      failure: 'Failed to start the run',
+    },
+  },
   runCancel: {
     resource: 'run',
     action: 'cancel',

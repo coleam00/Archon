@@ -44,11 +44,13 @@ import {
 } from '@archon/core/operations/operator-operations';
 import { triggerRetryDeps } from '@archon/core/operations/trigger-operations';
 import { runRestartDeps } from '@archon/core/operations/run-restart-operation';
+import { runStartDeps } from '@archon/core/operations/run-start-operation';
 import { defaultTriggerHost } from '@archon/core/workflows/trigger-host';
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
 import type { IWorkflowStore } from '@archon/workflows/store';
 import type { SourceReceiptAcceptance } from '@archon/workflows/schemas/resource-start';
 import { cliActor } from '../utils/calling-node';
+import { cliRunAsUser } from '../utils/cli-run-as';
 import { readDataFile } from '../utils/data-file';
 import { startWrittenStarts } from '../utils/workflow-host';
 import { writeJsonLine } from '../utils/stdout';
@@ -384,7 +386,7 @@ export async function cliInstallDeps(): Promise<HomeBackupDeps & PermissionDeps>
  */
 function startedHere(
   host: WorkflowHost,
-  operation: 'trigger_retry' | 'run_restart'
+  operation: 'trigger_retry' | 'run_restart' | 'run_start'
 ): (written: readonly SourceReceiptAcceptance[]) => Promise<void> {
   return async written => {
     const failures = await startWrittenStarts(host, written);
@@ -442,6 +444,12 @@ export async function cliOperatorDeps(
     ...runRestartDeps(host, {
       hostId: defaultTriggerHost().hostId,
       started: startedHere(host, 'run_restart'),
+    }),
+    // A start is recorded and prepared here as a restart is, and runs as the CLI's user.
+    ...runStartDeps(host, {
+      hostId: defaultTriggerHost().hostId,
+      started: startedHere(host, 'run_start'),
+      runAs: async () => (await cliRunAsUser(host.records.users)).runAsUserId,
     }),
   };
 }

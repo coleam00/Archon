@@ -262,9 +262,9 @@ export type StoppedLimit = z.infer<typeof stoppedLimitSchema>;
  * Why a start was refused before launch. At the hand-off a run's end or settled asks make:
  * the checkout could not be handed on (`checkout_refused`), a mapped input named nothing
  * (`inputs_unmapped`), or the items it links to could not be read or hold no such link
- * (`link_refused`). In preparation: the cause when the engine types it
- * (`no_default_provider`, `file_setting_missing`), else the stage that failed, as the
- * binding's `error` stores it. Never the exception text, which can hold secret values.
+ * (`link_refused`). In preparation: the cause when the engine types it (`no_default_provider`,
+ * `file_setting_missing`, `workflow_unknown`, `inputs_missing`), else the stage that failed,
+ * as the binding's `error` stores it. Never the exception text, which can hold secret values.
  */
 export const startRefusalReasonSchema = z.enum([
   'checkout_refused',
@@ -272,6 +272,8 @@ export const startRefusalReasonSchema = z.enum([
   'link_refused',
   'no_default_provider',
   'file_setting_missing',
+  'workflow_unknown',
+  'inputs_missing',
   'run_as_user_failed',
   'run_configuration_failed',
   'launch_preparation_failed',
@@ -609,7 +611,7 @@ export const runDispatchMetadataSchema = z.object({
    */
   inputs_resolved: z.literal(true).optional(),
   /**
-   * Names of the inputs the run was supplied with (`--input`, the run route's `inputs`, a
+   * Names of the inputs the run was supplied with (`--input`, `runStart`'s `inputs`, a
    * parent's `with:`), as opposed to the pack settings and declared defaults `inputs` also
    * holds. A re-run restores only these, so an unsupplied input keeps taking its default.
    * Absent on rows from older builds.

@@ -21,7 +21,7 @@ describe('workflowRunCommand — requires: [github] gate', () => {
 
   beforeEach(async () => {
     consoleSpy = spyOn(console, 'log').mockImplementation(() => {});
-    // Deterministic CLI identity (resolveCliUserId reads ARCHON_USER_ID).
+    // Deterministic CLI identity (installOperatorId reads ARCHON_USER_ID).
     priorArchonUserId = process.env.ARCHON_USER_ID;
     process.env.ARCHON_USER_ID = 'cli-tester';
 
@@ -174,7 +174,7 @@ describe('workflowRunCommand — requires: [github] gate', () => {
     });
     (isPerUserGitHubEnabled as ReturnType<typeof mock>).mockReturnValueOnce(true);
 
-    // No resolvable CLI identity → resolveCliUserId() returns null → treated as
+    // No resolvable CLI identity → installOperatorId() returns null → treated as
     // "not connected" (fail closed). Clear every identity source for this test.
     const savedUser = process.env.USER;
     const savedUsername = process.env.USERNAME;

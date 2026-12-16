@@ -40,7 +40,7 @@ import { createRegisteredWorktree, type RegisteredWorktreeInput } from './regist
  * continues on the hand-off's branch, so admission keys it by that branch and two never
  * work in it at once. A read-only stage gets its own checkout on a generated branch cut at
  * the hand-off's commit, so checks run beside each other and cannot move the branch. A start
- * that already knows its lane (`recorded`, a restart's: `restartLaunchFields`) takes that one.
+ * that already knows its lane (`recorded`, from its continuation: `startLaunchFields`) takes that one.
  */
 export function handoffIsolation(
   handoff: CheckoutHandoff,

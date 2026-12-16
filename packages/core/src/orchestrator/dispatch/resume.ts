@@ -15,7 +15,6 @@ import { startRunLiveOwner } from '../../services/run-live-owner';
 import { createWorkflowDeps } from '../../workflows/store-adapter';
 import { getLog } from '../agent-log';
 import { formatResumableRunState } from './resume-prompt';
-import { refuseStart } from '../../operations/workflow/launch-outcome';
 import { runDetached } from './detached-run';
 import type { DispatchScope } from './scope';
 
@@ -64,7 +63,6 @@ export async function continueResume(scope: DispatchScope, input: ResumeInput): 
   try {
     const admission = await admitResume(scope, input, engine, resumeOwner.lease);
     if (admission === undefined) return;
-    scope.options?.reportLaunch?.({ started: true, runId: resumableRun.id });
     const settled = runDetached({
       platform: scope.platform,
       conversationId: scope.conversationId,
@@ -92,19 +90,10 @@ async function admitResume(
   engine: InProcessWorkflowEngine,
   lease: RunOwnerLease
 ): Promise<WorkflowResumeAdmission | undefined> {
-  const { platform, conversationId, conversation, codebase, userId, options } = scope;
+  const { platform, conversationId, conversation, codebase, userId } = scope;
   const { workflow, resumableRun } = input;
   try {
-    if (options?.runConfig) {
-      await refuseStart(
-        scope,
-        'continuation_refused',
-        'This command would resume an existing run, so a new run config cannot be applied. ' +
-          'Resume without config, or force a fresh run.'
-      );
-      return undefined;
-    }
-    await noticeIgnoredOverrides(scope, workflow, resumableRun);
+    await noticeIgnoredInputs(scope, workflow, resumableRun);
     return await engine.resume({
       platform,
       conversationId,
@@ -134,57 +123,28 @@ async function admitResume(
 }
 
 /**
- * A resume replays the inputs and model bindings stamped on its own row; values
- * supplied on THIS call cannot reach it (the row already exists, so the executor's
- * stamp never fires). Say so rather than accepting them and quietly running
- * something else.
+ * A resume replays the inputs stamped on its own row; values supplied on THIS call cannot
+ * reach it (the row already exists, so the executor's stamp never fires). Say so rather
+ * than accepting them and quietly running something else.
  */
-async function noticeIgnoredOverrides(
+async function noticeIgnoredInputs(
   { platform, conversationId, options }: DispatchScope,
   workflow: ResolvedWorkflow,
   resumableRun: WorkflowRun
 ): Promise<void> {
-  const resumeStateLabel = formatResumableRunState(resumableRun.status);
-  const abandon = spellRunCommand(platform, 'abandon', resumableRun.id);
-  const suppliedModelBindingNames = [
-    ...Object.keys(options?.modelOverrides?.tiers ?? {}),
-    ...Object.keys(options?.modelOverrides?.aliases ?? {}),
-  ].sort();
-  if (options?.inputs && Object.keys(options.inputs).length > 0) {
-    const ignored = Object.keys(options.inputs).sort().join(', ');
-    getLog().info(
-      {
-        workflowName: workflow.name,
-        resumableRunId: resumableRun.id,
-        ignoredKeys: ignored,
-      },
-      'orchestrator.resume_ignored_supplied_inputs'
-    );
-    await platform.sendMessage(
-      conversationId,
-      `▶️ Resuming the ${resumeStateLabel} run of **${workflow.name}** (\`${resumableRun.id}\`), which ` +
-        `keeps the inputs it started with — the values you supplied now (${ignored}) were ` +
-        'not applied. To run fresh with them instead, abandon that run first ' +
-        `(\`${abandon}\`) and re-invoke.`
-    );
-  }
-  if (suppliedModelBindingNames.length > 0) {
-    getLog().info(
-      {
-        workflowName: workflow.name,
-        resumableRunId: resumableRun.id,
-        ignoredBindings: suppliedModelBindingNames,
-      },
-      'orchestrator.resume_ignored_model_bindings'
-    );
-    await platform.sendMessage(
-      conversationId,
-      `▶️ Resuming the ${resumeStateLabel} run of **${workflow.name}** (\`${resumableRun.id}\`), which ` +
-        'keeps the model bindings it started with — the bindings you supplied now ' +
-        `(${suppliedModelBindingNames.join(', ')}) were not applied. To run fresh with them ` +
-        `instead, abandon that run first (\`${abandon}\`) and re-invoke.`
-    );
-  }
+  if (!options?.inputs || Object.keys(options.inputs).length === 0) return;
+  const ignored = Object.keys(options.inputs).sort().join(', ');
+  getLog().info(
+    { workflowName: workflow.name, resumableRunId: resumableRun.id, ignoredKeys: ignored },
+    'orchestrator.resume_ignored_supplied_inputs'
+  );
+  await platform.sendMessage(
+    conversationId,
+    `▶️ Resuming the ${formatResumableRunState(resumableRun.status)} run of **${workflow.name}** (\`${resumableRun.id}\`), which ` +
+      `keeps the inputs it started with — the values you supplied now (${ignored}) were ` +
+      'not applied. To run fresh with them instead, abandon that run first ' +
+      `(\`${spellRunCommand(platform, 'abandon', resumableRun.id)}\`) and re-invoke.`
+  );
 }
 
 /** Tell the user why the run could not be resumed here, or rethrow what is not a refusal. */
@@ -216,9 +176,8 @@ async function reportRefusedResume(
     deferredInputError && scope.options?.inputs && Object.keys(scope.options.inputs).length > 0
       ? `\n\nAlso note: ${deferredInputError.message}`
       : '';
-  await refuseStart(
-    scope,
-    'continuation_refused',
+  await scope.platform.sendMessage(
+    scope.conversationId,
     chatResumeRefusalText(refusal, workflow.name) + deferredNote
   );
 }

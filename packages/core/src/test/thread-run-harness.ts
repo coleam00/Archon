@@ -138,11 +138,8 @@ function threadPlatform(sent: Sent[]): IPlatformAdapter {
 
 export interface Thread {
   sent: Sent[];
-  /**
-   * Type `text` in the thread, as `userId` when given, adopting `adoptRunId` when given, as
-   * the run route declares it; resolves once it was handled.
-   */
-  type: (text: string, options?: { userId?: string; adoptRunId?: string }) => Promise<void>;
+  /** Type `text` in the thread, as `userId` when given; resolves once it was handled. */
+  type: (text: string, options?: { userId?: string }) => Promise<void>;
   /** Every run the thread's messages started or continued, settled. */
   settled: () => Promise<void>;
   userId: string;
@@ -168,7 +165,6 @@ export async function openThread(): Promise<Thread> {
           await handleMessage(platform, THREAD, text, {
             operatorDeps,
             actor: { kind: 'user', userId: options.userId ?? userId },
-            ...(options.adoptRunId ? { workflowAdoptRunId: options.adoptRunId } : {}),
             // As the chat host passes them: a thread's runs share the thread's checkout.
             isolationHints: { workflowType: 'thread', workflowId: THREAD },
             onRunDetached: ({ settled }) => detached.push(settled),

@@ -1,0 +1,504 @@
+/**
+ * The start operation: start a workflow run in a project, the one way an operator (a person in
+ * the console, or their agent over HTTP or chat) starts a run. It is the implementation of its
+ * declaration in `./operator-declarations`, joined to the table through `./run-operations`.
+ *
+ * Core writes the start as a receipt (`operatorStart`), as `runRestart` writes a restart; the
+ * surface's `started` hook has its host drain it, and the drain admits, queues or refuses it
+ * like every other start, then the operation reads the outcome back. Core spawns nothing.
+ */
+import { parseRunModelAssignments } from '@archon/workflows/model-validation';
+import { jsonValueSchema } from '@archon/workflows/output-ref';
+import { bindingRefusalSchema } from '@archon/workflows/schemas/binding-refusal';
+import type {
+  ResourceStartBindingIntent,
+  SourceReceiptAcceptance,
+} from '@archon/workflows/schemas/resource-start';
+import type { StartOverrides } from '@archon/workflows/schemas/start-overrides';
+import { itemKeySchema, type WorkflowRun } from '@archon/workflows/schemas/workflow-run';
+import type { StartReceiptInspection } from '@archon/workflows/resource-start-store';
+import type { IWorkflowStore } from '@archon/workflows/store';
+import { z } from 'zod';
+import { parseWorkflowRunConfig } from '../config/run-config';
+import type { Codebase } from '../schemas/codebase';
+import type { WorkflowHost } from '../workflows/host-store';
+import { adoptionCheckout, operatorStart, type OperatorStart } from '../workflows/operator-start';
+import { resolveProjectRun } from '../workflows/run-id';
+import { INLINE_RUN_CONFIG_SOURCE } from '../workflows/start-configuration';
+import { attentionStartSchema } from './attention-operations';
+import { inputInvalidRefusalSchema, operationOver, refusalSet } from './operation';
+import { operatorDeclarations } from './operator-declarations';
+import {
+  notPermittedRefusal,
+  notPermittedRefusalSchema,
+  requireStartActor,
+  RunActionForbiddenError,
+  type NotPermittedRefusal,
+  type RunActor,
+} from './run-authorization';
+import {
+  projectAmbiguousRefusalSchema,
+  projectTargetRefusalKinds,
+  resolveTargetProject,
+  unknownProjectRefusal,
+  unknownProjectRefusalSchema,
+  type RunTargetDeps,
+} from './run-target';
+import { readStartBack, type RefusedStart } from './start-read-back';
+import { WorkflowAdoptionError } from './workflow-adoption';
+import {
+  resolveRunContinuation,
+  WorkflowContinuationError,
+  type ResolvedRunContinuation,
+} from './workflow-continuation';
+import type { WorkflowOperations } from './workflow-operations';
+
+/** An operator actor: the operator's own side, which names no user. */
+type OperatorActor = Extract<RunActor, { kind: 'operator' }>;
+
+/** What `runStart` reads and writes, beside the project lookup. */
+export interface RunStartDeps extends RunTargetDeps {
+  /** The engine's rule for who may act on a run, asked of the run a start continues. */
+  operations: Pick<WorkflowOperations, 'assertRunActionAllowed'>;
+  runStart: {
+    store: Pick<
+      IWorkflowStore,
+      | 'acceptStartReceipt'
+      | 'getStartReceipt'
+      | 'getWorkflowRun'
+      | 'findWorkflowRunsByIdPrefix'
+      | 'getItem'
+    >;
+    codebases: Pick<WorkflowHost['records']['codebases'], 'getCodebase'>;
+    isolation: Pick<WorkflowHost['records']['isolation'], 'findLatestByCodebaseAndWorkingPath'>;
+    /** The host the start is recorded for: the one this surface drains. */
+    hostId: string;
+    /** How the surface starts the start it wrote, before the operation reads it back. */
+    started(written: readonly SourceReceiptAcceptance[]): Promise<void>;
+    /**
+     * The user an operator's start runs as: the install operator user the host finds or
+     * creates. A signed-in user's start runs as that user, without asking.
+     */
+    runAs(actor: OperatorActor): Promise<string>;
+  };
+}
+
+/** The deps over `host`, starting what a start writes on host `hostId` with `started`. */
+export function runStartDeps(
+  host: Pick<WorkflowHost, 'deps' | 'records'>,
+  surface: Pick<RunStartDeps['runStart'], 'hostId' | 'started' | 'runAs'>
+): Pick<RunStartDeps, 'runStart'> {
+  return {
+    runStart: {
+      store: host.deps.store,
+      codebases: host.records.codebases,
+      isolation: host.records.isolation,
+      ...surface,
+    },
+  };
+}
+
+/** The `name=spec` rebindings of `model`, as `--model` takes them. */
+function modelAssignments(model: Record<string, string>): string[] {
+  return Object.entries(model).map(([name, spec]) => `${name}=${spec}`);
+}
+
+/** An input that fails `check`, as the zod issue `input_invalid` reports. */
+function checked<T>(check: (value: T) => unknown) {
+  return (value: T, ctx: z.RefinementCtx): void => {
+    try {
+      check(value);
+    } catch (error) {
+      ctx.addIssue({ code: 'custom', message: (error as Error).message });
+    }
+  };
+}
+
+export const runStartInputSchema = z
+  .strictObject({
+    workflow: z.string().min(1),
+    project: z.string().min(1),
+    item: itemKeySchema.optional(),
+    message: z.string().optional(),
+    /** Values for the workflow's declared inputs; a file's input is sent as its content. */
+    inputs: z.record(z.string(), jsonValueSchema).optional(),
+    /** A sparse run config layer, as a `--config` file would hold it. */
+    config: z
+      .record(z.string(), z.unknown())
+      .superRefine(checked(raw => parseWorkflowRunConfig(raw, INLINE_RUN_CONFIG_SOURCE)))
+      .optional(),
+    configFromRun: z.string().min(1).optional(),
+    /** Tier or `@alias` rebindings, `name: model`. */
+    model: z
+      .record(z.string(), z.string())
+      .superRefine(checked(model => parseRunModelAssignments(modelAssignments(model))))
+      .optional(),
+    branch: z.string().min(1).optional(),
+    from: z.string().min(1).optional(),
+    base: z.string().min(1).optional(),
+    noWorktree: z.boolean().optional(),
+    adopt: z.string().min(1).optional(),
+    supersedes: z.string().min(1).optional(),
+    conversation: z.string().min(1).optional(),
+  })
+  .superRefine((input, ctx) => {
+    const refuse = (message: string) => ctx.addIssue({ code: 'custom', message });
+    if (input.config !== undefined && input.configFromRun !== undefined)
+      refuse('Name a config or a run to take it from (configFromRun), not both.');
+    if (input.adopt !== undefined && input.supersedes !== undefined)
+      refuse('Adopt a run or supersede one, not both.');
+    const checkout = (['branch', 'from', 'base'] as const).filter(key => input[key] !== undefined);
+    if (input.noWorktree && checkout.length > 0)
+      refuse(`${checkout.join(', ')} names a worktree, which noWorktree runs without.`);
+    // Adoption takes the adopted run's checkout, so a checkout choice beside it would be dropped.
+    if (input.adopt !== undefined && (checkout.length > 0 || input.noWorktree))
+      refuse(
+        "adopt works in the adopted run's checkout; it takes no branch, from, base or noWorktree."
+      );
+  });
+export type RunStartInput = z.infer<typeof runStartInputSchema>;
+
+/**
+ * Where a start asks to work, from its checkout inputs: in the project's checkout
+ * (`noWorktree`), a worktree on `branch`, cut from `from` or on the base `base`, or where the
+ * workflow and project decide (`default`). The drain reconciles it with the workflow's pin
+ * and the project's kind (`resolveBindingIsolation`).
+ */
+export function startIsolation(
+  input: Pick<RunStartInput, 'branch' | 'from' | 'base' | 'noWorktree'>
+): ResourceStartBindingIntent['launch']['isolation'] {
+  if (input.noWorktree) return { kind: 'in-place' };
+  const { branch, from, base } = input;
+  if (branch === undefined && from === undefined && base === undefined) return { kind: 'default' };
+  return {
+    kind: 'worktree',
+    ...(branch === undefined ? {} : { branch }),
+    ...(from === undefined ? {} : { fromBranch: from }),
+    ...(base === undefined ? {} : { baseOverride: base }),
+  };
+}
+
+/**
+ * A start written and read back: `status` is where its start stands (`pending` while no
+ * drain of its host has prepared it), and `runId` the run it admitted or queued, else null.
+ */
+export const runStartResultSchema = z.object({
+  receiptId: z.string(),
+  workflowName: z.string(),
+  status: z.enum(['admitted', 'queued', 'pending']),
+  runId: z.string().nullable(),
+  start: attentionStartSchema,
+});
+export type RunStarted = z.infer<typeof runStartResultSchema>;
+
+export const runStartRefusalSchema = z.discriminatedUnion('code', [
+  unknownProjectRefusalSchema,
+  projectAmbiguousRefusalSchema,
+  notPermittedRefusalSchema,
+  /** The project has no such workflow, or its definition does not load. */
+  z.object({ code: z.literal('unknown_workflow'), message: z.string(), receiptId: z.string() }),
+  /** Required inputs had no value; `inputs` names them. */
+  z.object({
+    code: z.literal('missing_inputs'),
+    message: z.string(),
+    receiptId: z.string(),
+    inputs: z.array(z.string()),
+  }),
+  /** `configFromRun` names no run in the project, or several. */
+  z.object({ code: z.literal('unknown_run'), message: z.string() }),
+  /** The run `adopt` or `supersedes` names cannot be continued, with why. */
+  z.object({ code: z.literal('continuation_refused'), message: z.string() }),
+  /**
+   * The start was written and its preparation or admission refused it, with why. Start it
+   * again once the cause is fixed; `receiptId` is the refused start's.
+   */
+  z.object({
+    code: z.literal('refused'),
+    message: z.string(),
+    receiptId: z.string(),
+    reason: z.string(),
+    refusal: bindingRefusalSchema.optional(),
+  }),
+  inputInvalidRefusalSchema,
+]);
+export type RunStartRefusal = z.infer<typeof runStartRefusalSchema>;
+
+export const runStartRefusals = refusalSet({
+  name: 'RunStartRefusal',
+  schema: runStartRefusalSchema,
+  kinds: {
+    ...projectTargetRefusalKinds,
+    not_permitted: 'forbidden',
+    unknown_workflow: 'unknown',
+    missing_inputs: 'invalid',
+    unknown_run: 'unknown',
+    continuation_refused: 'conflict',
+    refused: 'conflict',
+    input_invalid: 'invalid',
+  },
+  described: {
+    unknown: 'No project, workflow or run matches the one named',
+    forbidden: 'The caller may not start the run, or act on the run it continues',
+    conflict: 'The run it continues cannot be continued, or its start was refused',
+    invalid: 'The input is not a start, a required input has no value, or the project is ambiguous',
+  },
+});
+
+const { refuse } = runStartRefusals;
+
+/**
+ * Who the start runs as, or why the caller may not start it: a signed-in user as themselves,
+ * when they may act on the run it continues; the operator as the user the host names. A
+ * caller nobody identified starts nothing, since a run needs a user to run as.
+ */
+async function runAsUser(
+  deps: RunStartDeps,
+  actor: RunActor,
+  continued: WorkflowRun | undefined
+): Promise<{ ok: true; userId: string } | { ok: false; refusal: NotPermittedRefusal }> {
+  // A caller who cannot be looked up throws `UserLookupFailedError`: a failure, not a refusal.
+  const known = requireStartActor(actor);
+  if (known.kind === 'unidentified')
+    return {
+      ok: false,
+      refusal: {
+        code: 'not_permitted',
+        message: 'A run needs a user to run as, and nobody is identified. Sign in, then start it.',
+      },
+    };
+  if (continued !== undefined) {
+    try {
+      await deps.operations.assertRunActionAllowed(continued, known, 'restart');
+    } catch (error) {
+      if (error instanceof RunActionForbiddenError)
+        return { ok: false, refusal: notPermittedRefusal(error) };
+      throw error;
+    }
+  }
+  if (known.kind === 'user') return { ok: true, userId: known.userId };
+  return { ok: true, userId: await deps.runStart.runAs(known) };
+}
+
+/** The start's own choices that ride beside its intent (`startOverrides`). */
+function overridesOf(
+  input: RunStartInput,
+  continuation: StartOverrides['continuation'],
+  configFromRun: WorkflowRun | undefined
+): StartOverrides {
+  return {
+    message: input.message ?? '',
+    ...(continuation === undefined ? {} : { continuation }),
+    ...(input.config === undefined ? {} : { configLayer: input.config }),
+    ...(configFromRun === undefined ? {} : { configFromRun: { runId: configFromRun.id } }),
+    ...(input.model === undefined
+      ? {}
+      : { models: parseRunModelAssignments(modelAssignments(input.model)) }),
+    ...(input.conversation === undefined ? {} : { conversation: input.conversation }),
+  };
+}
+
+/** An adoption `resolveWorkflowAdoption` refused, as the reason the start is refused. */
+function adoptionRefused(error: unknown): { refused: string } {
+  if (error instanceof WorkflowAdoptionError) return { refused: error.message };
+  throw error;
+}
+
+/**
+ * The item the start is on: the one it names, else the item of the run it continues, so a fix
+ * round or a rerun stays on its item, as a run created continuing another does. An item
+ * belongs to one project, so continuing a run on another project's item names its own.
+ */
+async function startItem(
+  store: RunStartDeps['runStart']['store'],
+  named: string | undefined,
+  continued: WorkflowRun | undefined,
+  projectKey: string
+): Promise<{ ok: true; key: string | undefined } | { ok: false; message: string }> {
+  if (named !== undefined || continued?.item_id == null) return { ok: true, key: named };
+  const item = await store.getItem(continued.item_id);
+  if (item === null) return { ok: true, key: undefined };
+  if (item.projectKey !== projectKey)
+    return {
+      ok: false,
+      message: `Run ${continued.id} is on item '${item.key}' in project '${item.projectKey}', but this start runs in project '${projectKey}'. An item belongs to one project, so name the start's own item.`,
+    };
+  return { ok: true, key: item.key };
+}
+
+type Refusal = Extract<
+  RunStartRefusal,
+  { code: Exclude<RunStartRefusal['code'], 'input_invalid'> }
+>;
+type Resolved<T> = { ok: true; value: T } | { ok: false; refusal: Refusal };
+
+/**
+ * Where an adoption works, or the lane the checkout inputs ask for: adoption continues the
+ * adopted run's checkout (`adoptionCheckout`), so the input refuses checkout choices beside it.
+ */
+async function startLane(
+  runStart: RunStartDeps['runStart'],
+  input: RunStartInput,
+  declared: ResolvedRunContinuation | undefined,
+  codebase: Codebase
+): Promise<Resolved<Pick<OperatorStart, 'isolation' | 'checkoutFrom'>>> {
+  if (declared?.stamp.mode !== 'adopt')
+    return { ok: true, value: { isolation: startIsolation(input), checkoutFrom: undefined } };
+  const adopted = await adoptionCheckout(runStart, declared.run, codebase).catch(adoptionRefused);
+  if ('refused' in adopted)
+    return { ok: false, refusal: { code: 'continuation_refused', message: adopted.refused } };
+  return { ok: true, value: { checkoutFrom: undefined, ...adopted } };
+}
+
+/** The run `configFromRun` names in the project, by full id or prefix, when it names one. */
+async function configRun(
+  store: RunStartDeps['runStart']['store'],
+  reference: string | undefined,
+  codebaseId: string
+): Promise<Resolved<WorkflowRun | undefined>> {
+  if (reference === undefined) return { ok: true, value: undefined };
+  const found = await resolveProjectRun(store, reference, codebaseId);
+  if (found.kind !== 'found')
+    return { ok: false, refusal: { code: 'unknown_run', message: found.message } };
+  return { ok: true, value: found.run };
+}
+
+/**
+ * What the start records, once its project, continuation, caller, item, config run and lane
+ * are resolved; or the refusal of the first that is not. Nothing is written before it.
+ */
+async function resolveStart(
+  deps: RunStartDeps,
+  input: RunStartInput,
+  actor: RunActor
+): Promise<Resolved<{ start: OperatorStart; projectName: string }>> {
+  const { runStart } = deps;
+  const target = await resolveTargetProject(deps.runTargets.codebases, input.project);
+  if (!target.ok) return target;
+  const codebase = await runStart.codebases.getCodebase(target.project.codebaseId);
+  // Removed since the lookup above: refused as a project that names nothing.
+  if (codebase === null)
+    return { ok: false, refusal: unknownProjectRefusal(input.project, { byKey: true }) };
+  let declared: ResolvedRunContinuation | undefined;
+  try {
+    declared = await resolveRunContinuation({
+      store: runStart.store,
+      adoptRunId: input.adopt,
+      supersedesRunId: input.supersedes,
+      codebaseId: codebase.id,
+    });
+  } catch (error) {
+    if (!(error instanceof WorkflowContinuationError)) throw error;
+    return { ok: false, refusal: { code: 'continuation_refused', message: error.message } };
+  }
+  const runAs = await runAsUser(deps, actor, declared?.run);
+  if (!runAs.ok) return runAs;
+  const item = await startItem(runStart.store, input.item, declared?.run, target.project.key);
+  if (!item.ok)
+    return { ok: false, refusal: { code: 'continuation_refused', message: item.message } };
+  const fromRun = await configRun(runStart.store, input.configFromRun, codebase.id);
+  if (!fromRun.ok) return fromRun;
+  const lane = await startLane(runStart, input, declared, codebase);
+  if (!lane.ok) return lane;
+  const continuation = declared && { runId: declared.run.id, mode: declared.stamp.mode };
+  const start: OperatorStart = {
+    hostId: runStart.hostId,
+    runAsUserId: runAs.userId,
+    cwd: codebase.default_cwd,
+    workflowName: input.workflow,
+    inputs: input.inputs ?? {},
+    ...lane.value,
+    itemKey: item.key,
+    startOverrides: overridesOf(input, continuation, fromRun.value),
+  };
+  return { ok: true, value: { start, projectName: target.project.name } };
+}
+
+/**
+ * The refusal a written start's recorded refusal reads as: an unknown workflow and missing
+ * inputs by their typed reasons, anything else as `refused` with its cause.
+ */
+function refusalOfStart(
+  workflow: string,
+  projectName: string,
+  receiptId: string,
+  { reason, refusal }: RefusedStart
+): Refusal {
+  if (refusal?.reason === 'workflow_unknown')
+    return {
+      code: 'unknown_workflow',
+      message: `Project ${projectName} cannot start it: ${refusal.problem ?? reason}. List the project's workflows (on the CLI: \`archon workflow list\`).`,
+      receiptId,
+    };
+  if (refusal?.reason === 'inputs_missing')
+    return {
+      code: 'missing_inputs',
+      message: refusal.problem ?? reason,
+      receiptId,
+      inputs: refusal.inputs ?? [],
+    };
+  return {
+    code: 'refused',
+    // The cause comes last, so nothing is appended to text that may end in its own period.
+    message: `The start of workflow '${workflow}' was refused. Fix the cause, then start it again with runStart. The cause: ${reason}`,
+    receiptId,
+    reason,
+    ...(refusal === undefined ? {} : { refusal }),
+  };
+}
+
+/** Where a written start stands: the run it admitted or queued, else still to be prepared. */
+function standing(inspected: StartReceiptInspection | null): Pick<RunStarted, 'status' | 'runId'> {
+  const disposition = inspected?.bindings[0]?.disposition ?? null;
+  if (disposition?.status === 'admitted') return { status: 'admitted', runId: disposition.runId };
+  if (disposition?.status === 'queued') return { status: 'queued', runId: disposition.requestId };
+  return { status: 'pending', runId: null };
+}
+
+const operation = operationOver<RunStartDeps>();
+
+/**
+ * Start a workflow run in a project. The start is recorded as a receipt for this surface's
+ * host, whose drain admits, queues or refuses it like any other start: checkout, capacity,
+ * holds and access.
+ */
+const runStart = operation(operatorDeclarations.runStart, {
+  input: runStartInputSchema,
+  result: runStartResultSchema,
+  refusals: {
+    set: runStartRefusals,
+    codes: [
+      'unknown_project',
+      'project_ambiguous',
+      'not_permitted',
+      'unknown_workflow',
+      'missing_inputs',
+      'unknown_run',
+      'continuation_refused',
+      'refused',
+    ],
+  },
+  run: async (deps, input, actor) => {
+    const resolved = await resolveStart(deps, input, actor);
+    if (!resolved.ok) return refuse(resolved.refusal);
+    const { start, projectName } = resolved.value;
+    const acceptance = operatorStart(start);
+    const receiptId = acceptance.receipt.id;
+    await deps.runStart.store.acceptStartReceipt(acceptance);
+    await deps.runStart.started([acceptance]);
+    const read = await readStartBack(deps.runStart.store.getStartReceipt, receiptId, acceptance);
+    if (read.refused !== undefined)
+      return refuse(refusalOfStart(input.workflow, projectName, receiptId, read.refused));
+    return {
+      ok: true,
+      result: {
+        receiptId,
+        workflowName: input.workflow,
+        ...standing(read.inspected),
+        start: read.start,
+      },
+    };
+  },
+});
+
+/** The start operation; an entry on the operator table, joined through `runOperationEntries`. */
+export const runStartEntries = { runStart } as const;

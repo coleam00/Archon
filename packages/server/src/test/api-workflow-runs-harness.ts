@@ -147,23 +147,9 @@ export const mockFindConversationByPlatformId = mock(
       codebase_id: string | null;
     }
 );
-/** What a dispatch that starts its run does: report the run to a launch that waits for it. */
-export const startsRun: typeof import('@archon/core')['handleMessage'] = async (
-  _platform,
-  _conversationId,
-  _message,
-  context
-) => {
-  context.onLaunchOutcome?.({ started: true, runId: 'run-started' });
-};
-export const mockHandleMessage = mock<typeof import('@archon/core')['handleMessage']>(startsRun);
-/** The engine's answer to a run start; `undefined` admits it. */
-export const mockWorkflowStartRefusal = mock<
-  typeof import('@archon/core/operations/workflow-start-admission')['workflowStartRefusal']
->(async () => undefined);
-mock.module('@archon/core/operations/workflow-start-admission', () => ({
-  workflowStartRefusal: mockWorkflowStartRefusal,
-}));
+export const mockHandleMessage = mock<typeof import('@archon/core')['handleMessage']>(
+  async () => {}
+);
 export const mockAddMessage = mock(async () => ({
   id: 'msg-1',
   conversation_id: 'conv-1',

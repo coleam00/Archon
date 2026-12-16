@@ -12,13 +12,7 @@ import {
   type StartActor,
 } from '../operations/run-authorization';
 import { existsSync } from 'fs';
-import type {
-  IPlatformAdapter,
-  HandleMessageContext,
-  Conversation,
-  Codebase,
-  CommandResult,
-} from '../types';
+import type { IPlatformAdapter, HandleMessageContext, Conversation, Codebase } from '../types';
 import type { SendQueryOptions } from '@archon/providers/types';
 import * as db from '../db/conversations';
 import * as codebaseDb from '../db/codebases';
@@ -36,7 +30,6 @@ import type { ResolvedWorkflow, WorkflowWithSource } from '@archon/workflows/sch
 import { loadConfig } from '../config/config-loader';
 import { reportUnpushedWorkInSource } from './post-message-reminder';
 import { getLog } from './agent-log';
-import { startFailureKind } from '../operations/workflow/launch-outcome';
 import {
   type ChatTurn,
   type ChatTurnInput,
@@ -60,15 +53,11 @@ import { dispatchOrchestratorWorkflow, handleWorkflowRunCommand } from './workfl
 /** A message whose sender is known, or who has none by design. */
 type MessageContext = HandleMessageContext & { readonly actor: StartActor };
 
-/**
- * The chat command a message invokes, if any. A named workflow start invokes none:
- * its message is the run's input, never a command.
- */
+/** The chat command a message invokes, if any. */
 function chatCommandOf(
-  trimmedMessage: string,
-  workflowName: string | undefined
+  trimmedMessage: string
 ): { command: commandHandler.ChatCommandRoute; args: string[] } | undefined {
-  if (workflowName !== undefined || !trimmedMessage.startsWith('/')) return undefined;
+  if (!trimmedMessage.startsWith('/')) return undefined;
   const { command, args } = parseSlashCommand(trimmedMessage);
   const entry = commandHandler.findChatCommand(command);
   return entry && { command: entry, args };
@@ -97,18 +86,11 @@ export async function handleMessage(
     // First, and for commands too: a message refused later would leave a conversation
     // without an owner.
     const context: MessageContext = { ...received, actor: requireStartActor(received.actor) };
-    const {
-      issueContext,
-      threadContext,
-      parentConversationId,
-      attachedFiles,
-      actor,
-      workflowName,
-    } = context;
+    const { issueContext, threadContext, parentConversationId, attachedFiles, actor } = context;
     const userId = executionUserIdOf(actor);
     getLog().debug({ conversationId, userId }, 'orchestrator_message_received');
 
-    const invoked = chatCommandOf(trimmedMessage, workflowName);
+    const invoked = chatCommandOf(trimmedMessage);
     if (invoked?.command.phase === 'before-conversation') {
       const result = await invoked.command.handler({
         platform,
@@ -293,10 +275,6 @@ export async function handleMessage(
     } catch (sendError) {
       getLog().error({ err: toError(sendError), conversationId }, 'error_notification_failed');
     }
-    received.onLaunchOutcome?.({
-      started: false,
-      refusal: { kind: startFailureKind(err), message: userMessage },
-    });
   }
 }
 
@@ -440,7 +418,7 @@ async function resolveChatCwd(
 }
 
 /**
- * Answer a turn that a slash command or a named workflow start owns, without the AI.
+ * Answer a turn that a slash command owns, without the AI.
  * Returns whether the turn was handled.
  */
 async function handleDeterministicCommand(
@@ -451,50 +429,21 @@ async function handleDeterministicCommand(
   command: commandHandler.ChatCommandRoute | undefined,
   context: MessageContext
 ): Promise<boolean> {
-  const { actor, isolationHints, workflowName } = context;
-  const deliverCommandResult = async (result: CommandResult): Promise<void> => {
-    await platform.sendMessage(conversationId, result.message);
-    if (!result.workflow) {
-      context.onLaunchOutcome?.({
-        started: false,
-        refusal: { kind: 'workflow_unavailable', message: result.message },
-      });
-      return;
-    }
-    await handleWorkflowRunCommand(
-      platform,
-      conversationId,
-      conversation,
-      result.workflow,
-      actor,
-      isolationHints,
-      {
-        // Declared inputs (#2554) arrive on the request context, not in the
-        // command text — the run route is the only caller that sets them.
-        inputs: context.workflowInputs,
-        modelOverrides: context.workflowModelOverrides,
-        runConfig: context.workflowRunConfig,
-        // Between-run continuation (#2747), same channel.
-        adoptRunId: context.workflowAdoptRunId,
-        supersedesRunId: context.workflowSupersedesRunId,
-        reportLaunch: context.onLaunchOutcome,
-        onRunDetached: context.onRunDetached,
-      }
-    );
-  };
-
-  // 2. Check for deterministic commands
-  if (workflowName !== undefined) {
-    await deliverCommandResult(
-      await commandHandler.startWorkflow(conversation, workflowName, message, false, platform)
-    );
-    return true;
-  }
+  const { actor, isolationHints } = context;
   if (!command) return false;
   getLog().debug({ command: command.name, conversationId }, 'deterministic_command');
 
-  await deliverCommandResult(
-    await commandHandler.handleCommand(conversation, message, actor, platform)
+  const result = await commandHandler.handleCommand(conversation, message, actor, platform);
+  await platform.sendMessage(conversationId, result.message);
+  if (!result.workflow) return true;
+  await handleWorkflowRunCommand(
+    platform,
+    conversationId,
+    conversation,
+    result.workflow,
+    actor,
+    isolationHints,
+    { onRunDetached: context.onRunDetached }
   );
   return true;
 }

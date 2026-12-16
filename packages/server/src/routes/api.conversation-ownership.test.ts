@@ -5,7 +5,7 @@ import { removeTempTree } from '@archon/paths/test-utils';
 import { describe, test, expect, mock, beforeEach, afterAll, spyOn } from 'bun:test';
 import { OpenAPIHono } from '@hono/zod-openapi';
 import { SSEStreamingApi } from 'hono/streaming';
-import type { ConversationLockManager, HandleMessageContext } from '@archon/core';
+import type { ConversationLockManager } from '@archon/core';
 import * as sqlHost from '@archon/core/workflows/sql-host';
 import type { WebAdapter } from '../adapters/web';
 import { validationErrorHook } from './openapi-defaults';
@@ -166,19 +166,10 @@ mock.module('@archon/core/db/workflows', () => ({
   isRunTranscriptConversation: mockIsRunTranscriptConversation,
 }));
 
-// A dispatch that starts its run, so a run launch gets its answer.
-const mockHandleMessage = mock(
-  async (_platform: unknown, _id: string, _message: string, context: HandleMessageContext) => {
-    context.onLaunchOutcome?.({ started: true, runId: 'run-started' });
-  }
-);
+const mockHandleMessage = mock(async (..._args: unknown[]) => {});
 const mockAddMessage = mock(async (..._args: unknown[]) => ({ id: 'msg-1' }));
 const mockListMessages = mock(async () => []);
 
-// The run route asks the engine before it dispatches; these suites test who may reach it.
-mock.module('@archon/core/operations/workflow-start-admission', () => ({
-  workflowStartRefusal: mock(async () => undefined),
-}));
 mock.module('@archon/core', () => ({
   handleMessage: mockHandleMessage,
   getDatabaseType: () => 'postgresql',
@@ -391,21 +382,6 @@ const INGRESSES: readonly Ingress[] = [
     effects: () => [mockCancel],
   },
   {
-    // The conversation id arrives in the body, which is why authorization is a
-    // helper each handler calls rather than path middleware.
-    name: 'workflow run',
-    operation: 'post /api/workflows/{name}/run',
-    access: 'write',
-    web: 'only',
-    call: (app, user) =>
-      app.request('/api/workflows/demo/run', {
-        method: 'POST',
-        headers: headersFor(user, json),
-        body: JSON.stringify({ conversationId: PLATFORM_ID, message: 'go' }),
-      }),
-    effects: () => [mockHandleMessage, mockAddMessage],
-  },
-  {
     // A node-session scope is the conversation's internal id.
     name: 'node-session reset',
     operation: 'delete /api/workflows/{name}/node-sessions',
@@ -420,7 +396,7 @@ const INGRESSES: readonly Ingress[] = [
 ];
 
 /** Ingresses that start a turn: they persist the message and attribute it to the caller. */
-const DISPATCHES = INGRESSES.filter(i => i.name === 'send' || i.name === 'workflow run');
+const DISPATCHES = INGRESSES.filter(i => i.name === 'send');
 
 function clearEffects(): void {
   for (const m of [
@@ -807,13 +783,8 @@ describe('dispatch identity and lookup failures', () => {
 describe('refused uploads', () => {
   // The upload directory is per conversation and shared by every request into it,
   // so a refused request must not write into it, nor delete what the owner wrote.
-  for (const [route, refusal] of [
-    ['send', 'not the owner'],
-    ['workflow run', 'not the owner'],
-    ['send', 'failed lookup'],
-    ['workflow run', 'failed lookup'],
-  ] as const) {
-    test(`${route}: a multipart request refused as ${refusal} leaves the owner's directory untouched`, async () => {
+  for (const refusal of ['not the owner', 'failed lookup'] as const) {
+    test(`send: a multipart request refused as ${refusal} leaves the owner's directory untouched`, async () => {
       ownershipEnforced = refusal === 'not the owner';
       usersDown = refusal === 'failed lookup';
       const home = await mkdtemp(join(tmpdir(), 'archon-ownership-uploads-'));
@@ -825,21 +796,11 @@ describe('refused uploads', () => {
         const form = new FormData();
         form.append('message', 'go');
         form.append('files', new File(['intruder'], 'intruder.txt', { type: 'text/plain' }));
-        let res: Response;
-        if (route === 'send') {
-          res = await makeApp().request(`/api/conversations/${PLATFORM_ID}/message`, {
-            method: 'POST',
-            headers: headersFor('bob'),
-            body: form,
-          });
-        } else {
-          form.append('conversationId', PLATFORM_ID);
-          res = await makeApp().request('/api/workflows/demo/run', {
-            method: 'POST',
-            headers: headersFor('bob'),
-            body: form,
-          });
-        }
+        const res = await makeApp().request(`/api/conversations/${PLATFORM_ID}/message`, {
+          method: 'POST',
+          headers: headersFor('bob'),
+          body: form,
+        });
         expect(res.status).toBe(refusal === 'failed lookup' ? 503 : 404);
         expect(mockHandleMessage).not.toHaveBeenCalled();
         expect(await readdir(uploadDir)).toEqual(['owner-attachment.txt']);
@@ -888,14 +849,8 @@ describe('route inventory', () => {
     expect(declared.length).toBeGreaterThan(0);
     expect(declared.filter(op => !covered.has(op))).toEqual([]);
 
-    // Ingresses outside the prefix name a conversation by another key and must
-    // exist where the matrix says they do. The stream is a plain Hono route.
-    for (const op of [
-      'post /api/workflows/{name}/run',
-      'delete /api/workflows/{name}/node-sessions',
-    ]) {
-      const [method, path] = op.split(' ');
-      expect(Object.keys(doc.paths[path] ?? {})).toContain(method);
-    }
+    // An ingress outside the prefix names a conversation by another key and must
+    // exist where the matrix says it does. The stream is a plain Hono route.
+    expect(Object.keys(doc.paths['/api/workflows/{name}/node-sessions'] ?? {})).toContain('delete');
   });
 });
