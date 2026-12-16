@@ -76,6 +76,8 @@ In `~/.codex/config.toml`, with the token in an environment variable:
 [mcp_servers.archon]
 url = "https://<your-host>/mcp"
 bearer_token_env_var = "ARCHON_OPERATOR_TOKEN"
+# Only if you pass attention_wait a timeout over 50 seconds; Codex's default is 60.
+# tool_timeout_sec = 250
 ```
 
 ### claude.ai, Claude Desktop and mobile
@@ -90,9 +92,11 @@ OAuth. A connector added on claude.ai is available in Desktop and mobile on the 
 
 ## Waiting
 
-`attention_wait` waits 90 seconds when the call gives no `timeout`, and at most 240.
-claude.ai and Claude Desktop end a tool call after 240 seconds, and many proxies and tunnels
-in front of port 443 close a request that is silent for 100. A wait that ends returns
+`attention_wait` waits 50 seconds when the call gives no `timeout`, and at most 240. Most
+MCP clients give up on a tool call after 60 seconds by default (Codex's `tool_timeout_sec`,
+clients built on the MCP TypeScript SDK), claude.ai and Claude Desktop after 240, and many
+proxies and tunnels in front of port 443 close a request that is silent for 100. A longer
+`timeout` only helps when every hop allows it. A wait that ends returns
 `outcome: "timeout"` with a cursor, and waiting again from it loses nothing: the cursor is the
 whole resume, and a new session continues from the last cursor the client kept.
 

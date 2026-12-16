@@ -6,7 +6,8 @@ description: Work an Archon install's attention over MCP. Wait for items that ne
 # Working Archon's attention over MCP
 
 An attention item is a run waiting for an operator: a question to answer, an approval, a
-stalled step. Its ref (`run:<id>` or `item:<project>/<key>`) names it in every tool.
+stalled step. Its `ref` names it in every tool. A ref is opaque: copy it exactly as
+`attention_list` or `attention_wait` returned it, and never build one yourself.
 
 ## The order
 

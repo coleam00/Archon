@@ -103,9 +103,15 @@ export function toolInputSchema(operation: AnyOperation): JsonSchema {
   return { ...object, properties };
 }
 
-/** What a tool says `operation` does, who may use it, and how it replies. */
-export function operationToolDescription(operation: AnyOperation): string {
-  return `${operation.http.summary}. ${MAY_USE[operation.permission]} ${REPLY}`;
+/**
+ * What a tool says `operation` does, who may use it, and how it replies. `summary` replaces the
+ * entry's own for a tool that does less than the entry, such as a feed tool that never waits.
+ */
+export function operationToolDescription(
+  operation: AnyOperation,
+  summary: string = operation.http.summary
+): string {
+  return `${summary}. ${MAY_USE[operation.permission]} ${REPLY}`;
 }
 
 /** The reply every operation tool gives, on every tool surface: the envelope `--json` prints. */

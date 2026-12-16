@@ -15,12 +15,9 @@ import type {
 } from '@archon/core/operations/operator-operations';
 import { createOperatorToken } from '@archon/core/db/operator-tokens';
 import { installOperatorId } from '@archon/core/operations/operator-identity';
-import {
-  registerOperationRoutes,
-  registerOperatorOperationRoutes,
-} from '../routes/api.operator-operations';
+import { registerOperationRoutes } from '../routes/api.operator-operations';
 import { registerApiGate } from '../routes/api-gate';
-import { registerMcpRoute } from '../mcp/mcp-route';
+import { operatorRoutes } from '../services/operator-routes';
 import { MCP_ATTENTION_TOOLS } from '../mcp/mcp-tools';
 import { webAuthHeaderName } from '../auth/config';
 import { validationErrorHook } from '../routes/openapi-defaults';
@@ -39,8 +36,7 @@ export function operationApp<T extends OperationTable>(table: T, deps: TableDeps
 export function operatorApp(deps: OperatorDeps): OpenAPIHono {
   const app = new OpenAPIHono({ defaultHook: validationErrorHook });
   registerApiGate(app);
-  registerOperatorOperationRoutes(app, deps);
-  registerMcpRoute(app, deps);
+  operatorRoutes(deps).register(app);
   return app;
 }
 

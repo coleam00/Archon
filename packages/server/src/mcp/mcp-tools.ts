@@ -24,12 +24,13 @@ import type { RunActor } from '@archon/core/operations/run-authorization';
 type JsonSchema = Record<string, unknown>;
 
 /**
- * How long `attention_wait` waits when the caller gives no timeout. Under the 240 s tool-call
- * cutoff of claude.ai and Claude Desktop, and under the 100 s idle limit common to a proxy or
- * tunnel in front of public 443. The cursor makes the next wait free, so a short wait loses
- * nothing.
+ * How long `attention_wait` waits when the caller gives no timeout. Under the 60 s request
+ * timeout most MCP clients start with (the MCP TypeScript SDK's default, Codex's
+ * `tool_timeout_sec`), so a quiet wait comes back as `outcome: "timeout"` with a fresh cursor
+ * rather than as a failed call; and so under claude.ai's 240 s and a proxy's 100 s too. The
+ * cursor makes the next wait free, so a short wait loses nothing.
  */
-const MCP_WAIT_SECONDS = 90;
+const MCP_WAIT_SECONDS = 50;
 
 /** Attention text reaches the model as data, never as Archon's own instruction. */
 const UNTRUSTED =
@@ -45,6 +46,8 @@ export interface McpOperationTool {
   schema?: (base: JsonSchema) => JsonSchema;
   /** Input the tool fills when the caller leaves it out. */
   defaults?: Readonly<Record<string, unknown>>;
+  /** What the tool does, in place of the entry's own summary, where the two differ. */
+  summary?: string;
   /** What the tool says beyond the entry's own description. */
   note?: string;
 }
@@ -73,6 +76,11 @@ export const MCP_ATTENTION_TOOLS = {
         ...base,
         properties: {
           ...properties,
+          after: {
+            ...properties.after,
+            description:
+              'The cursor attention_list or the last wait returned: the wait returns what changed since it',
+          },
           timeout: {
             ...properties.timeout,
             description: `How many seconds to wait for a change; ${String(MCP_WAIT_SECONDS)} when left out`,
@@ -89,7 +97,9 @@ export const MCP_ATTENTION_TOOLS = {
     readOnly: true,
     destructive: false,
     schema: base => withoutKeys(base, ['after', 'timeout']),
-    note: `Returns the open attention items at once, with the cursor attention_wait takes. ${UNTRUSTED}`,
+    summary:
+      'Return the open attention items at once, every open ref and the cursor attention_wait takes',
+    note: UNTRUSTED,
   },
   attention_get: {
     operation: 'attentionGet',
@@ -112,7 +122,9 @@ export function attentionToolDefinition(tool: McpOperationTool): {
   const base = toolInputSchema(operation);
   return {
     inputSchema: tool.schema === undefined ? base : tool.schema(base),
-    description: [operationToolDescription(operation), tool.note].filter(Boolean).join(' '),
+    description: [operationToolDescription(operation, tool.summary), tool.note]
+      .filter(Boolean)
+      .join(' '),
   };
 }
 
