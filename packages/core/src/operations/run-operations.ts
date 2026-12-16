@@ -15,6 +15,7 @@ import {
 } from '@archon/workflows/schemas/run-status';
 import { isLiveRunStatus, type WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import { z } from 'zod';
+import { toError } from '../utils/error';
 import { inputInvalidRefusalSchema, operationOver, refusalSet } from './operation';
 import { runEndTurnEntries } from './end-turn';
 import { runRestartEntries } from './run-restart-operation';
@@ -24,6 +25,7 @@ import {
   notPermittedRefusal,
   notPermittedRefusalSchema,
   RunActionForbiddenError,
+  UserLookupFailedError,
   type RunActor,
 } from './run-authorization';
 import {
@@ -84,17 +86,29 @@ interface Acted<Done, Refused> {
 
 /**
  * Act on each run of a resolved target, one at a time, in start order. One run's refusal
- * does not stop the rest, so with `all` every run is attempted.
+ * does not stop the rest. A failed caller lookup stops the batch and reports any progress.
  */
-async function actOnEach<Done, Refused>(
+async function actOnEach<Done extends { runId: string }, Refused>(
   runs: readonly WorkflowRun[],
   act: (run: WorkflowRun) => Promise<RunOutcome<Done, Refused>>
 ): Promise<Acted<Done, Refused>> {
   const acted: Acted<Done, Refused> = { done: [], refused: [] };
-  for (const run of runs) {
-    const outcome = await act(run);
-    if (outcome.ok) acted.done.push(outcome.run);
-    else acted.refused.push({ runId: run.id, refusal: outcome.refusal });
+  try {
+    for (const run of runs) {
+      const outcome = await act(run);
+      if (outcome.ok) acted.done.push(outcome.run);
+      else acted.refused.push({ runId: run.id, refusal: outcome.refusal });
+    }
+  } catch (error) {
+    if (error instanceof UserLookupFailedError && acted.done.length > 0) {
+      throw new UserLookupFailedError(
+        toError(error.cause),
+        'Archon could not verify the caller for every run. ' +
+          `The operation already applied to: ${acted.done.map(run => run.runId).join(', ')}. ` +
+          'Check the database with `archon doctor` and review the run states before retrying.'
+      );
+    }
+    throw error;
   }
   return acted;
 }

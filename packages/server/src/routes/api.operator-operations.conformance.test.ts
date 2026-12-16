@@ -372,6 +372,37 @@ function callerOnTheRequest(host: ConformanceHost): void {
     expect(await statusOf(theirs)).toBe('pending');
   });
 
+  test('an item-wide cancel reports progress when a later caller role lookup fails', async () => {
+    const item = 'caller-role-batch';
+    const owner = 'batch-starter';
+    const runIds = [await runOf(owner, item), await runOf(owner, item), await runOf(owner, item)];
+    const users = await import('@archon/core/db/users');
+    const user = await users.findOrCreateUserByPlatformIdentity('web', owner);
+    const cause = new Error('synthetic role lookup interruption');
+    const lookup = spyOn(users, 'getUserById')
+      .mockResolvedValueOnce(user)
+      .mockResolvedValueOnce(user)
+      .mockRejectedValueOnce(cause);
+    try {
+      const result = await cancelAs(owner, { project: 'conformance', item, all: true });
+      expect(result.status).toBe(503);
+      expect(lookup).toHaveBeenCalledTimes(3);
+      const statuses = await Promise.all(runIds.map(statusOf));
+      expect(statuses.filter(status => status === 'cancelled')).toHaveLength(1);
+      expect(statuses.filter(status => status === 'pending')).toHaveLength(2);
+      const body = await result.json();
+      expect(body).not.toHaveProperty('refusal');
+      expect(body.error).toContain('already applied');
+      expect(body.error).toContain(runIds[statuses.indexOf('cancelled')]);
+      for (const [index, id] of runIds.entries()) {
+        if (statuses[index] === 'pending') expect(body.error).not.toContain(id);
+      }
+      expect(body.error).not.toContain(cause.message);
+    } finally {
+      lookup.mockRestore();
+    }
+  });
+
   test('a pause names its caller on the request: a non-owner is refused 403 not_permitted, the starter is not', async () => {
     const runId = await runOf('starter');
     await host.store.claimPendingWorkflowRun(runId);

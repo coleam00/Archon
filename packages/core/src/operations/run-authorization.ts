@@ -28,14 +28,14 @@ export type RunActor =
  */
 export type StartActor = Exclude<RunActor, { kind: 'unresolved' }>;
 
-/** The user a start would run as could not be looked up. The message is shown as is. */
+/** An unavailable identity or role lookup. The message is shown as is. */
 export class UserLookupFailedError extends Error {
-  constructor(cause: Error) {
-    super(
-      'Archon could not identify the user this would run as, so nothing was started. ' +
-        'Check the database with `archon doctor`, then try again.',
-      { cause }
-    );
+  constructor(
+    cause: Error,
+    message = 'Archon could not identify the user this would run as, so nothing was started. ' +
+      'Check the database with `archon doctor`, then try again.'
+  ) {
+    super(message, { cause });
     this.name = 'UserLookupFailedError';
   }
 }
