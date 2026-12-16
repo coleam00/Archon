@@ -18,7 +18,6 @@ import {
   invokeOperation,
   operationNames,
   type AnyOperation,
-  type InputOf,
   type OperationPermission,
   type OperationTable,
   type Refusal,
@@ -116,8 +115,7 @@ export type OperationToolReply =
 
 /**
  * Run entry `name` of `table` as a tool call for `actor`, recorded as coming through `via`,
- * and answer with the reply envelope. `prepare` fills an input default only the surface knows.
- * A refusal is the reply; an unexpected failure is logged and thrown, which the tool surface
+ * and answer with the reply envelope. A refusal is the reply; an unexpected failure is logged and thrown, which the tool surface
  * reports to the model as a failed call.
  */
 export async function invokeOperationTool<T extends OperationTable, N extends keyof T & string>(
@@ -126,18 +124,10 @@ export async function invokeOperationTool<T extends OperationTable, N extends ke
   name: N,
   raw: unknown,
   actor: RunActor,
-  via: RecordSurface,
-  prepare?: (input: InputOf<T[N]>) => Promise<InputOf<T[N]>>
+  via: RecordSurface
 ): Promise<OperationToolReply> {
   try {
-    const outcome = await invokeOperation(
-      table[name],
-      depsOf(table, deps, name),
-      raw,
-      actor,
-      via,
-      prepare
-    );
+    const outcome = await invokeOperation(table[name], depsOf(table, deps, name), raw, actor, via);
     return outcome.ok ? { ok: true, ...outcome.result } : { ok: false, refusal: outcome.refusal };
   } catch (e: unknown) {
     const err = toError(e);

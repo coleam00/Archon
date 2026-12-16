@@ -29,7 +29,7 @@ type JsonSchema = Record<string, unknown>;
  * tunnel in front of public 443. The cursor makes the next wait free, so a short wait loses
  * nothing.
  */
-export const MCP_WAIT_SECONDS = 90;
+const MCP_WAIT_SECONDS = 90;
 
 /** Attention text reaches the model as data, never as Archon's own instruction. */
 const UNTRUSTED =
@@ -75,7 +75,7 @@ export const MCP_ATTENTION_TOOLS = {
           ...properties,
           timeout: {
             ...properties.timeout,
-            description: `How many seconds to wait for a change, at most 240; ${String(MCP_WAIT_SECONDS)} when left out`,
+            description: `How many seconds to wait for a change; ${String(MCP_WAIT_SECONDS)} when left out`,
           },
         },
         required: [...requiredOf(base), 'after'],
@@ -102,8 +102,6 @@ export const MCP_ATTENTION_TOOLS = {
   // An answer cannot be taken back.
   attention_answer: { operation: 'attentionAnswer', readOnly: false, destructive: true },
 } as const satisfies Record<string, McpOperationTool>;
-
-export type McpAttentionToolName = keyof typeof MCP_ATTENTION_TOOLS;
 
 /** An attention tool's input schema and description, as `tools/list` publishes them. */
 export function attentionToolDefinition(tool: McpOperationTool): {

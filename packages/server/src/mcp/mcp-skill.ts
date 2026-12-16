@@ -16,7 +16,7 @@ import skill from './skill/SKILL.md' with { type: 'text' };
 export const MCP_SKILL_NAME = 'archon-attention';
 
 /** Every operation, its description and its input schema, as `operate` takes it. */
-export function operationsReference(): string {
+function operationsReference(): string {
   const sections = operationNames(operatorOperations).map(name => {
     const operation = operatorOperations[name];
     return [

@@ -1,8 +1,8 @@
 /**
  * One conformance suite for every surface of the operator operations. Each surface (core
- * called directly, the CLI, HTTP, the chat tools, MCP) carries the same fixtures through its own transport and
- * must return the same result, or the same refusal, for the same input. Each operation
- * family registers its fixtures in `FIXTURES`.
+ * called directly, the CLI, HTTP, the chat tools, MCP) carries the same fixtures through its
+ * own transport and must return the same result, or the same refusal, for the same input. Each
+ * operation family registers its fixtures in `FIXTURES`.
  *
  * The suite writes its fixtures to the SQL store of `ARCHON_HOME`, which it points at a
  * scratch home before anything opens the database; a test file that runs it must be
