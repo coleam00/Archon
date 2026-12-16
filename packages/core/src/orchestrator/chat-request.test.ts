@@ -494,7 +494,7 @@ describe('chat turn credential delivery', () => {
       vendor: 'anthropic',
       scope: 'install',
       message:
-        'No default anthropic credential is set for the install. Set one with: archon credential use --vendor anthropic --name <name>',
+        'No default anthropic credential is set for the install. Set one with credentialUse (on the CLI: `archon credential use --vendor anthropic --name <name>`).',
     });
     const platform = makePlatform();
     await handleMessage(platform, 'conv-1', 'hello', {

@@ -138,7 +138,7 @@ const credentialUse = operation(operatorDeclarations.credentialUse, {
     if (!(await store.findCredential(vendor, input.name)))
       return refuse({
         code: 'unknown_credential',
-        message: `No ${vendor} credential is stored as '${input.name}'. List them with: archon ${operatorDeclarations.credentialList.cli.command.join(' ')}`,
+        message: `No ${vendor} credential is stored as '${input.name}'. Pick one credentialList lists (on the CLI: \`archon ${operatorDeclarations.credentialList.cli.command.join(' ')}\`).`,
       });
     const set = await store.setDefault({
       vendor,

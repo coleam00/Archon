@@ -27,7 +27,11 @@ export function AgentsPanel(): ReactElement {
   // Pi's models per backend for the picker's counts: through the stored credentials the
   // install spends when Pi consumes one, else through the install's own env and login.
   // A fetch error means no counts.
-  const pi = data?.agents.find(agent => agent.id === 'pi');
+  // Defensive: a server predating the #1958 grouped API can 200 without `agents`. The skew
+  // window is narrow (web dist ships with the server) but the failure mode would be an
+  // opaque crash instead of an empty panel (I2).
+  const agents = data?.agents ?? [];
+  const pi = agents.find(agent => agent.id === 'pi');
   const piScope = pi?.credentials.some(c => c.connectionConsumed) === true ? 'user' : 'install';
   const { data: piCatalog } = useEntity<ProviderModelCatalog>(K.providerModels('pi', piScope), () =>
     skill.listProviderModels('pi', piScope)
@@ -66,10 +70,10 @@ export function AgentsPanel(): ReactElement {
             Only the operator or an admin may change stored credentials — showing status only.
           </p>
         ) : null}
-        {data.agents.length === 0 ? (
+        {agents.length === 0 ? (
           <p className="text-text-tertiary">No agents registered.</p>
         ) : (
-          data.agents.map(agent => (
+          agents.map(agent => (
             <AgentCredentialCard
               key={agent.id}
               agent={agent}

@@ -80,7 +80,7 @@ describe('selectCredential', () => {
     const selection = await selectCredential('anthropic', PROJECT);
     expect(selection).toMatchObject({ state: 'refused', vendor: 'anthropic', scope: 'project' });
     expect(selection.state === 'refused' && selection.message).toBe(
-      "The project's default anthropic credential 'client' no longer exists. Store it again, or set another with: archon credential use --vendor anthropic --name <name> --project <id|name|key>"
+      "The project's default anthropic credential 'client' no longer exists. Store it again, or set another with credentialUse (on the CLI: `archon credential use --vendor anthropic --name <name> --project <id|name|key>`)."
     );
   });
 
@@ -120,7 +120,7 @@ describe('selectCredential', () => {
       vendor: 'anthropic',
       scope: 'install',
       message:
-        'No default anthropic credential is set for this project or the install. Set one with: archon credential use --vendor anthropic --name <name>',
+        'No default anthropic credential is set for this project or the install. Set one with credentialUse (on the CLI: `archon credential use --vendor anthropic --name <name>`).',
     });
     const outside = await selectCredential('anthropic', null);
     expect(outside.state === 'refused' && outside.message).toStartWith(

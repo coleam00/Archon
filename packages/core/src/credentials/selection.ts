@@ -41,7 +41,8 @@ export type CredentialSelection =
 
 /**
  * The command that sets `vendor`'s default, from `credentialUse`'s own declaration, so a
- * refusal never quotes a command that drifted from the one the CLI takes.
+ * refusal never quotes a command that drifted from the one the CLI takes. A refusal any surface
+ * may show names the operation and labels this as its CLI spelling.
  */
 export function credentialUseCommand(vendor: string, scope: CredentialScope): string {
   const { command } = operatorDeclarations.credentialUse.cli;
@@ -67,7 +68,7 @@ export async function selectCredential(
       scope: 'install',
       message:
         `No default ${vendor} credential is set for ${projectKey === null ? 'the install' : 'this project or the install'}. ` +
-        `Set one with: ${credentialUseCommand(vendor, 'install')}`,
+        `Set one with credentialUse (on the CLI: \`${credentialUseCommand(vendor, 'install')}\`).`,
     };
   }
   return { state: 'native', vendor };
@@ -88,7 +89,7 @@ async function named(
     scope,
     message:
       `The ${scope === 'project' ? "project's" : "install's"} default ${vendor} credential '${name}' no longer exists. ` +
-      `Store it again, or set another with: ${credentialUseCommand(vendor, scope)}`,
+      `Store it again, or set another with credentialUse (on the CLI: \`${credentialUseCommand(vendor, scope)}\`).`,
   };
 }
 
