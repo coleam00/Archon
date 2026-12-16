@@ -105,7 +105,7 @@ export async function handleWorkflowCommand(
   if (subcommand) return subcommand.handler(input, subcommand);
   const removed = findRemoved(REMOVED_WORKFLOW_SUBCOMMANDS, verb);
   return removed
-    ? removedCommandReply(spellWorkflowChatCommand(surface, removed.name), removed)
+    ? removedCommandReply(spellWorkflowChatCommand(surface, removed.name), removed, conversation.id)
     : workflowUsage(input);
 }
 

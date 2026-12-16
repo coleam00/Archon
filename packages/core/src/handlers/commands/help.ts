@@ -2,7 +2,7 @@ import { spellWorkflowChatCommand, type WorkflowCommandSurface } from '@archon/w
 import type { CommandResult, Conversation } from '../../types';
 import * as codebaseDb from '../../db/codebases';
 import { WORKFLOW_COMMAND, WORKFLOW_SUBCOMMANDS, spellingsOf } from './workflow';
-import { REMOVED_CHAT_COMMANDS, REMOVED_WORKFLOW_SUBCOMMANDS } from './removed';
+import { REMOVED_CHAT_COMMANDS, REMOVED_WORKFLOW_SUBCOMMANDS, insteadIn } from './removed';
 
 /** How `/help` presents one top-level chat command. */
 export interface ChatCommandHelp {
@@ -18,11 +18,12 @@ export interface ChatCommandHelp {
  * command-handler.ts) and from `WORKFLOW_SUBCOMMANDS`, so help names every
  * command the router accepts and every `/workflow` subcommand. The run-control
  * list renders from the removed-command tables, so it names each CLI command a
- * removed chat command points to.
+ * removed chat command points to, with this conversation's id where one takes it.
  */
 export function helpCommand(
   surface: WorkflowCommandSurface,
-  commands: readonly ChatCommandHelp[]
+  commands: readonly ChatCommandHelp[],
+  conversationId: string
 ): CommandResult {
   const line = (spellings: readonly string[], summary: string): string =>
     `- ${spellings.map(spelling => `\`${spelling}\``).join(' or ')} — ${summary}`;
@@ -37,7 +38,7 @@ export function helpCommand(
     ...WORKFLOW_SUBCOMMANDS.map(s => line(spellingsOf(surface, s), s.summary)),
   ];
   const runControlLines = [...REMOVED_WORKFLOW_SUBCOMMANDS, ...REMOVED_CHAT_COMMANDS]
-    .flatMap(removed => removed.instead)
+    .flatMap(removed => insteadIn(removed, conversationId))
     .map(command => `- \`${command}\``);
   return {
     success: true,

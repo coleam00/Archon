@@ -19,6 +19,12 @@ const cli = (command: string): string => spellWorkflowCommand(CLI_WORKFLOW_SURFA
 /** A pause is answered by its ref, which `attention <run-id>` shows with its choices. */
 const ANSWER_BY_REF = `${cli('attention <run-id>')}, then ${cli('answer --ref <ref> --choose <decision> [--text <text>]')}`;
 
+/**
+ * Where a replacement takes the id of the conversation the command was typed in. Chat
+ * prints the conversation's id in its place (`insteadIn`), so the command runs as shown.
+ */
+const CONVERSATION_ID = '<conversation-id>';
+
 /** Removed `/workflow` verbs. Routing, the `/workflow` dispatcher and `/help` read this. */
 export const REMOVED_WORKFLOW_SUBCOMMANDS: readonly RemovedCommand[] = [
   { name: 'status', instead: [cli('status')] },
@@ -28,7 +34,7 @@ export const REMOVED_WORKFLOW_SUBCOMMANDS: readonly RemovedCommand[] = [
   { name: 'abandon', instead: [cli('abandon --run <run-id>')] },
   {
     name: 'reset-sessions',
-    instead: [cli('reset-sessions --workflow <name> --scope <conversation-id>')],
+    instead: [cli(`reset-sessions --workflow <name> --scope ${CONVERSATION_ID}`)],
   },
   ...['approve', 'reject', 'respond'].map(name => ({ name, instead: [ANSWER_BY_REF] })),
 ];
@@ -53,15 +59,27 @@ export function findRemoved(
   return table.find(entry => entry.name === name);
 }
 
-/** The reply to a removed command typed as `typed` (e.g. `/workflow cancel`). */
-export function removedCommandReply(typed: string, removed: RemovedCommand): CommandResult {
+/** The commands that replace `removed`, as typed in the conversation `conversationId`. */
+export function insteadIn(removed: RemovedCommand, conversationId: string): string[] {
+  return removed.instead.map(command => command.replaceAll(CONVERSATION_ID, conversationId));
+}
+
+/**
+ * The reply to a removed command typed as `typed` (e.g. `/workflow cancel`) in the
+ * conversation `conversationId`.
+ */
+export function removedCommandReply(
+  typed: string,
+  removed: RemovedCommand,
+  conversationId: string
+): CommandResult {
   return {
     success: false,
     message: [
       `Unknown command: ${typed}`,
       '',
       'Chat commands no longer perform operator operations. Use the CLI:',
-      ...removed.instead.map(command => `  ${command}`),
+      ...insteadIn(removed, conversationId).map(command => `  ${command}`),
       '',
       'Run controls are also on the run in the Web UI. Type /help to see chat commands.',
     ].join('\n'),

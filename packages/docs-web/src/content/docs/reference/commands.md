@@ -55,7 +55,7 @@ Chat commands do not operate runs, worktrees or saved sessions. Check, cancel, r
 | Start a stopped run again from its record | [`archon workflow restart --run <run-id>`](/reference/cli/#workflow-restart) |
 | Discard a run | `archon workflow abandon --run <run-id>` |
 | End a running run's stalled turn | [`archon workflow end-turn --run <run-id>`](/reference/cli/#workflow-end-turn) |
-| Clear a workflow's saved sessions for a conversation | [`archon workflow reset-sessions --workflow <name> --scope <conversation-id>`](/reference/cli/#workflow-reset-sessions) |
+| Clear a workflow's saved sessions for this conversation | [`archon workflow reset-sessions --workflow <name> --scope <conversation-id>`](/reference/cli/#workflow-reset-sessions); `/help` and `/workflow reset-sessions` print it with this conversation's id |
 | Answer a gate or attention wait | `archon workflow attention <run-id>` for its ref, then `archon workflow answer --ref <ref> --choose <decision> [--text <text>]` |
 | List or clean up worktrees | `archon isolation list`, `archon isolation cleanup --days <n>`, `archon isolation cleanup --merged` |
 | Finish a branch and remove its worktree | `archon complete <branch>` |

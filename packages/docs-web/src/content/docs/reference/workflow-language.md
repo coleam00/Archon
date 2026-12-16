@@ -1311,7 +1311,7 @@ Resetting a workflow's saved sessions is the `nodeSessionReset` operator operati
 | --- | --- |
 | CLI | `archon workflow reset-sessions --workflow <name> (--scope <key> \| --all-scopes) [--node <id>]` |
 | HTTP | `POST /api/node-session/reset` with `{ workflow, scope \| allScopes: true, node? }` |
-| Chat | The `nodeSessionReset` tool, for an assistant whose provider runs Archon's tools in process; give it the conversation's id as the scope |
+| Chat | Ask the assistant: it is told the conversation's id as the scope, and resets through the `nodeSessionReset` tool when its provider runs Archon's tools in process. `/workflow reset-sessions` replies with the CLI command, this conversation's id filled in |
 
 The scope of a conversation's sessions is the conversation's id. The input names exactly one of `scope` and `allScopes`, so a dropped scope can't silently wipe every conversation's memory. When conversations are private to their owner (web auth enabled, or `ARCHON_WEB_AUTH_HEADER` set), only the operator (the CLI) may reset every scope, and a signed-in user's `scope` must name a conversation they may reach: a web or CLI conversation must be one they own, while a chat or forge conversation (Slack, GitHub) keeps its platform's own access model and needs no ownership. See [`workflow reset-sessions`](/reference/cli/#workflow-reset-sessions).
 
