@@ -7,12 +7,12 @@
 import * as codebaseDb from '@archon/core/db/codebases';
 import { getUserById } from '@archon/core/db/users';
 import { operatorAttentionQueue } from '@archon/core/operations/attention-queue';
-import { homeBackupInstall } from '@archon/core/operations/home-backup';
+import { homeBackupInstall } from '@archon/core/operations/home-backup-install';
 import type { OperatorDeps } from '@archon/core/operations/operator-operations';
 import { deleteProject } from '@archon/core/operations/project-delete';
 import type { QueuedStartDrain } from '@archon/core/operations/queued-start-drain';
 import { runRestartDeps } from '@archon/core/operations/run-restart-operation';
-import { triggerRetryDeps } from '@archon/core/operations/trigger-operations';
+import { triggerRetryDeps } from '@archon/core/operations/trigger-retry';
 import {
   createSqlWorkflowOperations,
   createWorkflowHostStore,
@@ -88,6 +88,7 @@ export function serverOperatorDeps(host: ServerOperatorHost): OperatorDeps {
     }),
     drainQueuedStarts,
     capacity: { store },
+    runCleanup: { store },
     itemConfig: { store },
     items: { store },
     itemRecords: { store },

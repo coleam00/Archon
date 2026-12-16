@@ -70,29 +70,39 @@ function webPushPayload(notice: AttentionNotice): WebPushPayload {
   return { ...run, kind: 'stalled', nodeId, tools };
 }
 
+/**
+ * Add `userId`'s browser subscription to `destination`. The install's first subscription records
+ * the activation baseline, so what was already waiting is not pushed. A module function rather
+ * than a method, so a route reaches it only as a named route writer (`route-writers.ts`).
+ */
+export async function subscribeWebPush(
+  destination: WebPushDestination,
+  userId: string,
+  subscription: WebPushSubscription
+): Promise<void> {
+  await getDatabase().withTransaction(async query => {
+    // Serialize first subscriptions across server processes before checking activation.
+    if (getDatabaseType() === 'postgresql')
+      await query('LOCK TABLE remote_agent_web_push_subscriptions IN SHARE ROW EXCLUSIVE MODE');
+    const subscriptions = await listWebPushSubscriptions(query);
+    if (subscriptions.length === 0 && !(await hasAnyAttentionNotice(destination.id, query)))
+      await recordActivationBaseline(destination, destination.inlinePlatforms, query);
+    await addWebPushSubscription(userId, subscription, query);
+  });
+}
+
 export class WebPushDestination implements PushDestination {
   readonly id = 'web-push';
   readonly takesStalls = true;
   private readonly log = createLogger('server.web-push');
   constructor(
-    private readonly inlinePlatforms: ReadonlySet<string> = new Set(),
+    /** The platforms that show attention inline, which the activation baseline reads. */
+    readonly inlinePlatforms: ReadonlySet<string> = new Set(),
     private readonly sender: typeof webPush.sendNotification = webPush.sendNotification
   ) {}
 
   publicKey(): string {
     return loadVapidKeys().publicKey;
-  }
-
-  async subscribe(userId: string, subscription: WebPushSubscription): Promise<void> {
-    await getDatabase().withTransaction(async query => {
-      // Serialize first subscriptions across server processes before checking activation.
-      if (getDatabaseType() === 'postgresql')
-        await query('LOCK TABLE remote_agent_web_push_subscriptions IN SHARE ROW EXCLUSIVE MODE');
-      const subscriptions = await listWebPushSubscriptions(query);
-      if (subscriptions.length === 0 && !(await hasAnyAttentionNotice(this.id, query)))
-        await recordActivationBaseline(this, this.inlinePlatforms, query);
-      await addWebPushSubscription(userId, subscription, query);
-    });
   }
 
   async state(): Promise<PushDestinationState> {

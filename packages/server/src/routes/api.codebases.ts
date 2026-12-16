@@ -19,6 +19,7 @@ import {
   jsonError,
   openApiRouteRegistrar,
 } from './api-route-kit';
+import { routeWriters } from '../services/route-writers';
 import { toApiCodebase } from './api-serializers';
 import {
   codebaseListResponseSchema,
@@ -261,7 +262,7 @@ export function registerCodebaseRoutes(
       const body = getValidatedBody(c, setEnvVarBodySchema);
       const codebase = await codebaseDb.getCodebase(id);
       if (!codebase) return apiError(c, 404, 'Codebase not found');
-      await envVarDb.setCodebaseEnvVar(id, body.key, body.value);
+      await routeWriters.setProjectEnvVar(id, body.key, body.value);
       return c.json({ success: true });
     } catch (error) {
       getLog().error({ err: error, codebaseId: id }, 'set_env_var_failed');
@@ -276,7 +277,7 @@ export function registerCodebaseRoutes(
     try {
       const codebase = await codebaseDb.getCodebase(id);
       if (!codebase) return apiError(c, 404, 'Codebase not found');
-      await envVarDb.deleteCodebaseEnvVar(id, key);
+      await routeWriters.deleteProjectEnvVar(id, key);
       return c.json({ success: true });
     } catch (error) {
       getLog().error({ err: error, codebaseId: id, key }, 'delete_env_var_failed');

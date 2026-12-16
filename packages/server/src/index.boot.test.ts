@@ -222,6 +222,7 @@ mock.module('@archon/core/config/store-selection', () => ({
   loadStoreSelection: async (): Promise<'database'> => 'database',
   loadStoreKindSetting: async (): Promise<'database'> => 'database',
   loadOpenedStoreKind: async (): Promise<'sqlite'> => 'sqlite',
+  otherStoreHistory: async () => undefined,
 }));
 
 /** A usable App key, so the real App credential decision accepts the fixtures. */
@@ -373,7 +374,12 @@ mock.module('./services/attention-router', () => ({
     async stop(): Promise<void> {}
   },
 }));
-mock.module('./services/web-push', () => ({ WebPushDestination: class {} }));
+mock.module('./services/web-push', () => ({
+  WebPushDestination: class {},
+  subscribeWebPush: async () => {
+    throw new Error('No subscription expected during boot');
+  },
+}));
 const workflowHost = {} as import('@archon/core/workflows/host-store').WorkflowHost;
 mock.module('@archon/core/workflows/sql-host', () => ({
   createSqlWorkflowHost: () => workflowHost,
@@ -385,6 +391,11 @@ mock.module('@archon/core/workflows/sql-host', () => ({
 // The deps the server builds once at boot and hands every surface; no operation runs here.
 mock.module('./services/operator-deps', () => ({
   serverOperatorDeps: () => ({}),
+}));
+// The API routes are mocked, so nothing registers or dispatches through the table's routes.
+mock.module('./services/operator-routes', () => ({
+  operatorRoutes: () => ({}),
+  webOnlyOperatorRoutes: () => ({}),
 }));
 
 const mockStartContinuationScheduler = mock(

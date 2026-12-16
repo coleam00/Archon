@@ -59,6 +59,7 @@ Chat commands do not operate runs, worktrees or saved sessions. Check, cancel, r
 | Clear a workflow's saved sessions for this conversation | [`archon workflow reset-sessions --workflow <name> --scope <conversation-id>`](/reference/cli/#workflow-reset-sessions); `/help` and `/workflow reset-sessions` print it with this conversation's id |
 | Answer a gate or attention wait | `archon workflow attention <run-id>` for its ref, then `archon workflow answer --ref <ref> --choose <decision> [--text <text>]` |
 | List or clean up worktrees | `archon isolation list`, `archon isolation cleanup --days <n>`, `archon isolation cleanup --merged` |
+| List, then delete, old runs or their files | [`archon workflow cleanup [--days <n>] [--yes]`](/reference/cli/#workflow-cleanup), `archon workflow cleanup --orphans [--yes]`, `archon workflow cleanup --retention [--yes]` |
 | Finish a branch and remove its worktree | `archon isolation complete --branch <branch>` |
 
 The chat agent can also run the operator operations among these through one tool each, such as `attentionFeed`, `attentionAnswer`, `runCancel`, `runResume` and `runAbandon` (see [Chat tools](/getting-started/ai-assistants/#chat-tools)). Slack's run-action buttons still work.

@@ -122,6 +122,8 @@ const REFUSAL_STATUS = {
   not_held: 409,
   nothing_to_withdraw: 409,
   store_unreadable: 409,
+  other_store_history: 409,
+  retention_off: 409,
   unknown_attempt: 404,
   untracked_project: 404,
   owner_running: 409,

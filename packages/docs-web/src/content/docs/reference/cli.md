@@ -3413,8 +3413,27 @@ The command records the signal, then tries to continue the run at once in its ow
 
 ### `workflow cleanup`
 
-Delete old terminal workflow run records and prune state-document revisions from the
-selected store (files or database). Every latest revision survives, including tombstones:
+Three operator operations ([input](#operator-operation-input)) on one command, each a cleanup of run
+records or run files across the whole install, so each runs from any directory and needs the
+operator or an admin. Each lists what it would remove and removes nothing until it is given
+`--yes`. Over HTTP and in chat they are `runDeleteOld` (`POST /api/run/delete-old`),
+`runRemoveOrphanFiles` (`POST /api/run/remove-orphan-files`) and `runRetireFiles`
+(`POST /api/run/retire-files`), with the input `{ days?, yes? }` or `{ yes? }`.
+
+```bash
+archon workflow cleanup                     # List ended runs started more than 7 days ago
+archon workflow cleanup --days 30 --yes     # Delete those older than 30 days, with their files
+archon workflow cleanup --orphans           # List files of runs deleted earlier
+archon workflow cleanup --orphans --yes
+archon workflow cleanup --retention         # List files and events of runs that ended over retention.days ago
+archon workflow cleanup --retention --yes
+```
+
+Without a mode flag it deletes old terminal workflow run records and prunes state-document
+revisions from the selected store (files or database). `--days <n>` (default 7) is the
+window: a run started, and last resumed, more than `n` days ago. Without `--yes` it lists
+the runs it would delete and counts the revisions it would prune, by the same rule the
+delete uses. Every latest revision survives, including tombstones:
 removing a tombstone would allow revision numbers to repeat and a stale replacement to overwrite recreated state.
 A run that left asks or waits open on its item is kept, and so is a run with a `workflow:`
 sub-run, at any depth, that has not ended: deleting it would split the run tree the
@@ -3422,28 +3441,20 @@ sub-run, at any depth, that has not ended: deleting it would split the run tree 
 not ended continues from is kept too, because an adopter reads its artifacts. A later
 cleanup removes it once they have closed or ended.
 
-Each deleted run's artifacts directory, log and frozen workflow source are removed with it
+With `--yes`, each deleted run's artifacts directory, log and frozen workflow source are removed with it
 (see [a run's files on disk](/reference/database/#a-runs-files-on-disk)). A shared
 workflow source entry is removed once no remaining run links to it, and the command counts
 those entries. The command reports the runs deleted, the disk space their files took and the state revisions pruned.
-It prints each path it could not remove with the error to stderr and exits 1. The rows
-stay deleted, and once the cause is fixed a later `--orphans --yes` removes those paths.
+A path it could not remove, or state revisions it could not prune, refuse the call with
+`removal_incomplete` (exit 2): it prints what was removed and each path it could not remove
+with the error. The rows stay deleted, and once the cause is fixed a later `--orphans --yes` removes those paths.
 A removal that failed part way has just changed its path, and `--orphans` waits until a
-path is 6 hours past its last change, so the message gives the time after which the retry
+path is 6 hours past its last change, so the refusal gives the time after which the retry
 lists them.
 A path that is not where its name says under `$ARCHON_HOME/workspaces` (its directory, or the
 path itself, is a link other than a run's frozen-source link into its project's source
 store), or that holds a link leading out of `$ARCHON_HOME/workspaces`, is reported and never
 removed.
-
-```bash
-archon workflow cleanup              # Default: 7 days
-archon workflow cleanup 30           # Custom threshold
-archon workflow cleanup --orphans    # List files of runs deleted earlier
-archon workflow cleanup --orphans --yes
-archon workflow cleanup --retention  # List files and events of runs that ended over retention.days ago
-archon workflow cleanup --retention --yes
-```
 
 `--retention` deletes no run rows. It runs [run-file retention](/reference/configuration/#run-file-retention)
 once: for the runs that ended more than `retention.days` days ago (default 14), it
@@ -3463,19 +3474,18 @@ of its files or run directories is, or holds, a link Archon does not follow, or 
 PostgreSQL database other Archon homes may share (then every run is kept). A run whose
 files it could not find is printed because no storage location can be built for it. A path
 it could not check
-or remove is printed with the error to stderr, its run is not counted as freed, and the
-command exits 1. Without `--yes` it checks that each path could be removed, so a path
+or remove is printed with the error, and its run is not counted as freed. With `--yes`
+that refuses the call with `removal_incomplete` (exit 2), after printing what the pass
+removed. Without `--yes` it checks that each path could be removed, so a path
 removal would be refused, such as one in a directory without write permission, is
-printed the same way and not counted in what it would free. With `retention.days: false`
-it says retention is off and removes nothing. It runs from any directory, since the pass
-covers the whole install. It takes no days argument and cannot be
-combined with `--orphans`. `archon serve` and `archon workflow wake --watch` run the same
-pass on their own.
+printed the same way and not counted in what it would free, and the command exits 1.
+With `retention.days: false` it is refused with `retention_off` (exit 2) and removes
+nothing. It takes no `--days`: the window is `retention.days`. `archon serve` and
+`archon workflow wake --watch` run the same pass on their own.
 
 `--orphans` deletes no rows. It lists run-id paths under every project whose run has no
 row in the selected store, and shared workflow source entries that no remaining run links
-to, with each size and the total. Like `--retention`, it covers the whole install, so it
-runs from any directory. It leaves a run path that changed in the last 6 hours,
+to, with each size and the total. It leaves a run path that changed in the last 6 hours,
 because a container run's frozen source can exist before its row does.
 It says how many paths it left this way and when to run it again to list them.
 An owner directory, project root or run directory that is a link, any run-id link
@@ -3488,8 +3498,10 @@ A frozen-source link into the project's source store is the engine's own: with n
 is listed like any other path. Only
 `--yes` removes the listed paths. It removes a listed source entry only if no run linked
 to it in the meantime, and also removes the entries the removed links were the last to use.
-`--yes` is refused while this `ARCHON_HOME` also holds the other store's history, because
-those runs have no row here. Moving that history out of `ARCHON_HOME` does not make its runs' files safe to remove: they still belong to its rows.
+`--yes` is refused with `other_store_history` (exit 2), removing nothing, while this
+`ARCHON_HOME` also holds the other store's history, because those runs have no row here.
+A path `--yes` could not remove refuses the call with `removal_incomplete` (exit 2), after
+printing what was removed. Moving that history out of `ARCHON_HOME` does not make its runs' files safe to remove: they still belong to its rows.
 
 A PostgreSQL database leaves nothing in `ARCHON_HOME` to detect. When the command opened
 SQLite or the file store, it says that it could not check a PostgreSQL database. If runs of
@@ -4420,7 +4432,7 @@ names one directly (the workspace-relative key, such as `owner/repo` or `_folder
 and `--install` selects install scope. The writer is recorded as
 `{kind: "surface", via: "cli"}`: the surface the write came through, not who made it.
 
-`archon workflow cleanup <days>` also prunes old state revisions, keeps each live document's latest
+`archon workflow cleanup --yes` also prunes old state revisions, keeps each live document's latest
 revision, retains the latest tombstone of deleted documents, and reports how many it pruned.
 See [Durable state documents](/reference/workflow-language/#durable-state-documents).
 

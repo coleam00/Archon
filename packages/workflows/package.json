@@ -34,6 +34,7 @@
     "./start-admission": "./src/start-admission.ts",
     "./provider-usage-limits": "./src/provider-usage-limits.ts",
     "./store": "./src/store.ts",
+    "./store-reader": "./src/store-reader.ts",
     "./attention-queue": "./src/attention-queue.ts",
     "./stalled-streams": "./src/stalled-streams.ts",
     "./attention-query": "./src/attention-query.ts",

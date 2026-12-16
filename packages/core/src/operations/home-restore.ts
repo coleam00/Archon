@@ -45,9 +45,9 @@ import {
   refuse,
   storeRefusal,
   backupRefusals,
-  type HomeBackupDeps,
   type HomeBackupManifest,
 } from './home-backup';
+import type { HomeBackupDeps } from './home-backup-install';
 import { operationOver } from './operation';
 import { operatorDeclarations } from './operator-declarations';
 import type { RunActor } from './run-authorization';

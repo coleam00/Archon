@@ -4,11 +4,11 @@
  * prints its message.
  */
 import type { AttentionStart } from '@archon/core/operations/attention-operations';
-import {
-  snapshotNote,
-  type TriggerRetryResult,
-  type triggerOperationEntries,
+import type {
+  TriggerRetryResult,
+  triggerOperationEntries,
 } from '@archon/core/operations/trigger-operations';
+import { snapshotNote } from '@archon/core/operations/trigger-retry';
 import { retryCommand } from '@archon/workflows/attention-text';
 import type { OperationText } from './operator-operations';
 

@@ -427,10 +427,6 @@ function requiresGitRepo(
   if (operationOf(operations.declarations, command, subcommand, values) !== undefined) return false;
   if (command !== 'workflow') return true;
   if (subcommand === 'attention' || subcommand === 'notice') return false;
-  // Run-file retention and the orphan listing cover the whole install and never read the
-  // working project.
-  if (subcommand === 'cleanup' && (values.retention === true || values.orphans === true))
-    return false;
   if (subcommand === 'result' && values['project-of'] !== undefined) return false;
   // A resume's detached owner (`cliContinueRun`) continues the run its id names, from the
   // run's own record; the operation it serves needs no working project either.
@@ -567,8 +563,6 @@ async function dispatchGatedCommand(
           return await workflowRoutes.runWorkflowRuns(route);
         case 'attention':
           return await workflowRoutes.runWorkflowAttention(route);
-        case 'cleanup':
-          return await workflowRoutes.runWorkflowCleanup(route);
         case 'event':
           return await workflowRoutes.runWorkflowEvent(route);
         case 'notice':

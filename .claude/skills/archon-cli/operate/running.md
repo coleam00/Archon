@@ -205,6 +205,10 @@ archon workflow run docs --adopt <run-id> "Now also update the docs"  # new run 
 archon isolation complete --branch fix/issue-42             # remove worktree + local branch; keeps the remote branch
 archon isolation cleanup --days 7                           # prune worktrees inactive 7+ days
 archon isolation cleanup --merged                           # prune merged ones, and ended runs' fully pushed ones
+archon workflow cleanup --days 30                           # list ended runs older than 30 days; nothing is removed
+archon workflow cleanup --days 30 --yes                     # delete them with their files (admin only)
+archon workflow cleanup --orphans [--yes]                   # list, then remove, files of runs deleted earlier
+archon workflow cleanup --retention [--yes]                 # list, then remove, files of runs past retention.days
 ```
 
 ## Resuming after failure

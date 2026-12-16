@@ -449,10 +449,9 @@ export interface IWorkflowStore
   /** `pending`, `running` or `paused` runs, sub-runs included, oldest first; see `OwnerObserver`. */
   listUnfinishedRuns(): Promise<AttentionRead<WorkflowRun>[]>;
   deleteOldWorkflowRuns(olderThanDays: number): Promise<{ runs: DeletedWorkflowRun[] }>;
-  /**
-   * Runs that ended more than `olderThanDays` days ago whose files were never retired,
-   * split into those whose files may go and those its guards keep. Reads only.
-   */
+  /** The runs `deleteOldWorkflowRuns` would delete now, by its own rule. Reads only. */
+  listOldWorkflowRuns(olderThanDays: number): Promise<{ runs: DeletedWorkflowRun[] }>;
+  /** Runs ended over `olderThanDays` days ago with unretired files: eligible, or kept. Reads only. */
   listRunFilesRetention(olderThanDays: number): Promise<RunFilesRetention>;
   /**
    * Record `files_retired_at` on each of `runIds` that `listRunFilesRetention` would still

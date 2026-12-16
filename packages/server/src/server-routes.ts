@@ -17,6 +17,7 @@ import type { QueuedStartDrain } from '@archon/core/operations/queued-start-drai
 import type { OperatorDeps } from '@archon/core/operations/operator-operations';
 import { getAuth, getSignupMode, isArchonOwnedAuthPath } from './auth';
 import type { PlatformAdapters } from './platform-adapters';
+import { operatorRoutes } from './services/operator-routes';
 import { getLog } from './server-log';
 
 export interface ServerRouteDeps {
@@ -57,7 +58,7 @@ export function registerServerRoutes(app: OpenAPIHono, deps: ServerRouteDeps): A
     deps.attention,
     { githubAppAuth: deps.githubAppAuthProvider ?? undefined },
     deps.commit,
-    { observing: deps.webhookSources?.observing, operatorDeps: deps.operatorDeps }
+    { observing: deps.webhookSources?.observing, operator: operatorRoutes(deps.operatorDeps) }
   );
 
   // GitHub webhook endpoint

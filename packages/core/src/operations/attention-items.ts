@@ -61,6 +61,12 @@ export interface AttentionItemDeps {
   operations: Pick<WorkflowOperations, 'answerWorkflow' | 'assertRunActionAllowed'>;
 }
 
+/** What the "may answer" rule reads: the run behind an item, and the run's permission check. */
+export interface AnswerPermissionDeps {
+  queue: { store: Pick<AttentionItemDeps['queue']['store'], 'getWorkflowRun'> };
+  operations: Pick<AttentionItemDeps['operations'], 'assertRunActionAllowed'>;
+}
+
 type Answerable = Extract<RunAttentionQueueItem, { kind: 'attention' }>;
 
 // The kind an answer moves; every other variant takes no answer.
@@ -151,7 +157,7 @@ export const NOTHING_STARTED =
  * For an ask that is the run that left it; once that run is deleted, nobody may.
  */
 async function answerPermission(
-  deps: AttentionItemDeps,
+  deps: AnswerPermissionDeps,
   item: AttentionQueueItem,
   actor: RunActor
 ): Promise<AnswerPermission> {
@@ -167,7 +173,7 @@ async function answerPermission(
  * HTTP list's `answerRefusals`, ask it.
  */
 export async function mayAnswer(
-  deps: AttentionItemDeps,
+  deps: AnswerPermissionDeps,
   item: AttentionQueueItem,
   actor: RunActor
 ): Promise<AnswerVerdict> {
@@ -193,7 +199,7 @@ export function answerRefusalReason(verdict: AnswerVerdict): string | undefined 
 
 /** Whether `actor` may answer for run `runId`: whoever started it, or an admin. */
 async function runPermission(
-  deps: AttentionItemDeps,
+  deps: AnswerPermissionDeps,
   runId: string,
   actor: RunActor
 ): Promise<AnswerPermission> {
