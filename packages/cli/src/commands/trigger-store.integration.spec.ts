@@ -327,6 +327,52 @@ test('trigger withdraw succeeds when the queued request has an unsupported block
   }
 });
 
+test('trigger withdraw withdraws a queued request whose launch does not read, and says so', async () => {
+  const root = tempRoots(await mkdtemp(join(tmpdir(), 'archon-trigger-withdraw-unreadable-')));
+  const db = new SqliteAdapter(join(root, 'store.db'));
+  const spies = [
+    spyOn(connection, 'getDatabase').mockReturnValue(db),
+    spyOn(connection, 'getDialect').mockReturnValue(sqliteDialect),
+    spyOn(connection, 'getDatabaseType').mockReturnValue('sqlite'),
+  ];
+  try {
+    const store = createWorkflowStore();
+    const host = await hostForTest({ store });
+    const codebaseId = randomUUID();
+    await db.query(
+      "INSERT INTO remote_agent_codebases (id, name, default_cwd) VALUES ($1, 'test', $2)",
+      [codebaseId, root]
+    );
+    const [admitted, queued] = [launch(codebaseId), launch(codebaseId)];
+    for (const prepared of [admitted, queued])
+      await store.admitResourceStart({
+        resource: 'one',
+        capacity: 1,
+        hostId: 'host',
+        overlap: 'queue',
+        launch: prepared,
+      });
+    await db.query("UPDATE remote_agent_resource_start_requests SET launch = '{' WHERE id = $1", [
+      queued.run.id,
+    ]);
+
+    expect(await runPrinted(host, withdrawCommand(queued.run.id))).toEqual({
+      exitCode: 0,
+      printed: { ok: true, requestId: queued.run.id, source: 'unreadable_launch' },
+    });
+    expect(
+      (
+        await db.query('SELECT status FROM remote_agent_resource_start_requests WHERE id = $1', [
+          queued.run.id,
+        ])
+      ).rows
+    ).toEqual([{ status: 'withdrawn' }]);
+  } finally {
+    for (const spy of spies) spy.mockRestore();
+    await db.close();
+  }
+});
+
 test('trigger preparation recovery requires confirmation and the recorded owner before releasing it', async () => {
   const host = await hostForTest();
   const store = host.deps.store;
