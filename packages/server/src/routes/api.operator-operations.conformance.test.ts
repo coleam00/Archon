@@ -19,6 +19,7 @@ import { operatorPause } from '@archon/workflows/schemas/operator-pause';
 import { DEFAULT_WEB_AUTH_HEADER, webAuthHeaderName } from '../auth/config';
 import { httpSurface, operatorApp } from '../test-support/operation-surface';
 import { getLog } from './api-route-kit';
+import { errorSchema } from './schemas/common.schemas';
 
 /** The status of each refusal, as the API reference publishes it. */
 const REFUSAL_STATUS = {
@@ -392,12 +393,13 @@ function callerOnTheRequest(host: ConformanceHost): void {
       expect(statuses.filter(status => status === 'pending')).toHaveLength(2);
       const body = await result.json();
       expect(body).not.toHaveProperty('refusal');
-      expect(body.error).toContain('already applied');
-      expect(body.error).toContain(runIds[statuses.indexOf('cancelled')]);
+      const { error } = errorSchema.parse(body);
+      expect(error).toContain('already applied');
+      expect(error).toContain(runIds[statuses.indexOf('cancelled')]);
       for (const [index, id] of runIds.entries()) {
-        if (statuses[index] === 'pending') expect(body.error).not.toContain(id);
+        if (statuses[index] === 'pending') expect(error).not.toContain(id);
       }
-      expect(body.error).not.toContain(cause.message);
+      expect(error).not.toContain(cause.message);
     } finally {
       lookup.mockRestore();
     }
