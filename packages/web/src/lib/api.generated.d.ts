@@ -4666,7 +4666,7 @@ export interface paths {
             'application/json': components['schemas']['ItemMergeRecordResult'];
           };
         };
-        /** @description The project name is shared by several projects, or the input is not a project, an item, a change, an ISO time with an offset and a full lowercase commit hash */
+        /** @description The project name is shared by several projects, or the input is not a project, an item, a change, an ISO time with an offset, a full lowercase commit hash and a valid branch name */
         400: {
           headers: {
             [name: string]: unknown;
@@ -14656,6 +14656,11 @@ export interface components {
         } | null;
       };
       recorded: boolean;
+      /**
+       * @description With a branch: recorded (merge and landing written), landing_kept (merge written, the existing landing kept) or already_recorded (nothing written)
+       * @enum {string}
+       */
+      outcome?: 'recorded' | 'landing_kept' | 'already_recorded';
     };
     ItemMergeRecordRefusalError: {
       error: string;
@@ -14698,6 +14703,8 @@ export interface components {
       /** Format: date-time */
       at: string;
       commit?: string;
+      /** @description The base branch the change landed on; recorded as the item's landing when it has none, never replacing one */
+      branch?: string;
     };
     ItemEndResult: {
       end: {

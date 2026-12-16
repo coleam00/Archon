@@ -2212,7 +2212,8 @@ the merge itself. A workflow script records its own item's merge with `recordMer
 
 ```bash
 archon item merge-record --project acme/web --item issue-42 \
-  --change https://github.com/acme/web/pull/12 --at 2026-11-02T10:00:00Z --commit <sha> --json
+  --change https://github.com/acme/web/pull/12 --at 2026-11-02T10:00:00Z --commit <sha> \
+  [--branch main] --json
 archon item merge-record --data-file <path|-> [--json]
 ```
 
@@ -2220,7 +2221,7 @@ archon item merge-record --data-file <path|-> [--json]
 ([`POST /api/item/merge-record`](/reference/api/)) reach the same `itemMergeRecord` entry,
 take the same input and give the same result and refusals. It takes no positional and no
 `--chat-project-id`: it names its project itself. `--data-file` takes the same input as JSON:
-`{ "project", "item", "change", "at", "commit" }`. Only the operator or an admin may record a
+`{ "project", "item", "change", "at", "commit", "branch" }`. Only the operator or an admin may record a
 merge.
 
 | Flag | Effect |
@@ -2230,20 +2231,25 @@ merge.
 | `--change <ref>` | The merged change as the forge names it, such as its pull request URL; 1 to 2048 characters, never parsed |
 | `--at <ISO time>` | When the forge says it merged, with an offset |
 | `--commit <sha>` | The merge commit, a full lowercase hash, when the forge reported one |
-| `--json` | Print `{ ok: true, merge, recorded }`, or `{ ok: false, refusal: { code, message } }` |
+| `--branch <name>` | The branch the change landed on, recorded as the item's [landing branch](#landing) when it has none |
+| `--json` | Print `{ ok: true, merge, recorded, outcome }`, or `{ ok: false, refusal: { code, message } }`; `outcome` only with `--branch` |
 
 The fact is recorded once. A second report keeps the first and prints it with
 `recorded: false`, so a caller can see a different `change`. Called from inside a workflow
 node, it records the node's run and node as `fromRun`. A refusal exits 2: `unknown_item` for a
 key nothing has named in the project (a merge never creates an item), `unknown_project`,
 `project_ambiguous` for a project name several projects share, and `input_invalid` for a
-malformed flag. Every later item read carries the fact as `merged`, and
+malformed flag or a `--branch` that is not a valid branch name. Every later item read carries the fact as `merged`, and
 [`workflow attention`](#workflow-attention) no longer lists the item as stopped, whatever its
-runs did before or after the merge. It records only the merge: an item's landing branch stays
-as it was, or absent. It needs the database store.
+runs did before or after the merge. Without `--branch` it records only the merge: an item's
+landing branch stays as it was, or absent. With `--branch` it also records that branch as the
+landing when the item has none, never replacing one, and `outcome` says what was written:
+`recorded` (the merge and the landing), `landing_kept` (the merge; the item's landing stays),
+or `already_recorded` (nothing: the item already had this merge and a landing, or a merge of
+another change). It needs the database store.
 
 A run that merges through [`archon forge pr.merge`](/reference/forge/#workflow-host-integration-and-audit)
-records the merge on its item by itself (`via: forge`) when the forge plugin reports the
+records the merge on its item by itself, through this entry with `--branch` (`via: forge`), when the forge plugin reports the
 merge time (`merged_at`), so a later `item merge-record` for that item keeps the forge's
 record. So does one the forge refuses because the pull request is already merged, from the
 facts of the earlier merge the refusal carries. An item that already has a merge keeps it;

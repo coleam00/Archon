@@ -3,9 +3,7 @@ import { isOperatorPaused } from '@archon/workflows/schemas/pause-cause';
 import { isWorkflowWaitContext } from '@archon/workflows/schemas/workflow-run';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import * as workflowDb from '../../db/workflows';
-import { RunActionForbiddenError } from '../../operations/run-authorization';
 import type { WorkflowRequest } from '../../types';
-import { createSqlWorkflowOperations } from '../../workflows/sql-host';
 import { getLog } from '../agent-log';
 import { buildAmbiguousContinuationPrompt } from './resume-prompt';
 import type { DispatchScope } from './scope';
@@ -19,13 +17,16 @@ type ContinuationRead =
   | ({ kind: 'single' } & Continuation)
   | { kind: 'ambiguous'; candidates: readonly WorkflowRun[] };
 
-/** Which existing run this dispatch continues, if any; `undefined` after a refusal was sent. */
+/**
+ * Which existing run this dispatch continues, if any; `undefined` after the candidates were
+ * listed instead. Whether the actor may resume it is `runResume`'s to decide (`continueResume`).
+ */
 export async function detectContinuation(
   scope: DispatchScope,
   request: WorkflowRequest,
   workflow: ResolvedWorkflow
 ): Promise<Continuation | undefined> {
-  const { platform, actor } = scope;
+  const { platform } = scope;
   // Resume detection, hoisted above the signature gate ON PURPOSE (#2554).
   //
   // A start continues an existing run implicitly: a plain `/workflow run <name>` on
@@ -59,20 +60,7 @@ export async function detectContinuation(
     );
     return undefined;
   }
-  const { willContinueExistingRun } = read;
-  let resumableRun = read.resumableRun;
-
-  if (willContinueExistingRun && resumableRun) {
-    try {
-      // Continue the row this check read: a running run's resume is pinned to its claim.
-      resumableRun = await createSqlWorkflowOperations().resumeWorkflow(resumableRun.id, actor);
-    } catch (error) {
-      if (!(error instanceof RunActionForbiddenError)) throw error;
-      await scope.platform.sendMessage(scope.conversationId, error.message);
-      return undefined;
-    }
-  }
-  return { resumableRun, willContinueExistingRun };
+  return { resumableRun: read.resumableRun, willContinueExistingRun: read.willContinueExistingRun };
 }
 
 /**

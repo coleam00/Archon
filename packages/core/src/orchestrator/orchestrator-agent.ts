@@ -317,7 +317,7 @@ async function dispatchPendingLaunch(
       context.actor,
       context.isolationHints,
       entry.source,
-      { inputs, onRunDetached: context.onRunDetached }
+      { inputs, operatorDeps: context.operatorDeps, onRunDetached: context.onRunDetached }
     );
   }
 }
@@ -442,7 +442,7 @@ async function handleDeterministicCommand(
     result.workflow,
     actor,
     isolationHints,
-    { onRunDetached: context.onRunDetached }
+    { operatorDeps: context.operatorDeps, onRunDetached: context.onRunDetached }
   );
   return true;
 }

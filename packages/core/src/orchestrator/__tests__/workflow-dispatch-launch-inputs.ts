@@ -16,6 +16,7 @@ import {
   mockValidateAndResolveIsolation,
   operator,
 } from '../../test/orchestrator-agent-harness';
+import { resumeOperatorDeps } from '../../test/resume-operator-deps';
 import { handleMessage } from '../orchestrator-agent';
 import type { setupRoutingTests } from './workflow-dispatch-routing';
 export function registerLaunchInputTests(fixture: ReturnType<typeof setupRoutingTests>) {
@@ -266,16 +267,16 @@ export function registerLaunchInputTests(fixture: ReturnType<typeof setupRouting
     mockGetOrCreateConversation.mockReturnValueOnce(Promise.resolve(makeDispatchConversation()));
     mockGetCodebase.mockReturnValueOnce(Promise.resolve(makeCodebase()));
     mockHandleCommand.mockReturnValueOnce(Promise.resolve(fixture.makeWorkflowResult()));
-    mockListResumableRunsByParentConversation.mockReturnValueOnce(
-      Promise.resolve([makeResumableRun({ id: 'paused-run', status: 'paused' })])
-    );
+    const run = makeResumableRun({ id: 'paused-run', status: 'paused' });
+    mockListResumableRunsByParentConversation.mockReturnValueOnce(Promise.resolve([run]));
+    const resume = resumeOperatorDeps(run);
 
     await handleMessage(makePlatform(), 'conv-1', '/workflow run test-workflow', {
-      operatorDeps: unusedOperatorDeps,
+      operatorDeps: resume.deps,
       actor: operator,
     });
 
-    expect(mockExecuteWorkflow).toHaveBeenCalled();
+    expect(resume.continueRun).toHaveBeenCalledWith(run, operator);
     expect(prepareWorkflowSource).not.toHaveBeenCalled();
     expect(capturedSourceOwnerCalls).toEqual([]);
   });

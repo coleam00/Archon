@@ -15,8 +15,9 @@ import { chatWriters } from '../chat-writers';
 /**
  * Dispatch a workflow after the orchestrator resolves a project: gate it, prepare it once,
  * auto-attach the project to the conversation, then continue the detected run or launch a
- * fresh one. Either way it returns once the run is admitted or published; the run settles
- * detached. Every early return after a capture leaves it to the target's owner to reclaim.
+ * fresh one. Either way it returns once the run is admitted, published or refused; the run
+ * settles detached. Every early return after a capture leaves it to the target's owner to
+ * reclaim.
  */
 export async function dispatchOrchestratorWorkflowOwned(target: DispatchTarget): Promise<void> {
   const scope = createDispatchScope(target);
@@ -49,7 +50,6 @@ export async function dispatchOrchestratorWorkflowOwned(target: DispatchTarget):
     await continueResume(scope, {
       workflow,
       resumableRun: executable.run,
-      resumableWorkingPath: executable.workingPath,
       deferredInputError,
     });
     return;
