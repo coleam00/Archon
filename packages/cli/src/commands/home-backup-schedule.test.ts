@@ -20,8 +20,8 @@ import {
   homeBackupScheduleTarget,
   installHomeBackupSchedule,
   removeHomeBackupSchedule,
-  runHomeBackupSchedule,
 } from './home-backup-schedule';
+import { runHomeBackupSchedule } from './home-backup-job';
 
 const track = trackTempRoots();
 const SAVED = [

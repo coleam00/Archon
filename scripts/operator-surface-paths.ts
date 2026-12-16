@@ -68,12 +68,13 @@ const TRIGGER_REPAIR = { leftover: 7853 } as const;
 const PROJECT_MOVE = { leftover: 7845 } as const;
 
 export const operatorSurfacePaths: readonly OperatorSurfacePath[] = [
-  // The OS-timer backup calls the backup operation's internals instead of its table entry.
+  // The OS timer's backup job: the engine on a schedule the operator set up once. It takes its
+  // backup with the code `backupCreate` runs, and prunes only its own backups.
   {
     kind: 'import',
-    file: 'packages/cli/src/commands/home-backup-schedule.ts',
+    file: 'packages/cli/src/commands/home-backup-job.ts',
     module: 'packages/core/src/operations/home-backup.ts',
-    reason: { leftover: 7826 },
+    reason: INTERNAL_ENGINE,
   },
 
   // Server route writes, by writer.
