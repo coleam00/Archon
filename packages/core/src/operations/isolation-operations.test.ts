@@ -8,7 +8,7 @@ import type * as Containers from '../services/cleanup/containers';
 import type * as MergedSweep from '../services/cleanup/merged-sweep';
 import type * as RemoveEnvironment from '../services/cleanup/remove-environment';
 import type * as RunLock from '../services/cleanup/run-lock';
-import type { CheckoutHolder } from '@archon/isolation';
+import { IsolationFailure, type CheckoutHolder } from '@archon/isolation';
 
 beforeEach(() => setPlatformPolicies([{ id: 'web', workspaceRetention: 'age-based' }]));
 
@@ -106,13 +106,9 @@ mock.module('@archon/paths', () => ({
 }));
 
 // Import AFTER mocks
-const {
-  completeBranch,
-  listEnvironments,
-  listWorktreeCodebases,
-  sweepMergedCleanup,
-  sweepStaleCleanup,
-} = await import('./isolation-operations');
+const { listEnvironments, listWorktreeCodebases, sweepMergedCleanup, sweepStaleCleanup } =
+  await import('./isolation-operations');
+const { completeBranch } = await import('./isolation-complete');
 
 // ---------------------------------------------------------------------------
 // Fixtures
@@ -719,6 +715,27 @@ describe('completeBranch', () => {
       ok: false,
       refusal: expect.objectContaining(refusal),
     });
+  });
+
+  // The provider's ownership proof is an ownership check force never overrides: a refusal,
+  // not a fault. Any other throw stays a throw.
+  test('refuses a checkout whose ownership cannot be proved, forced or not', async () => {
+    const unproven = new IsolationFailure(
+      'ownership_unverified',
+      'Cannot verify worktree ownership at /w/done: canonical repository and creation proof are required; retained for operator inspection'
+    );
+    for (const force of [undefined, true] as const) {
+      mockRemoveEnvironment.mockRejectedValueOnce(unproven);
+      expect(await completeBranch({ branch: 'done', ...(force ? { force } : {}) })).toEqual({
+        ok: false,
+        refusal: {
+          code: 'not_removable',
+          message: `Branch done kept: ${unproven.message}; force does not override an ownership check`,
+        },
+      });
+    }
+    mockRemoveEnvironment.mockRejectedValueOnce(new Error('git exploded'));
+    await expect(completeBranch({ branch: 'done' })).rejects.toThrow('git exploded');
   });
 
   test('refuses an incomplete removal as failed, saying what was already done', async () => {

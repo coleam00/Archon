@@ -7,12 +7,12 @@
 import type {
   CleanupMergedResult,
   CleanupStaleResult,
-  CompleteBranchResult,
   MergedCleanupProject,
   StaleCleanupProject,
   StaleWorktreeCleanup,
   isolationOperationEntries,
 } from '@archon/core/operations/isolation-operations';
+import type { CompleteBranchResult } from '@archon/core/operations/isolation-complete';
 import type {
   ContainerCleanupReport,
   GoneCheckoutRelease,

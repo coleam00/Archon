@@ -4023,8 +4023,10 @@ A refusal exits `2`, and with `--json` prints `{ "ok": false, "refusal": { "code
 - `unknown_branch`: no active environment has the branch.
 - `branch_ambiguous`: active environments in several projects have the branch.
 - `not_a_worktree`: the branch's environment is a container.
-- `not_removable`: the removal is not Archon's to make, such as an environment of a platform
-  that is no longer registered. `--force` does not override it.
+- `not_removable`: the removal is not Archon's to make: an environment of a platform that is
+  no longer registered, or a worktree whose ownership Archon cannot prove (no creation proof,
+  or not registered with the project's repository), which is kept for inspection. `--force`
+  does not override it.
 - `removal_incomplete`: Git left part of the checkout behind. The message says whether the
   worktree and the local branch were removed; the environment stays active, and completing
   the branch again finishes the removal.

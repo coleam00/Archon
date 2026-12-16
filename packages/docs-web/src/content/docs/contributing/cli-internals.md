@@ -241,8 +241,9 @@ can fail before either write.
 like every operator operation. `--merged` is the `isolationCleanupMerged` address's mode flag: it
 selects that entry and carries no input. Each run refuses a file-store install. The CLI
 only prints the result (`packages/cli/src/commands/isolation-operation-text.ts`).
-Completion's checks live in `packages/core/src/services/cleanup/completion-checks.ts`;
-its removal is `removeEnvironment`, as for the sweeps.
+Completion's run is `completeBranch` (`packages/core/src/operations/isolation-complete.ts`);
+its checks live in `packages/core/src/services/cleanup/completion-checks.ts`, and its removal
+is `removeEnvironment`, as for the sweeps.
 
 ```text
 archon isolation list → environments operation

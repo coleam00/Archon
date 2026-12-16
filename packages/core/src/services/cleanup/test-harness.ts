@@ -234,12 +234,14 @@ export const mockReleaseVerificationImages = mock<typeof Isolation.releaseRunVer
 );
 const {
   generatedTaskBranch,
+  IsolationFailure,
   validateWorktreeConfig,
   VerificationImageInventoryError,
   VERIFICATION_IMAGE_RUN_LABEL,
 } = await import('@archon/isolation');
 const { handoffHolder, runHolder } = await import('@archon/isolation/types');
 mock.module('@archon/isolation', () => ({
+  IsolationFailure,
   checkWorktreeStartable: mock(async () => undefined),
   readWorktreeBaseBranch: () => undefined,
   generatedTaskBranch,

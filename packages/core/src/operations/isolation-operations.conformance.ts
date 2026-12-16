@@ -168,6 +168,15 @@ export function isolationConformance(host: ConformanceHost): void {
       expect(outcome.ok ? undefined : outcome.refusal.code).toBe(code);
     });
 
+    // A present checkout with no creation proof is not Archon's to remove; force keeps it too.
+    test('complete refuses a worktree whose ownership cannot be proved, and keeps it', async () => {
+      const env = await liveWorktree(await project('complete-unproven'), 'complete-unproven');
+      const outcome = await call('isolationComplete', { branch: 'complete-unproven', force: true });
+      expect(outcome.ok ? undefined : outcome.refusal.code).toBe('not_removable');
+      const { getById } = await import('../db/isolation-environments');
+      expect((await getById(env.id))?.status).toBe('active');
+    });
+
     test.each([{}, { branch: '' }, { branch: 'b', force: false }])(
       'complete refuses %j as input_invalid',
       async input => {
