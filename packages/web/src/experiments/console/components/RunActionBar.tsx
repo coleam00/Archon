@@ -1,9 +1,10 @@
 import type { ReactElement } from 'react';
-import { useNavigate } from 'react-router';
+import { Link, useNavigate } from 'react-router';
 import { continuePath, rerunPath } from '../lib/rerun';
+import { shortRunId } from '../lib/format';
 import { workflowEnding } from '../lib/run-status';
 import { useRunActions } from '../lib/use-run-actions';
-import type { Run } from '../primitives/run';
+import { runDetailPath, type Run } from '../primitives/run';
 import {
   AbandonButton,
   ActionFeedback,
@@ -51,7 +52,20 @@ export function RunActionBar({ run }: RunActionBarProps): ReactElement | null {
     <div className="sticky bottom-0 border-t border-border bg-surface px-7.5 py-3.5">
       <div className="flex flex-wrap items-center gap-2.75">
         {run.status === 'running' && run.operatorPause?.state !== 'requested' ? (
-          <PauseButton busy={busy} onClick={() => void call('pause')} />
+          run.parentRunId ? (
+            <span className="text-console-12 text-text-tertiary">
+              This is a sub-run. Pause the root run instead:{' '}
+              <Link
+                to={runDetailPath({ id: run.parentRunId, projectId: run.projectId })}
+                title={run.parentRunId}
+                className="underline hover:text-text-primary"
+              >
+                Open run {shortRunId(run.parentRunId)}
+              </Link>
+            </span>
+          ) : (
+            <PauseButton busy={busy} onClick={() => void call('pause')} />
+          )
         ) : null}
 
         {run.status === 'running' ? (

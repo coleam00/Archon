@@ -235,3 +235,46 @@ test('a run ended by its own cancel node, with no project to re-run in, says the
     'This run was ended by the workflow. Choose a project to start a new run.'
   );
 });
+
+test('a running root run still offers Pause', () => {
+  const run = toRun({
+    id: 'root-run',
+    workflow_name: 'implement',
+    codebase_id: null,
+    status: 'running',
+    started_at: '2026-12-14T10:00:00.000Z',
+  });
+  const document = new Window().document;
+  document.body.innerHTML = renderToStaticMarkup(
+    <MemoryRouter>
+      <RunActionBar run={run} />
+    </MemoryRouter>
+  );
+  const labels = [...document.body.querySelectorAll('button')].map(button => button.textContent);
+  expect(labels).toContain('Pause');
+});
+
+test('a running sub-run replaces Pause with a link to the root run', () => {
+  const run = toRun({
+    id: 'sub-run',
+    workflow_name: 'implement',
+    codebase_id: null,
+    status: 'running',
+    started_at: '2026-12-14T10:00:00.000Z',
+    parent_run_id: '4f035b1e-1111-4111-8111-111111111111',
+  });
+  const document = new Window().document;
+  document.body.innerHTML = renderToStaticMarkup(
+    <MemoryRouter>
+      <RunActionBar run={run} />
+    </MemoryRouter>
+  );
+  const labels = [...document.body.querySelectorAll('button')].map(button => button.textContent);
+  expect(labels).not.toContain('Pause');
+  expect(labels).toContain('Cancel');
+  expect(document.body.textContent).toContain('Pause the root run instead');
+  const link = [...document.body.querySelectorAll('a')].find(
+    anchor => anchor.getAttribute('href') === '/console/r/4f035b1e-1111-4111-8111-111111111111'
+  );
+  expect(link?.textContent).toBe('Open run 4f035b1e');
+});
