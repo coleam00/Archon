@@ -33,3 +33,21 @@ test('a withdrawal says drained only of the hosts whose drain ran, and names the
   // An undrained host is another machine's.
   expect(lines.find(line => line.includes('other'))).toContain('no trigger file here names');
 });
+
+test('hold list names the project of each item hold so equal item keys read apart', async () => {
+  const holds = ['alpha', 'beta'].map((projectKey, index) => ({
+    id: `hold-${String(index)}`,
+    target: {
+      scope: 'item' as const,
+      item: { id: `item-${String(index)}`, projectKey, key: 'WO-1', title: null },
+    },
+    setBy: 'operator',
+    setAt: '2026-12-14T00:00:00.000Z',
+    reason: null,
+  }));
+
+  const text = await HOLD_OPERATION_TEXT['holdList'].text({ holds, allows: [] }, store);
+
+  expect(text).toContain('the hold on item WO-1 in project alpha');
+  expect(text).toContain('the hold on item WO-1 in project beta');
+});

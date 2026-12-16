@@ -104,18 +104,27 @@ export function keepingHolds(state: Holds, chain: HoldChain): Hold[] {
   return state.holds.filter(hold => onChain(hold.target, chain) && !excepted.has(hold.id));
 }
 
-/** How a hold or an allow names its scope: `the install`, `project <key>`, `item <key>`. */
-export function describeHoldScope(target: HoldScope | HoldAllow['target']): string {
+function describeScope(
+  target:
+    | { scope: 'install' }
+    | { scope: 'project'; projectKey: string }
+    | { scope: 'item'; projectKey: string; key: string }
+): string {
   if (target.scope === 'install') return 'the install';
   if (target.scope === 'project') return `project ${target.projectKey}`;
-  return `item ${target.item.key}`;
+  return `item ${target.key} in project ${target.projectKey}`;
+}
+
+/** How a hold or an allow names its scope: `the install`, `project <key>`, `item <key> in project <key>`. */
+export function describeHoldScope(target: HoldScope | HoldAllow['target']): string {
+  return target.scope === 'item'
+    ? describeScope({ scope: 'item', projectKey: target.item.projectKey, key: target.item.key })
+    : describeScope(target);
 }
 
 /** How an operator's target reads: `the install`, `project <key>`, `item <key> in project <key>`. */
 export function describeHoldTarget(target: HoldTarget): string {
-  if (target.scope === 'install') return 'the install';
-  if (target.scope === 'project') return `project ${target.projectKey}`;
-  return `item ${target.key} in project ${target.projectKey}`;
+  return describeScope(target);
 }
 
 /** `the hold on project sasha (set by x at t: reason)`. */
