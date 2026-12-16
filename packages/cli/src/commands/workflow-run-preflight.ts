@@ -1,9 +1,4 @@
 import type { CliReaders } from '../utils/command-host';
-import type { Codebase } from '@archon/core/schemas/codebase';
-import {
-  resolveWorkflowAdoption,
-  type AdoptionLane,
-} from '@archon/core/operations/workflow-adoption';
 import type { UserAiPrefsLayer } from '@archon/workflows/base-ai-profile';
 import type { WorkflowDeps } from '@archon/workflows/deps';
 import {
@@ -24,96 +19,17 @@ import type {
   WorkflowSource,
   WorkflowWithSource,
 } from '@archon/workflows/schemas/workflow';
-import { assertItemKey, type WorkflowRun } from '@archon/workflows/schemas/workflow-run';
-import { resolveRunContinuation } from '@archon/core/operations/workflow-continuation';
-import {
-  CONTINUATION_MODES,
-  type ContinuationMetadata,
-} from '@archon/workflows/schemas/workflow-run';
-import { readChatProjectScope } from '../workflow-scope';
 import { executionUserIdOf, requireStartActor } from '@archon/core/operations/run-authorization';
 import type { CliUser } from '../utils/cli-user';
-import { getLog, type WorkflowRunOptions } from './workflow-shared';
-
-/** The refusal when a resume arrives without the run it continues. */
-export function buildNoResumableRunError(workflowName: string, cwd: string): Error {
-  return new Error(
-    `Cannot resume workflow '${workflowName}' at path '${cwd}': the run to continue was not found.`
-  );
-}
-
-type ContinuationLaneByMode = {
-  [CONTINUATION_MODES.adopt]: { adoptedRun: WorkflowRun; lane: AdoptionLane };
-  [CONTINUATION_MODES.supersede]: { superseded: WorkflowRun };
-};
-
-/** A resolved between-run continuation declaration (#2747): `--adopt` or `--supersedes`. */
-export type ContinuationDeclaration = {
-  [Mode in ContinuationMetadata['mode']]: {
-    runId: string;
-    stamp: ContinuationMetadata & { mode: Mode };
-  } & ContinuationLaneByMode[Mode];
-}[ContinuationMetadata['mode']];
+import { getLog } from './workflow-shared';
 
 /**
- * Resolve `--adopt` or `--supersedes` to the run it names, or `undefined` when neither is
- * set. Adoption resolves the lane it dictates; supersede validates the prior run only. Both
- * the `--detach` pre-flight and the run path call this, so a declaration the run path would
- * refuse is refused before the fork too.
- */
-export async function resolveContinuationDeclaration(
-  host: CliReaders,
-  options: Pick<WorkflowRunOptions, 'adoptRunId' | 'supersedesRunId' | 'container'>,
-  codebase: Codebase | null | undefined
-): Promise<ContinuationDeclaration | undefined> {
-  if (options.adoptRunId === undefined && options.supersedesRunId === undefined) return undefined;
-  if (!codebase) {
-    throw new Error(
-      'Cannot resolve the project for --adopt/--supersedes. Run from the project checkout and try again.'
-    );
-  }
-  const selectedProject = readChatProjectScope();
-  const resolved = await resolveRunContinuation({
-    store: host.deps.store,
-    ...options,
-    codebaseId: selectedProject ?? codebase.id,
-    restrictToProject: selectedProject !== undefined,
-  });
-  if (!resolved) return undefined;
-  const { run, stamp } = resolved;
-  const runId = run.id;
-  const { mode } = stamp;
-  switch (mode) {
-    case CONTINUATION_MODES.adopt: {
-      const { adoptedRun, lane } = await resolveWorkflowAdoption({
-        deps: {
-          getRun: id => host.deps.store.getWorkflowRun(id),
-          findEnvironmentByPath: (...args) =>
-            host.records.isolation.findLatestByCodebaseAndWorkingPath(...args),
-        },
-        adoptedRunId: runId,
-        codebaseId: codebase.id,
-        codebasePath: codebase.default_cwd,
-        codebaseKind: codebase.kind,
-        containerRequested: options.container === true,
-      });
-      return { runId, adoptedRun, lane, stamp: { ...stamp, mode } };
-    }
-    case CONTINUATION_MODES.supersede:
-      return { runId, superseded: run, stamp: { ...stamp, mode } };
-  }
-  const exhaustive: never = mode;
-  return exhaustive;
-}
-
-/**
- * Capability gate for the CLI run path.
+ * Capability gate for a run the CLI resumes in-process.
  *
  * Mirrors the orchestrator's `requires: [github]` enforcement
  * (workflow-dispatch.ts `dispatchOrchestratorWorkflow`) so a workflow that
- * declares `requires: [github]` is hard-blocked BEFORE any worktree/clone/AI
- * cost — and before the `--detach` fork — when the acting CLI user hasn't
- * connected their GitHub identity. Throws WorkflowRequirementError, surfaced by
+ * declares `requires: [github]` is hard-blocked BEFORE any container restart or AI
+ * cost when the acting CLI user hasn't connected their GitHub identity. Throws WorkflowRequirementError, surfaced by
  * the CLI top-level handler (cli.ts) as a clean, actionable `Error: ...` line.
  *
  * No-op on solo PAT installs: `host.deps.isPerUserGitHubEnabled?.()` is false unless the
@@ -322,129 +238,4 @@ export function countWorkflowSources(
     },
     { bundled: 0, global: 0, project: 0, installed: 0 }
   );
-}
-
-/**
- * Refusals that depend only on how the run was invoked, checked before the dry-run
- * branch so a dry run reports them too.
- */
-export function assertInvocationFlags(options: WorkflowRunOptions): void {
-  if (options.registrationBaseBranch !== undefined) {
-    if (!options.registrationBaseBranch.trim())
-      throw new Error('--base-branch requires a nonempty branch name.');
-    if (options.adoptRunId !== undefined || options.supersedesRunId !== undefined || options.dryRun)
-      throw new Error(
-        '--base-branch applies only to initial registration and cannot be combined with --adopt, --supersedes, or --dry-run.'
-      );
-  }
-
-  const dryRunOnlyOptions = [
-    ['--stubs', options.stubsPath !== undefined],
-    ['--stubs-init', options.stubsInitPath !== undefined],
-    ['--default-stubs', options.defaultStubs === true],
-    ['--exec-code', options.execCode === true],
-  ] as const;
-  const optionWithoutDryRun = dryRunOnlyOptions.find(([, present]) => present)?.[0];
-  if (!options.dryRun && optionWithoutDryRun) {
-    throw new Error(`${optionWithoutDryRun} requires --dry-run.`);
-  }
-}
-
-/**
- * Flag combinations a real run refuses. Defensive — cli.ts checks these for UX, but
- * workflowRunCommand is the authoritative boundary for programmatic callers.
- */
-/**
- * The first refusal among the worktree flags `workflow run` cannot combine. The route asks
- * before it resolves the project, so a refused run registers nothing.
- */
-export function worktreeFlagRefusal(
-  options: Pick<WorkflowRunOptions, 'branchName' | 'fromBranch' | 'baseBranch' | 'noWorktree'>
-): string | undefined {
-  if (!options.noWorktree) return undefined;
-  if (options.branchName !== undefined)
-    return (
-      '--branch and --no-worktree are mutually exclusive.\n' +
-      '  --branch creates an isolated worktree (safe).\n' +
-      '  --no-worktree runs directly in your repo (no isolation).\n' +
-      'Use one or the other.'
-    );
-  if (options.fromBranch !== undefined)
-    return (
-      '--from/--from-branch has no effect with --no-worktree.\n' +
-      'Remove --from or drop --no-worktree.'
-    );
-  if (options.baseBranch !== undefined)
-    return '--base has no effect with --no-worktree.\nRemove --base or drop --no-worktree.';
-  return undefined;
-}
-
-export function assertExecutionFlags(options: WorkflowRunOptions): void {
-  if (options.item !== undefined) assertItemKey(options.item);
-  const worktreeRefusal = worktreeFlagRefusal(options);
-  if (worktreeRefusal !== undefined) throw new Error(worktreeRefusal);
-  assertContinuationFlags(options);
-}
-
-/**
- * Between-run continuation (#2747): adoption dictates the lane itself, so the
- * lane-choosing flags are refused rather than silently overridden.
- */
-function assertContinuationFlags(options: WorkflowRunOptions): void {
-  if (options.adoptRunId !== undefined) {
-    const conflicts: string[] = [];
-    if (options.branchName !== undefined) conflicts.push('--branch');
-    if (options.fromBranch !== undefined) conflicts.push('--from/--from-branch');
-    if (options.baseBranch !== undefined) conflicts.push('--base');
-    if (options.noWorktree) conflicts.push('--no-worktree');
-    if (conflicts.length > 0) {
-      throw new Error(
-        `--adopt and ${conflicts.join('/')} are mutually exclusive.\n` +
-          '  Adoption resolves its own lane: reuse the adopted worktree, or cut a fresh one from its branch.'
-      );
-    }
-  }
-}
-
-/**
- * Reconcile the workflow YAML's `worktree.enabled` pin with the invocation flags. A
- * mismatch is a user error surfaced loudly rather than silently applying one side.
- */
-export function assertWorktreePolicy(
-  workflow: Pick<WorkflowDefinition, 'name' | 'worktree'>,
-  options: WorkflowRunOptions
-): void {
-  const pinnedEnabled = workflow.worktree?.enabled;
-  if (pinnedEnabled === false) {
-    if (options.branchName !== undefined) {
-      throw new Error(
-        `Workflow '${workflow.name}' sets worktree.enabled: false (runs in live checkout).\n` +
-          '  --branch requires an isolated worktree.\n' +
-          "  Drop --branch or change the workflow's worktree.enabled."
-      );
-    }
-    if (options.fromBranch !== undefined) {
-      throw new Error(
-        `Workflow '${workflow.name}' sets worktree.enabled: false (runs in live checkout).\n` +
-          '  --from/--from-branch only applies when a worktree is created.\n' +
-          "  Drop --from or change the workflow's worktree.enabled."
-      );
-    }
-    if (options.baseBranch !== undefined) {
-      throw new Error(
-        `Workflow '${workflow.name}' sets worktree.enabled: false (runs in live checkout).\n` +
-          '  --base only applies when a worktree is created.\n' +
-          "  Drop --base or change the workflow's worktree.enabled."
-      );
-    }
-    // --no-worktree is redundant but not contradictory — silently accept.
-  } else if (pinnedEnabled === true) {
-    if (options.noWorktree) {
-      throw new Error(
-        `Workflow '${workflow.name}' sets worktree.enabled: true (requires a worktree).\n` +
-          '  --no-worktree conflicts with the workflow policy.\n' +
-          "  Drop --no-worktree or change the workflow's worktree.enabled."
-      );
-    }
-  }
 }

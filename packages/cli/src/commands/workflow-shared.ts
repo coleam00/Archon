@@ -15,13 +15,7 @@ import {
 import * as archonPaths from '@archon/paths';
 import { createLogger } from '@archon/paths';
 import type { ResumeRequestCursor } from '@archon/workflows/store';
-import type { JsonValue } from '@archon/workflows/output-ref';
-import type { WorkflowRunConfigInput } from '@archon/workflows/schemas/run-config';
-import {
-  ContinuedItemProjectError,
-  type WorkflowRun,
-} from '@archon/workflows/schemas/workflow-run';
-import { generateConversationId } from '../utils/conversation-id';
+import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import { writeJsonLine } from '../utils/stdout';
 
 /** Lazy-initialized logger (deferred so test mocks can intercept createLogger) */
@@ -32,54 +26,17 @@ export function getLog(): ReturnType<typeof createLogger> {
 }
 
 /**
- * Options for workflow run command
- *
- * Default: creates worktree with auto-generated branch name (isolation by default).
- * --branch: explicit branch name for the worktree.
- * --no-worktree: opt out of isolation, run in live checkout.
- * --from: override base branch (start-point for worktree).
- * --base: per-dispatch PR base + worktree cut-from override (wins over config).
- *
- * Mutually exclusive: --branch + --no-worktree, --base + --no-worktree.
- *
- * `resume` with `continuationRun` is internal: `resume --run <id>` and a continuation host's wake
- * continue the run they name through this command; no flag sets it.
+ * The options of a run this process executes or traces: a resumed run (`continueResumedRun`,
+ * and the continuation of its own durable wait), or a dry run. A start is not one: `workflow
+ * run` records it through `runStart`, and the host's executor runs it.
  */
 export interface WorkflowRunOptions {
-  branchName?: string;
-  fromBranch?: string;
+  /** A resume's project, from its row; skips the lookup by working path. */
+  codebaseId?: string;
   /**
-   * Per-dispatch base-branch override (`--base <branch>`). Wins over repo config
-   * and the codebase default for BOTH the worktree cut-from and the PR target
-   * (`$BASE_BRANCH`). Mutually exclusive with `--no-worktree`.
-   */
-  baseBranch?: string;
-  registrationBaseBranch?: string;
-  noWorktree?: boolean;
-  /**
-   * Register the supplied directory as a folder project and run in place,
-   * even with git. Reuses existing folder registrations; refuses existing repos.
-   */
-  folder?: boolean;
-  /**
-   * Run a FOLDER project inside the container isolation backend instead of
-   * in-place. Flag beats workflow `container.enabled`, which beats config
-   * `container.enabled` (default off). A repo-kind project + `--container` is a
-   * hard error (container isolation is folder-only in v1).
-   */
-  container?: boolean;
-  resume?: boolean;
-  /** The item this run belongs to (`--item <key>`), written once on the run row. */
-  item?: string;
-  codebaseId?: string; // Skips path-based codebase lookup when resume already resolved it
-  /**
-   * Override the directory used for workflow YAML discovery — and, for a fresh run,
-   * the source the run captures.
-   *
-   * Pass `codebase.default_cwd` here so the source repo is searched even when
-   * `working_path` is a worktree or workspace clone that lacks the file. The public
-   * `--workflow-source <path>` flag sets the same field, which is why one concept
-   * covers both the internal resume lookup and the user-facing split.
+   * Override the directory used for workflow YAML discovery. Pass `codebase.default_cwd` here
+   * so the source repo is searched even when `working_path` is a worktree or workspace clone
+   * that lacks the file.
    */
   discoveryCwd?: string;
   /**
@@ -91,31 +48,13 @@ export interface WorkflowRunOptions {
    * different graph. The whole run is passed, not just its capture path, because
    * `resolveContinuationWorkflow` needs the recorded digest to verify against.
    *
-   * Every resume passes it; `resume` without it is refused, never live discovery.
+   * Every resume passes it; a run executed here without it is refused, never live discovery.
    */
   continuationRun?: WorkflowRun;
   continuationCursor?: ResumeRequestCursor;
   quiet?: boolean;
-  verbose?: boolean;
-  /** Platform conversation ID (e.g. `cli-{ts}-{rand}`), NOT a DB UUID. */
-  conversationId?: string;
-  /**
-   * Run the workflow in a detached background child and return immediately.
-   * The parent creates a queryable pending run and pins its branch on the child's
-   * argv. The child executes that run and owns its source capture and worktree.
-   */
-  detach?: boolean;
-  /** Refuse instead of waiting when the workflow's `resource:` is full. */
-  noWait?: boolean;
-  /**
-   * Emit a machine-readable JSON ack for the spawned child instead of human
-   * text. Only meaningful together with `detach`: without `detach` a foreground
-   * `workflow run` streams human output and has no JSON ack to emit (passing
-   * `--json` alone still suppresses CLI logs but does not change the output).
-   */
+  /** Print a dry run's trace as JSON. */
   json?: boolean;
-  /** Simulate deterministic DAG control flow without creating run state or contacting a provider. */
-  dryRun?: boolean;
   /** YAML mapping of node ids to scalar or structured simulated outputs. */
   stubsPath?: string;
   /** Write a YAML stub scaffold, omitting child-workflow nodes, and exit. */
@@ -125,62 +64,17 @@ export interface WorkflowRunOptions {
   /** Execute reached unstubbed bash/script nodes locally, even with defaultStubs; explicit stubs win. */
   execCode?: boolean;
   /**
-   * Raw `--input name=value` assignments (#2554), one per occurrence of the flag.
-   * Parsed and validated against the workflow's declared `inputs:` at the invocation
-   * gate — before the `--detach` fork and before any worktree, clone, or AI cost.
-   * Kept as raw strings here so the grammar has exactly one parser
+   * A dry run's raw `--input name=value` assignments, one per occurrence of the flag, parsed
+   * and validated against the workflow's declared `inputs:` as a start's are
    * (`parseInputAssignments` in `@archon/workflows`).
    */
   inputs?: string[];
-  /**
-   * `--input-file name=path`, parsed by the `--input` grammar into input name → absolute
-   * path. The route resolves each path from `--cwd`, as it does `--config`, before the
-   * run's cwd is normalized to the repository root. The value is the file's exact
-   * contents, read once at the invocation gate.
-   */
+  /** A dry run's `--input-file name=path`, each path resolved from `--cwd`; the value is the file's exact contents. */
   inputFiles?: Readonly<Record<string, string>>;
-  /**
-   * The inputs recorded on the run `--supersedes` names, when the start names that run's
-   * workflow (or names none). The start begins from them:
-   * `--input` and `--input-file` each replace the one input they name, and add one the
-   * record lacks. They are the record's logical values (`readSubrunMetadata`), so a
-   * recorded number or boolean stays one; a flag's value is text.
-   */
-  recordedInputs?: Readonly<Record<string, JsonValue>>;
-  /** Raw repeatable `--model name=spec` mappings; parsed once at the invocation gate. */
+  /** A dry run's raw repeatable `--model name=spec` mappings. */
   modelAssignments?: string[];
-  /** Local YAML file supplying a sparse configuration layer for this run. */
+  /** A dry run's local YAML file supplying a sparse configuration layer. */
   configPath?: string;
-  /**
-   * `--config-from-run <id>`: start with the run config that run was started with, so a
-   * continuation launched for a paused run keeps its provider configuration. Exclusive
-   * with `configPath`.
-   */
-  configFromRun?: string;
-  /** @internal Structurally validated immutable layer transferred from a detached parent. */
-  detachedRunConfig?: WorkflowRunConfigInput;
-  /**
-   * @internal The run row the detached parent created before forking (#2872). Present
-   * only on a FRESH detached launch: the child executes this row instead of creating
-   * its own, which is what lets the parent's ack hand back a run id whose row already
-   * exists. A continuation carries its own run and never sets it.
-   */
-  detachedRunId?: string;
-  /** @internal Generated worktree identity pinned by the detached parent. */
-  detachedWorktreeIdentifier?: string;
-  /**
-   * Between-run continuation (#2747): adopt a terminal run's estate — its
-   * worktree/branch plus read access to its artifacts via `$ADOPTED_RUN_DIR`.
-   * Run-id only, never a name (#2645): newest-wins selection is the ambiguity
-   * class this flag must not introduce.
-   */
-  adoptRunId?: string;
-  /**
-   * Between-run continuation (#2747): record that this fresh-lane run replaces
-   * the prior run's open item, closing its inbox row through the same
-   * no-adopter query. Provenance only — NO lane inheritance.
-   */
-  supersedesRunId?: string;
 }
 
 export type RunDestination =
@@ -193,48 +87,45 @@ export function destinationCorrelationId(destination: RunDestination): string {
     : destination.correlationId;
 }
 
-// Transport correlation never creates chat provenance. Only a continued run's stored
-// origin can attach a recorder; losing that destination must refuse the continuation.
+/**
+ * Where a resumed run reports: the conversation its row records, or headless under its own
+ * id. Losing a recorded conversation refuses the resume rather than dropping its history.
+ */
 export async function resolveRunDestination(
   host: CliReaders,
-  options: WorkflowRunOptions,
-  continuationRun: WorkflowRun | undefined
+  continuationRun: WorkflowRun
 ): Promise<RunDestination> {
-  if (continuationRun !== undefined) {
-    const storedConversationId =
-      continuationRun.conversation_id ?? continuationRun.parent_conversation_id;
-    if (storedConversationId === null)
-      return { kind: 'headless', correlationId: continuationRun.id };
-    let conversation;
-    try {
-      conversation = await host.records.conversations.getConversationById(storedConversationId);
-    } catch (error) {
-      getLog().error(
-        {
-          err: error as Error,
-          runId: continuationRun.id,
-          conversationId: storedConversationId,
-        },
-        'cli.workflow_continuation_conversation_lookup_failed'
-      );
-      throw new Error(
-        `Failed to load conversation '${storedConversationId}' for workflow run '${continuationRun.id}': ${(error as Error).message}\n` +
-          'The run was not resumed. Fix the conversation lookup problem, then retry.'
-      );
-    }
-    if (!conversation) {
-      getLog().error(
-        { runId: continuationRun.id, conversationId: storedConversationId },
-        'cli.workflow_continuation_conversation_not_found'
-      );
-      throw new Error(
-        `Conversation '${storedConversationId}' for workflow run '${continuationRun.id}' no longer exists.\n` +
-          'The run was not resumed. Restore the conversation, then retry.'
-      );
-    }
-    return { kind: 'conversation', conversation };
+  const storedConversationId =
+    continuationRun.conversation_id ?? continuationRun.parent_conversation_id;
+  if (storedConversationId === null) return { kind: 'headless', correlationId: continuationRun.id };
+  let conversation;
+  try {
+    conversation = await host.records.conversations.getConversationById(storedConversationId);
+  } catch (error) {
+    getLog().error(
+      {
+        err: error as Error,
+        runId: continuationRun.id,
+        conversationId: storedConversationId,
+      },
+      'cli.workflow_continuation_conversation_lookup_failed'
+    );
+    throw new Error(
+      `Failed to load conversation '${storedConversationId}' for workflow run '${continuationRun.id}': ${(error as Error).message}\n` +
+        'The run was not resumed. Fix the conversation lookup problem, then retry.'
+    );
   }
-  return { kind: 'headless', correlationId: options.conversationId ?? generateConversationId() };
+  if (!conversation) {
+    getLog().error(
+      { runId: continuationRun.id, conversationId: storedConversationId },
+      'cli.workflow_continuation_conversation_not_found'
+    );
+    throw new Error(
+      `Conversation '${storedConversationId}' for workflow run '${continuationRun.id}' no longer exists.\n` +
+        'The run was not resumed. Restore the conversation, then retry.'
+    );
+  }
+  return { kind: 'conversation', conversation };
 }
 
 export async function resolveRunTranscriptPath(
@@ -254,15 +145,6 @@ export async function resolveRunTranscriptPath(
  * refusal; the CLI adds its flag where it reports one.
  */
 export const NAME_ITEM_HINT = 'Pass --item <key> to name the item of this run.';
-
-/** A failed run creation, with the hint added when it was that refusal; otherwise as thrown. */
-export function withItemHint(error: unknown): unknown {
-  for (let current = error; current instanceof Error; current = current.cause) {
-    if (current instanceof ContinuedItemProjectError)
-      return new Error(`${(error as Error).message} ${NAME_ITEM_HINT}`, { cause: error });
-  }
-  return error;
-}
 
 /**
  * A resume refusal as the CLI reports it. Once the run was read, `workflowName` names it;
@@ -449,13 +331,4 @@ export async function resolveDiscoveryCwdForCodebase(
         'Fix the codebase lookup problem, then retry.'
     );
   }
-}
-
-/**
- * The worktree identity of a start that names no branch. The run id is what makes it
- * unique: any number of starts of one workflow at the same instant each get their own
- * branch and worktree, which a clock value cannot promise at any resolution.
- */
-export function generatedWorktreeIdentifier(workflowName: string, runId: string): string {
-  return `${workflowName}-${runId}`;
 }

@@ -1,215 +1,84 @@
-import { rmSync } from 'node:fs';
-import { readFile } from 'node:fs/promises';
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
-import type { Codebase } from '@archon/core/schemas/codebase';
-import { withBranchLaunchSource } from '@archon/core/workflows/branch-launch-source';
-import {
-  DefinitionSourceError,
-  withLayeredDefinitions,
-} from '@archon/core/workflows/definition-source';
-import {
-  parseRunModelAssignments,
-  type RunModelOverrides,
-} from '@archon/workflows/model-validation';
 import {
   prepareRunAiConfiguration,
   assertRunCredentials,
   type PreparedRunAiConfiguration,
 } from '@archon/workflows/run-preflight';
-import { assertRunForgeAccess } from '@archon/workflows/run-forge-access';
 import {
-  prepareWorkflowSource,
   resolveContinuationWorkflow,
-  type CapturedSourceOwner,
-  type PreparedWorkflowSource,
   type ResolvedContinuation,
 } from '@archon/workflows/run-source';
 import { discoverWorkflowsWithConfig } from '@archon/workflows/workflow-discovery';
-import { preparedSourceConfigRoot } from '@archon/workflows/workflow-source';
-import {
-  basePlan,
-  directoryPlan,
-  inPlacePlan,
-  pinnedInPlace,
-  runDefinitionsPlan,
-  type RunDefinitionsPlan,
-} from './workflow-run-definitions';
 import { resolveWorkflowName, suggestWorkflowNames } from '@archon/workflows/router';
-import { resolveTopLevelInputs } from '@archon/workflows/utils/workflow-requirements';
-import {
-  parseInputAssignments,
-  WorkflowInputContractError,
-} from '@archon/workflows/workflow-inputs';
 import {
   findWorkflowLoadError,
   type ResolvedWorkflow,
   type WorkflowLoadError,
   type WorkflowWithSource,
 } from '@archon/workflows/schemas/workflow';
-import type { JsonValue } from '@archon/workflows/output-ref';
-import { readSubrunMetadata } from '@archon/workflows/schemas/run-metadata';
-import type { WorkflowRunConfigInput } from '@archon/workflows/schemas/run-config';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
-import { assertResumeCheckoutExists, DETACHED_LAUNCH_METADATA_KEY } from '@archon/workflows/store';
+import { assertResumeCheckoutExists } from '@archon/workflows/store';
 import { loadWorkflows } from './workflow-list';
-import { admitFromSource, withSourceContext } from './workflow-run-source-check';
-import { resolveLaunchRunConfig } from './workflow-run-config';
 import { assertInheritedWorkflowCodebase, type WorkflowRunOptions } from './workflow-shared';
 import {
-  assertNoWorktreeOptionsForFolder,
-  assertWorkflowNotWorktreePinnedForFolder,
-} from './workflow-isolation';
-import {
   assertCliWorkflowRequirementsMet,
-  assertExecutionFlags,
-  assertInvocationFlags,
-  assertWorktreePolicy,
   countWorkflowSources,
   emitDeprecationNotice,
   emitParseWarnings,
 } from './workflow-run-preflight';
-import { requireStartActor } from '@archon/core/operations/run-authorization';
 import { cliUserIdOf, resolveCliUser, type CliUser } from '../utils/cli-user';
 
-/** One attempt of `workflowRunCommand`, with the owner that reclaims its captured source. */
+/** One attempt of `executeResumedRun`, or a dry run's selection. */
 export interface OwnedRunRequest {
   readonly host: WorkflowHost;
-  readonly owner: CapturedSourceOwner;
   readonly cwd: string;
   readonly workflowName: string;
   readonly userMessage: string;
   readonly options: WorkflowRunOptions;
   readonly detachedProcessOwner: boolean;
-  readonly launchToken?: string;
-  /** A dry run's composed base-plus-local definitions; it takes no capture. */
+  /** A dry run's composed base-plus-local definitions. */
   readonly previewRoot?: string;
   readonly notifyResumeAccepted?: (runId: string) => void;
 }
 
-interface RunSourceSlot {
-  preparedSource: PreparedWorkflowSource | undefined;
+/** The workflow a run selected, and the run it continues when it is a resume. */
+export interface RunSelection {
   /**
-   * Pinned at the moment of prepare so the SIGINT/SIGTERM cleanup never rm's a
-   * path a live run is reading from. For `--container` folder-codebase runs,
-   * `finalizeWorkflowSource` (in `prepareFolderExecution`) reassigns `preparedSource` to a
-   * new object whose anchor points at the LIVE source directory the run
-   * executes from — rm-ing `preparedSource.anchor.root` on Ctrl-C mid-run would
-   * destroy the run's source. The original staged path is renamed away by
-   * either `finalizeWorkflowSource` (container) or `executeWorkflow`'s rename
-   * (everything else), so an `rm` against it is a no-op once prep has moved it.
+   * The run a resume continues. With a capture record it reads that record; without one it
+   * is a run created before captures existed, and reads live source — the same legacy path
+   * the executor takes for it.
    */
-  originalStagedRoot: string | undefined;
-}
-
-/** The workflow a run selected, the source it reads, and how it was invoked. */
-export interface RunSelection extends RunSourceSlot {
-  readonly modelOverrides: RunModelOverrides | undefined;
-  readonly runConfig: WorkflowRunConfigInput | undefined;
-  /**
-   * Records `runConfig` on the item when this launch changes the item's config
-   * (`resolveLaunchRunConfig`). The launch runs it once it has registered its project and
-   * passed its refusals, just before it creates its run; a dry run never does.
-   */
-  readonly recordRunConfig: (() => Promise<void>) | undefined;
-  /**
-   * A continuation never captures. With a record it reads that record; without one it is
-   * a run created before captures existed, and reads live source — the same legacy path
-   * the executor takes for it. Capturing would freeze bytes the run never agreed to and
-   * still not make it deterministic.
-   */
-  readonly isContinuation: boolean;
   readonly continuationRun: WorkflowRun | undefined;
-  /** The row this process executes as: a detached launcher's pending row, later the setup run. */
-  preCreatedRun: WorkflowRun | undefined;
-  workflow: ResolvedWorkflow;
+  readonly workflow: ResolvedWorkflow;
   /** The discovery entry, for telemetry (its source) and parse warnings. */
-  workflowEntry: WorkflowWithSource | undefined;
+  readonly workflowEntry: WorkflowWithSource | undefined;
 }
 
-/**
- * A run admitted to execute. Fields stay mutable where a later phase changes them: an
- * adopt lane recaptures its checkout's source, replacing the graph and the inputs resolved
- * against it, and adoption names the run whose AI configuration the launch inherits.
- */
+/** A resumed run admitted to execute. */
 export interface OwnedRunAdmission extends RunSelection {
+  readonly continuationRun: WorkflowRun;
   /** `unresolved` only for a run whose row already records the user it runs as. */
   readonly cliUser: CliUser;
-  /**
-   * Per-dispatch --base override, normalized once. `resolveLaunchBase` ranks it above the
-   * item's landing branch; the result wins over repo config + the codebase default for
-   * both the worktree cut-from (the provider request's `baseOverride`) and the PR target /
-   * $BASE_BRANCH (executeWorkflow's `baseOverride` opt). Both halves need their own
-   * channel: the `baseBranch` field on either side is the codebase-default FALLBACK and
-   * ranks below repo config, so routing the override through it would silently lose to a
-   * repo that sets `worktree.baseBranch`.
-   */
-  readonly flagBase: string | undefined;
-  readonly pinnedEnabled: boolean | undefined;
-  /** Reassigned by adoption resolution (#2747), which picks the lane. */
-  wantsIsolation: boolean;
-  /**
-   * The inputs this invocation supplied, read once: an adopt lane re-gates this same map
-   * against its branch's YAML rather than reading `--input-file` again.
-   */
-  readonly suppliedInputs: Record<string, JsonValue> | undefined;
-  resolvedInputs: Record<string, JsonValue> | undefined;
-  /** The run whose recorded AI configuration this launch takes: an adoption's adopted run. */
-  aiConfigurationRun: WorkflowRun | undefined;
 }
 
 /**
- * Select the workflow a run executes, from source frozen before discovery.
- *
- * Freeze the source BEFORE discovering, then discover from the frozen copy. Discovering
- * first and capturing after would leave a window where the YAML this run executes and
- * the commands and scripts it calls come from two different moments — the drift the
- * capture exists to remove, reintroduced at the one place nobody would look for it.
- *
- * A dry run creates no run and no artifacts, so it has nothing to freeze into and reads
- * live, exactly as it did before captures existed.
+ * Select the workflow a run executes. A resume executes the graph its run froze; a dry run
+ * resolves the name from the cwd, or from the composed definitions it previews.
  */
 export async function selectRunWorkflow(request: OwnedRunRequest): Promise<RunSelection> {
-  const { host, cwd, workflowName, options } = request;
-  const modelOverrides = options.modelAssignments
-    ? parseRunModelAssignments(options.modelAssignments)
-    : undefined;
+  const { workflowName } = request;
   const { continuationRun, continuation } = await locateContinuation(request);
-  const isContinuation = options.resume === true || continuationRun !== undefined;
-  const { runConfig, record: recordRunConfig } = await resolveLaunchRunConfig(
-    host,
-    options,
-    cwd,
-    isContinuation
-  );
-  const preCreatedRun = await claimDetachedRunRow(request);
+  const { workflowEntries, errors } = await discoverRunWorkflows(request, continuation);
 
-  const source: RunSourceSlot = { preparedSource: undefined, originalStagedRoot: undefined };
-  if (!isContinuation && !options.dryRun && !options.stubsInitPath) {
-    await captureFreshRunSource(request, source, preCreatedRun);
-  }
-  const { workflowEntries, errors } = await discoverRunWorkflows(
-    request,
-    continuation,
-    source.preparedSource
-  );
-
-  // A continuation executes the graph it froze; only a fresh invocation resolves by name.
+  // A continuation executes the graph it froze; only a dry run resolves by name.
   const workflow =
     continuation?.workflow ??
     resolveWorkflowName(
       workflowName,
       workflowEntries.map(ws => ws.workflow)
     );
-  if (!workflow) {
-    const error = workflowNotFoundError(workflowName, workflowEntries, errors);
-    throw isContinuation
-      ? error
-      : await withSourceContext(error, options.discoveryCwd, workflowEntries);
-  }
+  if (!workflow) throw workflowNotFoundError(workflowName, workflowEntries, errors);
   const workflowEntry = workflowEntries.find(ws => ws.workflow === workflow);
-  // A resume executes the copy its capture froze, so it has no source to check or choose.
-  if (!isContinuation) await admitFromSource(request, workflow, workflowEntry, workflowEntries);
-  assertDetachedRowWorkflow(preCreatedRun, workflow);
 
   // Keys this workflow's YAML declares that the engine drops (#2213). Written to
   // stderr, never stdout: in --json mode Pino is silenced and stdout must stay
@@ -218,19 +87,8 @@ export async function selectRunWorkflow(request: OwnedRunRequest): Promise<RunSe
   // dropped key can be a gate the author believes is protecting the run.
   emitParseWarnings(workflowEntry?.parseWarnings, workflow.name);
   emitDeprecationNotice(workflow);
-  assertInvocationFlags(options);
 
-  return {
-    ...source,
-    modelOverrides,
-    runConfig,
-    recordRunConfig,
-    isContinuation,
-    continuationRun,
-    preCreatedRun,
-    workflow,
-    workflowEntry,
-  };
+  return { continuationRun, workflow, workflowEntry };
 }
 
 /**
@@ -239,10 +97,8 @@ export async function selectRunWorkflow(request: OwnedRunRequest): Promise<RunSe
  * from defaults instead re-discovered a different DAG on any repo with a non-default
  * `commands.folder`, confidently rather than degraded, because a defined-but-default
  * config also suppresses discovery's live-config fallback.
- * Continuation goes through the shared entry point, like chat and web. The CLI used to
- * hand-roll the same load/rebuild/discover sequence: correct at the time, which is the
- * risk — a change to the shared path would silently not reach CLI resume, and that is
- * exactly the shape that produced the mixed-vintage and default-settings bugs.
+ * Continuation goes through the shared entry point, like chat and web, so a change to the
+ * shared path reaches CLI resume too.
  *
  * Every resume form (`resume --run <id>`, a continuation host's wake, parent auto-resume) arrives
  * with the run it continues already in hand; nothing here selects one.
@@ -253,180 +109,14 @@ async function locateContinuation(request: OwnedRunRequest): Promise<{
 }> {
   const { host, cwd, options } = request;
   const continuationRun = options.continuationRun;
+  if (continuationRun === undefined) return { continuationRun, continuation: undefined };
 
-  if (continuationRun) {
-    await assertInheritedWorkflowCodebase(host, continuationRun.codebase_id);
-  }
-
+  await assertInheritedWorkflowCodebase(host, continuationRun.codebase_id);
   // Before anything reads the run's checkout: codebase resolution on a removed
   // worktree fails with a raw git error that reads as a database fault.
-  if (options.resume === true && continuationRun) assertResumeCheckoutExists(continuationRun);
-
-  const continuation =
-    continuationRun !== undefined
-      ? await resolveContinuationWorkflow(host.deps, continuationRun, cwd)
-      : undefined;
+  assertResumeCheckoutExists(continuationRun);
+  const continuation = await resolveContinuationWorkflow(host.deps, continuationRun, cwd);
   return { continuationRun, continuation };
-}
-
-function matchesDetachedLaunch(
-  metadata: Record<string, unknown> | null | undefined,
-  token: string | undefined
-): boolean {
-  return (
-    token !== undefined && token.length > 0 && metadata?.[DETACHED_LAUNCH_METADATA_KEY] === token
-  );
-}
-
-async function claimDetachedRunRow(request: OwnedRunRequest): Promise<WorkflowRun | undefined> {
-  const { host, options } = request;
-  if (options.detachedRunId === undefined) return undefined;
-  if (!request.detachedProcessOwner) {
-    throw new Error(
-      '--internal-detached-run-id is set by a detached launch for its own child. ' +
-        'Use `archon workflow run <name> --detach`.'
-    );
-  }
-  const row = (await host.deps.store.getWorkflowRun(options.detachedRunId)) ?? undefined;
-  if (!row) {
-    throw new Error(
-      `Detached workflow child cannot find the run '${options.detachedRunId}' its launcher created.`
-    );
-  }
-  if (!matchesDetachedLaunch(row.metadata, request.launchToken)) {
-    throw new Error(`Cannot execute run '${row.id}': detached launch identity does not match.`);
-  }
-  if (row.status !== 'pending') {
-    throw new Error(
-      `Cannot execute run '${row.id}': it is ${row.status}, ` +
-        'not a run awaiting its first execution. Resume it with `archon workflow resume --run` instead.'
-    );
-  }
-  return row;
-}
-
-/**
- * Second half of the handed-over row's claim check (#2872): the row must belong to the
- * workflow being invoked. Checked after discovery because the row carries the RESOLVED
- * name its launcher selected. The child's re-capture may resolve a different workflow
- * than the parent did.
- */
-function assertDetachedRowWorkflow(row: WorkflowRun | undefined, workflow: ResolvedWorkflow): void {
-  if (row && row.workflow_name !== workflow.name) {
-    throw new Error(
-      `Cannot execute run '${row.id}': it belongs to workflow ` +
-        `'${row.workflow_name}', not '${workflow.name}'.`
-    );
-  }
-}
-
-/**
- * Settle the definitions once the lane is known: a run planned on the base branch that
- * runs in place reads its checkout instead, and one whose base turned out to be another
- * branch (a superseded run's item lands elsewhere) reads that branch. The graph and its
- * gates are judged again against the new capture.
- */
-async function settleRunDefinitions(
-  request: OwnedRunRequest,
-  admission: OwnedRunAdmission,
-  base: { branch: string } | undefined
-): Promise<void> {
-  const definitions = admission.preparedSource?.definitions;
-  if (definitions?.from !== 'base') return;
-  if (!admission.wantsIsolation)
-    await recaptureForLane(request, admission, inPlacePlan(definitions.checkout));
-  else if (base !== undefined && base.branch !== definitions.branch)
-    await recaptureForLane(
-      request,
-      admission,
-      await basePlan(request.host, request.cwd, request.options, base.branch)
-    );
-  else return;
-  // The lane was chosen for the workflow first read; the recaptured one must agree with it.
-  const pinned = admission.workflow.worktree?.enabled;
-  if (pinned !== undefined && pinned !== admission.wantsIsolation)
-    throw new Error(
-      `Workflow '${admission.workflow.name}' ${pinned ? 'requires a worktree' : 'runs in place'} in the ` +
-        `definitions this run now reads, unlike the ones it was admitted with. Nothing was started; ` +
-        'bring the checkout and the base branch into agreement, or name a source with --workflow-source.'
-    );
-}
-
-/**
- * Capture a fresh run's definitions by its plan. When the base cannot be composed, a
- * workflow the checkout pins in place reads its checkout as it is, as any in-place run
- * does, so it does not fail for want of a base it never needs.
- */
-async function captureFreshRunSource(
-  request: OwnedRunRequest,
-  slot: RunSourceSlot,
-  preCreatedRun: WorkflowRun | undefined
-): Promise<void> {
-  const { host, cwd, options } = request;
-  try {
-    await captureRunSource(
-      request,
-      slot,
-      await runDefinitionsPlan(host, cwd, options),
-      preCreatedRun
-    );
-  } catch (error) {
-    if (
-      !(error instanceof DefinitionSourceError) ||
-      !(await pinnedInPlace(host, cwd, request.workflowName))
-    )
-      throw error;
-    await captureRunSource(request, slot, inPlacePlan(cwd), preCreatedRun);
-  }
-}
-
-/**
- * Capture a definitions plan into `slot`, filed under the pre-created run when one exists.
- * A capture it replaces is removed unless the replacement reused its directory.
- */
-async function captureRunSource(
-  request: OwnedRunRequest,
-  slot: RunSourceSlot,
-  plan: RunDefinitionsPlan,
-  preCreatedRun: WorkflowRun | undefined
-): Promise<PreparedWorkflowSource> {
-  const sourceRoot = plan.kind === 'base' ? plan.checkout : plan.root;
-  // Keep the capture filed under the run it belongs to when the row already exists.
-  const runId = preCreatedRun ? { runId: preCreatedRun.id } : {};
-  try {
-    const replacement =
-      plan.kind === 'base'
-        ? await withLayeredDefinitions(plan, composed =>
-            prepareWorkflowSource(request.host.deps, {
-              sourceRoot: composed.root,
-              origin: plan.checkout,
-              includeProjectConfig: true,
-              definitions: composed.definitions,
-              ...runId,
-            })
-          )
-        : await prepareWorkflowSource(request.host.deps, {
-            sourceRoot,
-            ...(plan.definitions ? { definitions: plan.definitions } : {}),
-            ...runId,
-          });
-    // From here the owner reclaims it unless a run adopts it, whichever way we leave.
-    request.owner.hold(replacement);
-    const stale = slot.preparedSource;
-    slot.preparedSource = replacement;
-    slot.originalStagedRoot = replacement.anchor.root;
-    // Detached recapture replaces the same run directory in place.
-    // Remove only a distinct capture so the replacement manifest survives.
-    if (stale && stale.anchor.root !== replacement.anchor.root) {
-      rmSync(stale.anchor.root, { recursive: true, force: true });
-    }
-    return replacement;
-  } catch (error) {
-    if (error instanceof DefinitionSourceError) throw error;
-    throw new Error(
-      `Failed to capture workflow source from ${sourceRoot}: ${(error as Error).message}`
-    );
-  }
 }
 
 /**
@@ -435,8 +125,7 @@ async function captureRunSource(
  */
 async function discoverRunWorkflows(
   request: OwnedRunRequest,
-  continuation: ResolvedContinuation | undefined,
-  preparedSource: PreparedWorkflowSource | undefined
+  continuation: ResolvedContinuation | undefined
 ): Promise<{
   workflowEntries: readonly WorkflowWithSource[];
   errors: readonly WorkflowLoadError[];
@@ -445,23 +134,16 @@ async function discoverRunWorkflows(
   const discoveryCwd = options.discoveryCwd ?? request.previewRoot ?? cwd;
   const { workflows: workflowEntries, errors } = continuation
     ? { workflows: continuation.workflows, errors: continuation.errors }
-    : preparedSource
-      ? await discoverWorkflowsWithConfig(
-          cwd,
+    : options.continuationRun
+      ? // A run that predates source capture continues from live source, as admitted.
+        await discoverWorkflowsWithConfig(
+          discoveryCwd,
           host.deps.loadConfig,
           host.deps.providers,
-          preparedSource.roots
+          undefined,
+          { admittedRun: true }
         )
-      : options.continuationRun
-        ? // A run that predates source capture continues from live source, as admitted.
-          await discoverWorkflowsWithConfig(
-            discoveryCwd,
-            host.deps.loadConfig,
-            host.deps.providers,
-            undefined,
-            { admittedRun: true }
-          )
-        : await loadWorkflows(discoveryCwd);
+      : await loadWorkflows(discoveryCwd);
   const sourceCounts = countWorkflowSources(workflowEntries);
 
   if (!options.json && !options.quiet) {
@@ -473,13 +155,7 @@ async function discoverRunWorkflows(
   }
 
   if (workflowEntries.length === 0 && errors.length === 0) {
-    // No manual cleanup here or anywhere else in this run: the owner reclaims
-    // anything unadopted on the way out, which is the point of having one.
-    throw await withSourceContext(
-      new Error('No workflows found in .archon/workflows/'),
-      options.discoveryCwd,
-      workflowEntries
-    );
+    throw new Error('No workflows found in .archon/workflows/');
   }
   return { workflowEntries, errors };
 }
@@ -495,13 +171,6 @@ function workflowNotFoundError(
       `Workflow '${workflowName}' failed to load: ${loadError.error}\n\nFix the YAML file and try again.`
     );
   }
-  return unknownWorkflowError(workflowName, workflowEntries);
-}
-
-function unknownWorkflowError(
-  workflowName: string,
-  workflowEntries: readonly WorkflowWithSource[]
-): Error {
   const suggestions = suggestWorkflowNames(
     workflowName,
     workflowEntries.map(entry => entry.workflow)
@@ -513,244 +182,60 @@ function unknownWorkflowError(
 }
 
 /**
- * Admit a selected workflow to execute: the gates that must refuse before the --detach
- * fork and any worktree, clone, or AI cost.
+ * Admit a resumed run to execute: it needs the run it continues, and the gates that must
+ * refuse before its container restarts or any AI cost.
  */
 export async function admitRunExecution(
   request: OwnedRunRequest,
   selection: RunSelection
 ): Promise<OwnedRunAdmission> {
-  const { host, options } = request;
-  const { workflow } = selection;
-  assertExecutionFlags(options);
-
-  const flagBase = options.baseBranch?.trim() || undefined;
-  const pinnedEnabled = workflow.worktree?.enabled;
-  assertWorktreePolicy(workflow, options);
-
-  // Default to worktree isolation unless --no-worktree or a resume. Workflow YAML
-  // `worktree.enabled` pins the decision — mismatches with CLI flags are rejected
-  // above, so by this point policy (if set) and flags agree. A resume reuses its run's
-  // existing worktree and takes precedence over the pinned policy. Decided here
-  // (not at the worktree step) because --detach also needs it to decide whether to
-  // pin a generated branch on the child.
-  const flagWantsIsolation = !options.resume && !options.noWorktree;
-  const wantsIsolation =
-    !options.resume && pinnedEnabled !== undefined ? pinnedEnabled : flagWantsIsolation;
-
-  // Worktree options require a git repo. When the caller explicitly declares
-  // folder intent via --folder, reject --branch/--from and worktree-pinned
-  // workflows synchronously (no DB needed). The authoritative kind-based guard
-  // for ALREADY-registered folder projects (no --folder flag) runs after the
-  // codebase lookup. Fail fast — never silently ignore the flags.
-  assertNoWorktreeOptionsForFolder(options.folder === true, options);
-  assertWorkflowNotWorktreePinnedForFolder(options.folder === true, pinnedEnabled, workflow.name);
-
-  // Signature gate (#2470, #2554): resolve this invocation's declared inputs from the
-  // `--input` and `--input-file` flags against the workflow's `inputs:` block, here —
-  // before the --detach fork and any worktree/clone/AI cost — so a bad name, a missing
-  // required input, a malformed assignment, or an unreadable file costs nothing.
-  //
-  // A detached child gates on the inputs its launcher recorded on the row, not on argv:
-  // the launcher read any input file, and the child never gets the flags (#5678).
-  //
-  // Skipped on a resume: the resumed run is not bound until the launch, and its inputs
-  // were validated when its row was created. Re-gating with nothing supplied would make
-  // every resume of a required-input run impossible.
-  const suppliedInputs = options.resume
-    ? undefined
-    : selection.preCreatedRun
-      ? readSubrunMetadata(selection.preCreatedRun.metadata).inputs
-      : await readSuppliedInputs(options);
-  const resolvedInputs = options.resume
-    ? undefined
-    : resolveTopLevelInputs(workflow, suppliedInputs);
-
-  // A continued run, and a detached child, runs as the user its row records, so only a new
-  // start needs this lookup to succeed.
+  const { host, workflowName, cwd } = request;
+  const { continuationRun, workflow } = selection;
+  if (continuationRun === undefined) {
+    throw new Error(
+      `Cannot resume workflow '${workflowName}' at path '${cwd}': the run to continue was not found.`
+    );
+  }
+  // A continued run runs as the user its row records, so this lookup may come back
+  // unresolved; only the requirement gate below then refuses it.
   const cliUser = await resolveCliUser(cliId =>
     host.records.users.findOrCreateUserByPlatformIdentity('cli', cliId, cliId)
   );
-  if (!selection.isContinuation && !selection.preCreatedRun) requireStartActor(cliUser);
 
-  // Capability gate: hard-fail before the --detach fork and any worktree/clone/
-  // AI cost if the workflow declares `requires: [github]` and the acting CLI
-  // user hasn't connected. No-op on solo PAT installs. Mirrors the orchestrator
-  // gate (dispatchOrchestratorWorkflow) so CLI, REST (via orchestrator), and
-  // chat dispatch enforce `requires: [github]` identically.
+  // Capability gate: hard-fail before any container restart or AI cost if the workflow
+  // declares `requires: [github]` and the acting CLI user hasn't connected. No-op on solo
+  // PAT installs. Mirrors the orchestrator gate (dispatchOrchestratorWorkflow) so CLI,
+  // REST (via orchestrator), and chat dispatch enforce `requires: [github]` identically.
   await assertCliWorkflowRequirementsMet(host, workflow, cliUser);
 
-  return {
-    ...selection,
-    cliUser,
-    flagBase,
-    pinnedEnabled,
-    wantsIsolation,
-    suppliedInputs,
-    resolvedInputs,
-    aiConfigurationRun: undefined,
-  };
+  return { ...selection, continuationRun, cliUser };
 }
 
 /**
- * The inputs an invocation supplies: `--input name=value` as typed, and `--input-file
- * name=path` as the file's exact contents (no trimming, unlike `$(cat file)`). Only the
- * explicit flag reads a file; a `--input` value that looks like a path stays a string.
- * The CLI route has already resolved each path from `--cwd`. A supersede of a run of the
- * same workflow starts from that run's recorded inputs, and each flag replaces the input
- * it names.
- *
- * @throws WorkflowInputContractError on a grammar error, a name given by both flags, or a
- *   file that cannot be read. Messages name the input and path, never the contents.
+ * Prepare the resumed run's AI configuration from the checkout it executes in, restoring
+ * what its row recorded, then check its native credentials there. A container run's
+ * credentials are checked inside its container once it is back (`provisionWorkspace`).
  */
-export async function readSuppliedInputs(
-  options: Pick<WorkflowRunOptions, 'inputs' | 'inputFiles' | 'recordedInputs'>
-): Promise<Record<string, JsonValue> | undefined> {
-  const supplied = options.inputs ? parseInputAssignments(options.inputs) : {};
-  for (const [name, path] of Object.entries(options.inputFiles ?? {})) {
-    if (Object.hasOwn(supplied, name)) {
-      throw new WorkflowInputContractError(
-        `Input '${name}' is given by both --input and --input-file: supply it once.`
-      );
-    }
-    try {
-      supplied[name] = await readFile(path, 'utf8');
-    } catch (error) {
-      const err = error as NodeJS.ErrnoException;
-      throw new WorkflowInputContractError(
-        `Cannot read --input-file for input '${name}' at '${path}': ${err.code ?? err.message}`
-      );
-    }
-  }
-  const inputs = { ...options.recordedInputs, ...supplied };
-  return Object.keys(inputs).length > 0 ? inputs : undefined;
-}
-
-/**
- * By default, adoption reads the inherited or freshly cut worktree's `.archon`:
- * the branch may carry a different workflow than the invoking checkout (#2660/#2747).
- * An explicit source instead owns the graph, commands, and scripts for the new run;
- * adoption changes only its execution target. Callers recapture only the default.
- */
-export async function recaptureForLane(
-  request: OwnedRunRequest,
-  admission: OwnedRunAdmission,
-  plan: RunDefinitionsPlan
-): Promise<void> {
-  const { host, workflowName, options } = request;
-  const preparedSource = await captureRunSource(request, admission, plan, admission.preCreatedRun);
-  const rediscovered = await discoverWorkflowsWithConfig(
-    plan.kind === 'base' ? plan.checkout : plan.root,
-    host.deps.loadConfig,
-    host.deps.providers,
-    preparedSource.roots
-  );
-  const workflow = resolveWorkflowName(
-    workflowName,
-    rediscovered.workflows.map(ws => ws.workflow)
-  );
-  if (!workflow) throw unknownWorkflowError(workflowName, rediscovered.workflows);
-  admission.workflow = workflow;
-  admission.workflowEntry = rediscovered.workflows.find(ws => ws.workflow === workflow);
-  emitParseWarnings(admission.workflowEntry?.parseWarnings, workflow.name);
-  emitDeprecationNotice(workflow);
-  // The gates above ran against the parent checkout's YAML; this lane executes the
-  // branch's graph, so judge the same signature gates against the branch vintage
-  // (mirrors the orchestrator's deferred runSignatureGates).
-  if (!options.resume) {
-    admission.resolvedInputs = resolveTopLevelInputs(workflow, admission.suppliedInputs);
-  }
-  await assertCliWorkflowRequirementsMet(host, workflow, admission.cliUser);
-}
-
-/** Where a launch reads its AI configuration from, given the lane it executes in. */
-export type LaneConfigSource =
-  /** An adopted run's branch whose worktree is gone, read from a snapshot of the branch. */
-  | { kind: 'branch'; codebase: Codebase; branch: string }
-  | { kind: 'checkout'; cwd: string; recapture: boolean; codebaseId: string | undefined };
-
-/**
- * Prepare and preflight the run's AI configuration from the checkout its lane executes,
- * then, for a fresh run, its pack's forge needs from the same checkout's settings.
- * Without an explicit source, an adopted lane's own `.archon` is recaptured first.
- */
-export async function prepareLaneAiConfiguration(
-  request: OwnedRunRequest,
-  admission: OwnedRunAdmission,
-  lane: LaneConfigSource,
-  executesInContainer: boolean,
-  base: { branch: string } | undefined
-): Promise<PreparedRunAiConfiguration> {
-  await settleRunDefinitions(request, admission, base);
-  const recaptures = request.options.discoveryCwd === undefined;
-  if (lane.kind === 'branch') {
-    return withBranchLaunchSource(lane.codebase.default_cwd, lane.branch, async snapshot => {
-      if (recaptures) await recaptureForLane(request, admission, directoryPlan(snapshot));
-      // The snapshot is an archive of the branch, which has no remotes.
-      return prepareCredentialPreflight(request, admission, {
-        configCwd: snapshot,
-        repositoryCwd: lane.codebase.default_cwd,
-        codebaseId: lane.codebase.id,
-        executesInContainer,
-      });
-    });
-  }
-  if (lane.recapture && recaptures)
-    await recaptureForLane(request, admission, directoryPlan(lane.cwd));
-  return prepareCredentialPreflight(request, admission, {
-    configCwd: lane.cwd,
-    repositoryCwd: lane.cwd,
-    codebaseId: lane.codebaseId,
-    executesInContainer,
-  });
-}
-
-async function prepareCredentialPreflight(
+export async function prepareResumeAiConfiguration(
   request: OwnedRunRequest,
   admission: OwnedRunAdmission,
   {
-    configCwd,
-    repositoryCwd,
+    cwd,
     codebaseId,
     executesInContainer,
-  }: {
-    configCwd: string;
-    /** A checkout with the project's remotes, for the forge check. */
-    repositoryCwd: string;
-    codebaseId: string | undefined;
-    executesInContainer: boolean;
-  }
+  }: { cwd: string; codebaseId: string | undefined; executesInContainer: boolean }
 ): Promise<PreparedRunAiConfiguration> {
   const { host } = request;
-  const { preCreatedRun, continuationRun, modelOverrides } = admission;
-  const prepared = await prepareRunAiConfiguration(host.deps, admission.workflow, configCwd, {
-    configRoot: preparedSourceConfigRoot(admission.preparedSource, configCwd),
+  const prepared = await prepareRunAiConfiguration(host.deps, admission.workflow, cwd, {
+    configRoot: cwd,
     codebaseId,
-    aiConfigurationRun: preCreatedRun ?? admission.aiConfigurationRun,
-    ...(preCreatedRun ? { inheritAiConfiguration: true } : {}),
-    userId: preCreatedRun ? (preCreatedRun.user_id ?? undefined) : cliUserIdOf(admission.cliUser),
-    ...(admission.isContinuation && continuationRun
-      ? { continuationRun }
-      : {
-          runConfig: admission.runConfig,
-          ...(modelOverrides
-            ? { modelOverrideLayer: { kind: 'raw' as const, overrides: modelOverrides } }
-            : {}),
-        }),
+    userId: cliUserIdOf(admission.cliUser),
+    continuationRun: admission.continuationRun,
   });
   await assertRunCredentials(
     host.deps,
     prepared,
-    executesInContainer ? 'pending-container' : { cwd: configCwd }
+    executesInContainer ? 'pending-container' : { cwd }
   );
-  if (!admission.isContinuation) {
-    admission.resolvedInputs = await assertRunForgeAccess(host.deps, admission.workflow, prepared, {
-      cwd: repositoryCwd,
-      settingsCwd: configCwd,
-      codebaseId,
-      inContainer: executesInContainer,
-      supplied: admission.resolvedInputs,
-    });
-  }
   return prepared;
 }

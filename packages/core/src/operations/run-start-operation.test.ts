@@ -68,6 +68,7 @@ const written = operatorStart({
   hostId: 'host-1',
   runAsUserId: 'user-1',
   cwd: '/repo',
+  discoveryCwd: '/draft',
   workflowName: 'build',
   inputs: { note: 'x' },
   isolation: { kind: 'worktree', branch: 'archon/task-1' },

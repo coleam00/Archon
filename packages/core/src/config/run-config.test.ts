@@ -18,7 +18,6 @@ import {
   workflowRunConfigKeys,
 } from './run-config';
 import { workflowRunConfigLayerSchema } from '@archon/workflows/schemas/run-config';
-import { decodeWorkflowRunConfigHandoff } from './run-config-handoff';
 import { encryptToken, getEncryptionKey } from '../utils/token-crypto';
 
 const TEST_KEY = 'ab'.repeat(32);
@@ -399,18 +398,6 @@ describe('workflow run config', () => {
     };
     expect(unsealWorkflowRunConfig(metadata)).toEqual({
       workflows: { autoResumeOnQuotaReset: false },
-    });
-  });
-
-  it('decodes a detached handoff before provider-dependent normalization', () => {
-    const metadata = sealWorkflowRunConfig(
-      { assistant: 'not-registered' },
-      { kind: 'cli', label: 'config.yaml' }
-    );
-
-    expect(decodeWorkflowRunConfigHandoff(JSON.stringify(metadata))).toEqual({
-      source: { kind: 'cli', label: 'config.yaml' },
-      layer: { assistant: 'not-registered' },
     });
   });
 

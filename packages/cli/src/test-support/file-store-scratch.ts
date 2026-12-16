@@ -196,7 +196,6 @@ export function routeWorkflow(
     cwd,
     effectiveCwd: cwd,
     json: values.json as boolean | undefined,
-    detachedRunConfig: undefined,
     inheritedEnv: process.env,
     forgeTrustedEnv: process.env,
     commands: workflowCommands,

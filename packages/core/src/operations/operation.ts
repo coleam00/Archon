@@ -88,12 +88,21 @@ export type OperationOutcome<Result, R> = { ok: true; result: Result } | Refused
 
 /**
  * How a CLI flag carries one input key: a string, a filesystem path, a boolean switch, a
- * repeatable string that fills an array, a whole number written as text, or a repeatable
- * `key=value` that fills a string map (the key ends at the first `=`). A path is a string the
- * CLI resolves against its working directory (`--cwd`) when it is relative, as a shell user
- * means it; the operation, and every other surface, read it as given.
+ * repeatable string that fills an array, a whole number written as text, a repeatable
+ * `key=value` that fills a string map (the key ends at the first `=`), or a document: the
+ * path of a YAML or JSON file whose content is the key's value. A path is a string the CLI
+ * resolves against its working directory (`--cwd`) when it is relative, as a shell user means
+ * it; the operation, and every other surface, read it as given. A document's file is read
+ * by the CLI, so the operation, like every other surface, receives its content.
  */
-export type CliFlagKind = 'string' | 'path' | 'boolean' | 'strings' | 'integer' | 'pairs';
+export type CliFlagKind =
+  | 'string'
+  | 'path'
+  | 'boolean'
+  | 'strings'
+  | 'integer'
+  | 'pairs'
+  | 'document';
 
 /**
  * One input flag as an operation declares it: the kind its value parses as and the help row
@@ -101,10 +110,25 @@ export type CliFlagKind = 'string' | 'path' | 'boolean' | 'strings' | 'integer' 
  * a switch has none. A flag whose key every variant of the input requires is marked
  * `required`, and only such a flag (`operationOver` checks the mark against the input type),
  * so usage and help show which flags a call must give without reading the schema.
+ *
+ * The flag is spelled as its key in kebab case unless `flag` names another spelling, for a
+ * key whose flag reads better singular (`inputs` is `--input name=value`, repeatable). A
+ * pairs flag may name `files`, a second repeatable flag of `key=path` whose file's content
+ * fills the same map, so a long value is not typed on the command line.
  */
 export type CliInputFlag<K extends CliFlagKind = CliFlagKind> = (K extends 'boolean'
   ? { kind: K; description: string }
-  : { kind: K; value: string; description: string }) & { required?: true };
+  : { kind: K; value: string; description: string }) & {
+  required?: true;
+  flag?: string;
+} & (K extends 'pairs' ? { files?: CliFilesFlag } : { files?: never });
+
+/** A pairs flag's second flag, `--<flag> key=path`, whose file's content is the key's value. */
+export interface CliFilesFlag {
+  flag: string;
+  value: string;
+  description: string;
+}
 
 /** The flag kind that carries a value of type `V`; `never` when no flag can. */
 export type CliFlagOf<V> = V extends boolean
@@ -117,12 +141,15 @@ export type CliFlagOf<V> = V extends boolean
         ? 'strings'
         : V extends Readonly<Record<string, string>>
           ? 'pairs'
-          : never;
+          : V extends Readonly<Record<string, unknown>>
+            ? // A map of values a pair's text is one kind of, such as JSON values.
+              'pairs' | 'document'
+            : never;
 
 /** The inputs a CLI flag can carry, as a surface that serves every entry reads them. */
 type FlaggedInput = Record<
   string,
-  string | boolean | number | readonly string[] | Readonly<Record<string, string>>
+  string | boolean | number | readonly string[] | Readonly<Record<string, unknown>>
 >;
 
 /**
@@ -171,6 +198,12 @@ export interface CliAddress<Input = FlaggedInput> {
    * selected by that flag or by `--data-file`. Absent: the command always runs it.
    */
   selectedBy?: InputKey<Input>;
+  /**
+   * Switches the CLI reads around the call and never sends as input, each with its help:
+   * how the command waits on what the operation did (`--no-follow`), not what it does.
+   * The CLI host part of the operation reads them (`OperationHost`).
+   */
+  switches?: Readonly<Record<string, string>>;
   /**
    * Set when the operation records the declared name (`RunActor.declared`), so its command
    * takes `--as`. Absent: the command refuses `--as` rather than take a name it would drop.

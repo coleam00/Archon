@@ -7,6 +7,7 @@
  * the host's own part (`OperationHost`): an input default from where it runs. How a result
  * reads as text is optional per operation; without it, text mode prints the result.
  */
+import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { loadStoreSelection } from '@archon/core/config/store-selection';
 import { createLogger } from '@archon/paths';
@@ -51,7 +52,11 @@ import {
 } from '@archon/core/operations/operator-operations';
 import { triggerRetryDeps } from '@archon/core/operations/trigger-retry';
 import { runRestartDeps } from '@archon/core/operations/run-restart-operation';
-import { runStartDeps } from '@archon/core/operations/run-start-operation';
+import {
+  runStartDeps,
+  type RunStarted,
+  type RunStartRefusal,
+} from '@archon/core/operations/run-start-operation';
 import { defaultTriggerHost } from '@archon/core/workflows/trigger-host';
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
 import type { IWorkflowStore } from '@archon/workflows/store';
@@ -61,7 +66,7 @@ import { cliRunAsUser } from '../utils/cli-run-as';
 import { readDataFile } from '../utils/data-file';
 import { startWrittenStarts } from '../utils/workflow-host';
 import { writeJsonLine } from '../utils/stdout';
-import { kebab } from '@archon/core/operations/operation-names';
+import { inputFlagName } from '../args';
 import { inputFlagSpec, operationUsage, requiredFlagSpecs } from '../routes/operator-operations';
 import { OPERATION_REFUSAL_EXIT } from '../utils/workflow-exit-code';
 import {
@@ -107,10 +112,18 @@ export type OperationTexts<T extends OperationTable> = { [N in keyof T]?: Operat
 
 /**
  * This host's part in one operation: `input` fills a default the host knows and core does
- * not, such as the working directory's project, into the parsed input.
+ * not, such as the working directory's project, into the parsed input. `settle` reads the
+ * result before it is printed, and may refuse it instead, by the address's switches (a start
+ * `--no-queue` withdrew); `follow` goes on after it is printed and gives the exit code, such
+ * as a start followed to its run's end.
  */
 export interface OperationHost<Op extends AnyOperation> {
   input?(input: InputOf<Op>): Promise<InputOf<Op>>;
+  settle?(
+    result: ResultOf<Op>,
+    flags: OperationFlags
+  ): Promise<{ ok: true; result: ResultOf<Op> } | { ok: false; refusal: RefusalOf<Op> }>;
+  follow?(result: ResultOf<Op>, flags: OperationFlags, json: boolean | undefined): Promise<number>;
 }
 
 /** The host's part in whichever operations of `T` have one. */
@@ -186,31 +199,84 @@ function flagValue(key: string, input: CliInputFlag, value: unknown, cwd: string
   return number;
 }
 
+/** The text of the file at `path`, relative to `cwd`, or a usage error naming `what` reads it. */
+async function fileText(path: string, cwd: string, what: string): Promise<string> {
+  const file = resolve(cwd, path);
+  try {
+    return await readFile(file, 'utf8');
+  } catch (error) {
+    const err = error as NodeJS.ErrnoException;
+    throw new UsageError(`${what} cannot read '${file}': ${err.code ?? err.message}`);
+  }
+}
+
+/** A document flag's file, read as YAML (JSON is YAML too); an empty file is an empty one. */
+async function documentValue(flag: string, path: string, cwd: string): Promise<unknown> {
+  const text = await fileText(path, cwd, `--${flag}`);
+  try {
+    return Bun.YAML.parse(text) ?? {};
+  } catch (error) {
+    throw new UsageError(`--${flag} is not YAML or JSON: ${(error as Error).message}`);
+  }
+}
+
+/**
+ * A pairs flag's map: its `key=value` pairs, and the `key=path` pairs of its `files` flag
+ * with each file's exact content as the value. A key given by both is a usage error.
+ */
+async function pairsValue(
+  input: CliInputFlag,
+  flag: string,
+  values: unknown,
+  files: unknown,
+  cwd: string
+): Promise<Record<string, string>> {
+  const pairs = values === undefined ? {} : pairsOf(flag, values);
+  if (files === undefined || input.files === undefined) return pairs;
+  const filesFlag = input.files.flag;
+  const entries = Object.entries(pairs);
+  for (const [key, path] of Object.entries(pairsOf(filesFlag, files))) {
+    if (Object.hasOwn(pairs, key))
+      throw new UsageError(`'${key}' is given by both --${flag} and --${filesFlag}: give it once.`);
+    entries.push([key, await fileText(path, cwd, `--${filesFlag} ${key}`)]);
+  }
+  return Object.fromEntries(entries);
+}
+
+/** The value of input `key` from its flags, or undefined when none of them is given. */
+async function inputValue(
+  key: string,
+  input: CliInputFlag,
+  flags: OperationFlags,
+  cwd: string
+): Promise<unknown> {
+  const flag = inputFlagName(key, input);
+  const value = flags[flag];
+  const files = input.files !== undefined ? flags[input.files.flag] : undefined;
+  if (value === undefined && files === undefined) return undefined;
+  if (input.kind === 'pairs') return pairsValue(input, flag, value, files, cwd);
+  if (input.kind === 'document' && typeof value === 'string')
+    return documentValue(flag, value, cwd);
+  return flagValue(key, input, value, cwd);
+}
+
 /**
  * The operation's input: its input flags, each filling the key it is named for, or
  * `--data-file`, never both. Undefined when neither is given. Beyond the flags' syntax (an
- * integer flag's whole number, a pairs flag's `key=value`), the operation's input schema
- * validates it, not this.
+ * integer flag's whole number, a pairs flag's `key=value`, a file a flag names), the
+ * operation's input schema validates it, not this.
  */
 async function readInput(
   input: Readonly<Record<string, CliInputFlag | undefined>>,
   flags: OperationFlags,
   cwd: string
 ): Promise<unknown> {
-  // A key's flag is spelled in kebab case (`includeClosed` is `--include-closed`).
-  const given = Object.entries(input).flatMap(([key, flag]) => {
-    const value = flags[kebab(key)];
-    return flag === undefined || value === undefined ? [] : [{ key, flag, value }];
-  });
-  const fromFlags =
-    given.length === 0
-      ? undefined
-      : Object.fromEntries(
-          given.map(({ key, flag, value }) => [
-            key,
-            flag.kind === 'pairs' ? pairsOf(kebab(key), value) : flagValue(key, flag, value, cwd),
-          ])
-        );
+  const given: [string, unknown][] = [];
+  for (const [key, flag] of Object.entries(input)) {
+    const value = flag === undefined ? undefined : await inputValue(key, flag, flags, cwd);
+    if (value !== undefined) given.push([key, value]);
+  }
+  const fromFlags = given.length === 0 ? undefined : Object.fromEntries(given);
   const dataFile = string(flags['data-file']);
   if (dataFile === undefined) return fromFlags;
   if (fromFlags !== undefined)
@@ -235,8 +301,9 @@ function namingMeantKeys<R extends Refusal>(
 ): R {
   if (refusal.code !== 'input_invalid' || typeof raw !== 'object' || raw === null) return refusal;
   const given = Object.keys(raw);
-  const meant = Object.keys(input).flatMap(key => {
-    const flag = kebab(key);
+  const meant = Object.entries(input).flatMap(([key, input]) => {
+    if (input === undefined) return [];
+    const flag = inputFlagName(key, input);
     return flag !== key && given.includes(flag) ? [`"${key}", not "${flag}"`] : [];
   });
   if (meant.length === 0) return refusal;
@@ -289,12 +356,15 @@ async function execute<Op extends AnyOperation>(
     return 1;
   }
   const actor = cliActor(string(flags.as), env);
-  const outcome = await invokeOperation(operation, deps, raw, actor, 'cli', host?.input);
+  const invoked = await invokeOperation(operation, deps, raw, actor, 'cli', host?.input);
+  const outcome =
+    invoked.ok && host?.settle !== undefined ? await host.settle(invoked.result, flags) : invoked;
   if (!outcome.ok) {
     const refusal = namingMeantKeys(outcome.refusal, operation.cli.input, raw);
     return printRefusal(refusal, json, text?.refusal);
   }
   await printResult(outcome.result, json, text, store);
+  if (host?.follow !== undefined) return host.follow(outcome.result, flags, json);
   return text?.exitCode?.(outcome.result) ?? 0;
 }
 
@@ -352,6 +422,17 @@ export async function runOperationCommand<T extends OperationTable, N extends ke
  */
 function cliHosts(host: WorkflowHost, cwd: string): OperationHosts<OperatorOperations> {
   return {
+    runStart: {
+      settle: async (result, flags) =>
+        flags['no-queue'] === true && result.status === 'queued'
+          ? await withdrawQueuedStart(host, result)
+          : { ok: true, result },
+      // `--json` prints the start alone: a transcript after it would break the one JSON line.
+      follow: async (result, flags, json) =>
+        json || flags['no-follow'] === true
+          ? 0
+          : (await import('./workflow-run-follow')).followStartedRun(host, result, cwd),
+    },
     attentionFeed: {
       input: async input => {
         if (input.project !== undefined || input.all === true) return input;
@@ -364,6 +445,29 @@ function cliHosts(host: WorkflowHost, cwd: string): OperationHosts<OperatorOpera
           );
         return { ...input, project: project.codebaseId };
       },
+    },
+  };
+}
+
+/**
+ * A start `--no-queue` refuses because it queued: its request withdrawn, as `refused`. A start
+ * admitted before the withdrawal reached it is no longer queued, so it stands as admitted.
+ */
+async function withdrawQueuedStart(
+  host: WorkflowHost,
+  start: RunStarted
+): Promise<{ ok: true; result: RunStarted } | { ok: false; refusal: RunStartRefusal }> {
+  const requestId = start.runId ?? '';
+  if ((await host.deps.store.withdrawQueuedResourceStart(requestId)) === null)
+    return { ok: true, result: { ...start, status: 'admitted' } };
+  const reason = 'its slot is full, and --no-queue refuses to queue it';
+  return {
+    ok: false,
+    refusal: {
+      code: 'refused',
+      message: `The start of workflow '${start.workflowName}' was refused: ${reason}. Its queued request ${requestId} was withdrawn.`,
+      receiptId: start.receiptId,
+      reason,
     },
   };
 }
@@ -554,6 +658,39 @@ export async function operatorOperationCommand(
     operatorOperations,
     deps,
     name,
+    flags,
+    json,
+    process.env,
+    OPERATOR_TEXT,
+    cliHosts(host, cwd),
+    cwd
+  );
+}
+
+/**
+ * `archon workflow try`: the `runStart` operation, as `workflow run` calls it, on a start that
+ * reads its workflow from the local checkout `source` as it is (`launch.discoveryCwd`) rather
+ * than from the project's. The drain refuses a workflow that does not come from it. Not an
+ * operation of its own: only the CLI starts from a directory on this machine.
+ */
+export async function workflowTryCommand(
+  flags: OperationFlags,
+  json: boolean | undefined,
+  context: { forgeTrustedEnv: NodeJS.ProcessEnv; cwd: string; source: string }
+): Promise<number> {
+  const { createCliWorkflowHost } = await import('../utils/workflow-host');
+  const { forgeTrustedEnv, cwd, source } = context;
+  const host = await createCliWorkflowHost();
+  const operator = await cliOperatorDeps(host, cwd, forgeTrustedEnv);
+  const deps = {
+    ...operator,
+    runStart: { ...operator.runStart, discoveryCwd: resolve(cwd, source) },
+    store: host.deps.store,
+  };
+  return runOperationCommand(
+    operatorOperations,
+    deps,
+    'runStart',
     flags,
     json,
     process.env,

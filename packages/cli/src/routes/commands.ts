@@ -58,7 +58,7 @@ export async function runRemovedContinue({ json }: CliRouteContext): Promise<num
   return await fail(
     json,
     "Removed: 'archon continue' inferred a run from a branch name.\n" +
-      'Use: archon workflow run <name> --adopt <run-id> <input>\n' +
+      'Use: archon workflow run --workflow <name> --project <project> --adopt <run-id> --message <input>\n' +
       'Find a prior run id with: archon workflow runs --open (or workflow get <run-id>)'
   );
 }

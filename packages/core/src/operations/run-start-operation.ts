@@ -76,6 +76,11 @@ export interface RunStartDeps extends RunTargetDeps {
     /** How the surface starts the start it wrote, before the operation reads it back. */
     started(written: readonly SourceReceiptAcceptance[]): Promise<void>;
     /**
+     * A local checkout the surface starts workflows from, as it is, instead of the project's
+     * (`launch.discoveryCwd`): only the CLI's `archon workflow try` names one.
+     */
+    discoveryCwd?: string;
+    /**
      * The user an operator's start runs as: the install operator user the host finds or
      * creates. A signed-in user's start runs as that user, without asking.
      */
@@ -86,7 +91,7 @@ export interface RunStartDeps extends RunTargetDeps {
 /** The deps over `host`, starting what a start writes on host `hostId` with `started`. */
 export function runStartDeps(
   host: Pick<WorkflowHost, 'deps' | 'records'>,
-  surface: Pick<RunStartDeps['runStart'], 'hostId' | 'started' | 'runAs'>
+  surface: Pick<RunStartDeps['runStart'], 'hostId' | 'started' | 'runAs' | 'discoveryCwd'>
 ): Pick<RunStartDeps, 'runStart'> {
   return {
     runStart: {
@@ -412,6 +417,7 @@ async function resolveStart(
     hostId: runStart.hostId,
     runAsUserId: runAs.userId,
     cwd: codebase.default_cwd,
+    discoveryCwd: runStart.discoveryCwd,
     workflowName: input.workflow,
     inputs: input.inputs ?? {},
     ...lane.value,

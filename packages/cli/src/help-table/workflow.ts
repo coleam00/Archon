@@ -1,4 +1,5 @@
-import { operationEntry } from './options';
+import { operatorDeclarations } from '@archon/core/operations/operator-declarations';
+import { inputFlagRows, operationEntry } from './options';
 import type { HelpGroup } from './types';
 
 export const workflowHelp: HelpGroup = {
@@ -17,17 +18,35 @@ export const workflowHelp: HelpGroup = {
         },
       ],
     },
-    {
-      command: 'workflow',
-      subcommand: 'run',
-      spec: 'workflow run <name> [msg]',
-      description:
-        "Run a workflow with optional message\nTo start a stopped run again from its record, use 'workflow restart'",
-    },
     operationEntry(
       'runStart',
-      "Start a run as the console, the API and chat do: recorded for this install's host,\nwhich admits, queues or refuses it; the run starts in the background\nDeclared inputs and a config layer go in --data-file, as inputs and config\nA refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }"
+      "Start a run as the console, the API and chat do: recorded for this install's host,\nwhich admits, queues or refuses it, then follow its output to its end and exit with\nits result (0 completed, 1 failed or cancelled; 0 when it waits for an operator).\nCtrl-C stops following and leaves the run running; 'workflow cancel' cancels it.\nA refusal exits 2; with --json it prints the start, or { ok: false, refusal: { code, message } }"
     ),
+    {
+      command: 'workflow',
+      subcommand: 'dry-run',
+      spec: 'workflow dry-run <name>',
+      description:
+        "Trace a workflow's DAG through the simulator from this directory's workflows,\nwithout creating a run or contacting a provider",
+      scopedFlags: [
+        { spec: '--message <text>', description: "The traced run's message, its $ARGUMENTS" },
+      ],
+    },
+    {
+      command: 'workflow',
+      subcommand: 'try',
+      spec: 'workflow try --workflow <name> --project <project> [--source <dir>]',
+      description:
+        "Start a run, as 'workflow run' does, of a workflow read from a local checkout as it is\n(<dir>/.archon/workflows, default: the current directory) instead of the project's",
+      scopedFlags: [
+        {
+          spec: '--source <dir>',
+          description:
+            'The checkout root whose .archon/workflows the workflow, its commands and scripts\nare read from (default: the current directory)',
+        },
+        ...inputFlagRows(operatorDeclarations.runStart.cli),
+      ],
+    },
     {
       command: 'workflow',
       subcommand: 'status',

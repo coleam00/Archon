@@ -2,7 +2,6 @@ import { getArchonHome } from '@archon/paths/archon-paths';
 import { RUN_JOB_ESCAPE_ENV, startRunJobEscapeBroker } from './run-job-escape';
 
 export const DETACHED_RUN_OWNER_ENV = 'ARCHON_DETACHED_RUN_OWNER';
-export const DETACHED_LAUNCH_TOKEN_ENV = 'ARCHON_DETACHED_LAUNCH_TOKEN';
 
 /**
  * The env of an Archon child spawned detached: this process's env with the engine's home,

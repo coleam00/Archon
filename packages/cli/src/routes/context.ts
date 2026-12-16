@@ -1,6 +1,5 @@
 import { stat } from 'fs/promises';
 import { createLogger } from '@archon/paths';
-import type { WorkflowRunConfigInput } from '@archon/workflows/schemas/run-config';
 import { writeJsonLine } from '../utils/stdout';
 
 /** One parsed CLI invocation, as every route function receives it. */
@@ -14,7 +13,6 @@ export interface CliRouteContext {
   /** The directory the project gate resolved; equals `cwd` for commands the gate skips. */
   effectiveCwd: string;
   json: boolean | undefined;
-  detachedRunConfig: WorkflowRunConfigInput | undefined;
   /** The environment the CLI inherited, before Archon env files loaded. */
   inheritedEnv: NodeJS.ProcessEnv;
   /** The environment forge commands trust (loadCliEnv's result). */

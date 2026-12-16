@@ -1,0 +1,200 @@
+/**
+ * What `archon workflow run` does after the `runStart` operation recorded and drained its
+ * start: follow the run's transcript to its end and exit with its result. Following only reads:
+ * Ctrl-C stops the follow and leaves the run running, and `workflow cancel` cancels it.
+ *
+ * A run paused on a time or event wait continues by a wake pass. A laptop may have no wake job,
+ * so at the wait's deadline the follower starts one pass of `archon workflow wake` detached:
+ * the pass's claims make it safe beside a server or a wake job, and the run it continues is not
+ * this process's, so Ctrl-C still leaves it running.
+ */
+import { join } from 'node:path';
+import { getArchonHome } from '@archon/paths';
+import type { WorkflowHost } from '@archon/core/workflows/host-store';
+import type { RunStarted } from '@archon/core/operations/run-start-operation';
+import { runAttention } from '@archon/workflows/schemas/run-attention';
+import {
+  TERMINAL_WORKFLOW_STATUSES,
+  type WorkflowRun,
+} from '@archon/workflows/schemas/workflow-run';
+import { CLI_WORKFLOW_SURFACE, spellRunCommand } from '@archon/workflows/deps';
+import { cliProgramArguments } from '../utils/cli-program-arguments';
+import { detachedChildEnv } from '../utils/detached-run-control';
+import { spawnDetachedCli } from '../utils/run-job-escape';
+import { writeStderr } from '../utils/stdout';
+import { formatWaitOutcome } from './workflow-inspect';
+import { followRunTranscript } from './workflow-query';
+import { resolveRunTranscriptPath } from './workflow-shared';
+import {
+  drainTranscript,
+  finishTranscriptDecode,
+  TRANSCRIPT_POLL_INTERVAL_MS,
+  transcriptOutput,
+  type TranscriptReadState,
+} from './workflow-transcript';
+import { pendingDurableWait } from './workflow-wait-continuation';
+
+/** The exit code of a follow Ctrl-C stopped, as a shell reports a SIGINT. */
+const INTERRUPTED_EXIT = 130;
+
+type Follow = WorkflowHost;
+
+function pause(signal: AbortSignal): Promise<void> {
+  return new Promise(resolvePause => {
+    const done = (): void => {
+      clearTimeout(timer);
+      signal.removeEventListener('abort', done);
+      resolvePause();
+    };
+    const timer = setTimeout(done, TRANSCRIPT_POLL_INTERVAL_MS);
+    signal.addEventListener('abort', done);
+  });
+}
+
+/**
+ * The run a start admitted, once its host admits it: a queued start waits for a slot, and a
+ * start no drain has prepared yet waits for one. Else why it never ran, or undefined when the
+ * follow was stopped first.
+ */
+async function admittedRun(
+  host: Follow,
+  start: RunStarted,
+  signal: AbortSignal
+): Promise<{ runId: string } | { ended: string } | undefined> {
+  const { store } = host.deps;
+  let queued = start.status === 'queued' ? start.runId : null;
+  while (!signal.aborted) {
+    if (queued !== null) {
+      // A queued start's request id is the id of the run it creates once admitted.
+      const request = await store.getResourceStartRequest(queued);
+      if (request?.status === 'admitted') return { runId: queued };
+      if (request?.status !== 'queued')
+        return { ended: `The queued start ${queued} was ${request?.status ?? 'removed'}.` };
+    } else {
+      const binding = (await store.getStartReceipt(start.receiptId))?.bindings[0];
+      if (binding?.status === 'rejected')
+        return { ended: `The start was refused: ${binding.error ?? 'no reason was recorded'}` };
+      const disposition = binding?.disposition;
+      if (disposition?.status === 'admitted') return { runId: disposition.runId };
+      if (disposition?.status === 'queued') queued = disposition.requestId;
+    }
+    await pause(signal);
+  }
+  return undefined;
+}
+
+/**
+ * Whether `run`, as last read, ends the follow: it ended, or it waits for an operator. A run
+ * paused on a time or event wait, or on its child runs, goes on by itself; at a wait's deadline
+ * (or once its event is signalled) one detached wake pass is started for it, once per wait.
+ */
+function settlesFollow(cwd: string): (run: WorkflowRun) => Promise<boolean> {
+  const woken = new Set<string>();
+  return async run => {
+    if (TERMINAL_WORKFLOW_STATUSES.includes(run.status)) return true;
+    if (run.status !== 'paused') return false;
+    const wait = pendingDurableWait(run);
+    if (wait === undefined) return runAttention(run)?.kind !== 'blocked_on_children';
+    const key = `${wait.stepName}@${wait.cursor.resumeAt}`;
+    const due = wait.signaled || Date.parse(wait.cursor.resumeAt) <= Date.now();
+    if (due && !woken.has(key)) {
+      woken.add(key);
+      await spawnDetachedCli(
+        [...cliProgramArguments(), 'workflow', 'wake'],
+        cwd,
+        detachedChildEnv(false),
+        join(getArchonHome(), 'logs', `follow-wake-${run.id}.log`)
+      );
+    }
+    return false;
+  };
+}
+
+/** The line and exit code of the run a follow ended on: its result, or the wait it is on. */
+function endOf(run: WorkflowRun): { line: string | undefined; code: number } {
+  if (run.status === 'completed') return { line: undefined, code: 0 };
+  if (TERMINAL_WORKFLOW_STATUSES.includes(run.status))
+    return {
+      line: `Workflow run ${run.id} ${run.status}. Inspect it: archon workflow get ${run.id}`,
+      code: 1,
+    };
+  const attention = runAttention(run);
+  return {
+    line:
+      attention === null
+        ? `Workflow run ${run.id} is ${run.status}.`
+        : formatWaitOutcome(run.id, { kind: 'attention', attention }),
+    code: 0,
+  };
+}
+
+/** Follow run `runId`'s transcript until it ends or waits for an operator, or `signal` stops it. */
+async function followRun(
+  host: Follow,
+  runId: string,
+  cwd: string,
+  signal: AbortSignal
+): Promise<number> {
+  const started = await host.deps.store.getWorkflowRun(runId);
+  const transcriptPath = started && (await resolveRunTranscriptPath(host, started));
+  if (!transcriptPath) {
+    await writeStderr(`Transcript path is unavailable for workflow run ${runId}.\n`);
+    return 1;
+  }
+  const state: TranscriptReadState = {
+    offset: 0,
+    decoder: new TextDecoder(),
+    output: transcriptOutput('text'),
+  };
+  const run = await followRunTranscript(
+    host,
+    runId,
+    transcriptPath,
+    state,
+    settlesFollow(cwd),
+    signal
+  );
+  await drainTranscript(transcriptPath, state);
+  await finishTranscriptDecode(state);
+  if (signal.aborted) return INTERRUPTED_EXIT;
+  const { line, code } = endOf(run);
+  if (line !== undefined) console.error(line);
+  return code;
+}
+
+/**
+ * Follow the run a start admitted, or will admit once queued, to its end: 0 when it completed,
+ * 1 when it failed or was cancelled, 0 when it waits for an operator, which the last line says,
+ * and 130 when Ctrl-C stopped the follow, which leaves the run running.
+ */
+export async function followStartedRun(
+  host: Follow,
+  start: RunStarted,
+  cwd: string
+): Promise<number> {
+  const controller = new AbortController();
+  const stop = (): void => controller.abort();
+  process.on('SIGINT', stop);
+  try {
+    const admitted = await admittedRun(host, start, controller.signal);
+    if (admitted !== undefined && 'ended' in admitted) {
+      console.error(`Error: ${admitted.ended}`);
+      return 1;
+    }
+    const code =
+      admitted === undefined
+        ? INTERRUPTED_EXIT
+        : await followRun(host, admitted.runId, cwd, controller.signal);
+    if (code === INTERRUPTED_EXIT) {
+      const runId = admitted?.runId ?? start.runId;
+      console.error(
+        runId === null
+          ? `Stopped following; the start keeps waiting for its host. Inspect it: archon trigger inspect ${start.receiptId}`
+          : `Stopped following; run ${runId} keeps running. Cancel it with: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'cancel', runId)}`
+      );
+    }
+    return code;
+  } finally {
+    process.off('SIGINT', stop);
+  }
+}
