@@ -720,6 +720,10 @@ Commands:
                              then drain, so what it kept starts
   hold list [--data-file <path|->] [--json]
                              List every hold and every allow through one
+  credential use --vendor <vendor> [--name <name>] [--project <id|name|key>] [--clear] [--data-file <path|->] [--json]
+                             Set (--name) or --clear the AI credential the install, or a --project, spends for a --vendor
+  credential list [--data-file <path|->] [--json]
+                             List stored AI credentials, never a value, and every default
   capacity list [--resource <name>] [--data-file <path|->] [--json]
                              Show each resource's limit and its source, holders and queue (--resource <name> for one)
   capacity set --resource <name> --limit <n> [--data-file <path|->] [--json]
@@ -917,10 +921,9 @@ Commands:
   update                     Update a source, quick-installer or Homebrew install: hold new starts, wait for live runs,
                              back up, move to the new code, check, and withdraw only the hold it set; Docker is told what to run
   auth github                Connect your GitHub identity via device flow (multi-user installs)
-  ai key set <provider>      Connect an AI provider API key (multi-user installs; key read from prompt/stdin)
-  ai login <provider>        Connect a Claude, ChatGPT/Codex, or Copilot subscription
-  ai list                    List your connected AI provider keys
-  ai logout <provider>       Disconnect an AI provider key
+  ai key set <vendor> --name <n> Store a named AI API key for the install (key read from prompt/stdin)
+  ai login <vendor> --name <n> Store a named Claude, ChatGPT/Codex, or Copilot subscription [--token: import a Claude setup token]
+  ai logout <vendor> --name <n> Remove a stored AI credential
   ai tier set <t> <p> <m>    Set a model tier (small/medium/large) → provider/model [--effort <e>] [--scope user|install]
   ai tier list [--json]      Show configured tiers (install + yours) vs built-in defaults
   ai tier unset <tier>       Unset a tier override (built-ins: claude/codex only) [--scope user|install]

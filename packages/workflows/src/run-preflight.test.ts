@@ -9,7 +9,7 @@ import type {
   CodexProviderDefaults,
   IAgentProvider,
 } from '@archon/providers/types';
-import type { StoredProviderCredential, WorkflowConfig } from './deps';
+import type { RunCredentialSelection, WorkflowConfig } from './deps';
 import type { WorkflowRun } from './schemas';
 import { buildBaseAiProfile, UserAiPrefsError } from './base-ai-profile';
 import { makeTestResolvedWorkflow, makeTestComposedWorkflow, makeTestWorkflow } from './test-utils';
@@ -59,9 +59,10 @@ function fixture(status: CredentialStatus = { state: 'not_checked', source: 'nat
     }),
     async *sendQuery() {},
   };
-  const getUserProviderCredential = mock(
-    async (_userId: string, _vendor: string): Promise<StoredProviderCredential | undefined> =>
-      undefined
+  const selectRunCredential = mock(
+    async (_codebaseId: string | undefined, _vendor: string): Promise<RunCredentialSelection> => ({
+      state: 'native',
+    })
   );
   return {
     checkCredential,
@@ -72,9 +73,17 @@ function fixture(status: CredentialStatus = { state: 'not_checked', source: 'nat
       loadConfig: mock(async () => structuredClone(config)),
       store: { getCodebaseEnvVars: mock(async () => ({ DB_SETTING: 'db' })) },
       getAgentProvider: mock(() => provider),
-      getUserProviderCredential,
+      selectRunCredential,
     },
   };
+}
+
+/** The install default `work`, unless a test names another credential. */
+function stored(
+  getStatus: () => Promise<CredentialStatus>,
+  kind: 'api_key' | 'oauth' = 'api_key'
+): RunCredentialSelection {
+  return { state: 'stored', name: 'work', scope: 'install', kind, getStatus };
 }
 
 describe('run credential preflight', () => {
@@ -146,7 +155,7 @@ describe('run credential preflight', () => {
       cwd: '/p',
     });
     expect(checkCredential).not.toHaveBeenCalled();
-    expect(deps.getUserProviderCredential).not.toHaveBeenCalled();
+    expect(deps.selectRunCredential).not.toHaveBeenCalled();
   });
 
   test.each([
@@ -157,31 +166,26 @@ describe('run credential preflight', () => {
     async status => {
       const workflow = makeTestResolvedWorkflow({ name: 'ai' });
       const { deps, checkCredential } = fixture();
-      deps.getUserProviderCredential.mockResolvedValue({
-        kind: 'api_key',
-        getStatus: async () => status,
-      });
-      const prepared = await prepareRunAiConfiguration(deps, workflow, '/p', { userId: 'origin' });
+      deps.selectRunCredential.mockResolvedValue(stored(async () => status));
+      const prepared = await prepareRunAiConfiguration(deps, workflow, '/p', { codebaseId: 'cb' });
       await expect(assertRunCredentials(deps, prepared, { cwd: '/p' })).rejects.toThrow(
         "provider 'claude' (vendor 'anthropic')"
       );
       expect(checkCredential).not.toHaveBeenCalled();
-      expect(deps.getUserProviderCredential).toHaveBeenCalledWith('origin', 'anthropic');
+      expect(deps.selectRunCredential).toHaveBeenCalledWith('cb', 'anthropic');
     }
   );
 
   test('a stored check that cannot decide passes as connected, without native fallback', async () => {
     const workflow = makeTestResolvedWorkflow({ name: 'ai' });
     const { deps, checkCredential } = fixture();
-    deps.getUserProviderCredential.mockResolvedValue({
-      kind: 'oauth',
-      getStatus: async () => ({
-        state: 'check_failed',
-        source: 'archon',
-        evidence: 'refresh unavailable',
-      }),
-    });
-    const prepared = await prepareRunAiConfiguration(deps, workflow, '/p', { userId: 'origin' });
+    deps.selectRunCredential.mockResolvedValue(
+      stored(
+        async () => ({ state: 'check_failed', source: 'archon', evidence: 'refresh unavailable' }),
+        'oauth'
+      )
+    );
+    const prepared = await prepareRunAiConfiguration(deps, workflow, '/p');
     expect(await assertRunCredentials(deps, prepared, { cwd: '/p' })).toEqual([
       {
         provider: 'claude',
@@ -191,7 +195,9 @@ describe('run credential preflight', () => {
       },
     ]);
     expect(checkCredential).not.toHaveBeenCalled();
-    expect(prepared.connectedVendors.has('anthropic')).toBe(true);
+    expect(prepared.credentialSources).toEqual([
+      { provider: 'claude', vendor: 'anthropic', source: 'archon', name: 'work', scope: 'install' },
+    ]);
   });
 
   test('a shared stored vendor is checked once and unused vendors are never read', async () => {
@@ -206,14 +212,12 @@ describe('run credential preflight', () => {
     const getStatus = mock(
       async (): Promise<CredentialStatus> => ({ state: 'usable', source: 'archon' })
     );
-    deps.getUserProviderCredential.mockImplementation(async () => ({ kind: 'api_key', getStatus }));
-    await assertRunCredentials(
-      deps,
-      await prepareRunAiConfiguration(deps, workflow, '/p', { userId: 'origin' }),
-      { cwd: '/p' }
-    );
+    deps.selectRunCredential.mockImplementation(async () => stored(getStatus));
+    await assertRunCredentials(deps, await prepareRunAiConfiguration(deps, workflow, '/p'), {
+      cwd: '/p',
+    });
     expect(getStatus).toHaveBeenCalledTimes(1);
-    expect(deps.getUserProviderCredential).toHaveBeenCalledTimes(1);
+    expect(deps.selectRunCredential).toHaveBeenCalledTimes(1);
     expect(checkCredential).not.toHaveBeenCalled();
   });
 
@@ -229,7 +233,7 @@ describe('run credential preflight', () => {
     async (status, inconclusive) => {
       const workflow = makeTestResolvedWorkflow({ name: 'ai' });
       const { deps, checkCredential } = fixture(status);
-      const prepared = await prepareRunAiConfiguration(deps, workflow, '/p', { userId: 'origin' });
+      const prepared = await prepareRunAiConfiguration(deps, workflow, '/p');
       expect(await assertRunCredentials(deps, prepared, { cwd: '/p' })).toEqual(inconclusive);
       expect(checkCredential).toHaveBeenCalledTimes(1);
     }
@@ -246,7 +250,7 @@ describe('run credential preflight', () => {
     async (status, reason) => {
       const workflow = makeTestResolvedWorkflow({ name: 'ai' });
       const { deps } = fixture(status);
-      const prepared = await prepareRunAiConfiguration(deps, workflow, '/p', { userId: 'origin' });
+      const prepared = await prepareRunAiConfiguration(deps, workflow, '/p');
       const check = assertRunCredentials(deps, prepared, { cwd: '/p' });
       await expect(check).rejects.toBeInstanceOf(WorkflowCredentialPreflightError);
       await expect(check).rejects.toThrow(
@@ -299,17 +303,68 @@ describe('run credential preflight', () => {
     }
   );
 
-  test('a stored connection removed after launch cannot switch to native authentication', async () => {
+  test('a selected credential removed after launch refuses the resume instead of switching to native authentication', async () => {
     const workflow = makeTestResolvedWorkflow({ name: 'ai' });
     const { deps, checkCredential } = fixture({ state: 'usable', source: 'native' });
-    deps.getUserProviderCredential.mockResolvedValueOnce({
-      kind: 'api_key',
-      getStatus: async () => ({ state: 'usable', source: 'archon' }),
-    });
-    const prepared = await prepareRunAiConfiguration(deps, workflow, '/p', { userId: 'origin' });
+    const message = 'the project default anthropic credential client is gone';
+    deps.selectRunCredential
+      .mockResolvedValueOnce(stored(async () => ({ state: 'usable', source: 'archon' })))
+      .mockResolvedValueOnce({ state: 'refused', message });
+    const prepared = await prepareRunAiConfiguration(deps, workflow, '/p');
     await assertRunCredentials(deps, prepared, { cwd: '/p' });
+    const resume = assertRunCredentials(deps, prepared, { cwd: '/p' });
+    await expect(resume).rejects.toBeInstanceOf(WorkflowCredentialPreflightError);
+    await expect(resume).rejects.toThrow(`provider 'claude' (vendor 'anthropic'): ${message}`);
+    expect(checkCredential).not.toHaveBeenCalled();
+  });
+
+  test('each check selects again and replaces the sources an earlier check recorded', async () => {
+    const workflow = makeTestResolvedWorkflow({ name: 'ai' });
+    const { deps } = fixture({ state: 'usable', source: 'native' });
+    deps.selectRunCredential
+      .mockResolvedValueOnce(stored(async () => ({ state: 'usable', source: 'archon' })))
+      .mockResolvedValueOnce({
+        state: 'stored',
+        name: 'client',
+        scope: 'project',
+        kind: 'api_key',
+        getStatus: async () => ({ state: 'usable', source: 'archon' }),
+      });
+    const prepared = await prepareRunAiConfiguration(deps, workflow, '/p', { codebaseId: 'cb' });
+    await assertRunCredentials(deps, prepared, { cwd: '/p' });
+    await assertRunCredentials(deps, prepared, { cwd: '/p' });
+    expect(prepared.credentialSources).toEqual([
+      {
+        provider: 'claude',
+        vendor: 'anthropic',
+        source: 'archon',
+        name: 'client',
+        scope: 'project',
+      },
+    ]);
+    expect(deps.selectRunCredential).toHaveBeenCalledTimes(2);
+  });
+
+  test('a selected credential whose store row is gone refuses rather than authenticating natively', async () => {
+    const workflow = makeTestResolvedWorkflow({ name: 'ai' });
+    const { deps, checkCredential } = fixture({ state: 'usable', source: 'native' });
+    deps.selectRunCredential.mockResolvedValue(
+      stored(async () => ({ state: 'not_connected', source: 'archon' }))
+    );
+    const prepared = await prepareRunAiConfiguration(deps, workflow, '/p');
     await expect(assertRunCredentials(deps, prepared, { cwd: '/p' })).rejects.toThrow(
       "provider 'claude' (vendor 'anthropic'): no usable login"
+    );
+    expect(checkCredential).not.toHaveBeenCalled();
+  });
+
+  test('a selector that throws refuses the run', async () => {
+    const workflow = makeTestResolvedWorkflow({ name: 'ai' });
+    const { deps, checkCredential } = fixture({ state: 'usable', source: 'native' });
+    deps.selectRunCredential.mockRejectedValue(new Error('database unavailable'));
+    const prepared = await prepareRunAiConfiguration(deps, workflow, '/p');
+    await expect(assertRunCredentials(deps, prepared, { cwd: '/p' })).rejects.toThrow(
+      'could not read which stored credential to use'
     );
     expect(checkCredential).not.toHaveBeenCalled();
   });
@@ -321,19 +376,20 @@ describe('run credential preflight', () => {
       const getStatus = mock(async (): Promise<CredentialStatus> => {
         throw new Error('vault key unavailable');
       });
-      deps.getUserProviderCredential.mockResolvedValue({ kind: 'oauth', getStatus });
+      deps.selectRunCredential.mockResolvedValue(stored(getStatus, 'oauth'));
       const prepared = await prepareRunAiConfiguration(
         deps,
         makeTestResolvedWorkflow({ name: 'credential-health', provider }),
-        '/p',
-        { userId: 'origin' }
+        '/p'
       );
       const check = assertRunCredentials(deps, prepared, { cwd: '/p' });
       if (provider === 'pi') {
         await check;
         expect(getStatus).not.toHaveBeenCalled();
         expect(checkCredential).toHaveBeenCalledTimes(1);
-        expect(prepared.connectedVendors.size).toBe(0);
+        expect(prepared.credentialSources).toEqual([
+          { provider: 'pi', vendor: 'anthropic', source: 'native' },
+        ]);
       } else {
         await expect(check).rejects.toThrow('could not verify the stored credential');
         expect(getStatus).toHaveBeenCalledTimes(1);
@@ -345,16 +401,14 @@ describe('run credential preflight', () => {
   test('a Pi node cannot use a stored Claude subscription and fails preflight naming provider: claude', async () => {
     const workflow = makeTestResolvedWorkflow({ name: 'pi', provider: 'pi' });
     const { deps, checkCredential } = fixture({ state: 'not_connected', source: 'native' });
-    deps.getUserProviderCredential.mockResolvedValue({
-      kind: 'oauth',
-      getStatus: async () => ({ state: 'usable', source: 'archon' }),
-    });
-    const prepared = await prepareRunAiConfiguration(deps, workflow, '/p', { userId: 'origin' });
+    deps.selectRunCredential.mockResolvedValue(
+      stored(async () => ({ state: 'usable', source: 'archon' }), 'oauth')
+    );
+    const prepared = await prepareRunAiConfiguration(deps, workflow, '/p');
     await expect(assertRunCredentials(deps, prepared, { cwd: '/p' })).rejects.toThrow(
       "provider 'pi' (vendor 'anthropic'): the anthropic subscription connected in Archon runs on `provider: claude`, not on pi. Use `provider: claude`, or give pi its own anthropic API key."
     );
     expect(checkCredential).toHaveBeenCalledTimes(1);
-    expect(prepared.connectedVendors.has('anthropic')).toBe(false);
   });
 
   test('a Pi node with its own native Anthropic login runs beside a stored Claude subscription', async () => {
@@ -366,16 +420,18 @@ describe('run credential preflight', () => {
       ],
     });
     const { deps, checkCredential } = fixture({ state: 'usable', source: 'native' });
-    deps.getUserProviderCredential.mockResolvedValue({
-      kind: 'oauth',
-      getStatus: async () => ({ state: 'usable', source: 'archon' }),
-    });
-    const prepared = await prepareRunAiConfiguration(deps, workflow, '/p', { userId: 'origin' });
+    deps.selectRunCredential.mockResolvedValue(
+      stored(async () => ({ state: 'usable', source: 'archon' }), 'oauth')
+    );
+    const prepared = await prepareRunAiConfiguration(deps, workflow, '/p');
     await assertRunCredentials(deps, prepared, { cwd: '/p' });
     // The Claude node consumes the stored subscription; only the Pi node checks natively.
-    expect(prepared.connectedVendors.has('anthropic')).toBe(true);
+    expect(prepared.credentialSources).toEqual([
+      { provider: 'claude', vendor: 'anthropic', source: 'archon', name: 'work', scope: 'install' },
+      { provider: 'pi', vendor: 'anthropic', source: 'native' },
+    ]);
     expect(checkCredential.mock.calls.map(([r]) => r.model)).toEqual(['anthropic/sonnet']);
-    expect(deps.getUserProviderCredential).toHaveBeenCalledTimes(1);
+    expect(deps.selectRunCredential).toHaveBeenCalledTimes(1);
   });
 
   test('native checks receive each model, assistant settings and effective env', async () => {
@@ -402,13 +458,10 @@ describe('run credential preflight', () => {
     const { deps, provider, checkCredential } = fixture();
     deps.loadConfig.mockResolvedValue({ ...config, assistants: { claude: {}, codex: {}, pi: {} } });
     provider.resolveCredentialModel = mock(async () => 'openai/native-model');
-    deps.getUserProviderCredential.mockResolvedValue({
-      kind: 'api_key',
-      getStatus: async () => ({ state: 'unusable', source: 'archon', evidence: 'dead' }),
-    });
-    const prepared = await prepareRunAiConfiguration(deps, workflow, '/project', {
-      userId: 'origin',
-    });
+    deps.selectRunCredential.mockResolvedValue(
+      stored(async () => ({ state: 'unusable', source: 'archon', evidence: 'dead' }))
+    );
+    const prepared = await prepareRunAiConfiguration(deps, workflow, '/project');
     expect(prepared.config.assistants.pi?.model).toBe('openai/native-model');
     await expect(assertRunCredentials(deps, prepared, { cwd: '/project' })).rejects.toThrow(
       "vendor 'openai'"
@@ -867,7 +920,7 @@ test.each(['claude', 'codex', 'pi'])(
       ...config,
       envVars: { NATIVE_AUTH: 'environment-credential' },
     });
-    deps.getUserProviderCredential.mockRejectedValue(new Error('SQL must not be read'));
+    deps.selectRunCredential.mockRejectedValue(new Error('SQL must not be read'));
     const files = { ...deps, credentialStore: 'files' as const };
     const ai = makeTestResolvedWorkflow({ name: 'ai', provider });
     const prepared = await prepareRunAiConfiguration(files, ai, '/p', { userId: 'origin' });
@@ -880,8 +933,8 @@ test.each(['claude', 'codex', 'pi'])(
         env: expect.objectContaining({ NATIVE_AUTH: 'environment-credential' }),
       })
     );
-    expect(deps.getUserProviderCredential).not.toHaveBeenCalled();
-    expect([...prepared.connectedVendors]).toEqual([]);
+    expect(deps.selectRunCredential).not.toHaveBeenCalled();
+    expect(prepared.credentialSources.every(source => source.source === 'native')).toBe(true);
     const shell = makeTestResolvedWorkflow({
       name: 'shell',
       nodes: [{ id: 'shell', bash: 'true' }],
@@ -892,7 +945,7 @@ test.each(['claude', 'codex', 'pi'])(
       { cwd: '/p' }
     );
     expect(checkCredential).toHaveBeenCalledTimes(1);
-    expect(deps.getUserProviderCredential).not.toHaveBeenCalled();
+    expect(deps.selectRunCredential).not.toHaveBeenCalled();
   }
 );
 
@@ -905,17 +958,19 @@ test('files report a missing native login at preflight with a CLI user', async (
     "Credential preflight failed for provider 'claude' (vendor 'anthropic'): no usable login"
   );
   expect(checkCredential).toHaveBeenCalledTimes(1);
-  expect(deps.getUserProviderCredential).not.toHaveBeenCalled();
+  expect(deps.selectRunCredential).not.toHaveBeenCalled();
 });
 
-test('a host without a stored-credential port leaves an identified run to native authentication', async () => {
+test('a host without a stored-credential port leaves a project run to native authentication', async () => {
   const { deps, checkCredential } = fixture();
-  const { getUserProviderCredential: _absent, ...host } = deps;
+  const { selectRunCredential: _absent, ...host } = deps;
   const ai = makeTestResolvedWorkflow({ name: 'ai', provider: 'claude' });
-  const prepared = await prepareRunAiConfiguration(host, ai, '/p', { userId: 'origin' });
+  const prepared = await prepareRunAiConfiguration(host, ai, '/p', { codebaseId: 'cb' });
   await expect(assertRunCredentials(host, prepared, { cwd: '/p' })).resolves.toEqual([]);
   expect(checkCredential).toHaveBeenCalledTimes(1);
-  expect(prepared.connectedVendors.size).toBe(0);
+  expect(prepared.credentialSources).toEqual([
+    { provider: 'claude', vendor: 'anthropic', source: 'native' },
+  ]);
 });
 
 test.each([
@@ -1198,13 +1253,12 @@ for (const execContext of [
 test('before its container exists, preflight refuses a stored credential but defers native authentication', async () => {
   const { deps, checkCredential } = fixture({ state: 'not_connected', source: 'native' });
   const workflow = makeTestResolvedWorkflow({ name: 'pending', provider: 'claude' });
-  const prepared = await prepareRunAiConfiguration(deps, workflow, '/launch', { userId: 'origin' });
+  const prepared = await prepareRunAiConfiguration(deps, workflow, '/launch');
   await assertRunCredentials(deps, prepared, 'pending-container');
   await assertRunCredentials({ ...deps, credentialStore: 'files' }, prepared, 'pending-container');
-  deps.getUserProviderCredential.mockResolvedValue({
-    kind: 'api_key',
-    getStatus: async () => ({ state: 'unusable', source: 'archon', evidence: 'revoked' }),
-  });
+  deps.selectRunCredential.mockResolvedValue(
+    stored(async () => ({ state: 'unusable', source: 'archon', evidence: 'revoked' }))
+  );
   await expect(assertRunCredentials(deps, prepared, 'pending-container')).rejects.toThrow(
     'credential cannot be used: revoked'
   );

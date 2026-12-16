@@ -25,7 +25,7 @@ const CHAT = CHAT_PROJECT_ID_ARG;
  * operation's flags are its declaration's (`operationFlags`), not listed here.
  */
 export const COMMAND_FLAGS: Readonly<Record<string, Flags>> = {
-  ai: ['scope', 'effort'],
+  ai: ['scope', 'effort', 'name', 'token'],
   auth: [],
   chat: [],
   continue: [],

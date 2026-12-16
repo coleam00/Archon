@@ -1,0 +1,345 @@
+// @archon-test-isolated
+/**
+ * The named-credential store on a real SQLite database: a credential read refreshes an
+ * OAuth grant and saves the rotation once, keyed by the credential's id, and the defaults
+ * the selection rule reads are set, found and cleared per vendor and project.
+ */
+import { afterAll, beforeEach, describe, expect, mock, spyOn, test } from 'bun:test';
+import { SqliteAdapter, sqliteDialect } from './adapters/sqlite';
+
+process.env.TOKEN_ENCRYPTION_KEY = 'b'.repeat(64);
+
+const db = new SqliteAdapter(':memory:');
+const connection = await import('./connection');
+mock.module('./connection', () => ({
+  ...connection,
+  pool: db,
+  getDatabase: () => db,
+  getDialect: () => sqliteDialect,
+}));
+
+// A grant with `expires: 0` is due, and refreshing it rotates both tokens.
+const rotated = { access: 'ROTATED', refresh: 'r2', expires: 4102444800000 };
+const subscriptionOAuth = await import('../credentials/subscription-oauth');
+const realMint = subscriptionOAuth.mintOAuthApiKey;
+const mint = mock<typeof realMint>(async (_provider, creds) => ({
+  newCredentials: creds.expires === 0 ? rotated : creds,
+  apiKey: String(creds.expires === 0 ? 'minted-after-rotate' : creds.access),
+}));
+mock.module('../credentials/subscription-oauth', () => ({
+  ...subscriptionOAuth,
+  mintOAuthApiKey: mint,
+}));
+
+const store = await import('./named-credentials');
+const { longLivedAccessToken, SubscriptionTokenError } = subscriptionOAuth;
+const { decryptToken, getEncryptionKey } = await import('../utils/token-crypto');
+afterAll(async () => await db.close());
+
+beforeEach(async () => {
+  await db.query('DELETE FROM remote_agent_credentials', []);
+  await db.query('DELETE FROM remote_agent_credential_defaults', []);
+  mint.mockClear();
+});
+
+async function idOf(vendor: string, name: string): Promise<string> {
+  const credential = await store.findCredential(vendor, name);
+  if (!credential) throw new Error(`${vendor}/${name} is not stored`);
+  return credential.id;
+}
+
+async function storedBlob(id: string): Promise<{ ciphertext: string; updatedAt: string }> {
+  const row = (
+    await db.query<{ oauth_creds_encrypted: string; updated_at: string }>(
+      'SELECT oauth_creds_encrypted, updated_at FROM remote_agent_credentials WHERE id = $1',
+      [id]
+    )
+  ).rows[0];
+  if (!row) throw new Error(`credential ${id} is not stored`);
+  return { ciphertext: row.oauth_creds_encrypted, updatedAt: row.updated_at };
+}
+
+const decrypted = (ciphertext: string): unknown =>
+  JSON.parse(decryptToken(ciphertext, getEncryptionKey()));
+
+describe('credentials', () => {
+  test('are listed as metadata only, and storing under a name replaces it in place', async () => {
+    await store.saveCredential({ vendor: 'openai', name: 'work', kind: 'api_key', apiKey: 'k1' });
+    const id = await idOf('openai', 'work');
+    await store.saveCredential({ vendor: 'openai', name: 'work', kind: 'api_key', apiKey: 'k2' });
+    await store.saveCredential({ vendor: 'openai', name: 'home', kind: 'api_key', apiKey: 'k3' });
+    expect(await store.listCredentials()).toEqual([
+      { id: expect.any(String), vendor: 'openai', name: 'home', kind: 'api_key' },
+      { id, vendor: 'openai', name: 'work', kind: 'api_key' },
+    ]);
+    expect(await store.readCredential(id)).toMatchObject({
+      state: 'usable',
+      credential: { kind: 'api_key', apiKey: 'k2' },
+    });
+    expect(await store.hasCredentialFor('openai')).toBe(true);
+    expect(await store.hasCredentialFor('anthropic')).toBe(false);
+  });
+
+  test('a removed credential reads as not_connected, and a reader of it says it was removed', async () => {
+    await store.saveCredential({ vendor: 'openai', name: 'work', kind: 'api_key', apiKey: 'k1' });
+    const id = await idOf('openai', 'work');
+    expect(await store.removeCredential('openai', 'work')).toBe(true);
+    expect(await store.removeCredential('openai', 'work')).toBe(false);
+    expect(await store.readCredential(id)).toEqual({ state: 'not_connected', source: 'archon' });
+    const reader = store.storedCredentialReader([
+      { id, name: 'work', provider: 'openai', cred: { kind: 'api_key', apiKey: 'k1' } },
+    ]);
+    await expect(reader('openai')).rejects.toThrow(
+      "The openai credential 'work' cannot be used: it was removed."
+    );
+  });
+});
+
+describe('OAuth reads', () => {
+  test('a due grant is refreshed and its rotation saved to that credential only', async () => {
+    const original = { access: 'a1', refresh: 'r1', expires: 0 };
+    await store.saveCredential({
+      vendor: 'anthropic',
+      name: 'work',
+      kind: 'oauth',
+      oauthCreds: original,
+    });
+    await store.saveCredential({
+      vendor: 'anthropic',
+      name: 'home',
+      kind: 'oauth',
+      oauthCreds: original,
+    });
+    const work = await idOf('anthropic', 'work');
+    const homeBefore = await storedBlob(await idOf('anthropic', 'home'));
+
+    expect(await store.readCredential(work)).toMatchObject({
+      state: 'usable',
+      credential: { kind: 'oauth', oauthApiKey: 'minted-after-rotate', rawCreds: rotated },
+    });
+    expect(decrypted((await storedBlob(work)).ciphertext)).toEqual(rotated);
+    expect(await storedBlob(await idOf('anthropic', 'home'))).toEqual(homeBefore);
+    // The saved rotation is current: the next read does not refresh again.
+    expect(await store.getCredentialStatus(work)).toEqual({ state: 'usable', source: 'archon' });
+    expect(mint.mock.calls.map(([, creds]) => creds)).toEqual([original, rotated]);
+  });
+
+  test('a grant whose stored expiry is malformed is unusable and never refreshed', async () => {
+    await store.saveCredential({
+      vendor: 'anthropic',
+      name: 'work',
+      kind: 'oauth',
+      oauthCreds: { access: 'a1', refresh: 'r1', expires: 'soon' },
+    });
+    expect(await store.readCredential(await idOf('anthropic', 'work'))).toEqual({
+      state: 'unusable',
+      source: 'archon',
+      evidence: 'The stored credential cannot be read.',
+    });
+    expect(mint).not.toHaveBeenCalled();
+  });
+
+  test('a setup token is delivered as stored: never refreshed, nothing written back', async () => {
+    mint.mockImplementationOnce(realMint);
+    const fetchSpy = spyOn(globalThis, 'fetch').mockImplementation((async () => {
+      throw new Error('a setup token must not be refreshed');
+    }) as unknown as typeof fetch);
+    try {
+      await store.saveCredential({
+        vendor: 'anthropic',
+        name: 'token',
+        kind: 'oauth',
+        oauthCreds: longLivedAccessToken('setup-token'),
+      });
+      const id = await idOf('anthropic', 'token');
+      const before = await storedBlob(id);
+      expect(await store.readCredential(id)).toMatchObject({
+        state: 'usable',
+        credential: { kind: 'oauth', oauthApiKey: 'setup-token' },
+      });
+      expect(await storedBlob(id)).toEqual(before);
+      expect(fetchSpy).not.toHaveBeenCalled();
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
+  test('concurrent reads of one credential share a single refresh', async () => {
+    await store.saveCredential({
+      vendor: 'anthropic',
+      name: 'work',
+      kind: 'oauth',
+      oauthCreds: { access: 'a1', refresh: 'r1', expires: 0 },
+    });
+    const id = await idOf('anthropic', 'work');
+    const reads = await Promise.all([store.readCredential(id), store.readCredential(id)]);
+    expect(reads).toEqual([reads[0], reads[0]]);
+    expect(mint).toHaveBeenCalledTimes(1);
+  });
+
+  test.each([
+    ['a rejected grant (401)', new SubscriptionTokenError('invalid_grant', 401), 'unusable'],
+    ['an outage (503)', new SubscriptionTokenError('unavailable', 503), 'check_failed'],
+    ['an unclassified error', new Error('socket hang up'), 'check_failed'],
+  ] as const)('a refresh failed by %s is %s', async (_case, error, state) => {
+    await store.saveCredential({
+      vendor: 'anthropic',
+      name: 'work',
+      kind: 'oauth',
+      oauthCreds: { access: 'a1', refresh: 'r1', expires: 0 },
+    });
+    mint.mockImplementationOnce(async () => {
+      throw error;
+    });
+    expect(await store.readCredential(await idOf('anthropic', 'work'))).toMatchObject({
+      state,
+      source: 'archon',
+    });
+  });
+
+  test('a rotation that could not be saved still serves the run, and reports the stored one lost', async () => {
+    await store.saveCredential({
+      vendor: 'anthropic',
+      name: 'work',
+      kind: 'oauth',
+      oauthCreds: { access: 'a1', refresh: 'r1', expires: 0 },
+    });
+    const id = await idOf('anthropic', 'work');
+    const realQuery = db.query.bind(db);
+    const query = spyOn(db, 'query').mockImplementation(((sql: string, params?: unknown[]) =>
+      sql.trimStart().startsWith('UPDATE remote_agent_credentials')
+        ? Promise.reject(new Error('disk full'))
+        : realQuery(sql, params)) as typeof db.query);
+    try {
+      expect(await store.readCredential(id)).toMatchObject({
+        state: 'usable',
+        credential: { oauthApiKey: 'minted-after-rotate' },
+        // The refresh token rotated, so the stored one is now spent.
+        storedStatus: { state: 'unusable', source: 'archon' },
+      });
+    } finally {
+      query.mockRestore();
+    }
+  });
+
+  for (const replacement of ['reconnect', 'identical reconnect', 'removal', 'api key'] as const) {
+    test(`an in-flight rotation never overwrites a ${replacement}`, async () => {
+      const original = { access: 'a1', refresh: 'r1', expires: 0 };
+      const reconnect =
+        replacement === 'identical reconnect'
+          ? original
+          : { access: 'b1', refresh: 'b-refresh', expires: 4102444800000 };
+      await store.saveCredential({
+        vendor: 'anthropic',
+        name: 'work',
+        kind: 'oauth',
+        oauthCreds: original,
+      });
+      const id = await idOf('anthropic', 'work');
+      const entered = Promise.withResolvers<void>();
+      const release = Promise.withResolvers<void>();
+      mint.mockImplementationOnce(async () => {
+        entered.resolve();
+        await release.promise;
+        return { newCredentials: rotated, apiKey: 'minted-after-rotate' };
+      });
+      const pending = store.getCredentialStatus(id);
+      try {
+        await entered.promise;
+        if (replacement === 'removal') {
+          await store.removeCredential('anthropic', 'work');
+        } else if (replacement === 'api key') {
+          await store.saveCredential({
+            vendor: 'anthropic',
+            name: 'work',
+            kind: 'api_key',
+            apiKey: 'replacement-key',
+          });
+        } else {
+          await store.saveCredential({
+            vendor: 'anthropic',
+            name: 'work',
+            kind: 'oauth',
+            oauthCreds: reconnect,
+          });
+        }
+        const replaced = (
+          await db.query('SELECT * FROM remote_agent_credentials WHERE id = $1', [id])
+        ).rows[0];
+        release.resolve();
+        // This refresh did not verify the credential that replaced the one it read.
+        expect(await pending).toEqual({
+          state: 'check_failed',
+          source: 'archon',
+          evidence: expect.any(String),
+        });
+        expect(
+          (await db.query('SELECT * FROM remote_agent_credentials WHERE id = $1', [id])).rows[0]
+        ).toEqual(replaced);
+        if (replacement === 'reconnect' || replacement === 'identical reconnect') {
+          expect(decrypted((await storedBlob(id)).ciphertext)).toEqual(reconnect);
+        }
+        expect(await store.getCredentialStatus(id)).toEqual({
+          state: replacement === 'removal' ? 'not_connected' : 'usable',
+          source: 'archon',
+        });
+      } finally {
+        release.resolve();
+        await pending;
+      }
+    });
+  }
+});
+
+describe('defaults', () => {
+  test("the install's and each project's default are set, found and replaced per vendor", async () => {
+    expect(await store.findDefault('anthropic', null)).toBeNull();
+    await store.setDefault({ vendor: 'anthropic', projectKey: null, name: 'work', setBy: 'ops' });
+    await store.setDefault({
+      vendor: 'anthropic',
+      projectKey: 'acme/app',
+      name: 'client',
+      setBy: 'ops',
+    });
+    const replaced = await store.setDefault({
+      vendor: 'anthropic',
+      projectKey: null,
+      name: 'home',
+      setBy: 'admin',
+    });
+    expect(replaced).toEqual({
+      vendor: 'anthropic',
+      projectKey: null,
+      name: 'home',
+      setBy: 'admin',
+      setAt: expect.any(String),
+    });
+    expect(await store.findDefault('anthropic', null)).toEqual(replaced);
+    expect(await store.findDefault('anthropic', 'acme/app')).toMatchObject({ name: 'client' });
+    expect(await store.findDefault('anthropic', 'other/app')).toBeNull();
+    expect(await store.findDefault('openai', null)).toBeNull();
+    expect((await store.listDefaults()).map(entry => [entry.projectKey, entry.name])).toEqual(
+      expect.arrayContaining([
+        [null, 'home'],
+        ['acme/app', 'client'],
+      ])
+    );
+    expect(await store.listDefaults()).toHaveLength(2);
+  });
+
+  test("clearing a project's default leaves the install's, and says whether one was set", async () => {
+    await store.setDefault({ vendor: 'openai', projectKey: null, name: 'work', setBy: 'ops' });
+    await store.setDefault({ vendor: 'openai', projectKey: 'acme/app', name: 'x', setBy: 'ops' });
+    expect(await store.clearDefault('openai', 'acme/app')).toBe(true);
+    expect(await store.clearDefault('openai', 'acme/app')).toBe(false);
+    expect(await store.findDefault('openai', 'acme/app')).toBeNull();
+    expect(await store.findDefault('openai', null)).toMatchObject({ name: 'work' });
+  });
+
+  test('a default outlives the credential it names, so its runs refuse rather than fall back', async () => {
+    await store.saveCredential({ vendor: 'openai', name: 'work', kind: 'api_key', apiKey: 'k' });
+    await store.setDefault({ vendor: 'openai', projectKey: null, name: 'work', setBy: 'ops' });
+    await store.removeCredential('openai', 'work');
+    expect(await store.findDefault('openai', null)).toMatchObject({ name: 'work' });
+  });
+});

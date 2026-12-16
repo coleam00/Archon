@@ -16,6 +16,7 @@ import {
   operatorAttentionQueue,
 } from '@archon/core/operations/attention-queue';
 import { deleteProject } from '@archon/core/operations/project-delete';
+import * as namedCredentials from '@archon/core/db/named-credentials';
 import { renameCodebase } from '@archon/core/db/codebases';
 import * as operatorTokens from '@archon/core/db/operator-tokens';
 import { FileStoreUnsupportedError } from '@archon/workflows/file-store';
@@ -80,6 +81,7 @@ import { RUN_CLEANUP_OPERATION_TEXT } from './run-cleanup-operation-text';
 import { CAPACITY_OPERATION_TEXT } from './capacity-operation-text';
 import { TRACKER_OPERATION_TEXT } from './tracker-operation-text';
 import { HOLD_OPERATION_TEXT } from './hold-operation-text';
+import { CREDENTIAL_OPERATION_TEXT } from './credential-operation-text';
 import { ISOLATION_OPERATION_TEXT } from './isolation-operation-text';
 import { ITEM_CONFIG_OPERATION_TEXT } from './item-config-operation-text';
 import { ITEM_OPERATION_TEXT } from './item-operation-text';
@@ -147,6 +149,7 @@ export const OPERATOR_TEXT: OperationTexts<OperatorOperations> = {
   ...CAPACITY_OPERATION_TEXT,
   ...TRACKER_OPERATION_TEXT,
   ...HOLD_OPERATION_TEXT,
+  ...CREDENTIAL_OPERATION_TEXT,
   ...ISOLATION_OPERATION_TEXT,
   ...ITEM_CONFIG_OPERATION_TEXT,
   ...ITEM_OPERATION_TEXT,
@@ -597,6 +600,7 @@ export async function cliOperatorDeps(
     capacity: { store: host.deps.store },
     runCleanup: { store: host.deps.store },
     holds: { store: host.deps.store, codebases: host.records.codebases },
+    credentials: { store: namedCredentials, codebases: host.records.codebases },
     itemConfig: { store: host.deps.store },
     items: { store: host.deps.store },
     itemEnds: { store: host.deps.store },

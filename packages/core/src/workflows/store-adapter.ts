@@ -10,7 +10,6 @@ import { createSqlStateDocumentStore } from '../db/state-documents';
 import { getDatabase } from '../db/connection';
 import { providerRegistry } from '@archon/providers';
 import { readRecordedRunDefaults } from '@archon/providers/recorded-config';
-import type { StoredCredentialKind } from '@archon/provider-contract';
 import {
   WorkflowEventCursorError,
   type WorkflowEventCursor,
@@ -102,15 +101,7 @@ import { loadGitHubAppConfig, isPerUserGitHubEnabled } from '../github-auth/conf
 import { tokenReachFor } from '../github-auth/token-reach';
 import { installCredentialHelperScript } from '../github-auth/credential-helper-install';
 import { getDecryptedAccessToken, getUserGithubAuthor } from '../db/user-github-token-store';
-import { deliverUserCredentials, type CredentialDelivery } from '../credentials/delivery';
-import {
-  listUserProviderKeys,
-  getDecryptedProviderCredential,
-  getStoredCredentialStatus,
-  storedCredentialReader,
-} from '../db/user-provider-key-store';
-import { normalizeCredentialVendor } from '@archon/providers';
-import { StoredCredentialDeliveryError } from '@archon/workflows/run-preflight';
+import { deliverRunCredentials, selectRunCredential } from '../credentials/run-credentials';
 
 function sqlCursor(order: string | number): WorkflowEventCursor {
   return `sql:${String(order)}` as WorkflowEventCursor;
@@ -120,19 +111,6 @@ function sqlCursorOrder(cursor: WorkflowEventCursor): string {
   const order = cursor.slice(4);
   if (BigInt(order) > 9223372036854775807n) throw new WorkflowEventCursorError();
   return order;
-}
-
-async function requiredCredentialRows(
-  userId: string,
-  vendors: readonly string[]
-): Promise<{ vendor: string; provider: string; kind: StoredCredentialKind }[]> {
-  const rows = await listUserProviderKeys(userId);
-  return vendors.flatMap(vendor => {
-    const row =
-      rows.find(r => r.provider === vendor) ??
-      rows.find(r => normalizeCredentialVendor(r.provider) === vendor);
-    return row ? [{ vendor, provider: row.provider, kind: row.kind }] : [];
-  });
 }
 
 import { requireUserAiPrefs } from '../db/user-ai-prefs-store';
@@ -650,45 +628,9 @@ export function createWorkflowDeps(
               return undefined;
             }
           },
-          // Looks up one vendor's stored credential kind, with a lazy status read.
-          getUserProviderCredential: async (userId, vendor) => {
-            const [row] = await requiredCredentialRows(userId, [vendor]);
-            return row
-              ? { kind: row.kind, getStatus: () => getStoredCredentialStatus(userId, row.provider) }
-              : undefined;
-          },
-          // Delivers only this graph's vendors, as per-provider request credentials. A
-          // connected credential that is missing or unusable throws rather than disappearing
-          // and letting the provider use another account. The exact decrypted values
-          // (`protectedValues`) travel beside the delivery so the workflow subprocess boundary
-          // can scrub any echoed secret, including the tokens inside an OAuth grant.
-          getUserProviderCredentials: async (
-            userId: string,
-            destinations: readonly string[],
-            vendors: readonly string[],
-            connectedVendors: readonly string[]
-          ): Promise<CredentialDelivery> => {
-            const rows = await requiredCredentialRows(userId, vendors);
-            for (const vendor of connectedVendors) {
-              if (!rows.some(row => row.vendor === vendor)) {
-                throw new StoredCredentialDeliveryError(vendor, {
-                  state: 'not_connected',
-                  source: 'archon',
-                });
-              }
-            }
-            const creds = [];
-            for (const { vendor, provider } of rows) {
-              const stored = await getDecryptedProviderCredential(userId, provider);
-              if (stored.state === 'usable') creds.push({ provider, cred: stored.credential });
-              else throw new StoredCredentialDeliveryError(vendor, stored);
-            }
-            return deliverUserCredentials(
-              creds,
-              destinations,
-              storedCredentialReader(userId, creds)
-            );
-          },
+          // The credential a run spends is its project's default, else the install's.
+          selectRunCredential,
+          deliverRunCredentials,
           getUserAiPrefs: requireUserAiPrefs,
         }
       : // Files hold no stored credentials; providers authenticate through native configuration.

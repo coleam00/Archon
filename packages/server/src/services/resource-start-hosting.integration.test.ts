@@ -7,7 +7,7 @@ import { listMessages } from '@archon/core/db/messages';
 import { createSqlWorkflowHost } from '@archon/core/workflows/sql-host';
 import { execFileSync } from 'node:child_process';
 import { registerBuiltinProviders, registerCommunityProviders } from '@archon/providers/in-process';
-import { saveUserProviderKey } from '@archon/core/db/user-provider-key-store';
+import { saveCredential, setDefault } from '@archon/core/db/named-credentials';
 import {
   getWorkflowRun,
   pauseWorkflowRunForWait,
@@ -752,22 +752,22 @@ describe('server resource-start host', () => {
     expect(engine.submitted).toHaveLength(0);
   });
 
-  test('a dead connected credential fails before worktree creation and releases the resource slot on the next drain', async () => {
+  test('a dead chosen credential fails before worktree creation and releases the resource slot on the next drain', async () => {
     const { deliver, engine } = await fixture(false, { kind: 'worktree' });
     const project = join(root, 'project');
     await writeFile(
       join(project, '.archon', 'workflows', 'hosted.yaml'),
       'name: hosted\ndescription: AI start\nnodes:\n  - id: one\n    provider: claude\n    prompt: do work\n'
     );
-    await saveUserProviderKey({
-      userId: USER_ID,
-      provider: 'anthropic',
+    await saveCredential({
+      vendor: 'anthropic',
+      name: 'work',
       kind: 'api_key',
       apiKey: 'planted-secret',
     });
+    await setDefault({ vendor: 'anthropic', projectKey: null, name: 'work', setBy: USER_ID });
     await getDatabase().query(
-      "UPDATE remote_agent_user_provider_keys SET api_key_encrypted = 'unreadable' WHERE user_id = $1",
-      [USER_ID]
+      "UPDATE remote_agent_credentials SET api_key_encrypted = 'unreadable' WHERE vendor = 'anthropic' AND name = 'work'"
     );
     const before = (
       await execFileAsync('git', ['worktree', 'list', '--porcelain'], { cwd: project })

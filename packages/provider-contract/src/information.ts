@@ -16,8 +16,8 @@ export type ProviderDiagnostics = z.infer<typeof providerDiagnosticsSchema>;
 
 /**
  * The Settings scope a model listing answers for: `install` is the install-wide connection
- * (the provider's native login and the server env), `user` is the requesting user's own
- * connected credentials.
+ * (the provider's native login and the server env), `user` is the host's resolved stored
+ * credentials (the name predates named credentials, which no longer belong to a user).
  */
 export const modelCatalogScopeSchema = z.enum(['install', 'user']);
 export type ModelCatalogScope = z.infer<typeof modelCatalogScopeSchema>;

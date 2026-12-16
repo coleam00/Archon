@@ -202,7 +202,7 @@ mock.module('@archon/core', () => ({
     }
   },
   getArchonWorkspacesPath: () => '/tmp/.archon/workspaces',
-  generateTitleForUser: mockGenerateAndSetTitle,
+  generateTitle: mockGenerateAndSetTitle,
   resolveTitleRequest: mockResolveTitleRequest,
   createCodebaseChildResolver: mockCreateCodebaseChildResolver,
   createLogger: () => mockLogger,

@@ -457,6 +457,69 @@ CREATE TABLE IF NOT EXISTS remote_agent_user_ai_prefs (
 ALTER TABLE remote_agent_user_ai_prefs
   ADD COLUMN IF NOT EXISTS default_model VARCHAR(255);
 
+-- #6520: named AI credentials. The install holds several credentials per vendor, each
+-- under a name, encrypted at rest like the per-user rows above (`kind` says which
+-- ciphertext is set). Which one a run spends is a default: the install's per vendor
+-- (project_key NULL), or a project's, which then never falls back to the install's.
+-- A default names its credential by name, with no foreign key: a default whose
+-- credential was removed survives, so the runs it covers refuse instead of falling back.
+-- `vendor` has no CHECK, so another vendor needs no schema change.
+CREATE TABLE IF NOT EXISTS remote_agent_credentials (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  vendor VARCHAR(64) NOT NULL,
+  name VARCHAR(64) NOT NULL,
+  kind VARCHAR(16) NOT NULL,
+  api_key_encrypted TEXT,
+  oauth_creds_encrypted TEXT,
+  created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
+  updated_at TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
+  UNIQUE(vendor, name)
+);
+CREATE TABLE IF NOT EXISTS remote_agent_credential_defaults (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  vendor VARCHAR(64) NOT NULL,
+  project_key TEXT,
+  credential_name VARCHAR(64) NOT NULL,
+  set_by TEXT NOT NULL,
+  set_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW()
+);
+-- Each per-user row above adopted as a named credential, once (see
+-- packages/core/src/db/credential-adoption.ts, whose SQL this is, verbatim).
+CREATE TABLE IF NOT EXISTS remote_agent_credential_adoptions (
+  source_id UUID PRIMARY KEY,
+  adopted_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW()
+);
+INSERT INTO remote_agent_credentials
+  (id, vendor, name, kind, api_key_encrypted, oauth_creds_encrypted)
+SELECT k.id, k.provider,
+  CASE WHEN n.slug <> '' AND length(n.slug) <= 64 AND NOT EXISTS (
+      SELECT 1 FROM remote_agent_user_provider_keys k2
+      JOIN remote_agent_users u ON u.id = k2.user_id
+      WHERE k2.provider = k.provider AND k2.id <> k.id AND lower(replace(trim(COALESCE(u.display_name, '')), ' ', '-')) = n.slug
+    ) THEN n.slug ELSE CAST(k.user_id AS TEXT) END,
+  k.kind, k.api_key_encrypted, k.oauth_creds_encrypted
+FROM remote_agent_user_provider_keys k
+JOIN (SELECT u.id, lower(replace(trim(COALESCE(u.display_name, '')), ' ', '-')) AS slug FROM remote_agent_users u) n ON n.id = k.user_id
+WHERE NOT EXISTS (
+    SELECT 1 FROM remote_agent_credential_adoptions a WHERE a.source_id = k.id
+  )
+ON CONFLICT DO NOTHING;
+INSERT INTO remote_agent_credential_defaults (vendor, project_key, credential_name, set_by)
+SELECT c.vendor, NULL, c.name, 'adoption'
+FROM remote_agent_credentials c
+JOIN remote_agent_user_provider_keys k ON k.id = c.id
+WHERE NOT EXISTS (
+    SELECT 1 FROM remote_agent_credential_adoptions a WHERE a.source_id = k.id
+  )
+  AND (SELECT COUNT(*) FROM remote_agent_user_provider_keys k3 WHERE k3.provider = c.vendor) = 1
+  AND NOT EXISTS (
+    SELECT 1 FROM remote_agent_credential_defaults d
+    WHERE d.vendor = c.vendor AND d.project_key IS NULL
+  );
+INSERT INTO remote_agent_credential_adoptions (source_id)
+SELECT k.id FROM remote_agent_user_provider_keys k WHERE NOT EXISTS (
+    SELECT 1 FROM remote_agent_credential_adoptions a WHERE a.source_id = k.id
+  );
 -- Named operator tokens (`archon operator-token create`): a request that sends one as
 -- `Authorization: Bearer <token>` acts as the operator under `name`. token_hash is the hex
 -- SHA-256 of the token, never the token itself; revoking a token deletes its row. Names may
@@ -1196,6 +1259,12 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_holds_project
   ON remote_agent_holds(project_key) WHERE scope = 'project';
 CREATE UNIQUE INDEX IF NOT EXISTS idx_holds_item
   ON remote_agent_holds(item_id) WHERE scope = 'item';
+-- One credential default per vendor for the install, and per vendor and project
+-- (`remote_agent_credential_defaults`).
+CREATE UNIQUE INDEX IF NOT EXISTS idx_credential_defaults_install
+  ON remote_agent_credential_defaults(vendor) WHERE project_key IS NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_credential_defaults_project
+  ON remote_agent_credential_defaults(vendor, project_key) WHERE project_key IS NOT NULL;
 
 CREATE UNIQUE INDEX IF NOT EXISTS idx_item_links_active
   ON remote_agent_item_links(from_item_id, to_item_id, kind) WHERE ended_at IS NULL;

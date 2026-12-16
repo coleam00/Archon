@@ -12,7 +12,7 @@ import {
   normalizeCredentialVendor,
   type OAuthCredentials as DeliveryOAuthCredentials,
 } from './delivery';
-import { persistProviderOAuth } from './connect-service';
+import { assertCredentialName, persistProviderOAuth } from './connect-service';
 
 let cachedLog: ReturnType<typeof createLogger> | undefined;
 function getLog(): ReturnType<typeof createLogger> {
@@ -26,7 +26,7 @@ const START_FIRST_SIGNAL_MS = 8000;
 const ABORT_SETTLE_MS = 1500;
 
 const ABORT_MESSAGES = {
-  'superseded-same-user': 'Login superseded by a newer attempt.',
+  'superseded-same-owner': 'Login superseded by a newer attempt.',
   'superseded-port-conflict': 'Login superseded by a newer attempt.',
   expired: 'Login session expired.',
   'test-reset': 'Test reset.',
@@ -34,7 +34,7 @@ const ABORT_MESSAGES = {
 
 type OAuthAbortCause =
   | { reason: Exclude<keyof typeof ABORT_MESSAGES, 'superseded-port-conflict'> }
-  | { reason: 'superseded-port-conflict'; initiatedByUserId: string };
+  | { reason: 'superseded-port-conflict'; initiatedBy: string };
 
 /** Internal: injected into an aborted session's manual-code deferred. */
 class OAuthLoginAbortedError extends Error {
@@ -64,8 +64,11 @@ function deferred<T>(): Deferred<T> {
 
 interface OAuthSession {
   sessionId: string;
-  userId: string;
+  /** Who started the login: only they may poll it. A web user's id, or the CLI. */
+  owner: string;
   provider: string;
+  /** The credential name the login is stored under. */
+  name: string;
   mode: OAuthMode;
   url?: string;
   userCode?: string;
@@ -97,7 +100,7 @@ function abortSession(session: OAuthSession, cause: OAuthAbortCause): void {
   if (session.status === 'pending' && cause.reason !== 'test-reset') {
     getLog().info(
       {
-        userId: session.userId,
+        owner: session.owner,
         provider: session.provider,
         sessionId: session.sessionId,
         ...cause,
@@ -144,19 +147,25 @@ export interface PollOAuthResult {
   verificationUri?: string;
 }
 
-export async function startOAuth(userId: string, providerId: string): Promise<StartOAuthResult> {
+export async function startOAuth(
+  owner: string,
+  providerId: string,
+  name: string
+): Promise<StartOAuthResult> {
+  // A bad name fails before the login starts, not after the operator authorized it.
+  assertCredentialName(name);
   // Expired sessions may also hold a callback server — include them in the
   // settle-wait below so the port is free before the new login binds it.
   const supersededSettled: Promise<void>[] = sweepExpired();
   const { provider, oauthProvider } = resolveSubscriptionProvider(providerId);
-  supersededSettled.push(...supersedeCollidingSessions(userId, provider, oauthProvider));
+  supersededSettled.push(...supersedeCollidingSessions(owner, provider, oauthProvider));
   if (supersededSettled.length > 0) {
     await Promise.race([Promise.all(supersededSettled), sleep(ABORT_SETTLE_MS)]);
   }
-  const session = openSession(userId, provider);
+  const session = openSession(owner, provider, name);
   const loginPromise = runProviderLogin(session, oauthProvider);
   getLog().info(
-    { userId, provider, sessionId: session.sessionId, mode: session.mode },
+    { owner, provider, name, sessionId: session.sessionId, mode: session.mode },
     'oauth_bridge.login_started'
   );
   session.settled = settleLogin(session, loginPromise);
@@ -184,7 +193,7 @@ function resolveSubscriptionProvider(providerId: string): {
 
 /**
  * Hard-cancel prior in-flight logins that would collide with this one:
- *   - same user (one login per user — the original I3 behavior), and
+ *   - same owner (one login per owner — the original I3 behavior), and
  *   - same vendor when the flow binds a local fixed-port callback server
  *     (anthropic: 53692). Two such logins can't coexist in one process, and
  *     an abandoned one would otherwise EADDRINUSE every later start for ANY
@@ -194,7 +203,7 @@ function resolveSubscriptionProvider(providerId: string): {
  * Returns the superseded sessions' settled promises so `start` can wait.
  */
 function supersedeCollidingSessions(
-  userId: string,
+  owner: string,
   provider: string,
   oauthProvider: OAuthProviderInterface
 ): Promise<void>[] {
@@ -202,12 +211,12 @@ function supersedeCollidingSessions(
   for (const [id, s] of sessions) {
     const callbackPortConflict =
       oauthProvider.usesCallbackServer === true && s.provider === provider;
-    if (s.userId === userId || callbackPortConflict) {
+    if (s.owner === owner || callbackPortConflict) {
       abortSession(
         s,
-        s.userId === userId
-          ? { reason: 'superseded-same-user' }
-          : { reason: 'superseded-port-conflict', initiatedByUserId: userId }
+        s.owner === owner
+          ? { reason: 'superseded-same-owner' }
+          : { reason: 'superseded-port-conflict', initiatedBy: owner }
       );
       supersededSettled.push(s.settled);
       sessions.delete(id);
@@ -216,11 +225,12 @@ function supersedeCollidingSessions(
   return supersededSettled;
 }
 
-function openSession(userId: string, provider: string): OAuthSession {
+function openSession(owner: string, provider: string, name: string): OAuthSession {
   const session: OAuthSession = {
     sessionId: randomUUID(),
-    userId,
+    owner,
     provider,
+    name,
     mode: 'pending',
     status: 'pending',
     codeSubmitted: false,
@@ -281,12 +291,12 @@ function settleLogin(
   session: OAuthSession,
   loginPromise: Promise<DeliveryOAuthCredentials>
 ): Promise<void> {
-  const { userId, provider } = session;
+  const { owner, provider, name } = session;
   return loginPromise
     .then(async (creds: DeliveryOAuthCredentials) => {
-      await persistProviderOAuth(userId, provider, creds);
+      await persistProviderOAuth(provider, name, creds);
       session.status = 'connected';
-      getLog().info({ userId, provider }, 'oauth_bridge.connected');
+      getLog().info({ owner, provider, name }, 'oauth_bridge.connected');
     })
     .catch((err: unknown) => {
       // An intentional cancel (supersede / expiry sweep) unwinding
@@ -304,7 +314,7 @@ function settleLogin(
       // Unblock start()'s race on an early failure (rejection before any callback),
       // so it doesn't wait the full timeout then return a bogus url-less result (I1).
       session.firstSignal.resolve(true);
-      getLog().warn({ err, userId, provider }, 'oauth_bridge.login_failed');
+      getLog().warn({ err, owner, provider, name }, 'oauth_bridge.login_failed');
     });
 }
 
@@ -340,13 +350,13 @@ function startResult(session: OAuthSession): StartOAuthResult {
  * (once) to unblock `login()`. Returns `connected` (and clears the session) on
  * success, `error` on failure/expiry, else `pending`.
  */
-export function pollOAuth(sessionId: string, userId: string, code?: string): PollOAuthResult {
+export function pollOAuth(sessionId: string, owner: string, code?: string): PollOAuthResult {
   // I3: don't leave abandoned sessions (and their callback servers) holding on.
   // `void`: poll has no reason to await port release — only `start` (which is
   // about to bind the port) waits on the swept sessions' settle promises.
   void sweepExpired();
   const session = sessions.get(sessionId);
-  if (session?.userId !== userId) {
+  if (session?.owner !== owner) {
     return { status: 'error', detail: 'Login session not found or expired.' };
   }
   if (Date.now() > session.expiresAt) {

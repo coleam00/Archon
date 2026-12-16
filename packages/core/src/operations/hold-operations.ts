@@ -20,7 +20,6 @@ import {
   type HeldStart,
   type HoldTarget,
 } from '@archon/workflows/schemas/hold';
-import type { RecordSurface } from '@archon/workflows/schemas/record-surface';
 import { itemKeySchema } from '@archon/workflows/schemas/workflow-run';
 import { HoldRefusedError, type IWorkflowStore } from '@archon/workflows/store';
 import { z } from 'zod';
@@ -37,7 +36,7 @@ import {
   undrainedHosts,
   type QueuedStartDrainDeps,
 } from './queued-start-drain';
-import { notPermittedRefusalSchema, requireStartActor, type RunActor } from './run-authorization';
+import { notPermittedRefusalSchema, recordedActorName } from './run-authorization';
 import {
   projectAmbiguousRefusalSchema,
   projectTargetRefusalKinds,
@@ -153,17 +152,6 @@ async function holdTarget(
     : projectTarget(deps, input.project, input.item);
 }
 
-/**
- * The name a hold or allow records as who set it: the operator by the name it declared
- * (`--as`), else by its surface; a user by id. The table let only the operator or an admin
- * through, so the actor is known.
- */
-function holder(actor: RunActor, via: RecordSurface): string {
-  const known = requireStartActor(actor);
-  if (known.kind === 'user') return known.userId;
-  return known.kind === 'operator' ? (known.declared ?? via) : via;
-}
-
 /** A waiting start's key, to find it again after a write. */
 function startKey(start: HeldStart): string {
   return start.kind === 'trigger' ? `${start.receiptId}/${start.bindingId}` : start.requestId;
@@ -255,7 +243,7 @@ const holdSet = operation(operatorDeclarations.holdSet, {
     try {
       const { hold, alreadySet } = await deps.holds.store.setHold({
         target: resolved.target,
-        setBy: holder(actor, via),
+        setBy: recordedActorName(actor, via),
         reason: input.reason ?? null,
       });
       return { ok: true, result: { hold, alreadySet } };
@@ -302,7 +290,7 @@ const holdAllow = operation(operatorDeclarations.holdAllow, {
     try {
       const { allows, alreadySet } = await deps.holds.store.allowHold({
         target: resolved.target,
-        setBy: holder(actor, via),
+        setBy: recordedActorName(actor, via),
         reason: input.reason ?? null,
       });
       return { ok: true, result: { allows, alreadySet, ...(await startOpened(deps, before)) } };

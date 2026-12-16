@@ -1,8 +1,9 @@
 /**
  * The models a provider's connection for one Settings scope offers. The install scope is
- * the provider's own login and this server's env. The user scope is the user's own
- * connected credentials, resolved and delivered exactly as a turn for that user would
- * receive them, so a listing authenticates as that turn would.
+ * the provider's own login and this server's env. The `user` scope (the provider contract's
+ * name for it) is the install's stored credentials: for each vendor the provider consumes,
+ * the one the install chose (`selectCredential`), delivered exactly as a turn outside any
+ * project would receive it, so a listing authenticates as that turn would.
  */
 import { createLogger } from '@archon/paths';
 import {
@@ -18,9 +19,13 @@ import {
 } from '@archon/provider-contract';
 import { getRegistration } from '@archon/providers';
 import { loadConfig } from '../config/config-loader';
-import { storedCredentialReader } from '../db/user-provider-key-store';
+import {
+  readCredential,
+  storedCredentialReader,
+  type ReadCredential,
+} from '../db/named-credentials';
 import { deliverUserCredentials, type CredentialDelivery } from '../credentials/delivery';
-import { resolveUserProviderCredentials } from '../credentials/user-provider-resolution';
+import { selectCredential } from '../credentials/selection';
 import { getAgentProvider } from './provider-admission';
 
 let cachedLog: ReturnType<typeof createLogger> | undefined;
@@ -36,16 +41,18 @@ export function installEnv(): Record<string, string> {
   );
 }
 
-export type ProviderModelsRequest = { providerId: string; signal: AbortSignal } & (
-  | { scope: 'install' }
-  | { scope: 'user'; userId: string }
-);
+export interface ProviderModelsRequest {
+  providerId: string;
+  signal: AbortSignal;
+  scope: 'install' | 'user';
+}
 
 /**
- * List `providerId`'s models for `scope`. A user with no credential the provider consumes
- * is `not_connected`; a stored credential that cannot be used (revoked, expired,
- * unreadable, failed refresh) is `failed` with its evidence, never `not_connected`. Every
- * error becomes `failed`, never an empty list, and is logged without secrets.
+ * List `providerId`'s models for `scope`. With no chosen stored credential the provider
+ * consumes, the stored scope is `not_connected`; a selection that refuses, or a chosen
+ * credential that cannot be used (revoked, expired, unreadable, failed refresh), is `failed`
+ * with its reason, never `not_connected`. Every error becomes `failed`, never an empty
+ * list, and is logged without secrets.
  */
 export async function listProviderModels(
   request: ProviderModelsRequest
@@ -91,7 +98,7 @@ export async function listProviderModels(
   }
 }
 
-/** The provider's answer for the request's scope; `onDelivery` sees the user's delivery. */
+/** The provider's answer for the request's scope; `onDelivery` sees the stored delivery. */
 async function listFor(
   request: ProviderModelsRequest,
   env: Record<string, string>,
@@ -106,26 +113,30 @@ async function listFor(
     env,
     signal,
   };
-  if (request.scope === 'install') return provider.listModels(listing);
+  if (scope === 'install') return provider.listModels(listing);
   const spec = getRegistration(providerId).credentials;
-  const records = await resolveUserProviderCredentials(request.userId, (vendor, kind) =>
-    consumesStoredCredential(spec, vendor, kind)
-  );
-  const usable = [];
-  for (const { provider: vendorId, stored } of records) {
-    // `not_connected` here means the row was deleted after the listing.
+  const vendors = spec.kind === 'static' ? spec.specs.map(entry => entry.vendor) : [];
+  const usable: ReadCredential[] = [];
+  for (const vendor of new Set(vendors)) {
+    const selection = await selectCredential(vendor, null);
+    if (selection.state === 'refused') return { state: 'failed', reason: selection.message };
+    if (selection.state === 'native') continue;
+    if (!consumesStoredCredential(spec, vendor, selection.kind)) continue;
+    const stored = await readCredential(selection.id);
+    // `not_connected` here means the credential was removed after the selection.
     if (stored.state === 'not_connected') continue;
     if (stored.state !== 'usable') return { state: 'failed', reason: stored.evidence };
-    usable.push({ provider: vendorId, cred: stored.credential });
+    usable.push({
+      id: selection.id,
+      name: selection.name,
+      provider: vendor,
+      cred: stored.credential,
+    });
   }
   if (usable.length === 0) return { state: 'not_connected' };
-  // The stored rows own these credentials: a provider that needs a grant refreshed reads it
-  // again from them, as a turn does.
-  const delivery = deliverUserCredentials(
-    usable,
-    [providerId],
-    storedCredentialReader(request.userId, usable)
-  );
+  // The stored credentials own these: a provider that needs a grant refreshed reads it again
+  // from them, as a turn does.
+  const delivery = deliverUserCredentials(usable, [providerId], storedCredentialReader(usable));
   onDelivery(delivery);
   return provider.listModels(withUserCredentials(listing, delivery.providers[providerId]));
 }
