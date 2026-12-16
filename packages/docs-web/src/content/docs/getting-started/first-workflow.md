@@ -288,11 +288,10 @@ archon workflow test build-change
 
 The brief is the input the whole run is measured against. A vague brief gets a confident plan for a change you didn't want. State the problem, why it matters, the outcome you want, what must not change, and how you will know it is done; see [The input is the contract](/getting-started/quick-start/#the-input-is-the-contract).
 
-Register the repository as a project once, if you have not, then start the run:
+Start the run in the project the [quick start](/getting-started/quick-start/) registered, `your-project`. If you registered the repository under another name, pass the name `archon project list` shows for it:
 
 ```bash
-archon project add --path . --name my-app
-archon workflow run --workflow build-change --project my-app --branch feat/version-flag --input test_command="npm test" --message "$(cat <<'BRIEF'
+archon workflow run --workflow build-change --project your-project --branch feat/version-flag --input test_command="npm test" --message "$(cat <<'BRIEF'
 Problem: the CLI has no way to print its version, so bug reports never say
 which release they were filed against.
 
