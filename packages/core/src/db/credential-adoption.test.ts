@@ -16,7 +16,8 @@ import { prepareAll } from './adapters/sqlite-statements';
 const trackTempRoot = trackTempRoots();
 
 test('PostgreSQL runs the same adoption SQL as SQLite: the bundled schema contains it verbatim', () => {
-  expect(getSchemaSQL()).toContain(ADOPT_USER_PROVIDER_KEYS_SQL);
+  // A Windows checkout gives the .sql file CRLF line endings (`* text=auto`); the constant has LF.
+  expect(getSchemaSQL().replaceAll('\r\n', '\n')).toContain(ADOPT_USER_PROVIDER_KEYS_SQL);
 });
 
 interface SourceRow {
