@@ -64,10 +64,7 @@ import {
 } from '@archon/workflows/model-validation';
 import type { TierName, RawAliasEntry } from '@archon/workflows/model-validation';
 import * as userDb from '@archon/core/db/users';
-import {
-  listProviderAttemptHolders,
-  releaseProviderAttemptHolder,
-} from '@archon/core/db/provider-attempts';
+import { listProviderAttemptHolders } from '@archon/core/db/provider-attempts';
 import { USER_DEFAULT_COVERAGE } from '../help-table/install';
 import { cliUserOrReport, resolveCliUserId } from '../utils/cli-user';
 
@@ -690,7 +687,7 @@ export async function aiDefaultCommand(
 
 /**
  * List provider-attempt slot holders. A holder whose owner is on another host cannot
- * be proven dead from here, so it stays held until `ai capacity release`.
+ * be proven dead from here, so it stays held until `archon capacity release --attempt <id>`.
  */
 export async function aiCapacityListCommand(json?: boolean): Promise<number> {
   const holders = await listProviderAttemptHolders();
@@ -710,28 +707,6 @@ export async function aiCapacityListCommand(json?: boolean): Promise<number> {
     console.log(`  ${h.provider.padEnd(10)} ${h.attemptId}  ${owner} since ${h.acquiredAt}`);
   }
   return 0;
-}
-
-/** Explicitly release one holder whose owner process the operator has verified is gone. */
-export async function aiCapacityReleaseCommand(attemptId: string | undefined): Promise<number> {
-  if (!attemptId) {
-    console.error('Usage: archon ai capacity release <attempt-id>');
-    return 1;
-  }
-  const outcome = await releaseProviderAttemptHolder(attemptId);
-  switch (outcome) {
-    case 'released':
-      console.log(`Released provider attempt ${attemptId}.`);
-      return 0;
-    case 'not_found':
-      console.error(`No provider attempt ${attemptId} holds capacity.`);
-      return 1;
-    case 'owner_running':
-      console.error(
-        `Provider attempt ${attemptId} belongs to a process still running on this host; it was not released.`
-      );
-      return 1;
-  }
 }
 
 async function setAndReportInstallDefault(

@@ -4950,6 +4950,212 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/api/capacity/release': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Release a provider attempt's capacity held by a process this host cannot prove gone */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          'application/json': components['schemas']['CapacityReleaseInput'];
+        };
+      };
+      responses: {
+        /** @description Done, or nothing changed because it already was */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['CapacityReleaseResult'];
+          };
+        };
+        /** @description The input does not fit: an attempt id */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['CapacityReleaseRefusalError'];
+          };
+        };
+        /** @description Only the operator or an admin may release a provider attempt */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['CapacityReleaseRefusalError'];
+          };
+        };
+        /** @description No provider attempt by that id holds capacity */
+        404: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['CapacityReleaseRefusalError'];
+          };
+        };
+        /** @description The attempt belongs to a process still running on this host; it was not released */
+        409: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['CapacityReleaseRefusalError'];
+          };
+        };
+        /** @description The body is not a JSON document */
+        415: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description Server error */
+        500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description The caller could not be looked up */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/tracker/release': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Let go of a tracked project's pass held by a process this host cannot prove gone */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          'application/json': components['schemas']['TrackerReleaseInput'];
+        };
+      };
+      responses: {
+        /** @description Done, or nothing changed because it already was */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['TrackerReleaseResult'];
+          };
+        };
+        /** @description The input does not fit: a tracked project key */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['TrackerReleaseRefusalError'];
+          };
+        };
+        /** @description Only the operator or an admin may release a tracker pass */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['TrackerReleaseRefusalError'];
+          };
+        };
+        /** @description The itemTracker config does not track that project */
+        404: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['TrackerReleaseRefusalError'];
+          };
+        };
+        /** @description The pass's holder is still running on this host; it was not released */
+        409: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['TrackerReleaseRefusalError'];
+          };
+        };
+        /** @description The body is not a JSON document */
+        415: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description Server error */
+        500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description The caller could not be looked up */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/api/isolation/list': {
     parameters: {
       query?: never;
@@ -13664,6 +13870,70 @@ export interface components {
     CapacitySetInput: {
       resource: string;
       limit: number;
+    };
+    CapacityReleaseResult: {
+      attempt: string;
+    };
+    CapacityReleaseRefusalError: {
+      error: string;
+      refusal: components['schemas']['CapacityReleaseRefusal'];
+    };
+    CapacityReleaseRefusal:
+      | {
+          /** @enum {string} */
+          code: 'not_permitted';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'unknown_attempt';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'owner_running';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'input_invalid';
+          message: string;
+        };
+    CapacityReleaseInput: {
+      attempt: string;
+    };
+    TrackerReleaseResult: {
+      project: string;
+      /** @enum {string} */
+      outcome: 'released' | 'not_held';
+    };
+    TrackerReleaseRefusalError: {
+      error: string;
+      refusal: components['schemas']['TrackerReleaseRefusal'];
+    };
+    TrackerReleaseRefusal:
+      | {
+          /** @enum {string} */
+          code: 'not_permitted';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'untracked_project';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'owner_running';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'input_invalid';
+          message: string;
+        };
+    TrackerReleaseInput: {
+      project: string;
     };
     IsolationListResult: {
       projects: {

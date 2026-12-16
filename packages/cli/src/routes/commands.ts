@@ -244,25 +244,26 @@ export async function runMetrics({ positionals, values }: CliRouteContext): Prom
   });
 }
 
-const TRACKER_USAGE =
-  'Usage: archon tracker sync [--json]\n       archon tracker release <project> [--json]';
-
 export async function runTracker({
   subcommand,
   positionals,
   json,
   forgeTrustedEnv,
 }: CliRouteContext): Promise<number> {
-  const project = positionals[2];
-  const known =
-    (subcommand === 'sync' && project === undefined) ||
-    (subcommand === 'release' && project !== undefined && positionals[3] === undefined);
-  if (!known) return await fail(json, TRACKER_USAGE);
-  const { trackerSyncCommand, trackerReleaseCommand, syncConfiguredProjects } = await loadRoute(
+  // `tracker release --project <key>` is an operator operation, routed from its declaration
+  // before this; whatever reaches here is `tracker sync` or selected nothing.
+  if (subcommand !== 'sync' || positionals[2] !== undefined)
+    return await fail(
+      json,
+      [
+        'Usage: archon tracker sync [--json]',
+        operationUsage(operatorDeclarations.trackerRelease.cli),
+      ].join('\n')
+    );
+  const { trackerSyncCommand, syncConfiguredProjects } = await loadRoute(
     () => import('../commands/tracker'),
     { database: true }
   );
-  if (project !== undefined) return await trackerReleaseCommand(project, { json: json === true });
   return await trackerSyncCommand({
     json: json === true,
     sync: () => syncConfiguredProjects(forgeTrustedEnv),
@@ -611,11 +612,7 @@ export async function runAi(ctx: CliRouteContext): Promise<number> {
     case 'capacity': {
       const action = positionals[2];
       if (action === undefined || action === 'list') return await ai.aiCapacityListCommand(json);
-      if (action === 'release') return await ai.aiCapacityReleaseCommand(positionals[3]);
-      return await fail(
-        json,
-        'Usage: archon ai capacity [list] [--json] | capacity release <attempt-id>'
-      );
+      return await fail(json, 'Usage: archon ai capacity [list] [--json]');
     }
     case 'default':
       return await ai.aiDefaultCommand(
@@ -628,7 +625,7 @@ export async function runAi(ctx: CliRouteContext): Promise<number> {
         subcommand === undefined ? 'Missing ai subcommand' : `Unknown ai subcommand: ${subcommand}`;
       return await fail(
         json,
-        `${problem}\nAvailable: key set <provider>, login <provider>, list, logout <provider>, tier set|list|unset, alias set|list|unset, capacity [list]|release <attempt-id>, default <provider> [<model>]`
+        `${problem}\nAvailable: key set <provider>, login <provider>, list, logout <provider>, tier set|list|unset, alias set|list|unset, capacity [list], default <provider> [<model>]`
       );
     }
   }
