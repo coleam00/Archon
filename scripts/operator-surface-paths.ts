@@ -58,8 +58,6 @@ const INTERNAL_ENGINE = { outOfScope: 'internal-engine' } as const;
 const EVENT_EMIT = { outOfScope: 'workflow-event-emit' } as const;
 /** #7843: `archon update` holds the install through the hold operations. */
 const UPDATE_HOLD = { leftover: 7843 } as const;
-/** #7844: a forge call's item records go through the item operations. */
-const FORGE_ITEM_RECORDS = { leftover: 7844 } as const;
 /** #7853: trigger withdraw and recover-preparation become operations on the table. */
 const TRIGGER_REPAIR = { leftover: 7853 } as const;
 /** #7845: moving a project to another path becomes a project operation (chat's /update-project). */
@@ -125,8 +123,6 @@ export const operatorSurfacePaths: readonly OperatorSurfacePath[] = [
   { kind: 'writer', surface: 'cli', name: 'emitWorkflowNotice', reason: EVENT_EMIT },
   // `archon state` on an unregistered repository registers it, as a first run there does.
   { kind: 'writer', surface: 'cli', name: 'registerRepository', reason: INTERNAL_ENGINE },
-  { kind: 'writer', surface: 'cli', name: 'recordItemChange', reason: FORGE_ITEM_RECORDS },
-  { kind: 'writer', surface: 'cli', name: 'recordForgeMerge', reason: FORGE_ITEM_RECORDS },
   { kind: 'writer', surface: 'cli', name: 'withdrawQueuedStart', reason: TRIGGER_REPAIR },
   { kind: 'writer', surface: 'cli', name: 'resetTriggerPreparation', reason: TRIGGER_REPAIR },
   { kind: 'writer', surface: 'cli', name: 'setInstallHold', reason: UPDATE_HOLD },
