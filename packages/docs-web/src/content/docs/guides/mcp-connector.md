@@ -58,6 +58,8 @@ token would stay in a model's transcript. Revoke a leaked token with
 `archon operator-token revoke --id <id>`.
 
 A claim's holder answers under the name it claimed with, so give each operator its own token.
+A claude.ai connector on a Team or Enterprise plan is the exception: everyone in the
+organization shares its one token (see below).
 
 ## Connect a client
 
@@ -86,9 +88,25 @@ claude.ai connects to the server from Anthropic's side, so the server must be re
 public HTTPS URL on port 443; a server on `localhost` or a private network cannot be added. Put
 it behind a reverse proxy with a certificate ([Reverse proxy](/deployment/reverse-proxy/)).
 
-Add a custom connector with the URL `https://<your-host>/mcp`, and put the token in its request
-headers as `Authorization: Bearer archon_op_…` (not in the OAuth fields). Archon does not serve
-OAuth. A connector added on claude.ai is available in Desktop and mobile on the same account.
+Archon serves no OAuth, so the connector authenticates with the token as a fixed request
+header. Add a custom connector with the URL `https://<your-host>/mcp`; on a Team or Enterprise
+plan an organization Owner adds it under Organization settings > Connectors. Anthropic's
+[custom connector guide](https://claude.com/docs/connectors/custom/add-unlisted) describes
+the dialog, which comes in more than one form:
+
+- Where it offers **API key** with **Send as**, choose **API key**, enter the token alone
+  (`archon_op_…`), and send it as **Authorization: Bearer**, which adds the `Bearer ` prefix.
+- Otherwise choose **No sign-in** and, under **Request headers** (in **Advanced** if hidden),
+  pick the `authorization` header and enter `Bearer archon_op_…`. Claude sends the value
+  exactly as typed, so the `Bearer ` prefix and its space are yours to type.
+
+If your dialog offers no way to send a request header, claude.ai cannot connect to Archon;
+use Claude Code or Codex instead.
+
+The connector holds one token. On a Team or Enterprise plan every member who uses it acts as
+that token's operator, and every claim and answer records that one name, so name the token for
+the shared use (for example `acme-claude-ai`). Two members cannot hold separate claims under it.
+A connector added on claude.ai is available in Desktop and mobile on the same account.
 
 ## Waiting
 
