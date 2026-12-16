@@ -1,5 +1,6 @@
 // @archon-test-isolated
 import { afterEach, beforeEach, describe, expect, mock, test } from 'bun:test';
+import { unusedOperatorDeps } from '../../test/operator-deps';
 import type * as WorkflowExecutor from '@archon/workflows/executor';
 import type { PreparedWorkflowSource } from '@archon/workflows/run-source';
 import type { WorkflowExecutionResult } from '@archon/workflows/schemas/workflow';
@@ -208,6 +209,7 @@ async function launch(
       actor: overrides.actor ?? { kind: 'operator' },
       isolationHints: overrides.isolationHints,
       options: {
+        operatorDeps: unusedOperatorDeps,
         onRunDetached: ({ settled }) => {
           detached.push(settled);
         },

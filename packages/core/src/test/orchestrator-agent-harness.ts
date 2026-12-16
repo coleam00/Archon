@@ -680,7 +680,7 @@ beforeEach(() => {
 const realLaunch = await import('../orchestrator/dispatch/launch');
 export const realLaunchRun = realLaunch.launchRun;
 export const settlingLaunchRun: typeof realLaunchRun = async (scope, launch) => {
-  const runs = detachedRuns(scope.options?.onRunDetached);
+  const runs = detachedRuns(scope.options.onRunDetached);
   await realLaunchRun({ ...scope, options: { ...scope.options, ...runs } }, launch);
   await runs.settled();
 };

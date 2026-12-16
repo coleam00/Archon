@@ -105,7 +105,7 @@ export async function launchRun(scope: DispatchScope, launch: RunLaunch): Promis
       closeOwner,
     });
     detached = true;
-    scope.options?.onRunDetached?.({ kind: 'started', runId: run.id, settled });
+    scope.options.onRunDetached?.({ runId: run.id, settled });
   } catch (error) {
     await failLaunch(deps, run, error);
     throw error;

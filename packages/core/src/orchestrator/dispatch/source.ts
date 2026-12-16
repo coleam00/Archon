@@ -18,7 +18,7 @@ import type { CapturedSource, DispatchScope, PreparedAiConfiguration } from './s
  * the source its run already froze, a fresh start the source this dispatch captured.
  */
 export type ExecutableSource =
-  | { kind: 'continue'; workflow: ResolvedWorkflow; run: WorkflowRun; workingPath: string }
+  | { kind: 'continue'; workflow: ResolvedWorkflow; run: WorkflowRun }
   | { kind: 'fresh'; workflow: ResolvedWorkflow; captured: CapturedSource };
 
 /**
@@ -53,14 +53,8 @@ export async function prepareExecutableSource(
     workflow = resolved.workflow;
   }
 
-  // A continuation always has a working path (`readContinuation`).
-  if (willContinueExistingRun && resumableRun?.working_path)
-    return {
-      kind: 'continue',
-      workflow,
-      run: resumableRun,
-      workingPath: resumableRun.working_path,
-    };
+  if (willContinueExistingRun && resumableRun)
+    return { kind: 'continue', workflow, run: resumableRun };
   const captured = await captureFreshSource(owner, runCwd, workflow, scope);
   if (!captured) return undefined; // capture failed, message already sent
   return { kind: 'fresh', workflow: captured.workflow, captured };
