@@ -62,6 +62,44 @@ async function twoOperators(host: ConformanceHost): Promise<[Operator, Operator]
   ];
 }
 
+/** A run on item `itemKey` that completes leaving one ask, and the ask's ref. */
+async function openAskOn(host: ConformanceHost, itemKey: string): Promise<string> {
+  const run = await host.store.createWorkflowRun({
+    workflow_name: 'plan',
+    user_message: '',
+    codebase_id: host.codebaseId,
+    item_key: itemKey,
+  });
+  await host.store.claimPendingWorkflowRun(run.id);
+  await host.store.completeWorkflowRun(run.id, { duration_ms: 1 }, undefined, { asks: [ASK] });
+  const ask = (await host.store.listOpenItemAsks()).find(
+    entry => !isAttentionDegraded(entry) && entry.runId === run.id
+  );
+  if (ask === undefined || isAttentionDegraded(ask)) throw new Error('the ask did not open');
+  return askItemRef(ask.id);
+}
+
+/**
+ * The lease's default and cap, which every surface takes from the one input schema, so one
+ * surface proves them.
+ */
+export function attentionClaimLeaseConformance(host: ConformanceHost): void {
+  test('a claim holds 15 minutes by default, and a lease over 120 minutes is refused', async () => {
+    const ref = await openAskOn(host, 'claim-lease');
+    const before = Date.now();
+    const outcome = await host.call('attentionClaim', { ref });
+    if (!outcome.ok) throw new Error(`refused: ${JSON.stringify(outcome.refusal)}`);
+    const { leaseEnds } = (outcome.result as { claim: AttentionClaim }).claim;
+    const minutes = (Date.parse(leaseEnds) - before) / 60_000;
+    expect(minutes).toBeGreaterThan(14.9);
+    expect(minutes).toBeLessThan(15.1);
+    expect(await host.call('attentionClaim', { ref, minutes: 121 })).toMatchObject({
+      ok: false,
+      refusal: { code: 'input_invalid' },
+    });
+  });
+}
+
 export function attentionClaimConformance(host: ConformanceHost): void {
   // Every surface tells two operators apart one way or the other.
   if (!host.namesOperator && !host.signsIn) return;
@@ -80,13 +118,8 @@ export function attentionClaimConformance(host: ConformanceHost): void {
     }
 
     async function openAsk(): Promise<Question> {
-      const runId = await runningRun('plan');
-      await host.store.completeWorkflowRun(runId, { duration_ms: 1 }, undefined, { asks: [ASK] });
-      const ask = (await host.store.listOpenItemAsks()).find(
-        entry => !isAttentionDegraded(entry) && entry.runId === runId
-      );
-      if (ask === undefined || isAttentionDegraded(ask)) throw new Error('the ask did not open');
-      const ref = askItemRef(ask.id);
+      items += 1;
+      const ref = await openAskOn(host, `claim-${String(items)}`);
       return {
         ref,
         choose: 'keep',
