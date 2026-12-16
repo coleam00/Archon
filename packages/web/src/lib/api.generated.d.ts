@@ -3175,6 +3175,194 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/api/trigger/withdraw': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Withdraw an untouched queued start request, so it no longer holds the queue behind it, and remove the source its launch captured */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          'application/json': components['schemas']['TriggerWithdrawInput'];
+        };
+      };
+      responses: {
+        /** @description Done, or nothing changed because it already was */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['TriggerWithdrawResult'];
+          };
+        };
+        /** @description The request does not name one queued request */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['TriggerWithdrawRefusalError'];
+          };
+        };
+        /** @description Only the operator side or an admin may withdraw a queued start */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['TriggerWithdrawRefusalError'];
+          };
+        };
+        /** @description No untouched queued request has this id */
+        409: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['TriggerWithdrawRefusalError'];
+          };
+        };
+        /** @description The body is not a JSON document */
+        415: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description Server error */
+        500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description The caller could not be looked up */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/trigger/recover-preparation': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Put a binding whose preparation owner has stopped back to pending, so its host's next drain prepares it, while that owner is still the one recorded */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          'application/json': components['schemas']['TriggerRecoverPreparationInput'];
+        };
+      };
+      responses: {
+        /** @description Done, or nothing changed because it already was */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['TriggerRecoverPreparationResult'];
+          };
+        };
+        /** @description The request does not name one binding and its owner, or does not confirm with yes */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['TriggerRecoverPreparationRefusalError'];
+          };
+        };
+        /** @description Only the operator side or an admin may recover a preparation */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['TriggerRecoverPreparationRefusalError'];
+          };
+        };
+        /** @description The binding is not preparing under the owner named */
+        409: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['TriggerRecoverPreparationRefusalError'];
+          };
+        };
+        /** @description The body is not a JSON document */
+        415: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description Server error */
+        500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description The caller could not be looked up */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/api/run/cancel': {
     parameters: {
       query?: never;
@@ -12630,6 +12818,84 @@ export interface components {
           /** @description Instead of receipt: the stopped item whose hand-off is incomplete, by the ref the attention queue lists */
           ref: string;
         };
+    TriggerWithdrawResult:
+      | {
+          requestId: string;
+          /** @enum {string} */
+          source: 'released';
+        }
+      | {
+          requestId: string;
+          /** @enum {string} */
+          source: 'unreadable_launch';
+        }
+      | {
+          requestId: string;
+          /** @enum {string} */
+          source: 'left';
+          problem: string;
+        };
+    TriggerWithdrawRefusalError: {
+      error: string;
+      refusal: components['schemas']['TriggerWithdrawRefusal'];
+    };
+    TriggerWithdrawRefusal:
+      | {
+          /** @enum {string} */
+          code: 'not_queued';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'not_permitted';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'input_invalid';
+          message: string;
+        };
+    TriggerWithdrawInput: {
+      /** @description The queued request, as `trigger inspect` names it */
+      request: string;
+    };
+    TriggerRecoverPreparationResult: {
+      receiptId: string;
+      bindingId: string;
+    };
+    TriggerRecoverPreparationRefusalError: {
+      error: string;
+      refusal: components['schemas']['TriggerRecoverPreparationRefusal'];
+    };
+    TriggerRecoverPreparationRefusal:
+      | {
+          /** @enum {string} */
+          code: 'owner_changed';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'not_permitted';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'input_invalid';
+          message: string;
+        };
+    TriggerRecoverPreparationInput: {
+      /** @description The receipt whose binding is stuck in preparation */
+      receipt: string;
+      /** @description The binding stuck in preparation */
+      binding: string;
+      /** @description The preparation owner the receipt records */
+      owner: string;
+      /**
+       * @description Confirm the recorded owner process has stopped
+       * @enum {boolean}
+       */
+      yes: true;
+    };
     RunCancelResult: {
       runs: (
         | {

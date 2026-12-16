@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { shellWord } from '../shell-word';
+import { withdrawCommand } from '../trigger-commands';
 import { fileSettingRefusalSchema } from './pack-settings';
 import {
   stoppedLimitSchema,
@@ -34,7 +35,7 @@ export function checkoutRelease(held: CheckoutHeld): string | undefined {
   const list = `archon workflow runs --item ${held.itemKey === undefined ? '<key>' : shellWord(held.itemKey)} lists them`;
   switch (held.waitingFor) {
     case 'capacity':
-      return `archon trigger withdraw ${held.requestId ?? '<request-id>'} releases it`;
+      return `${withdrawCommand(held.requestId ?? '<request-id>')} releases it`;
     case 'asks':
       return `answer or withdraw them; ${list}`;
     case 'waits':

@@ -15,7 +15,8 @@ import type {
   StartBindingInspection,
   StartReceiptInspection,
 } from '@archon/workflows/resource-start-store';
-import { refusalRouteLine, retryCommand } from '@archon/workflows/attention-text';
+import { refusalRouteLine } from '@archon/workflows/attention-text';
+import { retryCommand } from '@archon/workflows/trigger-commands';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import type { WorkflowHost } from './host-store';
 import {

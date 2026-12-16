@@ -4,6 +4,7 @@
  * (`./operator-operations`).
  */
 import type { itemConfigOperationEntries } from '@archon/core/operations/item-config-operations';
+import { withdrawCommand } from '@archon/workflows/trigger-commands';
 import type { OperationText } from './operator-operations';
 import { itemRunLine } from './run-operation-text';
 import { runConfigText } from './workflow-item-text';
@@ -19,7 +20,7 @@ function queuedOnNewConfig(key: string): string {
   return [
     '  To run a queued stage on the new config instead, read its workflow and inputs with',
     '  `archon trigger inspect <request-id>` (`launch.run.workflow_name`, `launch.run.metadata.inputs`),',
-    '  withdraw it with `archon trigger withdraw <request-id>`, and start it by hand:',
+    `  withdraw it with \`${withdrawCommand('<request-id>')}\`, and start it by hand:`,
     `  \`archon workflow run --workflow <workflow> --project <id|name> --item ${key} --input <name>=<value>...\`.`,
     "  Nothing starts a withdrawn start again by itself. A stage that runs on another run's checkout",
     "  starts again only with `--adopt <run-id>`, which runs on that run's models, not the new config.",

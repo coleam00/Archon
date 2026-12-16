@@ -565,7 +565,7 @@ test('a queued start behind an unreadable request names it instead of what would
   const lines = itemReadLines({ ...read, queued: [{ ...queued, blockedBy: 'q-head' }] }, SERVED);
   const section = lines.slice(lines.indexOf('Waiting to start:') + 1, lines.indexOf('Links:'));
   expect(section.join('\n')).toContain('request q-head ahead of it cannot be read');
-  expect(section.join('\n')).toContain('archon trigger withdraw q-head');
+  expect(section.join('\n')).toContain('archon trigger withdraw --request q-head');
   expect(section.join('\n')).not.toContain('wake watcher');
 });
 
@@ -646,7 +646,7 @@ test('a start being prepared names its owner and the recovery for when that proc
   const text = itemReadLines({ ...read, queued: [], preparing: [start] }, SERVED).join('\n');
   expect(text).toContain('preparing since 2026-11-01T09:40Z (owner owner-1)');
   expect(text).toContain(
-    'archon trigger recover-preparation receipt-1 build --owner owner-1 --yes'
+    'archon trigger recover-preparation --receipt receipt-1 --binding build --owner owner-1 --yes'
   );
   const lines = text.split('\n');
   const section = lines.slice(lines.indexOf('Waiting to start:') + 1);

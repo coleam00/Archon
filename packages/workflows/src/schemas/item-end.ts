@@ -11,6 +11,7 @@
 import { z } from 'zod';
 import { itemActFields } from './item-act';
 import { workflowRunStatusSchema } from './run-status';
+import { withdrawCommand } from '../trigger-commands';
 
 export const itemEndSchema = z.object({
   kind: z.literal('ended'),
@@ -49,7 +50,7 @@ function blockerText(key: string, blocker: ItemEndBlocker): string {
     case 'run':
       return `Run ${blocker.runId} on item ${key} is ${blocker.status}; let it end, or cancel or abandon it first.`;
     case 'queued_start':
-      return `Start ${blocker.requestId} on item ${key} is queued; \`archon trigger withdraw ${blocker.requestId}\` withdraws it.`;
+      return `Start ${blocker.requestId} on item ${key} is queued; \`${withdrawCommand(blocker.requestId)}\` withdraws it.`;
     case 'open_ask':
       return `Ask ${blocker.ref} on item ${key} is open; answer or withdraw it in \`archon workflow attention\`.`;
     case 'open_wait':

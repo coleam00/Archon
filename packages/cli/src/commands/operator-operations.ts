@@ -60,6 +60,7 @@ import {
 } from '@archon/core/operations/run-start-operation';
 import { defaultTriggerHost } from '@archon/core/workflows/trigger-host';
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
+import { withdrawQueuedStart } from '@archon/core/workflows/queued-launch-source';
 import type { RunActor } from '@archon/core/operations/run-authorization';
 import type { RecordSurface } from '@archon/workflows/schemas/record-surface';
 import type { IWorkflowStore } from '@archon/workflows/store';
@@ -445,7 +446,7 @@ function cliHosts(host: WorkflowHost, cwd: string): OperationHosts<OperatorOpera
     runStart: {
       settle: async (result, flags) =>
         flags['no-queue'] === true && result.status === 'queued'
-          ? await withdrawQueuedStart(host, result)
+          ? await refuseQueuedStart(host, result)
           : { ok: true, result },
       // `--json` prints the start alone: a transcript after it would break the one JSON line.
       follow: async (result, flags, json) =>
@@ -470,22 +471,25 @@ function cliHosts(host: WorkflowHost, cwd: string): OperationHosts<OperatorOpera
 }
 
 /**
- * A start `--no-queue` refuses because it queued: its request withdrawn, as `refused`. A start
- * admitted before the withdrawal reached it is no longer queued, so it stands as admitted.
+ * A start `--no-queue` refuses because it queued: its request withdrawn and its captured source
+ * released, as `refused`. A start admitted before the withdrawal reached it is no longer
+ * queued, so it stands as admitted.
  */
-async function withdrawQueuedStart(
+async function refuseQueuedStart(
   host: WorkflowHost,
   start: RunStarted
 ): Promise<{ ok: true; result: RunStarted } | { ok: false; refusal: RunStartRefusal }> {
   const requestId = start.runId ?? '';
-  if ((await host.deps.store.withdrawQueuedResourceStart(requestId)) === null)
-    return { ok: true, result: { ...start, status: 'admitted' } };
+  const withdrawn = await withdrawQueuedStart(host.deps.store, requestId);
+  if (withdrawn === null) return { ok: true, result: { ...start, status: 'admitted' } };
   const reason = 'its slot is full, and --no-queue refuses to queue it';
+  const left =
+    withdrawn.source === 'left' ? `, but its source was not removed: ${withdrawn.problem}` : '.';
   return {
     ok: false,
     refusal: {
       code: 'refused',
-      message: `The start of workflow '${start.workflowName}' was refused: ${reason}. Its queued request ${requestId} was withdrawn.`,
+      message: `The start of workflow '${start.workflowName}' was refused: ${reason}. Its queued request ${requestId} was withdrawn${left}`,
       receiptId: start.receiptId,
       reason,
     },
@@ -603,6 +607,7 @@ export async function cliOperatorDeps(
     drainQueuedStarts: () => drainInstallStarts(forgeTrustedEnv),
     capacity: { store: host.deps.store },
     runCleanup: { store: host.deps.store },
+    triggerRepairs: { store: host.deps.store },
     holds: { store: host.deps.store, codebases: host.records.codebases },
     credentials: { store: namedCredentials, codebases: host.records.codebases },
     itemConfig: { store: host.deps.store },

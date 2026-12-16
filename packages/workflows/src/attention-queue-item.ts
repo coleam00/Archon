@@ -355,7 +355,7 @@ const unreadableStartItemSchema = z
     /**
      * A queued request whose stored launch does not read. Admission keeps queue order, so
      * the `behind` requests queued after it on its resource and host wait until it is
-     * withdrawn (`archon trigger withdraw <requestId>`). `pausedAt` is when it was queued.
+     * withdrawn (`archon trigger withdraw --request <requestId>`). `pausedAt` is when it was queued.
      */
     start: z.object({
       requestId: z.string(),

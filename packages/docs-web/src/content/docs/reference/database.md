@@ -561,7 +561,7 @@ that mixes two variants. An in-place launch lane that names a branch is refused.
 `asks_checkout` record that carries `refused` is a refusal whatever else it carries, and
 one whose `refused` is not a reason is invalid, which also refuses the checkout. In the
 SQL stores, a queued launch the reader cannot read holds its queue, is listed in the
-attention queue, and is withdrawn with `archon trigger withdraw <request-id>`.
+attention queue, and is withdrawn with `archon trigger withdraw --request <request-id>`.
 
 So an optional field can be added to such a record without breaking an older reader,
 which acts as if the field were absent. A field that cannot go into the record this way,

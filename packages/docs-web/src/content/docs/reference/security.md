@@ -263,6 +263,8 @@ A caller who may not is refused with `not_permitted` and nothing is written (for
 | `isolationCleanupMerged` | `archon isolation cleanup` | `POST /api/isolation/cleanup-merged` | Admin only |
 | `isolationComplete` | `archon isolation complete` | `POST /api/isolation/complete` | Admin only |
 | `triggerRetry` | `archon trigger retry` | `POST /api/trigger/retry` | Admin only |
+| `triggerWithdraw` | `archon trigger withdraw` | `POST /api/trigger/withdraw` | Admin only |
+| `triggerRecoverPreparation` | `archon trigger recover-preparation` | `POST /api/trigger/recover-preparation` | Admin only |
 | `runStart` | `archon workflow run` | `POST /api/run/start` | Anyone identified; continuing a run needs its starter or an admin |
 | `runCancel` | `archon workflow cancel` | `POST /api/run/cancel` | The run's starter or an admin |
 | `runAbandon` | `archon workflow abandon` | `POST /api/run/abandon` | The run's starter or an admin |

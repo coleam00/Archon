@@ -434,7 +434,7 @@ test('the tab and its badge show what the server lists for the project, a key-on
     pausedAt: null,
     start: { requestId: 'request-1', resource: 'build', hostId: 'host-1', behind: 1 },
   };
-  const withdraw = 'withdraw it: archon trigger withdraw request-1';
+  const withdraw = 'withdraw it: archon trigger withdraw --request request-1';
   const originalFetch = globalThis.fetch;
   const asked: string[] = [];
   globalThis.fetch = Object.assign(

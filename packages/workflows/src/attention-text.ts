@@ -42,6 +42,7 @@ import {
 import type { StoppedRefusal, TriggerFileReport } from './schemas/run-metadata';
 import { describeAttentionRecommendation } from './schemas/workflow-run';
 import { shellWord } from './shell-word';
+import { recoverPreparationCommand, retryCommand, withdrawCommand } from './trigger-commands';
 
 const command = (text: string): string => spellWorkflowCommand(CLI_WORKFLOW_SURFACE, text);
 
@@ -169,19 +170,6 @@ export function refusedStartLines(refused: readonly StoppedRefusal[]): string[] 
     ...(refusalRecordsStart(start.reason) ? [retryLine(start.receiptId, start.bindingId)] : []),
     `see the refusal: archon trigger inspect ${start.receiptId}`,
   ]);
-}
-
-/**
- * `archon trigger retry`, by its two targets: a refused start, by the receipt that recorded it
- * (and its binding when the receipt refused several), or a stopped item whose hand-off is
- * incomplete, by its ref. One spelling for attention, the causing stage's output and the
- * operation's own messages.
- */
-export function retryCommand(
-  target: { receipt: string; binding?: string } | { ref: string }
-): string {
-  if ('ref' in target) return `archon trigger retry --ref ${target.ref}`;
-  return `archon trigger retry --receipt ${target.receipt}${target.binding === undefined ? '' : ` --binding ${target.binding}`}`;
 }
 
 /**
@@ -749,7 +737,7 @@ function preparationLostLines(
   const on = itemKey === null ? '' : ` on item ${itemKey}`;
   return [
     `the start of ${workflow ?? 'its workflow'}${on} (binding ${bindingId}) is still preparing, and the process preparing it is gone`,
-    `return it to pending: archon trigger recover-preparation ${receiptId} ${bindingId} --owner ${ownerId} --yes`,
+    `return it to pending: ${recoverPreparationCommand({ receipt: receiptId, binding: bindingId, owner: ownerId })}`,
     `then prepare it: archon trigger drain --host ${hostId ?? '<host-id>'}`,
     `show the receipt: archon trigger inspect ${receiptId}`,
   ];
@@ -767,7 +755,7 @@ function unreadableStartLines(
     behind === 0
       ? `a start queued on ${resource} (host ${hostId}) cannot be read; nothing is queued behind it yet`
       : `a start queued on ${resource} (host ${hostId}) cannot be read, so ${behind === 1 ? 'the start queued behind it waits' : `the ${String(behind)} starts queued behind it wait`}`,
-    `withdraw it: archon trigger withdraw ${requestId}`,
+    `withdraw it: ${withdrawCommand(requestId)}`,
   ];
 }
 

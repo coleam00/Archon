@@ -56,8 +56,6 @@ const READS = { outOfScope: 'reads' } as const;
 const RUN_START = { leftover: 7877 } as const;
 const INTERNAL_ENGINE = { outOfScope: 'internal-engine' } as const;
 const EVENT_EMIT = { outOfScope: 'workflow-event-emit' } as const;
-/** #7853: trigger withdraw and recover-preparation become operations on the table. */
-const TRIGGER_REPAIR = { leftover: 7853 } as const;
 
 export const operatorSurfacePaths: readonly OperatorSurfacePath[] = [
   // The OS timer's backup job: the engine on a schedule the operator set up once. It takes its
@@ -119,8 +117,6 @@ export const operatorSurfacePaths: readonly OperatorSurfacePath[] = [
   { kind: 'writer', surface: 'cli', name: 'emitWorkflowNotice', reason: EVENT_EMIT },
   // `archon state` on an unregistered repository registers it, as a first run there does.
   { kind: 'writer', surface: 'cli', name: 'registerRepository', reason: INTERNAL_ENGINE },
-  { kind: 'writer', surface: 'cli', name: 'withdrawQueuedStart', reason: TRIGGER_REPAIR },
-  { kind: 'writer', surface: 'cli', name: 'resetTriggerPreparation', reason: TRIGGER_REPAIR },
 
   // The chat host's run start: its dispatch builds the full store to start or detach a run.
   ...['detached-run.ts', 'launch.ts', 'owned-dispatch.ts', 'scope.ts', 'source.ts'].map(

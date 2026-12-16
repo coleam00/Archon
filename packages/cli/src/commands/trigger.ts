@@ -9,7 +9,8 @@ import {
   startAdmittedResourceStart,
 } from '@archon/core/workflows/resource-start-host';
 import { type BindingSource, firedSource } from '@archon/core/workflows/trigger-files';
-import { checkoutHeldText, retryCommand } from '@archon/workflows/attention-text';
+import { checkoutHeldText } from '@archon/workflows/attention-text';
+import { retryCommand } from '@archon/workflows/trigger-commands';
 import type { StartedExecutor } from '@archon/core/workflows/start-executor';
 import { getTriggersPath, triggerRevision } from '@archon/core/workflows/run-ended';
 import { registeredProjectKeyForPath } from '@archon/core/services/codebase-checkout-resolver';
@@ -63,8 +64,6 @@ import {
 import { spellRunCommand, CLI_WORKFLOW_SURFACE } from '@archon/workflows/deps';
 
 import { spawnAdmitted } from '../utils/spawn-admitted';
-import { commandHostOf } from '../utils/command-host';
-import { recoverTriggerPreparation, withdrawTrigger } from './trigger-repair';
 
 /** The input names a binding maps, for a message that tells the operator what to pass. */
 function mappedNames(inputs: Readonly<Record<string, unknown>> | undefined): string {
@@ -647,10 +646,6 @@ export async function triggerCommand(
       return triggerExecute(host, args, options);
     case 'inspect':
       return triggerInspect(host, args);
-    case 'recover-preparation':
-      return recoverTriggerPreparation(commandHostOf(host), args, options);
-    case 'withdraw':
-      return withdrawTrigger(commandHostOf(host), args);
     case 'schedule':
       return scheduleTrigger(host, args, options, dependencies.schedules ?? {});
     default:

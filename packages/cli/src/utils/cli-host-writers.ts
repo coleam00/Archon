@@ -46,11 +46,6 @@ export function cliHostWriters(host: Pick<WorkflowHost, 'deps' | 'records'>) {
       registerRepository(host.records.codebases, localPath),
     /** The user this CLI identity acts as, created on first sight. */
     cliRunAsUser: () => cliRunAsUser(host.records.users),
-    /** `archon trigger withdraw`: an untouched queued start leaves the queue. */
-    withdrawQueuedStart: (requestId: string) => store.withdrawQueuedResourceStart(requestId),
-    /** `archon trigger recover-preparation`: a stopped owner's binding preparation is reset. */
-    resetTriggerPreparation: (input: Parameters<Store['resetStartBindingPreparation']>[0]) =>
-      store.resetStartBindingPreparation(input),
   };
 }
 
