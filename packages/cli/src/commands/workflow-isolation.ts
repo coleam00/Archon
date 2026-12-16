@@ -656,7 +656,7 @@ export async function warnOnReusedWorktree(
       );
       console.warn(
         `Warning: Worktree '${existingEnv.branch_name}' is not based on '${configuredBase}'. ` +
-          `Recreate with: archon complete ${existingEnv.branch_name} --force`
+          `Recreate with: archon isolation complete --branch ${existingEnv.branch_name} --force`
       );
     }
   } catch (e) {

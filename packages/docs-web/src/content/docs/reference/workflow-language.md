@@ -3775,7 +3775,7 @@ for it:
 - **It becomes a tracked environment with a lifecycle.** Each child worktree registers an
   isolation environment, so it appears in `archon isolation list` next to top-level run
   worktrees and is governed by the same `archon isolation cleanup [--merged]` and
-  `archon complete <branch>`. It is **not** removed when the child finishes: the branch
+  `archon isolation complete --branch <branch>`. It is **not** removed when the child finishes: the branch
   deliberately outlives the run so you can inspect or land it. Isolate many children and you
   accumulate many worktrees and branches to clean up.
 - **Resume reuses it, and fails if it is gone.** As long as the child's run row exists, a

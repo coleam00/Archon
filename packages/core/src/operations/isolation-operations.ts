@@ -1,19 +1,22 @@
 /**
  * The isolation operations: list every project's environments, clean up stale ones by age,
- * and clean up merged worktrees. Each is the implementation of its declaration in
- * `./operator-declarations`; the operator table (`./operator-operations`) holds them, and
- * every surface (CLI, HTTP, the OS cleanup timer through the CLI) reaches them through it.
+ * clean up merged worktrees, and complete one named branch. Each is the implementation of its
+ * declaration in `./operator-declarations`; the operator table (`./operator-operations`)
+ * holds them, and every surface (CLI, HTTP, chat, the OS cleanup timer through the CLI)
+ * reaches them through it.
  *
  * The sweeps over every project live here. What each candidate is judged by stays with its
  * owner: `cleanupMergedWorktrees` for a merged sweep, `checkRemoval` and `removeEnvironment`
- * for a stale worktree, `reapContainerEnvironments` for containers. Every result names a
- * project's remote with its credentials masked, since results leave core over HTTP.
+ * for a stale worktree, `reapContainerEnvironments` for containers, and
+ * `readCompletionBlockers` and `removeEnvironment` for a completed branch. Every result names
+ * a project's remote with its credentials masked, since results leave core over HTTP.
  */
 import { maskRemoteCredentials } from '@archon/paths/git-remote';
 import { toRepoPath } from '@archon/git';
 import { FileStoreUnsupportedError } from '@archon/workflows/file-store';
 import { z } from 'zod';
 import { loadStoreSelection } from '../config/store-selection';
+import { getCodebase } from '../db/codebases';
 import * as isolationDb from '../db/isolation-environments';
 import { getRegisteredPlatformPolicies, unknownPlatformReason } from '../platforms/registry';
 import {
@@ -21,10 +24,19 @@ import {
   reapContainerEnvironments,
 } from '../services/cleanup/containers';
 import { checkoutExists } from '../services/cleanup/checkout-presence';
+import {
+  completionBlockerSchema,
+  readCompletionBlockers,
+  type CompletionBlocker,
+  type CompletionEnvironment,
+} from '../services/cleanup/completion-checks';
 import { reconcileGhosts } from '../services/cleanup/ghosts';
 import { getLog } from '../services/cleanup/log';
 import { cleanupMergedWorktrees } from '../services/cleanup/merged-sweep';
-import { removeEnvironment } from '../services/cleanup/remove-environment';
+import {
+  removeEnvironment,
+  type RemoveEnvironmentResult,
+} from '../services/cleanup/remove-environment';
 import { keptGoneCheckouts } from '../services/cleanup/repository-gone';
 import {
   containerCleanupReportSchema,
@@ -141,23 +153,53 @@ async function refuseFileStore(): Promise<void> {
 
 /**
  * The isolation operations refuse an input that does not fit, and the table refuses a cleanup
- * by a caller who may not remove worktrees. A project or an environment that could not be
- * cleaned is reported in the result, not refused: the sweep did the work it was asked to do.
+ * or a completion by a caller who may not remove worktrees. A sweep reports a project or an
+ * environment it could not clean in its result, not as a refusal: it did the work it was
+ * asked to do. A completion names one branch, so whatever keeps that branch is a refusal.
  */
 export const isolationRefusalSchema = z.discriminatedUnion('code', [
-  /** Only the operator or an admin may clean up: a cleanup removes every project's worktrees. */
+  /** Only the operator or an admin may remove worktrees. */
   notPermittedRefusalSchema,
   inputInvalidRefusalSchema,
+  /** No active environment has the branch. */
+  z.object({ code: z.literal('unknown_branch'), message: z.string() }),
+  /** Several projects' active environments have the branch. */
+  z.object({ code: z.literal('branch_ambiguous'), message: z.string() }),
+  /** The branch's environment is a container, not a worktree. */
+  z.object({ code: z.literal('not_a_worktree'), message: z.string() }),
+  /** The completion checks, or a holder, keep the branch; `force` overrides every one. */
+  z.object({
+    code: z.literal('completion_blocked'),
+    message: z.string(),
+    blockers: z.array(completionBlockerSchema),
+  }),
+  /** The removal is not this caller's to make, forced or not (an unregistered platform). */
+  z.object({ code: z.literal('not_removable'), message: z.string() }),
+  /** The removal left part of the checkout behind; the message says what was done. */
+  z.object({ code: z.literal('removal_incomplete'), message: z.string() }),
 ]);
 export type IsolationRefusal = z.infer<typeof isolationRefusalSchema>;
 
 export const isolationRefusals = refusalSet({
   name: 'IsolationRefusal',
   schema: isolationRefusalSchema,
-  kinds: { not_permitted: 'forbidden', input_invalid: 'invalid' },
+  kinds: {
+    not_permitted: 'forbidden',
+    input_invalid: 'invalid',
+    unknown_branch: 'unknown',
+    branch_ambiguous: 'conflict',
+    not_a_worktree: 'invalid',
+    completion_blocked: 'conflict',
+    not_removable: 'conflict',
+    removal_incomplete: 'failed',
+  },
   described: {
-    forbidden: 'Only the operator or an admin can clean up worktrees',
-    invalid: 'The input does not fit the operation',
+    forbidden: 'Only the operator or an admin can complete a branch or clean up worktrees',
+    invalid: 'The input does not fit the operation, or the branch is not a worktree',
+    unknown: 'No active environment has the branch',
+    conflict:
+      'The branch is ambiguous, its completion checks or a holder keep it, or it is not removable',
+    failed: 'The removal did not finish; the refusal says what was already done',
   },
 });
 
@@ -585,9 +627,173 @@ const isolationCleanupMerged = operation(operatorDeclarations.isolationCleanupMe
   },
 });
 
+// ---------------------------------------------------------------------------
+// complete
+// ---------------------------------------------------------------------------
+
+export const completeBranchResultSchema = z.object({
+  branch: z.string(),
+  codebaseId: z.string(),
+  workingPath: z.string(),
+  /** Whether the local branch was deleted; null when deletion was not attempted. */
+  branchDeleted: z.boolean().nullable(),
+  /** What the removal warned about, such as the remote branch it kept. */
+  warnings: z.array(z.string()),
+  /** What the checks let through and why, such as a missing remote branch already on base. */
+  notes: z.array(z.string()),
+});
+export type CompleteBranchResult = z.infer<typeof completeBranchResultSchema>;
+
+type CompleteBranchOutcome =
+  | { ok: true; result: CompleteBranchResult }
+  | { ok: false; refusal: Exclude<IsolationRefusal, { code: 'not_permitted' | 'input_invalid' }> };
+
+/**
+ * The one active worktree environment of `branch`, over every project. A codebase that is
+ * gone takes its environments with it (the foreign key cascades), so a missing codebase is a
+ * branch with no environment.
+ */
+async function resolveCompletionEnvironment(
+  branch: string
+): Promise<CompletionEnvironment | Extract<CompleteBranchOutcome, { ok: false }>> {
+  const matches = (await isolationDb.listActive()).filter(env => env.branch_name === branch);
+  const unknown = isolationRefusals.refuse({
+    code: 'unknown_branch',
+    message: `No active environment has branch ${branch}`,
+  });
+  if (matches.length > 1)
+    return isolationRefusals.refuse({
+      code: 'branch_ambiguous',
+      message: `Multiple active environments have branch ${branch}; refusing ambiguous deletion`,
+    });
+  const selected = matches[0];
+  if (!selected) return unknown;
+  if (selected.provider !== 'worktree')
+    return isolationRefusals.refuse({
+      code: 'not_a_worktree',
+      message: `Branch ${branch} is a ${selected.provider} environment, not a worktree`,
+    });
+  const codebase = await getCodebase(selected.codebase_id);
+  if (!codebase) return unknown;
+  return { ...selected, codebase_default_cwd: codebase.default_cwd };
+}
+
+function blocked(branch: string, blockers: CompletionBlocker[]): CompleteBranchOutcome {
+  return isolationRefusals.refuse({
+    code: 'completion_blocked',
+    message: [
+      `Completing ${branch} is blocked:`,
+      ...blockers.map(blocker => `- ${blocker.message}`),
+      'Pass force (--force) to remove anyway.',
+    ].join('\n'),
+    blockers,
+  });
+}
+
+/** What an incomplete removal already did, for the operator who retries it. */
+function incompleteMessage(branch: string, removal: RemoveEnvironmentResult): string {
+  const worktree = removal.worktreeRemoved
+    ? 'its worktree was removed but the directory is not clean'
+    : 'its worktree was not removed';
+  const localBranch = `its local branch was ${{ true: 'deleted', false: 'not deleted', null: 'not attempted' }[String(removal.branchDeleted)]}`;
+  const warnings = removal.warnings.length > 0 ? ` Warnings: ${removal.warnings.join('; ')}.` : '';
+  return `Completing ${branch} did not finish: ${worktree}, and ${localBranch}. Its registration stays active; completing it again finishes the removal.${warnings}`;
+}
+
+/**
+ * Complete one branch: find its worktree, refuse what the completion checks find unless
+ * `force`, and remove its worktree and local branch through `removeEnvironment`. `force`
+ * skips the checks and overrides uncommitted work and holders; ownership checks still apply.
+ * The remote branch is kept. A removal that throws stays a throw.
+ */
+export async function completeBranch(input: {
+  branch: string;
+  force?: true;
+}): Promise<CompleteBranchOutcome> {
+  const { branch } = input;
+  const force = input.force === true;
+  const env = await resolveCompletionEnvironment(branch);
+  if ('ok' in env) return env;
+
+  const check = force ? { blockers: [], notes: [] } : await readCompletionBlockers(env);
+  if (check.blockers.length > 0) return blocked(branch, check.blockers);
+
+  const removal = await removeEnvironment(env, {
+    discardUncommittedWork: force,
+    overrideHolders: force,
+    deleteRemoteBranch: true,
+  });
+  const { outcome } = removal;
+  switch (outcome.kind) {
+    case 'removed':
+      return {
+        ok: true,
+        result: {
+          branch,
+          codebaseId: env.codebase_id,
+          workingPath: env.working_path,
+          branchDeleted: removal.branchDeleted,
+          warnings: removal.warnings,
+          notes: check.notes,
+        },
+      };
+    case 'held':
+      return blocked(branch, [{ reason: 'held', message: outcome.reason }]);
+    case 'refused':
+      if (outcome.reason === 'has uncommitted changes')
+        return blocked(branch, [{ reason: 'uncommitted_work', message: outcome.reason }]);
+      if (outcome.reason === 'already destroyed')
+        return isolationRefusals.refuse({
+          code: 'unknown_branch',
+          message: `Branch ${branch}'s environment is gone`,
+        });
+      return isolationRefusals.refuse({
+        code: 'not_removable',
+        message: `Branch ${branch} kept: ${outcome.reason}`,
+      });
+    case 'incomplete':
+      return isolationRefusals.refuse({
+        code: 'removal_incomplete',
+        message: incompleteMessage(branch, removal),
+      });
+    default: {
+      const unhandled: never = outcome;
+      throw new Error(`unhandled removal outcome ${JSON.stringify(unhandled)}`);
+    }
+  }
+}
+
+/** Remove a branch's worktree and local branch, keeping its remote branch. */
+const isolationComplete = operation(operatorDeclarations.isolationComplete, {
+  input: z.strictObject({
+    branch: z.string().min(1).describe('The branch whose worktree and local branch to remove'),
+    force: z
+      .literal(true)
+      .optional()
+      .describe('Remove even when the completion checks or a holder refuse it'),
+  }),
+  result: completeBranchResultSchema,
+  refusals: {
+    set: isolationRefusals,
+    codes: [
+      'unknown_branch',
+      'branch_ambiguous',
+      'not_a_worktree',
+      'completion_blocked',
+      'not_removable',
+      'removal_incomplete',
+    ],
+  },
+  run: async (_deps, input) => {
+    await refuseFileStore();
+    return completeBranch(input);
+  },
+});
+
 /** The isolation operations; each is an entry on the operator table. */
 export const isolationOperationEntries = {
   isolationList,
   isolationCleanupStale,
   isolationCleanupMerged,
+  isolationComplete,
 } as const;

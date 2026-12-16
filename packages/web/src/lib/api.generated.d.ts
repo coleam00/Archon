@@ -4714,7 +4714,7 @@ export interface paths {
             'application/json': components['schemas']['IsolationListResult'];
           };
         };
-        /** @description The input does not fit the operation */
+        /** @description The input does not fit the operation, or the branch is not a worktree */
         400: {
           headers: {
             [name: string]: unknown;
@@ -4774,7 +4774,7 @@ export interface paths {
             'application/json': components['schemas']['IsolationCleanupStaleResult'];
           };
         };
-        /** @description The input does not fit the operation */
+        /** @description The input does not fit the operation, or the branch is not a worktree */
         400: {
           headers: {
             [name: string]: unknown;
@@ -4783,7 +4783,7 @@ export interface paths {
             'application/json': components['schemas']['IsolationRefusalError'];
           };
         };
-        /** @description Only the operator or an admin can clean up worktrees */
+        /** @description Only the operator or an admin can complete a branch or clean up worktrees */
         403: {
           headers: {
             [name: string]: unknown;
@@ -4859,7 +4859,7 @@ export interface paths {
             'application/json': components['schemas']['IsolationCleanupMergedResult'];
           };
         };
-        /** @description The input does not fit the operation */
+        /** @description The input does not fit the operation, or the branch is not a worktree */
         400: {
           headers: {
             [name: string]: unknown;
@@ -4868,7 +4868,7 @@ export interface paths {
             'application/json': components['schemas']['IsolationRefusalError'];
           };
         };
-        /** @description Only the operator or an admin can clean up worktrees */
+        /** @description Only the operator or an admin can complete a branch or clean up worktrees */
         403: {
           headers: {
             [name: string]: unknown;
@@ -4893,6 +4893,111 @@ export interface paths {
           };
           content: {
             'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description The caller could not be looked up */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/isolation/complete': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Remove a branch's worktree and local branch, keeping its remote branch */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          'application/json': components['schemas']['IsolationCompleteInput'];
+        };
+      };
+      responses: {
+        /** @description Done, or nothing changed because it already was */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['IsolationCompleteResult'];
+          };
+        };
+        /** @description The input does not fit the operation, or the branch is not a worktree */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['IsolationRefusalError'];
+          };
+        };
+        /** @description Only the operator or an admin can complete a branch or clean up worktrees */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['IsolationRefusalError'];
+          };
+        };
+        /** @description No active environment has the branch */
+        404: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['IsolationRefusalError'];
+          };
+        };
+        /** @description The branch is ambiguous, its completion checks or a holder keep it, or it is not removable */
+        409: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['IsolationRefusalError'];
+          };
+        };
+        /** @description The body is not a JSON document */
+        415: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description The removal did not finish; the refusal says what was already done; or a server error */
+        500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json':
+              | components['schemas']['IsolationRefusalError']
+              | components['schemas']['Error'];
           };
         };
         /** @description The caller could not be looked up */
@@ -13326,6 +13431,52 @@ export interface components {
           /** @enum {string} */
           code: 'input_invalid';
           message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'unknown_branch';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'branch_ambiguous';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'not_a_worktree';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'completion_blocked';
+          message: string;
+          blockers: {
+            /** @enum {string} */
+            reason:
+              | 'uncommitted_work'
+              | 'uncommitted_unverified'
+              | 'held'
+              | 'holder_unverified'
+              | 'open_pull_request'
+              | 'pull_request_unverified'
+              | 'remote_branch_missing'
+              | 'remote_branch_unverified'
+              | 'unpushed_commits'
+              | 'unique_commits'
+              | 'commits_unverified';
+            message: string;
+          }[];
+        }
+      | {
+          /** @enum {string} */
+          code: 'not_removable';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'removal_incomplete';
+          message: string;
         };
     IsolationCleanupStaleResult: {
       days: number;
@@ -13516,6 +13667,23 @@ export interface components {
     IsolationCleanupMergedInput: {
       includeClosed?: boolean;
       releaseGone?: boolean;
+    };
+    IsolationCompleteResult: {
+      branch: string;
+      codebaseId: string;
+      workingPath: string;
+      branchDeleted: boolean | null;
+      warnings: string[];
+      notes: string[];
+    };
+    IsolationCompleteInput: {
+      /** @description The branch whose worktree and local branch to remove */
+      branch: string;
+      /**
+       * @description Remove even when the completion checks or a holder refuse it
+       * @enum {boolean}
+       */
+      force?: true;
     };
     BackupCreateResult: {
       path: string;

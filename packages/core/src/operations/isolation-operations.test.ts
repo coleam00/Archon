@@ -2,6 +2,8 @@
 import { setPlatformPolicies } from '../platforms/registry';
 import { describe, test, expect, mock, beforeEach } from 'bun:test';
 import type * as IsolationDb from '../db/isolation-environments';
+import type * as Codebases from '../db/codebases';
+import type * as CompletionChecks from '../services/cleanup/completion-checks';
 import type * as Containers from '../services/cleanup/containers';
 import type * as MergedSweep from '../services/cleanup/merged-sweep';
 import type * as RemoveEnvironment from '../services/cleanup/remove-environment';
@@ -24,6 +26,7 @@ const mockListByCodebaseWithAge = mock<typeof IsolationDb.listByCodebaseWithAge>
   Promise.resolve([])
 );
 const mockListByCodebase = mock<typeof IsolationDb.listByCodebase>(() => Promise.resolve([]));
+const mockListActive = mock<typeof IsolationDb.listActive>(() => Promise.resolve([]));
 const mockFindStaleEnvironments = mock<typeof IsolationDb.findStaleEnvironments>(() =>
   Promise.resolve([])
 );
@@ -40,6 +43,7 @@ mock.module('../db/isolation-environments', () => ({
   listAllActiveWithCodebase: mockListAllActiveWithCodebase,
   listByCodebaseWithAge: mockListByCodebaseWithAge,
   listByCodebase: mockListByCodebase,
+  listActive: mockListActive,
   findStaleEnvironments: mockFindStaleEnvironments,
   updateStatus: mock(() => Promise.resolve()),
   withCheckoutRemoval: mockWithCheckoutRemoval,
@@ -73,6 +77,15 @@ mock.module('../services/cleanup/remove-environment', () => ({
   ...removal,
   removeEnvironment: mockRemoveEnvironment,
 }));
+const mockGetCodebase = mock<typeof Codebases.getCodebase>();
+const codebases = await import('../db/codebases');
+mock.module('../db/codebases', () => ({ ...codebases, getCodebase: mockGetCodebase }));
+const mockReadCompletionBlockers = mock<typeof CompletionChecks.readCompletionBlockers>();
+const completionChecks = await import('../services/cleanup/completion-checks');
+mock.module('../services/cleanup/completion-checks', () => ({
+  ...completionChecks,
+  readCompletionBlockers: mockReadCompletionBlockers,
+}));
 const mockReapContainerEnvironments = mock<typeof Containers.reapContainerEnvironments>();
 const containers = await import('../services/cleanup/containers');
 mock.module('../services/cleanup/containers', () => ({
@@ -93,8 +106,13 @@ mock.module('@archon/paths', () => ({
 }));
 
 // Import AFTER mocks
-const { listEnvironments, listWorktreeCodebases, sweepMergedCleanup, sweepStaleCleanup } =
-  await import('./isolation-operations');
+const {
+  completeBranch,
+  listEnvironments,
+  listWorktreeCodebases,
+  sweepMergedCleanup,
+  sweepStaleCleanup,
+} = await import('./isolation-operations');
 
 // ---------------------------------------------------------------------------
 // Fixtures
@@ -554,5 +572,172 @@ describe('sweepStaleCleanup', () => {
 
     expect((await sweptProject()).project.ghostsReconciled).toBe(0);
     expect(mockMarkDestroyed).not.toHaveBeenCalled();
+  });
+});
+
+describe('completeBranch', () => {
+  const row = makeActiveEnv({ id: 'env-c', branch_name: 'done', working_path: '/w/done' });
+  const { codebase_default_cwd, codebase_name, codebase_repository_url, ...stored } = row;
+  const selected = { ...stored, codebase_default_cwd };
+  const removed: RemoveEnvironment.RemoveEnvironmentResult = {
+    outcome: { kind: 'removed' },
+    worktreeRemoved: true,
+    branchDeleted: true,
+    warnings: ["Remote branch retained 'done'"],
+  };
+
+  beforeEach(() => {
+    mockListActive.mockReset().mockResolvedValue([stored]);
+    mockGetCodebase.mockReset().mockResolvedValue({
+      id: 'cb-1',
+      name: codebase_name,
+      kind: 'repo',
+      default_cwd: codebase_default_cwd,
+      repository_url: codebase_repository_url,
+      default_branch: 'main',
+      ai_assistant_type: null,
+      commands: {},
+      created_at: new Date(),
+      updated_at: new Date(),
+    });
+    mockReadCompletionBlockers.mockReset().mockResolvedValue({ blockers: [], notes: ['a note'] });
+    mockRemoveEnvironment.mockReset().mockResolvedValue(removed);
+  });
+
+  test('removes the selected worktree and local branch, keeping the remote', async () => {
+    expect(await completeBranch({ branch: 'done' })).toEqual({
+      ok: true,
+      result: {
+        branch: 'done',
+        codebaseId: 'cb-1',
+        workingPath: '/w/done',
+        branchDeleted: true,
+        warnings: ["Remote branch retained 'done'"],
+        notes: ['a note'],
+      },
+    });
+    expect(mockRemoveEnvironment).toHaveBeenCalledWith(selected, {
+      discardUncommittedWork: false,
+      overrideHolders: false,
+      deleteRemoteBranch: true,
+    });
+  });
+
+  test('refuses what the checks find, listing every blocker, and removes nothing', async () => {
+    mockReadCompletionBlockers.mockResolvedValueOnce({
+      blockers: [
+        { reason: 'uncommitted_work', message: 'uncommitted changes in worktree' },
+        { reason: 'unique_commits', message: '2 commit(s) unique to this branch' },
+      ],
+      notes: [],
+    });
+    const outcome = await completeBranch({ branch: 'done' });
+    expect(outcome).toEqual({
+      ok: false,
+      refusal: {
+        code: 'completion_blocked',
+        message:
+          'Completing done is blocked:\n- uncommitted changes in worktree\n- 2 commit(s) unique to this branch\nPass force (--force) to remove anyway.',
+        blockers: [
+          { reason: 'uncommitted_work', message: 'uncommitted changes in worktree' },
+          { reason: 'unique_commits', message: '2 commit(s) unique to this branch' },
+        ],
+      },
+    });
+    expect(mockRemoveEnvironment).not.toHaveBeenCalled();
+  });
+
+  test('force skips the checks and overrides uncommitted work and holders', async () => {
+    expect((await completeBranch({ branch: 'done', force: true })).ok).toBe(true);
+    expect(mockReadCompletionBlockers).not.toHaveBeenCalled();
+    expect(mockRemoveEnvironment).toHaveBeenCalledWith(selected, {
+      discardUncommittedWork: true,
+      overrideHolders: true,
+      deleteRemoteBranch: true,
+    });
+  });
+
+  test.each([
+    { name: 'no environment', active: [], code: 'unknown_branch' },
+    {
+      name: 'several environments',
+      active: [stored, { ...stored, id: 'env-other', codebase_id: 'cb-2' }],
+      code: 'branch_ambiguous',
+    },
+    { name: 'a container', active: [{ ...stored, provider: 'container' }], code: 'not_a_worktree' },
+  ])('refuses $name, forced or not, before reading anything else', async ({ active, code }) => {
+    for (const force of [undefined, true] as const) {
+      mockListActive.mockResolvedValueOnce(active);
+      const outcome = await completeBranch({ branch: 'done', ...(force ? { force } : {}) });
+      expect(outcome.ok ? undefined : outcome.refusal.code).toBe(code);
+    }
+    expect(mockReadCompletionBlockers).not.toHaveBeenCalled();
+    expect(mockRemoveEnvironment).not.toHaveBeenCalled();
+  });
+
+  test('refuses a branch whose codebase is gone as unknown', async () => {
+    mockGetCodebase.mockResolvedValueOnce(null);
+    const outcome = await completeBranch({ branch: 'done', force: true });
+    expect(outcome.ok ? undefined : outcome.refusal.code).toBe('unknown_branch');
+    expect(mockRemoveEnvironment).not.toHaveBeenCalled();
+  });
+
+  test.each<{ outcome: RemoveEnvironment.RemovalOutcome; refusal: object }>([
+    {
+      outcome: { kind: 'refused', reason: 'has uncommitted changes' },
+      refusal: {
+        code: 'completion_blocked',
+        blockers: [{ reason: 'uncommitted_work', message: 'has uncommitted changes' }],
+      },
+    },
+    {
+      outcome: { kind: 'held', reason: 'run run-live is running; checkout kept' },
+      refusal: {
+        code: 'completion_blocked',
+        blockers: [{ reason: 'held', message: 'run run-live is running; checkout kept' }],
+      },
+    },
+    {
+      outcome: { kind: 'refused', reason: 'already destroyed' },
+      refusal: { code: 'unknown_branch' },
+    },
+    {
+      outcome: {
+        kind: 'refused',
+        reason: "platform 'gone' is not registered; workspace kept (plugin may have been removed)",
+      },
+      refusal: { code: 'not_removable', message: expect.stringContaining("platform 'gone'") },
+    },
+  ])('refuses a removal that kept the checkout: $outcome.reason', async ({ outcome, refusal }) => {
+    mockRemoveEnvironment.mockResolvedValueOnce({
+      outcome,
+      worktreeRemoved: false,
+      branchDeleted: false,
+      warnings: [],
+    });
+    expect(await completeBranch({ branch: 'done' })).toEqual({
+      ok: false,
+      refusal: expect.objectContaining(refusal),
+    });
+  });
+
+  test('refuses an incomplete removal as failed, saying what was already done', async () => {
+    mockRemoveEnvironment.mockResolvedValueOnce({
+      outcome: {
+        kind: 'incomplete',
+        reason: 'filesystem removal incomplete; environment remains active',
+      },
+      worktreeRemoved: true,
+      branchDeleted: null,
+      warnings: ['could not prune'],
+    });
+    expect(await completeBranch({ branch: 'done' })).toEqual({
+      ok: false,
+      refusal: {
+        code: 'removal_incomplete',
+        message:
+          'Completing done did not finish: its worktree was removed but the directory is not clean, and its local branch was not attempted. Its registration stays active; completing it again finishes the removal. Warnings: could not prune.',
+      },
+    });
   });
 });

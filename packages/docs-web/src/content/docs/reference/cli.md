@@ -15,7 +15,7 @@ sidebar:
 
 Install Archon and add a provider; see the [Quickstart](/getting-started/quick-start/). From a source checkout, run `bun run cli` in the repository, or `bun link` inside `packages/cli` to put `archon` on your PATH; see [Installation](/getting-started/installation/#from-source).
 
-The `workflow` subcommands, except `attention`, `answer`, `withdraw`, `cancel`, `resume`, `notice`, `test`, `types`, `wake`, `signal`, the run reads `get`, `logs`, `artifacts` and `wait <run-id>`, and the `--item-of` form of `runs`, plus `complete`, `validate` and `setup --scope project`, run inside a git repository; a subdirectory resolves to the repository root. A non-git directory also works when it is a registered [folder project](/guides/multi-repo-projects/), or on first use with `--folder`, which registers it and runs in place. The run reads take a full run id from any directory; a short id prefix resolves only in the directory's registered project or the one `--chat-project-id` selects. `wait --item` still needs a project. Every other command works from any directory. See [Working directory](#working-directory) for how the project is resolved.
+The `workflow` subcommands, except `attention`, `answer`, `withdraw`, `cancel`, `resume`, `notice`, `test`, `types`, `wake`, `signal`, the run reads `get`, `logs`, `artifacts` and `wait <run-id>`, and the `--item-of` form of `runs`, plus `validate` and `setup --scope project`, run inside a git repository; a subdirectory resolves to the repository root. A non-git directory also works when it is a registered [folder project](/guides/multi-repo-projects/), or on first use with `--folder`, which registers it and runs in place. The run reads take a full run id from any directory; a short id prefix resolves only in the directory's registered project or the one `--chat-project-id` selects. `wait --item` still needs a project. Every other command works from any directory. See [Working directory](#working-directory) for how the project is resolved.
 
 ## Setup and maintenance
 
@@ -3587,7 +3587,7 @@ same-codebase checkout paths before removing an environment.
 
 Includes worktrees created for `workflow:` sub-run children that declared `isolation: worktree`
 (branch `archon/task-<parentRunId8>-<nodeId>-<hash>-child-<n>`). They are tracked and cleaned
-up exactly like top-level run worktrees. Avoid `complete` on one while its run tree is still
+up exactly like top-level run worktrees. Avoid `isolation complete` on one while its run tree is still
 resumable: a resume reuses the child's recorded worktree and fails if it has been removed.
 `cleanup` removes it only under the run-lock rule below.
 
@@ -3649,14 +3649,14 @@ and keeps the environment active; inspect that path before removing it manually.
 Ordinary age-based cleanup deletes an environment's local branch only when Archon
 created that branch. It keeps pre-existing local branches and branches on legacy
 records that lack branch-creation tracking. Merged cleanup (`--merged`) and
-`archon complete` can delete those local branches after their checks. Completion with `--force` bypasses commit-safety checks, so it can
+`archon isolation complete` can delete those local branches after their checks. Completion with `--force` bypasses commit-safety checks, so it can
 delete a branch with unmerged commits. Merged cleanup and completion retain
 remote branches and warn after local removal. A remote commit ID cannot prove which
 registration owns a branch: a replacement may publish the same commit after the
 selected registration retires. This refusal also applies with `--force` and with
 separate fetch/push URLs. See [recovering remote branch cleanup](#recovering-remote-branch-cleanup).
 
-These ownership checks also apply to `archon complete`;
+These ownership checks also apply to `archon isolation complete`;
 `--force` never bypasses them.
 
 To explicitly discard a resumable run and attempt removal of the worktree it created, use
@@ -3727,7 +3727,7 @@ a commit was published later, is removed by a later pass. Its remote branch is k
 no warning: nothing about it is merged. This never releases a failed run's lock; the
 rules for a failed run below still apply.
 Otherwise `--merged` reports what keeps it, such as `<n> unpushed commit(s); remove it
-explicitly with archon complete <branch> --force` or `has uncommitted changes`, instead of
+explicitly with archon isolation complete --branch <branch> --force` or `has uncommitted changes`, instead of
 `no cleanup evidence covers all local tips`.
 
 When a project's checkout directory no longer exists, for example a checkout under a
@@ -3849,7 +3849,7 @@ Age alone never removes work that exists nowhere else. The stale sweep, here and
 server's scheduled cleanup, keeps any environment whose
 worktree HEAD or branch holds a commit on no remote, whether or not a run owns it. It
 reports a failed run's environment as `failed run <id> has <n> unpushed commit(s)`, and
-any other as `<n> unpushed commit(s); remove it explicitly with archon complete <branch> --force`.
+any other as `<n> unpushed commit(s); remove it explicitly with archon isolation complete --branch <branch> --force`.
 The scheduled cleanup keeps an environment whose checkout is missing the same way while
 the branch Archon created for it holds such a commit.
 
@@ -3992,6 +3992,70 @@ The explicit lease refuses deletion if the tip changes after inspection. It cann
 detect a same-commit republish, so delete only while no one is reusing or publishing
 that branch. If ownership is uncertain, leave the remote branch in place.
 
+### `isolation complete`
+
+Remove one branch's worktree and local branch, and mark its isolation environment as
+destroyed. Remote branches are retained with a warning because registration ownership cannot
+be proved after local removal. This also applies with `--force`; follow
+[recovering remote branch cleanup](#recovering-remote-branch-cleanup) for manual cleanup.
+
+```bash
+archon isolation complete --branch feature-auth
+archon isolation complete --branch feature-auth --force  # skip the uncommitted-change, live-run, open-PR and unmerged or unpushed commit checks; ownership checks still apply
+```
+
+It completes one branch per call; complete several branches with one call each. The branch is
+looked up among every project's active environments, so it runs from any directory and
+`--chat-project-id` does not apply. `isolation complete` is an operator operation: the same
+operation answers `POST /api/isolation/complete` and the `isolationComplete` chat tool, and
+only the operator or an admin may use it. It takes `--branch` and `--force` as flags or
+`{ "branch", "force"? }` as JSON with `--data-file <path|->` (`force` is `true` or absent).
+With `--json` it prints `{ "ok": true, ... }` with `branch`, `codebaseId`, `workingPath`,
+`branchDeleted`, `warnings` and `notes`.
+
+A refusal exits `2`, and with `--json` prints `{ "ok": false, "refusal": { "code", "message" } }`:
+
+- `completion_blocked`: the checks below, or a holder, keep the branch. The refusal lists every
+  one in `blockers`, each with a `reason` (`uncommitted_work`, `uncommitted_unverified`,
+  `held`, `holder_unverified`, `open_pull_request`, `pull_request_unverified`,
+  `remote_branch_missing`, `remote_branch_unverified`, `unpushed_commits`, `unique_commits`,
+  `commits_unverified`) and a `message`. `--force` overrides them all.
+- `unknown_branch`: no active environment has the branch.
+- `branch_ambiguous`: active environments in several projects have the branch.
+- `not_a_worktree`: the branch's environment is a container.
+- `not_removable`: the removal is not Archon's to make, such as an environment of a platform
+  that is no longer registered. `--force` does not override it.
+- `removal_incomplete`: Git left part of the checkout behind. The message says whether the
+  worktree and the local branch were removed; the environment stays active, and completing
+  the branch again finishes the removal.
+
+Without `--force`, completion refuses an environment a workflow run can still claim: a running, pending or paused run, or a
+failed run that can still be resumed, or a start handed its worktree that still waits.
+Unlike `isolation cleanup`, completion never
+releases a failed run's lock by merge state or age. If that lookup fails, completion
+refuses rather than skipping the check.
+
+Completion also refuses while a pull request is open, using the same check as `isolation
+cleanup`: it asks the configured `worktree.remote` (else `origin`) for an open PR on the
+branch or one containing its local tips. If that lookup cannot run, for example because
+`gh` is missing or not logged in, completion refuses rather than skipping the check. A
+remote that is not on GitHub has no PRs to find and passes. As in cleanup, an open PR on
+another branch does not block a tip that is already on the remote default branch.
+
+Use this after a PR is merged and you no longer need the worktree or branches. If GitHub
+has deleted a squash-merged branch, first prune its remote-tracking ref so the local clone
+reflects that deletion:
+
+```bash
+git fetch --prune origin # replace origin with the configured remote when needed
+archon isolation complete --branch feature-auth
+```
+
+Without `--force`, completion checks for unique and unpushed commits before deletion. If the
+branch's remote-tracking ref is missing, it verifies that any unique commits are patch-equivalent
+to the configured base branch or detected remote default branch, and says so in `notes`. With
+`--force`, these checks are skipped, so deletion can discard the only reachable copy of commits.
+
 ### `isolation cleanup schedule`
 
 Install a host timer that runs `isolation cleanup --merged` on an install that runs no
@@ -4033,46 +4097,6 @@ schedule by hand.
 including one that is not a git repository. See
 [workflow trigger scheduling](/guides/workflow-triggers/#scheduling-limits) for login,
 sleep, and environment caveats.
-
-### `complete <branch> [branch2 ...]`
-
-Remove a branch's worktree and local branch, and mark its isolation environment as destroyed.
-Remote branches are retained with a warning because registration ownership cannot
-be proved after local removal. This also applies with `--force`; follow
-[recovering remote branch cleanup](#recovering-remote-branch-cleanup) for manual cleanup.
-
-```bash
-archon complete feature-auth
-archon complete feature-auth other-branch
-archon complete feature-auth --force  # skip the uncommitted-change, live-run, open-PR and unmerged or unpushed commit checks; ownership checks still apply
-```
-
-Without `--force`, completion refuses an environment a workflow run can still claim: a running, pending or paused run, or a
-failed run that can still be resumed, or a start handed its worktree that still waits.
-Unlike `isolation cleanup`, completion never
-releases a failed run's lock by merge state or age. If that lookup fails, completion
-refuses rather than skipping the check.
-
-Completion also refuses while a pull request is open, using the same check as `isolation
-cleanup`: it asks the configured `worktree.remote` (else `origin`) for an open PR on the
-branch or one containing its local tips. If that lookup cannot run, for example because
-`gh` is missing or not logged in, completion refuses rather than skipping the check. A
-remote that is not on GitHub has no PRs to find and passes. As in cleanup, an open PR on
-another branch does not block a tip that is already on the remote default branch.
-
-Use this after a PR is merged and you no longer need the worktree or branches. If GitHub
-has deleted a squash-merged branch, first prune its remote-tracking ref so the local clone
-reflects that deletion:
-
-```bash
-git fetch --prune origin # replace origin with the configured remote when needed
-archon complete feature-auth
-```
-
-Without `--force`, completion checks for unique and unpushed commits before deletion. If the
-branch's remote-tracking ref is missing, it verifies that any unique commits are patch-equivalent
-to the configured base branch or detected remote default branch. With `--force`, these checks
-are skipped, so deletion can discard the only reachable copy of commits.
 
 ## Identity, credentials and models
 

@@ -235,6 +235,7 @@ A caller who may not is refused with `not_permitted` and nothing is written (for
 | `isolationList` | `archon isolation list` | `GET /api/isolation/list` | Anyone who reaches the install |
 | `isolationCleanupStale` | `archon isolation cleanup` | `POST /api/isolation/cleanup-stale` | Admin only |
 | `isolationCleanupMerged` | `archon isolation cleanup` | `POST /api/isolation/cleanup-merged` | Admin only |
+| `isolationComplete` | `archon isolation complete` | `POST /api/isolation/complete` | Admin only |
 | `triggerRetry` | `archon trigger retry` | `POST /api/trigger/retry` | Admin only |
 | `runCancel` | `archon workflow cancel` | `POST /api/run/cancel` | The run's starter or an admin |
 | `runAbandon` | `archon workflow abandon` | `POST /api/run/abandon` | The run's starter or an admin |

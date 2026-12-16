@@ -61,7 +61,6 @@ export const COMMAND_FLAGS: Readonly<Record<string, Flags>> = {
   ai: ['scope', 'effort'],
   auth: [],
   chat: [],
-  complete: ['force'],
   continue: [],
   doctor: [],
   forge: ['data', 'data-file'],

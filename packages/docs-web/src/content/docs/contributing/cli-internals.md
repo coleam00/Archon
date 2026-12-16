@@ -234,12 +234,15 @@ can fail before either write.
 
 ## `isolation list` Flow
 
-`isolation list`, `isolation cleanup --days <n>` and `isolation cleanup --merged` are the
-`isolationList`, `isolationCleanupStale` and `isolationCleanupMerged` entries of the operator operation table
+`isolation list`, `isolation cleanup --days <n>`, `isolation cleanup --merged` and
+`isolation complete --branch <b>` are the `isolationList`, `isolationCleanupStale`,
+`isolationCleanupMerged` and `isolationComplete` entries of the operator operation table
 (`packages/core/src/operations/isolation-operations.ts`), routed from their declarations
 like every operator operation. `--merged` is the `isolationCleanupMerged` address's mode flag: it
 selects that entry and carries no input. Each run refuses a file-store install. The CLI
 only prints the result (`packages/cli/src/commands/isolation-operation-text.ts`).
+Completion's checks live in `packages/core/src/services/cleanup/completion-checks.ts`;
+its removal is `removeEnvironment`, as for the sweeps.
 
 ```text
 archon isolation list → environments operation
@@ -325,7 +328,7 @@ archon isolation cleanup --days <n> → cleanupStale operation → sweepStaleCle
    it judges each environment as below.
 2. `judgeBranchForRemoval` first gathers its evidence: base ancestry and patch
    equivalence, requiring coverage of both the branch ref and worktree HEAD, then the
-   PR evidence from `readBranchPrEvidence`, which `archon complete` also uses: the
+   PR evidence from `readBranchPrEvidence`, which `archon isolation complete` also uses: the
    branch-name PR (an open one when there is one, else the newest) and the PRs associated
    with each tip (step 3). An open PR among them produces `open-pr`, and a failed lookup
    `pr-unavailable`, before Git integration or any PR can authorize removal. Then Git integration produces `merged`. A merged PR authorizes
