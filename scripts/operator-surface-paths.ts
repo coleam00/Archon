@@ -52,8 +52,8 @@ export type OperatorSurfacePath = (
 const INSTALL_CONFIG = { outOfScope: 'install-config' } as const;
 const CHAT_TRANSPORT = { outOfScope: 'chat-transport' } as const;
 const READS = { outOfScope: 'reads' } as const;
-/** #7808: starting a run moves onto the table; the chat dispatch's starts remain. */
-const RUN_START = { leftover: 7808 } as const;
+/** #7877: chat's own dispatch starts and resumes runs around the table; it moves onto runStart and runResume (#7879, #7880, #7881). */
+const RUN_START = { leftover: 7877 } as const;
 const INTERNAL_ENGINE = { outOfScope: 'internal-engine' } as const;
 const EVENT_EMIT = { outOfScope: 'workflow-event-emit' } as const;
 /** #7843: `archon update` holds the install through the hold operations. */
