@@ -29,7 +29,7 @@ describe('buildRoutingRulesWithProject', () => {
 
   test('CLI launches use complete tasks, inputs and headless semantics once scoped', () => {
     const rules = buildRoutingRulesWithProject('cli', 'my-project');
-    expect(rules).toContain('archon workflow run <workflow> "<message>" --detach');
+    expect(rules).toContain('archon workflow run --workflow <workflow> --project');
     expect(rules).toContain('--input name=value');
     expect(rules).toContain('self-contained task description');
     expect(rules).toContain('Quote every shell argument safely');
@@ -384,7 +384,7 @@ describe('buildRunManagementSection', () => {
       expect(section).toContain(verb);
     }
     expect(section).toContain('--json');
-    expect(section).toContain('--detach');
+    expect(section).toContain('--no-follow');
     expect(section).toContain('has that process stopped first');
     expect(section).toContain('discard a run whose owner is gone');
   });

@@ -6,10 +6,10 @@
  * Octokit path runs. It also serves git smart HTTP for the fixture repository through
  * `git http-backend`, so a run's push goes through Archon's helper and the CLI process's
  * credential source as it does against GitHub. Its tokens expire inside the refresh margin,
- * so every resolution mints again and a refreshed token is visible as a new one. Commands run in this process. Two cases keep a child process because
- * the child's own App bootstrap is what they prove: the `--detach` child and the
- * `trigger execute` child `trigger fire` spawns. Their parents run here, with argv naming
- * the CLI entry the launcher re-runs.
+ * so every resolution mints again and a refreshed token is visible as a new one. Commands run
+ * in this process, and so does the `trigger execute` of every start they hand off
+ * (`in-process-executor`). Two cases keep a child process because the child's own App
+ * bootstrap is what they prove: a cold `trigger execute` child, and the wake watcher.
  */
 import { afterAll, afterEach, beforeAll, expect, test } from 'bun:test';
 import { Database } from 'bun:sqlite';
@@ -36,17 +36,12 @@ import {
   getRegisteredProviders,
   registerProvider,
 } from '@archon/providers';
-import { captureCli, captureWorkflowCommand } from '../test-support/command';
-import {
-  stopDetachedTestOwner,
-  waitForDetachedTestOwnerExit,
-} from '../test-support/detached-owner';
-import { DETACHED_RUN_OWNER_ENV } from '../utils/detached-run-control';
+import { captureCli, captureCommand, captureWorkflowCommand } from '../test-support/command';
+import { route, runRoute } from '../test-support/cli-route';
+import { settle } from '../test-support/in-process-executor';
 import { loadWorkflowCommands } from '../routes/workflow';
-import { withRunHost } from '../routes/workflow-run';
 import { operatorCliOperations, runOperation } from '../routes/operator-operations';
 import type { CliRouteContext } from '../routes/context';
-import { workflowRunCommand } from './workflow-run-owned';
 
 // The loader refuses an empty GITHUB_APP_INSTALLATION_ID, and captureCommand can only set
 // keys, so an inherited value is removed for this whole (isolated) test process.
@@ -54,7 +49,6 @@ delete process.env.GITHUB_APP_INSTALLATION_ID;
 
 const CLI_ENTRY = join(import.meta.dir, '..', 'cli.ts');
 const roots: string[] = [];
-const detachedRuns: { id: string; home: string; pidFile: string }[] = [];
 
 /** The fixture the GitHub server writes to; one test runs at a time. */
 let current: Fixture | undefined;
@@ -74,16 +68,6 @@ afterAll(() => github.stop(true));
 
 afterEach(async () => {
   current = undefined;
-  const savedHome = process.env.ARCHON_HOME;
-  try {
-    for (const run of detachedRuns.splice(0)) {
-      process.env.ARCHON_HOME = run.home;
-      await stopDetachedTestOwner(run.id, run.pidFile);
-    }
-  } finally {
-    if (savedHome === undefined) delete process.env.ARCHON_HOME;
-    else process.env.ARCHON_HOME = savedHome;
-  }
   for (const root of roots.splice(0)) await removeTempTree(root);
 });
 
@@ -190,9 +174,7 @@ interface Fixture {
   root: string;
   project: string;
   home: string;
-  entry: string;
   env: NodeJS.ProcessEnv;
-  ownerPidFile: string;
   /** One line per installation token the stub GitHub minted. */
   mintedFile: string;
   marker: string;
@@ -357,17 +339,6 @@ async function cliOk(f: Fixture, command: (host: WorkflowHost) => Promise<unknow
   return result;
 }
 
-/** Run `command` with argv naming the CLI entry, as the detach and trigger launchers re-run it. */
-async function asCli<T>(f: Fixture, args: string[], command: () => Promise<T>): Promise<T> {
-  const saved = process.argv;
-  process.argv = [process.execPath, f.entry, ...args];
-  try {
-    return await command();
-  } finally {
-    process.argv = saved;
-  }
-}
-
 function routeContext(f: Fixture, positionals: string[], values: Record<string, unknown>) {
   return {
     values,
@@ -377,7 +348,6 @@ function routeContext(f: Fixture, positionals: string[], values: Record<string, 
     cwd: f.project,
     effectiveCwd: f.project,
     json: values.json === true,
-    detachedRunConfig: undefined,
     inheritedEnv: process.env,
     forgeTrustedEnv: process.env,
   } satisfies CliRouteContext;
@@ -523,9 +493,7 @@ async function fixture(options: FixtureOptions = {}): Promise<Fixture> {
     root,
     project,
     home: join(root, 'home'),
-    entry: join(root, 'entry.ts'),
     env: fixtureEnvironment(mode),
-    ownerPidFile: join(root, 'owner.pid'),
     mintedFile: join(root, 'minted'),
     marker: join(root, 'marker'),
     mode,
@@ -536,14 +504,6 @@ async function fixture(options: FixtureOptions = {}): Promise<Fixture> {
     deadPort,
   };
   current = f;
-  // A launched child records its PID so cleanup can stop exactly that owner.
-  writeFileSync(
-    f.entry,
-    `import { writeFileSync } from 'node:fs';
-if (process.env[${JSON.stringify(DETACHED_RUN_OWNER_ENV)}] === '1') writeFileSync(${JSON.stringify(f.ownerPidFile)}, String(process.pid));
-await import(${JSON.stringify(CLI_ENTRY)});
-`
-  );
   writeFileSync(join(project, '.archon/workflows/app.yaml'), appWorkflow(f, options));
   writeFileSync(
     join(project, '.archon/config.yaml'),
@@ -687,8 +647,53 @@ const PUSH_MINTS = SHIM ? 3 : 2;
 function markers(f: Fixture): string {
   return existsSync(f.marker) ? readFileSync(f.marker, 'utf8') : '';
 }
-const runForeground = (f: Fixture) =>
-  cli(f, host => workflowRunCommand(host, f.project, 'app', 'verify', { noWorktree: true }));
+
+/**
+ * `workflow run --workflow app --project <fixture> --no-follow <flags>` (by default in place,
+ * `--no-worktree`), then the `trigger
+ * execute` of the start it handed off, each through its CLI route in this process as a cold
+ * process runs it: the executor's route decides whether it serves App credentials. Its status
+ * is the executor's.
+ */
+async function runForeground(
+  f: Fixture,
+  flags: string[] = ['--no-worktree']
+): Promise<{ status: number; output: string }> {
+  const env = {
+    ...f.env,
+    ARCHON_HOME: f.home,
+    [GIT_CREDENTIAL_PORT_ENV]: '',
+    ARCHON_GIT_CREDENTIAL: '',
+  };
+  // The routes keep the registry they find (see beforeAll): the host's providers, with the
+  // fake claude.
+  await captureCommand(env, async () => {
+    const { registerHostProviders } = await import(
+      '@archon/core/providers/register-host-providers'
+    );
+    clearRegistry();
+    await registerHostProviders();
+    useFakeClaude(f);
+  });
+  try {
+    const started = await runRoute(env, f.project, route.run, [
+      ...['workflow', 'run', '--workflow', 'app', '--project', f.codebaseId],
+      ...['--message', 'verify', '--no-follow', ...flags],
+    ]);
+    expect(started.exitCode, started.stderr).toBe(0);
+    const ran = await settle(env, f.project);
+    expect(ran).toHaveLength(1);
+    const [executed] = ran;
+    if (!executed) throw new Error('No start was handed off');
+    const output = executed.stdout + executed.stderr;
+    expect(output.includes('ghs_stub-')).toBe(false);
+    expect(output.includes('stub-user-credential')).toBe(false);
+    return { status: executed.exitCode, output };
+  } finally {
+    clearRegistry();
+    registerGitHubAppAuthProvider(null);
+  }
+}
 
 test('normal CLI execution joins bootstrap, repository resolution and bash/script/AI delivery', async () => {
   const f = await fixture({ push: 'live' });
@@ -705,33 +710,6 @@ test('no App configuration preserves explicit environment over ambient credentia
   expect(markers(f)).toBe('bash\nscript\nai\n');
   expect(existsSync(join(f.root, 'mint'))).toBe(false);
 });
-
-test('a detached child bootstraps App auth independently without minting in the parent', async () => {
-  const f = await fixture({ ai: false, push: 'live' });
-  const args = ['workflow', 'run', 'app', 'verify', '--no-worktree', '--detach', '--json'];
-  const launched = await asCli(f, args, () =>
-    cli(f, host =>
-      workflowRunCommand(host, f.project, 'app', 'verify', {
-        noWorktree: true,
-        detach: true,
-        json: true,
-      })
-    )
-  );
-  expect(launched.status, launched.output).toBe(0);
-  const ack = JSON.parse(launched.stdout) as { runId: string; logPath: string | null };
-  detachedRuns.push({ id: ack.runId, home: f.home, pidFile: f.ownerPidFile });
-  const deadline = Date.now() + 20000;
-  while (row(f)?.status !== 'completed' && Date.now() < deadline) await Bun.sleep(25);
-  expect(row(f)?.status).toBe('completed');
-  expect(markers(f)).toBe('bash\nscript\n');
-  // The child's own source served the push and gh; the parent minted nothing.
-  expectPushedAsApp(f);
-  expect(mintedTokens(f)).toHaveLength(1 + PUSH_MINTS);
-  await waitForDetachedTestOwnerExit(f.ownerPidFile);
-  detachedRuns.pop();
-  if (ack.logPath) expect(readFileSync(ack.logPath, 'utf8').includes('ghs_stub-')).toBe(false);
-}, 30000);
 
 test('cold CLI resume resolves credentials again from captured workflow source', async () => {
   const f = await fixture({ fail: true, push: 'live', ai: false });
@@ -756,13 +734,6 @@ test.each(['user', 'scrub', 'fallback'] as const)(
     expect(markers(f)).toBe('bash\nscript\nai\n');
   }
 );
-
-test('wait auto-resume re-resolves through the same process provider', async () => {
-  const f = await fixture({ wait: 'timer' });
-  expect((await runForeground(f)).status).toBe(0);
-  expect(markers(f)).toBe('bash\nscript\nai\n');
-  expect(readFileSync(join(f.root, 'mint'), 'utf8')).toBe('minted\nminted\n');
-});
 
 test('an attention answer by ref, then resume, initializes App auth for the resumed nodes', async () => {
   const f = await fixture({ wait: 'attention', push: 'live', ai: false });
@@ -825,24 +796,6 @@ test('cold signal preflights configuration before mutation, then admits with bot
   expectPushedAsApp(f);
 });
 
-test('invalid configuration prevents detached dispatch before a pending run exists', async () => {
-  const f = await fixture();
-  await cliOk(f, async () => {
-    process.env.GITHUB_APP_PRIVATE_KEY = 'invalid';
-    registerGitHubAppAuthProvider(null);
-    const route = routeContext(f, ['workflow', 'run', 'app', 'verify'], {
-      detach: true,
-      json: true,
-    });
-    await expect(withRunHost(await loadWorkflowCommands(route))).rejects.toBeInstanceOf(
-      AppPrivateKeyError
-    );
-  });
-  expect(row(f)).toBeNull();
-  expect(markers(f)).toBe('');
-  expect(existsSync(join(f.root, 'mint'))).toBe(false);
-});
-
 test('the wake watcher serves the credentials of the run it resumes from its own process', async () => {
   const f = await fixture({ wait: 'timer', push: 'live', ai: false });
   const paused = await pausedRun(f);
@@ -884,7 +837,7 @@ test('the wake watcher serves the credentials of the run it resumes from its own
 
 test('default worktree CLI execution delivers repository-scoped App credentials to every node', async () => {
   const f = await fixture({ githubOrigin: true });
-  const result = await cli(f, host => workflowRunCommand(host, f.project, 'app', 'verify'));
+  const result = await runForeground(f, []);
   expect(result.status, result.output).toBe(0);
   // The worktree's base was fetched from the managed clone's GitHub origin before the run
   // started, through Archon's helper with this process's engine credential.
@@ -975,25 +928,41 @@ test('trigger execution in a cold child delivers repository-scoped App credentia
     })
   );
   const { triggerCommand } = await import('./trigger');
-  const { spawnAdmitted } = await import('../utils/spawn-admitted');
-  const fired = await asCli(f, ['trigger', 'fire', '--binding', config], () =>
-    cli(f, host =>
-      triggerCommand(
-        host,
-        'fire',
-        [],
-        { config },
-        { dispatch: (requestId, hostId) => spawnAdmitted(host, requestId, hostId) }
-      )
+  let executor = '';
+  const fired = await cli(f, host =>
+    triggerCommand(
+      host,
+      'fire',
+      [],
+      { config },
+      {
+        // The cold `trigger execute` child is the subject, so it is spawned as a process of
+        // its own: nothing of this process's App bootstrap reaches it.
+        dispatch: async (requestId, hostId) => {
+          const child = Bun.spawn(
+            [process.execPath, CLI_ENTRY, 'trigger', 'execute', requestId, '--host', hostId],
+            {
+              cwd: f.project,
+              env: { ...process.env, DATABASE_URL: '', ARCHON_TELEMETRY_DISABLED: '1' },
+              stdout: 'pipe',
+              stderr: 'pipe',
+            }
+          );
+          executor = (
+            await Promise.all([
+              new Response(child.stdout).text(),
+              new Response(child.stderr).text(),
+            ])
+          ).join('');
+          expect(await child.exited, executor).toBe(0);
+          return null;
+        },
+      }
     )
   );
   expect(fired.status, fired.output).toBe(0);
-  const deadline = Date.now() + 20000;
-  while (!['completed', 'failed'].includes(row(f)?.status ?? '') && Date.now() < deadline)
-    await Bun.sleep(25);
-  const triggered = row(f);
-  if (triggered) detachedRuns.push({ id: triggered.id, home: f.home, pidFile: f.ownerPidFile });
-  expect(triggered?.status).toBe('completed');
+  expect(executor.includes('ghs_stub-')).toBe(false);
+  expect(row(f)?.status).toBe('completed');
   expect(markers(f)).toBe('bash\nscript\n');
   expect(readFileSync(join(f.root, 'scope'), 'utf8')).toBe('scoped\n');
   expectPushedAsApp(f);

@@ -125,7 +125,11 @@ await import(${JSON.stringify(resolve(import.meta.dir, '../../../../cli/src/cli.
 `
     );
     const child = Bun.spawn(
-      [process.execPath, cliEntry, 'workflow', 'run', 'author', '--cwd', project, '--no-worktree'],
+      [
+        process.execPath,
+        cliEntry,
+        ...['workflow', 'run', '--workflow', 'author', '--project', codebase.name, '--no-worktree'],
+      ],
       { cwd: root, env: process.env, stdout: 'inherit', stderr: 'inherit' }
     );
     if (await child.exited) throw new Error('CLI workflow failed');

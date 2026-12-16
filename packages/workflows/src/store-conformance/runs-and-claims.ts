@@ -52,9 +52,9 @@ export function describeRunsAndClaimsConformance(getHarness: () => WorkflowStore
     );
 
     test('a run created without a reserved id carries an id resource admission accepts', async () => {
-      // A hand `--detach` start creates its row without reserving an id, then queues it for
-      // admission. A store that fell back to another id shape produced runs no admission
-      // could accept, and the detached process cancelled them a second later.
+      // A start may create its row without reserving an id, then queue it for admission. A
+      // store that fell back to another id shape produced runs no admission could accept,
+      // and their owner cancelled them a second later.
       const run = await create(store);
       expect(run.id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
       const launch = {

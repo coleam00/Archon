@@ -26,8 +26,13 @@ import type { IWorkflowHostStore } from './host-store';
 export interface OperatorStart {
   hostId: string;
   runAsUserId: string;
-  /** The project's checkout: where the start reads its workflows and works. */
+  /** The project's checkout: where the start works, and reads its workflows unless `discoveryCwd`. */
   cwd: string;
+  /**
+   * A local checkout the start reads its workflow from instead, as it is (`archon workflow
+   * try`): the drain refuses a workflow that does not come from it (`resolveBindingWorkflow`).
+   */
+  discoveryCwd: string | undefined;
   workflowName: string;
   inputs: Record<string, JsonValue>;
   isolation: ResourceStartBindingIntent['launch']['isolation'];
@@ -57,6 +62,7 @@ export function operatorStart(start: OperatorStart): SourceReceiptAcceptance {
       workflowName: start.workflowName,
       inputs: start.inputs,
       isolation: start.isolation,
+      ...(start.discoveryCwd === undefined ? {} : { discoveryCwd: start.discoveryCwd }),
     },
     startOverrides: start.startOverrides,
   };

@@ -250,7 +250,7 @@ describe('a failed run whose stop reason asks for a fix and a resume', () => {
     expect(attentionItemWithoutRunLines(stopped({ error: 'boom' }))).toEqual([
       'build failed: boom',
       'start it again from its record, which closes this: archon workflow restart --run run-9',
-      'or with other inputs: archon workflow run build --supersedes run-9 --input <name>=<value>',
+      'or with other inputs: archon workflow run --workflow build --project <project> --supersedes run-9 --input <name>=<value>',
       'show the run: archon workflow get run-9',
       'read the item: archon workflow runs --item-of run-9',
     ]);

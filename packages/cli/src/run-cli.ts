@@ -8,7 +8,6 @@ import { writeJsonLine } from './utils/stdout';
 import { rejectFlags } from './dispatch-guards';
 import { resolveCliExitCode } from './utils/workflow-exit-code';
 import { trackerExit } from './utils/tracker-exit';
-import type { WorkflowRunConfigInput } from '@archon/workflows/schemas/run-config';
 import { parseArgs } from 'util';
 import { cliArgOptionsServing } from './args';
 import { cliStartStore, shouldReportCliStart } from './utils/cli-start-telemetry';
@@ -31,7 +30,6 @@ import {
   runOperation,
   type CliOperations,
 } from './routes/operator-operations';
-import { runWorkflowRun } from './routes/workflow-run';
 import {
   setLogDestination,
   setLogLevel,
@@ -263,7 +261,6 @@ async function runParsedCommand(
       cwd,
       effectiveCwd: cwd,
       json,
-      detachedRunConfig: undefined,
       inheritedEnv,
       forgeTrustedEnv,
     });
@@ -317,30 +314,10 @@ async function assertFileStoreIfNeeded({
   }
 }
 
-async function decodeDetachedRunConfig({
-  command,
-  subcommand,
-  values,
-}: CliRouteContext): Promise<WorkflowRunConfigInput | undefined> {
-  const detachedRunConfigPayload = values['internal-detached-run-config'];
-  if (
-    command === 'workflow' &&
-    subcommand === 'run' &&
-    typeof detachedRunConfigPayload === 'string'
-  ) {
-    const { decodeWorkflowRunConfigHandoff } = await import(
-      '@archon/core/config/run-config-handoff'
-    );
-    return decodeWorkflowRunConfigHandoff(detachedRunConfigPayload);
-  }
-  return undefined;
-}
-
 /** Routes the commands that run before the project gate, then gates and routes the rest. */
-async function dispatchCommand(operations: CliOperations, base: CliRouteContext): Promise<number> {
-  const { command, subcommand } = base;
-  await assertFileStoreIfNeeded(base);
-  const ctx = { ...base, detachedRunConfig: await decodeDetachedRunConfig(base) };
+async function dispatchCommand(operations: CliOperations, ctx: CliRouteContext): Promise<number> {
+  const { command, subcommand } = ctx;
+  await assertFileStoreIfNeeded(ctx);
 
   if (command === 'forge') return await routes.runForge(ctx);
   if (command === 'script') return await routes.runScript(ctx);
@@ -363,10 +340,36 @@ async function dispatchCommand(operations: CliOperations, base: CliRouteContext)
   if (command === 'workflow' && subcommand === 'types') {
     return await workflowRoutes.runWorkflowTypes(ctx);
   }
+  const ungated = ungatedWorkflowRoute(ctx);
+  if (ungated !== undefined) return await ungated();
 
   const effectiveCwd = await resolveEffectiveCwd(ctx, operations);
   if (typeof effectiveCwd === 'number') return effectiveCwd;
   return await dispatchGatedCommand(operations, { ...ctx, effectiveCwd });
+}
+
+/**
+ * The `workflow` commands that read no working project, routed before the gate: a resume's
+ * detached owner continues the run its id names, from the run's own record, and `try` names
+ * its project and source in its flags.
+ */
+function ungatedWorkflowRoute({
+  command,
+  subcommand,
+  ...ctx
+}: CliRouteContext): (() => Promise<number>) | undefined {
+  const route = { command, subcommand, ...ctx };
+  if (command === 'workflow' && subcommand === 'run' && ctx.values['internal-resume-run'])
+    return async () => {
+      const { runResumeOwner } = await import('./routes/workflow-run');
+      return await runResumeOwner(await workflowRoutes.loadWorkflowCommands(route));
+    };
+  if (command === 'workflow' && subcommand === 'try')
+    return async () => {
+      const { runWorkflowTry } = await import('./routes/workflow-run');
+      return await runWorkflowTry(await workflowRoutes.loadWorkflowCommands(route));
+    };
+  return undefined;
 }
 
 // Commands that don't require git repo validation
@@ -428,9 +431,6 @@ function requiresGitRepo(
   if (command !== 'workflow') return true;
   if (subcommand === 'attention' || subcommand === 'notice') return false;
   if (subcommand === 'result' && values['project-of'] !== undefined) return false;
-  // A resume's detached owner (`cliContinueRun`) continues the run its id names, from the
-  // run's own record; the operation it serves needs no working project either.
-  if (subcommand === 'run' && values['internal-resume-run'] !== undefined) return false;
   return !(values['item-of'] !== undefined && ITEM_OF_SUBCOMMANDS.includes(subcommand ?? ''));
 }
 
@@ -453,9 +453,8 @@ async function resolveEffectiveCwd(
   }
 
   const realCwd = await canonicalPath(cwd);
-  const isRun = command === 'workflow' && subcommand === 'run';
-  if (isRun && values.folder) return realCwd;
-  if (isRun && values['dry-run']) {
+  // A dry run reads the workflows where it runs, registered or not: it starts nothing.
+  if (command === 'workflow' && subcommand === 'dry-run') {
     const { resolveDiscoveryCwd } = await import('./utils/project-cwd');
     return await resolveDiscoveryCwd(realCwd);
   }
@@ -480,7 +479,7 @@ async function resolveRegisteredCwd(
       return await fail(
         ctx.json,
         'Error: Not in a git repository.\n' +
-          'Register this folder as a project: run with --folder, or register it with archon project add --path <dir> --folder.'
+          'Register this folder as a project: archon project add --path <dir> --folder.'
       );
     }
     return codebase?.kind === 'folder' ? codebase.default_cwd : (repoRoot ?? realCwd);
@@ -545,9 +544,10 @@ async function dispatchGatedCommand(
     case 'workflow': {
       // `list` reads definitions only, so it builds no workflow host.
       if (subcommand === 'list') return await workflowRoutes.runWorkflowList(ctx);
-      // `run` starts a run on the engine in this process, on the full host its route builds.
-      if (subcommand === 'run')
-        return await runWorkflowRun(await workflowRoutes.loadWorkflowCommands(ctx));
+      if (subcommand === 'dry-run') {
+        const { runWorkflowDryRun } = await import('./routes/workflow-run');
+        return await runWorkflowDryRun(await workflowRoutes.loadWorkflowCommands(ctx));
+      }
       const route = await workflowRoutes.prepareWorkflowRoute(ctx);
       switch (subcommand) {
         case 'status':

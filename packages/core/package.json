@@ -23,7 +23,6 @@
     "./isolation-store": "./src/db/isolation-environments.ts",
     "./handlers": "./src/handlers/command-handler.ts",
     "./config": "./src/config/index.ts",
-    "./config/run-config-handoff": "./src/config/run-config-handoff.ts",
     "./utils/*": "./src/utils/*.ts",
     "./services/*": "./src/services/*.ts",
     "./state/*": "./src/state/*.ts",

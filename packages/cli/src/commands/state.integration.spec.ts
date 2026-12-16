@@ -64,7 +64,9 @@ nodes:
     ]);
     return { code, stdout, stderr };
   };
-  const workflow = await run(['workflow', 'run', 'ledger', '--folder']);
+  const added = await run(['project', 'add', '--path', project, '--folder', '--name', 'project']);
+  expect(added.code, added.stdout + added.stderr).toBe(0);
+  const workflow = await run(['workflow', 'run', '--workflow', 'ledger', '--project', 'project']);
   expect(workflow.code, workflow.stdout + workflow.stderr).toBe(0);
   const db = new Database(join(home, 'archon.db'), { readonly: true });
   let rows: { revision: number; writer_run_id: string; writer_node_path: string; value: string }[];
@@ -169,7 +171,20 @@ nodes:
     ]);
     return { code, out: stdout + stderr };
   };
-  const workflow = await run(agentShellCli, ['workflow', 'run', 'notes', '--folder']);
+  const added = await run(cli, [
+    'project',
+    'add',
+    '--path',
+    project,
+    '--folder',
+    '--name',
+    'project',
+  ]);
+  expect(added.code, added.out).toBe(0);
+  // The run's executor is started with this process's argv, so it runs the stand-in too.
+  const workflow = await run(agentShellCli, [
+    ...['workflow', 'run', '--workflow', 'notes', '--project', 'project'],
+  ]);
   expect(workflow.code, workflow.out).toBe(0);
   const db = new Database(join(home, 'archon.db'), { readonly: true });
   let runId: string | undefined;

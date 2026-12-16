@@ -45,7 +45,9 @@ import { workflowItemsCommand } from './workflow-items';
 import { workflowRunsCommand } from './workflow-query';
 import { operatorOperationCommand } from './operator-operations';
 import { workflowAttentionCommand } from './workflow-attention';
-import { workflowRunCommand } from './workflow-run-owned';
+import { registerLocalProject } from '@archon/core/handlers/register-local-project';
+import { route, runRoute } from '../test-support/cli-route';
+import { settle } from '../test-support/in-process-executor';
 
 const scopeSpy = spyOn(workflowScope, 'readChatProjectScope').mockReturnValue(undefined);
 // A suite run inside a workflow node inherits its run identity; the commands must not act
@@ -62,9 +64,10 @@ let archonHome = '';
 let database = '';
 
 let seeded = '';
+const PROJECT = 'item-commands';
 
-// One real `workflow run --item` registers the project as the CLI does and puts a run on
-// item-1; the other runs are store rows, because what the store records for an item is
+// The project is registered as `archon project add` does, and one real `workflow run --item`
+// puts a run on item-1; the other runs are store rows, because what the store records for an item is
 // proved by its conformance tests and a full workflow costs seconds on a slow runner. It
 // happens once. Each test then starts from a copy of the seeded state at the same path,
 // because the database and the workspace link record absolute paths.
@@ -82,8 +85,16 @@ beforeAll(async () => {
   );
   const init = Bun.spawnSync(['git', 'init', '-q'], { cwd: projectRoot });
   expect(init.exitCode).toBe(0);
+  const added = await captureWorkflowCommand(archonHome, async host => {
+    const registered = await registerLocalProject(host.records.codebases, {
+      path: projectRoot,
+      name: PROJECT,
+    });
+    if (registered.status !== 'registered') throw new Error('project add refused');
+  });
+  expect(added.status, added.stderr).toBe(0);
   // Every test reads these: two runs on item-1, one on item-2 and one with no item.
-  await run({ item: 'item-1' });
+  await start('item-proof', '--item', 'item-1');
   await seedRuns(['item-1', 'item-2', undefined]);
   copyTree(root, seeded);
 });
@@ -149,7 +160,7 @@ function succeeded(result: { exitCode: number; stdout: string; stderr: string })
 function mergeRecord(item: string, merge: { change: string; at: string; commit?: string }) {
   return invoke(async host => {
     const codebase = await host.records.codebases.findCodebaseByDefaultCwd(projectRoot);
-    if (!codebase) throw new Error('The seed run did not register the project');
+    if (!codebase) throw new Error('The project is not registered');
     return operatorOperationCommand(
       host,
       'itemMergeRecord',
@@ -168,7 +179,7 @@ async function readJson(command: (host: WorkflowHost) => Promise<number | void>)
 function linkItems(link: { item: string; kind: string; to: string }): Promise<CommandOutput> {
   return invoke(async host => {
     const codebase = await host.records.codebases.findCodebaseByDefaultCwd(projectRoot);
-    if (!codebase) throw new Error('The seed run did not register the project');
+    if (!codebase) throw new Error('The project is not registered');
     return operatorOperationCommand(
       host,
       'linkRecord',
@@ -179,18 +190,26 @@ function linkItems(link: { item: string; kind: string; to: string }): Promise<Co
   });
 }
 
-async function run(options: { item?: string; supersedesRunId?: string } = {}): Promise<void> {
-  const result = await invoke(host =>
-    workflowRunCommand(host, projectRoot, 'item-proof', 'go', { noWorktree: true, ...options })
-  );
-  expect(result.exitCode, result.stderr).toBe(0);
+/**
+ * `workflow run --workflow <workflow> --project <the project> --no-worktree --no-follow
+ * <flags>`, then its admitted start run here as its `trigger execute` owner would, to exit 0.
+ */
+async function start(workflow: string, ...flags: string[]): Promise<void> {
+  const env = { ...callerEnv, DATABASE_URL: '', ARCHON_HOME: archonHome };
+  const started = await runRoute(env, projectRoot, route.run, [
+    ...['workflow', 'run', '--workflow', workflow, '--project', PROJECT],
+    ...['--message', 'go', '--no-worktree', '--no-follow', ...flags],
+  ]);
+  expect(started.exitCode, started.stderr || started.stdout).toBe(0);
+  for (const ran of await settle(env, projectRoot))
+    expect(ran.exitCode, ran.stderr || ran.stdout).toBe(0);
 }
 
 /** Completed runs of `item-proof` in the registered project, written straight to the store. */
 async function seedRuns(itemKeys: readonly (string | undefined)[]): Promise<void> {
   const result = await captureWorkflowCommand(archonHome, async host => {
     const codebase = await host.records.codebases.findCodebaseByDefaultCwd(projectRoot);
-    if (!codebase) throw new Error('The seed run did not register the project');
+    if (!codebase) throw new Error('The project is not registered');
     for (const item_key of itemKeys) {
       const mixed = item_key === 'item-2';
       const seeded = await host.deps.store.createWorkflowRun({
@@ -359,7 +378,7 @@ test.serial(
     // conformance tests; `--adopt` writes the same `adopted_from_run_id` and needs a worktree.
     const bare = all.find(row => row.item_key === null);
     if (!bare) throw new Error('Expected a run with no item');
-    await run({ supersedesRunId: bare.id, item: 'item-2' });
+    await start('item-proof', '--supersedes', bare.id, '--item', 'item-2');
     expect(
       runsWithItems()
         .filter(row => row.continues !== null)
@@ -377,7 +396,7 @@ async function seedEnded(
   let id = '';
   const result = await captureWorkflowCommand(archonHome, async host => {
     const codebase = await host.records.codebases.findCodebaseByDefaultCwd(projectRoot);
-    if (!codebase) throw new Error('The seed run did not register the project');
+    if (!codebase) throw new Error('The project is not registered');
     const seeded = await host.deps.store.createWorkflowRun({
       workflow_name: 'item-proof',
       user_message: 'go',
@@ -421,13 +440,7 @@ nodes:
       required: [outcome, why]
 `
     );
-    const started = await invoke(host =>
-      workflowRunCommand(host, projectRoot, 'finish', 'go', {
-        noWorktree: true,
-        item: 'item-close',
-      })
-    );
-    expect(started.exitCode, started.stderr).toBe(0);
+    await start('finish', '--item', 'item-close');
 
     const reason = "Workflow 'finish' ended the item with outcome 'close': Fixed upstream.";
     expect((await readItemJson('item-close')).ended).toMatchObject({
@@ -471,15 +484,7 @@ nodes:
       .items;
     return items.filter(item => item.kind === 'stopped' && item.item?.key === 'item-observed');
   };
-  const runOn = async (workflow: string) => {
-    const result = await invoke(host =>
-      workflowRunCommand(host, projectRoot, workflow, 'go', {
-        noWorktree: true,
-        item: 'item-observed',
-      })
-    );
-    expect(result.exitCode, result.stderr).toBe(0);
-  };
+  const runOn = (workflow: string) => start(workflow, '--item', 'item-observed');
 
   // `not_ready` starts nothing and ends nothing, so the step stops its item.
   await runOn('review');
@@ -510,17 +515,11 @@ nodes:
       required: [outcome]
 `
     );
-    const result = await invoke(host =>
-      workflowRunCommand(host, projectRoot, 'quiet', 'go', {
-        noWorktree: true,
-        item: 'item-urgent',
-      })
-    );
-    expect(result.exitCode, result.stderr).toBe(0);
+    await start('quiet', '--item', 'item-urgent');
     const priority = (item: string, withdraw?: true) =>
       invoke(async host => {
         const codebase = await host.records.codebases.findCodebaseByDefaultCwd(projectRoot);
-        if (!codebase) throw new Error('The run did not register the project');
+        if (!codebase) throw new Error('The project is not registered');
         return operatorOperationCommand(
           host,
           withdraw ? 'itemPriorityWithdraw' : 'itemPrioritySet',
@@ -569,7 +568,7 @@ test.serial(
     const result = await captureWorkflowCommand(archonHome, async host => {
       const { store } = host.deps;
       const codebase = await host.records.codebases.findCodebaseByDefaultCwd(projectRoot);
-      if (!codebase) throw new Error('The seed runs did not register the project');
+      if (!codebase) throw new Error('The project is not registered');
       const parent = await store.createWorkflowRun({
         workflow_name: 'item-proof',
         user_message: 'go',
@@ -671,7 +670,7 @@ async function unpreparedStart(
 function endItem(key: string, reason: string) {
   return invoke(async host => {
     const codebase = await host.records.codebases.findCodebaseByDefaultCwd(projectRoot);
-    if (!codebase) throw new Error('The seed run did not register the project');
+    if (!codebase) throw new Error('The project is not registered');
     return operatorOperationCommand(
       host,
       'itemEnd',
@@ -790,7 +789,7 @@ test.serial(
       let id = '';
       const result = await captureWorkflowCommand(archonHome, async host => {
         const codebase = await host.records.codebases.findCodebaseByDefaultCwd(projectRoot);
-        if (!codebase) throw new Error('The seed run did not register the project');
+        if (!codebase) throw new Error('The project is not registered');
         id = (
           await host.deps.store.createWorkflowRun({
             workflow_name: 'item-proof',
@@ -823,7 +822,7 @@ test.serial(
       succeeded(
         await invoke(async host => {
           const codebase = await host.records.codebases.findCodebaseByDefaultCwd(projectRoot);
-          if (!codebase) throw new Error('The seed run did not register the project');
+          if (!codebase) throw new Error('The project is not registered');
           return operatorOperationCommand(
             host,
             name,
@@ -952,7 +951,7 @@ test.serial(
     const landing = (branch: string) =>
       invoke(async host => {
         const codebase = await host.records.codebases.findCodebaseByDefaultCwd(projectRoot);
-        if (!codebase) throw new Error('The seed run did not register the project');
+        if (!codebase) throw new Error('The project is not registered');
         const saved = {
           WORKFLOW_ID: process.env.WORKFLOW_ID,
           node: process.env.ARCHON_NODE_EXECUTION,

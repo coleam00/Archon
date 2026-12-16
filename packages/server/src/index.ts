@@ -433,8 +433,8 @@ interface DashboardFeed {
 }
 
 /**
- * Stream workflow runs started in ANY process (this server, the `archon` CLI,
- * `--detach`) to the console dashboard. The poller follows the store's event feed
+ * Stream workflow runs started in ANY process (this server, the `archon` CLI, a detached
+ * executor) to the console dashboard. The poller follows the store's event feed
  * and is the dashboard's only source. This server's own workflow events wake it at
  * once; on Postgres, LISTEN/NOTIFY wakes it for other processes' runs too (poll
  * becomes a slow backstop); on SQLite other processes' runs wait for the fast poll.

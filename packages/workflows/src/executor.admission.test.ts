@@ -593,8 +593,8 @@ describe('run row stamps', () => {
     // that claims or resumes them (store conformance: `the claim and every resume record`).
   });
 
-  // #2872 — `run --detach` writes the row before it forks, so `Started` names a queryable
-  // run. Only the child knows the checkout, so it fills the path in.
+  // #2872: admission writes the row before its executor starts, so `Started` names a
+  // queryable run. Only the executor knows the checkout, so it fills the path in.
   it('leaves the working path of a pre-created row to its claim', async () => {
     const store = makeStore();
     await startWorkflow({
@@ -1222,7 +1222,7 @@ describe('a start on a held checkout', () => {
       });
       if (result.success || !('error' in result)) throw new Error('Expected a refusal');
       expect(result.error).toContain(`Run ${holder},`);
-      expect(result.error).toContain('--detach');
+      expect(result.error).toContain('--no-follow');
       expect(sleeps).toHaveLength(polls);
       expect(mockExecuteDagWorkflow).not.toHaveBeenCalled();
     }

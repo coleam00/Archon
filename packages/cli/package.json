@@ -81,13 +81,10 @@
       "src/commands/telemetry.test.ts"
     ],
     [
-      "src/commands/workflow-run-owned.test.ts",
       "src/commands/workflow-run-inputs.test.ts",
       "src/commands/workflow-run-resume.test.ts",
-      "src/commands/workflow-run-config.test.ts",
       "src/commands/workflow-run-capture.test.ts",
       "src/commands/workflow-run-signals.test.ts",
-      "src/commands/workflow-run-adoption.test.ts",
       "src/commands/workflow-run-credentials.test.ts"
     ],
     [
@@ -268,9 +265,6 @@
     [
       "src/commands/state.test.ts",
       "src/test-support/state-document-store.conformance.test.ts"
-    ],
-    [
-      "src/commands/workflow-run-definitions.test.ts"
     ],
     [
       "src/commands/token-hygiene.test.ts"

@@ -76,6 +76,11 @@ export interface RunStartDeps extends RunTargetDeps {
     /** How the surface starts the start it wrote, before the operation reads it back. */
     started(written: readonly SourceReceiptAcceptance[]): Promise<void>;
     /**
+     * A local checkout the surface starts workflows from, as it is, instead of the project's
+     * (`launch.discoveryCwd`): only the CLI's `archon workflow try` names one.
+     */
+    discoveryCwd?: string;
+    /**
      * The user an operator's start runs as: the install operator user the host finds or
      * creates. A signed-in user's start runs as that user, without asking.
      */
@@ -86,7 +91,7 @@ export interface RunStartDeps extends RunTargetDeps {
 /** The deps over `host`, starting what a start writes on host `hostId` with `started`. */
 export function runStartDeps(
   host: Pick<WorkflowHost, 'deps' | 'records'>,
-  surface: Pick<RunStartDeps['runStart'], 'hostId' | 'started' | 'runAs'>
+  surface: Pick<RunStartDeps['runStart'], 'hostId' | 'started' | 'runAs' | 'discoveryCwd'>
 ): Pick<RunStartDeps, 'runStart'> {
   return {
     runStart: {
@@ -412,6 +417,7 @@ async function resolveStart(
     hostId: runStart.hostId,
     runAsUserId: runAs.userId,
     cwd: codebase.default_cwd,
+    discoveryCwd: runStart.discoveryCwd,
     workflowName: input.workflow,
     inputs: input.inputs ?? {},
     ...lane.value,
@@ -423,18 +429,23 @@ async function resolveStart(
 
 /**
  * The refusal a written start's recorded refusal reads as: an unknown workflow and missing
- * inputs by their typed reasons, anything else as `refused` with its cause.
+ * inputs by their typed reasons, anything else as `refused` with its cause. A start from a
+ * workflow source (`discoveryCwd`) misses the workflow in that source, which the problem
+ * names, so it is not sent to the project's workflow list.
  */
 function refusalOfStart(
   workflow: string,
-  projectName: string,
+  { projectName, discoveryCwd }: { projectName: string; discoveryCwd: string | undefined },
   receiptId: string,
   { reason, refusal }: RefusedStart
 ): Refusal {
   if (refusal?.reason === 'workflow_unknown')
     return {
       code: 'unknown_workflow',
-      message: `Project ${projectName} cannot start it: ${refusal.problem ?? reason}. List the project's workflows (on the CLI: \`archon workflow list\`).`,
+      message:
+        discoveryCwd === undefined
+          ? `Project ${projectName} cannot start it: ${refusal.problem ?? reason}. List the project's workflows (on the CLI: \`archon workflow list\`).`
+          : `The workflow source cannot start it: ${refusal.problem ?? reason}`,
       receiptId,
     };
   if (refusal?.reason === 'inputs_missing')
@@ -495,7 +506,14 @@ const runStart = operation(operatorDeclarations.runStart, {
     await deps.runStart.started([acceptance]);
     const read = await readStartBack(deps.runStart.store.getStartReceipt, receiptId, acceptance);
     if (read.refused !== undefined)
-      return refuse(refusalOfStart(input.workflow, projectName, receiptId, read.refused));
+      return refuse(
+        refusalOfStart(
+          input.workflow,
+          { projectName, discoveryCwd: start.discoveryCwd },
+          receiptId,
+          read.refused
+        )
+      );
     return {
       ok: true,
       result: {

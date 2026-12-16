@@ -1,6 +1,10 @@
 import type { ParseArgsConfig } from 'util';
 import { CHAT_PROJECT_ID_ARG } from '@archon/paths/workflow-scope';
-import type { CliFlagKind, OperationDeclaration } from '@archon/core/operations/operation';
+import type {
+  CliFlagKind,
+  CliInputFlag,
+  OperationDeclaration,
+} from '@archon/core/operations/operation';
 // Plain data and the names derived from it: the core modules CLI startup may load
 // (`check:cli-import-boundary`).
 import { kebab, type Kebab } from '@archon/core/operations/operation-names';
@@ -21,18 +25,9 @@ const commandArgOptions = {
   // tells an omitted --cwd from one that names the current directory.
   cwd: { type: 'string' },
   help: { type: 'boolean', short: 'h' },
-  branch: { type: 'string', short: 'b' },
-  from: { type: 'string' },
-  'from-branch': { type: 'string' },
-  base: { type: 'string' },
   'base-branch': { type: 'string' },
   'workflow-source': { type: 'string' },
-  'no-worktree': { type: 'boolean' },
   folder: { type: 'boolean' },
-  container: { type: 'boolean' },
-  // Between-run continuation (#2747). Run-id only — no name-based newest-wins.
-  adopt: { type: 'string' },
-  supersedes: { type: 'string' },
   open: { type: 'boolean' },
   spawn: { type: 'boolean' },
   providers: { type: 'string' },
@@ -82,9 +77,6 @@ const commandArgOptions = {
   yes: { type: 'boolean' },
   force: { type: 'boolean' },
   move: { type: 'boolean' },
-  'conversation-id': { type: 'string' },
-  detach: { type: 'boolean' },
-  'no-wait': { type: 'boolean' },
   'no-item': { type: 'boolean' },
   // `trigger fire --priority`.
   priority: { type: 'boolean' },
@@ -132,14 +124,14 @@ const commandArgOptions = {
   'exec-code': { type: 'boolean' },
   // Repeatable: `--input a=1 --input b=2` yields ['a=1', 'b=2'] (#2554).
   input: { type: 'string', multiple: true },
-  // Repeatable `name=path`: the input's value is the file's contents, read once at the
-  // invocation gate.
+  // Repeatable `name=path`: the input's value is the file's contents.
   'input-file': { type: 'string', multiple: true },
   // Repeatable sparse tier/@alias rebinding for one workflow invocation (#2481).
   model: { type: 'string', multiple: true },
+  // `workflow try --source <dir>`: the local checkout the start reads its workflow from.
+  source: { type: 'string' },
   binding: { type: 'string' },
   config: { type: 'string' },
-  'config-from-run': { type: 'string' },
   host: { type: 'string' },
   'delivery-id': { type: 'string' },
   item: { type: 'string' },
@@ -167,22 +159,27 @@ const commandArgOptions = {
   // plan only; with `--schedule` it also installs the timers the pack added.
   apply: { type: 'boolean' },
   schedule: { type: 'boolean' },
-  // Private sealed handoff appended by the parent of a detached workflow run.
-  'internal-detached-run-config': { type: 'string' },
-  // Private handoff: the run row the detached parent created before forking (#2872).
-  'internal-detached-run-id': { type: 'string' },
   // Private handoff: the run a resume's detached owner continues (`cliContinueRun`).
   'internal-resume-run': { type: 'string' },
-  'internal-detached-worktree-identifier': { type: 'string' },
 } as const satisfies CliArgOptions;
 
 type CliAddressOf<N extends keyof OperatorDeclarations> = OperatorDeclarations[N]['cli'];
 
-/** The input flags and mode flags the operator operations declare. */
+/** The flags one declared input flag is spelled as: its own, and a pairs flag's `files` flag. */
+type InputFlagNames<F, K extends string> =
+  | (F extends { flag: infer S extends string } ? S : Kebab<K>)
+  | (F extends { files: { flag: infer S extends string } } ? S : never);
+
+/** The flags one CLI address declares: its input flags, mode flag and switches. */
+type AddressFlags<A extends { input: object }> =
+  | { [K in keyof A['input'] & string]: InputFlagNames<A['input'][K], K> }[keyof A['input'] &
+      string]
+  | (A extends { modeFlag: { flag: infer M extends string } } ? M : never)
+  | (A extends { switches: infer S } ? keyof S & string : never);
+
+/** The input flags, mode flags and switches the operator operations declare. */
 type DeclaredFlag = {
-  [N in keyof OperatorDeclarations]:
-    | Kebab<keyof CliAddressOf<N>['input'] & string>
-    | (CliAddressOf<N> extends { modeFlag: { flag: infer M extends string } } ? M : never);
+  [N in keyof OperatorDeclarations]: AddressFlags<CliAddressOf<N>>;
 }[keyof OperatorDeclarations];
 
 /** A flag the CLI parses: every name a command's accepted set may list. */
@@ -206,14 +203,33 @@ const FLAG_OPTIONS: Record<CliFlagKind, CliArgOption> = {
   pairs: { type: 'string', multiple: true },
   // Parsed as text; the command reads a number from it (`readInput`).
   integer: { type: 'string' },
+  // Parsed as a path; the command reads the file it names (`readInput`).
+  document: { type: 'string' },
 };
 
-/** Each flag an operation's CLI address declares, with its kind: its input flags and mode flag. */
+/** How the flag of input `key` is spelled: its own spelling, else the key in kebab case. */
+export function inputFlagName(key: string, input: CliInputFlag): string {
+  return input.flag ?? kebab(key);
+}
+
+/**
+ * Each flag an operation's CLI address declares, with its kind: its input flags (a pairs
+ * flag's `files` flag beside it), its mode flag and its switches.
+ */
 export function declaredFlags({ cli }: Pick<OperationDeclaration, 'cli'>): [string, CliFlagKind][] {
-  const flags = Object.entries(cli.input).flatMap(([key, input]): [string, CliFlagKind][] =>
-    input === undefined ? [] : [[kebab(key), input.kind]]
-  );
-  return cli.modeFlag === undefined ? flags : [...flags, [cli.modeFlag.flag, 'boolean']];
+  const flags = Object.entries(cli.input).flatMap(([key, input]): [string, CliFlagKind][] => {
+    if (input === undefined) return [];
+    const files: [string, CliFlagKind][] =
+      input.files !== undefined ? [[input.files.flag, 'pairs']] : [];
+    return [[inputFlagName(key, input), input.kind], ...files];
+  });
+  const switches = Object.keys(cli.switches ?? {}).map((flag): [string, CliFlagKind] => [
+    flag,
+    'boolean',
+  ]);
+  const mode: [string, CliFlagKind][] =
+    cli.modeFlag === undefined ? [] : [[cli.modeFlag.flag, 'boolean']];
+  return [...flags, ...switches, ...mode];
 }
 
 /**

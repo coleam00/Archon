@@ -389,7 +389,7 @@ function stoppedLines(item: StoppedItem): string[] {
   // would have passed.
   const next = item.limit?.workflow;
   const start = command(
-    `run ${next === undefined ? '<workflow>' : shellWord(next)} --item ${shellWord(item.item.key)}${checkoutFlag(item)}`
+    `run --workflow ${next === undefined ? '<workflow>' : shellWord(next)} --project <project> --item ${shellWord(item.item.key)}${checkoutFlag(item)}`
   );
   lines.push(
     `run a step on it, which closes this (a workflow that observes the item does not): ${start}${fromProject(item)}`,
@@ -471,7 +471,7 @@ function failedLines(
   return [
     failed,
     ...(resumeAfterFix ? [resumeAfterFixLine(runId), `or ${again}`] : [again]),
-    `or with other inputs: ${command(`run ${shellWord(workflow)} --supersedes ${runId} --input <name>=<value>`)}`,
+    `or with other inputs: ${command(`run --workflow ${shellWord(workflow)} --project <project> --supersedes ${runId} --input <name>=<value>`)}`,
     show,
     readItem,
   ];
@@ -679,7 +679,7 @@ function refusedStartItemLines(
   // starting one there. The causing run's own stop is that run's, and closing it clears nothing.
   if (limit === undefined)
     lines.push(
-      `this clears when a step starts on item ${itemKey}: ${command(`run ${shellWord(workflow ?? '<workflow>')} --item ${shellWord(itemKey)}`)}, with the inputs that workflow requires`,
+      `this clears when a step starts on item ${itemKey}: ${command(`run --workflow ${shellWord(workflow ?? '<workflow>')} --project <project> --item ${shellWord(itemKey)}`)}, with the inputs that workflow requires`,
       causedBy === undefined
         ? `or when binding ${bindingId} fires again and starts it`
         : `or when binding ${bindingId} fires again and starts it; closing run ${causedBy.runId}'s stop does not clear this`

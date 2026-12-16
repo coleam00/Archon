@@ -271,7 +271,8 @@ jobs:
             else
               EXPECTED='archon provider add <claude|codex|pi>'
             fi
-            if OUTPUT=$(env -u DEFAULT_AI_ASSISTANT "$BIN" workflow run archon-investigate "hello" 2>&1); then
+            "$BIN" project add --path "$TMP_REPO" --name smoke
+            if OUTPUT=$(env -u DEFAULT_AI_ASSISTANT "$BIN" workflow run --workflow archon-investigate --project smoke --message hello 2>&1); then
               echo "$OUTPUT"
               echo "::error::A CLI with no providers ran a workflow"
               exit 1

@@ -54,8 +54,6 @@ const CHAT_TRANSPORT = { outOfScope: 'chat-transport' } as const;
 const READS = { outOfScope: 'reads' } as const;
 /** #7808: starting a run moves onto the table; the chat dispatch's starts remain. */
 const RUN_START = { leftover: 7808 } as const;
-/** #7818: `archon workflow run` records its start through `runStart`. */
-const CLI_RUN_START = { leftover: 7818 } as const;
 const INTERNAL_ENGINE = { outOfScope: 'internal-engine' } as const;
 const EVENT_EMIT = { outOfScope: 'workflow-event-emit' } as const;
 /** #7843: `archon update` holds the install through the hold operations. */
@@ -98,14 +96,6 @@ export const operatorSurfacePaths: readonly OperatorSurfacePath[] = [
   { kind: 'writer', surface: 'server', name: 'deleteUserGithubToken', reason: INSTALL_CONFIG },
   { kind: 'writer', surface: 'server', name: 'subscribeWebPush', reason: INSTALL_CONFIG },
   { kind: 'writer', surface: 'server', name: 'deleteWebPushSubscription', reason: INSTALL_CONFIG },
-
-  // `workflow run` starts its run on the engine in this process, on the full host its route builds.
-  {
-    kind: 'import',
-    file: 'packages/cli/src/routes/workflow-run.ts',
-    module: 'packages/cli/src/utils/workflow-host.ts',
-    reason: CLI_RUN_START,
-  },
 
   // CLI writes, by writer.
   // Resolving who a CLI identity is creates its user on first sight, as a run start does.

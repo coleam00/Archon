@@ -398,7 +398,7 @@ test('a refused start names its item, its reason and what moves it on', () => {
   expect(provider).toContain('archon trigger inspect r-1');
   // It says how it clears: a step on the item, or its binding firing again.
   expect(provider).toContain(
-    'this clears when a step starts on item issue-1: archon workflow run build --item issue-1'
+    'this clears when a step starts on item issue-1: archon workflow run --workflow build --project <project> --item issue-1'
   );
   expect(provider).toContain('or when binding build fires again and starts it');
   // A start refused while mapping recorded none to start again, and the text says so.
@@ -444,7 +444,9 @@ test('a refused start names its item, its reason and what moves it on', () => {
   expect(linked.split('\n')).toContainEqual(
     expect.stringMatching(/^\s*caused by the end of run run-7 \(deliver\)$/)
   );
-  expect(linked).toContain('archon workflow run build --item issue-1');
+  expect(linked).toContain(
+    'archon workflow run --workflow build --project <project> --item issue-1'
+  );
   expect(linked).toContain("closing run run-7's stop does not clear this");
   // A start a run caused is retried from its receipt once its cause is fixed.
   expect(linked).toContain(
@@ -572,7 +574,7 @@ test('a stopped item names its stage and outcome, and its commands work from any
   expect(block).toContain('archon workflow runs --item-of run-9');
   // Each value one shell word, whatever it holds.
   expect(block).toContain(
-    "archon workflow run <workflow> --item 'release 1' --cwd '/srv/acme web'"
+    "archon workflow run --workflow <workflow> --project <project> --item 'release 1' --cwd '/srv/acme web'"
   );
   // Or the operator ends it, which is the other decision that closes it, naming its project.
   expect(block).toContain(
@@ -612,7 +614,9 @@ test('a stopped item names its stage and outcome, and its commands work from any
   ).join('\n');
   expect(failed).toContain('check failed: (exec_failed) no pr input given');
   expect(failed).toContain('archon workflow restart --run run-9');
-  expect(failed).toContain('archon workflow run check --supersedes run-9 --input');
+  expect(failed).toContain(
+    'archon workflow run --workflow check --project <project> --supersedes run-9 --input'
+  );
   // One that failed with an unknown outcome names the nodes and is resumed or abandoned: a
   // restart would not close it, and with no item there is no item to read.
   const { item: _item, ...withoutItem } = stopped;
@@ -651,7 +655,9 @@ test('a stopped item names its stage and outcome, and its commands work from any
   // A start refused onto a stop was caused by its run, so retry accepts it.
   expect(limited).toContain('archon trigger retry --receipt r-limit');
   expect(limited).toContain('3 of 3');
-  expect(limited).toContain("archon workflow run build --item 'release 1' --cwd '/srv/acme web'");
+  expect(limited).toContain(
+    "archon workflow run --workflow build --project <project> --item 'release 1' --cwd '/srv/acme web'"
+  );
 
   // A refused start says what was refused, never that nothing started: a sibling may have.
   const refusal = (bindingId: string) => ({
