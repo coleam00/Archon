@@ -275,6 +275,9 @@ integration(
     const run = await spawnCli(env, start);
     expect(run.code, run.output).toBe(0);
     const db = new Database(join(dirname(env.pluginsDir), 'archon.db'), { readonly: true });
+    // The run's detached executor may still hold its write lock after the follow exits; wait
+    // on it as Archon's own store does.
+    db.run('PRAGMA busy_timeout = 5000');
     const count = (): number =>
       db.query<{ n: number }, []>('SELECT count(*) as n FROM remote_agent_workflow_runs').get()
         ?.n ?? 0;
