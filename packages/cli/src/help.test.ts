@@ -704,6 +704,8 @@ Commands:
                              (--folder for a directory to run in place, with or without git)
   project rename --project <id|name> --name <name> [--data-file <path|->] [--json]
                              Rename a project; refused when another project has the name
+  project move --project <id|name> --path <path> [--data-file <path|->] [--json]
+                             Move a project to another checkout path; refused on a held checkout or a storage move
   project set --project <id|name> [--base-branch <name>] [--clear-base-branch] [--data-file <path|->] [--json]
                              Set a project's base branch (--base-branch), or follow the remote default (--clear-base-branch)
   project remove --project <id|name> [--force] [--data-file <path|->] [--json]

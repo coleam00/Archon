@@ -33,6 +33,10 @@ export const operatorHelp: HelpGroup = {
     ),
     operationEntry('projectRename', 'Rename a project; refused when another project has the name'),
     operationEntry(
+      'projectMove',
+      'Move a project to another checkout path; refused on a held checkout or a storage move'
+    ),
+    operationEntry(
       'projectSet',
       "Set a project's base branch (--base-branch), or follow the remote default (--clear-base-branch)"
     ),

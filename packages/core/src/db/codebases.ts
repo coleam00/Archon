@@ -34,7 +34,7 @@ import {
   readRemoteIdentities,
   type RemoteIdentityReader,
 } from '../services/registration-remote';
-import { getProjectLocations } from '../services/project-locations';
+import { projectLocationMove } from '../services/project-locations';
 
 function validateCodebase<T extends Pick<Codebase, 'name' | 'default_cwd'>>(row: T): T {
   assertAbsoluteDefaultCwd(row.default_cwd, row.name);
@@ -304,34 +304,32 @@ export async function updateCodebase(
 }
 
 /**
- * Re-root a row an older version stored with a relative `default_cwd`, keeping its ID and
- * history. Refused, with nothing written, when the replacement would move the project's
- * Archon storage or worktrees.
+ * Move a project to another checkout path, keeping its ID, kind and history: the one write of
+ * `default_cwd` for an operator's move (`projectMove`). It reads the raw row, so it also re-roots
+ * a row an older version stored with a relative path. Refused, with nothing written, when the
+ * replacement would move the project's Archon storage or worktrees. Where the path lands and who
+ * holds it is the caller's decision (`decideLocalProject`).
  */
-export async function repairCodebaseRegistration(
-  id: string,
-  replacement: Pick<Codebase, 'default_cwd' | 'kind'>
-): Promise<void> {
+export async function moveCodebase(id: string, defaultCwd: string): Promise<void> {
   const result = await pool.query<Codebase>('SELECT * FROM remote_agent_codebases WHERE id = $1', [
     id,
   ]);
   const current = result.rows[0];
   if (!current) throw new CodebaseNotFoundError(id);
-  assertAbsoluteDefaultCwd(replacement.default_cwd, current.name);
-  const currentPaths = await getProjectLocations(current);
-  const replacementPaths = await getProjectLocations({ ...current, ...replacement });
-  const moved = currentPaths.findIndex((path, i) => path !== replacementPaths[i]);
-  if (moved !== -1 || currentPaths.length !== replacementPaths.length) {
-    throw new Error(
-      `Repairing "${current.name}" would move its Archon storage (worktrees, state, logs, artifacts). ` +
-        'Nothing was changed; use a replacement path and kind that keep the same storage location.'
+  assertAbsoluteDefaultCwd(defaultCwd, current.name);
+  const moved = await projectLocationMove(current, { ...current, default_cwd: defaultCwd });
+  if (moved)
+    throw new CodebaseStorageIdentityChangeError(
+      current.name,
+      `moving "${current.name}" to ${defaultCwd}`,
+      moved
     );
-  }
   const updated = await pool.query(
-    `UPDATE remote_agent_codebases SET default_cwd = $1, kind = $2, updated_at = ${getDialect().now()} WHERE id = $3`,
-    [replacement.default_cwd, replacement.kind, id]
+    `UPDATE remote_agent_codebases SET default_cwd = $1, updated_at = ${getDialect().now()} WHERE id = $2`,
+    [defaultCwd, id]
   );
   if ((updated.rowCount ?? 0) === 0) throw new CodebaseNotFoundError(id);
+  getLog().info({ codebaseId: id, from: current.default_cwd, to: defaultCwd }, 'db.codebase_moved');
 }
 
 export class CodebaseNameTakenError extends Error {
@@ -341,17 +339,18 @@ export class CodebaseNameTakenError extends Error {
   }
 }
 
+/** A rename or move refused because it would move the project's managed locations. */
 export class CodebaseStorageIdentityChangeError extends Error {
   constructor(
     public codebaseName: string,
-    public requestedName: string,
-    public currentPath: string,
-    public requestedPath: string
+    /** The change refused, as a phrase: `renaming "a" to "b"`, `moving "a" to /p`. */
+    change: string,
+    location: { from: string; to: string }
   ) {
     super(
-      `Renaming "${codebaseName}" to "${requestedName}" would move its Archon storage ` +
-        `(worktrees, state, logs, artifacts) from ${currentPath} to ${requestedPath}. ` +
-        'Choose a name that keeps the same storage location.'
+      `${change[0].toUpperCase()}${change.slice(1)} would move its Archon storage ` +
+        `(worktrees, state, logs, artifacts) from ${location.from} to ${location.to}. ` +
+        'Nothing was changed; keep a name and path that keep the same storage location.'
     );
     this.name = 'CodebaseStorageIdentityChangeError';
   }
@@ -380,17 +379,13 @@ export async function renameCodebase(id: string, name: string): Promise<Codebase
   if (!current) throw new CodebaseNotFoundError(id);
   if (current.name === name) return current;
 
-  const currentPaths = await getProjectLocations(current);
-  const requestedPaths = await getProjectLocations({ ...current, name });
-  const moved = currentPaths.findIndex((path, i) => path !== requestedPaths[i]);
-  if (moved !== -1) {
+  const moved = await projectLocationMove(current, { ...current, name });
+  if (moved)
     throw new CodebaseStorageIdentityChangeError(
       current.name,
-      name,
-      currentPaths[moved],
-      requestedPaths[moved]
+      `renaming "${current.name}" to "${name}"`,
+      moved
     );
-  }
 
   await getDatabase().withTransaction(async query => {
     if (getDatabaseType() === 'postgresql') {

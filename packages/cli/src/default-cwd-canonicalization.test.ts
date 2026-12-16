@@ -31,8 +31,8 @@ const repoRoot = join(import.meta.dir, '..', '..', '..');
 const CANONICALIZING_SITES = [
   // registerFolder — the CLI `workflow run --folder` and HTTP writer.
   'packages/core/src/handlers/clone.ts',
-  // /update-project — the chat writer.
-  'packages/core/src/orchestrator/project-commands.ts',
+  // projectMove — the operation that moves a project to another path.
+  'packages/core/src/operations/project-operations.ts',
   // The pre-dispatch project gate — the reader that decides whether a command
   // may run at all in a non-git directory.
   'packages/cli/src/run-cli.ts',

@@ -255,6 +255,7 @@ A caller who may not is refused with `not_permitted` and nothing is written (for
 | `waitSignal` | `archon workflow signal` | `POST /api/wait/signal` | The run's starter or an admin |
 | `projectAdd` | `archon project add` | `POST /api/project/add` | Admin only |
 | `projectRename` | `archon project rename` | `POST /api/project/rename` | Admin only |
+| `projectMove` | `archon project move` | `POST /api/project/move` | Admin only |
 | `projectSet` | `archon project set` | `POST /api/project/set` | Admin only |
 | `projectRemove` | `archon project remove` | `POST /api/project/remove` | Admin only |
 | `isolationList` | `archon isolation list` | `GET /api/isolation/list` | Anyone who reaches the install |

@@ -1,11 +1,7 @@
 /**
- * Chat project commands: /update-project, /remove-project, /setproject and
- * /detach-project. Update is the chat writer of `default_cwd`; a project is
- * registered through the `projectAdd` operation.
+ * Chat project commands: /remove-project, /setproject and /detach-project. A project is
+ * registered and moved through the `projectAdd` and `projectMove` operations.
  */
-import { existsSync } from 'fs';
-import { isAbsolute } from 'node:path';
-import { canonicalPath } from '@archon/paths/canonical-path';
 import type { IPlatformAdapter, Conversation } from '../types';
 import * as db from '../db/conversations';
 import * as codebaseDb from '../db/codebases';
@@ -15,8 +11,6 @@ import { adminOnlyRefusal } from '../operations/operation';
 import { operatorDeclarations } from '../operations/operator-declarations';
 import { adminMay, UserLookupFailedError, type RunActor } from '../operations/run-authorization';
 import * as userDb from '../db/users';
-import { decideLocalProject } from '../handlers/register-local-project';
-import { toError } from '../utils/error';
 import { getLog } from './agent-log';
 import { parseSlashCommand } from '../utils/command-args';
 import { resolveProjectReference } from '../services/project-reference';
@@ -29,111 +23,13 @@ import { chatWriters } from './chat-writers';
 export const REGISTER_PROJECT_HINT =
   'ask the assistant to register its directory, or run `archon project add --path <dir>`';
 
-/** The refusal /update-project and /remove-project give for a name more than one project shares. */
+/** The refusal /remove-project gives for a name more than one project shares. */
 function ambiguousRegistration(
   projectName: string,
-  candidates: readonly { id: string; stored_default_cwd: string }[],
-  usage: string
+  candidates: readonly { id: string; stored_default_cwd: string }[]
 ): string {
   const lines = candidates.map(c => `  - ${c.id} (${c.stored_default_cwd})`).join('\n');
-  return `Project name "${projectName}" is shared by more than one project:\n${lines}\nName one by id: ${usage}`;
-}
-
-/**
- * Handle /update-project command.
- * Updates the path for an existing registered project.
- */
-export async function handleUpdateProject(message: string): Promise<string> {
-  const { args } = parseSlashCommand(message);
-  if (args.length < 2) {
-    return 'Usage: /update-project <id|name> <new-path>';
-  }
-
-  const [projectName, ...pathParts] = args;
-  const suppliedPath = pathParts.join(' ');
-
-  // A repointed project has to land on the same canonical form the lookups ask
-  // for, exactly like a freshly registered one — storing the raw argument here
-  // wrote a `default_cwd` no reader could match (#2927). Canonicalize before
-  // validating, so the path checked is the path stored and a chat-supplied
-  // `~/work` resolves (chat input gets no shell expansion).
-  const newPath = await canonicalPath(suppliedPath);
-
-  if (!existsSync(newPath)) {
-    return `Path does not exist: ${newPath}`;
-  }
-
-  const reference = resolveProjectReference(
-    await codebaseDb.listCodebaseRegistrations(),
-    projectName
-  );
-  if (reference.kind === 'not_found')
-    return `Project "${projectName}" not found. To register it, ${REGISTER_PROJECT_HINT}.`;
-  if (reference.kind === 'ambiguous')
-    return ambiguousRegistration(
-      projectName,
-      reference.candidates,
-      '/update-project <id> <new-path>'
-    );
-  const codebase = reference.project;
-  if (!isAbsolute(codebase.stored_default_cwd)) return repairLegacyRegistration(codebase, newPath);
-
-  try {
-    await chatWriters.updateProject(codebase, { default_cwd: newPath });
-  } catch (err) {
-    getLog().warn({ err: err as Error, codebaseId: codebase.id, newPath }, 'project.update_failed');
-    // Row gone (deleted between the fetch above and the UPDATE) is the only
-    // case where "removed" is the honest answer; anything else is an
-    // operational DB failure and should say so instead of blaming data state.
-    if (err instanceof codebaseDb.CodebaseNotFoundError) {
-      return `Project "${codebase.name}" could not be updated — it appears to have been removed. To register it again, ${REGISTER_PROJECT_HINT}.`;
-    }
-    return `Project "${codebase.name}" could not be updated — database error. Please try again.`;
-  }
-  getLog().info(
-    { name: codebase.name, oldPath: codebase.stored_default_cwd, newPath, id: codebase.id },
-    'project.update_completed'
-  );
-  return `Project "${codebase.name}" updated.\nOld path: ${codebase.stored_default_cwd}\nNew path: ${newPath}`;
-}
-
-/**
- * Re-root a row an older version stored with a relative path, keeping its kind. The
- * destination goes through registration's own decision, so a repair never puts a second
- * project on a checkout another project already holds, and the write refuses a path that
- * would move the project's Archon storage or worktrees.
- */
-async function repairLegacyRegistration(
-  codebase: codebaseDb.CodebaseRegistration,
-  path: string
-): Promise<string> {
-  const { name } = codebase;
-  try {
-    const decision = await decideLocalProject(codebaseDb, path, {
-      folder: codebase.kind === 'folder',
-      mode: 'write',
-    });
-    if (decision.kind === 'not_a_repository')
-      return `Not a git repository: ${decision.path}. "${name}" is a repository project; nothing was changed.`;
-    if (decision.kind === 'held')
-      return (
-        `Project "${decision.codebase.name}" already holds ${decision.codebase.default_cwd}, so "${name}" was not moved there. ` +
-        `Remove one of the two projects, or point "${name}" at a path no project holds.`
-      );
-    const { target } = decision;
-    await chatWriters.repairProjectRegistration(codebase.id, {
-      default_cwd: target.path,
-      kind: target.kind,
-    });
-    getLog().info(
-      { name, oldPath: codebase.stored_default_cwd, newPath: target.path, id: codebase.id },
-      'project.repair_completed'
-    );
-    return `Project "${name}" repaired.\nOld path: ${codebase.stored_default_cwd}\nNew path: ${target.path}`;
-  } catch (error) {
-    getLog().warn({ err: toError(error), codebaseId: codebase.id, path }, 'project.repair_failed');
-    return `Could not repair "${name}": ${toError(error).message}`;
-  }
+  return `Project name "${projectName}" is shared by more than one project:\n${lines}\nName one by id: /remove-project <id>`;
 }
 
 /**
@@ -162,7 +58,7 @@ export async function handleRemoveProject(message: string, actor: RunActor): Pro
   );
   if (reference.kind === 'not_found') return `Project "${projectName}" not found.`;
   if (reference.kind === 'ambiguous')
-    return ambiguousRegistration(projectName, reference.candidates, '/remove-project <id>');
+    return ambiguousRegistration(projectName, reference.candidates);
   const codebase = reference.project;
 
   try {

@@ -168,8 +168,8 @@ describe('provider cwd resolution', () => {
       expect(mockSendQuery).not.toHaveBeenCalled();
       const sent = (platform.sendMessage as ReturnType<typeof mock>).mock.calls[0][1] as string;
       expect(sent).toContain('/repos/test-repo');
-      // /update-project validates the new path and repairs the registration.
-      expect(sent).toContain('/update-project');
+      // projectMove validates the new path and repairs the registration.
+      expect(sent).toContain('projectMove');
       expect(sent).toContain('/setproject');
     });
 
@@ -189,7 +189,7 @@ describe('provider cwd resolution', () => {
       });
 
       const sent = (platform.sendMessage as ReturnType<typeof mock>).mock.calls[0][1] as string;
-      expect(sent).toContain('/update-project "codebase-1" <new-path>');
+      expect(sent).toContain('archon project move --project "codebase-1" --path "<new-path>"');
     });
 
     test('writes no user row when it refuses, so none is left unpaired', async () => {
@@ -251,9 +251,9 @@ describe('provider cwd resolution', () => {
       expect(sent).toContain('working directory no longer exists');
       // This guard's own message signature — nothing else emits that sentence, so
       // it cannot false-alarm. Deliberately NOT also asserting the absence of
-      // `/update-project`: the guard above offers `/setproject` and never that, so the two strings always co-occur and it
+      // `projectMove`: the guard above offers `/setproject` and never that, so the two strings always co-occur and it
       // would add no detection — while breaking this test if anyone ever adds
-      // `/update-project` to that message, an edit that has nothing to do with
+      // `projectMove` to that message, an edit that has nothing to do with
       // this guard.
       expect(sent).not.toContain('project directory no longer exists');
     });
