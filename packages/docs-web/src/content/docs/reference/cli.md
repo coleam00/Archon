@@ -4756,7 +4756,7 @@ archon hold set --project archon                  # none in one project
 archon hold set --project archon --item WO-12     # none on an item, or on any item part_of it
 archon hold allow --project sasha                 # sasha starts despite the install hold
 archon hold withdraw [--project <p> [--item <k>]] [--set-id <id>]  # remove what that scope has set
-archon hold list                                  # every hold and allow
+archon hold list                                  # every hold, with its set id, and every allow
 ```
 
 Each is an operator operation: the CLI, `POST /api/hold/set`, `/allow`, `/withdraw` and `GET /api/hold/list` ([API](/reference/api/#attention-queue)) run the same one, with the same results and refusals.
@@ -4766,10 +4766,10 @@ Each is an operator operation: the CLI, `POST /api/hold/set`, `/allow`, `/withdr
 | `--project <id\|name\|key>` | The registered project to hold, allow or withdraw, by its codebase id, its name, or its project key (the key a hold names it by). Without it, `set` and `withdraw` act on the install; `allow` requires it, since nothing is broader than the install |
 | `--item <key>` | With `--project`: the item in that project. Its hold covers every item `part_of` it through active links, at any depth, as [priority](#item) is inherited. An item nothing has named yet is written by `set` or `allow`, so a work order can be held before its members have runs |
 | `--reason <text>` | Why, recorded with a `set` or `allow` and shown wherever the hold is read |
-| `--set-id <id>` | `withdraw` only: withdraw the scope's hold only while it is the set `hold set` returned as `setId`. A hold withdrawn or set again since then is left as it is and refused as `nothing_to_withdraw` |
+| `--set-id <id>` | `withdraw` only: withdraw the scope's hold only while its set id is this one: the `setId` that `hold list` and `hold set --json` show for the set in place. A hold withdrawn or set again since then is left as it is and refused as `nothing_to_withdraw` |
 | `--data-file <path\|->` | Instead of the flags: `{ project?, item?, reason? }` as JSON (`{ project?, item?, setId? }` for `withdraw`), from a file or stdin |
 | `--as <name>` | The name a `set` or `allow` records as who set it |
-| `--json` | `{ ok: true, ... }` with the result beside `ok`: `set` gives `{ hold, alreadySet, setId }`, where `setId` names this set of the hold (null for an install hold an older version set); `allow` gives `{ allows, alreadySet, stillHeld, waitingHosts, drainedHosts, failures, undrainedHosts }`; `withdraw` gives `{ withdrawn: "hold", hold, allows, ... }` or `{ withdrawn: "allow", allows, ... }`, each with `stillHeld`, `waitingHosts`, `drainedHosts`, `failures` and `undrainedHosts`; `list` gives `{ holds, allows }` |
+| `--json` | `{ ok: true, ... }` with the result beside `ok`: `set` gives `{ hold, alreadySet }`; `allow` gives `{ allows, alreadySet, stillHeld, waitingHosts, drainedHosts, failures, undrainedHosts }`; `withdraw` gives `{ withdrawn: "hold", hold, allows, ... }` or `{ withdrawn: "allow", allows, ... }`, each with `stillHeld`, `waitingHosts`, `drainedHosts`, `failures` and `undrainedHosts`; `list` gives `{ holds, allows }`. Every hold, wherever it appears, carries `setId`, which names that set of it (null for an install hold an older version set); `hold list` without `--json` prints it as `set <id>` |
 
 A refusal exits 2 and, with `--json`, prints `{ ok: false, refusal: { code, message, ... } }`: `unknown_project` (no registered project matches `--project`), `project_ambiguous` (a name or project key two projects share, as every item operation refuses it; `candidates` lists each `{ id, name }`, to name one by ID), `allowed`, `held` and `not_held` (below), `nothing_to_withdraw` (the scope has no hold and no allow, or with `--set-id`, its hold is not that set), and `input_invalid` (an `--item` without `--project`, an item key over 200 characters, an `allow` without `--project`, or a `--data-file` key it does not take). Without `--json` a refusal prints `Error: <message>`. `hold allow` with no flags is a usage error instead: it exits 1 and prints what is missing followed by the command's usage. `not_permitted` is refused only over HTTP, to a caller who is neither the operator nor an admin. `--chat-project-id` does not apply: a hold's scope is its `--project` and `--item`.
 

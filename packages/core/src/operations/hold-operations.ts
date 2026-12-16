@@ -227,15 +227,7 @@ export const setHoldInputSchema = z
     reason: z.string().optional(),
   })
   .refine(itemHasProject, ITEM_NEEDS_PROJECT);
-/**
- * `setId` names this set of the hold: a withdrawal that passes it removes the hold only while
- * it is still that set. Null for an install hold an older binary set.
- */
-export const setHoldResultSchema = z.object({
-  hold: holdSchema,
-  alreadySet: z.boolean(),
-  setId: z.string().nullable(),
-});
+export const setHoldResultSchema = z.object({ hold: holdSchema, alreadySet: z.boolean() });
 
 /** Hold new runs on the scope; a hold already set is kept as it was (`alreadySet`). */
 const holdSet = operation(operatorDeclarations.holdSet, {
@@ -249,12 +241,12 @@ const holdSet = operation(operatorDeclarations.holdSet, {
     const resolved = await holdTarget(deps, input);
     if (!resolved.ok) return resolved;
     try {
-      const { hold, alreadySet, setId } = await deps.holds.store.setHold({
+      const { hold, alreadySet } = await deps.holds.store.setHold({
         target: resolved.target,
         setBy: recordedActorName(actor, via),
         reason: input.reason ?? null,
       });
-      return { ok: true, result: { hold, alreadySet, setId } };
+      return { ok: true, result: { hold, alreadySet } };
     } catch (error) {
       if (error instanceof HoldRefusedError && error.code === 'allowed')
         return refuse({ code: 'allowed', message: error.message });
@@ -318,9 +310,7 @@ export const withdrawHoldInputSchema = z
       .string()
       .min(1)
       .optional()
-      .describe(
-        "Withdraw only the scope's hold, and only while it is the set holdSet returned as setId"
-      ),
+      .describe("Withdraw only the scope's hold, and only while its setId is this one"),
   })
   .refine(itemHasProject, ITEM_NEEDS_PROJECT);
 

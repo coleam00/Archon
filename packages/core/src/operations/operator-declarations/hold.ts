@@ -69,7 +69,7 @@ export const holdDeclarations = declareOperations({
           kind: 'string',
           value: '<id>',
           description:
-            'Withdraw only the hold, and only while it is the set `hold set` returned as setId',
+            'Withdraw only the hold, and only while its setId, as `hold list` shows it, is this one',
         },
       },
       noProjectScope: HOLD_SCOPE,

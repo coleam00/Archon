@@ -42,6 +42,7 @@ export function holdConformance(host: ConformanceHost): void {
       setBy: expect.any(String),
       setAt: expect.any(String),
       reason,
+      setId: expect.any(String),
     });
 
     /** The conformance project's key, as a hold on it names it. */
@@ -100,11 +101,11 @@ export function holdConformance(host: ConformanceHost): void {
       const install = held({ scope: 'install' }, 'maintenance');
       expect(await call('holdSet', { reason: 'maintenance' })).toEqual({
         ok: true,
-        result: { hold: install, alreadySet: false, setId: expect.any(String) },
+        result: { hold: install, alreadySet: false },
       });
       expect(await call('holdSet', {})).toEqual({
         ok: true,
-        result: { hold: install, alreadySet: true, setId: expect.any(String) },
+        result: { hold: install, alreadySet: true },
       });
       expect(await call('holdList', {})).toEqual({
         ok: true,
@@ -127,13 +128,17 @@ export function holdConformance(host: ConformanceHost): void {
       expect(await call('holdList', {})).toEqual({ ok: true, result: { holds: [], allows: [] } });
     });
 
-    test('a withdrawal that names a set id withdraws the hold only while it is that set', async () => {
+    test('a withdrawal that names the set id hold list shows withdraws the hold only while it is that set', async () => {
       const set = await call('holdSet', { reason: 'maintenance' });
       if (!set.ok) throw new Error(`the install hold was refused: ${set.refusal.code}`);
-      const { setId } = set.result as { setId: string };
+      const { setId } = (set.result as { hold: { setId: string } }).hold;
       expect(await call('holdSet', {})).toMatchObject({
         ok: true,
-        result: { alreadySet: true, setId },
+        result: { alreadySet: true, hold: { setId } },
+      });
+      expect(await call('holdList', {})).toMatchObject({
+        ok: true,
+        result: { holds: [{ target: { scope: 'install' }, setId }] },
       });
 
       expect(await call('holdWithdraw', { setId: `${setId}-other` })).toEqual(
@@ -154,11 +159,11 @@ export function holdConformance(host: ConformanceHost): void {
       const project = held({ scope: 'project', projectKey: key });
       expect(await call('holdSet', { project: 'conformance' })).toEqual({
         ok: true,
-        result: { hold: project, alreadySet: false, setId: expect.any(String) },
+        result: { hold: project, alreadySet: false },
       });
       expect(await call('holdSet', { project: host.codebaseId })).toEqual({
         ok: true,
-        result: { hold: project, alreadySet: true, setId: expect.any(String) },
+        result: { hold: project, alreadySet: true },
       });
       expect(await call('holdWithdraw', { project: key })).toMatchObject({
         ok: true,
@@ -176,7 +181,7 @@ export function holdConformance(host: ConformanceHost): void {
       const set = await call('holdSet', { project: 'conformance', item: 'hold-item' });
       expect(set).toEqual({
         ok: true,
-        result: { hold: item, alreadySet: false, setId: expect.any(String) },
+        result: { hold: item, alreadySet: false },
       });
       const itemHold = (set as { result: { hold: { id: string } } }).result.hold;
 

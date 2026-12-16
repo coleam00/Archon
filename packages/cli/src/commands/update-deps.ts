@@ -144,9 +144,10 @@ export async function connectUpdateDeps(
           'cli'
         );
         if (!outcome.ok) throw new Error(outcome.refusal.message);
-        const { hold, alreadySet, setId } = outcome.result;
+        const { hold, alreadySet } = outcome.result;
         if (alreadySet) return { hold: installHold(hold), alreadySet };
         // This binary wrote the row just now, with a set id.
+        const { setId } = hold;
         if (setId === null) throw new Error('The install hold was set without a set id.');
         return { hold: installHold(hold), alreadySet, setId };
       },
