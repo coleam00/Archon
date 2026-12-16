@@ -147,6 +147,7 @@ const REFUSAL_REASONS: Record<BindingRefusalReason, string> = {
   file_setting_missing: 'a pack file setting it reads names no file',
   workflow_unknown: 'its workflow is not in the project or does not load',
   inputs_missing: 'a required input has no value',
+  container_unavailable: 'it runs in a container, which this host cannot run',
   run_as_user_failed: "the binding's run-as user could not be found or read",
   run_configuration_failed: "the item's or the binding's run configuration could not be read",
   launch_preparation_failed: 'preparing its launch failed',

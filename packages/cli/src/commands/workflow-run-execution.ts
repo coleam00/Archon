@@ -21,11 +21,8 @@ import {
 import { cliResumeRefusalError, getLog } from './workflow-shared';
 import { type OpenToolCalls, presentRunResult, workflowEventLine } from './workflow-run-output';
 import { maybePrintTierNotice } from './workflow-run-preflight';
-import {
-  destroyRunContainer,
-  readUnresolvedWriteback,
-  warnPreservedContainer,
-} from './workflow-isolation';
+import { readUnresolvedWriteback } from '@archon/core/workflows/run-container';
+import { destroyRunContainer, warnPreservedContainer } from './workflow-isolation';
 import type { PendingWaitContinuation } from './workflow-wait-continuation';
 import {
   defersContainerResume,

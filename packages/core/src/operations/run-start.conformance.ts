@@ -229,6 +229,23 @@ export function runStartConformance(host: ConformanceHost): void {
       );
     });
 
+    test('a container asked of a git project reaches the drain, which refuses it', async () => {
+      await project();
+      const outcome = await call('runStart', {
+        workflow: WORKFLOW,
+        project: PROJECT,
+        inputs: { note: 'x' },
+        container: true,
+      });
+      expect(outcome).toEqual(
+        refused('refused', {
+          receiptId: expect.any(String),
+          reason: expect.stringContaining('Container isolation is for folder projects'),
+          refusal: expect.objectContaining({ reason: 'launch_preparation_failed' }),
+        })
+      );
+    });
+
     test('a continuation that cannot be taken, and a config run that names nothing, are refused', async () => {
       await project();
       const workflow = WORKFLOW;
@@ -246,6 +263,7 @@ export function runStartConformance(host: ConformanceHost): void {
       for (const input of [
         { workflow, project: PROJECT, branch: 'b', noWorktree: true },
         { workflow, project: PROJECT, adopt: 'a', supersedes: 'b' },
+        { workflow, project: PROJECT, branch: 'b', container: true },
         { workflow, project: PROJECT, config: { configPath: '/etc/passwd' } },
         { workflow, project: PROJECT, model: { '@': 'x' } },
         { project: PROJECT },

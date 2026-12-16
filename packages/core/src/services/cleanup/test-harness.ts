@@ -243,6 +243,7 @@ const { handoffHolder, runHolder } = await import('@archon/isolation/types');
 mock.module('@archon/isolation', () => ({
   IsolationFailure,
   checkWorktreeStartable: mock(async () => undefined),
+  dockerPreflight: mock(async () => undefined),
   readWorktreeBaseBranch: () => undefined,
   generatedTaskBranch,
   validateWorktreeConfig,

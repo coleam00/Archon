@@ -1,14 +1,23 @@
-import { describe, expect, test } from 'bun:test';
+import { describe, expect, spyOn, test } from 'bun:test';
 import { mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import type { ContainerBackend } from '@archon/isolation';
 import type { IsolationEnvironmentRow } from '@archon/isolation/types';
 import { trackTempRoots } from '@archon/paths/test-utils';
 import type { ResolvedWorkflow } from '@archon/workflows/schemas/workflow';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import type { Codebase } from '../schemas/codebase';
 import type { WorkflowHost } from './host-store';
-import { executionLane, executionLaneOptions, handoffIsolation } from './resource-start-lanes';
+import {
+  assertLaneStartable,
+  bindingIsolation,
+  executionLane,
+  executionLaneOptions,
+  handoffIsolation,
+} from './resource-start-lanes';
+
+const isolation = await import('@archon/isolation');
 
 const track = trackTempRoots();
 
@@ -49,12 +58,12 @@ function git(cwd: string, ...args: string[]): string {
 describe('what a lane tells the engine about its checkout', () => {
   test('a worktree lane, a handed-on one included, names its registered environment', () => {
     expect(
-      executionLaneOptions({ cwd: '/wt/build', envId: 'env-1', resolvedBaseBranch: 'dev' })
+      executionLaneOptions({ cwd: '/wt/build', envId: 'env-1', resolvedBaseBranch: 'dev' }, {})
     ).toEqual({ ownedWorktree: undefined, worktreeEnvId: 'env-1', resolvedBaseBranch: 'dev' });
   });
 
   test('an in-place lane names none', () => {
-    expect(executionLaneOptions({ cwd: '/repo' }).worktreeEnvId).toBeUndefined();
+    expect(executionLaneOptions({ cwd: '/repo' }, {}).worktreeEnvId).toBeUndefined();
   });
 });
 
@@ -116,6 +125,7 @@ describe('a continue hand-off', () => {
         id: 'started-run',
         workflow_name: 'build',
         user_id: null,
+        files_retired_at: null,
         metadata: { checkout_handoff: { ...handoff, lane: 'continue' } },
       },
       lane: { kind: 'worktree', branch: handoff.branch },
@@ -168,6 +178,7 @@ describe("a start on a pull request's head", () => {
           id: 'inspect-run',
           workflow_name: 'inspect',
           user_id: null,
+          files_retired_at: null,
           metadata: { pr_head: prHead },
         },
         lane: { kind: 'worktree', fromBranch: read },
@@ -184,5 +195,78 @@ describe("a start on a pull request's head", () => {
       if (previousHome === undefined) delete process.env.ARCHON_HOME;
       else process.env.ARCHON_HOME = previousHome;
     }
+  });
+});
+
+describe('the lane a binding start is prepared with', () => {
+  const FOLDER = { kind: 'folder', name: 'ops', default_cwd: '/ops' } as Codebase;
+  const lane = async (
+    container: boolean | undefined,
+    target: ResolvedWorkflow,
+    codebase: Codebase,
+    config: object = {}
+  ) => {
+    const preflight = spyOn(isolation, 'dockerPreflight').mockResolvedValue(undefined);
+    try {
+      const host = { deps: { loadConfig: async () => config } } as unknown as WorkflowHost;
+      const intent = {
+        launch: { isolation: { kind: 'default' as const } },
+        startOverrides: container === undefined ? {} : { container },
+      } as Parameters<typeof bindingIsolation>[1];
+      return await bindingIsolation(host, intent, target, codebase);
+    } finally {
+      preflight.mockRestore();
+    }
+  };
+  const configOn = { container: { enabled: true } };
+
+  test.each([
+    ["the start's choice", true, workflow({}), {}],
+    ["the workflow's container.enabled", undefined, workflow({ container: { enabled: true } }), {}],
+    ["the config's container.enabled", undefined, workflow({}), configOn],
+  ])('a folder project runs in a container on %s', async (_label, override, target, config) => {
+    expect(await lane(override, target, FOLDER, config)).toEqual({ kind: 'container' });
+  });
+
+  test("the start's own false keeps it on the host over the config", async () => {
+    expect(await lane(false, workflow({}), FOLDER, configOn)).toEqual({ kind: 'in-place' });
+  });
+
+  test('a git project refuses an explicit container and ignores its container config', async () => {
+    await expect(lane(true, workflow({}), REPO)).rejects.toThrow(
+      'Container isolation is for folder projects'
+    );
+  });
+
+  test('a container lane this host cannot run is refused before admission', async () => {
+    const preflight = spyOn(isolation, 'dockerPreflight').mockRejectedValue(
+      new isolation.IsolationFailure('docker_unreachable', 'Cannot connect to the Docker daemon.')
+    );
+    try {
+      await expect(
+        assertLaneStartable({ kind: 'container' }, FOLDER, { container: { image: 'mine:1' } })
+      ).rejects.toThrow('Cannot connect to the Docker daemon.');
+      expect(preflight).toHaveBeenCalledWith('mine:1');
+    } finally {
+      preflight.mockRestore();
+    }
+  });
+
+  test('a container lane gives the engine its container, and no worktree', () => {
+    const backend = {} as ContainerBackend;
+    const options = executionLaneOptions(
+      {
+        cwd: '/ops',
+        container: {
+          backend,
+          envId: 'env-1',
+          execContext: { kind: 'container', containerName: 'c', cwd: '/ops' } as never,
+        },
+      },
+      workflow({ container: { write_back: 'auto' } })
+    );
+    expect(options.worktreeEnvId).toBeUndefined();
+    expect(options.container).toEqual({ envId: 'env-1', writeBack: 'auto', backend });
+    expect(options.execContext).toMatchObject({ kind: 'container' });
   });
 });
