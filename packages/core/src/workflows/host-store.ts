@@ -66,6 +66,30 @@ export interface IWorkflowHostStore {
   };
 }
 
+/**
+ * The host records as a reader holds them: per namespace, the methods that only read, so a
+ * holder (the server's routes and its Web hosting) cannot call a write. Each method is here
+ * because its implementation writes nothing, not because of its name
+ * (`findOrCreateUserByPlatformIdentity` writes). The store's half is `WorkflowStoreReader`.
+ */
+export interface WorkflowHostRecordsReader {
+  codebases: Pick<
+    IWorkflowHostStore['codebases'],
+    | 'getCodebase'
+    | 'findCodebaseByDefaultCwd'
+    | 'findCodebaseByPathPrefix'
+    | 'findCodebaseByRepoUrl'
+    | 'listCodebases'
+    | 'getCodebaseCommands'
+  >;
+  users: Pick<IWorkflowHostStore['users'], 'getUserById' | 'findUserByPlatformIdentity'>;
+  conversations: Pick<IWorkflowHostStore['conversations'], 'getConversationById'>;
+  isolation: Pick<
+    IWorkflowHostStore['isolation'],
+    'getById' | 'listActive' | 'listByCodebase' | 'findLatestByCodebaseAndWorkingPath'
+  >;
+}
+
 /** One workflow host: the engine, operations, queries and termination share `deps.store`. */
 export interface WorkflowHost {
   deps: Omit<WorkflowDeps, 'loadConfig'> & { loadConfig: (cwd: string) => Promise<MergedConfig> };

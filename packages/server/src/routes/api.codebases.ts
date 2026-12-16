@@ -1,6 +1,5 @@
 import { type OpenAPIHono, createRoute, type z } from '@hono/zod-openapi';
 import {
-  cloneRepository,
   type CloneOptions,
   inspectProjectBaseBranch,
   ProjectRegistrationError,
@@ -14,7 +13,6 @@ import { remoteIdentity } from '@archon/core/services/project-registration-ident
 import {
   inspectLocalProject,
   ProjectKindDetectionError,
-  registerLocalProject,
   type LocalProjectRegistration,
 } from '@archon/core/handlers/register-local-project';
 import { ConfiguredBaseBranchNotFoundError } from '@archon/git';
@@ -26,6 +24,7 @@ import {
   jsonError,
   openApiRouteRegistrar,
 } from './api-route-kit';
+import { routeWriters } from '../services/route-writers';
 import { toApiCodebase } from './api-serializers';
 import {
   codebaseListResponseSchema,
@@ -218,10 +217,10 @@ async function registerRequestedProject(
   if ('url' in body) {
     return {
       status: 'registered',
-      result: await cloneRepository(body.url, { ...registration, baseBranch }),
+      result: await routeWriters.cloneProject(body.url, { ...registration, baseBranch }),
     };
   }
-  return registerLocalProject(codebaseDb, { path: body.path, folder: body.folder, baseBranch });
+  return routeWriters.registerLocalProject({ path: body.path, folder: body.folder, baseBranch });
 }
 
 export function registerCodebaseRoutes(
@@ -363,7 +362,7 @@ export function registerCodebaseRoutes(
     const id = c.req.param('id') ?? '';
     const { name } = getValidatedBody(c, renameCodebaseBodySchema);
     try {
-      return c.json(toApiCodebase(await codebaseDb.renameCodebase(id, name)), 200);
+      return c.json(toApiCodebase(await routeWriters.renameProject(id, name)), 200);
     } catch (error) {
       if (error instanceof codebaseDb.CodebaseNotFoundError) {
         return apiError(c, 404, 'Codebase not found');
@@ -400,7 +399,7 @@ export function registerCodebaseRoutes(
       const body = getValidatedBody(c, setEnvVarBodySchema);
       const codebase = await codebaseDb.getCodebase(id);
       if (!codebase) return apiError(c, 404, 'Codebase not found');
-      await envVarDb.setCodebaseEnvVar(id, body.key, body.value);
+      await routeWriters.setProjectEnvVar(id, body.key, body.value);
       return c.json({ success: true });
     } catch (error) {
       getLog().error({ err: error, codebaseId: id }, 'set_env_var_failed');
@@ -415,7 +414,7 @@ export function registerCodebaseRoutes(
     try {
       const codebase = await codebaseDb.getCodebase(id);
       if (!codebase) return apiError(c, 404, 'Codebase not found');
-      await envVarDb.deleteCodebaseEnvVar(id, key);
+      await routeWriters.deleteProjectEnvVar(id, key);
       return c.json({ success: true });
     } catch (error) {
       getLog().error({ err: error, codebaseId: id, key }, 'delete_env_var_failed');

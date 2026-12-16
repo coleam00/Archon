@@ -20,7 +20,10 @@ import {
   type QueuedStartDrain,
 } from '@archon/core/operations/queued-start-drain';
 import type { RunOperationDeps } from '@archon/core/operations/run-operations';
-import { homeBackupInstall, type HomeBackupDeps } from '@archon/core/operations/home-backup';
+import {
+  homeBackupInstall,
+  type HomeBackupDeps,
+} from '@archon/core/operations/home-backup-install';
 import {
   depsOf,
   invokeOperation,
@@ -42,7 +45,7 @@ import {
   type OperatorOperationName,
   type OperatorOperations,
 } from '@archon/core/operations/operator-operations';
-import { triggerRetryDeps } from '@archon/core/operations/trigger-operations';
+import { triggerRetryDeps } from '@archon/core/operations/trigger-retry';
 import { runRestartDeps } from '@archon/core/operations/run-restart-operation';
 import { defaultTriggerHost } from '@archon/core/workflows/trigger-host';
 import type { WorkflowHost } from '@archon/core/workflows/host-store';

@@ -9,11 +9,10 @@ import { type OpenAPIHono, createRoute, z } from '@hono/zod-openapi';
 import type { Context } from 'hono';
 import type { AttachedFile, Conversation, StartActor } from '@archon/core';
 import { executionUserIdOf } from '@archon/core/operations/run-authorization';
-import { generateTitleForUser, resolveTitleRequest, createWorkflowDeps } from '@archon/core';
+import { resolveTitleRequest } from '@archon/core';
 import { workflowStartRefusal } from '@archon/core/operations/workflow-start-admission';
 import type { LaunchOutcome, StartRefusal } from '@archon/core/operations/workflow/launch-outcome';
 import { parseWorkflowRunConfig } from '@archon/core/config';
-import * as messageDb from '@archon/core/db/messages';
 import { getArchonWorkspacesPath } from '@archon/paths';
 import { isValidWorkflowName } from '@archon/workflows/command-validation';
 import type { RunModelOverrides } from '@archon/workflows/model-validation';
@@ -24,6 +23,8 @@ import {
   type OrchestratorDispatch,
   persistUploadedFiles,
 } from './api-message-dispatch';
+import type { RouteStores } from '../services/route-stores';
+import { routeWriters } from '../services/route-writers';
 import { authorizeDispatchConversation } from './api-request-auth';
 import { apiError, getLog, jsonError, openApiRouteRegistrar } from './api-route-kit';
 import { formatValidationIssues } from './openapi-defaults';
@@ -243,7 +244,7 @@ async function recordLaunchMessage(conv: Conversation, launch: RunLaunch): Promi
       : undefined;
   if (!request.message.trim()) return true;
   try {
-    await messageDb.addMessage(conv.id, 'user', request.message, meta, userId);
+    await routeWriters.addMessage(conv.id, 'user', request.message, meta, userId);
   } catch (e: unknown) {
     getLog().error({ err: e, conversationId: conv.id }, 'message_persistence_failed');
     await removeLaunchFiles(launch);
@@ -254,7 +255,7 @@ async function recordLaunchMessage(conv: Conversation, launch: RunLaunch): Promi
     // assistant default (#1855). Both calls never throw.
     void resolveTitleRequest(conv.ai_assistant_type, userId).then(titleRequest =>
       titleRequest
-        ? generateTitleForUser(
+        ? routeWriters.generateConversationTitle(
             conv.id,
             request.message,
             titleRequest,
@@ -292,7 +293,7 @@ function launchContext(
   };
 }
 
-interface RunLaunchDeps {
+interface RunLaunchDeps extends Pick<RouteStores, 'store'> {
   dispatchToOrchestrator: OrchestratorDispatch;
 }
 
@@ -314,7 +315,7 @@ async function launchWorkflowRun(
   c: Context,
   workflowName: string,
   request: RunLaunchRequest,
-  { dispatchToOrchestrator }: RunLaunchDeps
+  { dispatchToOrchestrator, store }: RunLaunchDeps
 ): Promise<Response> {
   // The conversation id arrives in the body, so attachments are written only
   // once it is known that the caller may reach this conversation.
@@ -324,7 +325,7 @@ async function launchWorkflowRun(
   let declaredContinuation: ResolvedRunContinuation | undefined;
   try {
     declaredContinuation = await resolveRunContinuation({
-      store: createWorkflowDeps().store,
+      store,
       adoptRunId: request.adoptRunId,
       supersedesRunId: request.supersedesRunId,
       codebaseId: access.conversation?.codebase_id,

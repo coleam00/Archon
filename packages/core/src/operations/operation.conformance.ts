@@ -232,7 +232,7 @@ export function runOperatorConformance(
       const { createWorkflowDeps, createWorkflowStore } = await import(
         '../workflows/store-adapter'
       );
-      const { triggerRetryDeps } = await import('./trigger-operations');
+      const { triggerRetryDeps } = await import('./trigger-retry');
       const { createCodebase } = await import('../db/codebases');
       const { deleteProject } = await import('./project-delete');
       const { createSqlWorkflowHost } = await import('../workflows/sql-host');
