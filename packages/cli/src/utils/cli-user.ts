@@ -17,20 +17,16 @@ export function requireCliUserId(env: NodeJS.ProcessEnv = process.env): string {
   return cliId;
 }
 
-/** Where a CLI identity's user is found or created: the users db module or a host store. */
-interface CliUserStore<U> {
-  findOrCreateUserByPlatformIdentity(platform: 'cli', id: string, displayName?: string): Promise<U>;
-}
-
 /**
- * The CLI identity and the user it maps to, created on first use as any CLI identity is.
- * `U` is the store's own user type: the db module returns `User`, a host store `User | null`.
+ * The CLI identity and the user it maps to, created on first use (`findOrCreate`) as any CLI
+ * identity is. `U` is the store's own user type: the db module returns `User`, a host store
+ * `User | null`.
  */
 export async function requireCliUser<U>(
-  users: CliUserStore<U>
+  findOrCreate: (cliId: string) => Promise<U>
 ): Promise<{ cliId: string; user: U }> {
   const cliId = requireCliUserId();
-  return { cliId, user: await users.findOrCreateUserByPlatformIdentity('cli', cliId, cliId) };
+  return { cliId, user: await findOrCreate(cliId) };
 }
 
 /**
@@ -39,10 +35,10 @@ export async function requireCliUser<U>(
  * these commands have always used. Any other failure still throws.
  */
 export async function cliUserOrReport<U>(
-  users: CliUserStore<U>
+  findOrCreate: (cliId: string) => Promise<U>
 ): Promise<{ cliId: string; user: U } | null> {
   try {
-    return await requireCliUser(users);
+    return await requireCliUser(findOrCreate);
   } catch (error) {
     if (!(error instanceof CliIdentityMissingError)) throw error;
     console.error('Could not determine your CLI identity. Set ARCHON_USER_ID (or $USER).');

@@ -5,6 +5,15 @@ import { resumeStateRefusal } from '@archon/core/operations/run-resume-refusal';
 import { consumeDetachedResumeReceiptRequest } from '../utils/detached-resume-receipt';
 import { getLog, resolveDiscoveryCwdForCodebase } from './workflow-shared';
 
+/** `continueResumedRun` from `workflow run --internal-resume-run`, on a host that executes workflows. */
+export async function cliContinueResumedRun(
+  runId: string,
+  forgeTrustedEnv: NodeJS.ProcessEnv
+): Promise<void> {
+  const { createCliWorkflowHost } = await import('../utils/workflow-host');
+  await continueResumedRun(await createCliWorkflowHost({ forgeTrustedEnv }), runId);
+}
+
 /**
  * Continue run `runId` in this process, as the owner of a resume the `runResume` operation
  * admitted: the detached child `cliContinueRun` starts (`workflow run --internal-resume-run`).

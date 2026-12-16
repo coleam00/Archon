@@ -1,7 +1,7 @@
 import { readFile, realpath, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { isPathInside } from '@archon/paths';
-import type { WorkflowHost } from '@archon/core/workflows/host-store';
+import type { CliReaders } from '../utils/command-host';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import { writeJsonLine, writeStderr, writeStdout } from '../utils/stdout';
 import { listArtifactFiles, resolveRunArtifactsDir } from './workflow-inspect';
@@ -25,7 +25,7 @@ async function fail(json: boolean | undefined, error: string, runId?: string): P
  * `args` are the positionals after `artifacts`.
  */
 export async function workflowArtifactsCommand(
-  host: WorkflowHost,
+  host: CliReaders,
   args: string[],
   opts: ArtifactsOptions
 ): Promise<number> {
@@ -41,7 +41,7 @@ export async function workflowArtifactsCommand(
 }
 
 async function resolveArtifactsRun(
-  host: WorkflowHost,
+  host: CliReaders,
   runId: string,
   opts: ArtifactsOptions
 ): Promise<{ run: WorkflowRun; artifactsDir: string } | number> {

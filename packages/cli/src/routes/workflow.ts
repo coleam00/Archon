@@ -2,16 +2,19 @@
  * Routes for `archon workflow <subcommand>`: one function per subcommand, each
  * mapping parsed argv onto the workflow command module.
  */
-import type { WorkflowHost } from '@archon/core/workflows/host-store';
-import { isContinueSubcommand, unknownWorkflowSubcommand } from '../dispatch-guards';
+import { unknownWorkflowSubcommand } from '../dispatch-guards';
+import type { CliCommandHost } from '../utils/command-host';
 import { writeJsonLine } from '../utils/stdout';
 import { type CliRouteContext, fail } from './context';
 import { loadRoute, usesDatabaseStore } from './route-loader';
 
 export type WorkflowCommands = typeof import('../commands/workflow');
 
-/** A gated workflow invocation with its command module loaded and its host built. */
-export type WorkflowRoute = CliRouteContext & { commands: WorkflowCommands; host: WorkflowHost };
+/** A gated workflow invocation with its command module loaded. */
+export type WorkflowCommandRoute = CliRouteContext & { commands: WorkflowCommands };
+
+/** A gated workflow invocation with its command module loaded and its command host built. */
+export type WorkflowRoute = WorkflowCommandRoute & { host: CliCommandHost };
 
 /** `workflow test`: fixture testing reads workflow files only, so it runs before the gate. */
 export async function runWorkflowTest({
@@ -67,23 +70,21 @@ export async function runWorkflowTypes({
 }
 
 /**
- * The loading every gated workflow subcommand shares, unknown subcommands included. Its flags
- * were checked before dispatch (`rejectFlags`).
+ * The loading every gated workflow subcommand and operator operation shares, unknown
+ * subcommands included. Its flags were checked before dispatch (`rejectFlags`).
  */
-export async function prepareWorkflowRoute(ctx: CliRouteContext): Promise<WorkflowRoute> {
-  const { subcommand } = ctx;
+export async function loadWorkflowCommands(ctx: CliRouteContext): Promise<WorkflowCommandRoute> {
   const commands = await loadRoute(() => import('../commands/workflow'), {
     database: await usesDatabaseStore(),
   });
-  const { createCliWorkflowHost } = await import('../utils/workflow-host');
-  // The host's deps capture GitHub App auth when built, so commands that can
-  // execute a workflow initialize it first. A misconfigured App fails here,
-  // before any run row exists; query commands stay usable without it.
-  const executesWorkflow = subcommand === 'run' || isContinueSubcommand(subcommand);
-  const host = await createCliWorkflowHost(
-    executesWorkflow ? { forgeTrustedEnv: ctx.forgeTrustedEnv } : undefined
-  );
-  return { ...ctx, commands, host };
+  return { ...ctx, commands };
+}
+
+/** A query or recording workflow subcommand: its commands, and the host it reads through. */
+export async function prepareWorkflowRoute(ctx: CliRouteContext): Promise<WorkflowRoute> {
+  const route = await loadWorkflowCommands(ctx);
+  const { createCliCommandHost } = await import('../utils/command-host');
+  return { ...route, host: await createCliCommandHost() };
 }
 
 export async function runWorkflowList(ctx: CliRouteContext): Promise<number> {

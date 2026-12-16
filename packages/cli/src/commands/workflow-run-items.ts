@@ -6,7 +6,7 @@
  * same way, so both ask the same object rather than each deriving its own column.
  */
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
-import type { WorkflowHost } from '@archon/core/workflows/host-store';
+import type { CliReaders } from '../utils/command-host';
 import { getLog } from './workflow-shared';
 
 /** An item a run is on: the key it reads as, and the project that key belongs to. */
@@ -49,7 +49,7 @@ export interface RunItems {
  * runs on none here as they do in the dashboard's joined `item_key`.
  */
 export async function runItemsOf(
-  host: WorkflowHost,
+  host: CliReaders,
   runs: readonly Pick<WorkflowRun, 'id' | 'item_id'>[]
 ): Promise<RunItems> {
   const refs = new Map<string, RunItemRef>();

@@ -20,9 +20,15 @@ import { registerBuiltinProviders } from '@archon/providers/in-process';
 import { createFileWorkflowStore } from '@archon/workflows/file-store';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import * as workflowCommands from '../commands/workflow';
-import { runWorkflowGet, runWorkflowRuns, type WorkflowRoute } from '../routes/workflow';
+import {
+  runWorkflowGet,
+  runWorkflowRuns,
+  type WorkflowCommandRoute,
+  type WorkflowRoute,
+} from '../routes/workflow';
 import { operationOf, operatorCliOperations, runOperation } from '../routes/operator-operations';
-import { runWorkflowRun } from '../routes/workflow-run';
+import { runWorkflowRun, type WorkflowRunRoute } from '../routes/workflow-run';
+import { commandHostOf } from '../utils/command-host';
 import { createCliWorkflowHost } from '../utils/workflow-host';
 import { captureCommand, captureWorkflowCommand } from './command';
 
@@ -147,13 +153,21 @@ export async function inProcess(
   }
 }
 
+/** A query route reads through the command host, as `prepareWorkflowRoute` builds it. */
+const asQuery = (route: WorkflowRunRoute): WorkflowRoute => ({
+  ...route,
+  host: commandHostOf(route.host),
+});
+
 export const routes = {
+  // Through its whole route: a resume's detached owner (`--internal-resume-run`) included.
   run: runWorkflowRun,
-  runs: runWorkflowRuns,
-  get: runWorkflowGet,
-  abandon: (route: WorkflowRoute) => runOperation(route, operatorCliOperations, 'runAbandon'),
+  runs: (route: WorkflowRunRoute) => runWorkflowRuns(asQuery(route)),
+  get: (route: WorkflowRunRoute) => runWorkflowGet(asQuery(route)),
+  abandon: (route: WorkflowCommandRoute) =>
+    runOperation(route, operatorCliOperations, 'runAbandon'),
   // `workflow cleanup` serves the run cleanup operations, its flags choosing the mode.
-  cleanup: (route: WorkflowRoute) =>
+  cleanup: (route: WorkflowCommandRoute) =>
     runOperation(
       route,
       operatorCliOperations,
@@ -161,7 +175,8 @@ export const routes = {
         'runDeleteOld'
     ),
   // `workflow answer` is the operator operation's, by ref.
-  answer: (route: WorkflowRoute) => runOperation(route, operatorCliOperations, 'attentionAnswer'),
+  answer: (route: WorkflowCommandRoute) =>
+    runOperation(route, operatorCliOperations, 'attentionAnswer'),
 } as const;
 /**
  * `archon workflow <positionals> <values>` through its route, as cli.ts dispatches it once
@@ -173,7 +188,7 @@ export function routeWorkflow(
   values: Record<string, unknown> = {},
   cwd: string
 ): Promise<number> {
-  const route: WorkflowRoute = {
+  const route: WorkflowRunRoute = {
     values,
     positionals: ['workflow', ...positionals],
     command: 'workflow',

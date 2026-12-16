@@ -1,5 +1,5 @@
 import { isAbsolute, join } from 'node:path';
-import type { WorkflowHost } from '@archon/core/workflows/host-store';
+import type { CliReaders } from '../utils/command-host';
 import type { WorkflowConfig } from '@archon/workflows/deps';
 import type { ResolvedAiProfile, RunModelOverrides } from '@archon/workflows/model-validation';
 import { buildBaseAiProfile } from '@archon/workflows/base-ai-profile';
@@ -25,7 +25,7 @@ import type { WorkflowRunOptions } from './workflow-shared';
 import { readSuppliedInputs } from './workflow-run-admission';
 
 export async function resolveDryRunEnvironment(
-  host: WorkflowHost,
+  host: CliReaders,
   cwd: string,
   fileConfig: WorkflowConfig,
   layer?: WorkflowRunConfigLayer
@@ -64,7 +64,7 @@ function assertDryRunFlags(options: WorkflowRunOptions): void {
 
 /** The AI profile a real run would build, refused where that run's preparation refuses it. */
 async function buildDryRunAiProfile(
-  host: WorkflowHost,
+  host: CliReaders,
   workflow: ResolvedWorkflow,
   { fileConfig, config }: { fileConfig: WorkflowConfig; config: WorkflowConfig },
   runConfig: WorkflowRunConfigInput | undefined,
@@ -76,7 +76,7 @@ async function buildDryRunAiProfile(
 
 /** `workflow run --dry-run`: trace the workflow through the simulator. No run is created. */
 export async function runDryRun(
-  host: WorkflowHost,
+  host: CliReaders,
   workflow: ResolvedWorkflow,
   cwd: string,
   userMessage: string,

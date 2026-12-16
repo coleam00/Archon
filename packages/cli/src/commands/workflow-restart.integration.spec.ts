@@ -25,8 +25,8 @@ import { delimiter, join, resolve } from 'node:path';
 import { removeTempTree } from '@archon/paths/test-utils';
 import * as commands from './workflow';
 import { captureWorkflowCommand } from '../test-support/command';
-import { runWorkflowRun } from '../routes/workflow-run';
-import type { WorkflowRoute } from '../routes/workflow';
+import { startWorkflowRun, type WorkflowRunRoute } from '../routes/workflow-run';
+import { operatorOperationCommand } from './operator-operations';
 import { operatorCliOperations, runOperation } from '../routes/operator-operations';
 import { registerLocalProject } from '@archon/core/handlers/register-local-project';
 
@@ -99,7 +99,7 @@ async function archon(
   return captureWorkflowCommand(
     archonHome,
     async host => {
-      const route: WorkflowRoute = {
+      const route: WorkflowRunRoute = {
         host,
         commands,
         values,
@@ -114,9 +114,9 @@ async function archon(
         forgeTrustedEnv: process.env,
       };
       const routes = {
-        run: runWorkflowRun,
+        run: startWorkflowRun,
         resume: () =>
-          commands.operatorOperationCommand(
+          operatorOperationCommand(
             host,
             'runResume',
             { run: positionals[1] },
@@ -124,7 +124,7 @@ async function archon(
             process.env,
             cwd
           ),
-        abandon: (abandon: WorkflowRoute) =>
+        abandon: (abandon: WorkflowRunRoute) =>
           runOperation(abandon, operatorCliOperations, 'runAbandon'),
       };
       const handler = routes[positionals[0] as keyof typeof routes];

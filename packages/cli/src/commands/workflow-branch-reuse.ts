@@ -2,7 +2,7 @@ import { getIsolationProvider, refuseUnappliedStartPoint } from '@archon/isolati
 import type { IIsolationStore, IsolationEnvironmentRow } from '@archon/isolation';
 import { refusePromisedCheckout } from '@archon/isolation/types';
 import * as git from '@archon/git';
-import type { WorkflowHost } from '@archon/core/workflows/host-store';
+import type { CliReaders } from '../utils/command-host';
 import type { Codebase } from '@archon/core/schemas/codebase';
 import type { WorkflowRunOptions } from './workflow-shared';
 
@@ -56,7 +56,7 @@ export async function reusedBranchWorktree(
  * isolates in a git project, as the child's worktree step does.
  */
 export async function refuseUnreusableBranchWorktree(
-  host: WorkflowHost,
+  host: CliReaders,
   codebase: Codebase | null,
   options: Pick<WorkflowRunOptions, 'branchName' | 'fromBranch'>
 ): Promise<void> {

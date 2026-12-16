@@ -38,7 +38,7 @@ import { join } from 'path';
 import { type Document, isScalar, parseDocument, Scalar, YAMLMap } from 'yaml';
 import { parseConfigMapping } from '@archon/core/config/config-file';
 import { yamlTextReadsAs } from '@archon/core/config';
-import { updateGlobalConfig } from '@archon/core/config/config-loader';
+import { cliWriters } from '../utils/cli-writers';
 import { getArchonConfigPath } from '@archon/paths';
 import { repoScopeRefusal } from '@archon/paths/env-loader';
 import { parse as parseDotenv } from 'dotenv';
@@ -403,7 +403,7 @@ async function writeConfiguration(
 async function writePiModelPreference(ai: SetupConfig['ai']): Promise<void> {
   if (!ai.pi || !ai.piModel || ai.defaultAssistant === 'pi') return;
   try {
-    await updateGlobalConfig({ assistants: { pi: { model: ai.piModel } } });
+    await cliWriters.updateGlobalConfig({ assistants: { pi: { model: ai.piModel } } });
     log.info(`Pi model ${ai.piModel} saved to ${getArchonConfigPath()}`);
   } catch (err) {
     // The error names the file and what to change. Surface it so it's not silent.
