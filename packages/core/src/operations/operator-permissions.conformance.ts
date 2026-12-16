@@ -42,7 +42,8 @@ export function permissionConformance(host: ConformanceHost): void {
         const asMember = await host.callAs(member, name, REFUSED_INPUT);
         const code = asMember.ok ? 'ok' : asMember.refusal.code;
         if (permission !== 'admin') {
-          // `anyone` is not checked; `runStarter` and `identified` are `run`'s to check.
+          // `anyone` is not checked, `runStarter` and `identified` are `run`'s to check, and
+          // `conversationAccess` is checked against the conversation the input names.
           expect({ name, code }).toEqual({ name, code: 'input_invalid' });
           continue;
         }

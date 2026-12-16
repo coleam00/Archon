@@ -512,7 +512,7 @@ export function runFailedLines({
 
 /** The two actions a stall leaves: nothing ends the turn by itself. */
 export const stallActionsLine = (runId: string): string =>
-  `end the run's stalled turns, which discards their unfinished work: ${command(`end-turn ${runId}`)}; or keep waiting: the run is still running`;
+  `end the run's stalled turns, which discards their unfinished work: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'end-turn', runId)}; or keep waiting: the run is still running`;
 
 /** What a stall says: how long the node's open calls made no progress, each call, what to do. */
 export function stalledLines(item: Extract<AttentionQueueItem, { kind: 'stalled' }>): string[] {
@@ -542,8 +542,8 @@ const capitalize = (text: string): string => text.charAt(0).toUpperCase() + text
 
 /**
  * What a run needs from outside and how to answer it, one line each, with commands spelled
- * for `surface`. Empty when it needs nothing. `end-turn` and `logs` exist only in the CLI, so
- * a stall's next steps are CLI-spelled on every surface.
+ * for `surface`. Empty when it needs nothing. A stall's next steps are CLI-spelled on every
+ * surface: `logs` exists only in the CLI, and chat reaches `end-turn` only as a tool.
  *
  * An operator pause is read from the run because `runAttention` reports none for it. A run an
  * operator paused needs only a resume: any wait beside the pause is history. An attention

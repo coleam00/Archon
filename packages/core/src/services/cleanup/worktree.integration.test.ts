@@ -1075,7 +1075,7 @@ describe('the scheduled sweep keeps work that exists nowhere else', () => {
 
     expect(report.skipped).toContainEqual({
       id: env.id,
-      reason: `path missing but 1 unpushed commit(s); remove it explicitly with archon complete ${env.branch_name} --force`,
+      reason: `path missing but 1 unpushed commit(s); remove it explicitly with archon isolation complete --branch ${env.branch_name} --force`,
     });
     expect(await status()).toBe('active');
     expect(await git(repo, 'rev-parse', env.branch_name)).toBe(tip);
@@ -1182,7 +1182,7 @@ test.each(['both', 'head-only', 'branch-only'] as const)(
       // The run's own worktree: the commit no remote holds is what keeps it.
       expect(result.skipped).toContainEqual({
         branchName: env.branch_name,
-        reason: `1 unpushed commit(s); remove it explicitly with archon complete ${env.branch_name} --force`,
+        reason: `1 unpushed commit(s); remove it explicitly with archon isolation complete --branch ${env.branch_name} --force`,
       });
       expect(await status()).toBe('active');
       expect(await git(repo, 'rev-parse', env.branch_name)).toBe(branchTip);
@@ -1487,7 +1487,7 @@ test.each([false, true])(
         expect(result.skipped).toEqual([
           {
             branchName: env.branch_name,
-            reason: `1 unpushed commit(s); remove it explicitly with archon complete ${env.branch_name} --force`,
+            reason: `1 unpushed commit(s); remove it explicitly with archon isolation complete --branch ${env.branch_name} --force`,
           },
         ]);
       }
@@ -2213,7 +2213,7 @@ describe('merged cleanup of an ended run whose work is on the remote or was neve
       keep: 'a commit on no remote',
       arrange: () => checkOutPullRequestHead(false),
       reason: () =>
-        `1 unpushed commit(s); remove it explicitly with archon complete ${env.branch_name} --force`,
+        `1 unpushed commit(s); remove it explicitly with archon isolation complete --branch ${env.branch_name} --force`,
     },
     {
       keep: 'an untracked file of its own',
@@ -2284,7 +2284,7 @@ describe('merged cleanup of an ended run whose work is on the remote or was neve
       skipped: [
         {
           branchName: env.branch_name,
-          reason: `1 unpushed commit(s); remove it explicitly with archon complete ${env.branch_name} --force`,
+          reason: `1 unpushed commit(s); remove it explicitly with archon isolation complete --branch ${env.branch_name} --force`,
         },
       ],
     });
@@ -2337,7 +2337,7 @@ describe('merged cleanup of an ended run whose work is on the remote or was neve
       skipped: [
         {
           branchName: env.branch_name,
-          reason: `1 unpushed commit(s); remove it explicitly with archon complete ${env.branch_name} --force`,
+          reason: `1 unpushed commit(s); remove it explicitly with archon isolation complete --branch ${env.branch_name} --force`,
         },
       ],
     });

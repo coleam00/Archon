@@ -5,7 +5,6 @@ import {
   isConversationVisible,
   type ConversationVisibility,
 } from '@archon/core/db/conversation-visibility';
-import * as userDb from '@archon/core/db/users';
 import {
   requireStartActor,
   RunActionForbiddenError,
@@ -17,6 +16,7 @@ import { getAuth, installHasDistinctUsers } from '../auth';
 // Imported from the pure config module rather than the barrel: route tests mock
 // '../auth', and the header name must stay the real implementation under them.
 import { webAuthHeaderName } from '../auth/config';
+import { routeWriters } from '../services/route-writers';
 import { apiError, getLog } from './api-route-kit';
 
 interface WebUserContext {
@@ -42,8 +42,7 @@ async function lookUpWebUser(c: Context): Promise<WebUserLookup> {
     try {
       const session = await auth.api.getSession({ headers: c.req.raw.headers });
       if (session?.user) {
-        const user = await userDb.findOrCreateUserByPlatformIdentity(
-          'web',
+        const user = await routeWriters.findOrCreateWebUser(
           session.user.id,
           session.user.name ?? session.user.email ?? undefined
         );
@@ -63,7 +62,7 @@ async function lookUpWebUser(c: Context): Promise<WebUserLookup> {
     return sessionError ? { kind: 'failed', error: sessionError } : { kind: 'absent' };
   }
   try {
-    const user = await userDb.findOrCreateUserByPlatformIdentity('web', headerVal, headerVal);
+    const user = await routeWriters.findOrCreateWebUser(headerVal, headerVal);
     return { kind: 'user', user: { userId: user.id, role: user.role } };
   } catch (err) {
     // Attribution is best-effort; the strict credential guard reports 503.
@@ -156,8 +155,7 @@ export async function requireWebUser(
     }
     if (session?.user) {
       try {
-        const user = await userDb.findOrCreateUserByPlatformIdentity(
-          'web',
+        const user = await routeWriters.findOrCreateWebUser(
           session.user.id,
           session.user.name ?? session.user.email ?? undefined
         );
@@ -173,7 +171,7 @@ export async function requireWebUser(
   const headerVal = c.req.header(headerName)?.trim();
   if (!headerVal) return { error: apiError(c, 401, failMessage) };
   try {
-    const user = await userDb.findOrCreateUserByPlatformIdentity('web', headerVal, headerVal);
+    const user = await routeWriters.findOrCreateWebUser(headerVal, headerVal);
     return { userId: user.id, role: user.role };
   } catch (err) {
     getLog().error({ err: err as Error, headerPresent: true }, 'web.user_resolve_failed');

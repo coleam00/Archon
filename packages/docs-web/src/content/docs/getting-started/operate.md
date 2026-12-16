@@ -45,7 +45,7 @@ Each item names the run, its workflow, its project, how long it has waited, the 
 | `attention` | A `wait: attention` node asked a question | `answer --ref` in its form |
 
 | `usage_limit` | A node hit a provider usage limit, or a rate limit that outlasted its retries; `provider` names whose | Nothing: it retries at `resetAt` by itself. To end the wait sooner, switch that provider's credential or raise its limit, then `resume`. A resumed run keeps the provider it started with |
-| `stalled` | A node of a running run whose open tool calls or background work made no progress for `workflows.toolCallAttentionMs` (30 minutes by default) | It takes no answer. Stop the one process an open call names, so the node continues with its work; or end the turn with `archon workflow end-turn <run-id>`, which discards the turn's unfinished work; or keep waiting. Archon never ends the turn by itself |
+| `stalled` | A node of a running run whose open tool calls or background work made no progress for `workflows.toolCallAttentionMs` (30 minutes by default) | It takes no answer. Stop the one process an open call names, so the node continues with its work; or end the turn with `archon workflow end-turn --run <run-id>`, which discards the turn's unfinished work; or keep waiting. Archon never ends the turn by itself |
 | `unreadable` | A paused run Archon cannot describe or will not continue; `reason` says why | Inspect it, then resume or abandon it. For `removed_approval_gate` or `wait_without_pause_id`, an older version paused it at a pause shape 0.20 removed: nothing resumes, answers or fails it, and its text names only `archon workflow abandon --run <run-id>` |
 | `owner_lost` | A run or sub-run that needs a process to move and whose own process this one can prove gone, on any [item](/reference/cli/#items) or none: a running run, a paused parent whose finished sub-runs should have continued it, a pending sub-run, or a pending start that was admitted but that no process runs. It still holds its item and its resource slot, so other starts can wait behind it | `archon workflow resume --run <run-id>` or `archon workflow abandon --run <run-id>`; for a pending sub-run, `abandon`; for a pending start, `archon trigger execute <request-id> --host <host-id>` (its `start`) or `abandon`. Archon never ends it by itself |
 | `overdue_wait` | An item still [waiting for something outside Archon](/reference/workflow-language/#waits-what-an-item-waits-for-outside-archon) past its deadline; no run holds it | Look at why the event has not come. It still wakes the item when it does. `archon workflow withdraw --ref <ref>` withdraws the waits |
@@ -102,7 +102,7 @@ An answer records the decision and returns; it does not continue the run in your
 ```bash
 archon workflow resume --run <run-id> # rerun a failed or paused run, skipping completed nodes
 archon workflow restart --run <run-id> # start a stopped run again from its record, as a new run
-archon workflow end-turn <run-id>     # end a running run's stalled turn
+archon workflow end-turn --run <run-id> # end a running run's stalled turn
 archon workflow cancel --run <run-id> # stop a running run, or a queued one before it starts
 archon workflow abandon --run <run-id>      # give up on a run for good
 ```

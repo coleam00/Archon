@@ -1,8 +1,6 @@
 /** The `isolation` operator operations, joined into the one table in `../operator-declarations`. */
 import { declareOperations } from '../operation-names';
-
-/** Why `--chat-project-id` does not apply to an operation over every project. */
-const INSTALL_SCOPE = 'this command: it covers every project registered in the install.';
+import { INSTALL_SCOPE } from './scopes';
 
 export const isolationDeclarations = declareOperations({
   isolationList: {
@@ -75,6 +73,34 @@ export const isolationDeclarations = declareOperations({
       summary:
         "Remove merged worktrees, and ended runs' worktrees whose commits are all on the remote",
       failure: 'Failed to clean up merged worktrees',
+    },
+  },
+  isolationComplete: {
+    resource: 'isolation',
+    action: 'complete',
+    // Worktree removal has no starter: only the operator or an admin removes a branch's work.
+    permission: 'admin',
+    cli: {
+      input: {
+        branch: {
+          kind: 'string',
+          required: true,
+          value: '<name>',
+          description:
+            'The branch whose worktree and local branch to remove; its remote branch is kept',
+        },
+        force: {
+          kind: 'boolean',
+          description:
+            'Remove even when the completion checks or a holder refuse it (uncommitted work, a run,\nan open PR, unpushed or unique commits); ownership checks still apply',
+        },
+      },
+      noProjectScope: "this command: it finds the branch among every project's worktrees.",
+    },
+    http: {
+      method: 'post',
+      summary: "Remove a branch's worktree and local branch, keeping its remote branch",
+      failure: 'Failed to complete the branch',
     },
   },
 });

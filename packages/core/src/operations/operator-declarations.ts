@@ -26,9 +26,11 @@ import { isolationDeclarations } from './operator-declarations/isolation';
 import { itemDeclarations } from './operator-declarations/item';
 import { landingDeclarations } from './operator-declarations/landing';
 import { linkDeclarations } from './operator-declarations/link';
+import { nodeSessionDeclarations } from './operator-declarations/node-session';
 import { projectDeclarations } from './operator-declarations/project';
 import { rulingDeclarations } from './operator-declarations/ruling';
 import { runDeclarations } from './operator-declarations/run';
+import { trackerDeclarations } from './operator-declarations/tracker';
 import { triggerDeclarations } from './operator-declarations/trigger';
 import { waitDeclarations } from './operator-declarations/wait';
 
@@ -39,11 +41,13 @@ export const operatorDeclarations = joinDeclarations(
   isolationDeclarations,
   triggerDeclarations,
   runDeclarations,
+  nodeSessionDeclarations,
   itemDeclarations,
   rulingDeclarations,
   landingDeclarations,
   linkDeclarations,
   capacityDeclarations,
+  trackerDeclarations,
   backupDeclarations,
   holdDeclarations
 );

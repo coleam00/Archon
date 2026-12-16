@@ -52,6 +52,7 @@ export { recordWorktreeAdoption, registerWorktree } from './store';
 // --- Errors ---
 export {
   IsolationBlockedError,
+  IsolationFailure,
   MissingProjectDirectoryError,
   WorktreeLeftoverError,
   WorktreeUncommittedChangesError,

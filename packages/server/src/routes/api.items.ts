@@ -8,6 +8,7 @@
  * A `project` that names no one registered project is refused as the item operations refuse
  * it: the same `{ error, refusal }` body, at the status its refusal kind has on every route.
  */
+import type { RouteStores } from '../services/route-stores';
 import { type OpenAPIHono, createRoute, z } from '@hono/zod-openapi';
 import * as codebaseDb from '@archon/core/db/codebases';
 import { attentionQueueSource } from '@archon/core/operations/attention-queue';
@@ -15,8 +16,6 @@ import {
   type ProjectTargetRefusal,
   resolveTargetProject,
 } from '@archon/core/operations/run-target';
-import { createWorkflowHostStore } from '@archon/core/workflows/sql-host';
-import { createWorkflowStore } from '@archon/core/workflows/store-adapter';
 import { readItem, windowItemSchema } from '@archon/workflows/item-read';
 import {
   ItemWindowQueryError,
@@ -111,9 +110,12 @@ async function projectKeyOf(
   return resolved.ok ? { key: resolved.project.key } : { refusal: resolved.refusal };
 }
 
-export function registerItemRoutes(app: OpenAPIHono): void {
+export function registerItemRoutes(
+  app: OpenAPIHono,
+  { store, records }: Pick<RouteStores, 'store' | 'records'>
+): void {
   const registerOpenApiRoute = openApiRouteRegistrar(app);
-  const source = attentionQueueSource(createWorkflowStore(), createWorkflowHostStore().isolation);
+  const source = attentionQueueSource(store, records.isolation);
 
   registerOpenApiRoute(getItemRoute, async c => {
     const query = getValidatedQuery(c, itemReadQuerySchema);

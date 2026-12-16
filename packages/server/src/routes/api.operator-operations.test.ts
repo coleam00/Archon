@@ -9,6 +9,7 @@ import { operatorOperations, type OperatorDeps } from '@archon/core/operations/o
 import type { RunStarted } from '@archon/core/operations/run-start-operation';
 import { OpenAPIHono } from '@hono/zod-openapi';
 import { httpSurface, operationApp } from '../test-support/operation-surface';
+import { operatorRoutes } from '../services/operator-routes';
 import { registerApiRoutes } from './api';
 import { validationErrorHook } from './openapi-defaults';
 
@@ -91,7 +92,7 @@ test('the API serves the operations over the deps the server gives it', async ()
     const operatorDeps = {} as OperatorDeps;
     const app = new OpenAPIHono({ defaultHook: validationErrorHook });
     registerApiRoutes(app, {} as never, {} as never, undefined, undefined, {}, undefined, {
-      operatorDeps,
+      operator: operatorRoutes(operatorDeps),
     });
     const response = await app.request('/api/capacity/set', {
       method: 'POST',
@@ -121,7 +122,7 @@ test('a run starts through runStart at /api/run/start; the old run route is gone
   try {
     const app = new OpenAPIHono({ defaultHook: validationErrorHook });
     registerApiRoutes(app, {} as never, {} as never, undefined, undefined, {}, undefined, {
-      operatorDeps: {} as OperatorDeps,
+      operator: operatorRoutes({} as OperatorDeps),
     });
     const post = (path: string, body: object) =>
       app.request(path, {

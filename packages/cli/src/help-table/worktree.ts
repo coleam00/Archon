@@ -12,6 +12,10 @@ export const worktreeHelp: HelpGroup = {
       'isolationCleanupMerged',
       "Remove merged worktrees, and ended runs' worktrees whose commits are all on the remote"
     ),
+    operationEntry(
+      'isolationComplete',
+      "Remove a branch's worktree and local branch; keep its remote branch"
+    ),
     {
       command: 'isolation',
       subcommand: 'cleanup schedule',
@@ -23,11 +27,6 @@ export const worktreeHelp: HelpGroup = {
           description: 'Timer interval (positive integer, default: 21600)',
         },
       ],
-    },
-    {
-      command: 'complete',
-      spec: 'complete <branch> [...]',
-      description: 'Remove worktree and local branch; retain remote branch',
     },
   ],
 };

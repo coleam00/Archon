@@ -122,7 +122,7 @@ layout below. Existing projects keep their names and storage.
   there can be 0 for a cache that held data.
   A failed measurement is logged and reports a null estimate if removal succeeds; failed
   removals are logged without changing the run's outcome.
-  `archon workflow cleanup` deletes old runs together with these directories, their logs and
+  `archon workflow cleanup --yes` deletes old runs together with these directories, their logs and
   their frozen workflow sources, and [run-file retention](/reference/configuration/#run-file-retention)
   removes the three `retention.days` (default 14) after a run ends while keeping their
   rows (see [a run's files on disk](/reference/database/#a-runs-files-on-disk)).

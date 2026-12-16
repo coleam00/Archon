@@ -15,7 +15,7 @@ sidebar:
 
 Install Archon and add a provider; see the [Quickstart](/getting-started/quick-start/). From a source checkout, run `bun run cli` in the repository, or `bun link` inside `packages/cli` to put `archon` on your PATH; see [Installation](/getting-started/installation/#from-source).
 
-The `workflow` subcommands, except `attention`, `answer`, `withdraw`, `cancel`, `resume`, `notice`, `test`, `types`, `wake`, `signal`, the run reads `get`, `logs`, `artifacts` and `wait <run-id>`, and the `--item-of` form of `runs`, plus `complete`, `validate` and `setup --scope project`, run inside a git repository; a subdirectory resolves to the repository root. A non-git directory also works when it is a registered [folder project](/guides/multi-repo-projects/), or on first use with `--folder`, which registers it and runs in place. The run reads take a full run id from any directory; a short id prefix resolves only in the directory's registered project or the one `--chat-project-id` selects. `wait --item` still needs a project. Every other command works from any directory. See [Working directory](#working-directory) for how the project is resolved.
+The `workflow` subcommands, except `attention`, `answer`, `withdraw`, `cancel`, `resume`, `notice`, `test`, `types`, `wake`, `signal`, the run reads `get`, `logs`, `artifacts` and `wait <run-id>`, and the `--item-of` form of `runs`, plus `validate` and `setup --scope project`, run inside a git repository; a subdirectory resolves to the repository root. A non-git directory also works when it is a registered [folder project](/guides/multi-repo-projects/), or on first use with `--folder`, which registers it and runs in place. The run reads take a full run id from any directory; a short id prefix resolves only in the directory's registered project or the one `--chat-project-id` selects. `wait --item` still needs a project. Every other command works from any directory. See [Working directory](#working-directory) for how the project is resolved.
 
 ## Setup and maintenance
 
@@ -3299,13 +3299,26 @@ warnings are in the run's `cleanupWarnings` array.
 ### `workflow end-turn`
 
 Record a request to end the stalled tools or reported background work named by a
-running run's `stalled_tool_calls.calls` advisory.
+running run's `stalled_tool_calls.calls` advisory. The run keeps running.
 
 ```bash
-archon workflow end-turn <run-id>
-archon workflow end-turn <run-id> --json
+archon workflow end-turn --run <run-id> [--json]
+archon workflow end-turn --project <project> --item <key> [--json]
+archon workflow end-turn --data-file <path|-> [--json]
 archon workflow wait <run-id> --json
 ```
+
+`workflow end-turn` is an operator operation: the CLI, the HTTP API
+([`POST /api/run/end-turn`](/reference/api/)), chat's `runEndTurn` tool and the Web console's
+"End the run's stalled turns" action reach the same `runEndTurn` entry, take the same input and
+give the same result and refusals. It takes no positional and no `--chat-project-id`. `--run`
+takes the run's full id; a prefix names no run. With `--project <project> --item <key>`, it acts
+on the [item's](#items) one running run with a stalled turn. `--data-file` takes the same input
+as JSON: `{ "run" }` or `{ "project", "item" }`, optionally with `stalls`, the
+`[{ "streamId", "toolCallId", "raisedAt" }]` you saw in attention. A request that names `stalls`
+is refused when the run's stalls are no longer exactly those, so a stall that appeared since is
+not ended unseen. Only the user who started the run, or an admin, may end its turn; the CLI acts
+as the operator.
 
 Before a result, open tools and reported background work remain running when silent. After
 `workflows.toolCallAttentionMs` without progress (30 minutes by default), a `stalled` item in
@@ -3335,13 +3348,28 @@ Use `workflow wait <run-id>` to inspect attention or the terminal result; it can
 return the same advisory while recovery is pending. An `owner_lost` result requires
 operator recovery of the run's ownership. The CLI itself kills nothing and does not cancel the run or answer a pause.
 
-Exit `1` refuses an unknown run, any run outside `running` (including paused runs),
-no stalled work, or unreadable attention. `--json` prints
-`{ ok: true, runId, action: "end_turn", requestRecorded: true, nodes }`, or
-`{ ok: false, runId, action: "end_turn", error }` with `error` one of `not_found`,
-`not_running`, `nothing_stalled`, and `unreadable_attention`. Thrown failures use the
-same failure envelope with the error message; `runId` is the resolved id, or the
-supplied argument if resolution failed.
+Under `--json` a recorded request prints
+`{ "ok": true, "runs": [{ "runId", "workflowName", "nodes" }] }`, `nodes` naming each node whose
+stalled turn it ends.
+
+A refusal exits `2` and records nothing. Under `--json` it prints
+`{ "ok": false, "refusal": { "code", "message", ... } }`; branch on `code`, never on the
+message.
+
+| `code` | Meaning |
+| --- | --- |
+| `unknown_run`, `unknown_project`, `unknown_item` | Nothing has the run, project or item named. |
+| `project_ambiguous` | Several projects share the name; `candidates` lists each `{ id, name }`, to name one by ID. |
+| `item_unreadable` | A run of the item does not read; `runIds` names it. Name the run by `--run`. |
+| `no_run`, `several_runs` | The item has no running run with a stalled turn, or several; `runs` lists the item's runs, or the matching ones. |
+| `not_permitted` | Only the user who started the run, or an admin, may end its turn. |
+| `not_running` | The run is not running (a paused run included), or stopped before the request was written. |
+| `nothing_stalled` | The run has no stalled tool or background work to end. |
+| `unreadable_attention` | The run's record of its stalls cannot be read. |
+| `stalls_changed` | The request named `stalls` the run no longer has exactly. Review them and confirm again. |
+| `input_invalid` | The input names neither one run nor one item, or its `stalls` are malformed. |
+
+A usage error, such as a positional run id, exits `1`.
 
 ### `workflow wake`
 
@@ -3403,8 +3431,27 @@ The command records the signal, then tries to continue the run at once in its ow
 
 ### `workflow cleanup`
 
-Delete old terminal workflow run records and prune state-document revisions from the
-selected store (files or database). Every latest revision survives, including tombstones:
+Three operator operations ([input](#operator-operation-input)) on one command, each a cleanup of run
+records or run files across the whole install, so each runs from any directory and needs the
+operator or an admin. Each lists what it would remove and removes nothing until it is given
+`--yes`. Over HTTP and in chat they are `runDeleteOld` (`POST /api/run/delete-old`),
+`runRemoveOrphanFiles` (`POST /api/run/remove-orphan-files`) and `runRetireFiles`
+(`POST /api/run/retire-files`), with the input `{ days?, yes? }` or `{ yes? }`.
+
+```bash
+archon workflow cleanup                     # List ended runs started more than 7 days ago
+archon workflow cleanup --days 30 --yes     # Delete those older than 30 days, with their files
+archon workflow cleanup --orphans           # List files of runs deleted earlier
+archon workflow cleanup --orphans --yes
+archon workflow cleanup --retention         # List files and events of runs that ended over retention.days ago
+archon workflow cleanup --retention --yes
+```
+
+Without a mode flag it deletes old terminal workflow run records and prunes state-document
+revisions from the selected store (files or database). `--days <n>` (default 7) is the
+window: a run started, and last resumed, more than `n` days ago. Without `--yes` it lists
+the runs it would delete and counts the revisions it would prune, by the same rule the
+delete uses. Every latest revision survives, including tombstones:
 removing a tombstone would allow revision numbers to repeat and a stale replacement to overwrite recreated state.
 A run that left asks or waits open on its item is kept, and so is a run with a `workflow:`
 sub-run, at any depth, that has not ended: deleting it would split the run tree the
@@ -3412,28 +3459,20 @@ sub-run, at any depth, that has not ended: deleting it would split the run tree 
 not ended continues from is kept too, because an adopter reads its artifacts. A later
 cleanup removes it once they have closed or ended.
 
-Each deleted run's artifacts directory, log and frozen workflow source are removed with it
+With `--yes`, each deleted run's artifacts directory, log and frozen workflow source are removed with it
 (see [a run's files on disk](/reference/database/#a-runs-files-on-disk)). A shared
 workflow source entry is removed once no remaining run links to it, and the command counts
 those entries. The command reports the runs deleted, the disk space their files took and the state revisions pruned.
-It prints each path it could not remove with the error to stderr and exits 1. The rows
-stay deleted, and once the cause is fixed a later `--orphans --yes` removes those paths.
+A path it could not remove, or state revisions it could not prune, refuse the call with
+`removal_incomplete` (exit 2): it prints what was removed and each path it could not remove
+with the error. The rows stay deleted, and once the cause is fixed a later `--orphans --yes` removes those paths.
 A removal that failed part way has just changed its path, and `--orphans` waits until a
-path is 6 hours past its last change, so the message gives the time after which the retry
+path is 6 hours past its last change, so the refusal gives the time after which the retry
 lists them.
 A path that is not where its name says under `$ARCHON_HOME/workspaces` (its directory, or the
 path itself, is a link other than a run's frozen-source link into its project's source
 store), or that holds a link leading out of `$ARCHON_HOME/workspaces`, is reported and never
 removed.
-
-```bash
-archon workflow cleanup              # Default: 7 days
-archon workflow cleanup 30           # Custom threshold
-archon workflow cleanup --orphans    # List files of runs deleted earlier
-archon workflow cleanup --orphans --yes
-archon workflow cleanup --retention  # List files and events of runs that ended over retention.days ago
-archon workflow cleanup --retention --yes
-```
 
 `--retention` deletes no run rows. It runs [run-file retention](/reference/configuration/#run-file-retention)
 once: for the runs that ended more than `retention.days` days ago (default 14), it
@@ -3453,19 +3492,18 @@ of its files or run directories is, or holds, a link Archon does not follow, or 
 PostgreSQL database other Archon homes may share (then every run is kept). A run whose
 files it could not find is printed because no storage location can be built for it. A path
 it could not check
-or remove is printed with the error to stderr, its run is not counted as freed, and the
-command exits 1. Without `--yes` it checks that each path could be removed, so a path
+or remove is printed with the error, and its run is not counted as freed. With `--yes`
+that refuses the call with `removal_incomplete` (exit 2), after printing what the pass
+removed. Without `--yes` it checks that each path could be removed, so a path
 removal would be refused, such as one in a directory without write permission, is
-printed the same way and not counted in what it would free. With `retention.days: false`
-it says retention is off and removes nothing. It runs from any directory, since the pass
-covers the whole install. It takes no days argument and cannot be
-combined with `--orphans`. `archon serve` and `archon workflow wake --watch` run the same
-pass on their own.
+printed the same way and not counted in what it would free, and the command exits 1.
+With `retention.days: false` it is refused with `retention_off` (exit 2) and removes
+nothing. It takes no `--days`: the window is `retention.days`. `archon serve` and
+`archon workflow wake --watch` run the same pass on their own.
 
 `--orphans` deletes no rows. It lists run-id paths under every project whose run has no
 row in the selected store, and shared workflow source entries that no remaining run links
-to, with each size and the total. Like `--retention`, it covers the whole install, so it
-runs from any directory. It leaves a run path that changed in the last 6 hours,
+to, with each size and the total. It leaves a run path that changed in the last 6 hours,
 because a container run's frozen source can exist before its row does.
 It says how many paths it left this way and when to run it again to list them.
 An owner directory, project root or run directory that is a link, any run-id link
@@ -3478,8 +3516,10 @@ A frozen-source link into the project's source store is the engine's own: with n
 is listed like any other path. Only
 `--yes` removes the listed paths. It removes a listed source entry only if no run linked
 to it in the meantime, and also removes the entries the removed links were the last to use.
-`--yes` is refused while this `ARCHON_HOME` also holds the other store's history, because
-those runs have no row here. Moving that history out of `ARCHON_HOME` does not make its runs' files safe to remove: they still belong to its rows.
+`--yes` is refused with `other_store_history` (exit 2), removing nothing, while this
+`ARCHON_HOME` also holds the other store's history, because those runs have no row here.
+A path `--yes` could not remove refuses the call with `removal_incomplete` (exit 2), after
+printing what was removed. Moving that history out of `ARCHON_HOME` does not make its runs' files safe to remove: they still belong to its rows.
 
 A PostgreSQL database leaves nothing in `ARCHON_HOME` to detect. When the command opened
 SQLite or the file store, it says that it could not check a PostgreSQL database. If runs of
@@ -3488,16 +3528,36 @@ it, every PostgreSQL run's files are listed, and `--yes` removes them.
 
 ### `workflow reset-sessions`
 
-Delete a workflow's persisted per-node AI sessions: the cross-run memory kept by nodes that opt in with `persist_session` (or workflow-level `persist_sessions: true`) or `context: same`. Use it when a workflow should forget its earlier conversation. A `context: same` node's sessions are scoped `item:<item_id>`, and its `--node` id is the node's path (`<group>.<node>` inside a `loop_group`).
+Delete a workflow's persisted per-node AI sessions: the cross-run memory kept by nodes that opt in with `persist_session` (or workflow-level `persist_sessions: true`) or `context: same`. Use it when a workflow should forget its earlier conversation. A `persist_session` node's sessions are scoped by the conversation the runs started from; a `context: same` node's are scoped `item:<item_id>`, and its `--node` id is the node's path (`<group>.<node>` inside a `loop_group`).
 
 ```bash
-archon workflow reset-sessions <workflow-name> --scope <key>      # one scope: a conversation UUID, or item:<item_id>
-archon workflow reset-sessions <workflow-name> --yes              # every scope
-archon workflow reset-sessions <workflow-name> --node <id> --yes  # one node, every scope
-archon workflow reset-sessions <workflow-name> --scope <key> --json
+archon workflow reset-sessions --workflow <name> --scope <key>             # one scope: a conversation id, or item:<item_id>
+archon workflow reset-sessions --workflow <name> --all-scopes              # every scope
+archon workflow reset-sessions --workflow <name> --node <id> --all-scopes  # one node, every scope
+archon workflow reset-sessions --workflow <name> --scope <key> --json
 ```
 
-Without `--scope` the command deletes across every scope, and it refuses unless you pass `--yes`; there is no interactive prompt. `--json` prints `{ workflow, deleted, scope, node }`, with `null` for an omitted filter. Extra positional arguments are rejected rather than reinterpreted; filter by node with `--node <id>`.
+`workflow reset-sessions` is an operator operation: the CLI, the HTTP API
+([`POST /api/node-session/reset`](/reference/api/)) and chat's `nodeSessionReset` tool reach the
+same `nodeSessionReset` entry, take the same input and give the same result and refusals. It
+takes no positional. The input names exactly one of `--scope <key>` and `--all-scopes`, so a
+dropped scope never widens to every scope; there is no interactive prompt. `--data-file` takes
+the same input as JSON: `{ "workflow", "scope" | "allScopes": true, "node"? }`.
+
+Under `--json` it prints `{ "ok": true, "workflow", "scope", "node", "deleted" }`, with `null`
+for every scope or every node. Where [conversations are private](/reference/security/#adapter-authorization)
+(web auth on, or `ARCHON_WEB_AUTH_HEADER` set), a signed-in user of the HTTP API or chat may
+reset only a scope that is a conversation they may reach, and nobody but the operator may reset
+every scope; the CLI is always the operator.
+
+A refusal exits `2` and deletes nothing. Under `--json` it prints
+`{ "ok": false, "refusal": { "code", "message" } }`.
+
+| `code` | Meaning |
+| --- | --- |
+| `input_invalid` | The input names neither one scope nor every scope, or both. |
+| `not_permitted` | While conversations are private: the caller is not signed in, or asked for every scope. |
+| `unknown_scope` | While conversations are private: no conversation the caller may reach has the scope's id. |
 
 ### `workflow event emit`
 
@@ -3605,7 +3665,7 @@ same-codebase checkout paths before removing an environment.
 
 Includes worktrees created for `workflow:` sub-run children that declared `isolation: worktree`
 (branch `archon/task-<parentRunId8>-<nodeId>-<hash>-child-<n>`). They are tracked and cleaned
-up exactly like top-level run worktrees. Avoid `complete` on one while its run tree is still
+up exactly like top-level run worktrees. Avoid `isolation complete` on one while its run tree is still
 resumable: a resume reuses the child's recorded worktree and fails if it has been removed.
 `cleanup` removes it only under the run-lock rule below.
 
@@ -3667,14 +3727,14 @@ and keeps the environment active; inspect that path before removing it manually.
 Ordinary age-based cleanup deletes an environment's local branch only when Archon
 created that branch. It keeps pre-existing local branches and branches on legacy
 records that lack branch-creation tracking. Merged cleanup (`--merged`) and
-`archon complete` can delete those local branches after their checks. Completion with `--force` bypasses commit-safety checks, so it can
+`archon isolation complete` can delete those local branches after their checks. Completion with `--force` bypasses commit-safety checks, so it can
 delete a branch with unmerged commits. Merged cleanup and completion retain
 remote branches and warn after local removal. A remote commit ID cannot prove which
 registration owns a branch: a replacement may publish the same commit after the
 selected registration retires. This refusal also applies with `--force` and with
 separate fetch/push URLs. See [recovering remote branch cleanup](#recovering-remote-branch-cleanup).
 
-These ownership checks also apply to `archon complete`;
+These ownership checks also apply to `archon isolation complete`;
 `--force` never bypasses them.
 
 To explicitly discard a resumable run and attempt removal of the worktree it created, use
@@ -3745,7 +3805,7 @@ a commit was published later, is removed by a later pass. Its remote branch is k
 no warning: nothing about it is merged. This never releases a failed run's lock; the
 rules for a failed run below still apply.
 Otherwise `--merged` reports what keeps it, such as `<n> unpushed commit(s); remove it
-explicitly with archon complete <branch> --force` or `has uncommitted changes`, instead of
+explicitly with archon isolation complete --branch <branch> --force` or `has uncommitted changes`, instead of
 `no cleanup evidence covers all local tips`.
 
 When a project's checkout directory no longer exists, for example a checkout under a
@@ -3867,7 +3927,7 @@ Age alone never removes work that exists nowhere else. The stale sweep, here and
 server's scheduled cleanup, keeps any environment whose
 worktree HEAD or branch holds a commit on no remote, whether or not a run owns it. It
 reports a failed run's environment as `failed run <id> has <n> unpushed commit(s)`, and
-any other as `<n> unpushed commit(s); remove it explicitly with archon complete <branch> --force`.
+any other as `<n> unpushed commit(s); remove it explicitly with archon isolation complete --branch <branch> --force`.
 The scheduled cleanup keeps an environment whose checkout is missing the same way while
 the branch Archon created for it holds such a commit.
 
@@ -4010,6 +4070,72 @@ The explicit lease refuses deletion if the tip changes after inspection. It cann
 detect a same-commit republish, so delete only while no one is reusing or publishing
 that branch. If ownership is uncertain, leave the remote branch in place.
 
+### `isolation complete`
+
+Remove one branch's worktree and local branch, and mark its isolation environment as
+destroyed. Remote branches are retained with a warning because registration ownership cannot
+be proved after local removal. This also applies with `--force`; follow
+[recovering remote branch cleanup](#recovering-remote-branch-cleanup) for manual cleanup.
+
+```bash
+archon isolation complete --branch feature-auth
+archon isolation complete --branch feature-auth --force  # skip the uncommitted-change, live-run, open-PR and unmerged or unpushed commit checks; ownership checks still apply
+```
+
+It completes one branch per call; complete several branches with one call each. The branch is
+looked up among every project's active environments, so it runs from any directory and
+`--chat-project-id` does not apply. `isolation complete` is an operator operation: the same
+operation answers `POST /api/isolation/complete` and the `isolationComplete` chat tool, and
+only the operator or an admin may use it. It takes `--branch` and `--force` as flags or
+`{ "branch", "force"? }` as JSON with `--data-file <path|->` (`force` is `true` or absent).
+With `--json` it prints `{ "ok": true, ... }` with `branch`, `codebaseId`, `workingPath`,
+`branchDeleted`, `warnings` and `notes`.
+
+A refusal exits `2`, and with `--json` prints `{ "ok": false, "refusal": { "code", "message" } }`:
+
+- `completion_blocked`: the checks below, or a holder, keep the branch. The refusal lists every
+  one in `blockers`, each with a `reason` (`uncommitted_work`, `uncommitted_unverified`,
+  `held`, `holder_unverified`, `open_pull_request`, `pull_request_unverified`,
+  `remote_branch_missing`, `remote_branch_unverified`, `unpushed_commits`, `unique_commits`,
+  `commits_unverified`) and a `message`. `--force` overrides them all.
+- `unknown_branch`: no active environment has the branch.
+- `branch_ambiguous`: active environments in several projects have the branch.
+- `not_a_worktree`: the branch's environment is a container.
+- `not_removable`: the removal is not Archon's to make: an environment of a platform that is
+  no longer registered, or a worktree whose ownership Archon cannot prove (no creation proof,
+  or not registered with the project's repository), which is kept for inspection. `--force`
+  does not override it.
+- `removal_incomplete`: Git left part of the checkout behind. The message says whether the
+  worktree and the local branch were removed; the environment stays active, and completing
+  the branch again finishes the removal.
+
+Without `--force`, completion refuses an environment a workflow run can still claim: a running, pending or paused run, or a
+failed run that can still be resumed, or a start handed its worktree that still waits.
+Unlike `isolation cleanup`, completion never
+releases a failed run's lock by merge state or age. If that lookup fails, completion
+refuses rather than skipping the check.
+
+Completion also refuses while a pull request is open, using the same check as `isolation
+cleanup`: it asks the configured `worktree.remote` (else `origin`) for an open PR on the
+branch or one containing its local tips. If that lookup cannot run, for example because
+`gh` is missing or not logged in, completion refuses rather than skipping the check. A
+remote that is not on GitHub has no PRs to find and passes. As in cleanup, an open PR on
+another branch does not block a tip that is already on the remote default branch.
+
+Use this after a PR is merged and you no longer need the worktree or branches. If GitHub
+has deleted a squash-merged branch, first prune its remote-tracking ref so the local clone
+reflects that deletion:
+
+```bash
+git fetch --prune origin # replace origin with the configured remote when needed
+archon isolation complete --branch feature-auth
+```
+
+Without `--force`, completion checks for unique and unpushed commits before deletion. If the
+branch's remote-tracking ref is missing, it verifies that any unique commits are patch-equivalent
+to the configured base branch or detected remote default branch, and says so in `notes`. With
+`--force`, these checks are skipped, so deletion can discard the only reachable copy of commits.
+
 ### `isolation cleanup schedule`
 
 Install a host timer that runs `isolation cleanup --merged` on an install that runs no
@@ -4052,46 +4178,6 @@ including one that is not a git repository. See
 [workflow trigger scheduling](/guides/workflow-triggers/#scheduling-limits) for login,
 sleep, and environment caveats.
 
-### `complete <branch> [branch2 ...]`
-
-Remove a branch's worktree and local branch, and mark its isolation environment as destroyed.
-Remote branches are retained with a warning because registration ownership cannot
-be proved after local removal. This also applies with `--force`; follow
-[recovering remote branch cleanup](#recovering-remote-branch-cleanup) for manual cleanup.
-
-```bash
-archon complete feature-auth
-archon complete feature-auth other-branch
-archon complete feature-auth --force  # skip the uncommitted-change, live-run, open-PR and unmerged or unpushed commit checks; ownership checks still apply
-```
-
-Without `--force`, completion refuses an environment a workflow run can still claim: a running, pending or paused run, or a
-failed run that can still be resumed, or a start handed its worktree that still waits.
-Unlike `isolation cleanup`, completion never
-releases a failed run's lock by merge state or age. If that lookup fails, completion
-refuses rather than skipping the check.
-
-Completion also refuses while a pull request is open, using the same check as `isolation
-cleanup`: it asks the configured `worktree.remote` (else `origin`) for an open PR on the
-branch or one containing its local tips. If that lookup cannot run, for example because
-`gh` is missing or not logged in, completion refuses rather than skipping the check. A
-remote that is not on GitHub has no PRs to find and passes. As in cleanup, an open PR on
-another branch does not block a tip that is already on the remote default branch.
-
-Use this after a PR is merged and you no longer need the worktree or branches. If GitHub
-has deleted a squash-merged branch, first prune its remote-tracking ref so the local clone
-reflects that deletion:
-
-```bash
-git fetch --prune origin # replace origin with the configured remote when needed
-archon complete feature-auth
-```
-
-Without `--force`, completion checks for unique and unpushed commits before deletion. If the
-branch's remote-tracking ref is missing, it verifies that any unique commits are patch-equivalent
-to the configured base branch or detected remote default branch. With `--force`, these checks
-are skipped, so deletion can discard the only reachable copy of commits.
-
 ## Identity, credentials and models
 
 ### `auth github`
@@ -4131,7 +4217,7 @@ A run or chat message whose user cannot be looked up is refused, whatever models
 
 `ai default <provider> [<model>]` also sets the default **chat** model. At install scope it writes `assistants.<provider>.model`; omitting the model leaves that field alone. At user scope the provider and model are written together, so `archon ai default pi --scope user` clears an earlier model pin. A user-scope chat model applies to direct chat only. An install-scope one is also the model of a workflow node that runs on that provider when neither the node nor its workflow sets a model. The model may be an `@alias` or a tier keyword: chat and a workflow node both resolve it through your tiers and aliases, so the alias's provider and model are used. One that does not resolve is refused by chat, `validate`, a dry run and a run, naming `assistants.<provider>.model`.
 
-`ai capacity` lists provider attempts holding `concurrency.providers` slots. `ai capacity release <attempt-id>` frees one, and is for an attempt whose owner process you have verified is gone.
+`ai capacity` lists provider attempts holding `concurrency.providers` slots. [`capacity release --attempt <attempt-id>`](#capacity) frees one, and is for an attempt whose owner process you have verified is gone.
 
 ### `user`
 
@@ -4352,7 +4438,7 @@ names one directly (the workspace-relative key, such as `owner/repo` or `_folder
 and `--install` selects install scope. The writer is recorded as
 `{kind: "surface", via: "cli"}`: the surface the write came through, not who made it.
 
-`archon workflow cleanup <days>` also prunes old state revisions, keeps each live document's latest
+`archon workflow cleanup --yes` also prunes old state revisions, keeps each live document's latest
 revision, retains the latest tombstone of deleted documents, and reports how many it pruned.
 See [Durable state documents](/reference/workflow-language/#durable-state-documents).
 
@@ -4435,7 +4521,7 @@ Bring the [item tracker](/guides/workflow-triggers/#show-progress-on-the-items-t
 
 ```bash
 archon tracker sync [--json]
-archon tracker release <project> [--json]
+archon tracker release --project <key> [--json]
 ```
 
 `tracker sync` runs one pass over every project in the `itemTracker` config: it posts the status, question, ask, ruling and result comments each item is owed. It is the same pass the server runs every 5 seconds and a CLI process that changed a run runs before it exits. With no `itemTracker` block it says nothing is tracked and exits 0. Text output prints one line per project. `--json` prints `{ ok, projects }`, one entry per project with its `project` and `outcome`:
@@ -4447,7 +4533,7 @@ archon tracker release <project> [--json]
 
 It exits 1 only when a project could not be scanned at all (`misconfigured` or `failed`), and then `ok` is false. A `held` project is not a failure.
 
-`tracker release <project>` lets go of a project's pass when its holder is a process this host cannot prove gone, such as one on another host or in a container recreated under another hostname. It refuses, exiting 1, when the holder runs on this host and is still alive, and when the project is not in the `itemTracker` config. It cannot check a holder on another host: release only after confirming that process is gone, since a holder still running its pass overlaps the next one and can post a comment twice or edit the status comment out of order. A pass held by a gone process on the same host needs no release: the next pass takes it over.
+`tracker release --project <key>` lets go of a project's pass when its holder is a process this host cannot prove gone, such as one on another host or in a container recreated under another hostname. `<key>` is the project as the `itemTracker` config names it. It is an operator operation: it takes its input as JSON with `--data-file <path|->` instead of the flag, and only the operator or an admin may run it. `--json` prints `{ project, outcome }`, where `outcome` is `released`, or `not_held` when no pass held the project; both exit 0. It refuses, exiting 2, as `owner_running` when the holder runs on this host and is still alive, and as `untracked_project` when the `itemTracker` config does not list the project. Over HTTP it is `POST /api/tracker/release`. It cannot check a holder on another host: release only after confirming that process is gone, since a holder still running its pass overlaps the next one and can post a comment twice or edit the status comment out of order. A pass held by a gone process on the same host needs no release: the next pass takes it over.
 
 ### `chat <message>`
 
@@ -4614,15 +4700,18 @@ See and change how many runs each [resource](/guides/workflow-triggers/#choose-a
 ```bash
 archon capacity list [--resource <name>] [--json]
 archon capacity set --resource <name> --limit <n> [--json]
+archon capacity release --attempt <attempt-id> [--json]
 ```
 
-Either takes its whole input as JSON with `--data-file <path|->` instead of the flags.
+Each takes its whole input as JSON with `--data-file <path|->` instead of the flags.
 
 `capacity list` prints one line per resource: how many runs hold it of its limit, where the limit comes from, and how many starts are queued on it. `--json` prints `{ resources }`, each `{ resource, limit, source, holders, queued }`: `source` is `install_config` when [`concurrency.resources.<resource>`](/reference/configuration/#resource-capacity) sets the limit, and `start` when it is the slot's recorded fallback, from its starts (what they declare, or the default). `holders` are the live runs holding a slot, oldest first, each `{ runId, workflowName }`, and `queued` the starts a drain considers, in the order it admits them, each `{ requestId, hostId, workflowName }`. A start a [hold](#hold) keeps is out of the queue while it is held, so it is not in `queued`. A resource the install config names that no start has used yet is listed with its number and nothing held. This is the read admission makes; provider caps are `ai capacity`'s.
 
 `capacity set` writes `concurrency.resources.<resource>` in the install config, the one place the number lives, keeping the rest of the file and its comments, and then drains every host this install's trigger files name, as `hold withdraw` does. A start queued on the resource that now fits starts at once, with no run ending first. Lowering the number ends nothing: running and paused runs keep their slots, and admission only admits less until the holders fall under it. `--json` prints `{ resource, limit, previous, drainedHosts, failures, slot, undrainedHosts }`: `previous` is the number it replaced (null when none was set), and `slot` is the resource read after the drain (null for a resource no start has used yet). `undrainedHosts` names each host with a start still in `slot.queued` that the set neither drained nor failed to drain (empty when `slot` is null); its starts wait for that host's own drain: a server drains its host, and a watch the hosts its trigger files name, on every pass (every 5 seconds). A host whose drain failed is named with the `trigger drain --host` command to retry; the number is set either way, and the command exits 0.
 
 A `--limit` that is not a whole number (`--limit 2.5`, `--limit 0x10`) is a usage error naming the flag, and exits 1. A name that is not a resource name (`provider:` names are reserved for provider caps) or a limit that is not positive (`--limit 0`, or any bad limit in `--data-file`) is refused as `input_invalid`, and an install config that reads but cannot take the change (a write is checked against the whole file, a provider cap naming no registered provider included) as `config_refused`; either way nothing is written, and the command exits 2. A config file that does not read at all fails the command before it runs, with exit 1 and the file's error, as it fails every command. Over HTTP the same operations are `GET /api/capacity/list` and `POST /api/capacity/set`, where only the operator or an admin may set a number, and a file that does not read is refused as `config_refused`. The console's pack setup page shows the same read for the pack's resources and the install's others, with a control that sets the number.
+
+`capacity release` frees one provider attempt's [`concurrency.providers`](/reference/configuration/#provider-concurrency-caps) slot when its owner is a process this host cannot prove gone, such as one on another host or in a container recreated under another hostname. `archon ai capacity` lists the attempts and their ids. Only the operator or an admin may release one. `--json` prints `{ attempt }`. It refuses, exiting 2, as `owner_running` when the owner runs on this host and is still alive (nothing is released), and as `unknown_attempt` when no attempt by that id holds capacity. It cannot check an owner on another host: release only after confirming that process is gone. An attempt whose owner on this host is gone needs no release: the next admission on the slot frees it. Over HTTP it is `POST /api/capacity/release`. It needs the SQL store.
 
 ### `pack graph`
 

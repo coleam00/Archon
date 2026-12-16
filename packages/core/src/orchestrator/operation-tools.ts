@@ -36,6 +36,7 @@ const MAY_USE: { readonly [P in OperationPermission]: string } = {
   runStarter: 'Refused unless the user started the run or is an admin.',
   identified:
     'Any identified user may use it; continuing (adopting or superseding) a run is refused unless the user started that run or is an admin.',
+  conversationAccess: 'Refused unless the user may reach the conversation it names.',
   admin: 'Only the operator or an admin may use it.',
 };
 

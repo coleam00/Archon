@@ -6,7 +6,6 @@ import { describe, test, expect, mock, beforeEach, afterAll, spyOn } from 'bun:t
 import { OpenAPIHono } from '@hono/zod-openapi';
 import { SSEStreamingApi } from 'hono/streaming';
 import type { ConversationLockManager } from '@archon/core';
-import * as sqlHost from '@archon/core/workflows/sql-host';
 import type { WebAdapter } from '../adapters/web';
 import { validationErrorHook } from './openapi-defaults';
 import { makeIdleLockStats } from '../test/conversation-lock-fixtures';
@@ -244,12 +243,6 @@ mock.module('@archon/core/utils/commands', () => ({
   findCommandFiles: mock(async () => []),
 }));
 
-const operations = sqlHost.createSqlWorkflowOperations();
-const mockResetNodeSessions = spyOn(operations, 'resetWorkflowNodeSessions').mockResolvedValue({
-  deleted: 1,
-});
-spyOn(sqlHost, 'createSqlWorkflowOperations').mockReturnValue(operations);
-
 // The heartbeat loop would otherwise hold an opened stream for 30 seconds.
 spyOn(SSEStreamingApi.prototype, 'sleep').mockImplementation(async () => {
   throw new Error('aborted');
@@ -381,18 +374,6 @@ const INGRESSES: readonly Ingress[] = [
       }),
     effects: () => [mockCancel],
   },
-  {
-    // A node-session scope is the conversation's internal id.
-    name: 'node-session reset',
-    operation: 'delete /api/workflows/{name}/node-sessions',
-    access: 'write',
-    call: (app, user) =>
-      app.request(`/api/workflows/demo/node-sessions?scope=${INTERNAL_ID}`, {
-        method: 'DELETE',
-        headers: headersFor(user),
-      }),
-    effects: () => [mockResetNodeSessions],
-  },
 ];
 
 /** Ingresses that start a turn: they persist the message and attribute it to the caller. */
@@ -405,7 +386,6 @@ function clearEffects(): void {
     mockSoftDeleteConversation,
     mockHandleMessage,
     mockAddMessage,
-    mockResetNodeSessions,
     mockListConversations,
     mockGetOrCreateConversation,
     mockIsRunTranscriptConversation,
@@ -673,7 +653,7 @@ describe('dispatch to an unknown conversation id', () => {
 });
 
 describe('conversation identity collisions', () => {
-  for (const ingress of INGRESSES.filter(i => !i.web && i.name !== 'node-session reset')) {
+  for (const ingress of INGRESSES.filter(i => !i.web)) {
     test(`${ingress.name}: a bare id cannot select a row from colliding platforms`, async () => {
       ownershipEnforced = true;
       const web = conversation();
@@ -811,29 +791,6 @@ describe('refused uploads', () => {
   }
 });
 
-describe('node-session reset across every scope', () => {
-  const resetAll = (user?: string) =>
-    makeApp().request('/api/workflows/demo/node-sessions?confirm=all-scopes', {
-      method: 'DELETE',
-      headers: headersFor(user),
-    });
-
-  test("is refused on an enforced install: it would reach other users' conversations", async () => {
-    ownershipEnforced = true;
-    expect((await resetAll('alice')).status).toBe(403);
-    expect(mockResetNodeSessions).not.toHaveBeenCalled();
-  });
-
-  test('still works on a solo install', async () => {
-    expect((await resetAll()).status).toBe(200);
-    expect(mockResetNodeSessions).toHaveBeenCalledWith({
-      workflow_name: 'demo',
-      scope_key: undefined,
-      node_id: undefined,
-    });
-  });
-});
-
 describe('route inventory', () => {
   test('every route naming a conversation is in the ownership matrix', async () => {
     const res = await makeApp().request('/api/openapi.json');
@@ -849,8 +806,8 @@ describe('route inventory', () => {
     expect(declared.length).toBeGreaterThan(0);
     expect(declared.filter(op => !covered.has(op))).toEqual([]);
 
-    // An ingress outside the prefix names a conversation by another key and must
-    // exist where the matrix says it does. The stream is a plain Hono route.
-    expect(Object.keys(doc.paths['/api/workflows/{name}/node-sessions'] ?? {})).toContain('delete');
+    // Outside the prefix, `POST /api/node-session/reset` names a conversation as its scope:
+    // it is an operator operation, and its conformance fixtures prove who may reset which
+    // scope. A start names a project, not a conversation (`POST /api/run/start`).
   });
 });

@@ -10,6 +10,7 @@ const PHRASE: Record<OperationPermission, string> = {
   anyone: 'Anyone who reaches the install',
   runStarter: "The run's starter or an admin",
   identified: 'Anyone identified; continuing a run needs its starter or an admin',
+  conversationAccess: 'Whoever may reach the conversation',
   admin: 'Admin only',
 };
 

@@ -1,14 +1,11 @@
 import { type OpenAPIHono, createRoute } from '@hono/zod-openapi';
 import {
-  persistProviderApiKey,
   InvalidProviderKeyError,
   listUserProviderKeys,
-  deleteUserProviderKey,
   listConnectableVendors,
   buildAgentCredentialMatrix,
   normalizeCredentialVendor,
   SUBSCRIPTION_PROVIDERS,
-  startOAuth,
   pollOAuth,
 } from '@archon/core';
 import {
@@ -20,6 +17,7 @@ import {
   WEB_AUTH_REQUIRED,
 } from './api-route-kit';
 import { installHasDistinctUsers } from '../auth';
+import { routeWriters } from '../services/route-writers';
 import { identifyOptionalWebUser, requireWebUser } from './api-request-auth';
 import {
   providerKeyListResponseSchema,
@@ -165,7 +163,7 @@ export function registerProviderKeyRoutes(app: OpenAPIHono): void {
     const provider = c.req.param('provider') ?? '';
     const { apiKey, label } = getValidatedBody(c, providerKeySetBodySchema);
     try {
-      const result = await persistProviderApiKey(web.userId, provider, apiKey, label);
+      const result = await routeWriters.persistProviderApiKey(web.userId, provider, apiKey, label);
       return c.json({ success: true, ...result });
     } catch (err) {
       if (err instanceof InvalidProviderKeyError) {
@@ -191,7 +189,7 @@ export function registerProviderKeyRoutes(app: OpenAPIHono): void {
     // Legacy agent-keyed ids normalize so `DELETE .../claude` removes the
     // migrated `anthropic` row.
     try {
-      await deleteUserProviderKey(web.userId, provider);
+      await routeWriters.deleteUserProviderKey(web.userId, provider);
       return c.json({ success: true });
     } catch (err) {
       getLog().error(
@@ -222,7 +220,7 @@ export function registerProviderKeyRoutes(app: OpenAPIHono): void {
       );
     }
     try {
-      const start = await startOAuth(web.userId, provider);
+      const start = await routeWriters.startProviderOAuth(web.userId, provider);
       return c.json(start);
     } catch (err) {
       getLog().error(
