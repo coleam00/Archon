@@ -45,6 +45,7 @@ import * as workflowDb from '../db/workflows';
 import {
   countRunEventsPastRetention,
   deleteRunEventsPastRetention,
+  listOldWorkflowRuns,
   listRunFilesRetention,
   retireRunFiles,
 } from '../db/workflow-run-writes';
@@ -382,6 +383,7 @@ export function createWorkflowStore(): IWorkflowStore {
     listUnfinishedRuns,
     findAdoptingRuns: workflowDb.findAdoptingRuns,
     deleteOldWorkflowRuns: workflowDb.deleteOldWorkflowRuns,
+    listOldWorkflowRuns,
     listRunFilesRetention,
     retireRunFiles,
     countRunEventsPastRetention,

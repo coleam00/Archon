@@ -1173,7 +1173,7 @@ To stop or discard a run instead:
 
 Plain `archon workflow run` never resumes implicitly.
 
-> Not to be confused with `archon workflow cleanup [days]`, which **deletes** old terminal runs (`completed`/`failed`/`cancelled`) from the database for disk hygiene. It does not transition `running` rows.
+> Not to be confused with `archon workflow cleanup --days <n> --yes`, which **deletes** old terminal runs (`completed`/`failed`/`cancelled`) from the database for disk hygiene. It does not transition `running` rows.
 
 **Session context on resume**: Handles required by an explicit `context: { resume: node-id }` selector are restored for completed nodes, including every completed node that itself resumed a source and a completed loop group's owner sessions, so a resumed run continues the same [chain of resumers](#chains-of-resumers). The ambient sequential cursor is not reconstructed; a downstream node that relies on implicit inherited context should use an explicit selector or re-read durable artifacts. A failed AI node starts a new provider session when resume runs it again, so the reading and tool calls it had already made before the failure are repeated; resume does not replay its in-progress conversation. A node that must not repeat that work has to leave what it learned in durable artifacts and re-read them.
 
@@ -2278,7 +2278,7 @@ a scratch `ARCHON_HOME` the agent exports still wins. Bash and script nodes get 
 
 The ledger prevents lost state updates; it does not make an external review/comment and
 the state commit one transaction. Use resource admission to serialize work that must not
-repeat an external action. Retention is operator-run: `archon workflow cleanup <days>`
+repeat an external action. Retention is operator-run: `archon workflow cleanup --days <n> --yes`
 removes old history but retains each latest revision, including tombstones. Keeping the
 tombstone prevents a recreated document from reusing an old revision and accepting a stale write.
 

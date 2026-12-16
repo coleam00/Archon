@@ -80,11 +80,6 @@ const commandArgOptions = {
   scope: { type: 'string' },
   node: { type: 'string' },
   yes: { type: 'boolean' },
-  // `workflow cleanup --orphans`: list, or with --yes remove, files of runs with no row.
-  orphans: { type: 'boolean' },
-  // `workflow cleanup --retention`: list, or with --yes remove, files and streamed provider
-  // events of ended runs past retention.days, keeping their rows and other events.
-  retention: { type: 'boolean' },
   force: { type: 'boolean' },
   move: { type: 'boolean' },
   'conversation-id': { type: 'string' },

@@ -174,7 +174,9 @@ describe('help shows only flags the command accepts', () => {
       expect([...optionBlocks(argv, selector).values()], argv.join(' ')).toEqual([accepted]);
       // Bare, each mode is its own block: the command mode first, then the operation.
       const overview = optionBlocks(argv);
-      if (title === undefined) expect([...overview.values()]).toEqual([accepted]);
+      // An operation no flag selects is its command's default mode: its block is `Options:`,
+      // beside the blocks of any mode-flag operations on the same command.
+      if (title === undefined) expect(overview.get('Options:'), argv.join(' ')).toEqual(accepted);
       else {
         expect(overview.get(title), argv.join(' ')).toEqual(accepted);
         const commandMode = acceptedOf(argv, {});
@@ -769,6 +771,16 @@ Commands:
                              Mark a run cancelled, stopping a live owner first, and release its worktrees
                              With --item: the item's pending, running or paused run; refuses when several are
                              A refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }
+  workflow cleanup [--days <n>] [--yes] [--data-file <path|->] [--json]
+                             List ended runs started more than n days ago (default: 7), and state revisions older than that;
+                             with --yes, delete them with their artifacts, logs and frozen sources
+                             A refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }
+  workflow cleanup --orphans [--yes] [--data-file <path|->] [--json]
+                             List the files of runs this store has no row for; with --yes, remove them
+                             Refuses to remove while this home also holds another store history
+  workflow cleanup --retention [--yes] [--data-file <path|->] [--json]
+                             List the files and streamed provider events of runs that ended more than retention.days
+                             ago; with --yes, remove them, keeping their rows and every other event
   workflow end-turn [--run <run-id>] [--project <project>] [--item <key>] [--data-file <path|->] [--json]
                              Record a request to end a running run's stalled turns, discarding their unfinished work;
                              the run keeps running, and its owner ends a stall still observed at its next check

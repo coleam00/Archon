@@ -46,6 +46,7 @@ import type { OperatorDeps, OperatorOperationName } from './operator-operations'
 import { runOperationsConformance } from './run-operations.conformance';
 import { runResumeConformance } from './run-resume.conformance';
 import { runRestartConformance } from './run-restart.conformance';
+import { runCleanupConformance } from './run-cleanup.conformance';
 import { runEndTurnConformance } from './end-turn.conformance';
 import { nodeSessionConformance } from './node-session-operations.conformance';
 
@@ -110,6 +111,7 @@ const FIXTURES: readonly ((host: ConformanceHost) => void)[] = [
   runOperationsConformance,
   runResumeConformance,
   runRestartConformance,
+  runCleanupConformance,
   runEndTurnConformance,
   nodeSessionConformance,
   capacityConformance,
@@ -299,6 +301,7 @@ export function runOperatorConformance(
           return { hostIds: [CONFORMANCE_HOST_ID], failures: [] };
         },
         capacity: { store },
+        runCleanup: { store },
         itemConfig: { store },
         items: { store },
         itemEnds: { store },

@@ -16,7 +16,7 @@ import { trackTempRoots } from '@archon/paths/test-utils';
 import { ORPHAN_MIN_AGE_MS } from '@archon/core/services/cleanup/run-files';
 import type { StoreInspection } from '@archon/core/services/cleanup/store-inspection';
 import { homeStatusCommand } from './home-status';
-import { formatBytes } from './workflow-cleanup';
+import { formatBytes } from './run-cleanup-operation-text';
 
 const roots = trackTempRoots();
 const prior = Object.fromEntries(

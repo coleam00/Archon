@@ -341,7 +341,7 @@ config only, and fresh at every pass, so a change applies to the next one.
   it finishes. A run an older Archon ended without recording the time is counted from its
   latest start. A run is kept, with all its files, when it has not ended, left asks or waits
   open on its item, has a `workflow:` sub-run that has not ended, or is continued from by a
-  run that has not ended: the guards `workflow cleanup` applies. A run with a path that
+  run that has not ended: the guards the old-run delete (`archon workflow cleanup`) applies. A run with a path that
   is a link Archon does not follow (a run directory linked out of `$ARCHON_HOME/workspaces`,
   or a link of its own other than its frozen-source link into the project's source store),
   or that holds a link leading out of `$ARCHON_HOME/workspaces`, is kept too, link
@@ -376,12 +376,12 @@ config only, and fresh at every pass, so a change applies to the next one.
   that fails is reported and the
   pass goes on to other runs and projects. A run whose removal failed part way is not
   counted as cleared, though the bytes that did go are; it stays retired with its row, and
-  what is left stays on disk until `archon workflow cleanup <days>` deletes the row and
-  removes it. A run whose directories could not be checked is not retired,
+  what is left stays on disk until `archon workflow cleanup --days <n> --yes` deletes the
+  row and removes it. A run whose directories could not be checked is not retired,
   and the next pass tries it again.
 
-`archon workflow cleanup <days>` is separate: it deletes whole runs, rows and events
-included, and is never run on a schedule.
+`archon workflow cleanup --days <n> --yes` is separate: it deletes whole runs, rows and
+events included, and is never run on a schedule.
 
 ## Run-scoped configuration
 

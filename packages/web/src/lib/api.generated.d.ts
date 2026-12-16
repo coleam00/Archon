@@ -3517,6 +3517,285 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/api/run/delete-old': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Delete ended runs older than a number of days, with their files, and prune state revisions older than that; lists them without yes */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          'application/json': components['schemas']['RunDeleteOldInput'];
+        };
+      };
+      responses: {
+        /** @description Done, or nothing changed because it already was */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['RunDeleteOldResult'];
+          };
+        };
+        /** @description The input does not fit the operation */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['RunDeleteOldRefusalError'];
+          };
+        };
+        /** @description Only the operator or an admin can delete runs */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['RunDeleteOldRefusalError'];
+          };
+        };
+        /** @description The body is not a JSON document */
+        415: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description Part of the removal was done and part could not be: the refusal carries what was already removed, and the paths that stay; or a server error */
+        500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json':
+              | components['schemas']['RunDeleteOldRefusalError']
+              | components['schemas']['Error'];
+          };
+        };
+        /** @description The caller could not be looked up */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/run/remove-orphan-files': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Remove the files of runs the store has no row for; lists them without yes, and refuses to remove while another store history shares the home */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          'application/json': components['schemas']['RunRemoveOrphanFilesInput'];
+        };
+      };
+      responses: {
+        /** @description Done, or nothing changed because it already was */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['RunRemoveOrphanFilesResult'];
+          };
+        };
+        /** @description The input does not fit the operation */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['RunRemoveOrphanFilesRefusalError'];
+          };
+        };
+        /** @description Only the operator or an admin can remove the files of deleted runs */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['RunRemoveOrphanFilesRefusalError'];
+          };
+        };
+        /** @description This Archon home also holds another store's history, whose runs' files would read as orphans; nothing was removed */
+        409: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['RunRemoveOrphanFilesRefusalError'];
+          };
+        };
+        /** @description The body is not a JSON document */
+        415: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description Part of the removal was done and part could not be: the refusal carries what was already removed, and the paths that stay; or a server error */
+        500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json':
+              | components['schemas']['RunRemoveOrphanFilesRefusalError']
+              | components['schemas']['Error'];
+          };
+        };
+        /** @description The caller could not be looked up */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/run/retire-files': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Remove the files and streamed provider events of runs that ended more than retention.days ago, keeping their rows; lists them without yes */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          'application/json': components['schemas']['RunRetireFilesInput'];
+        };
+      };
+      responses: {
+        /** @description Done, or nothing changed because it already was */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['RunRetireFilesResult'];
+          };
+        };
+        /** @description The input does not fit the operation */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['RunRetireFilesRefusalError'];
+          };
+        };
+        /** @description Only the operator or an admin can remove run files */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['RunRetireFilesRefusalError'];
+          };
+        };
+        /** @description Run-file retention is off in this install (retention.days: false) */
+        409: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['RunRetireFilesRefusalError'];
+          };
+        };
+        /** @description The body is not a JSON document */
+        415: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description Part of the removal was done and part could not be: the refusal carries what was already removed, and the paths that stay; or a server error */
+        500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json':
+              | components['schemas']['RunRetireFilesRefusalError']
+              | components['schemas']['Error'];
+          };
+        };
+        /** @description The caller could not be looked up */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/api/node-session/reset': {
     parameters: {
       query?: never;
@@ -12954,6 +13233,356 @@ export interface components {
             raisedAt: string;
           }[];
         };
+    RunDeleteOldResult:
+      | {
+          days: number;
+          /** @enum {boolean} */
+          applied: false;
+          runs: {
+            id: string;
+            codebaseId: string | null;
+          }[];
+          stateRevisions: number;
+        }
+      | {
+          days: number;
+          /** @enum {boolean} */
+          applied: true;
+          runs: {
+            id: string;
+            codebaseId: string | null;
+          }[];
+          files: {
+            removedBytes: number;
+            removedSourceEntries: number;
+            failed: {
+              path: string;
+              error: string;
+            }[];
+            unlocated: string[];
+          };
+          stateRevisions: number;
+        };
+    RunDeleteOldRefusalError: {
+      error: string;
+      refusal: components['schemas']['RunDeleteOldRefusal'];
+    };
+    RunDeleteOldRefusal:
+      | {
+          /** @enum {string} */
+          code: 'not_permitted';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'input_invalid';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'removal_incomplete';
+          message: string;
+          result: {
+            days: number;
+            runs: {
+              id: string;
+              codebaseId: string | null;
+            }[];
+            files: {
+              removedBytes: number;
+              removedSourceEntries: number;
+              failed: {
+                path: string;
+                error: string;
+              }[];
+              unlocated: string[];
+            };
+            stateRevisions?: number;
+          };
+        };
+    RunDeleteOldInput: {
+      /** @description Delete ended runs started more than this many days ago, and state revisions older than that (default: 7) */
+      days?: number;
+      /** @description Remove what is listed; without it, nothing is removed */
+      yes?: boolean;
+    };
+    RunRemoveOrphanFilesResult:
+      | {
+          /** @enum {string} */
+          openedStore: 'files' | 'sqlite' | 'postgresql';
+          scan: {
+            orphans: {
+              path: string;
+              bytes: number;
+              project: string;
+              /** @enum {string} */
+              file: 'artifacts' | 'logs' | 'source';
+              /** @enum {string} */
+              kind: 'run' | 'source-entry';
+            }[];
+            linked: {
+              path: string;
+              linksTo: string;
+            }[];
+            deferred: {
+              paths: {
+                path: string;
+                bytes: number;
+                project: string;
+                /** @enum {string} */
+                file: 'artifacts' | 'logs' | 'source';
+              }[];
+              readyAt: string | null;
+            };
+            failed: {
+              path: string;
+              /** @enum {string} */
+              file: 'artifacts' | 'logs' | 'source';
+              error: string;
+            }[];
+          };
+          /** @enum {boolean} */
+          applied: false;
+        }
+      | {
+          /** @enum {string} */
+          openedStore: 'files' | 'sqlite' | 'postgresql';
+          scan: {
+            orphans: {
+              path: string;
+              bytes: number;
+              project: string;
+              /** @enum {string} */
+              file: 'artifacts' | 'logs' | 'source';
+              /** @enum {string} */
+              kind: 'run' | 'source-entry';
+            }[];
+            linked: {
+              path: string;
+              linksTo: string;
+            }[];
+            deferred: {
+              paths: {
+                path: string;
+                bytes: number;
+                project: string;
+                /** @enum {string} */
+                file: 'artifacts' | 'logs' | 'source';
+              }[];
+              readyAt: string | null;
+            };
+            failed: {
+              path: string;
+              /** @enum {string} */
+              file: 'artifacts' | 'logs' | 'source';
+              error: string;
+            }[];
+          };
+          /** @enum {boolean} */
+          applied: true;
+          removed: {
+            removedBytes: number;
+            removedSourceEntries: number;
+            failed: {
+              path: string;
+              error: string;
+            }[];
+            unlocated: string[];
+          };
+        };
+    RunRemoveOrphanFilesRefusalError: {
+      error: string;
+      refusal: components['schemas']['RunRemoveOrphanFilesRefusal'];
+    };
+    RunRemoveOrphanFilesRefusal:
+      | {
+          /** @enum {string} */
+          code: 'not_permitted';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'input_invalid';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'other_store_history';
+          message: string;
+          others: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'removal_incomplete';
+          message: string;
+          result: {
+            /** @enum {string} */
+            openedStore: 'files' | 'sqlite' | 'postgresql';
+            scan: {
+              orphans: {
+                path: string;
+                bytes: number;
+                project: string;
+                /** @enum {string} */
+                file: 'artifacts' | 'logs' | 'source';
+                /** @enum {string} */
+                kind: 'run' | 'source-entry';
+              }[];
+              linked: {
+                path: string;
+                linksTo: string;
+              }[];
+              deferred: {
+                paths: {
+                  path: string;
+                  bytes: number;
+                  project: string;
+                  /** @enum {string} */
+                  file: 'artifacts' | 'logs' | 'source';
+                }[];
+                readyAt: string | null;
+              };
+              failed: {
+                path: string;
+                /** @enum {string} */
+                file: 'artifacts' | 'logs' | 'source';
+                error: string;
+              }[];
+            };
+            removed: {
+              removedBytes: number;
+              removedSourceEntries: number;
+              failed: {
+                path: string;
+                error: string;
+              }[];
+              unlocated: string[];
+            };
+          };
+        };
+    RunRemoveOrphanFilesInput: {
+      /** @description Remove what is listed; without it, nothing is removed */
+      yes?: boolean;
+    };
+    RunRetireFilesResult: {
+      days: number;
+      applied: boolean;
+      projects: {
+        root: string;
+        runs: number;
+        bytes: number;
+        byKind: {
+          artifacts?: number;
+          logs?: number;
+          source?: number;
+        };
+        sourceEntries: string[];
+      }[];
+      kept: {
+        runId: string;
+        /** @enum {string} */
+        reason:
+          | 'not_ended'
+          | 'open_asks_or_waits'
+          | 'live_sub_run'
+          | 'live_continuation'
+          | 'outside_workspace'
+          | 'shared_database';
+        detail?: string;
+      }[];
+      failed: {
+        runId?: string;
+        path: string;
+        error: string;
+      }[];
+      unlocated: {
+        runId: string;
+        /** @enum {string} */
+        reason: 'no_storage_root';
+      }[];
+      events:
+        | {
+            removed: number;
+          }
+        | {
+            /** @enum {string} */
+            kept: 'append_only_store';
+          };
+    };
+    RunRetireFilesRefusalError: {
+      error: string;
+      refusal: components['schemas']['RunRetireFilesRefusal'];
+    };
+    RunRetireFilesRefusal:
+      | {
+          /** @enum {string} */
+          code: 'not_permitted';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'input_invalid';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'retention_off';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'removal_incomplete';
+          message: string;
+          result: {
+            days: number;
+            applied: boolean;
+            projects: {
+              root: string;
+              runs: number;
+              bytes: number;
+              byKind: {
+                artifacts?: number;
+                logs?: number;
+                source?: number;
+              };
+              sourceEntries: string[];
+            }[];
+            kept: {
+              runId: string;
+              /** @enum {string} */
+              reason:
+                | 'not_ended'
+                | 'open_asks_or_waits'
+                | 'live_sub_run'
+                | 'live_continuation'
+                | 'outside_workspace'
+                | 'shared_database';
+              detail?: string;
+            }[];
+            failed: {
+              runId?: string;
+              path: string;
+              error: string;
+            }[];
+            unlocated: {
+              runId: string;
+              /** @enum {string} */
+              reason: 'no_storage_root';
+            }[];
+            events:
+              | {
+                  removed: number;
+                }
+              | {
+                  /** @enum {string} */
+                  kept: 'append_only_store';
+                };
+          };
+        };
+    RunRetireFilesInput: {
+      /** @description Remove what is listed; without it, nothing is removed */
+      yes?: boolean;
+    };
     NodeSessionResetResult: {
       workflow: string;
       scope: string | null;

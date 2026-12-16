@@ -119,6 +119,8 @@ const REFUSAL_STATUS = {
   store_unreadable: 409,
   unknown_vendor: 404,
   unknown_credential: 404,
+  other_store_history: 409,
+  retention_off: 409,
   unknown_attempt: 404,
   untracked_project: 404,
   owner_running: 409,

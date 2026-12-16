@@ -1728,13 +1728,23 @@ describe('pre-dispatch gates --json error envelope', () => {
     expect(envelope().error).toContain('Not in a git repository');
   });
 
-  it('lets workflow cleanup --retention and --orphans past the git gate: both cover the whole install', async () => {
-    for (const flag of ['--retention', '--orphans']) {
-      const { status } = await jsonError(['workflow', 'cleanup', flag, '--cwd', tmpdir()], {
+  it('workflow cleanup lists in every mode from outside a git repository: it covers the whole install', async () => {
+    for (const flags of [[], ['--retention'], ['--orphans']]) {
+      const { status } = await jsonError(['workflow', 'cleanup', ...flags, '--cwd', tmpdir()], {
         DATABASE_URL: '',
       });
       expect(status).toBe(0);
     }
+  });
+
+  it('workflow cleanup refuses the removed positional window with the usage, removing nothing', async () => {
+    const { status, envelope } = await jsonError(
+      ['workflow', 'cleanup', '7', '--json', '--cwd', tmpdir()],
+      { DATABASE_URL: '' }
+    );
+    expect(status).toBe(1);
+    expect(envelope().error).toContain("'7' does not apply to this command.");
+    expect(envelope().error).toContain('Usage: archon workflow cleanup [--days <n>] [--yes]');
   });
 
   it('home status creates nothing in a home with no store, of either kind, with telemetry on', async () => {

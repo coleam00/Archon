@@ -154,7 +154,6 @@ export const COMMAND_FLAGS: Readonly<Record<string, Flags>> = {
     'notices',
     'after',
   ],
-  'workflow cleanup': ['retention', 'orphans', 'yes'],
   'workflow event': [CHAT, 'run-id', 'type', 'data'],
   'workflow get': [CHAT, 'events', 'throughput'],
   'workflow items': [CHAT, 'limit', 'since', 'until', 'after'],
