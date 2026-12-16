@@ -143,7 +143,7 @@ export function spellWorkflowCommand(surface: WorkflowCommandSurface, command: s
  */
 export function spellRunCommand(
   surface: WorkflowCommandSurface,
-  verb: 'cancel' | 'abandon' | 'resume' | 'restart',
+  verb: 'cancel' | 'abandon' | 'resume' | 'restart' | 'end-turn',
   runId: string
 ): string {
   return spellWorkflowCommand(surface, `${verb} --run ${runId}`);

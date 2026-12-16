@@ -5,6 +5,7 @@ import type {
 } from '@archon/workflows/schemas/workflow-run';
 import { z } from 'zod';
 import type { RecordSurface } from '@archon/workflows/schemas/record-surface';
+import type { ConversationVisibility } from '../db/conversation-visibility';
 import type { UserRole } from '../schemas/user';
 
 /**
@@ -81,6 +82,7 @@ export const RUN_ACTIONS = [
   'resume',
   'restart',
   'signal',
+  'end_turn',
 ] as const;
 
 export type RunAction = (typeof RUN_ACTIONS)[number];
@@ -114,12 +116,24 @@ export async function adminMay(actor: RunActor, roleOf: RoleOf): Promise<boolean
 export const ADMIN_GRANT =
   'An operator can make a user an admin (on the CLI: `archon user role <user-id> admin`).';
 
+/** How a refusal names each action: "only … can <verb> it". */
+const ACTION_VERB: { readonly [A in RunAction]: string } = {
+  answer: 'answer',
+  cancel: 'cancel',
+  pause: 'pause',
+  abandon: 'abandon',
+  resume: 'resume',
+  restart: 'restart',
+  signal: 'signal',
+  end_turn: 'end a stalled turn on',
+};
+
 export class RunActionForbiddenError extends Error {
   constructor(
     readonly action: RunAction,
-    starterUserId: string | null | undefined,
-    verb: string = action
+    starterUserId: string | null | undefined
   ) {
+    const verb = ACTION_VERB[action];
     super(
       (starterUserId === null
         ? `This run has no recorded starter; only an admin can ${verb} it.`
@@ -127,6 +141,24 @@ export class RunActionForbiddenError extends Error {
     );
     this.name = 'RunActionForbiddenError';
   }
+}
+
+/**
+ * Which conversations `actor` may reach, for an operator operation whose input names one. On
+ * an install without distinct users, and for the operator's own side, every conversation;
+ * under distinct users, a signed-in user reaches their own (and every chat or forge
+ * conversation, `isConversationVisible`), and a caller nobody identified reaches none
+ * (undefined). It is the rule the server's conversation routes apply after their strict
+ * identity lookup (`requireConversationVisibility`). Not knowing who asks throws
+ * `UserLookupFailedError`.
+ */
+export function conversationVisibilityOf(
+  actor: RunActor,
+  distinctUsers: boolean
+): ConversationVisibility | undefined {
+  const known = requireStartActor(actor);
+  if (!distinctUsers || known.kind === 'operator') return { kind: 'all' };
+  return known.kind === 'user' ? { kind: 'owner', userId: known.userId } : undefined;
 }
 
 /**

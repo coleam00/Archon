@@ -38,24 +38,6 @@
       "@archon/core",
       "@archon/core/db/codebases"
     ],
-    "packages/cli/src/commands/isolation-completion-registration.test.ts": [
-      "@archon/core",
-      "@archon/core/config/config-loader",
-      "@archon/core/db/codebases",
-      "@archon/core/db/connection",
-      "@archon/core/db/conversations",
-      "@archon/core/db/sessions",
-      "@archon/core/db/workflows",
-      "@archon/paths"
-    ],
-    "packages/cli/src/commands/isolation.test.ts": [
-      "@archon/core",
-      "@archon/core/db/codebases",
-      "@archon/core/db/isolation-environments",
-      "@archon/git",
-      "@archon/isolation",
-      "@archon/paths"
-    ],
     "packages/cli/src/commands/setup-exit.test.ts": ["@clack/prompts"],
     "packages/cli/src/commands/validate.test.ts": [
       "@archon/core",
@@ -1486,9 +1468,7 @@
     "packages/core/src/db/sessions.ts": [
       "SessionNotFoundError",
       "createSession",
-      "deactivateSession",
       "deleteOldSessions",
-      "getActiveSession",
       "transitionSession",
       "updateSession"
     ],

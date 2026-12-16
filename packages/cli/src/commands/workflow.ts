@@ -1,13 +1,12 @@
 /**
  * The `archon workflow` route module `cli.ts` loads: every subcommand's entry point, and
- * the maintenance commands (session reset, history cleanup, event emit).
+ * the maintenance commands (history cleanup, event emit).
  */
 
 import { checkoutSharedEventDataSchema } from '@archon/workflows/schemas/workflow-event';
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
 import { isDurableWorkflowEventType, type WorkflowEventType } from '@archon/workflows/store';
-import { writeStdout } from '../utils/stdout';
-import { getLog, resolveRunIdArg } from './workflow-shared';
+import { resolveRunIdArg } from './workflow-shared';
 
 export {
   WORKFLOW_ITEMS_USAGE,
@@ -109,53 +108,6 @@ export async function continueResumedRun(
   ...args: Parameters<ControlModule['continueResumedRun']>
 ): ReturnType<ControlModule['continueResumedRun']> {
   return (await import('./workflow-control')).continueResumedRun(...args);
-}
-
-/**
- * Reset persisted per-node provider sessions for a workflow.
- */
-export async function workflowResetSessionsCommand(
-  host: WorkflowHost,
-  workflowName: string,
-  options: { scope?: string; node?: string; yes?: boolean; json?: boolean }
-): Promise<void> {
-  const { resetWorkflowNodeSessions } = host.operations;
-
-  if (!options.scope && !options.yes) {
-    throw new Error(
-      `Refusing to delete every persisted session for workflow '${workflowName}' across all scopes without confirmation.\n` +
-        'Pass --scope <key> to narrow, or --yes to confirm cross-scope reset.'
-    );
-  }
-  try {
-    const { deleted } = await resetWorkflowNodeSessions({
-      workflow_name: workflowName,
-      scope_key: options.scope,
-      node_id: options.node,
-    });
-    if (options.json) {
-      await writeStdout(
-        `${JSON.stringify({
-          workflow: workflowName,
-          deleted,
-          scope: options.scope ?? null,
-          node: options.node ?? null,
-        })}\n`
-      );
-    } else if (deleted === 0) {
-      console.log(`No persisted sessions matched for workflow '${workflowName}'.`);
-    } else {
-      const scope = options.scope ? ` in scope '${options.scope}'` : ' across all scopes';
-      const node = options.node ? ` for node '${options.node}'` : '';
-      console.log(
-        `Deleted ${deleted} persisted session(s) for workflow '${workflowName}'${node}${scope}.`
-      );
-    }
-  } catch (error) {
-    const err = error as Error;
-    getLog().error({ err, workflowName, ...options }, 'cli.workflow_reset_sessions_failed');
-    throw new Error(`Failed to reset workflow sessions: ${err.message}`);
-  }
 }
 
 export { isWorkflowEventType } from '@archon/workflows/store';

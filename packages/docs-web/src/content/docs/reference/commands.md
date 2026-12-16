@@ -38,13 +38,12 @@ A command that takes `<id|name>` accepts a project id or its exact, case-sensiti
 | `/workflow list` (or `ls`) | Show available workflows |
 | `/workflow reload` | Reload workflow definitions |
 | `/workflow run <name> [message]` | Run a workflow directly |
-| `/workflow reset-sessions <workflow-name> [<node-id>]` | Clear persisted AI session memory for this conversation |
 
 > **Note:** Workflows are YAML files in `.archon/workflows/`
 
 ## Run control
 
-Chat does not operate runs or worktrees. Check, cancel, resume, abandon or answer a run with the CLI, or with the run's controls in the Web UI. `/help` ends with the same list.
+Chat commands do not operate runs, worktrees or saved sessions. Check, cancel, resume, abandon or answer a run, or reset a workflow's saved sessions, with the CLI, or with the run's controls in the Web UI. An assistant whose provider runs Archon's tools in process reaches the same operations as tools. `/help` ends with the same list.
 
 | Task | CLI command |
 |------|-------------|
@@ -55,9 +54,11 @@ Chat does not operate runs or worktrees. Check, cancel, resume, abandon or answe
 | Resume a failed, paused or killed run | `archon workflow resume --run <run-id>` |
 | Start a stopped run again from its record | [`archon workflow restart --run <run-id>`](/reference/cli/#workflow-restart) |
 | Discard a run | `archon workflow abandon --run <run-id>` |
+| End a running run's stalled turn | [`archon workflow end-turn --run <run-id>`](/reference/cli/#workflow-end-turn) |
+| Clear a workflow's saved sessions for this conversation | [`archon workflow reset-sessions --workflow <name> --scope <conversation-id>`](/reference/cli/#workflow-reset-sessions); `/help` and `/workflow reset-sessions` print it with this conversation's id |
 | Answer a gate or attention wait | `archon workflow attention <run-id>` for its ref, then `archon workflow answer --ref <ref> --choose <decision> [--text <text>]` |
 | List or clean up worktrees | `archon isolation list`, `archon isolation cleanup --days <n>`, `archon isolation cleanup --merged` |
-| Finish a branch and remove its worktree | `archon complete <branch>` |
+| Finish a branch and remove its worktree | `archon isolation complete --branch <branch>` |
 
 The chat agent can also run the operator operations among these through one tool each, such as `attentionFeed`, `attentionAnswer`, `runCancel`, `runResume` and `runAbandon` (see [Chat tools](/getting-started/ai-assistants/#chat-tools)). Slack's run-action buttons still work.
 

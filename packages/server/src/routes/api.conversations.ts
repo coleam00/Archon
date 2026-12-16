@@ -1,9 +1,8 @@
 import { type OpenAPIHono, createRoute } from '@hono/zod-openapi';
 import { executionUserIdOf } from '@archon/core/operations/run-authorization';
-import { ConversationNotFoundError, generateTitle, resolveTitleRequest } from '@archon/core';
+import { ConversationNotFoundError, resolveTitleRequest } from '@archon/core';
 import * as codebaseDb from '@archon/core/db/codebases';
 import * as conversationDb from '@archon/core/db/conversations';
-import * as messageDb from '@archon/core/db/messages';
 import { getArchonWorkspacesPath } from '@archon/paths';
 import type { OrchestratorDispatch } from './api-message-dispatch';
 import {
@@ -19,6 +18,7 @@ import {
   jsonError,
   openApiRouteRegistrar,
 } from './api-route-kit';
+import { routeWriters } from '../services/route-writers';
 import { toApiConversation } from './api-serializers';
 import {
   conversationIdParamsSchema,
@@ -199,7 +199,7 @@ export function registerConversationRoutes(
 
       const conversationId = `web-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 
-      const conversation = await conversationDb.getOrCreateConversation(
+      const conversation = await routeWriters.getOrCreateConversation(
         'web',
         conversationId,
         codebaseId,
@@ -210,7 +210,7 @@ export function registerConversationRoutes(
       // If message provided, dispatch it atomically (avoids ghost "Untitled" conversations)
       if (message) {
         try {
-          await messageDb.addMessage(conversation.id, 'user', message, undefined, userId);
+          await routeWriters.addMessage(conversation.id, 'user', message, undefined, userId);
         } catch (e: unknown) {
           // Log only (no SSE warning) — the SSE stream isn't connected yet for new conversations.
           // The existing /message endpoint emits a warning because the stream is guaranteed to be active.
@@ -219,7 +219,7 @@ export function registerConversationRoutes(
 
         // Set placeholder title immediately so the sidebar never shows "Untitled conversation"
         const placeholderTitle = message.length > 60 ? message.slice(0, 60) + '...' : message;
-        await conversationDb.updateConversationTitle(conversation.id, placeholderTitle);
+        await routeWriters.setConversationTitle(conversation.id, placeholderTitle);
 
         // Generate proper AI title for non-command messages (fire-and-forget, overwrites placeholder).
         // Resolve the `small` tier (config tiers + per-user prefs) instead of the raw
@@ -228,7 +228,7 @@ export function registerConversationRoutes(
         if (!message.startsWith('/')) {
           void resolveTitleRequest(conversation.ai_assistant_type, userId).then(titleRequest =>
             titleRequest
-              ? generateTitle(
+              ? routeWriters.generateConversationTitle(
                   conversation.id,
                   message,
                   titleRequest,
@@ -268,7 +268,7 @@ export function registerConversationRoutes(
       const access = await authorizeConversation(c, { platformId }, 'write');
       if ('error' in access) return access.error;
       if (title !== undefined) {
-        await conversationDb.updateConversationTitle(access.conversation.id, title.slice(0, 255));
+        await routeWriters.setConversationTitle(access.conversation.id, title.slice(0, 255));
       }
       return c.json({ success: true });
     } catch (error) {
@@ -286,7 +286,7 @@ export function registerConversationRoutes(
     try {
       const access = await authorizeConversation(c, { platformId }, 'write');
       if ('error' in access) return access.error;
-      await conversationDb.softDeleteConversation(access.conversation.id);
+      await routeWriters.deleteConversation(access.conversation.id);
       return c.json({ success: true });
     } catch (error) {
       if (error instanceof ConversationNotFoundError) {

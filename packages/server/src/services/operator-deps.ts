@@ -8,12 +8,12 @@ import * as codebaseDb from '@archon/core/db/codebases';
 import * as namedCredentials from '@archon/core/db/named-credentials';
 import { getUserById } from '@archon/core/db/users';
 import { operatorAttentionQueue } from '@archon/core/operations/attention-queue';
-import { homeBackupInstall } from '@archon/core/operations/home-backup';
+import { homeBackupInstall } from '@archon/core/operations/home-backup-install';
 import type { OperatorDeps } from '@archon/core/operations/operator-operations';
 import { deleteProject } from '@archon/core/operations/project-delete';
 import type { QueuedStartDrain } from '@archon/core/operations/queued-start-drain';
 import { runRestartDeps } from '@archon/core/operations/run-restart-operation';
-import { triggerRetryDeps } from '@archon/core/operations/trigger-operations';
+import { triggerRetryDeps } from '@archon/core/operations/trigger-retry';
 import {
   createSqlWorkflowOperations,
   createWorkflowHostStore,
@@ -21,6 +21,7 @@ import {
 import { createWorkflowDeps, createWorkflowStore } from '@archon/core/workflows/store-adapter';
 import { defaultTriggerHost } from '@archon/core/workflows/trigger-host';
 import type { WebAdapter } from '../adapters/web';
+import { installHasDistinctUsers } from '../auth';
 import { serverContinueRun, type WorkflowResumePlatforms } from './workflow-resume-service';
 
 export interface ServerOperatorHost {
@@ -65,6 +66,12 @@ export function serverOperatorDeps(host: ServerOperatorHost): OperatorDeps {
       }
     ),
     runTargets: { store, codebases: records.codebases },
+    endTurns: { store },
+    nodeSessions: {
+      store,
+      getConversation: id => records.conversations.getConversationById(id),
+      distinctUsers: () => installHasDistinctUsers(),
+    },
     continueRun: serverContinueRun(host.platforms, host.webAdapter),
     // Reported, not run here: the scheduler admits a signalled wait as due on its next tick,
     // so the request does not wait for the run.

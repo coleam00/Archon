@@ -26,9 +26,9 @@ import {
   pruneScheduledBackups,
   takeBackup,
   type BackupHomeResult,
-  type HomeBackupDeps,
   type ListBackupsResult,
 } from './home-backup';
+import type { HomeBackupDeps } from './home-backup-install';
 import { invokeOperation, type PermissionDeps } from './operation';
 import type { RunActor } from './run-authorization';
 

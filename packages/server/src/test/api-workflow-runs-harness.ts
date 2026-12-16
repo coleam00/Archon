@@ -104,9 +104,6 @@ export const mockFindWorkflowRunsByIdPrefix = mock<IWorkflowStore['findWorkflowR
 );
 export const mockGetWorkflowRun = mock(async (_id: string) => null as null | MockWorkflowRun);
 export const mockUpdateWorkflowRunMetadataIfRunning = mock(async () => true);
-export const mockListDueWorkflowContinuations = mock<
-  IWorkflowStore['listDueWorkflowContinuations']
->(async () => []);
 export const mockCancelWorkflowRun = mock(async (_id: string) => ({ cancelled: true }));
 type ListWorkflowRunsOptions = Parameters<
   typeof import('@archon/core/db/workflows')['listWorkflowRuns']
@@ -223,18 +220,6 @@ mock.module('@archon/core', () => ({
   getArchonWorkspacesPath: () => '/tmp/.archon/workspaces',
   generateTitle: mockGenerateAndSetTitle,
   resolveTitleRequest: mockResolveTitleRequest,
-  createWorkflowDeps: mock(() => ({
-    store: {
-      getWorkflowRun: mockGetWorkflowRun,
-      readCheckoutRefusal: async () => undefined,
-      findWorkflowRunsByIdPrefix: mockFindWorkflowRunsByIdPrefix,
-      getWorkflowRunForAttention: mockGetWorkflowRun,
-      signalWorkflowWait: mockSignalWorkflowWait,
-      listDueWorkflowContinuations: mockListDueWorkflowContinuations,
-      deferWorkflowContinuation: mock(async () => {}),
-      listCheckoutPaths: async () => [],
-    },
-  })),
   createCodebaseChildResolver: mockCreateCodebaseChildResolver,
   createLogger: () => mockLogger,
 }));
@@ -412,6 +397,7 @@ mock.module('@archon/core/db/workflows', () => ({
   listDashboardRuns: mockListDashboardRuns,
   listAttentionQueueRows: mockListAttentionQueueRows,
   getWorkflowRun: mockGetWorkflowRun,
+  findWorkflowRunsByIdPrefix: mockFindWorkflowRunsByIdPrefix,
   getWorkflowRunForAttention: mockGetWorkflowRun,
   updateWorkflowRunMetadataIfRunning: mockUpdateWorkflowRunMetadataIfRunning,
   findChildRuns: mockFindChildRuns,

@@ -21,7 +21,10 @@ import {
   type QueuedStartDrain,
 } from '@archon/core/operations/queued-start-drain';
 import type { RunOperationDeps } from '@archon/core/operations/run-operations';
-import { homeBackupInstall, type HomeBackupDeps } from '@archon/core/operations/home-backup';
+import {
+  homeBackupInstall,
+  type HomeBackupDeps,
+} from '@archon/core/operations/home-backup-install';
 import {
   depsOf,
   invokeOperation,
@@ -43,7 +46,7 @@ import {
   type OperatorOperationName,
   type OperatorOperations,
 } from '@archon/core/operations/operator-operations';
-import { triggerRetryDeps } from '@archon/core/operations/trigger-operations';
+import { triggerRetryDeps } from '@archon/core/operations/trigger-retry';
 import { runRestartDeps } from '@archon/core/operations/run-restart-operation';
 import { defaultTriggerHost } from '@archon/core/workflows/trigger-host';
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
@@ -61,6 +64,7 @@ import { EVENT_WAIT_OPERATION_TEXT } from './event-wait-text';
 import { TRIGGER_OPERATION_TEXT } from './trigger-operation-text';
 import { RUN_OPERATION_TEXT } from './run-operation-text';
 import { CAPACITY_OPERATION_TEXT } from './capacity-operation-text';
+import { TRACKER_OPERATION_TEXT } from './tracker-operation-text';
 import { HOLD_OPERATION_TEXT } from './hold-operation-text';
 import { CREDENTIAL_OPERATION_TEXT } from './credential-operation-text';
 import { ISOLATION_OPERATION_TEXT } from './isolation-operation-text';
@@ -69,6 +73,7 @@ import { ITEM_OPERATION_TEXT } from './item-operation-text';
 import { ITEM_RECORD_OPERATION_TEXT } from './item-record-operation-text';
 import { ITEM_END_OPERATION_TEXT } from './item-end-operation-text';
 import { LINK_OPERATION_TEXT } from './link-operation-text';
+import { NODE_SESSION_OPERATION_TEXT } from './node-session-operation-text';
 import { RULING_OPERATION_TEXT } from './ruling-operation-text';
 import { LANDING_OPERATION_TEXT } from './landing-operation-text';
 import { getArchonVersion } from './version';
@@ -114,7 +119,9 @@ export const OPERATOR_TEXT: OperationTexts<OperatorOperations> = {
   ...EVENT_WAIT_OPERATION_TEXT,
   ...TRIGGER_OPERATION_TEXT,
   ...RUN_OPERATION_TEXT,
+  ...NODE_SESSION_OPERATION_TEXT,
   ...CAPACITY_OPERATION_TEXT,
+  ...TRACKER_OPERATION_TEXT,
   ...HOLD_OPERATION_TEXT,
   ...CREDENTIAL_OPERATION_TEXT,
   ...ISOLATION_OPERATION_TEXT,
@@ -420,6 +427,14 @@ export async function cliOperatorDeps(
       deleteProject: (await loadStoreSelection()) === 'files' ? refuseOnFileStore : deleteProject,
     },
     runTargets: { store: host.deps.store, codebases: host.records.codebases },
+    endTurns: { store: host.deps.store },
+    // The CLI acts only as the operator, who reaches every conversation, so no conversation
+    // is ever looked up here.
+    nodeSessions: {
+      store: host.deps.store,
+      getConversation: id => host.records.conversations.getConversationById(id),
+      distinctUsers: () => false,
+    },
     // Loaded only when a resume continues a run, so other operations do not load the launch.
     continueRun: async (...args: Parameters<RunOperationDeps['continueRun']>) =>
       (await import('./workflow-detach')).cliContinueRun(cwd)(...args),

@@ -8,14 +8,11 @@
 import { type OpenAPIHono, createRoute } from '@hono/zod-openapi';
 import type { Context } from 'hono';
 import {
-  persistProviderApiKey,
   InvalidProviderKeyError,
-  removeCredential,
   listConnectableVendors,
   buildAgentCredentialMatrix,
   normalizeCredentialVendor,
   SUBSCRIPTION_PROVIDERS,
-  startOAuth,
   pollOAuth,
   installCredentialKinds,
 } from '@archon/core';
@@ -29,6 +26,7 @@ import {
   openApiRouteRegistrar,
   WEB_AUTH_REQUIRED,
 } from './api-route-kit';
+import { routeWriters } from '../services/route-writers';
 import { resolveRunActor } from './api-request-auth';
 import {
   providerKeyListResponseSchema,
@@ -197,7 +195,7 @@ export function registerProviderKeyRoutes(app: OpenAPIHono): void {
     const name = c.req.param('name') ?? '';
     const { apiKey } = getValidatedBody(c, providerKeySetBodySchema);
     try {
-      const result = await persistProviderApiKey(provider, name, apiKey);
+      const result = await routeWriters.persistProviderApiKey(provider, name, apiKey);
       return c.json({ success: true, ...result });
     } catch (err) {
       if (err instanceof InvalidProviderKeyError) {
@@ -217,7 +215,7 @@ export function registerProviderKeyRoutes(app: OpenAPIHono): void {
     const provider = normalizeCredentialVendor(c.req.param('provider') ?? '');
     const name = c.req.param('name') ?? '';
     try {
-      return c.json({ success: await removeCredential(provider, name) });
+      return c.json({ success: await routeWriters.removeCredential(provider, name) });
     } catch (err) {
       getLog().error({ err: err as Error, provider, name }, 'auth.provider_key_delete_failed');
       return apiError(c, 500, 'Failed to remove the credential');
@@ -245,7 +243,7 @@ export function registerProviderKeyRoutes(app: OpenAPIHono): void {
     }
     const { name } = getValidatedBody(c, providerOAuthStartBodySchema);
     try {
-      return c.json(await startOAuth(admin.owner, provider, name));
+      return c.json(await routeWriters.startProviderOAuth(admin.owner, provider, name));
     } catch (err) {
       if (err instanceof InvalidProviderKeyError) return apiError(c, 400, err.message);
       getLog().error({ err: err as Error, provider, name }, 'auth.provider_oauth_start_failed');

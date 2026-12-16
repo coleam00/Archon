@@ -70,6 +70,10 @@ export const operatorHelp: HelpGroup = {
       'capacitySet',
       'Set how many runs a resource admits at once in the install config, then drain, so queued\nstarts that now fit start; lowering it ends no running run'
     ),
+    operationEntry(
+      'capacityRelease',
+      'Release a provider attempt that ai capacity lists, once you have verified its owner\nprocess is gone'
+    ),
     {
       command: 'pack',
       subcommand: 'graph',

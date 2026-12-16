@@ -3414,6 +3414,203 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/api/run/end-turn': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Record a request to end a running run's stalled turns, discarding their unfinished work, without cancelling the run; by run id or by item */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          'application/json': components['schemas']['RunEndTurnInput'];
+        };
+      };
+      responses: {
+        /** @description Done, or nothing changed because it already was */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['RunEndTurnResult'];
+          };
+        };
+        /** @description The target is not one run or one item of one project */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['RunEndTurnRefusalError'];
+          };
+        };
+        /** @description The caller may not end the run's stalled turns */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['RunEndTurnRefusalError'];
+          };
+        };
+        /** @description No run, project or item matches the target */
+        404: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['RunEndTurnRefusalError'];
+          };
+        };
+        /** @description The run is not running, has nothing stalled, its stalls cannot be read or changed since they were confirmed, or the item names no one such run */
+        409: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['RunEndTurnRefusalError'];
+          };
+        };
+        /** @description The body is not a JSON document */
+        415: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description Server error */
+        500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description The caller could not be looked up */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/node-session/reset': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Delete a workflow's persisted per-node provider sessions in one scope, or in every scope */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          'application/json': components['schemas']['NodeSessionResetInput'];
+        };
+      };
+      responses: {
+        /** @description Done, or nothing changed because it already was */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['NodeSessionResetResult'];
+          };
+        };
+        /** @description The input names neither one scope nor every scope */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['NodeSessionResetRefusalError'];
+          };
+        };
+        /** @description The caller is not signed in, or asked for every scope while conversations are private */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['NodeSessionResetRefusalError'];
+          };
+        };
+        /** @description No conversation the caller may reach has the scope as its id */
+        404: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['NodeSessionResetRefusalError'];
+          };
+        };
+        /** @description The body is not a JSON document */
+        415: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description Server error */
+        500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description The caller could not be looked up */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/api/item/config-set': {
     parameters: {
       query?: never;
@@ -4730,6 +4927,212 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/api/capacity/release': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Release a provider attempt's capacity held by a process this host cannot prove gone */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          'application/json': components['schemas']['CapacityReleaseInput'];
+        };
+      };
+      responses: {
+        /** @description Done, or nothing changed because it already was */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['CapacityReleaseResult'];
+          };
+        };
+        /** @description The input does not fit: an attempt id */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['CapacityReleaseRefusalError'];
+          };
+        };
+        /** @description Only the operator or an admin may release a provider attempt */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['CapacityReleaseRefusalError'];
+          };
+        };
+        /** @description No provider attempt by that id holds capacity */
+        404: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['CapacityReleaseRefusalError'];
+          };
+        };
+        /** @description The attempt belongs to a process still running on this host; it was not released */
+        409: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['CapacityReleaseRefusalError'];
+          };
+        };
+        /** @description The body is not a JSON document */
+        415: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description Server error */
+        500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description The caller could not be looked up */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/tracker/release': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Let go of a tracked project's pass held by a process this host cannot prove gone */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          'application/json': components['schemas']['TrackerReleaseInput'];
+        };
+      };
+      responses: {
+        /** @description Done, or nothing changed because it already was */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['TrackerReleaseResult'];
+          };
+        };
+        /** @description The input does not fit: a tracked project key */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['TrackerReleaseRefusalError'];
+          };
+        };
+        /** @description Only the operator or an admin may release a tracker pass */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['TrackerReleaseRefusalError'];
+          };
+        };
+        /** @description The itemTracker config does not track that project */
+        404: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['TrackerReleaseRefusalError'];
+          };
+        };
+        /** @description The pass's holder is still running on this host; it was not released */
+        409: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['TrackerReleaseRefusalError'];
+          };
+        };
+        /** @description The body is not a JSON document */
+        415: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description Server error */
+        500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description The caller could not be looked up */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/api/isolation/list': {
     parameters: {
       query?: never;
@@ -4756,7 +5159,7 @@ export interface paths {
             'application/json': components['schemas']['IsolationListResult'];
           };
         };
-        /** @description The input does not fit the operation */
+        /** @description The input does not fit the operation, or the branch is not a worktree */
         400: {
           headers: {
             [name: string]: unknown;
@@ -4816,7 +5219,7 @@ export interface paths {
             'application/json': components['schemas']['IsolationCleanupStaleResult'];
           };
         };
-        /** @description The input does not fit the operation */
+        /** @description The input does not fit the operation, or the branch is not a worktree */
         400: {
           headers: {
             [name: string]: unknown;
@@ -4825,7 +5228,7 @@ export interface paths {
             'application/json': components['schemas']['IsolationRefusalError'];
           };
         };
-        /** @description Only the operator or an admin can clean up worktrees */
+        /** @description Only the operator or an admin can complete a branch or clean up worktrees */
         403: {
           headers: {
             [name: string]: unknown;
@@ -4901,7 +5304,7 @@ export interface paths {
             'application/json': components['schemas']['IsolationCleanupMergedResult'];
           };
         };
-        /** @description The input does not fit the operation */
+        /** @description The input does not fit the operation, or the branch is not a worktree */
         400: {
           headers: {
             [name: string]: unknown;
@@ -4910,7 +5313,7 @@ export interface paths {
             'application/json': components['schemas']['IsolationRefusalError'];
           };
         };
-        /** @description Only the operator or an admin can clean up worktrees */
+        /** @description Only the operator or an admin can complete a branch or clean up worktrees */
         403: {
           headers: {
             [name: string]: unknown;
@@ -4935,6 +5338,111 @@ export interface paths {
           };
           content: {
             'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description The caller could not be looked up */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/isolation/complete': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Remove a branch's worktree and local branch, keeping its remote branch */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          'application/json': components['schemas']['IsolationCompleteInput'];
+        };
+      };
+      responses: {
+        /** @description Done, or nothing changed because it already was */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['IsolationCompleteResult'];
+          };
+        };
+        /** @description The input does not fit the operation, or the branch is not a worktree */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['IsolationRefusalError'];
+          };
+        };
+        /** @description Only the operator or an admin can complete a branch or clean up worktrees */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['IsolationRefusalError'];
+          };
+        };
+        /** @description No active environment has the branch */
+        404: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['IsolationRefusalError'];
+          };
+        };
+        /** @description The branch is ambiguous, its completion checks or a holder keep it, or it is not removable */
+        409: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['IsolationRefusalError'];
+          };
+        };
+        /** @description The body is not a JSON document */
+        415: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description The removal did not finish; the refusal says what was already done; or a server error */
+        500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json':
+              | components['schemas']['IsolationRefusalError']
+              | components['schemas']['Error'];
           };
         };
         /** @description The caller could not be looked up */
@@ -6119,196 +6627,6 @@ export interface paths {
     put?: never;
     post?: never;
     delete?: never;
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
-  '/api/workflows/runs/{runId}/end-turn': {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    get?: never;
-    put?: never;
-    /** Record a request to end stalled tool turns without cancelling the run */
-    post: {
-      parameters: {
-        query?: never;
-        header?: never;
-        path: {
-          runId: string;
-        };
-        cookie?: never;
-      };
-      requestBody: {
-        content: {
-          'application/json': {
-            stalls: {
-              streamId: string;
-              toolCallId: string;
-              /** Format: date-time */
-              raisedAt: string;
-            }[];
-          };
-        };
-      };
-      responses: {
-        /** @description End-turn request recorded */
-        200: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['WorkflowRunActionResponse'];
-          };
-        };
-        /** @description Run has no stalled tools or background work to end */
-        400: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-        /** @description Run action forbidden */
-        403: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-        /** @description Not found */
-        404: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-        /** @description The run stopped, its stalls changed, or its attention became unreadable */
-        409: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-        /** @description Server error */
-        500: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-      };
-    };
-    delete?: never;
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
-  '/api/workflows/{name}/node-sessions': {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    get?: never;
-    put?: never;
-    post?: never;
-    /** Reset persisted per-node provider sessions for a workflow. Optional scope and node filters narrow the deletion. */
-    delete: {
-      parameters: {
-        query?: {
-          scope?: string;
-          node?: string;
-          confirm?: 'all-scopes';
-        };
-        header?: never;
-        path: {
-          name: string;
-        };
-        cookie?: never;
-      };
-      requestBody?: never;
-      responses: {
-        /** @description Sessions deleted (deleted count may be 0) */
-        200: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['ResetWorkflowNodeSessionsResponse'];
-          };
-        };
-        /** @description Bad request */
-        400: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-        /** @description Authentication required */
-        401: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-        /** @description All-scopes reset is unavailable while conversations are private */
-        403: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-        /** @description Not found */
-        404: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-        /** @description Server error */
-        500: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-        /** @description Identity backend unavailable */
-        503: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-      };
-    };
     options?: never;
     head?: never;
     patch?: never;
@@ -12518,6 +12836,170 @@ export interface components {
           /** @description Instead of run: the item whose run to act on */
           item: string;
         };
+    RunEndTurnResult: {
+      runs: {
+        runId: string;
+        workflowName: string;
+        nodes: string[];
+      }[];
+    };
+    RunEndTurnRefusalError: {
+      error: string;
+      refusal: components['schemas']['RunEndTurnRefusal'];
+    };
+    RunEndTurnRefusal:
+      | {
+          /** @enum {string} */
+          code: 'unknown_run';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'unknown_project';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'project_ambiguous';
+          message: string;
+          candidates: {
+            id: string;
+            name: string;
+          }[];
+        }
+      | {
+          /** @enum {string} */
+          code: 'unknown_item';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'item_unreadable';
+          message: string;
+          runIds: string[];
+        }
+      | {
+          /** @enum {string} */
+          code: 'no_run';
+          message: string;
+          runs: {
+            id: string;
+            workflow: string;
+            status: string;
+            startedAt: string;
+          }[];
+        }
+      | {
+          /** @enum {string} */
+          code: 'several_runs';
+          message: string;
+          runs: {
+            id: string;
+            workflow: string;
+            status: string;
+            startedAt: string;
+          }[];
+        }
+      | {
+          /** @enum {string} */
+          code: 'not_permitted';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'not_running';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'nothing_stalled';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'unreadable_attention';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'stalls_changed';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'input_invalid';
+          message: string;
+        };
+    RunEndTurnInput:
+      | {
+          run: string;
+          /** @description The stalls the request confirms, as attention lists them; refused when they changed since */
+          stalls?: {
+            streamId: string;
+            toolCallId: string;
+            /** Format: date-time */
+            raisedAt: string;
+          }[];
+        }
+      | {
+          /** @description With item: the project the item is in, by id, name or key */
+          project: string;
+          /** @description Instead of run: the item whose run to act on */
+          item: string;
+          /** @description The stalls the request confirms, as attention lists them; refused when they changed since */
+          stalls?: {
+            streamId: string;
+            toolCallId: string;
+            /** Format: date-time */
+            raisedAt: string;
+          }[];
+        };
+    NodeSessionResetResult: {
+      workflow: string;
+      scope: string | null;
+      node: string | null;
+      deleted: number;
+    };
+    NodeSessionResetRefusalError: {
+      error: string;
+      refusal: components['schemas']['NodeSessionResetRefusal'];
+    };
+    NodeSessionResetRefusal:
+      | {
+          /** @enum {string} */
+          code: 'not_permitted';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'unknown_scope';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'input_invalid';
+          message: string;
+        };
+    NodeSessionResetInput:
+      | {
+          /** @description The workflow whose persisted sessions to delete */
+          workflow: string;
+          /** @description Only this node's sessions */
+          node?: string;
+          /** @description The scope to delete them in: a conversation id, or "item:" followed by the item id for a context: same node */
+          scope: string;
+        }
+      | {
+          /** @description The workflow whose persisted sessions to delete */
+          workflow: string;
+          /** @description Only this node's sessions */
+          node?: string;
+          /**
+           * @description Instead of scope: delete them in every scope
+           * @enum {boolean}
+           */
+          allScopes: true;
+        };
     ItemConfigSetResult: {
       items: {
         item: {
@@ -13451,6 +13933,70 @@ export interface components {
       resource: string;
       limit: number;
     };
+    CapacityReleaseResult: {
+      attempt: string;
+    };
+    CapacityReleaseRefusalError: {
+      error: string;
+      refusal: components['schemas']['CapacityReleaseRefusal'];
+    };
+    CapacityReleaseRefusal:
+      | {
+          /** @enum {string} */
+          code: 'not_permitted';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'unknown_attempt';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'owner_running';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'input_invalid';
+          message: string;
+        };
+    CapacityReleaseInput: {
+      attempt: string;
+    };
+    TrackerReleaseResult: {
+      project: string;
+      /** @enum {string} */
+      outcome: 'released' | 'not_held';
+    };
+    TrackerReleaseRefusalError: {
+      error: string;
+      refusal: components['schemas']['TrackerReleaseRefusal'];
+    };
+    TrackerReleaseRefusal:
+      | {
+          /** @enum {string} */
+          code: 'not_permitted';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'untracked_project';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'owner_running';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'input_invalid';
+          message: string;
+        };
+    TrackerReleaseInput: {
+      project: string;
+    };
     IsolationListResult: {
       projects: {
         codebaseId: string;
@@ -13493,6 +14039,52 @@ export interface components {
       | {
           /** @enum {string} */
           code: 'input_invalid';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'unknown_branch';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'branch_ambiguous';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'not_a_worktree';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'completion_blocked';
+          message: string;
+          blockers: {
+            /** @enum {string} */
+            reason:
+              | 'uncommitted_work'
+              | 'uncommitted_unverified'
+              | 'held'
+              | 'holder_unverified'
+              | 'open_pull_request'
+              | 'pull_request_unverified'
+              | 'remote_branch_missing'
+              | 'remote_branch_unverified'
+              | 'unpushed_commits'
+              | 'unique_commits'
+              | 'commits_unverified';
+            message: string;
+          }[];
+        }
+      | {
+          /** @enum {string} */
+          code: 'not_removable';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'removal_incomplete';
           message: string;
         };
     IsolationCleanupStaleResult: {
@@ -13684,6 +14276,23 @@ export interface components {
     IsolationCleanupMergedInput: {
       includeClosed?: boolean;
       releaseGone?: boolean;
+    };
+    IsolationCompleteResult: {
+      branch: string;
+      codebaseId: string;
+      workingPath: string;
+      branchDeleted: boolean | null;
+      warnings: string[];
+      notes: string[];
+    };
+    IsolationCompleteInput: {
+      /** @description The branch whose worktree and local branch to remove */
+      branch: string;
+      /**
+       * @description Remove even when the completion checks or a holder refuse it
+       * @enum {boolean}
+       */
+      force?: true;
     };
     BackupCreateResult: {
       path: string;
@@ -16370,14 +16979,6 @@ export interface components {
         oldestEnqueuedAt: string;
         oldestAgeMs: number;
       }[];
-    };
-    WorkflowRunActionResponse: {
-      success: boolean;
-      message: string;
-    };
-    ResetWorkflowNodeSessionsResponse: {
-      success: boolean;
-      deleted: number;
     };
     WorkflowRunListResponse: {
       runs: components['schemas']['WorkflowRun'][];

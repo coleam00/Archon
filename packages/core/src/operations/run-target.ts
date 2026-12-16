@@ -1,9 +1,10 @@
 /**
  * The target of a run operation: one run by id, or an item with an explicit choice of its one
  * matching run or each of them. Every run entry on the operator table (cancel, abandon, pause,
- * resume and restart) takes this input and resolves it here, so the
+ * resume, restart and end-turn) takes this input and resolves it here, so the
  * target, its refusals, and which of an item's runs a verb applies to have one owner.
- * Restart takes the same target without `all` (`runTargetByRunSchema`, `runTargetByItemSchema`).
+ * Restart and end-turn take the same target without `all` (`runTargetByRunSchema`,
+ * `runTargetByItemSchema`).
  *
  * It also owns how an operation names one item, `itemTargetSchema`: every item operation takes
  * it, as a run target by item extends it.
