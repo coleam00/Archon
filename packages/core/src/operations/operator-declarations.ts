@@ -29,6 +29,7 @@ import { linkDeclarations } from './operator-declarations/link';
 import { projectDeclarations } from './operator-declarations/project';
 import { rulingDeclarations } from './operator-declarations/ruling';
 import { runDeclarations } from './operator-declarations/run';
+import { trackerDeclarations } from './operator-declarations/tracker';
 import { triggerDeclarations } from './operator-declarations/trigger';
 import { waitDeclarations } from './operator-declarations/wait';
 
@@ -44,6 +45,7 @@ export const operatorDeclarations = joinDeclarations(
   landingDeclarations,
   linkDeclarations,
   capacityDeclarations,
+  trackerDeclarations,
   backupDeclarations,
   holdDeclarations
 );

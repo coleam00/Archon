@@ -4113,7 +4113,7 @@ A run or chat message whose user cannot be looked up is refused, whatever models
 
 `ai default <provider> [<model>]` also sets the default **chat** model. At install scope it writes `assistants.<provider>.model`; omitting the model leaves that field alone. At user scope the provider and model are written together, so `archon ai default pi --scope user` clears an earlier model pin. A user-scope chat model applies to direct chat only. An install-scope one is also the model of a workflow node that runs on that provider when neither the node nor its workflow sets a model. The model may be an `@alias` or a tier keyword: chat and a workflow node both resolve it through your tiers and aliases, so the alias's provider and model are used. One that does not resolve is refused by chat, `validate`, a dry run and a run, naming `assistants.<provider>.model`.
 
-`ai capacity` lists provider attempts holding `concurrency.providers` slots. `ai capacity release <attempt-id>` frees one, and is for an attempt whose owner process you have verified is gone.
+`ai capacity` lists provider attempts holding `concurrency.providers` slots. [`capacity release --attempt <attempt-id>`](#capacity) frees one, and is for an attempt whose owner process you have verified is gone.
 
 ### `user`
 
@@ -4417,7 +4417,7 @@ Bring the [item tracker](/guides/workflow-triggers/#show-progress-on-the-items-t
 
 ```bash
 archon tracker sync [--json]
-archon tracker release <project> [--json]
+archon tracker release --project <key> [--json]
 ```
 
 `tracker sync` runs one pass over every project in the `itemTracker` config: it posts the status, question, ask, ruling and result comments each item is owed. It is the same pass the server runs every 5 seconds and a CLI process that changed a run runs before it exits. With no `itemTracker` block it says nothing is tracked and exits 0. Text output prints one line per project. `--json` prints `{ ok, projects }`, one entry per project with its `project` and `outcome`:
@@ -4429,7 +4429,7 @@ archon tracker release <project> [--json]
 
 It exits 1 only when a project could not be scanned at all (`misconfigured` or `failed`), and then `ok` is false. A `held` project is not a failure.
 
-`tracker release <project>` lets go of a project's pass when its holder is a process this host cannot prove gone, such as one on another host or in a container recreated under another hostname. It refuses, exiting 1, when the holder runs on this host and is still alive, and when the project is not in the `itemTracker` config. It cannot check a holder on another host: release only after confirming that process is gone, since a holder still running its pass overlaps the next one and can post a comment twice or edit the status comment out of order. A pass held by a gone process on the same host needs no release: the next pass takes it over.
+`tracker release --project <key>` lets go of a project's pass when its holder is a process this host cannot prove gone, such as one on another host or in a container recreated under another hostname. `<key>` is the project as the `itemTracker` config names it. It is an operator operation: it takes its input as JSON with `--data-file <path|->` instead of the flag, and only the operator or an admin may run it. `--json` prints `{ project, outcome }`, where `outcome` is `released`, or `not_held` when no pass held the project; both exit 0. It refuses, exiting 2, as `owner_running` when the holder runs on this host and is still alive, and as `untracked_project` when the `itemTracker` config does not list the project. Over HTTP it is `POST /api/tracker/release`. It cannot check a holder on another host: release only after confirming that process is gone, since a holder still running its pass overlaps the next one and can post a comment twice or edit the status comment out of order. A pass held by a gone process on the same host needs no release: the next pass takes it over.
 
 ### `chat <message>`
 
@@ -4596,15 +4596,18 @@ See and change how many runs each [resource](/guides/workflow-triggers/#choose-a
 ```bash
 archon capacity list [--resource <name>] [--json]
 archon capacity set --resource <name> --limit <n> [--json]
+archon capacity release --attempt <attempt-id> [--json]
 ```
 
-Either takes its whole input as JSON with `--data-file <path|->` instead of the flags.
+Each takes its whole input as JSON with `--data-file <path|->` instead of the flags.
 
 `capacity list` prints one line per resource: how many runs hold it of its limit, where the limit comes from, and how many starts are queued on it. `--json` prints `{ resources }`, each `{ resource, limit, source, holders, queued }`: `source` is `install_config` when [`concurrency.resources.<resource>`](/reference/configuration/#resource-capacity) sets the limit, and `start` when it is the slot's recorded fallback, from its starts (what they declare, or the default). `holders` are the live runs holding a slot, oldest first, each `{ runId, workflowName }`, and `queued` the starts a drain considers, in the order it admits them, each `{ requestId, hostId, workflowName }`. A start a [hold](#hold) keeps is out of the queue while it is held, so it is not in `queued`. A resource the install config names that no start has used yet is listed with its number and nothing held. This is the read admission makes; provider caps are `ai capacity`'s.
 
 `capacity set` writes `concurrency.resources.<resource>` in the install config, the one place the number lives, keeping the rest of the file and its comments, and then drains every host this install's trigger files name, as `hold withdraw` does. A start queued on the resource that now fits starts at once, with no run ending first. Lowering the number ends nothing: running and paused runs keep their slots, and admission only admits less until the holders fall under it. `--json` prints `{ resource, limit, previous, drainedHosts, failures, slot, undrainedHosts }`: `previous` is the number it replaced (null when none was set), and `slot` is the resource read after the drain (null for a resource no start has used yet). `undrainedHosts` names each host with a start still in `slot.queued` that the set neither drained nor failed to drain (empty when `slot` is null); its starts wait for that host's own drain: a server drains its host, and a watch the hosts its trigger files name, on every pass (every 5 seconds). A host whose drain failed is named with the `trigger drain --host` command to retry; the number is set either way, and the command exits 0.
 
 A `--limit` that is not a whole number (`--limit 2.5`, `--limit 0x10`) is a usage error naming the flag, and exits 1. A name that is not a resource name (`provider:` names are reserved for provider caps) or a limit that is not positive (`--limit 0`, or any bad limit in `--data-file`) is refused as `input_invalid`, and an install config that reads but cannot take the change (a write is checked against the whole file, a provider cap naming no registered provider included) as `config_refused`; either way nothing is written, and the command exits 2. A config file that does not read at all fails the command before it runs, with exit 1 and the file's error, as it fails every command. Over HTTP the same operations are `GET /api/capacity/list` and `POST /api/capacity/set`, where only the operator or an admin may set a number, and a file that does not read is refused as `config_refused`. The console's pack setup page shows the same read for the pack's resources and the install's others, with a control that sets the number.
+
+`capacity release` frees one provider attempt's [`concurrency.providers`](/reference/configuration/#provider-concurrency-caps) slot when its owner is a process this host cannot prove gone, such as one on another host or in a container recreated under another hostname. `archon ai capacity` lists the attempts and their ids. Only the operator or an admin may release one. `--json` prints `{ attempt }`. It refuses, exiting 2, as `owner_running` when the owner runs on this host and is still alive (nothing is released), and as `unknown_attempt` when no attempt by that id holds capacity. It cannot check an owner on another host: release only after confirming that process is gone. An attempt whose owner on this host is gone needs no release: the next admission on the slot frees it. Over HTTP it is `POST /api/capacity/release`. It needs the SQL store.
 
 ### `pack graph`
 

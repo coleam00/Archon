@@ -48,4 +48,26 @@ export const capacityDeclarations = declareOperations({
       failure: 'Failed to set capacity',
     },
   },
+  capacityRelease: {
+    resource: 'capacity',
+    action: 'release',
+    // A holder has no starter, and freeing one admits other users' attempts.
+    permission: 'admin',
+    cli: {
+      input: {
+        attempt: {
+          kind: 'string',
+          required: true,
+          value: '<attempt-id>',
+          description: 'The provider attempt to release, as `archon ai capacity` lists it',
+        },
+      },
+    },
+    http: {
+      method: 'post',
+      summary:
+        "Release a provider attempt's capacity held by a process this host cannot prove gone",
+      failure: 'Failed to release the provider attempt',
+    },
+  },
 });
