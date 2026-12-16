@@ -16,7 +16,6 @@ import { discoverWorkflowsWithConfig } from '@archon/workflows/workflow-discover
 import { getTriggersPath, launchProjectKey } from '@archon/core/workflows/run-ended';
 import { providerRegistry } from '@archon/providers';
 import type { WebAdapter } from '../adapters/web';
-import { appVersion } from '../app-version';
 import { dagNodeSseEventSchema } from '../adapters/web/workflow-event.schemas';
 import { isApiGateEnabled } from '../auth';
 import type { AttentionRouter } from '../services/attention-router';
@@ -27,10 +26,8 @@ import {
 } from '../services/project-forge';
 import type { ItemTracker } from '@archon/adapters/item-tracker/item-tracker';
 import type { WebPushDestination } from '../services/web-push';
-import { serverOperatorDeps } from '../services/operator-deps';
+import { type OperatorRoutes, webOnlyOperatorRoutes } from '../services/operator-routes';
 import { routeStores } from '../services/route-stores';
-import type { OperatorDeps } from '@archon/core/operations/operator-operations';
-import { createOrchestratorDispatch } from './api-message-dispatch';
 import { identifyOptionalWebUser, requireWebUser, resolveAuthContext } from './api-request-auth';
 import { registerArtifactRoutes } from './api.artifacts';
 import { registerAuthRoutes } from './api.auth';
@@ -51,7 +48,6 @@ import { registerProjectForgeRoute } from './api.project-forge';
 import { registerProviderKeyRoutes } from './api.provider-keys';
 import { registerProviderRoutes } from './api.providers';
 import { registerAttentionStreamRoute, registerRunAttentionRoutes } from './api.run-attention';
-import { registerOperatorOperationRoutes } from './api.operator-operations';
 import { registerRunCleanupRoutes, registerRunControlRoutes } from './api.run-control';
 import { registerUserAiPrefsRoutes } from './api.user-ai-prefs';
 import { registerWebPushRoutes } from './api.web-push';
@@ -100,25 +96,17 @@ export function registerApiRoutes(
   host: {
     observing?: readonly ObservingSource[];
     /**
-     * What the operator operations read on this server (`serverOperatorDeps`), shared with its
-     * chat surfaces. Without them (the API-types generator, route tests) the routes run over
-     * deps for a server that hosts only Web chat, drains no queued starts and wakes no run.
+     * The operator table's routes over this server's operator deps, shared with its chat
+     * surfaces (`operatorRoutes`). Without them (the API-types generator, route tests) the
+     * routes run over deps for a server that hosts only Web chat (`webOnlyOperatorRoutes`).
      */
-    operatorDeps?: OperatorDeps;
+    operator?: OperatorRoutes;
   } = {}
 ): ApiRoutes {
   const { observing = [] } = host;
-  const operatorDeps =
-    host.operatorDeps ??
-    serverOperatorDeps({
-      platforms: new Map([['web', webAdapter]]),
-      webAdapter,
-      drainQueuedStarts: async () => ({ hostIds: [], failures: [] }),
-      wakes: false,
-      appVersion,
-    });
+  const operator = host.operator ?? webOnlyOperatorRoutes(webAdapter);
   const stores = routeStores();
-  const dispatchToOrchestrator = createOrchestratorDispatch(webAdapter, lockManager, operatorDeps);
+  const dispatchToOrchestrator = operator.dispatch(webAdapter, lockManager);
 
   app.openAPIRegistry.register('DagNodeSseEvent', dagNodeSseEventSchema);
   app.openAPIRegistry.register('WorkflowEventType', workflowEventTypeSchema);
@@ -171,8 +159,8 @@ export function registerApiRoutes(
 
   registerWorkflowListRoute(app);
   registerWorkflowRunLaunchRoute(app, { dispatchToOrchestrator, store: stores.store });
-  registerRunAttentionRoutes(app, operatorDeps);
-  registerOperatorOperationRoutes(app, operatorDeps);
+  registerRunAttentionRoutes(app, operator.attention);
+  operator.register(app);
   registerItemRoutes(app, stores);
   registerAttentionStreamRoute(app, stores.watchAttention);
   registerDashboardRunsRoute(app, stores);
@@ -198,7 +186,7 @@ export function registerApiRoutes(
       const codebase = await codebaseDb.getCodebase(id);
       return codebase === null ? undefined : codebase.repository_url;
     },
-    deliveredRun: deliveredRunFrom(stores.store, run => operatorDeps.queue.branchOf(run)),
+    deliveredRun: deliveredRunFrom(stores.store, run => operator.attention.queue.branchOf(run)),
     changeMergeState: (lookup, branches) => changeMergeState(lookup, branches, forgeOptions),
     viewWorkItem: (number, remote) => viewWorkItem(number, remote, forgeOptions),
     answerFile: forgeAnswerFile(() => join(getArchonHome(), 'cache', 'forge-subjects.json')),

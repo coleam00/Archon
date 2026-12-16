@@ -68,7 +68,11 @@ export function registerWebPushRoutes(
     const web = await requireWebUser(c);
     if ('error' in web) return web.error;
     try {
-      await webPush.subscribe(web.userId, getValidatedBody(c, webPushSubscriptionSchema));
+      await routeWriters.subscribeWebPush(
+        webPush,
+        web.userId,
+        getValidatedBody(c, webPushSubscriptionSchema)
+      );
       return c.json({ success: true as const });
     } catch (err) {
       getLog().error(

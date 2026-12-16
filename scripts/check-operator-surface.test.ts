@@ -8,6 +8,7 @@ import {
   checkTracker,
   findSurfaceSites,
   findWebCalls,
+  repositoryLayout,
   type CommandResult,
   type SurfaceLayout,
 } from './check-operator-surface';
@@ -76,7 +77,7 @@ function fixture(surfaces: Record<string, string>): { root: string; layout: Surf
       writers: WRITERS,
       surfaces: Object.keys(surfaces),
       isRouteModule: file => file.startsWith('packages/server/src/routes/'),
-      sqlComposition: new Set([ADAPTER]),
+      fullStore: new Set([ADAPTER]),
     },
   };
 }
@@ -109,7 +110,7 @@ describe('surface sites', () => {
     ]);
   });
 
-  test('a route may not reach the SQL composition, even through a barrel, nor a wrapped write', () => {
+  test('a route may not reach a full-store builder, even through a barrel, nor a wrapped write', () => {
     const { root, layout } = fixture({
       'packages/server/src/routes/barrel.ts':
         "import { createWorkflowStore } from '../../../core/src/index'; export const x = createWorkflowStore;",
@@ -122,12 +123,33 @@ describe('surface sites', () => {
     const { sites, writers } = findSurfaceSites(root, layout);
     expect(writers).toEqual(['renameProject']);
     expect(sites.map(site => [site.file, site.rule, site.writers ?? []]).sort()).toEqual([
-      ['packages/server/src/routes/barrel.ts', 'sql', []],
+      ['packages/server/src/routes/barrel.ts', 'store', []],
       ['packages/server/src/routes/dynamic-write.ts', 'writer', ['renameProject']],
       ['packages/server/src/routes/named-write.ts', 'writer', ['renameProject']],
       ['packages/server/src/routes/namespace-write.ts', 'writer', ['renameProject']],
     ]);
   });
+});
+
+// The directories the check scans are named in the script: a move or a rename must fail here
+// rather than drop a surface out of the check without anything going red.
+test("the repository's layout covers the chat tools, the chat host, CLI commands, routes and Web hosting", () => {
+  const { layout, web } = repositoryLayout(join(import.meta.dir, '..'));
+  expect(layout.surfaces).toEqual(
+    expect.arrayContaining([
+      'packages/core/src/orchestrator/chat-tools.ts',
+      'packages/server/src/chat-host/inbound.ts',
+      'packages/cli/src/commands/operator-operations.ts',
+      'packages/server/src/routes/api.items.ts',
+      'packages/server/src/adapters/web/persistence.ts',
+    ])
+  );
+  expect(layout.isRouteModule('packages/server/src/routes/api.items.ts')).toBe(true);
+  expect(layout.isRouteModule('packages/server/src/adapters/web/persistence.ts')).toBe(true);
+  expect(layout.isRouteModule('packages/server/src/services/route-stores.ts')).toBe(false);
+  expect(layout.fullStore.has('packages/server/src/services/operator-deps.ts')).toBe(true);
+  expect(layout.fullStore.has('packages/core/src/workflows/store-adapter.ts')).toBe(true);
+  expect(web).toContain('packages/web/src/experiments/console/skills/projects.ts');
 });
 
 describe('the closed list', () => {

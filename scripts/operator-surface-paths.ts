@@ -4,6 +4,12 @@
  * no entry here, and when an entry names a path that no longer exists, so this list only
  * shrinks. In CI it also fails when a leftover's issue is closed while its path is still here.
  * CONTRIBUTING.md ("Operator surface check") says how an entry gets on and off it.
+ *
+ * It lists only what the check can see. CLI commands and the chat host still hold the full
+ * store; their direct store writes (`archon state`, `isolation complete` #7806, CLI and chat run
+ * start #7808, `tracker release` and `ai capacity release` #7809, `workflow cleanup` #7810,
+ * `workflow event emit`, run ownership leases, `forge-merge-record`, `workflow-detach`,
+ * `update-deps`) are neither detected nor listed until #7813 gives them named writers.
  */
 
 /**
@@ -84,6 +90,7 @@ export const operatorSurfacePaths: readonly OperatorSurfacePath[] = [
   { kind: 'writer', name: 'startProviderOAuth', reason: INSTALL_CONFIG },
   { kind: 'writer', name: 'persistGithubConnection', reason: INSTALL_CONFIG },
   { kind: 'writer', name: 'deleteUserGithubToken', reason: INSTALL_CONFIG },
+  { kind: 'writer', name: 'subscribeWebPush', reason: INSTALL_CONFIG },
   { kind: 'writer', name: 'deleteWebPushSubscription', reason: INSTALL_CONFIG },
 
   // Web client calls, by route.

@@ -30,6 +30,7 @@ import { registerLocalProject } from '@archon/core/handlers/register-local-proje
 import { requestEndTurn } from '@archon/core/operations/end-turn';
 import { createSqlWorkflowOperations } from '@archon/core/workflows/sql-host';
 import { createWorkflowStore } from '@archon/core/workflows/store-adapter';
+import { subscribeWebPush } from './web-push';
 
 // Each writer calls through at call time, so a test's module mock of what it wraps applies.
 export const routeWriters = {
@@ -79,6 +80,7 @@ export const routeWriters = {
     persistGithubConnection(...args),
   deleteUserGithubToken: (...args: Parameters<typeof deleteUserGithubToken>) =>
     deleteUserGithubToken(...args),
+  subscribeWebPush: (...args: Parameters<typeof subscribeWebPush>) => subscribeWebPush(...args),
   deleteWebPushSubscription: (...args: Parameters<typeof deleteWebPushSubscription>) =>
     deleteWebPushSubscription(...args),
 };

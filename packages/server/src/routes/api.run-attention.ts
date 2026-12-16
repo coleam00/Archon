@@ -252,7 +252,7 @@ export function registerAttentionStreamRoute(
 }
 
 /** What the list reads: the attention queue, and the answer permission it reports per item. */
-type RunAttentionRouteDeps = AnswerPermissionDeps & { queue: AttentionQueueSource };
+export type RunAttentionRouteDeps = AnswerPermissionDeps & { queue: AttentionQueueSource };
 
 /**
  * The attention queue's list route. `attention` is the queue and answer rule the attention

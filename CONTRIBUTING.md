@@ -313,9 +313,10 @@ isolation) are reached only through the operator table, `operatorOperations` in
   entry module is protected the moment the table imports it. Type-only imports are allowed. A
   helper a surface needs from such a module (deps it builds, text it shows) moves to a sibling
   module the table does not import, as `trigger-retry.ts` and `home-backup-install.ts` did;
-- a server route or Web-hosting module (`routes/`, `adapters/web`) imports the SQL composition
-  that builds the full store (`SQL_COMPOSITION` in `scripts/check-workflow-persistence.ts`),
-  directly or through a barrel, or reaches a function a named route writer wraps other than
+- a server route or Web-hosting module (`routes/`, `adapters/web`) imports what builds the
+  full store: the SQL composition (`SQL_COMPOSITION` in `scripts/check-workflow-persistence.ts`),
+  directly or through a barrel, or the server's operator deps (`services/operator-deps.ts`).
+  It also fails when such a module reaches a function a named route writer wraps other than
   through `routeWriters`;
 - the Web client calls a non-GET route, through `requestJson` or `buildApiUrl`, that no
   operator declaration generates, or spells its route or method as anything but a literal.
@@ -325,8 +326,12 @@ host records from `services/route-stores.ts` as `WorkflowStoreReader` and
 `WorkflowHostRecordsReader`: picks of the read methods of `IWorkflowStore` and
 `IWorkflowHostStore`, declared beside them. Calling a write on them fails type-check. A write a
 route still makes is a named writer in `services/route-writers.ts`, called by its name. The
-table's handlers keep the full store through `services/operator-deps.ts`. A read a route needs
-joins `WorkflowStoreReadMethod` once its implementation is read and found to write nothing.
+table's handlers keep the full store through `services/operator-deps.ts`; routes hold the table
+as `OperatorRoutes` (`services/operator-routes.ts`): its HTTP routes, the Web chat dispatch and
+the attention list's reads, with no store in reach. A read a route needs joins
+`WorkflowStoreReadMethod` once its implementation is read and found to write nothing.
+`services/route-stores.type-test.ts` fails type-check if a write becomes reachable through
+either.
 
 What still goes around the table is on one closed list, `scripts/operator-surface-paths.ts`:
 each import, writer and Web route with its reason. The reason is typed, so an entry without one
@@ -337,6 +342,15 @@ the site and its entry in the same change: an entry whose site is gone fails the
 does a site with no entry. CI's `static` job also runs the check with `--tracker`, which fails
 when a leftover's issue is closed, and fails when it cannot read the tracker. Local lint runs
 only the offline rules.
+
+The list holds what the check can see, so it is not yet every path around the table. CLI
+commands and the chat host still hold the full store: the check sees only their imports of
+handler modules, and their direct store writes are neither detected nor listed until #7813 gives
+them readers and named writers. The known ones are `archon state` put, patch and delete,
+`isolation complete` (#7806), starting a run from the CLI and chat (#7808), `tracker release`
+and `ai capacity release` (#7809), `workflow cleanup` (#7810), `workflow event emit`, run
+ownership leases, `forge-merge-record`, `workflow-detach` and `update-deps`. Do not list them
+until the check can see them: an entry for a site it cannot detect fails as gone.
 
 ### Publishing the container image
 

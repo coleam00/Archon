@@ -12,9 +12,11 @@ import { checkedFiles, repositoryPath, resolvedModule, type CheckedFile } from '
  *
  * - A CLI command, server route, the chat host or a chat tool may not import a module the
  *   table takes its entries from (`TABLE`'s value imports: the handler modules), at runtime.
- * - A server route or Web-hosting module may not import the SQL composition that builds the
- *   full store, nor reach a function a named route writer wraps (`WRITERS`) other than
- *   through it: it holds the store as a reader (`services/route-stores.ts`).
+ * - A server route or Web-hosting module may not import what builds the full store (the SQL
+ *   composition, or the server's operator deps), nor reach a function a named route writer
+ *   wraps (`WRITERS`) other than through it: it holds the store as a reader
+ *   (`services/route-stores.ts`) and the operator table as its routes
+ *   (`services/operator-routes.ts`).
  * - The Web client may not call a non-GET API route the table does not generate.
  *
  * What remains is on one closed list, `operator-surface-paths.ts`, each with its reason. A path
@@ -30,6 +32,8 @@ const ROOT = resolve(import.meta.dir, '..');
 const TABLE = 'packages/core/src/operations/operator-operations.ts';
 const WRITERS = 'packages/server/src/services/route-writers.ts';
 const WRITERS_EXPORT = 'routeWriters';
+/** The server's operator deps: the full store, for the table's handlers only. */
+const OPERATOR_DEPS = 'packages/server/src/services/operator-deps.ts';
 const TRACKER_REPO = 'coleam00/Archon';
 
 /** Where the table's surfaces live: the CLI, the server (routes, chat host, Web hosting) and the chat tools. */
@@ -56,9 +60,10 @@ export interface SurfaceLayout {
   writers: string;
   /** Every file checked for handler-module imports. */
   surfaces: readonly string[];
-  /** The surfaces also checked for SQL composition and wrapped writes. */
+  /** The surfaces also checked for full-store builders and wrapped writes. */
   isRouteModule(file: string): boolean;
-  sqlComposition: ReadonlySet<string>;
+  /** The modules that build the full store: what a route holds it as a reader instead of. */
+  fullStore: ReadonlySet<string>;
 }
 
 /** A place a surface reaches around the table. */
@@ -67,7 +72,7 @@ export interface SurfaceSite {
   at: string;
   /** The module the reached value is declared in, or the module loaded. */
   module: string;
-  rule: 'handler' | 'sql' | 'writer';
+  rule: 'handler' | 'store' | 'writer';
   /** For `writer`: the writers that wrap the reached value. */
   writers?: readonly string[];
 }
@@ -265,19 +270,19 @@ export function writerExports(
   return { keys, wrapped };
 }
 
-/** The rule `value` breaks in `file`, if any: a handler module, then for a route the SQL composition, then a wrapped write. */
+/** The rule `value` breaks in `file`, if any: a handler module, then for a route a full-store builder, then a wrapped write. */
 function ruleBroken(
   value: Reached,
   route: boolean,
   rules: {
     operations: Map<string, string[]>;
-    sqlComposition: ReadonlySet<string>;
+    fullStore: ReadonlySet<string>;
     wrapped: Map<string, string[]>;
   }
 ): Pick<SurfaceSite, 'rule' | 'writers'> | undefined {
   if (rules.operations.has(value.module)) return { rule: 'handler' };
   if (!route) return undefined;
-  if (rules.sqlComposition.has(value.module)) return { rule: 'sql' };
+  if (rules.fullStore.has(value.module)) return { rule: 'store' };
   const writers = rules.wrapped.get(`${value.module}#${value.name}`);
   return writers ? { rule: 'writer', writers } : undefined;
 }
@@ -299,7 +304,7 @@ export function findSurfaceSites(
   const surfaces = checked.filter(item => layout.surfaces.includes(item.file));
   const operations = protectedModules(root, table);
   const { keys, wrapped } = writerExports(root, writersFile);
-  const rules = { operations, sqlComposition: layout.sqlComposition, wrapped };
+  const rules = { operations, fullStore: layout.fullStore, wrapped };
   const sites = new Map<string, SurfaceSite>();
   for (const surface of surfaces) {
     const { file } = surface;
@@ -362,8 +367,8 @@ function describeSite(site: SurfaceSite, operations: Map<string, string[]>): str
   switch (site.rule) {
     case 'handler':
       return `${site.at} imports ${site.module}, which holds operator operations (${(operations.get(site.module) ?? []).join(', ')}); go through operatorOperations.`;
-    case 'sql':
-      return `${site.at} imports ${site.module}, the SQL composition that builds the full store; take the readers from services/route-stores.ts.`;
+    case 'store':
+      return `${site.at} imports ${site.module}, which builds the full store; take the readers from services/route-stores.ts and the operator table's routes from services/operator-routes.ts.`;
     case 'writer':
       return `${site.at} reaches a write in ${site.module} directly; use ${(site.writers ?? []).map(key => `${WRITERS_EXPORT}.${key}`).join(' or ')}.`;
   }
@@ -506,7 +511,7 @@ export function repositoryLayout(root: string): { layout: SurfaceLayout; web: st
       writers: WRITERS,
       surfaces,
       isRouteModule: file => ROUTE_DIRECTORIES.some(directory => file.startsWith(directory)),
-      sqlComposition: SQL_COMPOSITION,
+      fullStore: new Set([...SQL_COMPOSITION, OPERATOR_DEPS]),
     },
     web: sources(WEB_DIRECTORY),
   };
