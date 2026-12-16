@@ -17,7 +17,7 @@ import {
 } from '@archon/core/operations/attention-queue';
 import { deleteProject } from '@archon/core/operations/project-delete';
 import * as namedCredentials from '@archon/core/db/named-credentials';
-import { renameCodebase } from '@archon/core/db/codebases';
+import { moveCodebase, renameCodebase } from '@archon/core/db/codebases';
 import * as operatorTokens from '@archon/core/db/operator-tokens';
 import { FileStoreUnsupportedError } from '@archon/workflows/file-store';
 import {
@@ -493,9 +493,9 @@ async function withdrawQueuedStart(
 }
 
 /**
- * Project rename and removal read and write the SQL tables directly: on a file store a removal
- * would find no registration and still delete the managed clone, and a rename would find no
- * row, so that store refuses both before anything.
+ * Project rename, move and removal read and write the SQL tables directly: on a file store a
+ * removal would find no registration and still delete the managed clone, and a rename or move
+ * would find no row, so that store refuses them before anything.
  */
 function refuseOnFileStore(capability: string): () => Promise<never> {
   return async () => {
@@ -557,7 +557,7 @@ function startedHere(
 }
 
 /**
- * The CLI's projects: registration works on either store; rename and removal are SQL-only.
+ * The CLI's projects: registration works on either store; rename, move and removal are SQL-only.
  * A clone authenticates with the ambient Git credentials, as the CLI has no GitHub App.
  */
 async function cliProjectDeps(host: WorkflowHost): Promise<OperatorDeps['projects']> {
@@ -565,6 +565,7 @@ async function cliProjectDeps(host: WorkflowHost): Promise<OperatorDeps['project
   return {
     codebases: host.records.codebases,
     renameProject: files ? refuseOnFileStore('project rename') : renameCodebase,
+    moveProject: files ? refuseOnFileStore('project move') : moveCodebase,
     deleteProject: files ? refuseOnFileStore('project removal') : deleteProject,
   };
 }

@@ -195,7 +195,7 @@ test('legacy relative registration fails with recovery guidance', async () => {
       const legacy = await run(args);
       expect(legacy.status, legacy.output).not.toBe(0);
       expect(legacy.output).toContain(project.name);
-      expect(legacy.output).toContain('/update-project');
+      expect(legacy.output).toContain('projectMove');
     }
     expect(
       recorded().filter(

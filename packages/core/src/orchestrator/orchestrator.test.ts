@@ -5,10 +5,6 @@ import { testRunOwnerLease } from '@archon/workflows/store-conformance';
 import type { RunActor } from '../operations/run-authorization';
 import type { ProviderRegistry } from '@archon/provider-contract';
 import { mock, describe, test, expect, beforeEach } from 'bun:test';
-import { mkdtemp, realpath } from 'fs/promises';
-import { removeTempTree } from '@archon/paths/test-utils';
-import { tmpdir } from 'os';
-import { join, resolve } from 'path';
 import { MockPlatformAdapter } from '../test/mocks/platform';
 import { createMockLogger } from '../test/mocks/logger';
 import {
@@ -38,20 +34,7 @@ import type * as WorkflowDb from '../db/workflows';
 const operator: RunActor = { kind: 'operator' };
 
 const mockLogger = createMockLogger();
-// Stands in for the real shared canonicalizer. Tests build their expected
-// `default_cwd` by calling THIS function, so the expectation can never drift
-// from what the product resolved, on any platform.
-async function canonicalizeForTest(p: string): Promise<string> {
-  const absolute = resolve(p);
-  return await realpath(absolute).catch(() => absolute);
-}
 const { getProjectStoragePaths, resolveProjectStorageKey } = await import('@archon/paths');
-const mockCanonicalPath = mock(canonicalizeForTest);
-const realCanonicalPath = await import('@archon/paths/canonical-path');
-mock.module('@archon/paths/canonical-path', () => ({
-  ...realCanonicalPath,
-  canonicalPath: mockCanonicalPath,
-}));
 mock.module('@archon/paths', () => ({
   getProjectStoragePaths,
   resolveProjectStorageKey,
@@ -679,8 +662,6 @@ function clearAllMocks(): void {
   // Reset, not clear: a `mockImplementationOnce` that its test never reached
   // (because the handler returned early) would otherwise be consumed by the
   // next test and report a second, misleading failure.
-  mockCanonicalPath.mockReset();
-  mockCanonicalPath.mockImplementation(canonicalizeForTest);
   mockGenerateAndSetTitle.mockClear();
   mockClient.sendQuery.mockClear();
   mockClient.getType.mockClear();
@@ -1291,44 +1272,6 @@ describe('orchestrator-agent handleMessage', () => {
 
       expect(mockLogger.warn).toHaveBeenCalled();
       expect(mockClient.sendQuery).toHaveBeenCalled();
-    });
-  });
-
-  // ─── Project path update ───────────────────────────────────────────────
-
-  describe('project path update', () => {
-    // ── default_cwd canonicalization seam (#2927) ────────────────────────
-    // The chat writer must store the SHARED canonicalizer's output, not a
-    // path they resolved themselves. These make the canonicalizer answer a
-    // different real directory than the one passed in, which no second
-    // realpath call could ever produce — so a writer that goes its own way
-    // fails here on every platform, not only on the Windows short paths that
-    // exposed the split.
-    test('/update-project stores exactly the shared canonicalizer output', async () => {
-      const suppliedPath = await mkdtemp(join(tmpdir(), 'archon-update-supplied-'));
-      const canonicalPath = await mkdtemp(join(tmpdir(), 'archon-update-canonical-'));
-      mockCanonicalPath.mockImplementationOnce(() => Promise.resolve(canonicalPath));
-      try {
-        mockExistsSync.mockReturnValue(true);
-        mockListCodebases.mockResolvedValue([mockCodebase]);
-
-        await handleMessage(
-          platform,
-          'chat-456',
-          `/update-project ${mockCodebase.name} ${suppliedPath}`,
-          { operatorDeps: unusedOperatorDeps, actor: operator }
-        );
-
-        expect(mockUpdateCodebase).toHaveBeenCalledWith(
-          expect.objectContaining({ id: mockCodebase.id, name: mockCodebase.name }),
-          {
-            default_cwd: canonicalPath,
-          }
-        );
-      } finally {
-        await removeTempTree(suppliedPath);
-        await removeTempTree(canonicalPath);
-      }
     });
   });
 

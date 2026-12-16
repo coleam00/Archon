@@ -60,8 +60,6 @@ const EVENT_EMIT = { outOfScope: 'workflow-event-emit' } as const;
 const UPDATE_HOLD = { leftover: 7843 } as const;
 /** #7853: trigger withdraw and recover-preparation become operations on the table. */
 const TRIGGER_REPAIR = { leftover: 7853 } as const;
-/** #7845: moving a project to another path becomes a project operation (chat's /update-project). */
-const PROJECT_MOVE = { leftover: 7845 } as const;
 
 export const operatorSurfacePaths: readonly OperatorSurfacePath[] = [
   // The OS timer's backup job: the engine on a schedule the operator set up once. It takes its
@@ -149,8 +147,6 @@ export const operatorSurfacePaths: readonly OperatorSurfacePath[] = [
   { kind: 'writer', surface: 'chat', name: 'updateSession', reason: CHAT_TRANSPORT },
   { kind: 'writer', surface: 'chat', name: 'transitionSession', reason: CHAT_TRANSPORT },
   { kind: 'writer', surface: 'chat', name: 'deactivateSession', reason: CHAT_TRANSPORT },
-  { kind: 'writer', surface: 'chat', name: 'repairProjectRegistration', reason: PROJECT_MOVE },
-  { kind: 'writer', surface: 'chat', name: 'updateProject', reason: PROJECT_MOVE },
 
   // Web client calls, by route.
   { kind: 'web', method: 'post', path: '/api/conversations', reason: CHAT_TRANSPORT },

@@ -214,11 +214,7 @@ In the examples below, {workflow-name} is an illustrative placeholder: replace i
   const exampleTask =
     'Fix GitHub issue #42: the login form rejects valid email addresses. Check the issue against the current code, fix the root cause, and open a reviewed pull request.';
 
-  const projectMaintenance = `Ask the user to submit these project-maintenance commands in this conversation.
-To update a project's path:
-   /update-project {project-name} {new-path}
-
-To remove a registered project:
+  const projectMaintenance = `To remove a registered project, ask the user to submit this command in this conversation:
    /remove-project {project-name}
 
 Before cloning, choose an unoccupied source path. Prefer ${workspaces}/{owner}/{repo}/source; if occupied, choose a readable suffix such as ${workspaces}/{owner}/{repo}-2/source. Honor a user-specified location, but never overwrite an occupied checkout.
@@ -237,6 +233,7 @@ ${!projectName && channel === 'cli' ? 'Before launching or managing runs, ask th
       inputs: '{"base_branch":"dev"}',
     } satisfies Record<keyof typeof INVOKE_WORKFLOW_SCHEMA.properties, string>;
     const register = operatorDeclarations.projectAdd.name;
+    const move = operatorDeclarations.projectMove.name;
     const registerExample = {
       path: `${workspaces}/user/my-new-app/source`,
       name: 'my-new-app',
@@ -277,6 +274,8 @@ Pass \`folder: true\` when the user wants Archon to run in place without managin
 A folder project may itself be a git repository. Git belongs to the user and agent.
 Without \`folder\`, a path registers its git repository's root, and a path in no git repository is refused; pass \`folder: true\` for it.
 
+When a user asks to move a registered project to another directory, call the \`${move}\` tool with \`project\`, its name or ID, and \`path\`, the new directory's absolute path.
+
 When a user asks to clone a new repository:
 1. Following the path guidance below, choose an unoccupied source path under ${workspaces}/:
    git clone https://github.com/{owner}/{repo} "{unoccupied-source-path}"
@@ -311,6 +310,8 @@ For in-place execution without Archon-managed git:
    archon project add --path "{absolute-path}" --name "{project-name}" --folder
 A folder project may itself be a git repository. Without --folder, a path registers its git repository's root, and a path in no git repository is refused; it needs --folder.
 Displaying a command does not execute it. After registration, ask the user to submit /setproject <name> in this conversation.
+To move a registered project to another directory, ask the user to run:
+   archon ${operatorDeclarations.projectMove.cli.command.join(' ')} --project "{project-name}" --path "{absolute-path}"
 
 When asked to clone a repository, choose an unoccupied source path following the guidance below:
    git clone https://github.com/{owner}/{repo} "{unoccupied-source-path}"

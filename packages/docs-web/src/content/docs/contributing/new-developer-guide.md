@@ -144,7 +144,6 @@ Deterministic commands that don't involve AI:
 │ SLASH COMMANDS                                                  │
 ├─────────────────────────────────────────────────────────────────┤
 │                                                                 │
-│ /update-project <name> <path>           Repoint a project       │
 │ /setproject <name>                      Bind this conversation  │
 │ /status                                 Show current state      │
 │ /reset                                  Clear AI session        │

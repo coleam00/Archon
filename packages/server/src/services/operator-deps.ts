@@ -58,6 +58,7 @@ export function serverOperatorDeps(host: ServerOperatorHost): OperatorDeps {
     projects: {
       codebases: codebaseDb,
       renameProject: codebaseDb.renameCodebase,
+      moveProject: codebaseDb.moveCodebase,
       deleteProject,
       githubAppAuth: host.githubAppAuth,
     },
