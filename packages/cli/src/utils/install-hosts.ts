@@ -85,7 +85,9 @@ export async function drainInstallHosts(
  * install hold through them. Its host executes workflows: it records the loaded engine, so the
  * drain after the withdrawal, once the code changed, leaves a failed preparation for a process
  * on the new code. Each admitted start runs `archon`, the updated CLI, not this process's own
- * file, which the move may have removed.
+ * file, which the move may have removed. The drain runs after the hold is withdrawn, so a
+ * throw from it is returned as a failure: the update reports the hold withdrawn and what to
+ * run, instead of failing at a withdrawal that already happened.
  */
 export async function installUpdateHoldDeps(
   forgeTrustedEnv: NodeJS.ProcessEnv,
@@ -102,7 +104,7 @@ export async function installUpdateHoldDeps(
       queuedStartDrainOf(
         await drainInstallHosts(host, {
           dispatch: (requestId, hostId) => spawnAdmitted(host, requestId, hostId, archon),
-        })
+        }).catch((error: unknown) => ({ hostIds: [], failures: [{ error }] }))
       ),
   };
 }
