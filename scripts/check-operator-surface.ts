@@ -118,6 +118,8 @@ export const READER_SURFACES: readonly ReaderSurface[] = [
       'packages/cli/src/commands/trigger-check.ts',
       'packages/cli/src/commands/wake-observation.ts',
       'packages/cli/src/commands/wake-retention.ts',
+      // The scheduled home backup: the engine on a schedule the operator set up once.
+      'packages/cli/src/commands/home-backup-job.ts',
     ],
     writers: [
       { file: 'packages/cli/src/utils/cli-writers.ts', export: 'cliWriters' },

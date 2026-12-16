@@ -356,8 +356,10 @@ exempt from the store and writer rules, and never hand a `WorkflowHost`, a store
 `WorkflowDeps` to a command module. A route whose command runs on the engine calls an
 engine-host function that builds its own host (`cliTriggerCommand`, `cliOperatorOperation`)
 rather than build one itself. A module joins the engine host only when it holds the full host
-because it runs the engine or is the table's path; that is a change to the check, read in
-review. An engine-host entry whose file is gone fails the check.
+because it runs the engine or is the table's path, or when it is an engine job the OS runs on a
+schedule the operator set up once: the scheduled home backup (`commands/home-backup-job.ts`), which
+holds no host and reaches the backup operation's code directly. That is a change to the check,
+read in review. An engine-host entry whose file is gone fails the check.
 
 The chat host holds no workflow host: it reads the database modules and writes through
 `chatWriters`. Its run start (`orchestrator/dispatch`), which builds the full store, is on the
