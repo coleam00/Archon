@@ -57,7 +57,7 @@ describe('chatCommand', () => {
       settle = resolve;
     });
     mockHandleMessage.mockImplementationOnce(async (_adapter, _id, _message, context) => {
-      context.onRunDetached?.({ kind: 'started', runId: 'run-1', settled: run });
+      context.onRunDetached?.({ runId: 'run-1', settled: run });
     });
     let returned = false;
     const chat = chatCommand('run the workflow', unusedOperatorDeps).then(() => {

@@ -17,6 +17,7 @@ import { loadConfig } from '../../config/config-loader';
 import { dispatchOrchestratorWorkflow } from '../../orchestrator/workflow-dispatch';
 import { setPlatformPolicies } from '../../platforms/registry';
 import type { IPlatformAdapter } from '../../types';
+import { unusedOperatorDeps } from '../../test/operator-deps';
 
 for (const key of [
   'GIT_AUTHOR_NAME',
@@ -188,7 +189,7 @@ await import(${JSON.stringify(resolve(import.meta.dir, '../../../../cli/src/cli.
         { kind: 'user', userId: user.id },
         undefined,
         undefined,
-        { onRunDetached: ({ settled }) => detached.push(settled) }
+        { operatorDeps: unusedOperatorDeps, onRunDetached: ({ settled }) => detached.push(settled) }
       );
       await Promise.all(detached);
       const rows = await getDatabase().query<{ status: string }>(

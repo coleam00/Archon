@@ -132,15 +132,8 @@ export const operatorSurfacePaths: readonly OperatorSurfacePath[] = [
   { kind: 'writer', surface: 'cli', name: 'setInstallHold', reason: UPDATE_HOLD },
   { kind: 'writer', surface: 'cli', name: 'withdrawInstallHold', reason: UPDATE_HOLD },
 
-  // The chat host's run start: its dispatch builds the full store to start, resume or detach a run.
-  ...[
-    'detached-run.ts',
-    'launch.ts',
-    'owned-dispatch.ts',
-    'resume.ts',
-    'scope.ts',
-    'source.ts',
-  ].map(
+  // The chat host's run start: its dispatch builds the full store to start or detach a run.
+  ...['detached-run.ts', 'launch.ts', 'owned-dispatch.ts', 'scope.ts', 'source.ts'].map(
     (file): OperatorSurfacePath => ({
       kind: 'import',
       file: `packages/core/src/orchestrator/dispatch/${file}`,
@@ -148,13 +141,6 @@ export const operatorSurfacePaths: readonly OperatorSurfacePath[] = [
       reason: RUN_START,
     })
   ),
-  // A chat dispatch that finds the run it names resumable resumes it instead of starting one.
-  {
-    kind: 'import',
-    file: 'packages/core/src/orchestrator/dispatch/request.ts',
-    module: 'packages/core/src/workflows/sql-host.ts',
-    reason: RUN_START,
-  },
 
   // Chat host writes, by writer.
   { kind: 'writer', surface: 'chat', name: 'getOrCreateConversation', reason: CHAT_TRANSPORT },

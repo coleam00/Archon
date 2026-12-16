@@ -35,9 +35,9 @@ export async function dispatchOrchestratorWorkflow(
   codebase: Codebase,
   request: WorkflowRequest,
   actor: StartActor,
-  isolationHints?: HandleMessageContext['isolationHints'],
-  source?: WorkflowSource,
-  options?: WorkflowDispatchOptions
+  isolationHints: HandleMessageContext['isolationHints'],
+  source: WorkflowSource | undefined,
+  options: WorkflowDispatchOptions
 ): Promise<void> {
   await withCapturedSource(owner =>
     dispatchOrchestratorWorkflowOwned({
@@ -65,8 +65,8 @@ export async function handleWorkflowRunCommand(
   conversation: Conversation,
   request: WorkflowRequest,
   actor: StartActor,
-  isolationHints?: HandleMessageContext['isolationHints'],
-  options?: WorkflowDispatchOptions
+  isolationHints: HandleMessageContext['isolationHints'],
+  options: WorkflowDispatchOptions
 ): Promise<void> {
   // Check if conversation has a project
   if (conversation.codebase_id) {

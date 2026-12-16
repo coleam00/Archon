@@ -47,10 +47,8 @@ export interface AttachedFile {
   size: number;
 }
 
-/** A run a message started or continued, as it detaches from the message's turn. */
+/** A run a message started, as it detaches from the message's turn. */
 export interface DetachedRunHandle {
-  /** Whether the message started the run (a fresh launch) or continued a paused one. */
-  readonly kind: 'started' | 'continued';
   readonly runId: string;
   /** Settles once the run settled and its result was reported; never rejects. */
   readonly settled: Promise<void>;
@@ -76,10 +74,10 @@ export interface HandleMessageContext {
    */
   readonly abortSignal?: AbortSignal;
   /**
-   * Handed each run this message starts or continues, however it was asked for (a typed
-   * command or the assistant), as it detaches and before it executes. `handleMessage` returns
-   * before the run settles; a caller that must outlive the run, such as `archon chat`, awaits
-   * `settled`.
+   * Handed each run this message starts, however it was asked for (a typed command or the
+   * assistant), as it detaches and before it executes. `handleMessage` returns before the run
+   * settles; a caller that must outlive the run, such as `archon chat`, awaits `settled`. A
+   * paused run the message continues is not handed here: the host's `continueRun` owns it.
    */
   readonly onRunDetached?: (run: DetachedRunHandle) => void;
 }

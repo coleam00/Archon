@@ -3,6 +3,7 @@ import * as sqlIsolation from '@archon/core/db/isolation-environments';
 import type { prepareRunAiConfiguration } from '@archon/workflows/run-preflight';
 import type { CapturedSourceOwner, PreparedWorkflowSource } from '@archon/workflows/run-source';
 import type { ResolvedWorkflow, WorkflowSource } from '@archon/workflows/schemas/workflow';
+import type { OperatorDeps } from '../../operations/operator-operations';
 import { executionUserIdOf, type StartActor } from '../../operations/run-authorization';
 import type {
   Codebase,
@@ -20,6 +21,8 @@ export interface WorkflowDispatchOptions {
    * launch. Validated at the dispatch gate before any worktree/clone/AI cost.
    */
   inputs?: Readonly<Record<string, JsonValue>>;
+  /** `HandleMessageContext.operatorDeps`: the dispatch continues a run through `runResume` over them. */
+  operatorDeps: OperatorDeps;
   /** `HandleMessageContext.onRunDetached`. */
   onRunDetached?: HandleMessageContext['onRunDetached'];
 }
@@ -35,7 +38,7 @@ export interface DispatchScope {
   readonly userId: string | undefined;
   readonly isolationHints: HandleMessageContext['isolationHints'] | undefined;
   readonly source: WorkflowSource | undefined;
-  readonly options: WorkflowDispatchOptions | undefined;
+  readonly options: WorkflowDispatchOptions;
   readonly userMessage: string;
   readonly parseWarnings: readonly string[] | undefined;
   readonly runCwd: string;
@@ -64,7 +67,7 @@ export interface DispatchTarget {
    * that don't have it readily in scope omit it and the run reports "custom".
    */
   source?: WorkflowSource;
-  options?: WorkflowDispatchOptions;
+  options: WorkflowDispatchOptions;
 }
 
 export function createDispatchScope(target: DispatchTarget): DispatchScope {
