@@ -40,7 +40,7 @@ export const nodeSessionResetInputSchema = z.union(
         .string()
         .min(1)
         .describe(
-          'The scope to delete them in: a conversation id, or item:<item-id> for a context: same node'
+          'The scope to delete them in: a conversation id, or "item:" followed by the item id for a context: same node'
         ),
     }),
     z.strictObject({

@@ -12507,7 +12507,7 @@ export interface components {
           workflow: string;
           /** @description Only this node's sessions */
           node?: string;
-          /** @description The scope to delete them in: a conversation id, or item:<item-id> for a context: same node */
+          /** @description The scope to delete them in: a conversation id, or "item:" followed by the item id for a context: same node */
           scope: string;
         }
       | {
