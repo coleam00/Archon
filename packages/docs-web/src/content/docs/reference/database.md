@@ -641,7 +641,7 @@ and `archon workflow cleanup --retention` on demand. It first records the time o
 run's nullable `files_retired_at` column (a field of the file store's run record), and a
 run with it set is never resumed, recovered or adopted. If a removal fails part way, the
 row stays retired and the paths left are reported: retention keeps the row whatever
-happens to the files, unlike `cleanup <days>`, whose row stays deleted. On PostgreSQL,
+happens to the files, unlike `workflow cleanup --days <n> --yes`, whose row stays deleted. On PostgreSQL,
 which other Archon homes may share, retention marks no run and removes no files: it
 reports every run past the window as kept. Any other run keeps its files. A run that a run which has not ended
 continues from (`--adopt`, `--supersedes` or `workflow restart`) is not deleted: an adopter reads the source's
@@ -652,8 +652,9 @@ capture moved elsewhere and linked back): that entry is left in place. Publishin
 entry take the store's lock, so a starting run never links an entry cleanup is removing.
 When a project's `workflow-source/runs/` exists but cannot be read (a relocated directory
 whose volume is offline), cleanup removes none of its entries and reports why.
-When `cleanup <days>` cannot remove a path it reports it
-with its error, and the run's row stays deleted. Archon removes a path only where it sits on disk under
+When `workflow cleanup --days <n> --yes` cannot remove a path, the rows stay deleted and
+the call is refused with `removal_incomplete` (exit 2), printing what was removed and each
+path it could not remove with the error. Archon removes a path only where it sits on disk under
 `$ARCHON_HOME/workspaces`: when a run directory such as `logs/` links outside it, the
 path is itself a link other than a run's frozen-source link into its project's source
 store, or it holds a link leading out of `$ARCHON_HOME/workspaces`, the path is reported
