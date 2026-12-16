@@ -750,7 +750,7 @@ describe('operator tokens', () => {
     expect(res.status).toBe(200);
   });
 
-  test('on a gated install a token reaches the operator table and run attention, and is 401 on conversation and credential routes', async () => {
+  test('on a gated install a token reaches the operator table and run attention, and the gate refuses it on every other route', async () => {
     apiGateEnabled = true;
     authEnabled = true;
     distinctUsers = true;
@@ -767,7 +767,8 @@ describe('operator tokens', () => {
     expect(
       (await app.request('/api/runs/attention?countBy=kind', { headers: bearer(TOKEN) })).status
     ).not.toBe(401);
-    for (const path of ['/api/conversations', '/api/auth/providers'])
+    // Routes only the gate refuses a token on: the route itself would answer the operator.
+    for (const path of ['/api/codebases', '/api/config'])
       expect({
         path,
         status: (await app.request(path, { headers: bearer(TOKEN) })).status,
