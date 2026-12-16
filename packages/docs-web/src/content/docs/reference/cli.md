@@ -1775,7 +1775,7 @@ archon workflow attention --wait --json --all                    # every open it
 archon workflow attention --wait --after <cursor> --json --all   # block until something changed since it
 ```
 
-The default scope is the current project, resolved from the working directory as [`state`](#state) resolves it. `--all` covers the install. `--project` takes a codebase id, a codebase name, or a project key such as `@cwd/scratch-<digest>`; copy the exact key from `items[].project.key` in `archon workflow attention --all --json`. A run is in scope when its codebase id matches, when both sides have one, and otherwise when its project key matches, so a run paused before its codebase was renamed is still listed under the new name. Under [`--chat-project-id`](#global-options), list, count and watch use the selected project whatever the working directory; `--all` and a `--project` naming another project are rejected.
+The default scope is the current project, resolved from the working directory as [`state`](#state) resolves it. `--all` covers the install. `--project` takes a registered project's codebase id, name, or project key (`archon project list` shows them). A key no codebase has, including an unregistered directory's `@cwd/<basename>-<digest>`, is refused as a mistyped project is, not listed as empty; list such a directory's runs from the directory itself, or with `--all`. A refused `--project` exits 2, as an operation refusal does; with `--json` it prints `{ ok: false, action: "attention", error, refusal: { code, message, ... } }`, where `code` is `unknown_project`, or `project_ambiguous` with `candidates` for a name or key several projects share. A run is in scope when its codebase id matches, when both sides have one, and otherwise when its project key matches, so a run paused before its codebase was renamed is still listed under the new name. Under [`--chat-project-id`](#global-options), list, count and watch use the selected project whatever the working directory; `--all` and a `--project` naming another project are rejected.
 
 `--label k=v` filters must all match. `--sort label:<key>` compares the label's value as a plain string and puts items without it last. `--count-by` replaces the list with counts.
 
@@ -1886,7 +1886,8 @@ install did not issue or the stream's own position (with `--json`, the last line
 
 **`--wait`** answers once and exits, for an agent that acts when a command returns (a
 background command whose exit wakes it, or a command in an outer loop). Without `--after` it
-prints every open item in scope at once. With `--after <cursor>` it reads the queue every two
+prints every open item in scope at once. Its scope is a registered project, so in an
+unregistered directory it needs `--all`. With `--after <cursor>` it reads the queue every two
 seconds until the items differ from what the cursor describes, then prints one batch:
 
 ```json

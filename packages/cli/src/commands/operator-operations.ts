@@ -318,7 +318,8 @@ export async function runOperationCommand<T extends OperationTable, N extends ke
 /**
  * The CLI host's part in the operator operations. The attention feed, given no `--project`
  * or `--all`, reads the working directory's project, as the attention list does; core takes
- * its scope only from its input.
+ * its scope only from its input. The feed's `project` names only a registered project, so an
+ * unregistered directory's project cannot be passed to it.
  */
 function cliHosts(host: WorkflowHost, cwd: string): OperationHosts<OperatorOperations> {
   return {
@@ -326,7 +327,13 @@ function cliHosts(host: WorkflowHost, cwd: string): OperationHosts<OperatorOpera
       input: async input => {
         if (input.project !== undefined || input.all === true) return input;
         const project = await attentionProjectForCwd(host.records.codebases, cwd);
-        return { ...input, project: project.codebaseId ?? project.key };
+        if (project.codebaseId === null)
+          throw new Error(
+            'This directory is not a registered project, so `--wait` has no project to scope to. ' +
+              'Pass --all, or register it with `archon project add`; `archon workflow attention` ' +
+              'without --wait lists its runs from here.'
+          );
+        return { ...input, project: project.codebaseId };
       },
     },
   };

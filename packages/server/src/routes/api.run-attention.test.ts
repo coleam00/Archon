@@ -242,11 +242,45 @@ describe('the attention queue over HTTP', () => {
       expect((await app.request('/api/runs/attention?sort=age&countBy=project')).status).toBe(400);
       // Open items have no answerer; that count reads events and is the CLI's.
       expect((await app.request('/api/runs/attention?countBy=answerer')).status).toBe(400);
-      expect((await app.request('/api/runs/attention?project=nowhere')).status).toBe(400);
     } finally {
       mockListAttentionQueueRows.mockReset();
       mockFindLatestEnvironment.mockReset();
     }
+  });
+
+  test('a project nothing matches is refused as the item routes refuse it: 404 unknown_project, 400 project_ambiguous, 500 when the codebases cannot be read', async () => {
+    const { app } = makeApp();
+    // A project key no codebase has is refused too: a mistyped key must not list as empty.
+    for (const project of ['nowhere', 'acme/nowhere'])
+      for (const countBy of ['', '&countBy=project']) {
+        const response = await app.request(
+          `/api/runs/attention?project=${encodeURIComponent(project)}${countBy}`
+        );
+        expect(response.status).toBe(404);
+        const refusal = unknownProjectRefusal(project, { byKey: true });
+        expect(await response.json()).toEqual({ error: refusal.message, refusal });
+      }
+
+    const widgets = { id: 'widgets-id', name: 'widgets', default_cwd: '/r/w' };
+    mockListCodebases.mockImplementationOnce(async () => [widgets, { ...widgets, id: 'twin-id' }]);
+    const ambiguous = await app.request('/api/runs/attention?project=widgets');
+    expect(ambiguous.status).toBe(400);
+    expect(await ambiguous.json()).toMatchObject({
+      refusal: {
+        code: 'project_ambiguous',
+        candidates: [
+          { id: 'widgets-id', name: widgets.name },
+          { id: 'twin-id', name: widgets.name },
+        ],
+      },
+    });
+
+    mockListCodebases.mockImplementationOnce(async () => {
+      throw new Error('database is locked');
+    });
+    const failed = await app.request('/api/runs/attention?project=nowhere');
+    expect(failed.status).toBe(500);
+    expect(await failed.json()).toEqual({ error: 'Failed to list runs needing attention' });
   });
 
   test('lists and reads each fan-out question by its child identity', async () => {
@@ -326,9 +360,12 @@ test('batch list and counts preserve degraded reports even when scope or labels 
     runId,
   }));
   mockListAttentionQueueRows.mockImplementation(async () => [degraded[0]!, run, degraded[1]!]);
+  mockListCodebases.mockImplementation(async () => [
+    { id: 'other-id', name: 'other', default_cwd: '/r/other' },
+  ]);
   try {
     const { app } = makeApp();
-    for (const project of ['', '&project=_cwd/unknown']) {
+    for (const project of ['', '&project=other']) {
       const warnings = project ? degraded.map(({ type, reason }) => ({ type, reason })) : degraded;
       const list = await app.request(`/api/runs/attention?all=false${project}`);
       expect(list.status).toBe(200);

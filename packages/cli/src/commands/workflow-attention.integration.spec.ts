@@ -36,6 +36,7 @@ import { workflowNoticeCommand } from './workflow-notice';
 import { emitWorkflowNotice, WORKFLOW_NOTICE_LIMITS } from '@archon/workflows/workflow-notice';
 import * as workflowCommands from './workflow';
 import { operatorOperationCommand } from './operator-operations';
+import { unknownProjectMessage } from '@archon/core/services/project-reference';
 
 const track = trackTempRoots();
 const scopeSpy = spyOn(chatScope, 'readChatProjectScope');
@@ -202,11 +203,28 @@ test('the queue scopes by project the way archon state names it, across a rename
     codebaseId: null,
     name: scratchKey.slice(scratchKey.lastIndexOf('/') + 1),
   });
+  // Its key names no codebase, so `--project` refuses it as it refuses a typo; the run is
+  // reached from its directory, above, and with `--all`, below.
   expect(
-    (await list(registeredDir, { project: await stateKey(scratchDir) })).map(
-      item => heldRunOf(item)?.id
+    await captured(() =>
+      workflowAttentionCommand(host, registeredDir, undefined, {
+        json: true,
+        labels: [],
+        project: scratchKey,
+      })
     )
-  ).toEqual([unregistered]);
+  ).toEqual({
+    code: 2,
+    json: {
+      ok: false,
+      action: 'attention',
+      error: unknownProjectMessage(scratchKey, { byKey: true }),
+      refusal: {
+        code: 'unknown_project',
+        message: unknownProjectMessage(scratchKey, { byKey: true }),
+      },
+    },
+  });
 
   expect(
     (await list(registeredDir, { all: true })).map(item => heldRunOf(item)?.id).sort()
@@ -644,9 +662,29 @@ test('watch streams the queue by project, refuses a run id or a stray cursor, an
   const own = await watch();
   expect(own.code).toBe(0);
   expect(runsOf(own.lines)).toEqual([[alpha, alphaProject]]);
+  // An unregistered directory's key names no codebase: `--project` refuses it, and `--all`
+  // reaches its run.
   expect(
-    (await watch({ project: betaKey })).lines.filter(line => line.type === 'attention')
-  ).toMatchObject([{ project: betaProject, item: { run: { id: beta } } }]);
+    await captured(() =>
+      workflowAttentionCommand(host, alphaDir, undefined, {
+        json: true,
+        labels: [],
+        watch: true,
+        project: betaKey,
+      })
+    )
+  ).toEqual({
+    code: 2,
+    json: {
+      ok: false,
+      action: 'attention',
+      error: unknownProjectMessage(betaKey, { byKey: true }),
+      refusal: {
+        code: 'unknown_project',
+        message: unknownProjectMessage(betaKey, { byKey: true }),
+      },
+    },
+  });
   expect(runsOf((await watch({ all: true })).lines)).toEqual(
     expect.arrayContaining([
       [alpha, alphaProject],

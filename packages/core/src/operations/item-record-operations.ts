@@ -25,7 +25,7 @@ import {
   itemTargetSchema,
   projectAmbiguousRefusalSchema,
   projectTargetRefusalKinds,
-  resolveItemProject,
+  resolveTargetProject,
   unknownItemRefusal,
   unknownItemRefusalSchema,
   unknownProjectRefusalSchema,
@@ -88,7 +88,7 @@ const itemChangeRecord = operation(operatorDeclarations.itemChangeRecord, {
   refusals: { set: itemChangeRecordRefusals, codes: ['unknown_project', 'project_ambiguous'] },
   run: async (deps, input, actor, via) => {
     const { store } = deps.itemRecords;
-    const project = await resolveItemProject(deps.runTargets.codebases, input.project);
+    const project = await resolveTargetProject(deps.runTargets.codebases, input.project);
     if (!project.ok) return itemChangeRecordRefusals.refuse(project.refusal);
     const { fromRun } = await itemAct(store, actor, via);
     const result = await store.recordItemChange({
@@ -119,7 +119,7 @@ const itemMergeRecord = operation(operatorDeclarations.itemMergeRecord, {
   },
   run: async (deps, input, actor, via) => {
     const { store } = deps.itemRecords;
-    const project = await resolveItemProject(deps.runTargets.codebases, input.project);
+    const project = await resolveTargetProject(deps.runTargets.codebases, input.project);
     if (!project.ok) return itemMergeRecordRefusals.refuse(project.refusal);
     const act = await itemAct(store, actor, via);
     const result = await store.recordItemMerge({

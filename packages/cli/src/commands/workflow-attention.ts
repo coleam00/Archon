@@ -9,8 +9,12 @@ import {
   attentionProjectForCwd,
   projectRefForCodebase,
   operatorAttentionQueue,
-  resolveAttentionProject,
+  type RegisteredProjectRef,
 } from '@archon/core/operations/attention-queue';
+import {
+  type ProjectTargetRefusal,
+  resolveTargetProject,
+} from '@archon/core/operations/run-target';
 import {
   countAttentionQueue,
   countAttentionWaitStarts,
@@ -43,6 +47,7 @@ import {
   noticeText,
 } from './workflow-attention-text';
 import { getLog, inheritedWorkflowCodebase, resolveRunIdArg } from './workflow-shared';
+import { OPERATION_REFUSAL_EXIT } from '../utils/workflow-exit-code';
 
 export interface WorkflowAttentionOptions {
   json?: boolean;
@@ -88,6 +93,20 @@ export async function resolveAttentionRunId(
   return resolveRunIdArg(host, runId, undefined, 'pass-through', codebase?.id);
 }
 
+/** `--project` refused as the operations refuse it; `--json` prints the refusal and its code. */
+class AttentionProjectRefused extends Error {
+  constructor(readonly refusal: ProjectTargetRefusal) {
+    super(refusal.message);
+    this.name = 'AttentionProjectRefused';
+  }
+}
+
+async function requestedProject(host: WorkflowHost, spec: string): Promise<RegisteredProjectRef> {
+  const resolved = await resolveTargetProject(host.records.codebases, spec);
+  if (!resolved.ok) throw new AttentionProjectRefused(resolved.refusal);
+  return resolved.project;
+}
+
 /** Chat scope takes precedence over the CLI's explicit or working-directory scope. */
 export async function attentionScope(
   host: WorkflowHost,
@@ -98,12 +117,8 @@ export async function attentionScope(
   if (inherited) {
     const project = projectRefForCodebase(inherited);
     if (opts.project !== undefined) {
-      const requested = await resolveAttentionProject(host.records.codebases, opts.project);
-      if (
-        requested.codebaseId !== null
-          ? requested.codebaseId !== inherited.id
-          : requested.key !== project.key
-      ) {
+      const requested = await requestedProject(host, opts.project);
+      if (requested.codebaseId !== inherited.id) {
         throw new Error('--project cannot override the selected chat project.');
       }
     }
@@ -113,7 +128,7 @@ export async function attentionScope(
   const project =
     opts.project === undefined
       ? await attentionProjectForCwd(host.records.codebases, cwd)
-      : await resolveAttentionProject(host.records.codebases, opts.project);
+      : await requestedProject(host, opts.project);
   return { kind: 'project', project };
 }
 
@@ -485,6 +500,13 @@ async function attentionCommandFailure(
   runId: string | undefined,
   json: boolean | undefined
 ): Promise<number> {
+  if (error instanceof AttentionProjectRefused) {
+    const { refusal } = error;
+    if (json)
+      await writeJsonLine({ ok: false, action: 'attention', error: refusal.message, refusal });
+    else console.error(`Error: ${refusal.message}`);
+    return OPERATION_REFUSAL_EXIT;
+  }
   const err = error as Error;
   if (!(error instanceof MetricsQueryError))
     getLog().error({ err, runId }, 'cli.workflow_attention_failed');
