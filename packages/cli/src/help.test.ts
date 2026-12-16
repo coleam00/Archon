@@ -850,7 +850,7 @@ Commands:
   workflow result <run-id> --project-of <run-id>
                              A run's returned result and outcome, read only in the project of the run
                              --project-of names (archon:script runResult())
-  item merge-record --project <id|name|key> --item <key> --change <ref> --at <ISO time> [--commit <sha>] [--data-file <path|->] [--json]
+  item merge-record --project <id|name|key> --item <key> --change <ref> --at <ISO time> [--commit <sha>] [--branch <name>] [--data-file <path|->] [--json]
                              Record that an item's change merged, as the forge reported it. Recorded once: a second
                              report keeps the first; never creates the item. Admin only
                              A refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }

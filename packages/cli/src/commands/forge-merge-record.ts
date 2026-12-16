@@ -1,17 +1,20 @@
 /**
- * What a run's forge call records on the run's item. A `pr.merge` records itself when the
- * forge applied it, or refused it because the pull request was already merged; the facts
- * come from the forge's answer, never from the request: the merge result, or the refusal's
- * evidence of the earlier merge. `recordForgeMerge` owns the rule for what is written. An
- * applied `pr.create` records the pull request as the item's change, which a run's end then
- * reads the forge through for a merge made any other way.
+ * What a run's forge call records on the run's item, through the item operations on the
+ * operator table, as the operator acting from the calling node (`via: forge`). A `pr.merge`
+ * records itself when the forge applied it, or refused it because the pull request was already
+ * merged; the facts come from the forge's answer, never from the request: the merge result, or
+ * the refusal's evidence of the earlier merge. `item merge-record` given the landing branch
+ * applies the rule for what is written (`recordForgeMerge`). An applied `pr.create` records
+ * the pull request as the item's change (`item change-record`), which a run's end then reads
+ * the forge through for a merge made any other way.
  */
 import { closeDatabase } from '@archon/core/db/connection';
 import type { ForgeMergeRecord } from '@archon/workflows/item-merge-record';
-import { readCallingNode } from '../utils/calling-node';
-import { type CliCommandHost, createCliCommandHost } from '../utils/command-host';
 import type { WorkflowItem } from '@archon/workflows/schemas/workflow-run';
+import { cliActor } from '../utils/calling-node';
+import { createCliCommandHost } from '../utils/command-host';
 import { NoRunItemError, resolveRunItem } from './item-target';
+import { invokeCliOperation } from './operator-operations';
 
 export interface RunMergeFacts {
   /** The merged pull request's URL. */
@@ -24,12 +27,9 @@ export interface RunMergeFacts {
 }
 
 /** The run's item, or undefined for a run on none. A file-store run is never on an item. */
-async function runItem(
-  runId: string
-): Promise<{ host: CliCommandHost; item: WorkflowItem } | undefined> {
-  const host = await createCliCommandHost();
+async function runItem(runId: string): Promise<WorkflowItem | undefined> {
   try {
-    return { host, item: await resolveRunItem(host, runId) };
+    return await resolveRunItem(await createCliCommandHost(), runId);
   } catch (error) {
     if (error instanceof NoRunItemError) return undefined;
     throw error;
@@ -38,23 +38,31 @@ async function runItem(
 
 /**
  * `no_merge_time`: the run is on an item, but the plugin reported no merge time, so
- * nothing is recorded rather than a time the forge did not give.
+ * nothing is recorded rather than a time the forge did not give. A refusal throws with its
+ * message, for the forge call to report as a failed record.
  */
 export async function recordRunMerge(
   runId: string,
-  facts: RunMergeFacts,
+  { change, commit, at, branch }: RunMergeFacts,
   env: NodeJS.ProcessEnv
 ): Promise<ForgeMergeRecord | 'no_item' | 'no_merge_time'> {
   try {
-    const found = await runItem(runId);
-    if (found === undefined) return 'no_item';
-    const { at } = facts;
+    const item = await runItem(runId);
+    if (item === undefined) return 'no_item';
     if (at === undefined) return 'no_merge_time';
-    return await found.host.writers.recordForgeMerge(
-      found.item,
-      { ...facts, at },
-      { via: 'forge', fromRun: readCallingNode(runId, env) }
+    const input = { project: item.projectKey, item: item.key, change, at, branch };
+    const recorded = await invokeCliOperation(
+      'itemMergeRecord',
+      commit === null ? input : { ...input, commit },
+      cliActor(undefined, env),
+      'forge',
+      env
     );
+    if (!recorded.ok) throw new Error(recorded.refusal.message);
+    // Given a branch, the entry always says what it wrote.
+    if (recorded.result.outcome === undefined)
+      throw new Error('item merge-record answered a merge with a branch without its outcome');
+    return recorded.result.outcome;
   } finally {
     await closeDatabase();
   }
@@ -67,15 +75,16 @@ export async function recordRunChange(
   env: NodeJS.ProcessEnv
 ): Promise<'recorded' | 'no_item'> {
   try {
-    const found = await runItem(runId);
-    if (found === undefined) return 'no_item';
-    const { projectKey, key } = found.item;
-    await found.host.writers.recordItemChange({
-      projectKey,
-      key,
-      change,
-      fromRun: readCallingNode(runId, env),
-    });
+    const item = await runItem(runId);
+    if (item === undefined) return 'no_item';
+    const recorded = await invokeCliOperation(
+      'itemChangeRecord',
+      { project: item.projectKey, item: item.key, change },
+      cliActor(undefined, env),
+      'forge',
+      env
+    );
+    if (!recorded.ok) throw new Error(recorded.refusal.message);
     return 'recorded';
   } finally {
     await closeDatabase();

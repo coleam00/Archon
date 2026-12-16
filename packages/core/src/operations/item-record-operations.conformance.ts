@@ -96,6 +96,55 @@ export function itemRecordConformance(host: ConformanceHost): void {
       expect(await host.store.getItemRuns(key, 'merge-unknown')).toBeNull();
     });
 
+    test('a merge with its branch records the landing only when the item has none', async () => {
+      const key = await projectKey();
+      const landingOf = async (item: string) =>
+        host.store.getItemLanding((await host.store.getItemRuns(key, item))?.item.id ?? '');
+      const merge = {
+        ...target('merge-branch'),
+        change: 'https://example.test/pull/5',
+        at: '2026-11-02T10:00:00Z',
+        branch: 'main',
+      };
+      // The item exists, as one a run is on does, with no landing yet.
+      await call('itemChangeRecord', { ...target('merge-branch'), change: merge.change });
+      expect(await call('itemMergeRecord', merge)).toMatchObject({
+        ok: true,
+        result: { recorded: true, outcome: 'recorded' },
+      });
+      expect(await landingOf('merge-branch')).toMatchObject({ branch: 'main' });
+      expect(await call('itemMergeRecord', merge)).toMatchObject({
+        ok: true,
+        result: { recorded: false, outcome: 'already_recorded' },
+      });
+      expect(
+        await call('itemMergeRecord', {
+          ...merge,
+          change: 'https://example.test/pull/6',
+          branch: 'other',
+        })
+      ).toMatchObject({ ok: true, result: { recorded: false, outcome: 'already_recorded' } });
+      expect(await landingOf('merge-branch')).toMatchObject({ branch: 'main' });
+
+      await host.store.recordItemLanding({
+        projectKey: key,
+        key: 'merge-landed',
+        branch: 'release/2',
+        fromRun: null,
+      });
+      expect(
+        await call('itemMergeRecord', { ...merge, item: 'merge-landed', branch: 'main' })
+      ).toMatchObject({ ok: true, result: { recorded: true, outcome: 'landing_kept' } });
+      expect(await landingOf('merge-landed')).toMatchObject({ branch: 'release/2' });
+
+      expect(await call('itemMergeRecord', { ...merge, item: 'merge-unknown' })).toEqual(
+        refused('unknown_item')
+      );
+      expect(await call('itemMergeRecord', { ...merge, branch: 'bad..branch' })).toEqual(
+        refused('input_invalid')
+      );
+    });
+
     test('an unknown project and an input the records cannot hold are refused', async () => {
       const merge = { ...target('merge-once'), change: 'pr', at: '2026-11-02T10:00:00Z' };
       expect(

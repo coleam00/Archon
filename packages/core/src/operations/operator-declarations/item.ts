@@ -158,6 +158,12 @@ export const itemDeclarations = declareOperations({
           value: '<sha>',
           description: 'The full merge commit, when the forge gave one',
         },
+        branch: {
+          kind: 'string',
+          value: '<name>',
+          description:
+            "The branch the change landed on; recorded as the item's landing when it has none",
+        },
       },
       noProjectScope: ITEM_SCOPE,
     },
