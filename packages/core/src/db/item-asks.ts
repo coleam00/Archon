@@ -31,6 +31,8 @@ import { changeHandOffIncomplete, recordRefusedHandoffStops } from './item-stops
 import { insertWorkflowEvent } from './workflow-events';
 import { readItemRulingsIn } from './item-rulings';
 import { getLog } from './workflow-run-shared';
+import { claimBlockingIn } from './attention-claims';
+import { askItemRef } from '@archon/workflows/attention-item-refs';
 
 interface AskRow {
   id: string;
@@ -312,6 +314,22 @@ function priorClose(ask: StoredItemAsk, write: CloseWrite): ItemAskCloseResult |
 }
 
 /**
+ * What keeps this close from writing: an earlier close of the ask (`priorClose`), or else
+ * another operator's live claim on it, read in the close's transaction.
+ */
+async function keptOut(
+  query: TransactionQuery,
+  ask: StoredItemAsk,
+  write: CloseWrite,
+  by: ItemAskActInput['by']
+): Promise<ItemAskCloseResult | undefined> {
+  const prior = priorClose(ask, write);
+  if (prior !== undefined) return prior;
+  const heldBy = await claimBlockingIn(query, askItemRef(ask.id), by);
+  return heldBy === undefined ? undefined : { kind: 'claim_held', claim: heldBy };
+}
+
+/**
  * Builds the starts a settled set causes, inside the settling transaction: the set's rows
  * after this close, the metadata of the run that left them, null when it was deleted, and
  * the asks and rulings on the set's item after this close (`readItemAnswerRowsIn`). See
@@ -356,8 +374,8 @@ async function closeItemAsk(
     const row = set.rows.find(candidate => candidate.id === input.askId);
     if (row === undefined) return { kind: 'not_found' };
     const before = readAskOrThrow(row);
-    const prior = priorClose(before, write);
-    if (prior !== undefined) return prior;
+    const kept = await keptOut(query, before, write, input.by);
+    if (kept !== undefined) return kept;
 
     const at = new Date().toISOString();
     const by = input.by;

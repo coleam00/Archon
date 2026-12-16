@@ -16,6 +16,7 @@ import type { OperationContext } from './context';
 import {
   assertAnswerAdmissible,
   ChildRunRedirectError,
+  ClaimHeldError,
   lostPauseError,
   type AnswerOrigin,
 } from './answer-admission';
@@ -155,7 +156,7 @@ export async function answerRun(
     throw new Error(
       `The answer comes from inside run ${fromRun.runId}, which this store does not know.`
     );
-  const { answered } = await ctx.store.answerAttentionWait(run.id, {
+  const written = await ctx.store.answerAttentionWait(run.id, {
     pauseId: wait.pauseId,
     answer,
     answeredVia: origin.via,
@@ -163,7 +164,8 @@ export async function answerRun(
     ...(fromRun === undefined ? {} : { fromRun }),
     answeredAt: new Date().toISOString(),
   });
-  if (!answered) {
+  if (!written.answered) {
+    if (written.heldBy !== undefined) throw new ClaimHeldError(run.id, written.heldBy);
     throw await lostPauseError(ctx, run.id, {
       nodeId: workflowWaitStepName(wait),
       pauseId: wait.pauseId,

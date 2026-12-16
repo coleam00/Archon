@@ -798,6 +798,12 @@ Commands:
   workflow withdraw --ref <ref> [--data-file <path|->] [--as <name>] [--json]
                              Withdraw an ask, or the open waits (wait:<run-id>), a completed run left;
                              it closes unanswered
+  workflow claim --ref <ref> [--minutes <minutes>] [--data-file <path|->] [--as <name>] [--json]
+                             Claim a pause or ask by its ref before working it: another operator's answer is refused
+                             (claim_held) until the lease ends (--minutes, default 15, at most 120) or you release it.
+                             Claiming again renews it; --as names who holds it
+  workflow release --ref <ref> [--data-file <path|->] [--as <name>] [--json]
+                             Release your claim on a pause or ask by its ref, so another operator can claim it
   workflow label --ref <ref> [--set <k=v>]... [--unset <k>]... [--data-file <path|->] [--json]
                              Set or remove labels on the attention wait a ref names; only a paused run's
                              wait: attention takes labels
@@ -970,7 +976,7 @@ Options:
   --json                     Output machine-readable JSON (list/status/get/artifacts/wait/attention/runs/answer/cancel/pause/abandon/resume, project list/add/config)
   --events                   For verbose JSON status/get: output raw event rows instead of node summaries
   --as <name>                For 'workflow answer': the name the answerer declares for itself,
-                             recorded with an attention wait's answer as a claim (never checked)
+                             recorded with an attention wait's answer as said (never checked)
   --detach                   Run 'workflow run' in a detached background child
   --no-wait                  For 'workflow run': refuse instead of waiting, naming the holding run when another run
                              holds the checkout or another run of the workflow on the same --item is not terminal,

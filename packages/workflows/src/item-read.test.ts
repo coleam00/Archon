@@ -204,6 +204,7 @@ const source: ItemReadSource = {
       projectKey === item.projectKey && key === item.key
         ? { item, runs: [first, second], descendantIds: ['child', 'sibling'] }
         : null,
+    listAttentionClaims: async () => new Map(),
     listEventsForRuns: async ids =>
       new Map(ids.map(id => [id, events.filter(row => row.workflow_run_id === id)])),
     listUsageHistories: async (ids, types) =>

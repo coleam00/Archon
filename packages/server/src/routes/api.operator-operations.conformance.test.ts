@@ -31,6 +31,7 @@ const REFUSAL_STATUS = {
   not_event_wait: 400,
   not_labelable: 409,
   already_answered: 409,
+  claim_held: 409,
   answer_invalid: 400,
   input_invalid: 400,
   cursor_invalid: 400,

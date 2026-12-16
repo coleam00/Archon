@@ -37,6 +37,9 @@ import {
 import { getDatabase, getDatabaseType, getDialect, pool } from './connection';
 import type { TransactionQuery } from './resource-slots';
 import { insertWorkflowEvent } from './workflow-events';
+import { claimBlockingIn } from './attention-claims';
+import { runItemRef } from '@archon/workflows/schemas/run-item-ref';
+import type { AttentionClaim } from '@archon/workflows/schemas/attention-claim';
 import {
   normalizeWorkflowRun,
   parseJsonObject,
@@ -358,16 +361,19 @@ export async function deferWorkflowContinuation(
 export async function answerAttentionWait(
   id: string,
   write: AttentionAnswerWrite
-): Promise<{ answered: boolean }> {
+): Promise<{ answered: true } | { answered: false; heldBy?: AttentionClaim }> {
   try {
     return await getDatabase().withTransaction(async query => {
       const row = await lockedRunRow(query, id);
       const answered =
         row && answeredAttentionWait({ status: row.status, metadata: row.metadata }, write);
       if (!answered) return { answered: false };
+      const ref = runItemRef(id, write.pauseId);
+      const heldBy = await claimBlockingIn(query, ref, write.answeredBy ?? null);
+      if (heldBy !== undefined) return { answered: false, heldBy };
       await writeWaitContext(query, id, answered);
       await insertWorkflowEvent(query, waitAnsweredEvent(id, answered, write.fromRun));
-      return { answered: true };
+      return { answered: true } as const;
     });
   } catch (error) {
     if (error instanceof WorkflowStatusReadError) throw error;

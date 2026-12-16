@@ -18,6 +18,7 @@ import type { IWorkflowHostStore } from '../workflows/host-store';
 import type { RunActor } from './run-authorization';
 import { attentionConformance } from './attention-operations.conformance';
 import { attentionFeedConformance } from './attention-feed.conformance';
+import { attentionClaimConformance } from './attention-claim-operations.conformance';
 import { eventWaitConformance } from './event-wait-operations.conformance';
 import { triggerConformance } from './trigger-operations.conformance';
 import { capacityConformance } from './capacity-operations.conformance';
@@ -107,6 +108,7 @@ export const CONFORMANCE_OPERATOR = 'conformance-operator';
 const FIXTURES: readonly ((host: ConformanceHost) => void)[] = [
   attentionConformance,
   attentionFeedConformance,
+  attentionClaimConformance,
   eventWaitConformance,
   projectConformance,
   triggerConformance,
