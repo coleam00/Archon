@@ -24,6 +24,23 @@ function offersRunningAbandon(run: Run, cancelOffersAbandon: boolean): boolean {
   );
 }
 
+function SubRunPauseHint({ run, parentRunId }: { run: Run; parentRunId: string }): ReactElement {
+  const target = run.rootRun ?? { id: parentRunId, projectId: run.projectId };
+  const relation = run.rootRun ? 'root' : 'parent';
+  return (
+    <span className="text-console-12 text-text-tertiary">
+      Pause is available from the root run.{' '}
+      <Link
+        to={runDetailPath(target)}
+        title={target.id}
+        className="underline hover:text-text-primary"
+      >
+        Open {relation} run {shortRunId(target.id)}
+      </Link>
+    </span>
+  );
+}
+
 /**
  * Sticky bottom action bar. Contents are state-sensitive:
  *   running   → Pause, until a pause is requested · Cancel; Abandon too when the server reports the owner unreachable or
@@ -53,16 +70,7 @@ export function RunActionBar({ run }: RunActionBarProps): ReactElement | null {
       <div className="flex flex-wrap items-center gap-2.75">
         {run.status === 'running' && run.operatorPause?.state !== 'requested' ? (
           run.parentRunId ? (
-            <span className="text-console-12 text-text-tertiary">
-              This is a sub-run. Pause the root run instead:{' '}
-              <Link
-                to={runDetailPath({ id: run.parentRunId, projectId: run.projectId })}
-                title={run.parentRunId}
-                className="underline hover:text-text-primary"
-              >
-                Open run {shortRunId(run.parentRunId)}
-              </Link>
-            </span>
+            <SubRunPauseHint run={run} parentRunId={run.parentRunId} />
           ) : (
             <PauseButton busy={busy} onClick={() => void call('pause')} />
           )

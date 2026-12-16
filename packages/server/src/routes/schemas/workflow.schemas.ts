@@ -234,6 +234,14 @@ export const workflowRunDetailSchema = z
       conversation_platform_id: z.string().nullable(),
       owner_observation: ownerObservationSchema,
       terminal_record: terminalRecordSchema.nullable(),
+      root_run: z
+        .object({ id: z.string(), codebase_id: z.string().nullable() })
+        .nullable()
+        .optional()
+        .openapi({
+          description:
+            "The root of a sub-run's parent chain, with its own project ID. Null for a root run or an incomplete chain.",
+        }),
       continued_from_run_id: z.string().nullable().openapi({
         description:
           'The predecessor when this run explicitly adopted a run in the same project. Null for supersession, a missing predecessor, or another project.',

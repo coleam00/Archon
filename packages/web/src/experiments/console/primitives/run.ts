@@ -128,6 +128,8 @@ export interface Run {
    * affordance in the console so a sub-run isn't mistaken for an orphan top-level run.
    */
   parentRunId?: WorkflowRun['parent_run_id'];
+  /** The sub-run's root and its project, available on the detail response. */
+  rootRun?: Pick<Run, 'id' | 'projectId'> | null;
   /** Same-project predecessor this run explicitly adopted, projected by the detail API. */
   continuedFromRunId?: DetailRun['continued_from_run_id'];
   /** Ids of later same-project runs that adopted this run, oldest first. */
@@ -220,6 +222,7 @@ type RawWorkflowRun = Pick<
       | 'continued_from_run_id'
       | 'adopted_by'
       | 'current_item'
+      | 'root_run'
     >
   >;
 
@@ -269,6 +272,7 @@ function readRunProvenance(raw: RawWorkflowRun) {
     workerPlatformId: raw.worker_platform_id ?? null,
     origin: raw.platform_type ?? null,
     parentRunId: raw.parent_run_id ?? null,
+    rootRun: raw.root_run ? { id: raw.root_run.id, projectId: raw.root_run.codebase_id } : null,
     continuedFromRunId: raw.continued_from_run_id ?? null,
     adoptedBy: raw.adopted_by ?? [],
     adoptedFromRunId: raw.adopted_from_run_id ?? null,

@@ -16609,6 +16609,11 @@ export interface components {
                   | 'unobserved';
               };
         } | null;
+        /** @description The root of a sub-run's parent chain, with its own project ID. Null for a root run or an incomplete chain. */
+        root_run?: {
+          id: string;
+          codebase_id: string | null;
+        } | null;
         /** @description The predecessor when this run explicitly adopted a run in the same project. Null for supersession, a missing predecessor, or another project. */
         continued_from_run_id: string | null;
         /** @description Ids of the runs in the same project that adopted this run, oldest first. Supersessions are not listed. */

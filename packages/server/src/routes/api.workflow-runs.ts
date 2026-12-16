@@ -112,6 +112,13 @@ const getProviderEventsRoute = createRoute({
 
 type KnownPath = z.infer<typeof workflowRunDetailSchema>['run']['known_paths'][number];
 
+async function readRunRoot(run: Pick<WorkflowRun, 'id' | 'parent_run_id'>) {
+  if (!run.parent_run_id) return null;
+  const root = (await workflowDb.getRunAncestry(run.id)).at(-1);
+  if (root?.parent_run_id !== null) return null;
+  return { id: root.id, codebase_id: root.codebase_id };
+}
+
 /**
  * The directories a run's record names, each from the helper that owns its layout. The
  * artifact kinds come from the same root the artifacts route reads, so a run with no
@@ -309,6 +316,7 @@ export function registerWorkflowRunReadRoutes(app: OpenAPIHono): void {
           conversation_platform_id: conversationPlatformId ?? null,
           owner_observation: await observeRunOwner(store, run),
           terminal_record: terminalRecord,
+          root_run: await readRunRoot(run),
           continued_from_run_id: await readContinuedFromRunId(run),
           current_item:
             currentItem === null
