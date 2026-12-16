@@ -518,16 +518,12 @@ does not repair the registration.
 In Archon chat, supply the project's actual absolute path:
 
 ```text
-/register-project "my-project" /absolute/path/to/project
+/update-project "my-project" /absolute/path/to/project
 ```
 
-For a legacy relative path, repair registers the replacement path the way a new
-registration would: a path inside a git repository as a repository at its root, a
-path in no repository only with `--folder`. It preserves the registration's ID,
-settings, and history. Repair refuses a
-path or kind change that would move Archon storage or worktrees, including
-cross-run state and repo-local worktrees configured with `worktree.path`. Use a
-replacement path and kind that keep those locations unchanged.
-Use `/register-project --folder "my-project" /absolute/path/to/project` to keep a
-folder project as a folder even when the path contains a Git repository.
+This keeps the registration's ID, kind, settings, and history, and writes the path as
+given: it does not apply registration's checks. Point it at the project's own checkout
+(a repository's root, or the folder itself); another path can move Archon storage or
+worktrees, including cross-run state and repo-local worktrees configured with
+`worktree.path`.
 Archon does not guess a replacement or rewrite legacy rows automatically.

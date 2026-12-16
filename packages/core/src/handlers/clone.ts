@@ -151,8 +151,8 @@ function localCloneSource(url: string): string | null {
 export function rejectExistingChoice(options: RegistrationOptions): void {
   if (options.baseBranch !== undefined)
     throw new ProjectRegistrationError(
-      '--base-branch applies only to initial registration. This project is already registered; ' +
-        'change it with archon project set <project> --base-branch <name>, or use --base for a run override.'
+      'baseBranch (--base-branch) applies only to initial registration; this project is already registered. Change it with projectSet ' +
+        "(on the CLI: `archon project set --project <id|name> --base-branch <name>`), or set a run's base (--base) for one run."
     );
 }
 
@@ -726,10 +726,10 @@ export async function registerFolder(
 ): Promise<RegisterResult> {
   if (options.baseBranch !== undefined)
     throw new ProjectRegistrationError(
-      'Folder projects have no base branch; remove --base-branch.'
+      'Folder projects have no base branch; remove baseBranch (--base-branch).'
     );
   // `canonicalPath` is the one canonicalizer for `default_cwd`; the CLI
-  // gate, `archon doctor` and `/register-project` all resolve through it, so a
+  // gate, `archon doctor` and the `projectAdd` operation all resolve through it, so a
   // symlinked root (macOS `/tmp` → `/private/tmp`) or a Windows 8.3 short path
   // registers under exactly the string those lookups will ask for (#2927).
   const resolvedPath = await canonicalPath(localPath);

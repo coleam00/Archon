@@ -217,7 +217,6 @@
       "../db/env-vars",
       "../db/sessions",
       "../db/workflows",
-      "../handlers/sql-registration",
       "../utils/error-formatter",
       "../workflows/store-adapter",
       "./prompt-builder",
@@ -1443,7 +1442,6 @@
       "listCodebases",
       "removeUnregisteredCheckout",
       "renameCodebase",
-      "repairCodebaseRegistration",
       "updateCodebase",
       "updateCodebaseCommands"
     ],

@@ -5,8 +5,6 @@ import { mock, describe, test, expect, beforeEach } from 'bun:test';
 import { makeTestWorkflowWithSource } from '@archon/workflows/test-utils';
 import type { IPlatformAdapter } from '../types';
 import {
-  canonicalPath,
-  makeCodebase,
   makeConfig,
   makeConversation,
   makeMessage,
@@ -15,7 +13,6 @@ import {
   makeSession,
   mockAddMessage,
   mockCaptureChatTurn,
-  mockCreateCodebase,
   mockDiscoverWorkflowsWithConfig,
   mockLaunchRun,
   mockExecuteWorkflow,
@@ -29,8 +26,7 @@ import {
   mockListCodebases,
   mockLoadConfig,
   mockLogger,
-  mockRegisterFolder,
-  mockRegisterRepository,
+  mockUpdateCodebase,
   mockSendQuery,
   mockTransitionSession,
   mockUpdateConversation,
@@ -506,8 +502,6 @@ describe('assistant command examples are ordinary text', () => {
     mockGetPausedWorkflowRun.mockImplementation(() => Promise.resolve(null));
     mockListResumableRunsByParentConversation.mockReset();
     mockListResumableRunsByParentConversation.mockImplementation(() => Promise.resolve([]));
-    mockCreateCodebase.mockClear();
-    mockRegisterRepository.mockClear();
   });
 
   for (const nativeTools of [false, true]) {
@@ -524,12 +518,12 @@ describe('assistant command examples are ordinary text', () => {
           errors: [],
         });
         mockCaptureChatTurn.mockClear();
-        mockRegisterFolder.mockClear();
+        mockUpdateCodebase.mockClear();
         mockUpdateSession.mockClear();
         const chunks = [
           'Example:\n/invoke-work',
           String.raw`flow assist --project my-project --prompt "Fix the \"login\" bug"` + '\n',
-          '/register-project --folder demo "/tmp/with spaces"\n',
+          '/update-project demo "/tmp/with spaces"\n',
           'Following answer.',
         ];
         mockSendQuery.mockImplementationOnce(async function* () {
@@ -570,8 +564,7 @@ describe('assistant command examples are ordinary text', () => {
           expect(output).toContain('Provider warning');
           expect(mockLaunchRun).not.toHaveBeenCalled();
           expect(mockExecuteWorkflow).not.toHaveBeenCalled();
-          expect(mockRegisterFolder).not.toHaveBeenCalled();
-          expect(mockRegisterRepository).not.toHaveBeenCalled();
+          expect(mockUpdateCodebase).not.toHaveBeenCalled();
           expect(platform.emitRetract).not.toHaveBeenCalled();
           if (mode === 'stream') {
             expect(output).toContain('Bash');
@@ -980,79 +973,6 @@ describe('message persistence for non-web platforms', () => {
     // Deterministic slash commands return before the AI dispatch, so persisting a
     // user row here would orphan it (no paired assistant row in the Web UI history).
     expect(mockAddMessage).not.toHaveBeenCalled();
-  });
-});
-
-test('direct explicit folder command uses the folder primitive and refuses an existing repo', async () => {
-  mockRegisterFolder.mockClear();
-  mockListCodebases.mockResolvedValueOnce([]);
-  const platform = makePlatform();
-  await handleMessage(platform, 'conv-1', '/register-project --folder Platform /', {
-    operatorDeps: unusedOperatorDeps,
-    actor: operator,
-  });
-  expect(mockRegisterFolder).toHaveBeenCalledWith(await canonicalPath('/'), 'Platform');
-  mockRegisterFolder.mockClear();
-  mockRegisterFolder.mockRejectedValueOnce(
-    new Error('Project "Platform" is already registered as a repo')
-  );
-  mockListCodebases.mockResolvedValueOnce([
-    { ...makeCodebase(), name: 'Platform', kind: 'repo', default_cwd: '/' },
-  ]);
-  await handleMessage(platform, 'conv-1', '/register-project --folder Platform /', {
-    operatorDeps: unusedOperatorDeps,
-    actor: operator,
-  });
-  expect(mockRegisterFolder).toHaveBeenCalledWith(await canonicalPath('/'), 'Platform');
-  const messages = (platform.sendMessage as ReturnType<typeof mock>).mock.calls
-    .map(call => String(call[1]))
-    .join('\n');
-  expect(messages).toContain('already registered as a repo');
-});
-
-describe('explicit registration results', () => {
-  beforeEach(() => {
-    mockCreateCodebase.mockClear();
-    mockRegisterRepository.mockClear();
-    mockListCodebases.mockResolvedValue([]);
-  });
-
-  test('registers under the claimed name when the requested storage is taken', async () => {
-    mockRegisterRepository.mockResolvedValueOnce({
-      codebaseId: 'repo-id',
-      name: '_local/app-2',
-      defaultCwd: await canonicalPath('/path/app'),
-      alreadyExisted: false,
-    });
-    const platform = makePlatform();
-    await handleMessage(platform, 'conv-1', '/register-project app /path/app', {
-      operatorDeps: unusedOperatorDeps,
-      actor: operator,
-    });
-
-    const defaultCwd = await canonicalPath('/path/app');
-    expect(mockRegisterRepository).toHaveBeenCalledWith(defaultCwd, { name: 'app' });
-    const sent = (platform.sendMessage as ReturnType<typeof mock>).mock.calls.map(
-      call => call[1] as string
-    );
-    expect(sent.some(msg => msg.includes('Project "_local/app-2" registered'))).toBe(true);
-  });
-
-  test('a repository registration refusal is reported without confirming a new project', async () => {
-    mockRegisterRepository.mockRejectedValueOnce(
-      new Error('Project "acme/app" is already registered at /prod/app; use worktrees')
-    );
-    const platform = makePlatform();
-    await handleMessage(platform, 'conv-1', '/register-project app /path/app', {
-      operatorDeps: unusedOperatorDeps,
-      actor: operator,
-    });
-    const messages = (platform.sendMessage as ReturnType<typeof mock>).mock.calls
-      .map(call => String(call[1]))
-      .join('\n');
-    expect(messages).toContain('already registered at /prod/app; use worktrees');
-    expect(messages).not.toContain('registered successfully');
-    expect(mockCreateCodebase).not.toHaveBeenCalled();
   });
 });
 

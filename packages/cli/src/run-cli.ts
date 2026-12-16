@@ -484,7 +484,7 @@ async function resolveRegisteredCwd(
       return await fail(
         ctx.json,
         'Error: Not in a git repository.\n' +
-          'Register this folder as a project: run with --folder, or use /register-project in chat.'
+          'Register this folder as a project: run with --folder, or register it with archon project add --path <dir> --folder.'
       );
     }
     return codebase?.kind === 'folder' ? codebase.default_cwd : (repoRoot ?? realCwd);

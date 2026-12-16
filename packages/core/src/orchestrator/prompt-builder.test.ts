@@ -43,7 +43,8 @@ describe('buildRoutingRulesWithProject', () => {
     expect(rules).toContain('Before launching or managing runs, ask the user to select');
     expect(rules).toContain('Displaying a command does not execute it');
     expect(rules).toContain('Registration alone does not bind');
-    expect(rules).toContain('/register-project --folder');
+    expect(rules).toContain('archon project add --path');
+    expect(rules).toContain('--folder');
   });
 
   test('the tools channel teaches the typed tools and no command line the scan would read', () => {
@@ -52,9 +53,9 @@ describe('buildRoutingRulesWithProject', () => {
       buildRoutingRulesWithProject('tools', 'p'),
     ]) {
       expect(rules).toContain('invoke_workflow');
-      expect(rules).toContain('register_project');
+      expect(rules).toContain('`projectAdd`');
       expect(rules).not.toContain('/invoke-workflow');
-      expect(rules).not.toContain('/register-project');
+      expect(rules).not.toContain('archon project add');
     }
   });
 
@@ -340,12 +341,13 @@ describe('workspaces root in the prompt', () => {
       );
     }
     for (const prompt of commandPrompts) {
-      expect(prompt).toContain(`/register-project my-new-app ${root}/user/my-new-app/source`);
-      expect(prompt).toContain('/register-project {project-name} {path-to-source}');
+      expect(prompt).toContain(
+        `archon project add --path "${root}/user/my-new-app/source" --name "my-new-app"`
+      );
     }
     for (const prompt of toolPrompts) {
       expect(prompt).toContain(
-        `register_project(name: "my-new-app", path: "${root}/user/my-new-app/source")`
+        `projectAdd(path: "${root}/user/my-new-app/source", name: "my-new-app")`
       );
     }
   });

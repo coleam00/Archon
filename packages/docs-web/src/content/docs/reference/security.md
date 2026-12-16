@@ -59,7 +59,7 @@ Archon's core and webhook clone handlers and worktree provider add clone destina
 
 A worktree records in its Git directory whether Archon added its entry, when it creates the worktree or adopts an existing one. Destroying the worktree removes that entry, and never one that existed before Archon looked at the path, even for the same path. Two cases are not cleaned up: a worktree whose folder was already gone when Archon destroyed it (its record went with it), and a removal that fails after the folder is gone (destroy reports it as a warning with the command). Entries for clones, and entries kept after a setup fails, stay, because a concurrent setup may rely on the same entry. Archon does not prune entries left by earlier versions, because it cannot tell them from the operator's own. Remove one with `git config --global --fixed-value --unset-all safe.directory <path>`; `git config --show-origin --get-all safe.directory` shows whether the same path also comes from an included file, which needs its own removal. When two setups write the global config at once, the second waits for the first to release Git's config lock, for up to 30 seconds, and never removes it; a required config-write failure after that stops setup.
 
-Registering an existing local repository (Settings → Projects or `/register-project`) adds that exact path to the same list only when Git refuses it solely because another user owns it, as with a Docker bind mount. A path Git already accepts, or refuses for another reason (missing, unreadable, not a repository), gets no grant. Git matches the repository's top level, so register the repository root: a subdirectory of a repository owned by another user stays refused.
+Registering an existing local repository (the console's **Add Project**, `archon project add`, or the `projectAdd` chat tool) adds that exact path to the same list only when Git refuses it solely because another user owns it, as with a Docker bind mount. A path Git already accepts, or refuses for another reason (missing, unreadable, not a repository), gets no grant. Git matches the repository's top level, so register the repository root: a subdirectory of a repository owned by another user stays refused.
 
 If Git evaluates the same file more than once, for example through an include or symlinked XDG and home config files, its effective config can still list that single physical grant multiple times. Archon preserves those includes and symlinks.
 
@@ -230,6 +230,8 @@ A caller who may not is refused with `not_permitted` and nothing is written (for
 | `attentionWithdraw` | `archon workflow withdraw` | `POST /api/attention/withdraw` | The run's starter or an admin |
 | `attentionLabel` | `archon workflow label` | `POST /api/attention/label` | The run's starter or an admin |
 | `waitSignal` | `archon workflow signal` | `POST /api/wait/signal` | The run's starter or an admin |
+| `projectAdd` | `archon project add` | `POST /api/project/add` | Admin only |
+| `projectRename` | `archon project rename` | `POST /api/project/rename` | Admin only |
 | `projectSet` | `archon project set` | `POST /api/project/set` | Admin only |
 | `projectRemove` | `archon project remove` | `POST /api/project/remove` | Admin only |
 | `isolationList` | `archon isolation list` | `GET /api/isolation/list` | Anyone who reaches the install |

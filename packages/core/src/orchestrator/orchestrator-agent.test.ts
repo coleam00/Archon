@@ -8,7 +8,6 @@ import type { NativeTool } from '@archon/providers/types';
 
 import {
   DEFAULT_PROVIDER_CAPS,
-  canonicalPath,
   makeCodebase,
   makeCodebaseForSync,
   makeConfig,
@@ -36,7 +35,6 @@ import {
   mockListCodebases,
   mockLoadConfig,
   mockLogger,
-  mockRegisterFolder,
   mockSendQuery,
   mockTransitionSession,
   mockUpdateWorkflowRun,
@@ -173,8 +171,6 @@ describe('provider cwd resolution', () => {
       // /update-project validates the new path and repairs the registration.
       expect(sent).toContain('/update-project');
       expect(sent).toContain('/setproject');
-      // /register-project creates a new registration rather than repairing this one.
-      expect(sent).not.toContain('/register-project');
     });
 
     test('names the bound project by id, so a shared name cannot refuse the repair', async () => {
@@ -420,7 +416,6 @@ describe('typed chat tools', () => {
     }
   );
 
-  // register_project rethrows the same way; chat-tools.test.ts proves both tools rethrow.
   test.each(['stream', 'batch'] as const)(
     'Codex reports an unanswered invoke_workflow exception (%s)',
     async mode => {
@@ -507,49 +502,9 @@ describe('typed chat tools', () => {
     expect(mockLaunchRun).not.toHaveBeenCalled();
   });
 
-  test('Codex registration uses the shared primitive', async () => {
-    const { CodexProvider } = await import('@archon/providers/codex/provider');
-    const { CODEX_CAPABILITIES } = await import('../../../providers/src/codex/capabilities');
-    const { createFakeAppServer, THREAD_ID, TURN_ID } = await import(
-      '../../../providers/src/test/codex-app-server-fake'
-    );
-    capsMock.mockReturnValue(CODEX_CAPABILITIES);
-    mockGetOrCreateConversation.mockResolvedValueOnce(
-      makeConversation({
-        ai_assistant_type: 'codex',
-        codebase_id: 'codebase-1',
-        cwd: '/repos/test-repo',
-      })
-    );
-    mockGetCodebase.mockResolvedValueOnce(makeCodebase());
-    mockRegisterFolder.mockClear();
-    const server = createFakeAppServer(() => ({
-      toolCalls: [
-        {
-          threadId: THREAD_ID,
-          turnId: TURN_ID,
-          callId: 'register',
-          namespace: null,
-          tool: 'register_project',
-          arguments: { name: 'new-folder', path: '/', folder: true },
-        },
-      ],
-    }));
-    const provider = new CodexProvider(server, 1);
-    mockSendQuery.mockImplementationOnce((...args) => provider.sendQuery(...args));
-    await handleMessage(makePlatform(), 'conv-1', 'register my folder', {
-      operatorDeps: unusedOperatorDeps,
-      actor: { kind: 'unidentified' },
-    });
-    expect(mockRegisterFolder).toHaveBeenCalledWith(await canonicalPath('/'), 'new-folder');
-    expect(server.processes[0].toolResponses[0].result.contentItems).toEqual([
-      { type: 'inputText', text: expect.stringContaining('registered successfully') },
-    ]);
-  });
-
-  test('scoped and unscoped chats get the same tools: launch, register and every operator operation', async () => {
+  test('scoped and unscoped chats get the same tools: launch and every operator operation', async () => {
     const { operatorOperations } = await import('../operations/operator-operations');
-    const chatTools = ['invoke_workflow', 'register_project', ...Object.keys(operatorOperations)];
+    const chatTools = ['invoke_workflow', ...Object.keys(operatorOperations)];
     await handleMessage(makePlatform(), 'conv-1', 'hello', {
       operatorDeps: unusedOperatorDeps,
       actor: operator,

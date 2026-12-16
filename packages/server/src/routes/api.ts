@@ -120,6 +120,7 @@ export function registerApiRoutes(
       drainQueuedStarts: async () => ({ hostIds: [], failures: [] }),
       wakes: false,
       appVersion,
+      githubAppAuth: registration.githubAppAuth,
     });
   const operations = createSqlWorkflowOperations();
   const dispatchToOrchestrator = createOrchestratorDispatch(webAdapter, lockManager, operatorDeps);

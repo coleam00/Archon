@@ -28,7 +28,7 @@ import { captureWorkflowCommand } from '../test-support/command';
 import { runWorkflowRun } from '../routes/workflow-run';
 import type { WorkflowRoute } from '../routes/workflow';
 import { operatorCliOperations, runOperation } from '../routes/operator-operations';
-import { projectAddCommand } from './project';
+import { registerLocalProject } from '@archon/core/handlers/register-local-project';
 
 const CLI_PATH = resolve(import.meta.dir, '..', 'cli.ts');
 const tempRoots: string[] = [];
@@ -344,8 +344,8 @@ test.skipIf(process.platform === 'win32')(
     const added = await captureWorkflowCommand(
       archonHome,
       host =>
-        projectAddCommand(host, { path: elsewhere }).then(code => {
-          if (code !== 0) throw new Error(`project add exited ${String(code)}`);
+        registerLocalProject(host.records.codebases, { path: elsewhere }).then(registered => {
+          if (registered.status !== 'registered') throw new Error('project add refused');
         }),
       OPERATOR_ENV
     );
@@ -549,8 +549,8 @@ async function twoRepos() {
     archonHome,
     async host => {
       for (const path of repos) {
-        const code = await projectAddCommand(host, { path });
-        if (code !== 0) throw new Error(`project add ${path} exited ${String(code)}`);
+        const registered = await registerLocalProject(host.records.codebases, { path });
+        if (registered.status !== 'registered') throw new Error(`project add ${path} refused`);
       }
     },
     OPERATOR_ENV

@@ -3,17 +3,11 @@
 import { unusedOperatorDeps } from '../test/operator-deps';
 import { ActiveContainerEnvironmentsError } from '../db/codebase-delete-error';
 import { mock, describe, test, expect, beforeEach, spyOn } from 'bun:test';
-import { mkdir, mkdtemp } from 'fs/promises';
-import { tmpdir } from 'os';
-import { join } from 'path';
-import { trackTempRoots } from '@archon/paths/test-utils';
-import { quoteCommandArg } from '../utils/command-args';
 import {
   DEFAULT_PROVIDER_CAPS,
   mockLaunchRun,
   mockGetCodebase,
   mockSendQuery,
-  mockRegisterFolder,
   resetDispatchMocks,
   MockCodebaseNotFoundError,
   MockSessionNotFoundError,
@@ -22,7 +16,6 @@ import {
   makeNamedCodebase,
   makePlatform,
   makeSession,
-  mockCreateCodebase,
   mockDeactivateSession,
   mockDeleteCodebase,
   mockDetachConversationProject,
@@ -30,14 +23,12 @@ import {
   mockGetConversationByPlatformId,
   mockGetOrCreateConversation,
   mockListCodebases,
-  mockRegisterRepository,
-  mockRepairCodebaseRegistration,
   mockUpdateCodebase,
   mockSelectConversationProject,
   mockUpdateConversation,
   operator,
 } from '../test/orchestrator-agent-harness';
-import { handleRegisterProject, handleRemoveProject } from './project-commands';
+import { handleRemoveProject } from './project-commands';
 import { handleMessage } from './orchestrator-agent';
 import { buildOrchestratorSystemAppend } from './prompt-builder';
 import * as isolationEnvUsers from '../db/isolation-env-users';
@@ -47,8 +38,6 @@ import type { RunActor } from '../operations/run-authorization';
 
 // Project deletion reads the project's live runs; these projects have none.
 spyOn(isolationEnvUsers, 'readLiveProjectRuns').mockResolvedValue([]);
-
-const trackTempRoot = trackTempRoots();
 
 // ─── handleMessage — /setproject dispatch ─────────────────────────────────────
 
@@ -260,7 +249,7 @@ describe('handleMessage — /setproject dispatch', () => {
     expect(msg).toContain('project-b');
   });
 
-  test('returns not-found with /register-project hint when no codebases registered', async () => {
+  test('returns not-found with a projectAdd hint when no codebases registered', async () => {
     mockListCodebases.mockImplementation(() => Promise.resolve([]));
 
     const platform = makePlatform();
@@ -272,7 +261,7 @@ describe('handleMessage — /setproject dispatch', () => {
     expect(mockUpdateConversation).not.toHaveBeenCalled();
     expect(mockSelectConversationProject).not.toHaveBeenCalled();
     const msg = (platform.sendMessage as ReturnType<typeof mock>).mock.calls[0]?.[1] as string;
-    expect(msg).toContain('/register-project');
+    expect(msg).toContain('projectAdd');
   });
 
   test('returns usage message when no args', async () => {
@@ -333,7 +322,7 @@ describe('handleMessage — /update-project dispatch', () => {
 
     const msg = (platform.sendMessage as ReturnType<typeof mock>).mock.calls[0]?.[1] as string;
     expect(msg).toContain('removed');
-    expect(msg).toContain('/register-project');
+    expect(msg).toContain('projectAdd');
     expect(msg).not.toContain('database error');
   });
 
@@ -589,40 +578,13 @@ describe('handleMessage — /detach-project dispatch', () => {
   });
 });
 
-describe('handleMessage — legacy registration recovery', () => {
+describe('handleMessage — project removal and legacy registrations', () => {
   beforeEach(() => {
     mockGetOrCreateConversation.mockReset();
     mockGetOrCreateConversation.mockImplementation(() => Promise.resolve(makeConversation()));
     mockUpdateCodebase.mockReset();
     mockUpdateCodebase.mockImplementation(() => Promise.resolve());
-    mockCreateCodebase.mockClear();
-    mockRegisterRepository.mockClear();
     mockListCodebases.mockReset();
-  });
-
-  test('explicit re-registration repairs the existing ID despite another invalid registration', async () => {
-    mockListCodebases.mockResolvedValue([
-      { ...makeNamedCodebase('other'), default_cwd: 'other/path' },
-      { ...makeNamedCodebase('my-app'), default_cwd: 'projects/repo' },
-    ]);
-    const repairRoot = trackTempRoot(await mkdtemp(join(tmpdir(), 'archon-legacy-repair-')));
-    const replacement = join(repairRoot, 'repo');
-    await mkdir(replacement, { recursive: true });
-    const platform = makePlatform();
-    await handleMessage(
-      platform,
-      'conv-1',
-      `/register-project My-App ${quoteCommandArg(replacement)}`,
-      { operatorDeps: unusedOperatorDeps, actor: operator }
-    );
-    expect(mockRepairCodebaseRegistration).toHaveBeenCalledWith('id-my-app', {
-      default_cwd: await canonicalPath(replacement),
-      kind: 'repo',
-    });
-    expect(mockCreateCodebase).not.toHaveBeenCalled();
-    expect((platform.sendMessage as ReturnType<typeof mock>).mock.calls[0]?.[1]).toContain(
-      're-registered'
-    );
   });
 
   test('remove-project renders the shared active-container refusal', async () => {
@@ -706,44 +668,6 @@ describe('handleMessage — legacy registration recovery', () => {
       actor: operator,
     });
     expect(mockDeleteCodebase).toHaveBeenCalledWith('id-my-app');
-  });
-
-  test('a name already used at another path reaches the shared registration checks', async () => {
-    mockListCodebases.mockResolvedValue([makeNamedCodebase('my-app')]);
-    const platform = makePlatform();
-    await handleMessage(platform, 'conv-1', '/register-project My-App /', {
-      operatorDeps: unusedOperatorDeps,
-      actor: operator,
-    });
-    expect(mockUpdateCodebase).not.toHaveBeenCalled();
-    expect(mockCreateCodebase).not.toHaveBeenCalled();
-    expect(mockRegisterRepository).toHaveBeenCalledWith(await canonicalPath('/'), {
-      name: 'My-App',
-    });
-  });
-});
-
-describe('explicit registration syntax', () => {
-  beforeEach(() => {
-    mockRegisterFolder.mockClear();
-    mockListCodebases.mockResolvedValue([]);
-  });
-
-  test.each([
-    ['/register-project --folder demo "/tmp/with spaces"', '/tmp/with spaces'],
-    ["/register-project --folder demo /tmp/O'Brien", "/tmp/O'Brien"],
-  ])('%s reaches folder registration intact', async (command, path) => {
-    expect(await handleRegisterProject(command)).toContain('registered');
-    expect(mockRegisterFolder).toHaveBeenCalledWith(await canonicalPath(path), 'demo');
-  });
-
-  test.each([
-    '/register-project',
-    '/register-project --folder demo',
-    '/register-project-backup --folder demo /tmp',
-  ])('%s cannot register', async command => {
-    expect(await handleRegisterProject(command)).toContain('Usage:');
-    expect(mockRegisterFolder).not.toHaveBeenCalled();
   });
 });
 

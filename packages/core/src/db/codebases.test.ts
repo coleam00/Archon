@@ -89,7 +89,7 @@ describe('codebases', () => {
         ).rejects.toBeInstanceOf(InvalidCodebaseDefaultCwdError);
         await expect(
           updateCodebase({ id: 'id', name: 'project' }, { default_cwd: path })
-        ).rejects.toThrow('/register-project ' + quoteCommandArg('project') + ' <absolute-path>');
+        ).rejects.toThrow('/update-project ' + quoteCommandArg('project') + ' <absolute-path>');
         expect(mockQuery).not.toHaveBeenCalled();
       });
     }
@@ -108,7 +108,7 @@ describe('codebases', () => {
           ])
         );
         await expect(read()).rejects.toThrow(
-          '/register-project ' + quoteCommandArg('Client "Ops"') + ' <absolute-path>'
+          '/update-project ' + quoteCommandArg('Client "Ops"') + ' <absolute-path>'
         );
       });
     }

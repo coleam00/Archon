@@ -168,8 +168,8 @@ Performs a soft delete -- the conversation is hidden but not destroyed.
 |--------|------|-------------|
 | GET | `/api/codebases` | List codebases with one representative per resolved repository remote. Each has `item_packs`: the keys of the workflow packs with a run on an item of the project, empty when it has none, or null on every codebase when the item runs could not be scanned (the list still answers) |
 | GET | `/api/codebases/{id}` | Get a single codebase |
-| POST | `/api/codebases` | Register a codebase (clone or local path) |
-| PATCH | `/api/codebases/{id}` | Rename a codebase (`name`) |
+| POST | `/api/project/add` | Register a project from `{ url }`, a repository to clone as a managed checkout, or `{ path, folder?, name? }`, a local directory to register in place (absolute, or starting with `~`); either takes `baseBranch`. The same operation as [`archon project add`](/reference/cli/#project-add), with the same checks. 200 with `{ project: { id, name, kind, key, path }, registered }`, where `registered` is false when it was already registered and nothing changed; a refusal otherwise, as below |
+| POST | `/api/project/rename` | Rename a project from `{ project, name }`; `project` is its ID or exact name. The same operation as [`archon project rename`](/reference/cli/#project-rename). 200 with `{ project: { id, name } }`; a refusal otherwise, as below |
 | POST | `/api/project/set` | Set a registered project's base branch from `{ project, baseBranch }`, or clear it to follow the remote default from `{ project, clearBaseBranch: true }`; `project` is its ID or exact name. The same operation as [`archon project set`](/reference/cli/#project-set), with the same checks: a folder project, an invalid branch name, or a branch the reachable remote lacks is refused with 400 and nothing written. 200 with `{ project: { id, name }, baseBranch }`; a refusal otherwise, as below |
 | POST | `/api/project/remove` | Remove a project from `{ project, force? }`: its worktrees, the registration, and the clone when Archon manages it. The same operation as [`archon project remove`](/reference/cli/#project-remove), refused in the same cases, each by its code. `force: true` skips the holder checks and the other-checkout refusal, and removes the managed clone with anything inside it; active containers and a worktree Git would refuse to remove still keep the project. 200 with `{ removed: { id, name } }`; a refusal otherwise, as below |
 | GET | `/api/codebases/{id}/environments` | List isolation environments for a codebase |
@@ -194,49 +194,36 @@ If a stored checkout path is invalid or a remote identity cannot be resolved, th
 
 When all stored checkout paths validate, [`archon project list --json`](/reference/cli/#project-list) returns a complete inventory of registrations without collapsing duplicate remotes. An invalid stored checkout path makes that command fail and must be repaired before it can return the inventory. The API list summarizes duplicate remotes; it does not remove stored rows.
 
-### Register a Codebase
+### Register or rename a project
 
-Clone from a URL:
+Clone from a URL, or register a local path:
 
 ```bash
-curl -X POST http://localhost:3090/api/codebases \
+curl -X POST http://localhost:3090/api/project/add \
   -H "Content-Type: application/json" \
   -d '{"url": "https://github.com/user/repo"}'
-```
-
-Register a local path:
-
-```bash
-curl -X POST http://localhost:3090/api/codebases \
+curl -X POST http://localhost:3090/api/project/add \
   -H "Content-Type: application/json" \
   -d '{"path": "/home/user/projects/my-repo"}'
 ```
 
-A path inside a git repository registers that repository at its root, so `/home/user/projects/my-repo/packages/app` registers `/home/user/projects/my-repo`. A path that is already registered exactly answers `200` with that registration unchanged, even when its checkout is unavailable. Only a request that would change it is refused with `400`: `"folder": true` on a repository registration, or a `base_branch`. A path whose git repository root is registered as a folder project is refused with `400` without `"folder": true`, rather than answered with the folder project; a path in no git repository gets the `422` below even inside a folder project. A path in no git repository is refused with `422` and nothing is registered:
-
-```json
-{ "error": "Not a git repository: /home/user/notes", "detail": "Send \"folder\": true to register it as a folder project." }
-```
-
-Send `"folder": true` to register the path as a [folder project](/guides/multi-repo-projects/), whether or not it is in a git repository:
+A path inside a git repository registers that repository at its root, so `/home/user/projects/my-repo/packages/app` registers `/home/user/projects/my-repo`. A path that is already registered exactly answers `200` with `registered: false`, even when its checkout is unavailable. Only a request that would change it is refused: `folder: true` on a repository registration, or a `baseBranch`. A path whose git repository root is registered as a folder project is refused without `folder: true`, rather than answered with the folder project. A path in no git repository is refused with `not_a_repository` and nothing is registered. Send `folder: true` to register the path as a [folder project](/guides/multi-repo-projects/), whether or not it is in a git repository:
 
 ```bash
-curl -X POST http://localhost:3090/api/codebases \
+curl -X POST http://localhost:3090/api/project/add \
   -H "Content-Type: application/json" \
   -d '{"path": "/home/user/notes", "folder": true}'
 ```
 
-The CLI (`archon project add`, `--folder`) and chat (`/register-project`, `--folder`) follow the same rule.
-
-### Rename a Codebase
+A relative path is refused with `input_invalid`: it would resolve against the server's working directory. `folder` and `name` apply only to a path; a clone is named `owner/repo`.
 
 ```bash
-curl -X PATCH http://localhost:3090/api/codebases/{id} \
+curl -X POST http://localhost:3090/api/project/rename \
   -H "Content-Type: application/json" \
-  -d '{"name": "my-repo"}'
+  -d '{"project": "acme/widget", "name": "widget"}'
 ```
 
-Returns the updated codebase. The name is trimmed and must be 1 to 255 characters. The response is `409` when another codebase already uses the name, or when the new name would change where Archon stores the project's worktrees, state, logs and artifacts. Repository state, logs and artifacts use the `owner/repo` name when supplied, otherwise `_local/<directory name>`; folder storage uses the slug of its name. Default worktree locations also use repository identity, which can come from the checkout path. A configured repo-local `worktree.path` instead anchors worktrees to the checkout. Rename checks the actual storage and worktree locations and succeeds only when they stay unchanged. The Web UI renames from the project's **More actions** menu or by double-clicking its name.
+The name is trimmed and must be 1 to 255 characters. A name another project already uses is refused with `name_taken`, and a name that would change where Archon stores the project's worktrees, state, logs and artifacts with `storage_would_move`. Repository state, logs and artifacts use the `owner/repo` name when supplied, otherwise `_local/<directory name>`; folder storage uses the slug of its name. Default worktree locations also use repository identity, which can come from the checkout path. A configured repo-local `worktree.path` instead anchors worktrees to the checkout. Rename checks the actual storage and worktree locations and succeeds only when they stay unchanged. The Web UI renames from the project's **More actions** menu or by double-clicking its name.
 
 ### Set a base branch, or remove a project
 
@@ -249,7 +236,7 @@ curl -X POST http://localhost:3090/api/project/remove \
   -d '{"project": "acme/widget"}'
 ```
 
-Both answer a refusal as `{ error, refusal: { code, message, ... } }`, with the codes [`archon project set` and `project remove`](/reference/cli/#project-remove) list. Only the operator or an admin may call either; anyone else gets `403` with `not_permitted` before the project is read (see [Who can use each operator operation](/reference/security/#who-can-use-each-operator-operation)), and `503` when the caller cannot be looked up. The status follows the code: `404` for `unknown_project`; `400` for `project_ambiguous` (with `candidates`, each `{ id, name }`), `base_branch_invalid`, `base_branch_not_found` and `input_invalid`; `409` when the project is kept and a retry finishes the removal once the conflict is resolved (`checkouts_held`, `clone_holds_other_checkouts`, `clone_path_unreadable`, `active_containers`, `active_worktrees`, `registration_changed`; the last three can come after the worktrees were removed, when the project changed during the removal); and `500` with a refusal when part of the removal was done or could not be done and the operator must act (`worktree_cleanup_failed`, `workspace_retained`): the message says what was already removed, or which managed clone path to remove by hand. A `500` without `refusal` is a failure of Archon's own.
+The four project operations answer a refusal as `{ error, refusal: { code, message, ... } }`, with the codes [`archon project add`, `rename`, `set` and `remove`](/reference/cli/#project-remove) list. Only the operator or an admin may call them; anyone else gets `403` with `not_permitted` before the project is read (see [Who can use each operator operation](/reference/security/#who-can-use-each-operator-operation)), and `503` when the caller cannot be looked up. The status follows the code: `404` for `unknown_project`; `400` for `project_ambiguous` (with `candidates`, each `{ id, name }`), `not_a_repository`, `registration_refused`, `base_branch_invalid`, `base_branch_not_found` and `input_invalid`; `409` for a rename refused with `name_taken` or `storage_would_move`, and when the project is kept and a retry finishes the removal once the conflict is resolved (`checkouts_held`, `clone_holds_other_checkouts`, `clone_path_unreadable`, `active_containers`, `active_worktrees`, `registration_changed`; the last three can come after the worktrees were removed, when the project changed during the removal); and `500` with a refusal when the operator must act: Git could not say whether the path to register is a repository (`kind_detection_failed`, nothing registered), or part of the removal was done or could not be done (`worktree_cleanup_failed`, `workspace_retained`), where the message says what was already removed, or which managed clone path to remove by hand. A `500` without `refusal` is a failure of Archon's own.
 
 Removal does not remove containers or volumes. Run `archon isolation cleanup --days 0` to remove eligible containers, then retry. Cleanup preserves containers owned by resumable runs; release those runs before cleanup.
 

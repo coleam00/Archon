@@ -29,7 +29,6 @@ describe('CommandHandler', () => {
       'detach-project',
       'help',
       'init',
-      'register-project',
       'remove-project',
       'reset',
       'setproject',

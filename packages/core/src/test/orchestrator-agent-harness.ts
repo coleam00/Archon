@@ -40,7 +40,6 @@ import {
   mockListUserProviderKeys,
   mockRegisterFolder,
   mockRegisterRepository,
-  mockRepairCodebaseRegistration,
   mockResumedEnvironment,
   mockStoredProviderCredentials,
   mockTransitionSession,
@@ -176,7 +175,6 @@ mock.module('../db/codebases', () => ({
     })),
   createCodebase: mockCreateCodebase,
   updateCodebase: mockUpdateCodebase,
-  repairCodebaseRegistration: mockRepairCodebaseRegistration,
   findCodebaseByDefaultCwd: async () => null,
   deleteCodebase: mockDeleteCodebase,
   CodebaseNotFoundError: MockCodebaseNotFoundError,
@@ -621,7 +619,7 @@ mock.module('@archon/git', () => ({
   verifyWorktreeOwnership: mock(async () => {}),
   getDefaultRemote: mockGetDefaultRemote,
   syncWorkspace: mockSyncWorkspace,
-  // /register-project marks a path whose findRepoRoot root is non-null as kind: 'repo'.
+  // Registration marks a path whose findRepoRoot root is non-null as kind: 'repo'.
   findRepoRoot: mock((p: string) => Promise.resolve(p)),
   trustRegisteredPath: mock(async () => {}),
   // post-message-reminder (via orchestrator-agent): null/0/false makes it emit nothing.

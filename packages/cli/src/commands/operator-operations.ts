@@ -13,6 +13,7 @@ import {
   operatorAttentionQueue,
 } from '@archon/core/operations/attention-queue';
 import { deleteProject } from '@archon/core/operations/project-delete';
+import { renameCodebase } from '@archon/core/db/codebases';
 import { FileStoreUnsupportedError } from '@archon/workflows/file-store';
 import {
   drainFailureReasons,
@@ -330,7 +331,7 @@ function cliHosts(host: WorkflowHost, cwd: string): OperationHosts<OperatorOpera
         if (project.codebaseId === null)
           throw new Error(
             'This directory is not a registered project, so `--wait` has no project to scope to. ' +
-              'Pass --all, or register it with `archon project add`; `archon workflow attention` ' +
+              'Pass --all, or register it with `archon project add --path <dir>`; `archon workflow attention` ' +
               'without --wait lists its runs from here.'
           );
         return { ...input, project: project.codebaseId };
@@ -340,11 +341,14 @@ function cliHosts(host: WorkflowHost, cwd: string): OperationHosts<OperatorOpera
 }
 
 /**
- * Project removal reads and writes the SQL tables directly: on a file store it would find no
- * registration and still delete the managed clone, so that store refuses it before anything.
+ * Project rename and removal read and write the SQL tables directly: on a file store a removal
+ * would find no registration and still delete the managed clone, and a rename would find no
+ * row, so that store refuses both before anything.
  */
-async function refuseOnFileStore(): Promise<never> {
-  throw new FileStoreUnsupportedError('project removal');
+function refuseOnFileStore(capability: string): () => Promise<never> {
+  return async () => {
+    throw new FileStoreUnsupportedError(capability);
+  };
 }
 
 /**
@@ -400,6 +404,19 @@ function startedHere(
 }
 
 /**
+ * The CLI's projects: registration works on either store; rename and removal are SQL-only.
+ * A clone authenticates with the ambient Git credentials, as the CLI has no GitHub App.
+ */
+async function cliProjectDeps(host: WorkflowHost): Promise<OperatorDeps['projects']> {
+  const files = (await loadStoreSelection()) === 'files';
+  return {
+    codebases: host.records.codebases,
+    renameProject: files ? refuseOnFileStore('project rename') : renameCodebase,
+    deleteProject: files ? refuseOnFileStore('project removal') : deleteProject,
+  };
+}
+
+/**
  * What the operator operations read from the CLI, over the CLI's workflow host: the deps an
  * operation command and `archon chat`'s operation tools run over. `cwd` is the directory the
  * CLI runs in; a resumed run continues in a detached owner process started there.
@@ -412,10 +429,7 @@ export async function cliOperatorDeps(
   return {
     queue: operatorAttentionQueue(host.deps.store, host.records.isolation),
     operations: host.operations,
-    projects: {
-      codebases: host.records.codebases,
-      deleteProject: (await loadStoreSelection()) === 'files' ? refuseOnFileStore : deleteProject,
-    },
+    projects: await cliProjectDeps(host),
     runTargets: { store: host.deps.store, codebases: host.records.codebases },
     // Loaded only when a resume continues a run, so other operations do not load the launch.
     continueRun: async (...args: Parameters<RunOperationDeps['continueRun']>) =>

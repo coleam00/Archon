@@ -19,7 +19,7 @@ export async function handleInitCommand(conversation: Conversation): Promise<Com
     return {
       success: false,
       message:
-        'No project selected. Pick one with /setproject <name> (register it first with /register-project if needed).',
+        'No project selected. Pick one with /setproject <name> (register it first with projectAdd if needed).',
     };
   }
 

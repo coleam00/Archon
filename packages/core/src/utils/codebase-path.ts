@@ -9,7 +9,7 @@ export class InvalidCodebaseDefaultCwdError extends Error {
   ) {
     super(
       `Project ${quoteCommandArg(project)} has a stored default_cwd that is not absolute: ${defaultCwd}. ` +
-        `Re-register it in Archon chat with /register-project ${quoteCommandArg(project)} <absolute-path>.`
+        `Repoint it in Archon chat with /update-project ${quoteCommandArg(project)} <absolute-path>.`
     );
     this.name = 'InvalidCodebaseDefaultCwdError';
   }

@@ -142,8 +142,8 @@ async function insertCodebase(
     throw new Error('Failed to create codebase: INSERT succeeded but no row returned');
   }
   // Anonymous count-only telemetry (activation funnel: install → registered a
-  // project). Every registration surface (HTTP clone/register, /register-project
-  // chat command) funnels through this INSERT — no name/path/URL is ever sent.
+  // project). Every registration path (the projectAdd operation, a first
+  // workflow run, webhook readiness) funnels through this INSERT — no name/path/URL is ever sent.
   captureCodebaseRegistered();
   return validateCodebase(result.rows[0]);
 }
@@ -301,32 +301,6 @@ export async function updateCodebase(
   if ((result.rowCount ?? 0) === 0) {
     throw new CodebaseNotFoundError(target.id);
   }
-}
-
-export async function repairCodebaseRegistration(
-  id: string,
-  replacement: Pick<Codebase, 'default_cwd' | 'kind'>
-): Promise<void> {
-  const result = await pool.query<Codebase>('SELECT * FROM remote_agent_codebases WHERE id = $1', [
-    id,
-  ]);
-  const current = result.rows[0];
-  if (!current) throw new CodebaseNotFoundError(id);
-  assertAbsoluteDefaultCwd(replacement.default_cwd, current.name);
-  const currentPaths = await getProjectLocations(current);
-  const replacementPaths = await getProjectLocations({ ...current, ...replacement });
-  const moved = currentPaths.findIndex((path, i) => path !== replacementPaths[i]);
-  if (moved !== -1 || currentPaths.length !== replacementPaths.length) {
-    throw new Error(
-      `Repairing "${current.name}" would move its Archon storage (worktrees, state, logs, artifacts). ` +
-        'Nothing was changed; use a replacement path and kind that keep the same storage location.'
-    );
-  }
-  const updated = await pool.query(
-    `UPDATE remote_agent_codebases SET default_cwd = $1, kind = $2, updated_at = ${getDialect().now()} WHERE id = $3`,
-    [replacement.default_cwd, replacement.kind, id]
-  );
-  if ((updated.rowCount ?? 0) === 0) throw new CodebaseNotFoundError(id);
 }
 
 export class CodebaseNameTakenError extends Error {
