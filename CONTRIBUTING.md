@@ -363,7 +363,7 @@ read in review. An engine-host entry whose file is gone fails the check.
 
 The chat host holds no workflow host: it reads the database modules and writes through
 `chatWriters`. Its run start (`orchestrator/dispatch`), which builds the full store, is on the
-closed list under #7808.
+closed list under #7877, which moves it onto `runStart` and `runResume`.
 
 What still goes around the table is on one closed list, `scripts/operator-surface-paths.ts`:
 each import, writer and Web route with its reason. A writer's entry names its surface and key

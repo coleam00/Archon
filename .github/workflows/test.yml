@@ -605,7 +605,8 @@ jobs:
       contents: read
     services:
       postgres:
-        image: postgres:17-alpine
+        # Through the Docker Hub mirror: see Set up Docker Buildx.
+        image: mirror.gcr.io/library/postgres:17-alpine
         env:
           POSTGRES_PASSWORD: postgres
         ports:
@@ -670,7 +671,8 @@ jobs:
       TMPDIR: /dev/shm
     services:
       postgres:
-        image: postgres:17-alpine
+        # Through the Docker Hub mirror: see Set up Docker Buildx.
+        image: mirror.gcr.io/library/postgres:17-alpine
         env:
           POSTGRES_PASSWORD: postgres
         ports:
@@ -790,8 +792,16 @@ jobs:
             df -h /
           fi
 
+      # Docker Hub rate-limits anonymous pulls from shared runners (429 on 2026-12-16, #7889).
+      # BuildKit's own image and the Dockerfile's base images come through Google's public
+      # Docker Hub mirror; BuildKit falls back to docker.io when the mirror lacks an image.
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
+        with:
+          driver-opts: image=mirror.gcr.io/moby/buildkit:buildx-stable-1
+          buildkitd-config-inline: |
+            [registry."docker.io"]
+              mirrors = ["mirror.gcr.io"]
 
       # Only pushes to main and dev write the layer cache; pull requests read it.
       # The repository's Actions cache is capped at 10GB, and when every PR wrote a
