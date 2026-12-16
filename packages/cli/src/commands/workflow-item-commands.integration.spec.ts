@@ -40,7 +40,7 @@ import {
 } from '../test-support/command';
 import { usageEvents } from '../test-support/usage-fixtures';
 import * as workflowScope from '../workflow-scope';
-import { recordRunMerge } from './forge-merge-record';
+import { recordRunChange, recordRunMerge } from './forge-merge-record';
 import { workflowItemsCommand } from './workflow-items';
 import { workflowRunsCommand } from './workflow-query';
 import { operatorOperationCommand } from './operator-operations';
@@ -932,7 +932,7 @@ test.serial('workflow items pages the items it reads, each with its merge', asyn
 });
 
 test.serial(
-  "a forge merge records itself on the run's item, and the script calls after it keep it",
+  "a forge pull request and merge record themselves on the run's item, and the script calls after them keep them",
   async () => {
     const onItem = runsWithItems().find(row => row.item_key === 'item-1');
     const bare = runsWithItems().find(row => row.item_key === null);
@@ -979,6 +979,21 @@ test.serial(
       return outcome;
     };
     const merges = () => rows<{ n: number }>('SELECT count(*) AS n FROM remote_agent_item_merges');
+
+    // A forge `pr.create` from the node records the pull request as the item's change, with
+    // the node as its recorder.
+    let changed: Awaited<ReturnType<typeof recordRunChange>> | undefined;
+    const create = await invoke(async () => {
+      changed = await recordRunChange(onItem.id, facts.change, nodeEnv(onItem.id));
+    });
+    expect(create.exitCode, create.stderr).toBe(0);
+    expect(changed).toBe('recorded');
+    expect(
+      rows(
+        `SELECT c.change, c.from_run_id, c.from_node_path FROM remote_agent_item_changes c
+         JOIN remote_agent_items i ON i.id = c.item_id WHERE i.key = 'item-1'`
+      )
+    ).toEqual([{ change: facts.change, from_run_id: onItem.id, from_node_path: 'land' }]);
 
     // A plugin that reports no merge time leaves the item as it was, merge and landing alike.
     expect(await record(onItem.id, undefined)).toBe('no_merge_time');
