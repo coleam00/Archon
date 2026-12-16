@@ -101,7 +101,7 @@ per-user provider credentials. Preflight checks environment credentials and the 
 own login, including when the CLI supplies a user identity. State documents (`archon state`)
 use the selected store. Files keep immutable JSON revisions under `state/<document-hash>/<revision>.json`, with a `name.json` record
 containing the scope and name. Writes publish through the store-wide lock and recovery
-intent. `workflow cleanup` removes old revisions while keeping each document's latest
+intent. `workflow cleanup --yes` removes old revisions while keeping each document's latest
 revision, including tombstones. User and stored credential management still require
 database storage.
 
@@ -608,7 +608,7 @@ Workflow cleanup ages terminal runs by the later of `started_at` and
 `active_phase_started_at`, falling back to `started_at` when the phase is null, in
 PostgreSQL, SQLite and file stores. This also retains runs recently resumed by an
 older writer that advanced `started_at` without updating the phase timestamp. A run created
-10 days ago, resumed yesterday and finished today survives `archon workflow cleanup 7`.
+10 days ago, resumed yesterday and finished today survives `archon workflow cleanup --days 7 --yes`.
 This preserves cleanup's active-phase age behavior.
 
 The upgrade adds a nullable column in SQLite and PostgreSQL; missing phase fields in file
@@ -633,7 +633,7 @@ its run id:
   as `store_key` in its `workflow_source` metadata. A run captured before the store existed
   holds its own copy.
 
-Deleting a run removes all three, through `archon workflow cleanup <days>`. [Run-file retention](/reference/configuration/#run-file-retention) removes
+Deleting a run removes all three, through `archon workflow cleanup --days <n> --yes`. [Run-file retention](/reference/configuration/#run-file-retention) removes
 all three from runs that ended more than `retention.days` days ago (default 14) and keeps
 the row:
 `archon serve` and `archon workflow wake --watch` run it every `CLEANUP_INTERVAL_HOURS`,
@@ -641,7 +641,7 @@ and `archon workflow cleanup --retention` on demand. It first records the time o
 run's nullable `files_retired_at` column (a field of the file store's run record), and a
 run with it set is never resumed, recovered or adopted. If a removal fails part way, the
 row stays retired and the paths left are reported: retention keeps the row whatever
-happens to the files, unlike `cleanup <days>`, whose row stays deleted. On PostgreSQL,
+happens to the files, unlike `workflow cleanup --days <n> --yes`, whose row stays deleted. On PostgreSQL,
 which other Archon homes may share, retention marks no run and removes no files: it
 reports every run past the window as kept. Any other run keeps its files. A run that a run which has not ended
 continues from (`--adopt`, `--supersedes` or `workflow restart`) is not deleted: an adopter reads the source's
@@ -652,8 +652,9 @@ capture moved elsewhere and linked back): that entry is left in place. Publishin
 entry take the store's lock, so a starting run never links an entry cleanup is removing.
 When a project's `workflow-source/runs/` exists but cannot be read (a relocated directory
 whose volume is offline), cleanup removes none of its entries and reports why.
-When `cleanup <days>` cannot remove a path it reports it
-with its error, and the run's row stays deleted. Archon removes a path only where it sits on disk under
+When `workflow cleanup --days <n> --yes` cannot remove a path, the rows stay deleted and
+the call is refused with `removal_incomplete` (exit 2), printing what was removed and each
+path it could not remove with the error. Archon removes a path only where it sits on disk under
 `$ARCHON_HOME/workspaces`: when a run directory such as `logs/` links outside it, the
 path is itself a link other than a run's frozen-source link into its project's source
 store, or it holds a link leading out of `$ARCHON_HOME/workspaces`, the path is reported

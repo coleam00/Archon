@@ -391,7 +391,10 @@ export function describeStateDocumentConformance(
       await store.deleteStateDocument({ scope: p('one'), name: 'deleted', writer });
       await harness.backdate(p('one'), 'live');
       await harness.backdate(p('one'), 'deleted');
+      // The count reads by the prune's own rule, and changes nothing.
+      expect(await store.countPrunableStateRevisions(30)).toEqual({ count: 3 });
       expect(await store.pruneStateRevisions(30)).toEqual({ count: 3 });
+      expect(await store.countPrunableStateRevisions(30)).toEqual({ count: 0 });
       expect((await store.getStateDocument(p('one'), 'live'))?.revision).toBe(2);
       expect(await store.listStateRevisions(p('one'), 'live')).toHaveLength(1);
       expect(await store.listStateRevisions(p('one'), 'deleted')).toMatchObject([

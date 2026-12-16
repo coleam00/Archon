@@ -62,6 +62,7 @@ import { ATTENTION_OPERATION_TEXT } from './attention-operation-text';
 import { EVENT_WAIT_OPERATION_TEXT } from './event-wait-text';
 import { TRIGGER_OPERATION_TEXT } from './trigger-operation-text';
 import { RUN_OPERATION_TEXT } from './run-operation-text';
+import { RUN_CLEANUP_OPERATION_TEXT } from './run-cleanup-operation-text';
 import { CAPACITY_OPERATION_TEXT } from './capacity-operation-text';
 import { TRACKER_OPERATION_TEXT } from './tracker-operation-text';
 import { HOLD_OPERATION_TEXT } from './hold-operation-text';
@@ -117,6 +118,7 @@ export const OPERATOR_TEXT: OperationTexts<OperatorOperations> = {
   ...EVENT_WAIT_OPERATION_TEXT,
   ...TRIGGER_OPERATION_TEXT,
   ...RUN_OPERATION_TEXT,
+  ...RUN_CLEANUP_OPERATION_TEXT,
   ...NODE_SESSION_OPERATION_TEXT,
   ...CAPACITY_OPERATION_TEXT,
   ...TRACKER_OPERATION_TEXT,
@@ -441,6 +443,7 @@ export async function cliOperatorDeps(
       (await import('./workflow-continuations')).continueSignaledWait(host, ref, runId),
     drainQueuedStarts: () => drainInstallStarts(forgeTrustedEnv),
     capacity: { store: host.deps.store },
+    runCleanup: { store: host.deps.store },
     holds: { store: host.deps.store, codebases: host.records.codebases },
     itemConfig: { store: host.deps.store },
     items: { store: host.deps.store },

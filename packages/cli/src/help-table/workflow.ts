@@ -189,6 +189,18 @@ export const workflowHelp: HelpGroup = {
       "Mark a run cancelled, stopping a live owner first, and release its worktrees\nWith --item: the item's pending, running or paused run; refuses when several are\nA refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }"
     ),
     operationEntry(
+      'runDeleteOld',
+      'List ended runs started more than n days ago (default: 7), and state revisions older than that;\nwith --yes, delete them with their artifacts, logs and frozen sources\nA refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }'
+    ),
+    operationEntry(
+      'runRemoveOrphanFiles',
+      'List the files of runs this store has no row for; with --yes, remove them\nRefuses to remove while this home also holds another store history'
+    ),
+    operationEntry(
+      'runRetireFiles',
+      'List the files and streamed provider events of runs that ended more than retention.days\nago; with --yes, remove them, keeping their rows and every other event'
+    ),
+    operationEntry(
       'runEndTurn',
       "Record a request to end a running run's stalled turns, discarding their unfinished work;\nthe run keeps running, and its owner ends a stall still observed at its next check\nWith --item: the item's running run with a stalled turn\n--data-file may add stalls: the ones you saw; refused if they changed since\nA refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }"
     ),
@@ -360,31 +372,6 @@ export const workflowHelp: HelpGroup = {
         {
           spec: '--check',
           description: 'Write nothing; exit 1 naming the file when it is missing or stale',
-        },
-      ],
-    },
-  ],
-  scopedOnly: [
-    {
-      command: 'workflow',
-      subcommand: 'cleanup',
-      spec: 'workflow cleanup [days]',
-      description:
-        'Delete terminal runs older than N days (default: 7) with their artifacts, logs and frozen sources',
-      scopedFlags: [
-        {
-          spec: '--orphans',
-          description:
-            'Instead, list files of runs that have no row (deleted earlier), older than 6 hours',
-        },
-        {
-          spec: '--retention',
-          description:
-            'Instead, list the files and streamed provider event rows of runs that ended more than retention.days ago, which retention removes while keeping their rows and every other event',
-        },
-        {
-          spec: '--yes',
-          description: 'With --orphans or --retention, remove what is listed',
         },
       ],
     },

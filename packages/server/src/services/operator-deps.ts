@@ -80,6 +80,7 @@ export function serverOperatorDeps(host: ServerOperatorHost): OperatorDeps {
     }),
     drainQueuedStarts,
     capacity: { store },
+    runCleanup: { store },
     itemConfig: { store },
     items: { store },
     itemRecords: { store },

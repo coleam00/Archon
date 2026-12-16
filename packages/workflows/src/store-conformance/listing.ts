@@ -17,6 +17,17 @@ import {
 const deletedIds = async (deleted: ReturnType<IWorkflowStore['deleteOldWorkflowRuns']>) =>
   (await deleted).runs.map(run => run.id).sort();
 
+/**
+ * Delete the runs older than `days`, after checking that `listOldWorkflowRuns` lists exactly
+ * those runs first: the listing reads by the delete's own rule. Returns the deleted ids.
+ */
+async function listedThenDeleted(store: IWorkflowStore, days: number): Promise<string[]> {
+  const listed = await deletedIds(store.listOldWorkflowRuns(days));
+  const deleted = await deletedIds(store.deleteOldWorkflowRuns(days));
+  expect(listed).toEqual(deleted);
+  return deleted;
+}
+
 export function describeListingConformance(getHarness: () => WorkflowStoreHarness): void {
   describe('listing and sessions', () => {
     let harness: WorkflowStoreHarness;
@@ -433,6 +444,7 @@ export function describeListingConformance(getHarness: () => WorkflowStoreHarnes
         adopted_from_run_id: null,
       });
       expect(await rejection(store.deleteOldWorkflowRuns(-1))).toBeInstanceOf(Error);
+      expect(await rejection(store.listOldWorkflowRuns(-1))).toBeInstanceOf(Error);
     });
     test('open work with a null limit returns every candidate beyond the numeric default', async () => {
       const expected: string[] = [];
@@ -468,9 +480,7 @@ export function describeListingConformance(getHarness: () => WorkflowStoreHarnes
       const before = await Promise.all(kept.map(run => store.listWorkflowEvents(run.id)));
       expect(before.every(events => events.length > 0)).toBe(true);
 
-      expect(await deletedIds(store.deleteOldWorkflowRuns(7))).toEqual(
-        [endedRoot.id, endedChild.id].sort()
-      );
+      expect(await listedThenDeleted(store, 7)).toEqual([endedRoot.id, endedChild.id].sort());
       for (const run of [endedRoot, endedChild])
         expect(await store.getWorkflowRun(run.id)).toBeNull();
       for (const [index, run] of kept.entries()) {
@@ -481,7 +491,7 @@ export function describeListingConformance(getHarness: () => WorkflowStoreHarnes
 
       await finish(grandchild.id);
       await harness.backdate(grandchild.id, { started_at: old, active_phase_started_at: old });
-      expect(await deletedIds(store.deleteOldWorkflowRuns(7))).toEqual(
+      expect(await listedThenDeleted(store, 7)).toEqual(
         [parent.id, child.id, grandchild.id].sort()
       );
       for (const run of [parent, child, grandchild])
@@ -538,9 +548,7 @@ export function describeListingConformance(getHarness: () => WorkflowStoreHarnes
           }))
         );
         expect(before.every(snapshot => snapshot.events.length > 0)).toBe(true);
-        expect(await deletedIds(store.deleteOldWorkflowRuns(7))).toEqual(
-          [oldPhase.id, oldLegacy.id].sort()
-        );
+        expect(await listedThenDeleted(store, 7)).toEqual([oldPhase.id, oldLegacy.id].sort());
         for (const [index, run] of retained.entries()) {
           expect(await store.getWorkflowRun(run.id)).toEqual(before[index]?.run);
           expect(await store.listWorkflowEvents(run.id)).toEqual(before[index]?.events);
