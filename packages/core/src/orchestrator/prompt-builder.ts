@@ -417,6 +417,16 @@ ${codebaseId ? `Add \`--${CHAT_PROJECT_ID_ARG} ${JSON.stringify(codebaseId)}\` t
 When the user asks what's running, whether a run passed/failed, or to answer / resume / cancel a run, use these commands directly instead of invoking a workflow. The \`archon-cli\` skill has the full reference if it is loaded.`;
 }
 
+/**
+ * This conversation's id, which operations that act on a conversation take: the `scope` of
+ * the workflow sessions saved for it. Without it the assistant could reset only every scope.
+ */
+function formatConversationSection(conversationId: string): string {
+  return `## This Conversation
+
+This conversation's id is \`${conversationId}\`. It is the \`scope\` of the workflow sessions saved for this conversation: to make a workflow forget its earlier sessions here, reset them with this scope (the \`nodeSessionReset\` operation, or \`archon workflow reset-sessions --workflow <name> --scope ${conversationId}\`). Reset every scope only when the user asks for every conversation.`;
+}
+
 /** Build cacheable chat context with the selected launch and run-management transport. */
 export async function buildOrchestratorSystemAppend(
   conversation: Conversation,
@@ -431,7 +441,8 @@ export async function buildOrchestratorSystemAppend(
   const prompt = await (scopedCodebase
     ? buildProjectScopedPrompt(scopedCodebase, codebases, workflows, channel)
     : buildOrchestratorPrompt(codebases, workflows, channel));
+  const conversationSection = formatConversationSection(conversation.id);
   return scopedCodebase && channel === 'cli'
-    ? `${prompt}\n\n${buildRunManagementSection(scopedCodebase.id)}`
-    : prompt;
+    ? `${prompt}\n\n${buildRunManagementSection(scopedCodebase.id)}\n\n${conversationSection}`
+    : `${prompt}\n\n${conversationSection}`;
 }

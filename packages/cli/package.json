@@ -81,9 +81,6 @@
       "src/commands/telemetry.test.ts"
     ],
     [
-      "src/commands/workflow.test.ts"
-    ],
-    [
       "src/commands/workflow-cleanup.test.ts"
     ],
     [
@@ -118,9 +115,6 @@
       "src/commands/workflow-inspect.test.ts"
     ],
     [
-      "src/commands/workflow-end-turn.test.ts"
-    ],
-    [
       "src/commands/workflow-runs.test.ts"
     ],
     [
@@ -153,12 +147,6 @@
     ],
     [
       "src/commands/setup-spawn.test.ts"
-    ],
-    [
-      "src/commands/isolation.test.ts"
-    ],
-    [
-      "src/commands/isolation-completion-registration.test.ts"
     ],
     [
       "src/commands/chat.test.ts"

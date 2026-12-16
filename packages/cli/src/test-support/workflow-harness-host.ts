@@ -43,7 +43,6 @@ const testFeedCursor = (position: number): WorkflowEventCursor =>
 
 const { createWorkflowOperations } = await import('@archon/core/operations/workflow-operations');
 const operationWorkflowDb = await import('@archon/core/db/workflows');
-const operationSessionDb = await import('@archon/core/db/workflow-node-sessions');
 const operationIsolationDb = await import('@archon/core/db/isolation-environments');
 const hostCodebases = await import('@archon/core/db/codebases');
 const hostUsers = await import('@archon/core/db/users');
@@ -74,7 +73,6 @@ mock.module('@archon/core/workflows/sql-host', () => ({
         answerAttentionWait: (...args) => operationWorkflowDb.answerAttentionWait(...args),
         cancelResumableRunsForConversation: (...args) =>
           operationWorkflowDb.cancelResumableRunsForConversation(...args),
-        deleteWorkflowNodeSessions: operationSessionDb.deleteWorkflowNodeSessions,
         findWorkflowRunsByIdPrefix: operationWorkflowDb.findWorkflowRunsByIdPrefix,
         listWorkflowRuns: (...args) => operationWorkflowDb.listDashboardRuns(...args),
       },

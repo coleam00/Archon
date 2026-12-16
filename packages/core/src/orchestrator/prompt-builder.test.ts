@@ -177,6 +177,19 @@ describe('buildOrchestratorSystemAppend', () => {
     },
   ];
 
+  test("names the conversation's id as the scope of its saved sessions, on every channel", async () => {
+    for (const channel of ['cli', 'tools'] as const)
+      for (const codebaseId of [null, 'cb-1'])
+        expect(
+          await buildOrchestratorSystemAppend(
+            makeConversation(codebaseId),
+            codebases,
+            workflows,
+            channel
+          )
+        ).toContain("This conversation's id is `conv-1`. It is the `scope`");
+  });
+
   test('returns orchestrator prompt when no codebase is scoped', async () => {
     const result = await buildOrchestratorSystemAppend(
       makeConversation(null),

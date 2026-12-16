@@ -565,14 +565,10 @@ async function dispatchGatedCommand(
           return await workflowRoutes.runWorkflowWait(route);
         case 'runs':
           return await workflowRoutes.runWorkflowRuns(route);
-        case 'end-turn':
-          return await workflowRoutes.runWorkflowEndTurn(route);
         case 'attention':
           return await workflowRoutes.runWorkflowAttention(route);
         case 'cleanup':
           return await workflowRoutes.runWorkflowCleanup(route);
-        case 'reset-sessions':
-          return await workflowRoutes.runWorkflowResetSessions(route);
         case 'event':
           return await workflowRoutes.runWorkflowEvent(route);
         case 'notice':
@@ -593,8 +589,6 @@ async function dispatchGatedCommand(
       return await routes.runIsolation(ctx);
     case 'validate':
       return await routes.runValidate(ctx);
-    case 'complete':
-      return await routes.runComplete(ctx);
     case 'serve':
       return await routes.runServe(ctx);
     case 'doctor':

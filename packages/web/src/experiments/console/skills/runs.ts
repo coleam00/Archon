@@ -9,8 +9,9 @@ import type { components } from '@/lib/api.generated';
 
 type DashboardRunsResponse = components['schemas']['DashboardRunsResponse'];
 export type RunCounts = DashboardRunsResponse['counts'];
-export type EndTurnStalls =
-  paths['/api/workflows/runs/{runId}/end-turn']['post']['requestBody']['content']['application/json']['stalls'];
+export type EndTurnStalls = NonNullable<
+  paths['/api/run/end-turn']['post']['requestBody']['content']['application/json']['stalls']
+>;
 
 function normalizeCounts(c: Partial<RunCounts>): RunCounts {
   return {
@@ -97,13 +98,18 @@ export async function pauseRun(id: string): Promise<{ alreadyRequested: boolean 
   return res.runs[0];
 }
 
-/** Records a request to end stalled tool turns; resolves to the server's account of it. */
+/**
+ * Records a request to end the stalled turns `stalls` names, through the end-turn operation the
+ * CLI's `workflow end-turn` uses; resolves to what the console tells the operator.
+ */
 export async function endTurnRequest(id: string, stalls: EndTurnStalls): Promise<string> {
-  const res = await requestJson('/api/workflows/runs/{runId}/end-turn', 'post', {
-    params: { runId: id },
-    body: { stalls },
-  });
-  return res.message;
+  const res = await requestJson('/api/run/end-turn', 'post', { body: { run: id, stalls } });
+  return res.runs
+    .map(
+      run =>
+        `Recorded an end-turn request for ${run.nodes.join(', ')}. A live owner ends the observed stall if it is still active.`
+    )
+    .join('\n');
 }
 
 /**

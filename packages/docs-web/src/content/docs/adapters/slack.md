@@ -99,7 +99,7 @@ Two slash commands give the team an alternative to @mention:
 | Command | What it does |
 | --- | --- |
 | `/archon <message>` | Starts a new thread in the current channel. To continue an existing thread, post `@archon <message>` in that thread. |
-| `/archon-workflow <subcommand>` | The chat `/workflow` commands: `list`, `reload`, `run <name> <args>` and `reset-sessions <workflow-name> [<node-id>]`. Run control (status, get, cancel, resume, abandon) and answering a pause are not chat commands: use `archon workflow <verb> <run-id>` or `archon workflow answer --ref <ref>` in the CLI, the run's controls in the Web UI, or the buttons Archon posts in the thread. A removed subcommand answers `Unknown command` and names its CLI replacement. |
+| `/archon-workflow <subcommand>` | The chat `/workflow` commands: `list`, `reload` and `run <name> <args>`. Run control (status, get, cancel, resume, abandon), answering a pause and resetting saved sessions are not chat commands: use the CLI (`archon --help` lists each command), the run's controls in the Web UI, or the buttons Archon posts in the thread. A removed subcommand answers `Unknown command` and names its CLI replacement. |
 
 For each command:
 

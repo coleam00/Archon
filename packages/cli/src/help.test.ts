@@ -42,7 +42,7 @@ function templateData(template: string): unknown {
  * name or wording that also appears in the entry's `spec` or Commands-block
  * description would otherwise keep the test green with the entry's
  * `scopedFlags` deleted, which is the fake guard #3153 recorded for
- * `workflow reset-sessions` and `isolation cleanup --merged`. Deleting a
+ * `isolation cleanup --merged`. Deleting a
  * `scopedFlags` entry drops its line from this slice; deleting the whole block
  * suppresses the section and fails the marker assertion below.
  */
@@ -280,7 +280,7 @@ describe('CLI help output', () => {
 
   it('lists session reset and event emission globally and in workflow help', () => {
     for (const output of [help, renderHelp('workflow')]) {
-      expect(output).toContain('workflow reset-sessions <workflow-name>');
+      expect(output).toContain('workflow reset-sessions --workflow <name>');
       expect(output).toContain('workflow event emit');
     }
   });
@@ -765,7 +765,12 @@ Commands:
                              Mark a run cancelled, stopping a live owner first, and release its worktrees
                              With --item: the item's pending, running or paused run; refuses when several are
                              A refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }
-  workflow end-turn <run-id> Record a request to end stalled tools or reported work
+  workflow end-turn [--run <run-id>] [--project <project>] [--item <key>] [--data-file <path|->] [--json]
+                             Record a request to end a running run's stalled turns, discarding their unfinished work;
+                             the run keeps running, and its owner ends a stall still observed at its next check
+                             With --item: the item's running run with a stalled turn
+                             --data-file may add stalls: the ones you saw; refused if they changed since
+                             A refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }
   workflow answer --ref <ref> [--choose <id>]... [--recommended] [--text <text>] [--data-file <path|->] [--as <name>] [--json]
                              Answer a paused attention wait, or an ask, by its ref
   workflow withdraw --ref <ref> [--data-file <path|->] [--as <name>] [--json]
@@ -774,8 +779,10 @@ Commands:
   workflow label --ref <ref> [--set <k=v>]... [--unset <k>]... [--data-file <path|->] [--json]
                              Set or remove labels on the attention wait a ref names; only a paused run's
                              wait: attention takes labels
-  workflow reset-sessions <workflow-name>
-                             Delete persisted sessions for a workflow (omits --scope only with --yes; [--node <id>] [--json])
+  workflow reset-sessions --workflow <name> [--scope <key>] [--all-scopes] [--node <id>] [--data-file <path|->] [--json]
+                             Delete a workflow's persisted per-node sessions, so its nodes start fresh: in one scope
+                             (--scope), or in every scope (--all-scopes); --node narrows it to one node
+                             A refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }
   ruling record --project <id|name|key> --item <key> --text <text> [--data-file <path|->] [--as <name>] [--json]
                              Record a ruling on an item: a decision made without a question. Every later read of the
                              item shows it with the answers; lists the starts already waiting on the item that will run
@@ -857,9 +864,10 @@ Commands:
                              Remove eligible worktrees inactive for n+ days, and containers created n+ days ago
   isolation cleanup --merged [--include-closed] [--release-gone] [--data-file <path|->] [--json]
                              Remove merged worktrees, and ended runs' worktrees whose commits are all on the remote
+  isolation complete --branch <name> [--force] [--data-file <path|->] [--json]
+                             Remove a branch's worktree and local branch; keep its remote branch
   isolation cleanup schedule install|remove|status
                              Manage the OS timer that runs the merged cleanup
-  complete <branch> [...]    Remove worktree and local branch; retain remote branch
   serve                      Start the web UI server (binary installs download server and UI on first run)
   skill add [path]           Add archon-cli into .claude/skills and .agents/skills
   provider add <id...>       Add maintained providers matching this Archon release (connects your agent CLI or SDK)
@@ -964,7 +972,6 @@ Options:
   --download-only            Download server and web UI without starting the server
   --no-wake                  For 'serve': continue no paused runs and record no waker pass; another waker continues them
   --force                    For 'setup': overwrite existing values instead of merging
-                             For 'complete': remove even when safety checks block it
 
 Examples:
   archon chat "What does the orchestrator do?"

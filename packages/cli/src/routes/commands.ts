@@ -487,9 +487,11 @@ export async function runIsolation({
     );
     return await isolationCleanupScheduleCommand(positionals.slice(3), values);
   }
-  // `isolation list` and `isolation cleanup --days <n> | --merged` are operator operations,
-  // routed from their declarations before this; whatever reaches here selected none of them.
-  const { isolationList, isolationCleanupStale, isolationCleanupMerged } = operatorDeclarations;
+  // `isolation list`, `isolation cleanup --days <n> | --merged` and `isolation complete` are
+  // operator operations, routed from their declarations before this; whatever reaches here
+  // selected none of them.
+  const { isolationList, isolationCleanupStale, isolationCleanupMerged, isolationComplete } =
+    operatorDeclarations;
   const problem =
     subcommand === 'cleanup'
       ? 'Choose a cleanup: by age with --days <n>, or merged worktrees with --merged.'
@@ -500,8 +502,8 @@ export async function runIsolation({
     json,
     [
       problem,
-      ...[isolationList, isolationCleanupStale, isolationCleanupMerged].map(({ cli }) =>
-        operationUsage(cli)
+      ...[isolationList, isolationCleanupStale, isolationCleanupMerged, isolationComplete].map(
+        ({ cli }) => operationUsage(cli)
       ),
     ].join('\n')
   );
@@ -549,19 +551,6 @@ export async function runValidate({
       return await fail(json, `${problem}\nAvailable: workflows, commands`);
     }
   }
-}
-
-export async function runComplete({ positionals, values, json }: CliRouteContext): Promise<number> {
-  const branches = positionals.slice(1);
-  if (branches.length === 0) {
-    return await fail(json, 'Usage: archon complete <branch-name> [branch2 ...]');
-  }
-  const forceFlag = Boolean(values.force);
-  const { isolationCompleteCommand } = await loadRoute(() => import('../commands/isolation'), {
-    database: true,
-  });
-  await isolationCompleteCommand(branches, { force: forceFlag, deleteRemote: true });
-  return 0;
 }
 
 export async function runServe({ values }: CliRouteContext): Promise<number> {

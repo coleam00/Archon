@@ -188,12 +188,10 @@ export const workflowHelp: HelpGroup = {
       'runAbandon',
       "Mark a run cancelled, stopping a live owner first, and release its worktrees\nWith --item: the item's pending, running or paused run; refuses when several are\nA refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }"
     ),
-    {
-      command: 'workflow',
-      subcommand: 'end-turn',
-      spec: 'workflow end-turn <run-id>',
-      description: 'Record a request to end stalled tools or reported work',
-    },
+    operationEntry(
+      'runEndTurn',
+      "Record a request to end a running run's stalled turns, discarding their unfinished work;\nthe run keeps running, and its owner ends a stall still observed at its next check\nWith --item: the item's running run with a stalled turn\n--data-file may add stalls: the ones you saw; refused if they changed since\nA refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }"
+    ),
     operationEntry('attentionAnswer', 'Answer a paused attention wait, or an ask, by its ref'),
     operationEntry(
       'attentionWithdraw',
@@ -203,28 +201,10 @@ export const workflowHelp: HelpGroup = {
       'attentionLabel',
       "Set or remove labels on the attention wait a ref names; only a paused run's\nwait: attention takes labels"
     ),
-    {
-      command: 'workflow',
-      subcommand: 'reset-sessions',
-      spec: 'workflow reset-sessions <workflow-name>',
-      description:
-        'Delete persisted sessions for a workflow (omits --scope only with --yes; [--node <id>] [--json])',
-      scopedFlags: [
-        {
-          spec: '--scope <key>',
-          description: 'Limit the reset to one scope (omit to delete every scope; requires --yes)',
-        },
-        {
-          spec: '--node <id>',
-          description:
-            'Limit the reset to one node in the selected scope, or every scope with --yes when --scope is omitted',
-        },
-        {
-          spec: '--yes',
-          description: 'Confirm cross-scope reset; refused without --scope or --yes',
-        },
-      ],
-    },
+    operationEntry(
+      'nodeSessionReset',
+      "Delete a workflow's persisted per-node sessions, so its nodes start fresh: in one scope\n(--scope), or in every scope (--all-scopes); --node narrows it to one node\nA refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }"
+    ),
     operationEntry(
       'rulingRecord',
       'Record a ruling on an item: a decision made without a question. Every later read of the\nitem shows it with the answers; lists the starts already waiting on the item that will run\nwithout it, with how to stop each. Admin only\nA refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }'

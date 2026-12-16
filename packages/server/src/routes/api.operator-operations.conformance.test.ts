@@ -40,6 +40,7 @@ const REFUSAL_STATUS = {
   not_retryable: 409,
   refused_again: 409,
   unknown_run: 404,
+  unknown_scope: 404,
   unknown_project: 404,
   unknown_item: 404,
   unknown_ruling: 404,
@@ -57,6 +58,9 @@ const REFUSAL_STATUS = {
   no_run: 409,
   several_runs: 409,
   not_running: 409,
+  nothing_stalled: 409,
+  unreadable_attention: 409,
+  stalls_changed: 409,
   starting: 409,
   no_owner_answered: 409,
   sub_run: 409,
@@ -118,6 +122,12 @@ const REFUSAL_STATUS = {
   not_held: 409,
   nothing_to_withdraw: 409,
   store_unreadable: 409,
+  unknown_branch: 404,
+  branch_ambiguous: 409,
+  not_a_worktree: 400,
+  completion_blocked: 409,
+  not_removable: 409,
+  removal_incomplete: 500,
 };
 
 let operatorDeps: OperatorDeps | undefined;

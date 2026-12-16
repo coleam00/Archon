@@ -77,4 +77,32 @@ export const isolationDeclarations = declareOperations({
       failure: 'Failed to clean up merged worktrees',
     },
   },
+  isolationComplete: {
+    resource: 'isolation',
+    action: 'complete',
+    // Worktree removal has no starter: only the operator or an admin removes a branch's work.
+    permission: 'admin',
+    cli: {
+      input: {
+        branch: {
+          kind: 'string',
+          required: true,
+          value: '<name>',
+          description:
+            'The branch whose worktree and local branch to remove; its remote branch is kept',
+        },
+        force: {
+          kind: 'boolean',
+          description:
+            'Remove even when the completion checks or a holder refuse it (uncommitted work, a run,\nan open PR, unpushed or unique commits); ownership checks still apply',
+        },
+      },
+      noProjectScope: "this command: it finds the branch among every project's worktrees.",
+    },
+    http: {
+      method: 'post',
+      summary: "Remove a branch's worktree and local branch, keeping its remote branch",
+      failure: 'Failed to complete the branch',
+    },
+  },
 });
