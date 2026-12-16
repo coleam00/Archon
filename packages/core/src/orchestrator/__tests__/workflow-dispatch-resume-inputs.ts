@@ -86,9 +86,11 @@ export function registerResumeInputTests(fixture: ReturnType<typeof setupRouting
     const platform = makePlatform();
     await fixture.dispatchRefusedResume(platform, { stlye: 'terse' });
 
-    const sent = platform.sendMessage.mock.calls.map(c => String(c[1])).join('\n');
-    expect(sent).toContain('raced-run-1');
-    expect(sent).toContain('stlye');
+    // The refusal is the last message; the ignored-inputs notice before it also names the key.
+    const refusal = String(platform.sendMessage.mock.calls.at(-1)?.[1]);
+    expect(refusal).toContain('raced-run-1');
+    expect(refusal).toContain('Also note:');
+    expect(refusal).toContain("does not declare input 'stlye'");
     expect(mockLaunchRun).not.toHaveBeenCalled();
   });
 

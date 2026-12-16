@@ -11,6 +11,7 @@ import {
   mockExecuteWorkflow,
   mockFailPreparedRun,
   mockListResumableRunsByParentConversation,
+  mockDiscoverWorkflowsWithConfig,
   mockGetCodebase,
   mockGetOrCreateConversation,
   mockHandleCommand,
@@ -104,6 +105,11 @@ export function setupRoutingTests() {
     });
     mockGetCodebase.mockReturnValueOnce(Promise.resolve(makeCodebase()));
     mockListResumableRunsByParentConversation.mockReturnValueOnce(Promise.resolve([run]));
+    // The run's own definition requires `diff`, so the gate defers that error for the refusal.
+    mockDiscoverWorkflowsWithConfig.mockResolvedValueOnce({
+      workflows: [{ workflow: result.workflow.definition, source: 'project' }],
+      errors: [],
+    });
     const resume = resumeOperatorDeps(run);
     resume.continueRun.mockRejectedValueOnce(
       refusal ?? new WorkflowNotResumableError('raced-run-1', 'running')
