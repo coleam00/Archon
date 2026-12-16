@@ -137,6 +137,8 @@ export const runStartInputSchema = z
     from: z.string().min(1).optional(),
     base: z.string().min(1).optional(),
     noWorktree: z.boolean().optional(),
+    /** Run a folder project in a container (true) or on the host (false), over its config. */
+    container: z.boolean().optional(),
     adopt: z.string().min(1).optional(),
     supersedes: z.string().min(1).optional(),
     conversation: z.string().min(1).optional(),
@@ -150,10 +152,15 @@ export const runStartInputSchema = z
     const checkout = (['branch', 'from', 'base'] as const).filter(key => input[key] !== undefined);
     if (input.noWorktree && checkout.length > 0)
       refuse(`${checkout.join(', ')} names a worktree, which noWorktree runs without.`);
+    if (input.container && checkout.length > 0)
+      refuse(`${checkout.join(', ')} names a worktree, which a container run does not use.`);
     // Adoption takes the adopted run's checkout, so a checkout choice beside it would be dropped.
-    if (input.adopt !== undefined && (checkout.length > 0 || input.noWorktree))
+    if (
+      input.adopt !== undefined &&
+      (checkout.length > 0 || input.noWorktree || input.container !== undefined)
+    )
       refuse(
-        "adopt works in the adopted run's checkout; it takes no branch, from, base or noWorktree."
+        "adopt works in the adopted run's checkout; it takes no branch, from, base, noWorktree or container."
       );
   });
 export type RunStartInput = z.infer<typeof runStartInputSchema>;
@@ -294,6 +301,7 @@ function overridesOf(
       ? {}
       : { models: parseRunModelAssignments(modelAssignments(input.model)) }),
     ...(input.conversation === undefined ? {} : { conversation: input.conversation }),
+    ...(input.container === undefined ? {} : { container: input.container }),
   };
 }
 

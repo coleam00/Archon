@@ -1,7 +1,7 @@
 // @archon-test-isolated
 // @archon-test-windows
 import { setPlatformPolicies } from '@archon/core/platforms/registry';
-import { expect, spyOn, test } from 'bun:test';
+import { expect, mock, spyOn, test } from 'bun:test';
 import { mkdtemp, writeFile, readFile, realpath, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -31,6 +31,8 @@ import {
 } from '../test-support/trigger-store-fixture';
 import { registerFolder } from '@archon/core/handlers/clone';
 import { triggerCommand } from './trigger';
+
+const isolation = await import('@archon/isolation');
 
 // Triggered starts that run through the in-process engine: execution through supplied ports,
 // a start cancelled before it is prepared, input pass-through, pauses, run config layers and a
@@ -566,3 +568,124 @@ test('trigger execute accepts a start that ends at its own cancel node', async (
     restore();
   }
 }, 60_000);
+
+/**
+ * A container-configured folder start, drained: its preparation preflights Docker, and its
+ * execution hands the engine a container and removes that container once the run has ended.
+ * The Docker seam is stubbed, so nothing here starts a container.
+ */
+async function containerStart(preflight: () => Promise<void>) {
+  const root = tempRoots(await mkdtemp(join(tmpdir(), 'archon-trigger-container-')));
+  const project = join(await realpath(root), 'project');
+  const previousHome = process.env.ARCHON_HOME;
+  process.env.ARCHON_HOME = join(root, 'home');
+  registerBuiltinProviders();
+  setPlatformPolicies([]);
+  await writeTriggerProject(
+    project,
+    'name: boxed\ndescription: Container trigger\ncontainer:\n  enabled: true\nnodes:\n  - id: result\n    bash: echo done\n'
+  );
+  const host = await hostForTest();
+  await registerFolder(host.records.codebases, project, 'boxed');
+  const user = await host.records.users.findOrCreateUserByPlatformIdentity('cli', 'operator');
+  if (!user) throw new Error('Expected test identity');
+  const backend = {
+    prepare: mock(async () => ({
+      cwd: project,
+      envId: 'env-boxed',
+      execContext: { kind: 'container' as const, containerId: 'boxed' },
+    })),
+    destroy: mock(async () => undefined),
+  };
+  const spies = [
+    spyOn(isolation, 'dockerPreflight').mockImplementation(preflight),
+    spyOn(isolation, 'resolveFolderBackend').mockReturnValue(
+      backend as unknown as ReturnType<typeof isolation.resolveFolderBackend>
+    ),
+  ];
+  const restore = (): void => {
+    for (const spy of spies) spy.mockRestore();
+    if (previousHome === undefined) delete process.env.ARCHON_HOME;
+    else process.env.ARCHON_HOME = previousHome;
+  };
+  const receipt = acceptance(
+    {
+      bindingId: 'binding',
+      bindingRevision: '1',
+      hostId: 'host',
+      runAsUserId: user.id,
+      resource: 'boxed',
+      capacity: 1,
+      overlap: 'queue',
+      launch: { cwd: project, workflowName: 'boxed', inputs: {}, isolation: { kind: 'default' } },
+    },
+    'delivery'
+  );
+  await host.deps.store.acceptStartReceipt(receipt);
+  const admitted: string[] = [];
+  await drainResourceStartHost({
+    ...host,
+    hostId: 'host',
+    startAdmitted: async id => {
+      admitted.push(id);
+      return null;
+    },
+  }).catch(() => undefined);
+  return { host, backend, admitted, receiptId: receipt.receipt.id, restore };
+}
+
+test('a container-configured folder start runs in a container, removed once the run ends', async () => {
+  const { host, backend, admitted, restore } = await containerStart(async () => undefined);
+  try {
+    const [id] = admitted;
+    if (!id) throw new Error('Expected an admitted start');
+    const request = await host.deps.store.getResourceStartRequest(id);
+    expect(request?.launch.execution.isolation).toEqual({ kind: 'container' });
+    const submitted: Parameters<typeof host.engine.submit>[0][] = [];
+    const engine = {
+      resume: host.engine.resume.bind(host.engine),
+      subscribe: host.engine.subscribe.bind(host.engine),
+      watchAttention: host.engine.watchAttention.bind(host.engine),
+      // Stands in for the run: it ends, and the drain then settles its container.
+      submit: async (input: Parameters<typeof host.engine.submit>[0]) => {
+        submitted.push(input);
+        await host.deps.store.failWorkflowRun(id, 'ended', { pendingOnly: true });
+        return { success: false as const, workflowRunId: id, error: 'ended' };
+      },
+    };
+    await startAdmittedResourceStart({
+      host: { ...host, engine },
+      hostId: 'host',
+      requestId: id,
+      createPlatform: () => new HeadlessPlatform(),
+    });
+    expect(backend.prepare).toHaveBeenCalledTimes(1);
+    expect(submitted[0]?.options).toMatchObject({
+      execContext: { kind: 'container', containerId: 'boxed' },
+      container: { envId: 'env-boxed', writeBack: 'approve' },
+    });
+    expect(submitted[0]?.options?.worktreeEnvId).toBeUndefined();
+    expect(backend.destroy).toHaveBeenCalledWith('env-boxed');
+  } finally {
+    restore();
+  }
+});
+
+test('a container-configured folder start on a host without Docker is refused and admits nothing', async () => {
+  const { host, admitted, receiptId, restore } = await containerStart(async () => {
+    throw new isolation.IsolationFailure(
+      'docker_unreachable',
+      'Cannot connect to the Docker daemon.'
+    );
+  });
+  try {
+    expect(admitted).toEqual([]);
+    const [binding] = (await host.deps.store.getStartReceipt(receiptId))?.bindings ?? [];
+    expect(binding?.refusal).toMatchObject({
+      reason: 'container_unavailable',
+      problem: 'Cannot connect to the Docker daemon.',
+    });
+  } finally {
+    restore();
+  }
+});

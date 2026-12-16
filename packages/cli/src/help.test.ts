@@ -741,7 +741,7 @@ Commands:
                              Use <name> --full for one exact description
   workflow run <name> [msg]  Run a workflow with optional message
                              To start a stopped run again from its record, use 'workflow restart'
-  workflow run --workflow <name> --project <project> [--item <key>] [--message <text>] [--model <tier|@alias=model>]... [--config-from-run <run-id>] [--branch <name>] [--from <ref>] [--base <branch>] [--no-worktree] [--adopt <run-id>] [--supersedes <run-id>] [--conversation <id>] [--data-file <path|->] [--json]
+  workflow run --workflow <name> --project <project> [--item <key>] [--message <text>] [--model <tier|@alias=model>]... [--config-from-run <run-id>] [--branch <name>] [--from <ref>] [--base <branch>] [--no-worktree] [--container] [--adopt <run-id>] [--supersedes <run-id>] [--conversation <id>] [--data-file <path|->] [--json]
                              Start a run as the console, the API and chat do: recorded for this install's host,
                              which admits, queues or refuses it; the run starts in the background
                              Declared inputs and a config layer go in --data-file, as inputs and config

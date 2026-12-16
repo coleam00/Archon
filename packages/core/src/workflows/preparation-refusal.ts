@@ -6,6 +6,7 @@
  * it is cut to its first {@link PROBLEM_MAX_LENGTH} characters with a note of the full length.
  * `preparation_error` keeps only the stage, which `trigger fire` and older binaries read.
  */
+import { IsolationFailure } from '@archon/isolation';
 import { checkoutHeldBy, PromisedCheckoutError } from '@archon/isolation/types';
 import { NoDefaultProviderError } from '@archon/provider-contract';
 import { FileSettingError } from '@archon/workflows/pack-settings';
@@ -54,6 +55,12 @@ export function preparationRefusal(error: unknown, stage: PreparationStage) {
   if (error instanceof FileSettingError)
     return { refusal: 'file_setting_missing', fileSetting: error.fileSetting } as const;
   if (error instanceof NoDefaultProviderError) return { refusal: 'no_default_provider' } as const;
+  // The preflight's own text names why: the daemon it could not reach, or the image to build.
+  if (
+    error instanceof IsolationFailure &&
+    (error.kind === 'docker_unreachable' || error.kind === 'runner_image_missing')
+  )
+    return { refusal: 'container_unavailable', problem: storedProblem(error.message) } as const;
   // A binding that starts nothing stores its bare problem: the error's own text names a
   // binding, which a restart or an operator start does not have, and adds a period after it.
   if (error instanceof BindingStartsNothingError)

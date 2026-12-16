@@ -10950,6 +10950,7 @@ export interface components {
           | 'file_setting_missing'
           | 'workflow_unknown'
           | 'inputs_missing'
+          | 'container_unavailable'
           | 'run_as_user_failed'
           | 'run_configuration_failed'
           | 'launch_preparation_failed';
@@ -13641,6 +13642,7 @@ export interface components {
       from?: string;
       base?: string;
       noWorktree?: boolean;
+      container?: boolean;
       adopt?: string;
       supersedes?: string;
       conversation?: string;

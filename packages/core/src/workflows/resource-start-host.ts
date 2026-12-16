@@ -76,6 +76,7 @@ import {
 import { assertWorkflowRequirementsMet } from '@archon/workflows/utils/workflow-requirements';
 import { startConfiguration, startLaunchFields } from './start-configuration';
 import { unsealWorkflowRunConfig } from '../config/run-config';
+import { settleRunContainer } from './run-container';
 import type { Codebase } from '../schemas/codebase';
 import type { WorkflowHost } from './host-store';
 import { registerRepository } from '../handlers/clone';
@@ -90,10 +91,11 @@ import { rebuildReads, type RebuildReads } from './rebuild-reads';
 import { rebuildStart, startFile, type WaitingStart } from './waiting-start';
 import { createCodebaseChildResolver } from './child-isolation-resolver';
 import {
-  assertLaneStartable,
   assertWorktreeStart,
+  bindingIsolation,
   executionLane,
   executionLaneOptions,
+  type ExecutionLane,
   handoffIsolation,
 } from './resource-start-lanes';
 import {
@@ -155,30 +157,6 @@ async function assertBindingRequirements(
   assertWorkflowRequirementsMet(workflow, {
     githubConnected: Boolean(await host.deps.getUserGithubToken?.(intent.runAsUserId)),
   });
-}
-
-/** Reconcile the requested isolation with the workflow's pin and the project kind. */
-function resolveBindingIsolation(
-  requested: ResourceStartBindingIntent['launch']['isolation'],
-  workflow: ResolvedWorkflow,
-  codebase: Codebase
-): PreparedWorkflowLaunch['execution']['isolation'] {
-  const pinned = workflow.worktree?.enabled;
-  if (requested.kind === 'in-place' && pinned === true) {
-    throw new Error(`Workflow '${workflow.name}' requires worktree isolation.`);
-  }
-  if (requested.kind === 'worktree' && pinned === false) {
-    throw new Error(`Workflow '${workflow.name}' requires in-place execution.`);
-  }
-  const wantsWorktree =
-    requested.kind === 'worktree' ||
-    (requested.kind === 'default' && codebase.kind !== 'folder' && pinned !== false);
-  if (codebase.kind === 'folder' && (wantsWorktree || pinned === true)) {
-    throw new Error(`Folder project '${codebase.name}' does not support worktree isolation.`);
-  }
-  return wantsWorktree
-    ? { ...(requested.kind === 'worktree' ? requested : {}), kind: 'worktree' }
-    : { kind: 'in-place' };
 }
 
 function bindingRunMetadata(
@@ -259,9 +237,7 @@ async function prepareBinding(
       );
       lane = { prHeadOf: intent.checkoutPr };
     } else {
-      const isolation = resolveBindingIsolation(intent.launch.isolation, workflow, codebase);
-      await assertLaneStartable(isolation, codebase);
-      lane = { isolation };
+      lane = { isolation: await bindingIsolation(host, intent, workflow, codebase) };
     }
 
     source = await finalizeWorkflowSource(host.deps, source, { cwd, codebaseId: codebase.id });
@@ -303,7 +279,7 @@ async function prepareBinding(
           ),
           ...started.metadata,
         },
-        ...(isolation.kind === 'in-place' ? { working_path: cwd } : {}),
+        ...(isolation.kind === 'worktree' ? {} : { working_path: cwd }),
       },
       execution: { cwd, conversationId: started.conversationId, isolation },
     };
@@ -829,6 +805,7 @@ export async function startAdmittedResourceStart(
   });
   let ownedExecutionClaim: string | null | undefined;
   let releaseGuard: (() => void) | undefined;
+  let container: ExecutionLane['container'];
   try {
     const { launch, run } = await loadAdmittedResourceStart(input);
     releaseGuard = input.guardOwnedRun?.({
@@ -838,9 +815,16 @@ export async function startAdmittedResourceStart(
     });
     let submission: WorkflowEngineSubmitInput;
     try {
-      submission = await prepareAdmittedResourceSubmission(input, { launch, run }, claim => {
-        ownedExecutionClaim = claim;
-      });
+      submission = await prepareAdmittedResourceSubmission(
+        input,
+        { launch, run },
+        claim => {
+          ownedExecutionClaim = claim;
+        },
+        created => {
+          container = created;
+        }
+      );
     } catch (error) {
       if (error instanceof TerminalStatusWriteError || liveOwner.isStopRequested()) throw error;
       const message = error instanceof Error ? error.message : String(error);
@@ -857,6 +841,8 @@ export async function startAdmittedResourceStart(
     }
     return await host.engine.submit(submission);
   } finally {
+    // Once the run settled or preparation failed it; a paused run keeps it for `workflow resume`.
+    if (container) await settleRunContainer(host, runId, container);
     releaseGuard?.();
     await liveOwner.close().catch((error: unknown) => {
       log.error({ err: error as Error, runId }, 'resource_start.live_owner_close_failed');
@@ -867,7 +853,8 @@ export async function startAdmittedResourceStart(
 async function prepareAdmittedResourceSubmission(
   input: StartAdmittedResourceStartInput,
   { launch, run }: Awaited<ReturnType<typeof loadAdmittedResourceStart>>,
-  onExecutionClaimed: (claim: string | null) => void
+  onExecutionClaimed: (claim: string | null) => void,
+  onContainer: (container: NonNullable<ExecutionLane['container']>) => void
 ): Promise<WorkflowEngineSubmitInput> {
   const { host } = input;
   const frozen = await resolveContinuationWorkflow(host.deps, run, launch.execution.cwd);
@@ -908,6 +895,7 @@ async function prepareAdmittedResourceSubmission(
     platformType: platform.getPlatformType(),
     setupExecutor: createRunWorktreeSetupExecutor(host.deps, run, preparedAiConfiguration.config),
   });
+  if (execution.container) onContainer(execution.container);
   if (run.conversation_id)
     await host.records.conversations.updateConversation(run.conversation_id, {
       cwd: execution.cwd,
@@ -929,7 +917,7 @@ async function prepareAdmittedResourceSubmission(
       preparedAiConfiguration,
       codebaseId: codebase.id,
       baseBranch,
-      ...executionLaneOptions(execution),
+      ...executionLaneOptions(execution, frozen.workflow),
       // A hand-off lane too: it keeps the handed-on checkout and proposes against the base.
       ...(baseOverride ? { baseOverride } : {}),
       resolveChildIsolation: createCodebaseChildResolver(
