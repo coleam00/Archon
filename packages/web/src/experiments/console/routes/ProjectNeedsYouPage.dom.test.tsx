@@ -8,7 +8,13 @@ import { afterEach, expect, test } from 'bun:test';
 import { act } from 'react';
 import { Link, MemoryRouter, Route, Routes } from 'react-router';
 import { installDom } from '../factory/test-dom.test-helpers';
-import type { AttentionEntry, ItemAsk, StoppedEntry } from '../primitives/run';
+import type {
+  AttentionEntry,
+  ItemAsk,
+  RefusedStartEntry,
+  RunFailedEntry,
+  StoppedEntry,
+} from '../primitives/run';
 import { invalidate, set } from '../store/cache';
 import { K } from '../store/keys';
 
@@ -269,81 +275,82 @@ test("moving to another project's tab leaves the asks answered here behind", asy
   }
 });
 
-/** A stopped item on `key`, and what its stop recorded. */
+/** A stopped item on `key`, with the lines the server sent for it. */
 function stopped(
   runId: string,
   key: string,
-  stop: Partial<StoppedEntry['stop']> & { workflow: string; outcome?: string }
+  workflow: string,
+  lines: string[],
+  restartable = false
 ): StoppedEntry {
-  const { workflow, outcome = null, ...facts } = stop;
   return {
     ref: `stopped:${runId}`,
     kind: 'stopped',
     project: { key: 'acme/web', codebaseId: 'web', name: 'web' },
     item: { id: `id-${key}`, projectKey: 'acme/web', key },
     pausedAt: null,
-    stop: {
-      stoppedIn: { runId, workflow, outcome },
-      summary: null,
-      checkout: '/work/web',
-      ...facts,
-    },
+    lines,
+    stoppedIn: { runId, workflow },
+    restartable,
   };
 }
 
-const failed = stopped('run-1', 'issue-198', {
-  workflow: 'stage-build',
-  failed: { error: 'provider stream ended before settled' },
-});
-const refused = stopped('run-2', 'issue-300', {
-  workflow: 'link',
-  outcome: 'waiting',
-  refused: [
-    {
-      receiptId: 'receipt-1',
-      bindingId: 'b-1',
-      workflow: 'attend',
-      reason: 'launch_preparation_failed',
-      refusedAt: '2026-12-01T10:00:00.000Z',
-      binding: {
-        file: '/home/triggers/attend.json',
-        reason: "workflow 'attend' is not in this project",
-        fix: 'archon trigger remove b-1',
-      },
-    },
-    {
-      receiptId: 'receipt-1',
-      bindingId: 'b-3',
-      workflow: 'notify',
-      reason: 'checkout_refused',
-      refusedAt: '2026-12-01T10:00:00.000Z',
-    },
+/** A failed run no stop shows, with the lines the server sent for it. */
+function runFailed(
+  runId: string,
+  workflow: string,
+  resumable: boolean,
+  lines: string[],
+  restart: RunFailedEntry['restart'] = 'record'
+): RunFailedEntry {
+  return {
+    ref: `run-failed:${runId}`,
+    kind: 'run_failed',
+    project: { key: 'acme/web', codebaseId: 'web', name: 'web' },
+    item: { id: `id-${runId}`, projectKey: 'acme/web', key: 'issue-302' },
+    pausedAt: null,
+    lines,
+    failedIn: { runId, workflow },
+    resumable,
+    restart,
+  };
+}
+
+// The CLI's own lines (`attentionItemWithoutRunLines`), as the server sends them.
+const failed = stopped(
+  'run-1',
+  'issue-198',
+  'stage-build',
+  [
+    'stage-build failed: provider stream ended before settled',
+    'start it again from its record, which closes this: archon workflow restart --run run-1',
   ],
-  handOffIncomplete: [
-    {
-      file: '/home/triggers/broken.json',
-      reason: 'not readable JSON',
-      fix: 'fix the JSON in /home/triggers/broken.json or delete it',
-    },
-  ],
-});
-const unfollowed = stopped('run-3', 'issue-301', { workflow: 'split', outcome: 'waiting' });
-const limited = stopped('run-4', "it's", {
-  workflow: 'review',
-  outcome: 'findings',
-  limit: { name: 'fixes', starts: 2, granted: 1, used: 3, bindingId: 'b-2', workflow: 'fix' },
-});
-const unknown = stopped('run-5', 'issue-302', {
-  workflow: 'land',
-  failed: { error: 'connection lost', outcomeUnknown: ['merge'] },
-});
+  true
+);
+const refused = stopped('run-2', 'issue-300', 'link', [
+  "link ended as 'waiting'; a start it caused was refused",
+  'the start of attend (binding b-1) was refused before launch at 2026-12-01T10:00:00.000Z: no default AI provider is set',
+  'set one: archon ai default <provider>',
+  'once that is fixed, start it again from its recorded start: archon trigger retry --receipt receipt-1 (a start a run caused starts again only while its trigger file is unchanged since the refusal)',
+  'see the refusal: archon trigger inspect receipt-1',
+]);
+const unfollowed = stopped('run-3', 'issue-301', 'split', [
+  "split ended as 'waiting'; no step followed it",
+]);
+const limited = stopped('run-4', "it's", 'review', [
+  "review ended as 'findings'; its start of fix was refused at start limit 'fixes': 3 of 3 starts used",
+]);
+const unknown = stopped('run-5', 'issue-302', 'land', [
+  'land failed: connection lost',
+  'the outcome of merge is unknown, so nothing continues it by itself',
+]);
 
 const entryLines = (root: HTMLElement, ref: string): string[] =>
   [...root.querySelectorAll(`[data-attention-entry="${ref}"] p`)].map(
     line => line.textContent ?? ''
   );
 
-test('a stopped item says why, links its run and gives what moves it on, and counts', async () => {
+test("a stopped item prints the server's lines as they came, links its run, and counts", async () => {
   const root = await mount('/console/p/web/needs-you', undefined, [
     failed,
     refused,
@@ -351,133 +358,55 @@ test('a stopped item says why, links its run and gives what moves it on, and cou
     limited,
     unknown,
   ]);
-  const card = (entry: StoppedEntry) => root.querySelector(`[data-attention-entry="${entry.ref}"]`);
-  // The next stage, or the end of the item, each in the item's own project.
-  const step = (key: string, workflow = '<workflow>') => [
-    `archon workflow run ${workflow} --item '${key}' --cwd '/work/web'`,
-    `archon workflow end --item '${key}' --cwd '/work/web' -- <reason>`,
-  ];
-  for (const [entry, why, commands] of [
-    [failed, 'provider stream ended before settled', ['archon workflow run --supersedes run-1']],
-    [
-      refused,
-      "the start of attend was refused (/home/triggers/attend.json: workflow 'attend' is not in this project)",
-      [
-        'archon trigger inspect receipt-1',
-        'archon trigger remove b-1',
-        'fix the JSON in /home/triggers/broken.json or delete it',
-        ...step('issue-300'),
-      ],
-    ],
-    [unfollowed, 'nothing followed', step('issue-301')],
-    [limited, "refused at start limit 'fixes' (3 of 3 starts used)", step("it'\\''s", "'fix'")],
-    // Only a resume or an abandon closes it, on the run's page.
-    [unknown, 'resume or abandon it on its page', []],
-  ] as const) {
-    const { runId } = entry.stop.stoppedIn;
-    expect(card(entry)?.textContent).toContain(why);
-    expect(card(entry)?.querySelector('a')?.getAttribute('href')).toBe(`/console/p/web/r/${runId}`);
-    expect([...(card(entry)?.querySelectorAll('code') ?? [])].map(c => c.textContent)).toEqual([
-      ...commands,
-    ]);
+  for (const entry of [failed, refused, unfollowed, limited, unknown]) {
+    const card = root.querySelector(`[data-attention-entry="${entry.ref}"]`);
+    expect(entryLines(root, entry.ref)).toEqual(entry.lines);
+    expect(card?.querySelector('a')?.getAttribute('href')).toBe(
+      `/console/p/web/r/${entry.stoppedIn.runId}`
+    );
   }
-  // A file that does not read may have bound the run's end: a start may be missing.
-  expect(card(refused)?.textContent).toContain(
-    'its hand-off may be incomplete: /home/triggers/broken.json does not read (not readable JSON)'
+  expect(root.querySelector(`[data-attention-entry="${failed.ref}"]`)?.textContent).toContain(
+    '#198'
   );
-  expect(card(failed)?.textContent).toContain('#198');
+  // Only the stop whose text offers a restart from its record has the button.
+  for (const entry of [failed, refused, unfollowed, limited, unknown])
+    expect(
+      [...root.querySelectorAll(`[data-attention-entry="${entry.ref}"] button`)].map(
+        button => button.textContent
+      )
+    ).toEqual(entry === failed ? ['Restart'] : []);
   // The badge counts what the tab draws: two asks and five stops.
   expect(root.querySelector('[data-needs-count]')?.textContent).toBe('7');
   expect(root.querySelector('[role="status"]')?.textContent).toMatch(/^7\b/);
 });
 
-test('a failed run that observes its item says why, offers resume and abandon, and links the run', async () => {
-  const {
-    stop: _stop,
-    kind: _kind,
-    ...facts
-  } = stopped('run-4', 'issue-302', { workflow: 'inspect' });
-  const root = await mount('/console/p/web/needs-you', undefined, [
-    {
-      ...facts,
-      ref: 'run-failed:run-4',
-      kind: 'run_failed',
-      failure: {
-        failedIn: { runId: 'run-4', workflow: 'inspect' },
-        failed: { error: "Bash node 'review' failed: the provider refused the request" },
-        restart: 'record',
-        resumable: true,
-      },
-    },
+test("a failed run prints the server's lines, links the run and offers what the engine accepts", async () => {
+  const resumable = runFailed('run-6', 'inspect', true, [
+    "inspect failed: Bash node 'review' failed: the provider refused the request",
+    'no stop on the item shows this failure, and no other step on it clears it',
+    'to clear this, start it again from its record: archon workflow restart --run run-6',
   ]);
-  const card = root.querySelector('[data-attention-entry="run-failed:run-4"]');
-  expect(card?.textContent).toContain('Run failed');
-  expect(card?.textContent).toContain(
-    "inspect failed: Bash node 'review' failed: the provider refused the request"
+  // A run on a pull request's head: its restart is from its binding, which no button takes.
+  const retired = runFailed(
+    'run-7',
+    'review',
+    false,
+    ['review failed: launch failed before the first node'],
+    'binding'
   );
-  expect(card?.textContent).toContain('No stop on the item shows this failure');
-  expect([...(card?.querySelectorAll('button') ?? [])].map(button => button.textContent)).toEqual([
-    'Resume',
-    'Abandon',
-  ]);
-  expect([...(card?.querySelectorAll('code') ?? [])].map(code => code.textContent)).toEqual([
-    'archon workflow run --supersedes run-4',
-  ]);
-  expect(card?.querySelector('a')?.getAttribute('href')).toContain('run-4');
-});
-
-test("a launch failure on a pull request's head offers only what the engine accepts", async () => {
-  const {
-    stop: _stop,
-    kind: _kind,
-    ...facts
-  } = stopped('run-6', 'issue-304', { workflow: 'review' });
-  const root = await mount('/console/p/web/needs-you', undefined, [
-    {
-      ...facts,
-      ref: 'run-failed:run-6',
-      kind: 'run_failed',
-      failure: {
-        failedIn: { runId: 'run-6', workflow: 'review' },
-        failed: { error: 'launch failed before the first node' },
-        restart: 'binding',
-        resumable: false,
-      },
-    },
-  ]);
-  const card = root.querySelector('[data-attention-entry="run-failed:run-6"]');
-  expect(card?.textContent).toContain('a new event its binding matches');
-  expect([...(card?.querySelectorAll('button') ?? [])].map(button => button.textContent)).toEqual([
-    'Abandon',
-  ]);
-  expect(card?.querySelectorAll('code')).toHaveLength(0);
-});
-
-test('a failed run on no item says nothing else shows it', async () => {
-  const {
-    stop: _stop,
-    kind: _kind,
-    item: _item,
-    ...facts
-  } = stopped('run-5', 'issue-303', { workflow: 'nightly' });
-  const root = await mount('/console/p/web/needs-you', undefined, [
-    {
-      ...facts,
-      item: undefined,
-      ref: 'run-failed:run-5',
-      kind: 'run_failed',
-      failure: {
-        failedIn: { runId: 'run-5', workflow: 'nightly' },
-        failed: { error: "Script node 'sync' failed: exit 1" },
-        restart: 'record',
-        resumable: true,
-      },
-    },
-  ]);
-  const card = root.querySelector('[data-attention-entry="run-failed:run-5"]');
-  expect(card?.textContent).toContain("nightly failed: Script node 'sync' failed: exit 1");
-  expect(card?.textContent).toContain('It ran on no item');
-  expect(card?.textContent).not.toContain('No stop on the item');
+  const root = await mount('/console/p/web/needs-you', undefined, [resumable, retired]);
+  const buttons = (entry: RunFailedEntry) =>
+    [...(root.querySelectorAll(`[data-attention-entry="${entry.ref}"] button`) ?? [])].map(
+      button => button.textContent
+    );
+  for (const entry of [resumable, retired]) {
+    expect(entryLines(root, entry.ref)).toEqual(entry.lines);
+    expect(
+      root.querySelector(`[data-attention-entry="${entry.ref}"] a`)?.getAttribute('href')
+    ).toBe(`/console/p/web/r/${entry.failedIn.runId}`);
+  }
+  expect(buttons(resumable)).toEqual(['Resume', 'Restart', 'Abandon']);
+  expect(buttons(retired)).toEqual(['Abandon']);
 });
 
 test('the item filter applies to stopped items, and a stop alone is not nothing open', async () => {
@@ -672,3 +601,166 @@ test.each([
     }
   }
 );
+
+/**
+ * The project's list as the server sends it, holding the stop `failed` draws, so the page's
+ * read after the restart keeps the card and its feedback in view.
+ */
+const listedStop = {
+  runs: [],
+  items: [
+    {
+      kind: 'stopped',
+      ref: failed.ref,
+      project: failed.project,
+      item: failed.item,
+      priority: false,
+      revision: 1,
+      labels: {},
+      pausedAt: null,
+      stoppedIn: { runId: 'run-1', workflow: 'stage-build', outcome: null },
+      summary: null,
+      checkout: null,
+      failed: { error: 'provider stream ended before settled' },
+    },
+  ],
+  answerRefusals: {},
+  lines: { [failed.ref]: failed.lines },
+};
+
+/** Serve the restart route with `answer` and the attention read with `listed`. */
+function serveRestart(
+  answer: Response,
+  listed: object = listedStop
+): { posted: unknown[]; restore: () => void } {
+  const originalFetch = globalThis.fetch;
+  const posted: unknown[] = [];
+  globalThis.fetch = Object.assign(
+    async (input: RequestInfo | URL, init?: RequestInit) => {
+      const path = String(input);
+      if (path === '/api/run/restart') {
+        posted.push(JSON.parse(String(init?.body)));
+        return answer;
+      }
+      if (path.startsWith('/api/runs/attention')) return Response.json(listed);
+      return Response.json({});
+    },
+    { preconnect: originalFetch.preconnect }
+  );
+  return { posted, restore: () => (globalThis.fetch = originalFetch) };
+}
+
+const restartButton = (root: HTMLElement) =>
+  [...root.querySelectorAll(`[data-attention-entry="${failed.ref}"] button`)].find(
+    button => button.textContent === 'Restart'
+  );
+
+test("the Stopped card's Restart starts the run again from its record and links the new run", async () => {
+  const server = serveRestart(
+    Response.json({
+      runs: [
+        {
+          runId: 'run-1',
+          workflowName: 'stage-build',
+          receiptId: 'receipt-1',
+          newRunId: 'run-new-1',
+          start: { receiptId: 'receipt-1', outcome: 'matched', bindings: [] },
+        },
+      ],
+    })
+  );
+  try {
+    const root = await mount('/console/p/web/needs-you', [], [failed]);
+    await press(restartButton(root));
+    await settle();
+    expect(server.posted).toEqual([{ run: 'run-1' }]);
+    const card = root.querySelector(`[data-attention-entry="${failed.ref}"]`);
+    expect(card?.textContent).toContain('Restarted as run run-new-');
+    expect(
+      [...(card?.querySelectorAll('a') ?? [])].map(link => link.getAttribute('href'))
+    ).toContain('/console/r/run-new-1');
+    // One restart per card: a second click would start a second run.
+    expect(restartButton(root)).toBeUndefined();
+  } finally {
+    server.restore();
+  }
+});
+
+test("a refused restart shows the server's reason on the Stopped card", async () => {
+  const message = 'Run run-1 is a workflow: sub-run; restart its parent instead.';
+  const server = serveRestart(
+    Response.json({ error: message, refusal: { code: 'sub_run', message } }, { status: 409 })
+  );
+  try {
+    const root = await mount('/console/p/web/needs-you', [], [failed]);
+    await press(restartButton(root));
+    await settle();
+    expect(server.posted).toEqual([{ run: 'run-1' }]);
+    expect(root.querySelector(`[data-attention-entry="${failed.ref}"]`)?.textContent).toContain(
+      message
+    );
+  } finally {
+    server.restore();
+  }
+});
+
+test("a refused restart's card offers that restart again, shows its refusal, and another refused start's offers none", async () => {
+  const refusedStart = (receipt: string, restartOf: RefusedStartEntry['restartOf']) => ({
+    ref: `refused:${receipt}:restart`,
+    kind: 'refused_start' as const,
+    project: { key: 'acme/web', codebaseId: 'web', name: 'web' },
+    item: { id: 'id-issue-303', projectKey: 'acme/web', key: 'issue-303' },
+    pausedAt: null,
+    lines: ['the restart was refused'],
+    restartOf,
+  });
+  const restart = refusedStart('receipt-8', { runId: 'run-8', workflow: 'stage-build' });
+  const fired = refusedStart('receipt-9', undefined);
+  const message = 'The restart of run run-8 was refused. The cause: the workflow is gone';
+  // Refused again: the read after it lists the restart under its new receipt.
+  const again = {
+    kind: 'refused_start',
+    ref: 'refused:receipt-10:restart',
+    project: restart.project,
+    item: restart.item,
+    priority: false,
+    revision: 1,
+    labels: {},
+    pausedAt: null,
+    start: {
+      receiptId: 'receipt-10',
+      bindingId: 'restart',
+      hostId: null,
+      workflow: 'stage-build',
+      itemKey: 'issue-303',
+      reason: 'launch_preparation_failed',
+      reasonText: 'preparing its launch failed',
+      restartOf: 'run-8',
+      retryable: false,
+    },
+  };
+  const server = serveRestart(
+    Response.json({ error: message, refusal: { code: 'refused', message } }, { status: 409 }),
+    { runs: [], items: [again], answerRefusals: {}, lines: { [again.ref]: restart.lines } }
+  );
+  try {
+    const root = await mount('/console/p/web/needs-you', [], [restart, fired]);
+    const buttons = (ref: string) => [
+      ...root.querySelectorAll(`[data-attention-entry="${ref}"] button`),
+    ];
+    expect(buttons(fired.ref)).toEqual([]);
+    await press(buttons(restart.ref).find(button => button.textContent === 'Restart'));
+    await settle();
+    expect(server.posted).toEqual([{ run: 'run-8' }]);
+    // The next read lists it under the new receipt; the card keeps the refusal in view.
+    await act(async () => {
+      invalidate(K.projectAttention('web'));
+      await new Promise(resolve => setTimeout(resolve, 10));
+    });
+    expect(root.querySelector(`[data-attention-entry="${again.ref}"]`)?.textContent).toContain(
+      message
+    );
+  } finally {
+    server.restore();
+  }
+});

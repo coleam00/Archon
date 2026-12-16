@@ -27,7 +27,7 @@ import type { WorkflowEventRow } from '@archon/workflows/schemas/workflow-event'
 import { skipCauseSchema, runAttention } from '@archon/workflows/schemas/workflow-run';
 import type { WorkflowRun, RunAttention, SkipCause } from '@archon/workflows/schemas/workflow-run';
 import { RUN_GRAPH_METADATA_KEY, runGraphSchema } from '@archon/workflows/schemas/terminal-record';
-import { CLI_WORKFLOW_SURFACE, spellWorkflowCommand } from '@archon/workflows/deps';
+import { CLI_WORKFLOW_SURFACE, spellRunCommand } from '@archon/workflows/deps';
 import { buildLoopRounds, buildRunNodeStates } from '@archon/workflows/terminal-record';
 import type { LoopRoundNode } from '@archon/workflows/schemas/loop-rounds';
 import { getLog } from './workflow-shared';
@@ -476,10 +476,7 @@ function formatNodeDetails(node: NodeSummary): string[] {
     lines.push(`${label}: ${node.sessionIds.join(', ')}`);
   }
   if (node.blockedOnChildRunId !== undefined) {
-    const abandon = spellWorkflowCommand(
-      CLI_WORKFLOW_SURFACE,
-      `abandon ${node.blockedOnChildRunId}`
-    );
+    const abandon = spellRunCommand(CLI_WORKFLOW_SURFACE, 'abandon', node.blockedOnChildRunId);
     lines.push(`Abandon: ${abandon}`);
   }
   return lines;

@@ -65,8 +65,11 @@ export async function dispatchOrchestratorWorkflowOwned(target: DispatchTarget):
   await sendRunStartNotices(scope, workflow);
   if (await offerResumeChoice(scope, workflow, continuation)) return;
 
+  // The start selects its project in this turn, under the conversation's lock. A thread that
+  // names another project drops that project's checkout; every later checkout binding of the
+  // start is guarded by this project (`bindConversationCheckout`).
   const attachProject = (): Promise<void> =>
-    db.updateConversation(conversation.id, { codebase_id: codebase.id });
+    db.selectConversationProject(conversation.id, codebase.id, 'keep-same-project');
 
   if (executable.kind === 'continue') {
     await attachProject();

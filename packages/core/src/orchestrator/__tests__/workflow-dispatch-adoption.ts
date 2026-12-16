@@ -1,3 +1,4 @@
+import { unusedOperatorDeps } from '../../test/operator-deps';
 import { beforeEach, expect, mock, spyOn, test } from 'bun:test';
 import { makeTestResolvedWorkflow, makeTestWorkflowWithSource } from '@archon/workflows/test-utils';
 import { WORKFLOW_SOURCE_METADATA_KEY } from '@archon/workflows/schemas/workflow-run';
@@ -30,7 +31,8 @@ import {
   mockResolveWorkflowSourceRoot,
   mockUpdateWorkflowRun,
   mockStartRunLiveOwner,
-  mockUpdateConversation,
+  mockBindConversationCheckout,
+  mockGetConversationCheckoutFor,
   mockValidateAndResolveIsolation,
   operator,
   resetDispatchMocks,
@@ -106,6 +108,7 @@ export function setupRoutingTests() {
     if (at === 'owner') mockStartRunLiveOwner.mockRejectedValueOnce(lost);
     else mockHydrateResumableRun.mockRejectedValueOnce(lost);
     await handleMessage(platform, 'conv-1', '/workflow run test-workflow', {
+      operatorDeps: unusedOperatorDeps,
       actor: operator,
       ...(workflowInputs ? { workflowInputs } : {}),
     });
@@ -127,7 +130,10 @@ export function registerAdoptionTests(fixture: ReturnType<typeof setupRoutingTes
     );
     mockFailPreparedRun.mockRejectedValueOnce(new Error('database write unavailable'));
     const platform = makePlatform();
-    await handleMessage(platform, 'conv-1', '/workflow run test-workflow', { actor: operator });
+    await handleMessage(platform, 'conv-1', '/workflow run test-workflow', {
+      operatorDeps: unusedOperatorDeps,
+      actor: operator,
+    });
     expect(mockFailPreparedRun).toHaveBeenCalledTimes(1);
     expect(mockExecuteWorkflow).not.toHaveBeenCalled();
     expect(mockCloseRunLiveOwner).toHaveBeenCalledTimes(1);
@@ -141,7 +147,10 @@ export function registerAdoptionTests(fixture: ReturnType<typeof setupRoutingTes
     mockHandleCommand.mockReturnValueOnce(Promise.resolve(fixture.makeWorkflowResult()));
 
     const platform = makePlatform();
-    await handleMessage(platform, 'conv-1', '/workflow run test-workflow', { actor: operator });
+    await handleMessage(platform, 'conv-1', '/workflow run test-workflow', {
+      operatorDeps: unusedOperatorDeps,
+      actor: operator,
+    });
 
     expect(mockExecuteWorkflow).toHaveBeenCalled();
     expect(mockLaunchRun).toHaveBeenCalledTimes(1);
@@ -180,6 +189,7 @@ export function registerAdoptionTests(fixture: ReturnType<typeof setupRoutingTes
 
     const platform = makePlatform();
     await handleMessage(platform, 'conv-1', '/workflow run test-workflow', {
+      operatorDeps: unusedOperatorDeps,
       actor: operator,
       workflowAdoptRunId: '11111111-1111-4111-8111-111111111111',
     });
@@ -204,7 +214,7 @@ export function registerAdoptionTests(fixture: ReturnType<typeof setupRoutingTes
     };
     expect(opts.adoptedFromRunId).toBe('11111111-1111-4111-8111-111111111111');
     expect(opts.continuationMode).toBe('adopt');
-    expect(mockUpdateConversation).toHaveBeenCalledWith('conv-1-db', {
+    expect(mockBindConversationCheckout).toHaveBeenCalledWith('conv-1-db', 'codebase-1', {
       cwd: '/wt/adopted',
       isolation_env_id: 'env-1',
     });
@@ -244,6 +254,7 @@ export function registerAdoptionTests(fixture: ReturnType<typeof setupRoutingTes
       });
       try {
         await handleMessage(makePlatform(), 'conv-1', '/workflow run test-workflow', {
+          operatorDeps: unusedOperatorDeps,
           actor: operator,
           workflowAdoptRunId: '11111111-1111-4111-8111-111111111111',
         });
@@ -280,6 +291,7 @@ export function registerAdoptionTests(fixture: ReturnType<typeof setupRoutingTes
       expect(launch.adoptedEnvironment?.metadata).toMatchObject({ adopted: true });
     });
     await handleMessage(makePlatform(), 'conv-1', '/workflow run test-workflow', {
+      operatorDeps: unusedOperatorDeps,
       actor: operator,
       workflowAdoptRunId: '11111111-1111-4111-8111-111111111111',
     });
@@ -343,6 +355,7 @@ export function registerAdoptionTests(fixture: ReturnType<typeof setupRoutingTes
       mockLogger.warn.mockClear();
       const platform = makePlatform();
       await handleMessage(platform, 'conv-1', '/workflow run test-workflow', {
+        operatorDeps: unusedOperatorDeps,
         actor: operator,
         workflowAdoptRunId: '11111111-1111-4111-8111-111111111111',
       });
@@ -377,6 +390,7 @@ export function registerAdoptionTests(fixture: ReturnType<typeof setupRoutingTes
 
     const platform = makePlatform();
     await handleMessage(platform, 'conv-1', '/workflow run test-workflow', {
+      operatorDeps: unusedOperatorDeps,
       actor: operator,
       workflowAdoptRunId: '11111111-1111-4111-8111-111111111111',
     });
@@ -398,8 +412,10 @@ export function registerAdoptionTests(fixture: ReturnType<typeof setupRoutingTes
   // checkout-branch adoption must neutralize the conversation's stale env and key
   // its reuse lookup with a unique per-dispatch workflow id.
   test('adopt checkout-branch ignores a stale isolation env and keys a unique worktree', async () => {
-    mockGetOrCreateConversation.mockReturnValueOnce(
-      Promise.resolve(makeDispatchConversation({ isolation_env_id: 'env-stale' }))
+    mockGetOrCreateConversation.mockReturnValueOnce(Promise.resolve(makeDispatchConversation()));
+    // The detached checkout read finds the thread bound, on the start's project, to a stale env.
+    mockGetConversationCheckoutFor.mockResolvedValueOnce(
+      makeDispatchConversation({ isolation_env_id: 'env-stale' })
     );
     mockGetCodebase.mockReturnValueOnce(Promise.resolve(makeCodebase()));
     mockHandleCommand.mockReturnValueOnce(
@@ -420,6 +436,7 @@ export function registerAdoptionTests(fixture: ReturnType<typeof setupRoutingTes
 
     const platform = makePlatform();
     await handleMessage(platform, 'conv-1', '/workflow run test-workflow', {
+      operatorDeps: unusedOperatorDeps,
       actor: operator,
       workflowAdoptRunId: '11111111-1111-4111-8111-111111111111',
     });
@@ -461,6 +478,7 @@ export function registerAdoptionTests(fixture: ReturnType<typeof setupRoutingTes
 
     const platform = makePlatform();
     await handleMessage(platform, 'conv-1', '/workflow run test-workflow', {
+      operatorDeps: unusedOperatorDeps,
       actor: operator,
       workflowAdoptRunId: '11111111-1111-4111-8111-111111111111',
     });
@@ -511,6 +529,7 @@ export function registerAdoptionTests(fixture: ReturnType<typeof setupRoutingTes
 
     const platform = makePlatform();
     await handleMessage(platform, 'conv-1', '/workflow run test-workflow', {
+      operatorDeps: unusedOperatorDeps,
       actor: operator,
       workflowAdoptRunId: '11111111-1111-4111-8111-111111111111',
     });
@@ -554,6 +573,7 @@ export function registerAdoptionTests(fixture: ReturnType<typeof setupRoutingTes
 
     const platform = makePlatform();
     await handleMessage(platform, 'conv-1', '/workflow run test-workflow', {
+      operatorDeps: unusedOperatorDeps,
       actor: operator,
       workflowAdoptRunId: '11111111-1111-4111-8111-111111111111',
     });
@@ -604,6 +624,7 @@ export function registerAdoptionTests(fixture: ReturnType<typeof setupRoutingTes
     );
     try {
       await handleMessage(makePlatform(), 'conv-1', '/workflow run test-workflow', {
+        operatorDeps: unusedOperatorDeps,
         actor: operator,
         workflowAdoptRunId: '11111111-1111-4111-8111-111111111111',
       });
@@ -708,6 +729,7 @@ export function registerAdoptionTests(fixture: ReturnType<typeof setupRoutingTes
 
     const platform = makePlatform();
     await handleMessage(platform, 'conv-1', '/workflow run test-workflow', {
+      operatorDeps: unusedOperatorDeps,
       actor: operator,
       workflowAdoptRunId: '11111111-1111-4111-8111-111111111111',
     });
@@ -739,6 +761,7 @@ export function registerAdoptionTests(fixture: ReturnType<typeof setupRoutingTes
 
     const platform = makePlatform();
     await handleMessage(platform, 'conv-1', '/workflow run test-workflow', {
+      operatorDeps: unusedOperatorDeps,
       actor: operator,
       workflowAdoptRunId: '11111111-1111-4111-8111-111111111111',
     });
@@ -803,6 +826,7 @@ export function registerAdoptionTests(fixture: ReturnType<typeof setupRoutingTes
 
     const offered = await offersResume(() =>
       handleMessage(makePlatform(), 'conv-1', '/workflow run test-workflow', {
+        operatorDeps: unusedOperatorDeps,
         actor: operator,
         ...(mode === 'adopt'
           ? { workflowAdoptRunId: target }
@@ -854,6 +878,7 @@ export function registerAdoptionTests(fixture: ReturnType<typeof setupRoutingTes
 
     const offered = await offersResume(() =>
       handleMessage(makePlatform(), 'conv-1', '/workflow run test-workflow', {
+        operatorDeps: unusedOperatorDeps,
         actor: operator,
         workflowAdoptRunId: COMPLETED_RUN_ID,
       })
@@ -895,6 +920,7 @@ export function registerAdoptionTests(fixture: ReturnType<typeof setupRoutingTes
 
       const offered = await offersResume(() =>
         handleMessage(makePlatform(), 'conv-1', '/workflow run test-workflow', {
+          operatorDeps: unusedOperatorDeps,
           actor: operator,
           ...(mode === 'adopt'
             ? { workflowAdoptRunId: failed.id }
@@ -934,6 +960,7 @@ export function registerAdoptionTests(fixture: ReturnType<typeof setupRoutingTes
     try {
       const platform = makePlatform();
       await handleMessage(platform, 'conv-1', '/workflow run test-workflow', {
+        operatorDeps: unusedOperatorDeps,
         actor: operator,
         workflowAdoptRunId: '11111111-1111-4111-8111-111111111111',
       });

@@ -648,9 +648,8 @@ describe('a pack graph', () => {
       { id: 'ts', script: 'console.log(1)', runtime: 'bun' },
       { id: 'ask', prompt: 'hi' },
       { id: 'cmd', command: 'review' },
-      { id: 'gate', approval: { message: 'ok?' } },
       { id: 'stop', cancel: 'done' },
-      { id: 'pause', depends_on: ['gate'], wait: { until: '2030-01-01T00:00:00Z' } },
+      { id: 'pause', depends_on: ['stop'], wait: { until: '2030-01-01T00:00:00Z' } },
       { id: 'child', depends_on: ['pause'], workflow: 'other' },
       {
         id: 'rounds',
@@ -667,7 +666,6 @@ describe('a pack graph', () => {
       ['ts', 'script'],
       ['ask', 'prompt'],
       ['cmd', 'command'],
-      ['gate', 'approval'],
       ['stop', 'cancel'],
       ['pause', 'wait'],
       ['child', 'workflow'],

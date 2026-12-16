@@ -10,7 +10,7 @@ import { TERMINAL_WORKFLOW_STATUSES, readSourceRelease } from '../schemas/workfl
 import { preparedWorkflowLaunchSchema } from '../schemas/resource-start';
 import type { WorkflowStoreHarness } from '../store-conformance';
 import {
-  approval,
+  pauseAtAttention,
   wait,
   schedule,
   failWithSchedule,
@@ -126,14 +126,7 @@ export function describeRunsAndClaimsConformance(getHarness: () => WorkflowStore
       });
     });
 
-    test.each([
-      'update',
-      'running-update',
-      'pending-update',
-      'complete',
-      'pause',
-      'resolve',
-    ] as const)(
+    test.each(['update', 'running-update', 'pending-update', 'complete'] as const)(
       '%s removes a key its patch sets to null and keeps the nulls inside a value',
       async writer => {
         const metadata = { cleared: 'set', kept: 'set' };
@@ -147,13 +140,7 @@ export function describeRunsAndClaimsConformance(getHarness: () => WorkflowStore
           expect(await store.updateWorkflowRunMetadataIfRunning(run.id, patch)).toBe(true);
         else if (writer === 'pending-update')
           expect(await store.updateWorkflowRunMetadataIfPending(run.id, patch)).toBe(true);
-        else if (writer === 'complete')
-          await store.completeWorkflowRun(run.id, { duration_ms: 1 }, patch);
-        else if (writer === 'pause') await store.pauseWorkflowRun(run.id, approval, patch);
-        else {
-          await store.pauseWorkflowRun(run.id, approval);
-          expect(await store.resolveApprovalGate(run.id, patch, [])).toEqual({ resolved: true });
-        }
+        else await store.completeWorkflowRun(run.id, { duration_ms: 1 }, patch);
         const stored = (await store.getWorkflowRun(run.id))?.metadata;
         expect(stored).not.toHaveProperty('cleared');
         expect(stored?.kept).toEqual({ inner: null });
@@ -172,7 +159,7 @@ export function describeRunsAndClaimsConformance(getHarness: () => WorkflowStore
       }
     );
 
-    test.each(['update', 'running-update', 'complete', 'pause', 'resolve'] as const)(
+    test.each(['update', 'running-update', 'complete'] as const)(
       '%s cannot erase or replace creation-only child provenance',
       async writer => {
         const parent = await create(store);
@@ -187,15 +174,7 @@ export function describeRunsAndClaimsConformance(getHarness: () => WorkflowStore
             if (writer === 'update') await store.updateWorkflowRun(child.id, { metadata });
             else if (writer === 'running-update')
               expect(await store.updateWorkflowRunMetadataIfRunning(child.id, metadata)).toBe(true);
-            else if (writer === 'complete')
-              await store.completeWorkflowRun(child.id, { duration_ms: 1 }, metadata);
-            else if (writer === 'pause') await store.pauseWorkflowRun(child.id, approval, metadata);
-            else {
-              await store.pauseWorkflowRun(child.id, approval);
-              expect(await store.resolveApprovalGate(child.id, metadata, [])).toEqual({
-                resolved: true,
-              });
-            }
+            else await store.completeWorkflowRun(child.id, { duration_ms: 1 }, metadata);
             expect((await store.getWorkflowRun(child.id))?.metadata).toMatchObject({
               parent_node_id: marker,
               unrelated: 'updated',
@@ -212,14 +191,15 @@ export function describeRunsAndClaimsConformance(getHarness: () => WorkflowStore
     test('resume audits a legacy metadata-only error and ignores empty errors', async () => {
       for (const error of ['legacy failure', '', null]) {
         const run = await running(store, { metadata: { error } });
-        await store.pauseWorkflowRun(run.id, approval);
+        await pauseAtAttention(store, run.id);
         await store.resumeWorkflowRun(run.id);
         const events = await store.listWorkflowEvents(run.id);
         expect(events.map(event => event.event_type)).toEqual([
+          'wait_started',
           ...(error ? ['workflow_resumed'] : []),
           'workflow_unpaused',
         ]);
-        if (error) expect(events[0]?.data).toEqual({ error });
+        if (error) expect(events[1]?.data).toEqual({ error });
         expect((await store.getWorkflowRun(run.id))?.metadata).not.toHaveProperty('error');
       }
     });
@@ -422,7 +402,7 @@ export function describeRunsAndClaimsConformance(getHarness: () => WorkflowStore
       expect(await store.persistWorkflowEventIfRunning(event)).toEqual({ persisted: false });
       await store.claimPendingWorkflowRun(run.id);
       expect(await store.persistWorkflowEventIfRunning(event)).toEqual({ persisted: true });
-      await store.pauseWorkflowRun(run.id, approval);
+      await pauseAtAttention(store, run.id);
       expect(await store.persistWorkflowEventIfRunning(event)).toEqual({ persisted: false });
       expect(await store.persistWorkflowEventIfRunning(event, { allowPaused: true })).toEqual({
         persisted: true,

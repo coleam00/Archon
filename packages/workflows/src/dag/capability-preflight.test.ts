@@ -9,7 +9,6 @@ import type {
   DagNode,
   AgentNode,
   LoopGroupNode,
-  GateNode,
   IncludeDirective,
   ResolvedWorkflow,
 } from '../schemas';
@@ -20,7 +19,6 @@ import { discoverWorkflows } from '../workflow-discovery';
 import { buildAiProfile } from '../model-validation';
 import { settlingProvider } from '../test-settling-provider';
 import { executeDagWorkflow } from '../dag-executor';
-import { collapseWorkflowScope } from '../include/workflow-scope';
 import { validateWorkflowResources } from '../validator';
 import {
   assertRunCapabilities,
@@ -121,15 +119,6 @@ describe('container preflight provider equivalence with dispatch', () => {
     },
     ...extra,
   });
-  const gate = (extra: Partial<GateNode> = {}): GateNode => ({
-    id: 'review',
-    kind: 'gate',
-    message: 'Approve?',
-    decisions: [{ id: 'approve' }, { id: 'reject', rework: { prompt: 'Revise', maxAttempts: 3 } }],
-    decisionsAuthored: false,
-    captureResponse: false,
-    ...extra,
-  });
   const cases: { name: string; node: DagNode; workflowProvider: string; provider: string }[] = [
     { name: 'workflow claude', node: agent(), workflowProvider: 'claude', provider: 'claude' },
     { name: 'workflow codex', node: agent(), workflowProvider: 'codex', provider: 'codex' },
@@ -199,31 +188,6 @@ describe('container preflight provider equivalence with dispatch', () => {
       workflowProvider: 'claude',
       provider: 'codex',
     },
-    {
-      name: 'gate rework',
-      node: gate({ provider: 'codex' }),
-      workflowProvider: 'claude',
-      provider: 'codex',
-    },
-    {
-      name: 'gate rework alias',
-      node: gate({ provider: 'codex', model: '@review' }),
-      workflowProvider: 'codex',
-      provider: 'claude',
-    },
-    {
-      // Discovery collapses the workflow's `provider:` onto the gate; the rework turn
-      // keeps it rather than falling back to the default assistant.
-      name: 'gate rework under a workflow provider',
-      node: collapseWorkflowScope({
-        name: 'equivalence',
-        description: '',
-        provider: 'codex',
-        nodes: [gate()],
-      }).nodes.find((n): n is GateNode => n.kind === 'gate')!,
-      workflowProvider: 'claude',
-      provider: 'codex',
-    },
   ];
 
   it.each(cases)('$name', async ({ node, workflowProvider, provider }) => {
@@ -245,24 +209,7 @@ describe('container preflight provider equivalence with dispatch', () => {
           getCapabilities: () => getProviderCapabilities(selected),
         });
       };
-      const workflowRun = makeWorkflowRun(
-        'equivalence',
-        node.kind === 'gate'
-          ? {
-              metadata: {
-                approval: {
-                  type: 'approval',
-                  nodeId: node.id,
-                  message: 'Approve?',
-                  onRejectPrompt: 'Revise',
-                  onRejectMaxAttempts: 3,
-                },
-                rejection_reason: 'Needs revision',
-                rejection_count: 1,
-              },
-            }
-          : {}
-      );
+      const workflowRun = makeWorkflowRun('equivalence');
       await executeDagWorkflow(
         dagOptions({
           deps,
@@ -296,10 +243,9 @@ describe('container preflight provider equivalence with dispatch', () => {
     }
   });
 
-  it('skips deterministic nodes and gates without rework, and leaves unknown providers to dispatch', () => {
+  it('skips deterministic nodes and leaves unknown providers to dispatch', () => {
     const nodes: DagNode[] = [
       { id: 'exec', kind: 'exec', runtime: 'sh', script: 'echo hi', provider: 'codex' },
-      gate({ provider: 'codex', decisions: [{ id: 'approve' }, { id: 'reject' }] }),
       agent({ provider: 'unknown-provider' }),
     ];
     expect(
@@ -442,17 +388,6 @@ describe('collectStrictSchemaViolations', () => {
       loop_group: { max_iterations: 1, nodes: [] },
     } as unknown as DagNode;
     const violations = collectStrictSchemaViolations(providerRegistry, [group], runStart('codex'));
-    expect(violations).toEqual([]);
-  });
-
-  it('skips gate nodes with output_format (inert)', () => {
-    const gate = {
-      id: 'gate',
-      kind: 'gate',
-      decisions: [{ rework: 'reassess' }],
-      output_format: looseSchema,
-    } as unknown as DagNode;
-    const violations = collectStrictSchemaViolations(providerRegistry, [gate], runStart('codex'));
     expect(violations).toEqual([]);
   });
 
@@ -1076,7 +1011,6 @@ describe('providerInvocation', () => {
   const authored: Record<Kind, unknown> = {
     agent: { id: 'agent', prompt: 'work' },
     exec: { id: 'exec', bash: 'echo' },
-    gate: { id: 'gate', approval: { message: 'ok?', on_reject: { prompt: 'fix it' } } },
     halt: { id: 'halt', cancel: 'stop' },
     wait: { id: 'wait', wait: { duration_ms: 10 } },
     loop: { id: 'loop', loop: { prompt: 'work', until_bash: 'true', max_iterations: 2 } },
@@ -1100,7 +1034,6 @@ describe('providerInvocation', () => {
     agent: 'invokes',
     loop: 'invokes',
     loop_group: 'group',
-    gate: 'gate_rework',
     exec: 'none',
     halt: 'none',
     wait: 'none',
@@ -1109,7 +1042,7 @@ describe('providerInvocation', () => {
     include: 'none',
   };
 
-  it('selects exactly agent, loop, loop_group and a gate with rework', () => {
+  it('selects exactly agent, loop and loop_group', () => {
     const classified = Object.fromEntries(
       Object.entries(authored).map(([kind, input]) => {
         const node = dagNodeSchema.parse(input);
@@ -1118,11 +1051,6 @@ describe('providerInvocation', () => {
       })
     );
     expect(classified).toEqual(expected);
-  });
-
-  it('gives a gate without rework no provider invocation', () => {
-    const gate = dagNodeSchema.parse({ id: 'gate', approval: { message: 'ok?' } });
-    expect(providerInvocation(gate)).toEqual({ kind: 'none' });
   });
 });
 
@@ -1289,13 +1217,6 @@ describe('assertRunCapabilities — a spend ceiling needs every provider to repo
     expect(() =>
       assert([{ id: 'maybe', prompt: 'p', provider: 'codex', when: "'a' == 'b'" }])
     ).toThrow("node 'maybe' runs on provider 'codex'");
-  });
-
-  it('refuses an approval gate whose rework turn runs on Codex', () => {
-    const gate = { id: 'review', approval: { message: 'ok?', on_reject: { prompt: 'fix it' } } };
-    expect(() => assert([gate], undefined, undefined, 'codex')).toThrow(
-      "node 'review' runs on provider 'codex'"
-    );
   });
 
   it('admits Codex under max_work_units alone, and Claude under max_spend_usd', () => {

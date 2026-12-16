@@ -64,10 +64,11 @@ export function useSettingsSave(
 }
 
 /**
- * A "Just me" update without the entries that are already stored as they are, or already unset:
- * a blank row may stand for a stored entry that is not valid, which the server reports removing. The server
- * refuses an entry whose provider is not installed, so sending an untouched one would block
- * the repair of another. The forms trim what they send, so the stored values compare trimmed.
+ * The entries of a tiers or aliases update that are not already stored as they are, or already
+ * unset. The server refuses a whole write when one entry's provider is not installed, so sending
+ * an untouched entry would block saving another, in either scope. A blank "Just me" row may
+ * stand for a stored entry that is not valid, which the server reports removing. The forms trim
+ * what they send, so the stored values compare trimmed.
  */
 export function changedEntries(
   update: Record<string, TierEntry | null | undefined>,

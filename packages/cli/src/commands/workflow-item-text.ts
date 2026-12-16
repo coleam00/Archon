@@ -3,8 +3,10 @@
  * and its refused starts, links, open questions, and answers with rulings, each oldest
  * first. Built from the same `ItemRead` that `--json` prints.
  */
-import type { RunStartOrigin, StartCause } from '@archon/workflows/schemas/resource-start';
+import { CLI_WORKFLOW_SURFACE, spellRunCommand } from '@archon/workflows/deps';
+import { startCauseText } from '@archon/workflows/schemas/start-origin-text';
 import { describeHolds } from '@archon/workflows/schemas/hold';
+import { waitAboutText } from '@archon/workflows/schemas/item-wait';
 import { describeRunLimit, fullRunLimit } from '@archon/workflows/schemas/run-limit';
 import type {
   ItemAnswer,
@@ -22,13 +24,28 @@ import type { ItemHeldStart, ItemPreparingStart } from '@archon/workflows/schema
 import { landingSourceText } from '@archon/workflows/item-landing';
 import { formatUsageReport } from '@archon/workflows/run-usage-format';
 import { handOffIncompleteLines } from '@archon/workflows/attention-text';
-import { prioritySourceText } from './workflow-priority';
+import type { ItemRunConfigView } from '@archon/workflows/schemas/item-run-config';
+import type { ItemPriority } from '@archon/workflows/schemas/item-priority';
 import { answererText, attentionItemLines } from './workflow-attention-text';
+
+/** How the CLI names where an item's priority comes from: `own`, `part_of <key>`, or both. */
+export function prioritySourceText(priority: ItemPriority): string {
+  return [
+    ...(priority.own ? ['own'] : []),
+    ...priority.inheritedFrom.map(item => `part_of ${item.key}`),
+  ].join(', ');
+}
 
 /** A recorded time to the minute, or the stored text when it does not parse. */
 function minute(at: string): string {
   const time = new Date(at);
   return Number.isNaN(time.getTime()) ? at : `${time.toISOString().slice(0, 16)}Z`;
+}
+
+/** The run config an item carries: its file, the keys it sets, and who set it when. */
+export function runConfigText(config: ItemRunConfigView): string {
+  const keys = config.keys.length === 0 ? 'no keys' : config.keys.join(', ');
+  return `${config.source.label} (${keys}), set ${minute(config.at)} via ${config.via}${answererText(config.by)}`;
 }
 
 /** What an answer chose and said, with who said it. */
@@ -68,27 +85,6 @@ function answerText(answer: Exclude<ItemAnswer, { kind: 'ruling' }>): string {
   }
 }
 
-function causeText(cause: StartCause | null): string {
-  if (cause === null) return '';
-  if (cause.kind === 'run_ended') return ` · after run ${cause.runId.slice(0, 8)} ended`;
-  if (cause.kind === 'run_failed') return ` · after run ${cause.runId.slice(0, 8)} failed`;
-  if (cause.kind === 'asks_settled')
-    return ` · after the asks of run ${cause.runId.slice(0, 8)} settled`;
-  if (cause.kind === 'run_fired')
-    return ` · fired by run ${cause.runId.slice(0, 8)}${cause.node === null ? '' : ` (${cause.node})`}`;
-  return ` · trigger ${cause.sourceInstanceId}`;
-}
-
-/**
- * Why a binding started a run, for a runs-list row with no message: the binding, then its
- * cause. A trigger named like its binding (pack-generated files) is not repeated.
- */
-export function startOriginText(origin: RunStartOrigin): string {
-  const { cause } = origin;
-  const named = cause?.kind === 'receipt' && cause.sourceInstanceId === origin.bindingId;
-  return `binding ${origin.bindingId}${named ? '' : causeText(cause)}`;
-}
-
 /**
  * The run a start is held behind. When that run's owner is gone, only an operator moves
  * it, so both actions are printed; the engine never ends it.
@@ -99,7 +95,7 @@ function heldBehindLines(verb: string, held: ItemHeldBehind): string[] {
   ];
   if (held.owner === 'unreachable')
     lines.push(
-      `            Run ${held.runId.slice(0, 8)} has lost its owner. Continue it with archon workflow resume ${held.runId}, or end it with archon workflow abandon ${held.runId}.`
+      `            Run ${held.runId.slice(0, 8)} has lost its owner. Continue it with ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'resume', held.runId)}, or end it with ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'abandon', held.runId)}.`
     );
   return lines;
 }
@@ -151,7 +147,7 @@ function runLines(run: ItemRun | WindowItemRun): string[] {
   const outcome = run.outcome === null ? '' : ` · authored outcome: ${run.outcome}`;
   const ended = run.completedAt === null ? '' : ` → ${minute(run.completedAt)}`;
   const lines = [
-    `  ${run.id.slice(0, 8)}  ${run.status.padEnd(9)}  ${run.workflow}${outcome}  ${minute(run.startedAt)}${ended}${causeText(run.cause)}`,
+    `  ${run.id.slice(0, 8)}  ${run.status.padEnd(9)}  ${run.workflow}${outcome}  ${minute(run.startedAt)}${ended}${run.cause === null ? '' : ` · ${startCauseText(run.cause)}`}`,
     ...spendLines(run.spend, 'run'),
   ];
   // A result can hold at a commit without being readable (a truncated untyped result).
@@ -184,7 +180,9 @@ function runStandingLines(run: ItemRun | WindowItemRun): string[] {
       )
     );
   if (run.handOffIncomplete)
-    lines.push(...handOffIncompleteLines(run.handOffIncomplete).map(line => `            ${line}`));
+    lines.push(
+      ...handOffIncompleteLines(run.id, run.handOffIncomplete).map(line => `            ${line}`)
+    );
   return lines;
 }
 
@@ -348,7 +346,7 @@ function waitLines(read: WindowItem): string[] {
   if (read.waits.length === 0) return ['  none'];
   return read.waits.map(
     wait =>
-      `  '${wait.event}' about ${wait.about}${wait.subject === null ? '' : ` on ${wait.subject.kind} ${String(wait.subject.number)}`}, since ${minute(wait.waitingSince)}, ${wait.overdue ? 'overdue since' : 'due'} ${minute(wait.deadline)} (left by ${wait.workflow} run ${wait.runId.slice(0, 8)})`
+      `  '${wait.event}' about ${waitAboutText(wait.about)}${wait.subject === null ? '' : ` on ${wait.subject.kind} ${String(wait.subject.number)}`}, since ${minute(wait.waitingSince)}, ${wait.overdue ? 'overdue since' : 'due'} ${minute(wait.deadline)} (left by ${wait.workflow} run ${wait.runId.slice(0, 8)})`
   );
 }
 
@@ -409,8 +407,8 @@ function dependsOnLines(read: WindowItem): string[] {
 }
 
 /**
- * The facts under the item's name: its end, its merge, its work order, what it depends on
- * and the branch it lands on.
+ * The facts under the item's name: its end, its merge, its work order, what it depends on,
+ * the branch it lands on and the run config it carries.
  */
 function itemFactLines(read: WindowItem): string[] {
   const lines: string[] = [];
@@ -426,10 +424,15 @@ function itemFactLines(read: WindowItem): string[] {
   lines.push(...workOrderLines(read), ...dependsOnLines(read));
   if (read.landing !== null)
     lines.push(`Lands on: ${read.landing.branch} (${landingSourceText(read.landing)})`);
+  if (read.runConfig !== null) lines.push(`Run config: ${runConfigText(read.runConfig)}`);
   if (read.priority !== null) lines.push(`Priority: ${prioritySourceText(read.priority)}`);
   if (read.holds.length > 0) lines.push(`Held: new starts wait for ${describeHolds(read.holds)}`);
   for (const report of read.degraded)
     if (report.reason === 'landing_unresolved') lines.push(`Lands on: unknown. ${report.message}`);
+    else if (report.reason === 'run_config_unreadable')
+      lines.push(
+        'Run config: unknown. Its record does not read, so a start on the item is refused; set it again with `archon workflow config`.'
+      );
   return lines;
 }
 

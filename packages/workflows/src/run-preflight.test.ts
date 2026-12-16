@@ -1106,24 +1106,6 @@ test('an unset default permits deterministic nodes and explicitly selected AI no
   expect(prepared.aiConfigurationSnapshot.assistant).toBeUndefined();
 });
 
-test('gate rework also requires its provider during preflight', async () => {
-  const { deps } = fixture();
-  deps.loadConfig.mockResolvedValue({ ...config, assistant: undefined });
-  const workflow = makeTestResolvedWorkflow({
-    name: 'gate-rework',
-    nodes: [
-      {
-        id: 'gate',
-        approval: { message: 'Review', on_reject: { prompt: 'revise', max_attempts: 1 } },
-      },
-    ],
-  });
-  await expect(prepareRunAiConfiguration(deps, workflow, '/project')).rejects.toThrow(
-    'No default provider'
-  );
-  expect(deps.getAgentProvider).not.toHaveBeenCalled();
-});
-
 test('an implicit built-in tier cannot choose a provider when the default is unset', async () => {
   const { deps } = fixture();
   deps.loadConfig.mockResolvedValue({ ...config, assistant: undefined });

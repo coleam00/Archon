@@ -5,11 +5,13 @@
  */
 import { realpathSync } from 'fs';
 import { resolve } from 'path';
-import { BUNDLED_VERSION, getPluginsPath } from '@archon/paths';
+import { BUNDLED_IS_BINARY, BUNDLED_VERSION, getPluginsPath } from '@archon/paths';
 import { getArchonConfigPath } from '@archon/paths/archon-paths';
+import { operatorDeclarations } from '@archon/core/operations/operator-declarations';
 import { attachmentCommands, attachmentUsage, isAttachmentVerb } from '../attachment-commands';
 import { type CliRouteContext, fail, isPathDirectory, printUsageFor } from './context';
 import { loadRoute, markDatabaseRouteLoaded, usesDatabaseStore } from './route-loader';
+import { operationUsage } from './operator-operations';
 import { readInstallUserAiPrefs } from '../utils/install-user-ai-prefs';
 import type { PackBindingsOptions } from '../commands/pack-target';
 import type { NativeScheduleOptions } from '../triggers/native-schedule';
@@ -178,9 +180,19 @@ export async function runState({
   );
 }
 
-export async function runHome({ subcommand, positionals, json }: CliRouteContext): Promise<number> {
+export async function runHome(ctx: CliRouteContext): Promise<number> {
+  const { subcommand, positionals, json } = ctx;
+  // Opens no store: the backup copies the SQLite file, and the store kind comes from the
+  // config and DATABASE_URL, so PostgreSQL and the file store get the backup's own refusal.
+  if (subcommand === 'backup-schedule')
+    return await (
+      await loadRoute(() => import('../commands/home-backup-schedule'), { providers: false })
+    ).homeBackupScheduleCommand(positionals.slice(2), ctx.values);
   if (subcommand !== 'status' || positionals[2] !== undefined)
-    return await fail(json, 'Usage: archon home status [--json]');
+    return await fail(
+      json,
+      'Usage: archon home <status|backup|backups|restore|backup-schedule> [--json]'
+    );
   const { homeStatusCommand } = await loadRoute(() => import('../commands/home-status'), {
     providers: false,
   });
@@ -299,56 +311,28 @@ export async function runTrigger({
   return status ?? 0;
 }
 
-export async function runHold({
-  subcommand,
-  values,
-  forgeTrustedEnv,
-  effectiveCwd,
-}: CliRouteContext): Promise<number> {
-  const { holdCommand } = await loadRoute(() => import('../commands/hold'), {
-    database: await usesDatabaseStore(),
-  });
-  const { spawnAdmitted } = await import('../commands/trigger');
-  const { createCliWorkflowHost } = await import('../utils/workflow-host');
-  // Lifting prepares the held starts and admits them, as `trigger drain` does.
-  const host = await createCliWorkflowHost({ forgeTrustedEnv });
-  const text = (name: string) => (typeof values[name] === 'string' ? values[name] : undefined);
-  return await holdCommand(
-    host,
-    subcommand,
-    {
-      json: values.json === true,
-      project: text('project'),
-      item: text('item'),
-      reason: text('reason'),
-      cwd: effectiveCwd,
-    },
-    (requestId, hostId) => spawnAdmitted(host, requestId, hostId)
-  );
-}
-
 export async function runUpdate({ values, forgeTrustedEnv }: CliRouteContext): Promise<number> {
   const { getArchonHome } = await import('@archon/paths');
-  const { resolveInstallKind } = await import('@archon/paths/install-kind');
-  const { parseUpdateFlags, runningCheckout, updateCommand } = await import('../commands/update');
-  const flags = parseUpdateFlags(values, getArchonHome());
-  // Read first: any other install kind is refused before the checkout or the store is read.
-  const installKind = resolveInstallKind();
-  if (installKind !== 'source')
-    return await updateCommand(values.json === true, flags, { installKind });
-  const checkout = runningCheckout();
-  return await updateCommand(values.json === true, flags, {
-    installKind,
-    checkout,
-    // The directory the CLI loaded its environment from (cli.ts), as a real path.
-    invokedFrom: realpathSync(process.cwd()),
-    connect: async () => {
+  const { updateFromCommandLine } = await import('../commands/update-entry');
+  return await updateFromCommandLine(
+    values,
+    getArchonHome(),
+    {
+      env: process.env,
+      // Real paths: the file a release update replaces, reached through any link to it, and
+      // the directory the CLI loaded its environment from (cli.ts).
+      execPath: realpathSync(process.execPath),
+      isBinary: BUNDLED_IS_BINARY,
+      version: BUNDLED_VERSION,
+      cwd: realpathSync(process.cwd()),
+    },
+    async archon => {
       const { connectUpdateDeps } = await loadRoute(() => import('../commands/update-deps'), {
         database: true,
       });
-      return connectUpdateDeps(checkout, forgeTrustedEnv);
-    },
-  });
+      return connectUpdateDeps(archon, forgeTrustedEnv);
+    }
+  );
 }
 
 export async function runVersion(): Promise<number> {
@@ -365,14 +349,26 @@ export async function runHelp({ positionals }: CliRouteContext): Promise<number>
   return 0;
 }
 
-export async function runChat({ positionals, json }: CliRouteContext): Promise<number> {
+export async function runChat({
+  positionals,
+  json,
+  cwd,
+  forgeTrustedEnv,
+}: CliRouteContext): Promise<number> {
   const chatMessage = positionals.slice(1).join(' ');
   if (json) return await fail(json, 'Chat does not support --json. Use archon chat <message>.');
   if (!chatMessage) return await fail(json, 'Usage: archon chat <message>');
-  const { chatCommand } = await loadRoute(() => import('../commands/chat'), {
-    database: true,
-  });
-  await chatCommand(chatMessage);
+  const [{ chatCommand }, { cliOperatorDeps }, { createCliWorkflowHost }] = await loadRoute(
+    () =>
+      Promise.all([
+        import('../commands/chat'),
+        import('../commands/operator-operations'),
+        import('../utils/workflow-host'),
+      ]),
+    { database: true }
+  );
+  const host = await createCliWorkflowHost();
+  await chatCommand(chatMessage, await cliOperatorDeps(host, cwd, forgeTrustedEnv));
   return 0;
 }
 
@@ -501,33 +497,24 @@ export async function runIsolation({
     );
     return await isolationCleanupScheduleCommand(positionals.slice(3), values);
   }
-  const { isolationListCommand, isolationCleanupCommand, isolationCleanupMergedCommand } =
-    await loadRoute(() => import('../commands/isolation'), { database: true });
-  switch (subcommand) {
-    case 'list':
-      await isolationListCommand();
-      return 0;
-
-    case 'cleanup': {
-      if (values.merged) {
-        return await isolationCleanupMergedCommand({
-          includeClosed: Boolean(values['include-closed']),
-          json: Boolean(json),
-        });
-      } else {
-        const days = parseInt(positionals[2] ?? '7', 10);
-        return await isolationCleanupCommand(days);
-      }
-    }
-
-    default: {
-      const problem =
-        subcommand === undefined
-          ? 'Missing isolation subcommand'
-          : `Unknown isolation subcommand: ${subcommand}`;
-      return await fail(json, `${problem}\nAvailable: list, cleanup`);
-    }
-  }
+  // `isolation list` and `isolation cleanup --days <n> | --merged` are operator operations,
+  // routed from their declarations before this; whatever reaches here selected none of them.
+  const { isolationList, isolationCleanupStale, isolationCleanupMerged } = operatorDeclarations;
+  const problem =
+    subcommand === 'cleanup'
+      ? 'Choose a cleanup: by age with --days <n>, or merged worktrees with --merged.'
+      : subcommand === undefined
+        ? 'Missing isolation subcommand'
+        : `Unknown isolation subcommand: ${subcommand}`;
+  return await fail(
+    json,
+    [
+      problem,
+      ...[isolationList, isolationCleanupStale, isolationCleanupMerged].map(({ cli }) =>
+        operationUsage(cli)
+      ),
+    ].join('\n')
+  );
 }
 
 export async function runValidate({

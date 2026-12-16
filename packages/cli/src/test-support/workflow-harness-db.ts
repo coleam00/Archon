@@ -24,6 +24,9 @@ mock.module('@archon/core/db/users', () => ({
 }));
 
 mock.module('@archon/core/db/conversations', () => ({
+  bindConversationCheckout: mock(async () => true),
+  getConversationCheckoutFor: mock(async () => null),
+  selectConversationProject: mock(() => Promise.resolve()),
   getOrCreateConversation: mock(() =>
     Promise.resolve({ id: 'conv-123', platform_type: 'cli', platform_conversation_id: 'cli-123' })
   ),
@@ -100,10 +103,13 @@ export function statusRuns(runs: unknown[]): {
   total: number;
   counts: typeof EMPTY_STATUS_COUNTS;
 } {
-  // A stored row always carries `metadata` and `completed_at`; hand-written fixture rows may
-  // leave them out, and the owner observation and the run's time line read them.
+  // A stored row always carries `metadata`, `completed_at` and `parent_run_id`; hand-written
+  // fixture rows may leave them out, and the owner observation, the run's time line and its
+  // answer lines (a sub-run's are by ref) read them.
   const full = runs.map(run =>
-    typeof run === 'object' && run !== null ? { metadata: {}, completed_at: null, ...run } : run
+    typeof run === 'object' && run !== null
+      ? { metadata: {}, completed_at: null, parent_run_id: null, ...run }
+      : run
   );
   return { runs: full, total: full.length, counts: EMPTY_STATUS_COUNTS };
 }
@@ -138,10 +144,6 @@ mock.module('@archon/core/db/workflows', () => ({
   findAdoptingRuns: mock(() => Promise.resolve([])),
   findWorkflowRunsByIdPrefix: mock(() => Promise.resolve([])),
   updateWorkflowRun: mock(() => Promise.resolve()),
-  // CAS gate resolvers (#2113) — approve/reject stamp the resolution here;
-  // resolveAndCancelApprovalGate atomically resolves+cancels terminal rejects.
-  resolveApprovalGate: mock(() => Promise.resolve({ resolved: true })),
-  resolveAndCancelApprovalGate: mock(() => Promise.resolve({ resolved: true })),
   listWorkflowRuns: mock(() => Promise.resolve([])),
   listDashboardRuns: mockListDashboardRuns,
   findOpenWorkRuns: mock(() => Promise.resolve([])),

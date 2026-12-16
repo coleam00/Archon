@@ -20,6 +20,7 @@ import { resolveGitHubHost, type GitHubHost } from '@archon/git';
 import * as db from '@archon/core/db/conversations';
 import * as userDb from '@archon/core/db/users';
 import { UserLookupFailedError, type RunActor } from '@archon/core/operations/run-authorization';
+import type { OperatorDeps } from '@archon/core/operations/operator-operations';
 import { parseAllowlist, type Allowlist } from '@archon/core/utils/allowlist';
 import { isCheckRunCompletedEvent, type WebhookEvent } from './types';
 import type { GitHubAdapterAuth, GitHubApi, GitHubApiCall } from './types';
@@ -59,6 +60,8 @@ export class GitHubAdapter implements IPlatformAdapter {
   private allowlist: Allowlist;
   private botMention: string;
   private lockManager: ConversationLocker;
+  /** What the operator operations read on the hosting server, for this adapter's chat turns. */
+  private readonly operatorDeps: OperatorDeps;
   /**
    * Ingest idempotency: drops repeat deliveries of one logical comment event
    * (dual repo+App subscriptions, LB double-forwards, redeliveries) before
@@ -73,6 +76,7 @@ export class GitHubAdapter implements IPlatformAdapter {
     auth: GitHubAdapterAuth,
     webhookSecret: string,
     lockManager: ConversationLocker,
+    operatorDeps: OperatorDeps,
     botMention?: string,
     options?: {
       retryDelayMs?: (attempt: number) => number;
@@ -87,6 +91,7 @@ export class GitHubAdapter implements IPlatformAdapter {
         : null;
     this.webhookSecret = webhookSecret;
     this.lockManager = lockManager;
+    this.operatorDeps = operatorDeps;
     this.botMention = botMention ?? 'Archon';
 
     // GitHub logins are case-insensitive.
@@ -451,6 +456,7 @@ export class GitHubAdapter implements IPlatformAdapter {
             threadContext,
             isolationHints,
             actor,
+            operatorDeps: this.operatorDeps,
           });
         } catch (error) {
           await this.reportFailure(conversationId, error, 'github.message_handling_error');

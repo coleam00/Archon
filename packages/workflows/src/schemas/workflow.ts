@@ -85,9 +85,9 @@ export const workflowContainerPolicySchema = z.object({
   enabled: z.boolean().optional(),
   /**
    * How a finished container run's overlay changes reach the live folder root:
-   *  - `approve` (default) — pause at an engine-level write-back gate presenting
-   *    the change summary; the run applies to the live root only on approval and
-   *    discards on rejection.
+   *  - `approve` (default) — pause at an engine-raised write-back attention wait
+   *    presenting the change summary; the run applies to the live root only when it
+   *    is answered `apply` and discards when answered `discard`.
    *  - `auto` — apply the overlay diff to the live root without pausing (logged).
    *    For unattended workflows that accept ungated write-back.
    * Only consulted for container runs; a no-op for in-place / worktree runs.
@@ -326,7 +326,7 @@ export const workflowResultContractSchema = z.strictObject({
    * The outcomes that finish the run's item: each one of the values `outcome` can take (the
    * enum's values, or `succeeded`/`failed` for a boolean). A top-level run on an item that
    * completes with one records an end on the item in the write that completes it, the same
-   * end `archon workflow end` records, whatever it starts and even when it leaves an ask or a
+   * end `archon item end` records, whatever it starts and even when it leaves an ask or a
    * wait (`itemFate`).
    */
   ends: z.array(z.string().min(1)).min(1).optional(),
@@ -546,25 +546,6 @@ export interface DeclaredWorkflowConfig {
   readonly effort?: EffortLevel;
 }
 
-/**
- * Where discovery read a workflow's text: an absolute file path, or the key of an
- * embedded bundled default (`BUNDLED_WORKFLOWS`) in a compiled binary. In-memory only:
- * no persisted shape carries it, and an API response carries only `relativePath`.
- */
-export type WorkflowOrigin = {
-  /**
-   * The file's path under its scope's workflows folder, with `/` separators:
-   * `deploy.yaml`, `team/sub.yaml`, or `<pack>/[<group>/]<workflow>/<file>.yaml`. A bundled
-   * workflow's is its bare file name. Its last segment is the file name discovery keys
-   * the workflow by: a higher scope's file of that name overrides it. The API reports it
-   * as a workflow's `filename`; it is never resolved to read or write the file.
-   */
-  readonly relativePath: string;
-} & (
-  | { readonly kind: 'file'; readonly path: string }
-  | { readonly kind: 'embedded'; readonly key: string }
-);
-
 /** A workflow definition paired with its discovery source. */
 export interface WorkflowWithSource {
   readonly workflow: ResolvedWorkflow;
@@ -577,16 +558,6 @@ export interface WorkflowWithSource {
   readonly parseWarnings?: readonly string[];
   /** What the author declared at workflow level, for display. @see DeclaredWorkflowConfig */
   readonly declared?: DeclaredWorkflowConfig;
-  /**
-   * Where discovery read this workflow. Discovery sets it on every workflow it loads;
-   * it is absent only on entries built by hand (tests, fixtures).
-   */
-  readonly origin?: WorkflowOrigin;
-  /**
-   * The file's own parsed definition: includes as written, commands and scripts as the
-   * author named them, no execution plan. Discovery sets it with `origin`.
-   */
-  readonly definition?: WorkflowDefinition;
 }
 
 /**

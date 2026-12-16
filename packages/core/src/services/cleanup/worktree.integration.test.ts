@@ -31,10 +31,16 @@ import {
 } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { removeTempTree, trackTempRoots } from '@archon/paths/test-utils';
-import { getGitCheckoutIdentity, readWorktreeLock, toRepoPath, toBranchName } from '@archon/git';
+import {
+  getGitCheckoutIdentity,
+  getWorktreeBase,
+  readWorktreeLock,
+  toRepoPath,
+  toBranchName,
+} from '@archon/git';
 import {
   IsolationResolver,
   WorktreeProvider,
@@ -71,7 +77,7 @@ const { NO_MERGE_REMOTE_REASON } = await import('./merge-verdict');
 /** The merged sweep on a checkout that exists: what it swept. */
 async function sweepMerged(
   ...args: Parameters<typeof cleanupMergedWorktrees>
-): Promise<import('./merged-sweep').CleanupOperationResult> {
+): Promise<import('./reports').CleanupOperationResult> {
   const outcome = await cleanupMergedWorktrees(...args);
   if (outcome.kind !== 'swept') throw new Error(`Expected a swept outcome, got ${outcome.kind}`);
   return outcome.result;
@@ -118,7 +124,11 @@ async function initRepo(path: string): Promise<void> {
 }
 
 /** Insert a run that uses `path`, as a run reusing the checkout would. */
-async function seedRunAt(path: string | null, status: string): Promise<string> {
+async function seedRunAt(
+  path: string | null,
+  status: string,
+  project: string | null = codebaseId
+): Promise<string> {
   const id = randomUUID();
   await db.query(
     `INSERT INTO remote_agent_conversations (id, platform_type, platform_conversation_id)
@@ -129,7 +139,7 @@ async function seedRunAt(path: string | null, status: string): Promise<string> {
     `INSERT INTO remote_agent_workflow_runs
        (id, conversation_id, workflow_name, user_message, status, metadata, codebase_id, working_path)
      VALUES ($1, $1, 'test-wf', 'test', $2, '{}', $3, $4)`,
-    [id, status, codebaseId, path]
+    [id, status, project, path]
   );
   return id;
 }
@@ -1080,7 +1090,7 @@ test.each(['a clone', 'a directory without a Git entry'] as const)(
     else await mkdir(env.working_path);
     await writeFile(join(env.working_path, 'operator-file'), 'keep me');
     const { listEnvironments } = await import('../../operations/isolation-operations');
-    const listed = (await listEnvironments()).codebases.flatMap(codebase => codebase.environments);
+    const listed = (await listEnvironments()).flatMap(codebase => codebase.environments);
     expect(listed.map(row => row.id)).toContain(env.id);
 
     await expect(
@@ -1505,8 +1515,9 @@ test('merged cleanup reports a gone checkout and leaves its worktrees and record
 
   const outcome = await cleanupMergedWorktrees(codebaseId, repo);
 
-  expect(outcome.kind).toBe('repository-gone');
-  if (outcome.kind !== 'repository-gone') return;
+  if (outcome.kind !== 'repository-gone' || outcome.released) {
+    throw new Error(`Expected an unreleased gone repository, got ${JSON.stringify(outcome)}`);
+  }
   expect(outcome.environments).toHaveLength(2);
   expect(outcome.environments).toContainEqual({
     branchName: env.branch_name,
@@ -1516,6 +1527,120 @@ test('merged cleanup reports a gone checkout and leaves its worktrees and record
   expect(existsSync(join(outside, 'file'))).toBe(true);
   expect(await status()).toBe('active');
   expect((await isolationDb.getById(outsideEnv.id))?.status).toBe('active');
+});
+
+test('merged cleanup retires a worktree whose directory is gone from a repository that exists', async () => {
+  // The fixture's repository has no merge remote (only `upstream`), so merge judgment
+  // would keep the record for lack of one.
+  await git(repo, 'worktree', 'remove', env.working_path);
+
+  const result = await sweepMerged(codebaseId, repo);
+
+  expect(result.skipped).toEqual([]);
+  expect(result.errors).toEqual([]);
+  expect(await status()).toBe('destroyed');
+});
+
+describe('releasing the worktrees of a gone repository', () => {
+  const previousHome = process.env.ARCHON_HOME;
+  let worktreeBase: string;
+  beforeEach(async () => {
+    // The project's worktree base lives under ARCHON_HOME: a scratch home in the fixture.
+    process.env.ARCHON_HOME = join(root, 'home');
+    worktreeBase = getWorktreeBase(toRepoPath(repo), 'test/repo').base;
+    await mkdir(worktreeBase, { recursive: true });
+  });
+  afterEach(() => {
+    if (previousHome === undefined) delete process.env.ARCHON_HOME;
+    else process.env.ARCHON_HOME = previousHome;
+  });
+
+  async function registerWorktree(name: string, path: string): Promise<IsolationEnvironmentRow> {
+    await git(repo, 'worktree', 'add', '-q', '-b', name, path);
+    return isolationDb.create({
+      codebase_id: codebaseId,
+      workflow_type: 'task',
+      workflow_id: name,
+      working_path: path,
+      branch_name: toBranchName(name),
+    });
+  }
+
+  test('releases every record, deleting directories only inside the worktree base', async () => {
+    const inBase = await registerWorktree('in-base', join(worktreeBase, 'in-base'));
+    // Beside the base, not under it: a containment check widened to the base's parent
+    // would delete it.
+    const outside = await registerWorktree('outside', join(dirname(worktreeBase), 'outside'));
+    // Containers on the same project are the isolation contract's, not this sweep's.
+    const container = await isolationDb.create({
+      codebase_id: codebaseId,
+      workflow_type: 'task',
+      workflow_id: 'container',
+      provider: 'container',
+      working_path: join(root, 'container-workspace'),
+      branch_name: toBranchName('container'),
+    });
+    // A record inside the base that is a symlink to a directory outside it.
+    const target = join(root, 'target');
+    await mkdir(target);
+    await writeFile(join(target, 'file'), 'kept');
+    await symlink(target, join(worktreeBase, 'linked'));
+    const linked = await isolationDb.create({
+      codebase_id: codebaseId,
+      workflow_type: 'task',
+      workflow_id: 'linked',
+      working_path: join(worktreeBase, 'linked'),
+      branch_name: toBranchName('linked'),
+    });
+    await rm(repo, { recursive: true, force: true });
+
+    const outcome = await cleanupMergedWorktrees(codebaseId, repo, { releaseGone: true });
+
+    if (outcome.kind !== 'repository-gone' || !outcome.released) {
+      throw new Error(`Expected a released gone repository, got ${JSON.stringify(outcome)}`);
+    }
+    const directories = Object.fromEntries(
+      outcome.releases.map(release => [
+        release.branchName,
+        release.kind === 'released' ? release.directory : release.kind,
+      ])
+    );
+    expect(directories).toEqual({
+      // The fixture's own worktree sat inside the deleted repository.
+      [env.branch_name]: 'already-gone',
+      'in-base': 'removed',
+      outside: 'kept-outside-base',
+      linked: 'kept-outside-base',
+    });
+    for (const row of [env, inBase, outside, linked]) {
+      expect((await isolationDb.getById(row.id))?.status).toBe('destroyed');
+    }
+    expect((await isolationDb.getById(container.id))?.status).toBe('active');
+    expect(existsSync(inBase.working_path)).toBe(false);
+    expect(existsSync(join(outside.working_path, 'file'))).toBe(true);
+    expect(await readFile(join(target, 'file'), 'utf8')).toBe('kept');
+
+    expect(await cleanupMergedWorktrees(codebaseId, repo, { releaseGone: true })).toEqual({
+      kind: 'repository-gone',
+      released: true,
+      releases: [],
+    });
+  });
+
+  test('keeps a record a live run holds', async () => {
+    const inBase = await registerWorktree('in-base', join(worktreeBase, 'in-base'));
+    await seedRunAt(inBase.working_path, 'running');
+    await rm(repo, { recursive: true, force: true });
+
+    const outcome = await cleanupMergedWorktrees(codebaseId, repo, { releaseGone: true });
+
+    if (outcome.kind !== 'repository-gone' || !outcome.released) {
+      throw new Error(`Expected a released gone repository, got ${JSON.stringify(outcome)}`);
+    }
+    expect(outcome.releases.find(release => release.branchName === 'in-base')?.kind).toBe('held');
+    expect((await isolationDb.getById(inBase.id))?.status).toBe('active');
+    expect(existsSync(join(inBase.working_path, 'file'))).toBe(true);
+  });
 });
 
 test('merged cleanup retires locally and reports the retained published branch', async () => {
@@ -1805,9 +1930,10 @@ describe('cleanup retires only the registration it observed', () => {
     );
   }
 
-  test('listing reconciles only the observed missing registration', async () => {
+  // A window no worktree is stale in: the stale sweep only reconciles.
+  test('stale cleanup reconciles only the observed missing registration', async () => {
     await git(repo, 'worktree', 'remove', '--force', env.working_path);
-    const { listEnvironments } = await import('../../operations/isolation-operations');
+    const { sweepStaleCleanup } = await import('../../operations/isolation-operations');
     const acquire = isolationDb.withCheckoutRemoval;
     const update = isolationDb.updateStatus;
     let replacement: IsolationEnvironmentRow | undefined;
@@ -1822,7 +1948,7 @@ describe('cleanup retires only the registration it observed', () => {
       await update(id, next);
     });
     try {
-      await listEnvironments();
+      await sweepStaleCleanup(36500);
     } finally {
       racingMark.mockRestore();
       racingUpdate.mockRestore();
@@ -2321,12 +2447,14 @@ describe('a checkout someone holds is never removed', () => {
     expect(await status()).toBe('active');
   });
 
-  test('listing keeps the record of a vanished checkout a run started on after the pre-check', async () => {
-    const { listEnvironments } = await import('../../operations/isolation-operations');
+  test('stale cleanup keeps the record of a vanished checkout a run started on after the pre-check', async () => {
+    const { sweepStaleCleanup } = await import('../../operations/isolation-operations');
     await git(repo, 'worktree', 'remove', '--force', env.working_path);
     const racing = holderAtClaim(() => seedRunAt(env.working_path, 'running'));
     try {
-      expect((await listEnvironments()).ghostsReconciled).toBe(0);
+      const [project] = (await sweepStaleCleanup(36500)).projects;
+      expect(project).toMatchObject({ ghostsReconciled: 0 });
+      expect(project?.error).toBeUndefined();
     } finally {
       racing.mockRestore();
     }
@@ -2335,10 +2463,26 @@ describe('a checkout someone holds is never removed', () => {
 
   test("chat /remove-project removes the project's worktrees from disk", async () => {
     const { handleRemoveProject } = await import('../../orchestrator/project-commands');
-    const reply = await handleRemoveProject('/remove-project test/repo');
+    const reply = await handleRemoveProject('/remove-project test/repo', { kind: 'operator' });
     expect(reply).toContain('removed');
     expect(existsSync(env.working_path)).toBe(false);
     expect(await codebaseDb.getCodebase(codebaseId)).toBeNull();
+  });
+
+  test('project deletion keeps a worktree whose edits only an index flag hides', async () => {
+    const { deleteProject, ProjectWorktreeCleanupError } = await import(
+      '../../operations/project-delete'
+    );
+    await git(env.working_path, 'update-index', '--skip-worktree', 'file');
+    await writeFile(join(env.working_path, 'file'), 'hidden edit');
+    expect(await git(env.working_path, 'status', '--porcelain')).toBe('');
+
+    await expect(deleteProject({ id: codebaseId, default_cwd: repo })).rejects.toBeInstanceOf(
+      ProjectWorktreeCleanupError
+    );
+    expect(await readFile(join(env.working_path, 'file'), 'utf8')).toBe('hidden edit');
+    expect(await status()).toBe('active');
+    expect(await codebaseDb.getCodebase(codebaseId)).not.toBeNull();
   });
 
   /**
@@ -2369,7 +2513,7 @@ describe('a checkout someone holds is never removed', () => {
     const { handleRemoveProject } = await import('../../orchestrator/project-commands');
     const { restore } = await asManagedClone();
     try {
-      const reply = await handleRemoveProject('/remove-project test/repo');
+      const reply = await handleRemoveProject('/remove-project test/repo', { kind: 'operator' });
       expect(reply).toContain('removed');
     } finally {
       restore();
@@ -2384,7 +2528,7 @@ describe('a checkout someone holds is never removed', () => {
     const { clone, restore } = await asManagedClone();
     const holder = await seedRunAt(clone, 'running');
     try {
-      const reply = await handleRemoveProject('/remove-project test/repo');
+      const reply = await handleRemoveProject('/remove-project test/repo', { kind: 'operator' });
       expect(reply).toContain(`its checkout: run ${holder.slice(0, 8)} is running`);
     } finally {
       restore();
@@ -2474,8 +2618,9 @@ describe('a checkout someone holds is never removed', () => {
       '../../operations/project-delete'
     );
     const { clone, restore } = await asManagedClone();
-    // Host paths: `repo-sibling` shares the clone's prefix but is not inside it.
-    const sibling = await seedRunAt(`${clone}-sibling`, 'running');
+    // Host paths: `repo-sibling` shares the clone's prefix but is not inside it. The sibling's
+    // run belongs to no project: any live run of the project itself holds it, wherever it works.
+    const sibling = await seedRunAt(`${clone}-sibling`, 'running', null);
     await mkdir(join(clone, 'src'));
     const inside = await seedRunAt(join(clone, 'src'), 'running');
     try {
@@ -2499,7 +2644,7 @@ describe('a checkout someone holds is never removed', () => {
   test('chat /remove-project refuses while a run holds one of its worktrees', async () => {
     const { handleRemoveProject } = await import('../../orchestrator/project-commands');
     const holder = await seedRunAt(env.working_path, 'running');
-    const reply = await handleRemoveProject('/remove-project test/repo');
+    const reply = await handleRemoveProject('/remove-project test/repo', { kind: 'operator' });
     expect(reply).toContain(`run ${holder.slice(0, 8)} is running`);
     expect(existsSync(env.working_path)).toBe(true);
     expect(await status()).toBe('active');

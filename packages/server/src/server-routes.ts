@@ -13,6 +13,8 @@ import type { ItemTracker } from '@archon/adapters/item-tracker/item-tracker';
 import type { WebPushDestination } from './services/web-push';
 import { registerGithubWebhookRoute, registerWebhookSourceRoutes } from './routes/webhooks';
 import type { WebhookSourcePluginHost } from '@archon/core/workflows/source-plugins';
+import type { QueuedStartDrain } from '@archon/core/operations/queued-start-drain';
+import type { OperatorDeps } from '@archon/core/operations/operator-operations';
 import { getAuth, getSignupMode, isArchonOwnedAuthPath } from './auth';
 import type { PlatformAdapters } from './platform-adapters';
 import { getLog } from './server-log';
@@ -30,11 +32,12 @@ export interface ServerRouteDeps {
   /** Present whenever GitHub App credentials are configured, webhooks or not. */
   githubAppAuthProvider: IGitHubAppAuthProvider | null;
   webhookSources: WebhookSourcePluginHost | undefined;
-  requestResourceStartDrain: () => void;
+  /** Drain this server's resource-start host: a webhook receipt requests one without waiting. */
+  drainQueuedStarts: () => Promise<QueuedStartDrain>;
+  /** What the operator operations read on this server (`serverOperatorDeps`). */
+  operatorDeps: OperatorDeps;
   webDistPath: string | undefined;
   commit: AppCommit | undefined;
-  /** Whether this server wakes due continuations (false under `archon serve --no-wake`). */
-  wakes: boolean;
 }
 
 /** Registers every HTTP route in precedence order; the SPA fallback comes last. */
@@ -54,7 +57,7 @@ export function registerServerRoutes(app: OpenAPIHono, deps: ServerRouteDeps): A
     deps.attention,
     { githubAppAuth: deps.githubAppAuthProvider ?? undefined },
     deps.commit,
-    { observing: deps.webhookSources?.observing, wakes: deps.wakes }
+    { observing: deps.webhookSources?.observing, operatorDeps: deps.operatorDeps }
   );
 
   // GitHub webhook endpoint
@@ -63,7 +66,7 @@ export function registerServerRoutes(app: OpenAPIHono, deps: ServerRouteDeps): A
     getLog().info('github_webhook_registered');
   }
   if (deps.webhookSources) {
-    registerWebhookSourceRoutes(app, deps.webhookSources, deps.requestResourceStartDrain);
+    registerWebhookSourceRoutes(app, deps.webhookSources, () => void deps.drainQueuedStarts());
     getLog().info('webhook_sources_registered');
   }
 

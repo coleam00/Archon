@@ -9,7 +9,7 @@ import {
   startAdmittedResourceStart,
 } from '@archon/core/workflows/resource-start-host';
 import { type BindingSource, firedSource } from '@archon/core/workflows/trigger-files';
-import { checkoutHeldText } from '@archon/workflows/attention-text';
+import { checkoutHeldText, retryCommand } from '@archon/workflows/attention-text';
 import type { StartedExecutor } from '@archon/core/workflows/start-executor';
 import { getTriggersPath, triggerRevision } from '@archon/core/workflows/run-ended';
 import { registeredProjectKeyForPath } from '@archon/core/services/codebase-checkout-resolver';
@@ -29,6 +29,7 @@ import {
   type SourceReceiptInput,
   type TriggerConfig,
 } from '@archon/workflows/schemas/resource-start';
+import { refusedStartRetryable } from '@archon/workflows/schemas/binding-refusal';
 import {
   assertItemOptions,
   fireBindingFile,
@@ -60,7 +61,7 @@ import {
   receiptHolds,
   writeFiredReceipt,
 } from './trigger-receipt';
-import { retryTrigger } from './trigger-retry';
+import { spellRunCommand, CLI_WORKFLOW_SURFACE } from '@archon/workflows/deps';
 
 export { spawnAdmitted } from '../utils/spawn-admitted';
 
@@ -116,8 +117,9 @@ async function triggerWhoami(host: WorkflowHost): Promise<void> {
  * started nothing, or the process it was handed to is gone from this host;
  * `archon trigger execute <requestId> --host <hostId>` runs it once.
  * And `refusedBindings`: its bindings whose preparation failed or was refused, each with
- * the failed boundary, the typed `refusal` its row recorded (null when none reads), and, for
- * a refusal of the pack's forge needs, the reasons and remedies.
+ * the failed boundary, the typed `refusal` its row recorded (null when none reads), for a
+ * refusal of the pack's forge needs the reasons and remedies, and `retry`, the command that
+ * starts a refused one again when it recorded its start (`refusedStartRetryable`), else null.
  * `holds` are the holds that keep the receipt's waiting starts (a binding not yet prepared,
  * or a queued request), each once; empty when none does. `runLimit` is the run limit while one of the
  * receipt's queued starts waits only for it (`RunLimitState.waiting`), else null.
@@ -137,12 +139,17 @@ async function triggerList(host: WorkflowHost, options: TriggerOptions): Promise
           awaitingExecution: await receiptAwaitingExecution(host, bindings),
           refusedBindings: bindings
             .filter(binding => binding.status === 'rejected' || binding.status === 'failed')
-            .map(({ bindingId, status, error, forgeRefusal, refusal }) => ({
+            .map(({ bindingId, status, error, forgeRefusal, refusal, intent }) => ({
               bindingId,
               status,
               error,
               forgeRefusal,
               refusal: refusal ?? null,
+              // The command that starts it again, offered as attention offers it.
+              retry:
+                status === 'rejected' && refusedStartRetryable(intent, refusal)
+                  ? retryCommand({ receipt: receipt.id, binding: bindingId })
+                  : null,
             })),
           holds: receiptHolds(held, receipt.id, bindings),
           // The limit is read before the receipt, so a start a drain admitted in between is
@@ -303,7 +310,7 @@ async function triggerFire(
     );
   if (config.on?.asksSettled?.checkout !== undefined)
     throw new Error(
-      `${bindingFile} takes its checkout from the run that left the asks (on.asksSettled.checkout), so a fire has none to give it. To start '${config.binding.launch.workflowName}' on that checkout by hand, run archon workflow run ${config.binding.launch.workflowName} --adopt <holder-run-id> --item <key>, naming the run that holds the checkout: metadata.asks_checkout.handoff.runId in archon workflow get <asking-run-id> --json, which after a read-only asking stage is the run it was given, not the asking run. When asks_checkout records a refusal, or none, no checkout is left: run the asking workflow again on the item. Pass an --input <name>=<value> for each input the file maps (${mappedNames(config.on.asksSettled.inputs)}): --adopt carries the checkout, not the answers. Read the answers from archon workflow runs --item <key> --json (its answers of kind 'ask': the asking run's for an input read from { answers: true }, all of them for { item: answers }) and the asking run's inputs from archon workflow get <asking-run-id> --json.`
+      `${bindingFile} takes its checkout from the run that left the asks (on.asksSettled.checkout), so a fire has none to give it. To start '${config.binding.launch.workflowName}' on that checkout by hand, run archon workflow run ${config.binding.launch.workflowName} --adopt <holder-run-id> --item <key>, naming the run that holds the checkout: metadata.asks_checkout.handoff.runId in archon workflow get <asking-run-id> --json, which after a read-only asking stage is the run it was given, not the asking run. When asks_checkout records a refusal, or none, no checkout is left: run the asking workflow again on the item. Pass an --input <name>=<value> for each input the file maps (${mappedNames(config.on.asksSettled.inputs)}): --adopt carries the checkout, not the answers. Read the answers from archon workflow runs --item <key> --json (its answers of kind 'ask': the asking run's for an input read from { answers: true }; for { item: answers }, all of them and its rulings whose withdrawn is null) and the asking run's inputs from archon workflow get <asking-run-id> --json.`
     );
   const sourceActor = await requestingSourceActor(host, env);
   // A redelivery keeps the binding snapshot of its first acceptance, so today's users
@@ -500,7 +507,7 @@ async function triggerInspect(host: WorkflowHost, args: string[]): Promise<void>
               : {}),
             prerequisite:
               'Verify the exact execution owner and its descendants have stopped. Age or an unreachable endpoint is not proof.',
-            abandonCommand: `archon workflow abandon ${runId}`,
+            abandonCommand: spellRunCommand(CLI_WORKFLOW_SURFACE, 'abandon', runId),
           },
         }
       : null,
@@ -602,7 +609,7 @@ export interface TriggerDependencies {
   env?: NodeJS.ProcessEnv;
   /** The scheduler `check` and `schedule` use; by default this host's. */
   schedules?: NativeScheduleOptions;
-  /** How long `fire` and `retry` wait for another process preparing their binding; by default a minute. */
+  /** How long `fire` waits for another process preparing its binding; by default a minute. */
   preparationWait?: PreparationWait;
 }
 
@@ -649,8 +656,6 @@ export async function triggerCommand(
       return triggerDrain(host, options, dispatch);
     case 'execute':
       return triggerExecute(host, args, options);
-    case 'retry':
-      return retryTrigger(host, args, dispatch, dependencies.preparationWait ?? PREPARATION_WAIT);
     case 'inspect':
       return triggerInspect(host, args);
     case 'recover-preparation':

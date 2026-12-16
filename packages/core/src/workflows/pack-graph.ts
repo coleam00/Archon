@@ -53,34 +53,24 @@ import type { RunFailedBinding } from './trigger-files';
 type GraphDeps = BindingDefinitionsDeps &
   Pick<RunEndedStartsDependencies, 'triggersDirectory' | 'projectKeyOf'> & {
     /**
-     * The recorded capacity and the runs holding a slot of each resource named. A reader
-     * without it reports no limit and nothing held.
-     */
-    slotOccupancy?: (
-      resources: readonly string[]
-    ) => Promise<ReadonlyMap<string, { capacity: number; held: number }>>;
-    /**
      * Live discovery from a root. A server passes `createDiscoveryCache`'s, which keeps the
      * result while the files discovery reads are unchanged; without it every read discovers.
      */
     discover?: (root: string) => Promise<WorkflowLoadResult>;
   };
 
-/** Each resource the registered arrows start work on, with its stages, limit and slots held. */
-async function packCapacity(
-  installed: readonly InstalledArrow[],
-  deps: GraphDeps
-): Promise<PackGraph['capacity']> {
+/**
+ * Each resource the registered arrows start work on, with its stages and the capacity their
+ * files declare. Its limit, holders and queue are `capacity list`'s, not the graph's.
+ */
+function packCapacity(installed: readonly InstalledArrow[]): PackGraph['capacity'] {
   const resources = [...new Set(installed.map(arrow => arrow.resource))];
-  const slots = (await deps.slotOccupancy?.(resources)) ?? new Map<string, never>();
   return resources.map(resource => {
     const arrows = installed.filter(arrow => arrow.resource === resource);
     return {
       resource,
       stages: [...new Set(arrows.map(arrow => arrow.launchWorkflow))],
       declared: arrows.find(arrow => arrow.capacity !== null)?.capacity ?? null,
-      limit: slots.get(resource)?.capacity ?? null,
-      held: slots.get(resource)?.held ?? 0,
     };
   });
 }
@@ -280,7 +270,7 @@ export async function readPackGraph(
     metricViews: views === null ? null : { names: {}, cards: [], problem: null, ...views },
     groups: checked.groups,
     ...(await packSettings(cwd, packKey, workflows)),
-    capacity: await packCapacity(installed, deps),
+    capacity: packCapacity(installed),
     unreadTriggerFiles: unread,
   };
 }

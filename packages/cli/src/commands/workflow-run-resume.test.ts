@@ -8,12 +8,6 @@ import { WorkflowResourceBusyError } from '@archon/workflows/store';
 import { describe, it, expect, beforeEach, afterEach, spyOn, mock } from 'bun:test';
 import { mkdtempSync } from 'node:fs';
 
-import * as fs from 'node:fs';
-import {
-  DETACHED_RESUME_RECEIPT,
-  DETACHED_RESUME_RECEIPT_ENV,
-  DETACHED_RESUME_RECEIPT_FD,
-} from '../utils/detached-resume-receipt';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { removeTempTree } from '@archon/paths/test-utils';
@@ -107,55 +101,45 @@ describe('workflowRunCommand — resume of a prior run', () => {
     expect(executeWorkflow).not.toHaveBeenCalled();
   });
 
-  for (const brokenPipe of [false, true]) {
-    it(`notifies accepted resume before settlement (broken pipe: ${String(brokenPipe)})`, async () => {
-      const { executeWorkflow } = await import('@archon/workflows/executor');
-      const { hydrateResumableRun } = await import('@archon/workflows/run-resume');
-      await stubFailedPriorRun();
-      (hydrateResumableRun as ReturnType<typeof mock>).mockResolvedValueOnce({
-        preCreatedRun: { id: 'run-dead', workflow_name: 'archon-ship' },
-        priorCompletedNodes: new Map([['triage', 'done']]),
-      });
-      let settleExecution!: (result: { success: boolean; workflowRunId: string }) => void;
-      const execution = new Promise<{ success: boolean; workflowRunId: string }>(resolve => {
-        settleExecution = resolve;
-      });
-      (executeWorkflow as ReturnType<typeof mock>).mockReturnValueOnce(execution);
-      const write = spyOn(fs, 'writeFileSync').mockImplementation(() => {
-        if (brokenPipe) throw Object.assign(new Error('closed launcher'), { code: 'EPIPE' });
-      });
-      const close = spyOn(fs, 'closeSync').mockImplementation(() => {});
-      process.env[DETACHED_RESUME_RECEIPT_ENV] = '1';
-      try {
-        let finished = false;
-        const command = workflowRunCommand(
-          createTestWorkflowHost(),
-          '/repo/root',
-          'archon-ship',
-          'go',
-          { resume: true, continuationRun: priorRun }
-        );
-        void command.then(() => {
-          finished = true;
-        });
-        for (let attempt = 0; attempt < 100 && write.mock.calls.length === 0; attempt++) {
-          await Promise.resolve();
-        }
-        expect(write).toHaveBeenCalledWith(DETACHED_RESUME_RECEIPT_FD, DETACHED_RESUME_RECEIPT);
-        expect(finished).toBe(false);
-        expect(process.env[DETACHED_RESUME_RECEIPT_ENV]).toBeUndefined();
-        settleExecution({ success: true, workflowRunId: 'run-dead' });
-        await command;
-        expect(finished).toBe(true);
-        expect(write).toHaveBeenCalledTimes(1);
-      } finally {
-        settleExecution({ success: true, workflowRunId: 'run-dead' });
-        Reflect.deleteProperty(process.env, DETACHED_RESUME_RECEIPT_ENV);
-        write.mockRestore();
-        close.mockRestore();
-      }
+  it('notifies an accepted resume before the run settles', async () => {
+    const { executeWorkflow } = await import('@archon/workflows/executor');
+    const { hydrateResumableRun } = await import('@archon/workflows/run-resume');
+    await stubFailedPriorRun();
+    (hydrateResumableRun as ReturnType<typeof mock>).mockResolvedValueOnce({
+      preCreatedRun: { id: 'run-dead', workflow_name: 'archon-ship' },
+      priorCompletedNodes: new Map([['triage', 'done']]),
     });
-  }
+    let settleExecution!: (result: { success: boolean; workflowRunId: string }) => void;
+    const execution = new Promise<{ success: boolean; workflowRunId: string }>(resolve => {
+      settleExecution = resolve;
+    });
+    (executeWorkflow as ReturnType<typeof mock>).mockReturnValueOnce(execution);
+    const accepted = mock((_runId: string) => {});
+    try {
+      let finished = false;
+      const command = workflowRunCommand(
+        createTestWorkflowHost(),
+        '/repo/root',
+        'archon-ship',
+        'go',
+        { resume: true, continuationRun: priorRun },
+        accepted
+      );
+      void command.then(() => {
+        finished = true;
+      });
+      for (let attempt = 0; attempt < 100 && accepted.mock.calls.length === 0; attempt++) {
+        await Promise.resolve();
+      }
+      expect(accepted).toHaveBeenCalledWith('run-dead');
+      expect(finished).toBe(false);
+      settleExecution({ success: true, workflowRunId: 'run-dead' });
+      await command;
+      expect(finished).toBe(true);
+    } finally {
+      settleExecution({ success: true, workflowRunId: 'run-dead' });
+    }
+  });
 
   for (const status of ['failed', 'running'] as const) {
     it(`restarts a ${status} run with no completed node in place, under its own id`, async () => {

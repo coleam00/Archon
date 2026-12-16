@@ -8,7 +8,6 @@ import { projectKeyForCodebase } from '@archon/paths/archon-paths';
 import { workflowRunStatusSchema } from '@archon/workflows/schemas/workflow-run';
 import {
   ItemRulingNotFoundError,
-  ItemRulingOutsideProjectError,
   ItemRulingWithdrawnError,
 } from '@archon/workflows/schemas/item-ruling';
 import { dashboardRunsResultSchema } from '@archon/workflows/schemas/workflow-run-listing';
@@ -776,12 +775,9 @@ export function describeSqlStatusReadConformance(
       const byCli = { via: 'cli', by: { declared: 'triage-agent' }, fromRun: null };
       // Nothing has named the key: the ruling writes the item, which has no run.
       const before = Date.now();
-      const first = await store.recordItemRuling({
-        projectKey,
-        key: 'fresh',
-        text: 'leave the chat readers for a follow-up',
-        ...byCli,
-      });
+      const text = 'leave the chat readers for a follow-up';
+      const written = await store.recordItemRuling({ projectKey, key: 'fresh', text, ...byCli });
+      const first = written.ruling;
       const recordedAt = Date.parse(first.at);
       expect(recordedAt).toBeGreaterThanOrEqual(before);
       expect(recordedAt).toBeLessThanOrEqual(Date.now());
@@ -795,7 +791,9 @@ export function describeSqlStatusReadConformance(
       });
       const item = await store.getItemRuns(projectKey, 'fresh');
       expect(item?.runs).toEqual([]);
-      const second = await store.recordItemRuling({
+      // The write names the item it wrote.
+      expect(written.item).toEqual({ id: String(item?.item.id), projectKey, key: 'fresh' });
+      const { ruling: second } = await store.recordItemRuling({
         projectKey,
         key: 'fresh',
         text: 'do not accept an empty outcome',
@@ -804,17 +802,13 @@ export function describeSqlStatusReadConformance(
         fromRun: { runId: 'run-1', nodePath: 'review' },
       });
 
-      // A withdrawal scoped to another project is refused and changes nothing.
-      await expect(
-        store.withdrawItemRuling({ rulingId: first.id, projectKey: 'other/project', ...byCli })
-      ).rejects.toBeInstanceOf(ItemRulingOutsideProjectError);
-      const withdrawn = await store.withdrawItemRuling({
+      const { ruling: withdrawn, item: withdrawnFrom } = await store.withdrawItemRuling({
         rulingId: first.id,
-        projectKey,
         via: 'api',
         by: null,
         fromRun: null,
       });
+      expect(withdrawnFrom).toEqual(written.item);
       expect(withdrawn.withdrawn).toMatchObject({ via: 'api', by: null, fromRun: null });
       await expect(
         store.withdrawItemRuling({ rulingId: first.id, ...byCli })
@@ -862,8 +856,10 @@ export function describeSqlStatusReadConformance(
         ''
       );
       const act = { via: 'cli', by: null, fromRun: null } as const;
-      const first = await store.recordItemRuling({ projectKey, key: 'tie', text: 'one', ...act });
-      const second = await store.recordItemRuling({ projectKey, key: 'tie', text: 'two', ...act });
+      const rule = async (text: string) =>
+        (await store.recordItemRuling({ projectKey, key: 'tie', text, ...act })).ruling;
+      const first = await rule('one');
+      const second = await rule('two');
       // Same time, and ids that sort against recording order: neither may decide it.
       await db.query(
         'UPDATE remote_agent_item_rulings SET created_at = $1, id = $2 WHERE id = $3',

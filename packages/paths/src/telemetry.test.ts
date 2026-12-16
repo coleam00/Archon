@@ -10,7 +10,6 @@ import {
   captureArchonActive,
   captureChatTurn,
   captureWorkflowNoMatch,
-  captureApprovalResolved,
   captureCodebaseRegistered,
   captureWorkflowTerminal,
   resetTelemetryForTests,
@@ -331,12 +330,6 @@ describe('new capture functions are fire-and-forget no-throw', () => {
       captureWorkflowNoMatch('cli');
     });
     expect(events).toEqual([]);
-  });
-
-  test('captureApprovalResolved does not throw (enabled)', async () => {
-    await captureTelemetry(() => {
-      expect(() => captureApprovalResolved({ resolution: 'approved' })).not.toThrow();
-    });
   });
 
   test('captureCodebaseRegistered does not throw (enabled)', async () => {

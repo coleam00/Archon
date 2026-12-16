@@ -7,6 +7,10 @@
  * - `useEntity(key, loader)` subscribes to a key. First subscriber triggers
  *   the loader; subsequent subscribers read from cache. After `invalidate()`
  *   or `refetch()`, any key with an active subscriber reloads automatically.
+ *   A subscriber with `enabled: false` is passive: it reads and hears the key
+ *   but starts no load (an on-demand listing). A key loads through the loader
+ *   of an enabled subscriber still present; one that leaves takes its loader
+ *   with it, so a passive reader never keeps a departed loader alive.
  * - `patch` and `set` are for the SSE dispatcher and skill-layer optimistic
  *   updates only.
  * - `reload(key, loader)` is one load through another loader, for a read the
@@ -32,7 +36,16 @@ const cache = new Map<string, unknown>();
 const listeners = new Map<string, Set<Listener>>();
 const errors = new Map<string, Error>();
 const inflight = new Map<string, Promise<unknown>>();
-const loaders = new Map<string, () => Promise<unknown>>();
+type Loader = () => Promise<unknown>;
+// The loaders of a key's enabled subscribers, by subscriber; empty maps are not kept.
+const loaders = new Map<string, Map<Listener, Loader>>();
+
+/** The loader of the latest enabled subscriber still present, if any. */
+function loaderOf(key: string): Loader | undefined {
+  let latest: Loader | undefined;
+  for (const loader of loaders.get(key)?.values() ?? []) latest = loader;
+  return latest;
+}
 const pendingRevalidation = new Set<string>();
 // Per-key change counter. `useEntity` snapshots THIS (not the cached value), so a
 // subscriber re-renders on every mutation — including the error transition, where
@@ -91,7 +104,7 @@ export function reload(key: string, loader: () => Promise<unknown>): Promise<voi
 
 function ensureLoad(key: string): void {
   if (cache.has(key) || inflight.has(key)) return;
-  const loader = loaders.get(key);
+  const loader = loaderOf(key);
   if (loader === undefined) return;
   void reload(key, loader);
 }
@@ -119,16 +132,18 @@ export function patch(key: string, updater: (prev: unknown) => unknown): void {
  * flashing to `undefined`/empty on every refresh. That flash, at SSE/poll
  * cadence, made live message updates flicker and never settle.
  *
- * If no subscriber is registered (no loader), drop the entry so the next mount
- * fetches fresh.
+ * If no subscriber loads the key (no loader), drop the entry so the next load
+ * fetches fresh, and tell any passive subscriber the value is gone.
  */
 function revalidate(key: string): void {
-  const loader = loaders.get(key);
+  const loader = loaderOf(key);
   if (loader === undefined) {
     cache.delete(key);
     errors.delete(key);
-    versions.delete(key); // fully release the key — nothing subscribes, so nothing snapshots it
     latestLoad.delete(key);
+    // Fully release the key when nothing subscribes, so nothing snapshots it.
+    if (listeners.has(key)) notify(key);
+    else versions.delete(key);
     return;
   }
   if (inflight.has(key)) {
@@ -172,6 +187,12 @@ export function invalidate(keyPrefix: string): void {
  */
 export interface SubscribeOptions {
   revalidateOnSubscribe?: boolean;
+  /**
+   * False subscribes passively: the subscriber reads what is cached and hears every change, but
+   * starts no load. Default true. A key read only on demand (a picker's listing) loads once some
+   * subscriber turns it on.
+   */
+  enabled?: boolean;
 }
 
 export function subscribeKey(
@@ -188,20 +209,31 @@ export function subscribeKey(
   const first = subs.size === 0;
   subs.add(onStoreChange);
 
-  loaders.set(key, loader);
+  if (options.enabled === false) return unsubscribeFrom(key, onStoreChange);
+  let keyLoaders = loaders.get(key);
+  if (keyLoaders === undefined) {
+    keyLoaders = new Map();
+    loaders.set(key, keyLoaders);
+  }
+  keyLoaders.set(onStoreChange, loader);
   if (options.revalidateOnSubscribe === true && first && cache.has(key) && !inflight.has(key)) {
     void reload(key, loader);
   } else {
     ensureLoad(key);
   }
+  return unsubscribeFrom(key, onStoreChange);
+}
 
+function unsubscribeFrom(key: string, onStoreChange: Listener): () => void {
   return (): void => {
     const remainingSubs = listeners.get(key);
     if (remainingSubs === undefined) return;
     remainingSubs.delete(onStoreChange);
+    const keyLoaders = loaders.get(key);
+    keyLoaders?.delete(onStoreChange);
+    if (keyLoaders?.size === 0) loaders.delete(key);
     if (remainingSubs.size === 0) {
       listeners.delete(key);
-      loaders.delete(key);
       // Drop the change counter too — with no subscribers nothing snapshots it,
       // and `useSyncExternalStore` only compares snapshots for change, so a
       // remount starting back at 0 behaves identically. Without this the
@@ -257,12 +289,15 @@ export function useEntity<T>(
 ): EntityView<T> {
   const loaderRef = useRef(loader);
   loaderRef.current = loader;
-  const { revalidateOnSubscribe } = options;
+  const { revalidateOnSubscribe, enabled } = options;
 
   const subscribe = useCallback(
     (onStoreChange: () => void): (() => void) =>
-      subscribeKey(key, onStoreChange, () => loaderRef.current(), { revalidateOnSubscribe }),
-    [key, revalidateOnSubscribe]
+      subscribeKey(key, onStoreChange, () => loaderRef.current(), {
+        revalidateOnSubscribe,
+        enabled,
+      }),
+    [key, revalidateOnSubscribe, enabled]
   );
 
   // Snapshot the per-key version counter (a number bumped on every `notify`), not

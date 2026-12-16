@@ -5,6 +5,9 @@ import { getArchonHome, getArchonWorkspacesPath } from '@archon/paths/archon-pat
 import {
   type AttentionQueueSource,
   attentionQueueItemsForRun,
+  eventWaitRef,
+  readAttentionQueueItemByRef,
+  runIdOfRef,
   listAttentionQueue,
   readAttentionQueueItem,
 } from './attention-queue';
@@ -103,6 +106,76 @@ describe('queue item identity', () => {
     expect(fanOutPosition({ ...child, metadata: { parent_node_id: 'each' } })).toBeNull();
     expect(fanOutPosition({ ...child, parent_run_id: null })).toBeNull();
   });
+});
+
+describe('the ref of an event wait', () => {
+  const eventWait = {
+    owner: 'node',
+    nodeId: 'checks',
+    kind: 'event',
+    event: 'checks.complete',
+    waitingSince: '2026-10-15T09:00:00.000Z',
+    resumeAt: '2026-10-15T10:00:00.000Z',
+  };
+  const paused = (wait: Record<string, unknown>) => ({
+    id: 'run-1',
+    status: 'paused' as const,
+    metadata: { wait },
+  });
+
+  test('names the run and the occurrence of the event wait it is paused at', () => {
+    expect(eventWaitRef(paused({ ...eventWait, pauseId: 'pause-1' }))).toBe('run-1:pause-1');
+  });
+
+  test('gives no ref to a wait an older version recorded without a pause identity', () => {
+    expect(eventWaitRef(paused(eventWait))).toBeUndefined();
+  });
+
+  test('is undefined for a run not paused, or paused at another kind of wait', () => {
+    expect(
+      eventWaitRef({ ...paused({ ...eventWait, pauseId: 'pause-1' }), status: 'running' })
+    ).toBeUndefined();
+    expect(
+      eventWaitRef(
+        paused({
+          owner: 'node',
+          nodeId: 'ask',
+          kind: 'attention',
+          pauseId: 'pause-1',
+          waitingSince: '2026-10-15T09:00:00.000Z',
+          message: 'Ship it?',
+        })
+      )
+    ).toBeUndefined();
+  });
+});
+
+describe('a ref that names no run', () => {
+  const runId = '0a63be1c-4c53-44d3-9126-e6db59d126fd';
+
+  test('is told from a run ref before any run is read', () => {
+    expect(runIdOfRef(`${runId}:pause-1`)).toBe(runId);
+    expect(runIdOfRef(runId.replaceAll('-', ''))).toBe(runId.replaceAll('-', ''));
+    for (const ref of [`ask:${runId}`, `wait:${runId}`, 'no-waker', 'garbage', 'run-1:x', ''])
+      expect(runIdOfRef(ref)).toBeUndefined();
+  });
+
+  // A store keyed by UUID, as PostgreSQL is, fails on any other run id, so the resolver
+  // must not hand it one.
+  test.each([`ask:${runId}`, 'garbage', 'garbage:pause-1'])(
+    'reads %p without a run lookup',
+    async ref => {
+      const getWorkflowRun = jest.fn(async () => null);
+      const source = {
+        store: { getWorkflowRun },
+        branchOf: async () => null,
+        itemsWithoutRun: async () => [],
+      } as unknown as AttentionQueueSource;
+      const read = await readAttentionQueueItemByRef(source, ref);
+      expect(read.kind === 'none' || read.kind === 'unknown').toBe(true);
+      expect(getWorkflowRun).not.toHaveBeenCalled();
+    }
+  );
 });
 
 describe('a usage-limit wait', () => {
@@ -328,7 +401,9 @@ describe('a continuation a host gave up on', () => {
       paused({ wait, continuation_given_up: givenUp(wait.resumeAt) })
     );
     expect(item).toMatchObject({ kind: 'unreadable', reason: 'continuation_given_up' });
-    expect(item && 'detail' in item ? item.detail : '').toContain('archon workflow resume parked');
+    expect(item && 'detail' in item ? item.detail : '').toContain(
+      'archon workflow resume --run parked'
+    );
   });
 
   test('is inert once the run waits at another continuation', async () => {
@@ -352,10 +427,10 @@ describe('a continuation a host gave up on', () => {
       const [item] = await attentionQueueItemsForRun(source, { ...run, parent_run_id: parent });
       return item && 'detail' in item ? item.detail : '';
     };
-    expect(await goneDetail(null)).toContain('archon workflow abandon parked');
+    expect(await goneDetail(null)).toContain('archon workflow abandon --run parked');
     const child = await goneDetail('parent-run');
-    expect(child).toContain('archon workflow abandon parent-run');
-    expect(child).not.toContain('--supersedes parked');
+    expect(child).toContain('archon workflow abandon --run parent-run');
+    expect(child).not.toContain('restart --run parked');
   });
 
   test('a run with nothing left to wait for reads the same in the list and on its own', async () => {

@@ -1,3 +1,4 @@
+import type { OperatorDeps } from '@archon/core/operations/operator-operations';
 import { GitHubAdapter } from '@archon/adapters';
 import {
   type ConversationLockManager,
@@ -38,6 +39,8 @@ export interface PlatformAdapterContext {
   readonly registry: PlatformRegistry;
   /** Chat plugin ids; an installed plugin supersedes the bundled adapter with the same id. */
   readonly installedChatIds: ReadonlySet<string>;
+  /** What the operator operations read on this server, for the adapters' chat turns. */
+  readonly operatorDeps: OperatorDeps;
 }
 
 export interface PlatformAdapters {
@@ -94,6 +97,7 @@ async function startGitHubAppAdapter(
     auth,
     webhookSecret,
     ctx.lockManager,
+    ctx.operatorDeps,
     botMention('GITHUB_BOT_MENTION', ctx.botName),
     { getUserToken }
   );
@@ -119,6 +123,7 @@ async function startGitHubPatAdapter(
     auth,
     webhookSecret,
     ctx.lockManager,
+    ctx.operatorDeps,
     botMention('GITHUB_BOT_MENTION', ctx.botName)
   );
   await github.start();

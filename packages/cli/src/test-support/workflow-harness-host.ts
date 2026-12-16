@@ -65,18 +65,13 @@ mock.module('@archon/core/workflows/sql-host', () => ({
       getUserRole: async () => undefined,
       store: {
         persistWorkflowEvent: mockPersistWorkflowEvent,
-        signalWorkflowWait: (...args) => operationWorkflowDb.signalWorkflowWait(...args),
         getCodebase: async () => null,
         getWorkflowRun: (...args) => operationWorkflowDb.getWorkflowRun(...args),
         findChildRuns: (...args) => operationWorkflowDb.findChildRuns(...args),
         getRunAncestry: (...args) => operationWorkflowDb.getRunAncestry(...args),
         cancelWorkflowRun: (...args) => operationWorkflowDb.cancelWorkflowRun(...args),
         requestOperatorPause: (...args) => operationWorkflowDb.requestOperatorPause(...args),
-        resolveApprovalGate: (...args) => operationWorkflowDb.resolveApprovalGate(...args),
-        resolveAndCancelApprovalGate: (...args) =>
-          operationWorkflowDb.resolveAndCancelApprovalGate(...args),
         answerAttentionWait: (...args) => operationWorkflowDb.answerAttentionWait(...args),
-        labelAttentionWait: (...args) => operationWorkflowDb.labelAttentionWait(...args),
         cancelResumableRunsForConversation: (...args) =>
           operationWorkflowDb.cancelResumableRunsForConversation(...args),
         deleteWorkflowNodeSessions: operationSessionDb.deleteWorkflowNodeSessions,

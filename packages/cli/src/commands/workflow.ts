@@ -10,18 +10,9 @@ import { writeStdout } from '../utils/stdout';
 import { getLog, resolveRunIdArg } from './workflow-shared';
 
 export {
-  WORKFLOW_ANSWER_REF_USAGE,
-  WORKFLOW_CHANGE_USAGE,
-  WORKFLOW_END_USAGE,
   WORKFLOW_ITEMS_USAGE,
-  WORKFLOW_LANDING_USAGE,
-  WORKFLOW_LINK_USAGE,
-  WORKFLOW_MERGED_USAGE,
   WORKFLOW_NOTICE_USAGE,
-  WORKFLOW_PRIORITY_USAGE,
   WORKFLOW_RESULT_USAGE,
-  WORKFLOW_RULE_USAGE,
-  WORKFLOW_TITLE_USAGE,
 } from './workflow-command-usage';
 
 // Each subcommand loads its own module on first call. A static re-export would make
@@ -34,17 +25,9 @@ type QueryModule = typeof import('./workflow-query');
 type ItemRunsModule = typeof import('./workflow-item-runs');
 type AttentionModule = typeof import('./workflow-attention');
 type NoticeModule = typeof import('./workflow-notice');
-type RuleModule = typeof import('./workflow-rule');
-type EndModule = typeof import('./workflow-end');
 type ItemsModule = typeof import('./workflow-items');
 type ResultModule = typeof import('./workflow-result');
-type MergedModule = typeof import('./workflow-merged');
-type LandingModule = typeof import('./workflow-landing');
-type ChangeModule = typeof import('./workflow-change');
-type TitleModule = typeof import('./workflow-title');
-type PriorityModule = typeof import('./workflow-priority');
-type LinkModule = typeof import('./workflow-link');
-type AnswerRefModule = typeof import('./workflow-answer-ref');
+type OperatorOperationsModule = typeof import('./operator-operations');
 type ControlModule = typeof import('./workflow-control');
 
 export async function workflowRunCommand(
@@ -92,16 +75,6 @@ export async function workflowWaitCommand(
 ): ReturnType<QueryModule['workflowWaitCommand']> {
   return (await import('./workflow-query')).workflowWaitCommand(...args);
 }
-export async function workflowAbandonItemCommand(
-  ...args: Parameters<ItemRunsModule['workflowAbandonItemCommand']>
-): ReturnType<ItemRunsModule['workflowAbandonItemCommand']> {
-  return (await import('./workflow-item-runs')).workflowAbandonItemCommand(...args);
-}
-export async function workflowCancelItemCommand(
-  ...args: Parameters<ItemRunsModule['workflowCancelItemCommand']>
-): ReturnType<ItemRunsModule['workflowCancelItemCommand']> {
-  return (await import('./workflow-item-runs')).workflowCancelItemCommand(...args);
-}
 export async function workflowWaitItemCommand(
   ...args: Parameters<ItemRunsModule['workflowWaitItemCommand']>
 ): ReturnType<ItemRunsModule['workflowWaitItemCommand']> {
@@ -112,25 +85,10 @@ export async function workflowAttentionCommand(
 ): ReturnType<AttentionModule['workflowAttentionCommand']> {
   return (await import('./workflow-attention')).workflowAttentionCommand(...args);
 }
-export async function workflowAttentionLabelCommand(
-  ...args: Parameters<AttentionModule['workflowAttentionLabelCommand']>
-): ReturnType<AttentionModule['workflowAttentionLabelCommand']> {
-  return (await import('./workflow-attention')).workflowAttentionLabelCommand(...args);
-}
 export async function workflowNoticeCommand(
   ...args: Parameters<NoticeModule['workflowNoticeCommand']>
 ): ReturnType<NoticeModule['workflowNoticeCommand']> {
   return (await import('./workflow-notice')).workflowNoticeCommand(...args);
-}
-export async function workflowRuleCommand(
-  ...args: Parameters<RuleModule['workflowRuleCommand']>
-): ReturnType<RuleModule['workflowRuleCommand']> {
-  return (await import('./workflow-rule')).workflowRuleCommand(...args);
-}
-export async function workflowEndCommand(
-  ...args: Parameters<EndModule['workflowEndCommand']>
-): ReturnType<EndModule['workflowEndCommand']> {
-  return (await import('./workflow-end')).workflowEndCommand(...args);
 }
 export async function workflowItemsCommand(
   ...args: Parameters<ItemsModule['workflowItemsCommand']>
@@ -142,80 +100,15 @@ export async function workflowResultCommand(
 ): ReturnType<ResultModule['workflowResultCommand']> {
   return (await import('./workflow-result')).workflowResultCommand(...args);
 }
-export async function workflowMergedCommand(
-  ...args: Parameters<MergedModule['workflowMergedCommand']>
-): ReturnType<MergedModule['workflowMergedCommand']> {
-  return (await import('./workflow-merged')).workflowMergedCommand(...args);
+export async function operatorOperationCommand(
+  ...args: Parameters<OperatorOperationsModule['operatorOperationCommand']>
+): ReturnType<OperatorOperationsModule['operatorOperationCommand']> {
+  return (await import('./operator-operations')).operatorOperationCommand(...args);
 }
-export async function workflowLandingCommand(
-  ...args: Parameters<LandingModule['workflowLandingCommand']>
-): ReturnType<LandingModule['workflowLandingCommand']> {
-  return (await import('./workflow-landing')).workflowLandingCommand(...args);
-}
-export async function workflowChangeCommand(
-  ...args: Parameters<ChangeModule['workflowChangeCommand']>
-): ReturnType<ChangeModule['workflowChangeCommand']> {
-  return (await import('./workflow-change')).workflowChangeCommand(...args);
-}
-export async function workflowTitleCommand(
-  ...args: Parameters<TitleModule['workflowTitleCommand']>
-): ReturnType<TitleModule['workflowTitleCommand']> {
-  return (await import('./workflow-title')).workflowTitleCommand(...args);
-}
-export async function workflowPriorityCommand(
-  ...args: Parameters<PriorityModule['workflowPriorityCommand']>
-): ReturnType<PriorityModule['workflowPriorityCommand']> {
-  return (await import('./workflow-priority')).workflowPriorityCommand(...args);
-}
-export async function workflowLinkCommand(
-  ...args: Parameters<LinkModule['workflowLinkCommand']>
-): ReturnType<LinkModule['workflowLinkCommand']> {
-  return (await import('./workflow-link')).workflowLinkCommand(...args);
-}
-export async function workflowAnswerRefCommand(
-  ...args: Parameters<AnswerRefModule['workflowAnswerRefCommand']>
-): ReturnType<AnswerRefModule['workflowAnswerRefCommand']> {
-  return (await import('./workflow-answer-ref')).workflowAnswerRefCommand(...args);
-}
-export async function workflowAbandonCommand(
-  ...args: Parameters<ControlModule['workflowAbandonCommand']>
-): ReturnType<ControlModule['workflowAbandonCommand']> {
-  return (await import('./workflow-control')).workflowAbandonCommand(...args);
-}
-export async function workflowAnswerCommand(
-  ...args: Parameters<ControlModule['workflowAnswerCommand']>
-): ReturnType<ControlModule['workflowAnswerCommand']> {
-  return (await import('./workflow-control')).workflowAnswerCommand(...args);
-}
-export async function workflowApproveCommand(
-  ...args: Parameters<ControlModule['workflowApproveCommand']>
-): ReturnType<ControlModule['workflowApproveCommand']> {
-  return (await import('./workflow-control')).workflowApproveCommand(...args);
-}
-export async function workflowCancelCommand(
-  ...args: Parameters<ControlModule['workflowCancelCommand']>
-): ReturnType<ControlModule['workflowCancelCommand']> {
-  return (await import('./workflow-control')).workflowCancelCommand(...args);
-}
-export async function workflowPauseCommand(
-  ...args: Parameters<ControlModule['workflowPauseCommand']>
-): ReturnType<ControlModule['workflowPauseCommand']> {
-  return (await import('./workflow-control')).workflowPauseCommand(...args);
-}
-export async function workflowRejectCommand(
-  ...args: Parameters<ControlModule['workflowRejectCommand']>
-): ReturnType<ControlModule['workflowRejectCommand']> {
-  return (await import('./workflow-control')).workflowRejectCommand(...args);
-}
-export async function workflowRespondCommand(
-  ...args: Parameters<ControlModule['workflowRespondCommand']>
-): ReturnType<ControlModule['workflowRespondCommand']> {
-  return (await import('./workflow-control')).workflowRespondCommand(...args);
-}
-export async function workflowResumeCommand(
-  ...args: Parameters<ControlModule['workflowResumeCommand']>
-): ReturnType<ControlModule['workflowResumeCommand']> {
-  return (await import('./workflow-control')).workflowResumeCommand(...args);
+export async function continueResumedRun(
+  ...args: Parameters<ControlModule['continueResumedRun']>
+): ReturnType<ControlModule['continueResumedRun']> {
+  return (await import('./workflow-control')).continueResumedRun(...args);
 }
 
 /**

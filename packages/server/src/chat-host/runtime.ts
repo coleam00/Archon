@@ -1,4 +1,5 @@
 import type { ConversationLockManager } from '@archon/core';
+import type { OperatorDeps } from '@archon/core/operations/operator-operations';
 import type { AttentionNoticeRoute } from '@archon/core/config';
 import type { IWorkflowPlatform } from '@archon/workflows/deps';
 import type { LoadedChatPlugin } from '@archon/core/platforms/chat-plugins';
@@ -15,6 +16,7 @@ export function createChatHost(
   locks: ConversationLockManager,
   platforms: Map<string, IWorkflowPlatform>,
   activePlatforms: string[],
+  operatorDeps: OperatorDeps,
   attention: { routes: readonly AttentionNoticeRoute[]; inlinePlatforms: ReadonlySet<string> } = {
     routes: [],
     inlinePlatforms: new Set(),
@@ -41,7 +43,7 @@ export function createChatHost(
           allowlist,
           platform,
           locks,
-          platforms,
+          operatorDeps,
           triggers
         );
       },
@@ -76,7 +78,7 @@ export function createChatHost(
     attentionDestinations,
     start(): void {
       unsubscribe ??= plugins.length
-        ? subscribeChatRunEvents(supervisors, platforms, triggers)
+        ? subscribeChatRunEvents(supervisors, triggers)
         : (): void => undefined;
       for (const supervisor of supervisors.values()) supervisor.start();
     },

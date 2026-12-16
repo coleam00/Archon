@@ -116,7 +116,7 @@ nodes:
     output_format: { type: object, properties: { round: { type: number } }, required: [round] }
 `;
 
-// Reader with result_of that pauses at an approval gate and resumes.
+// Reader with result_of that pauses at an attention wait and resumes.
 export const RESUMES_NULL = `name: resumes-null
 description: Reader with result_of that pauses and resumes.
 mutates_checkout: false
@@ -125,8 +125,9 @@ inputs:
 returns: after
 nodes:
   - id: gate
-    approval:
-      message: please approve
+    wait:
+      attention: please approve
+      form: approval
   - id: after
     depends_on: [gate]
     bash: |
@@ -180,17 +181,14 @@ export async function makeFixture(
   for (const [name, body] of Object.entries(workflowFiles))
     writeFileSync(join(workflows, `${name}.yaml`), body);
   expect(Bun.spawnSync(['git', 'init', '-q'], { cwd: projectRoot }).exitCode).toBe(0);
-  // A suite run inside a workflow node inherits its run identity and the operator's forge
-  // credentials; no command here may act as that node or reach a forge.
+  // A suite run inside a workflow node inherits its run identity; no command here may act
+  // as that node.
   const env = {
     WORKFLOW_ID: '',
     ARCHON_NODE_EXECUTION: '',
     ARCHON_TRIGGER_HOST: '',
     DATABASE_URL: '',
     ARCHON_HOME: join(root, 'home'),
-    GITHUB_TOKEN: '',
-    GH_TOKEN: '',
-    GITHUB_APP_ID: '',
   };
   const attempt = (
     cliRoute: CliRoute,

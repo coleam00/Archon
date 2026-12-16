@@ -8,9 +8,8 @@ import { RunStream } from '../components/RunStream';
 import { RunActionBar } from '../components/RunActionBar';
 import { StuckRunActions } from '../components/StuckRunActions';
 import { StreamToolbar, type DetailView } from '../components/StreamToolbar';
-import { ApprovalContext } from '../components/ApprovalContext';
-import { ApprovalPanel } from '../components/ApprovalPanel';
 import { AttentionAnswerPanel } from '../components/AttentionAnswerPanel';
+import { SubRunsBlock } from '../components/SubRunsBlock';
 import { RunGraphPanel } from '../components/RunGraphPanel';
 import { ArtifactPanel } from '../components/ArtifactPanel';
 import { RunStartedLine, RunFinishedLine } from '../components/RunLifecycle';
@@ -21,7 +20,7 @@ import { buildRunLog, LOG_FILTERS, type LogFilter } from '../lib/run-log';
 import { useEntity, invalidate } from '../store/cache';
 import { K } from '../store/keys';
 import * as skill from '../skills';
-import { runMessageConversationId } from '../primitives/run';
+import { projectPath, runMessageConversationId } from '../primitives/run';
 import { isRunLive } from '../lib/run-status';
 import { foldNodeRuns } from '../primitives/event';
 import type { Message } from '../primitives/message';
@@ -39,9 +38,9 @@ type RunDetailView = Awaited<ReturnType<typeof skill.getRun>>;
  *                            persisted tool calls in metadata)
  *   - provider events      → each node's turns and tool calls (lib/provider-events.ts)
  *
- * `buildRunLog` (lib/run-log.ts) builds the log from all three. Paused runs render the
- * ApprovalContext + ApprovalPanel at the bottom of the stream so the user can
- * answer the gate in place.
+ * `buildRunLog` (lib/run-log.ts) builds the log from all three. A run paused at an
+ * attention wait renders its answer panel at the bottom of the stream so the user can
+ * answer it in place.
  *
  * Updates flow through SSE (lib/sse.ts) with a 30s safety-net refetch
  * for runs that are still running/paused.
@@ -89,24 +88,7 @@ function writeLogFilter(value: LogFilter): void {
   }
 }
 
-// Approve/Reject keymap bindings fire the matching button's click event
-// rather than lifting ApprovalPanel's internal state — keeps the panel
-// self-contained and avoids prop drilling for a paused-only shortcut.
-function clickEnabledButton(selector: string): void {
-  const el = document.querySelector<HTMLButtonElement>(selector);
-  if (el !== null && !el.disabled) el.click();
-}
-
-function clickApprove(): void {
-  clickEnabledButton('[data-keymap-approve]');
-}
-
-function clickReject(): void {
-  clickEnabledButton('[data-keymap-reject]');
-}
-
 interface RunDetailKeymap {
-  isPaused: boolean;
   goBack: () => void;
   selectView: (next: DetailView) => void;
   cycleLogFilter: () => void;
@@ -114,7 +96,6 @@ interface RunDetailKeymap {
 }
 
 function useRunDetailKeymap({
-  isPaused,
   goBack,
   selectView,
   cycleLogFilter,
@@ -145,22 +126,10 @@ function useRunDetailKeymap({
       },
       { keys: ['t'], label: 'Cycle log filter', run: cycleLogFilter },
       { keys: ['s'], label: 'Toggle system', run: toggleSystem },
-      {
-        keys: ['a'],
-        label: 'Approve',
-        when: (): boolean => isPaused,
-        run: clickApprove,
-      },
-      {
-        keys: ['r'],
-        label: 'Reject',
-        when: (): boolean => isPaused,
-        run: clickReject,
-      },
       { keys: ['Escape'], label: 'Back to runs', run: goBack },
       { keys: ['h'], label: 'Back to runs', run: goBack },
     ],
-    [isPaused, goBack, selectView, cycleLogFilter, toggleSystem]
+    [goBack, selectView, cycleLogFilter, toggleSystem]
   );
   useKeymap({ bindings });
 }
@@ -263,21 +232,22 @@ function JumpToBottom({
   );
 }
 
-/** The approval gate answered in place at the bottom of a paused run's log. */
-function ApprovalGate({ run }: { run: RunDetailView['run'] }): ReactElement | null {
-  if (run.status !== 'paused' || run.approval === null || run.approval === undefined) return null;
+/**
+ * A parent blocked on sub-runs, at the bottom of its log: it takes no answer of its own, so
+ * this links each sub-run, whose own page says what it needs.
+ */
+function SubRunsGate({ run }: { run: RunDetailView['run'] }): ReactElement | null {
+  const attention = run.attention;
+  if (run.status !== 'paused' || attention?.kind !== 'blocked_on_children') return null;
   return (
-    <div className="mt-6 rounded border border-warning/30 bg-warning/[0.04] p-4">
+    <div className="mt-6 rounded border border-warning/30 bg-warning/[0.04] p-4 text-console-12">
       <div className="mb-2 flex items-center gap-2">
         <span aria-hidden className="h-2 w-2 animate-pulse rounded-full bg-warning" />
         <span className="text-console-11 font-semibold uppercase tracking-console-label text-warning">
-          Waiting for approval
+          Waiting on sub-runs
         </span>
       </div>
-      <ApprovalContext run={run} />
-      <div className="mt-2">
-        <ApprovalPanel run={run} />
-      </div>
+      <SubRunsBlock childRunIds={attention.childRunIds} projectId={run.projectId} />
     </div>
   );
 }
@@ -508,10 +478,8 @@ export function RunDetailPage(): ReactElement {
 
   // Keymap bindings: hoisted above early returns so the hook order is stable
   // across all render paths (loading, error, ready).
-  const detailStatus = detail?.run.status ?? null;
-  const isPaused = detailStatus === 'paused';
   const goBack = useCallback((): void => {
-    if (projectId !== undefined) navigate(`/console/p/${projectId}`);
+    if (projectId !== undefined) navigate(projectPath(projectId));
     else navigate('/console');
   }, [navigate, projectId]);
   const selectView = useCallback(
@@ -533,7 +501,6 @@ export function RunDetailPage(): ReactElement {
     });
   }, []);
   useRunDetailKeymap({
-    isPaused,
     goBack,
     selectView,
     cycleLogFilter,
@@ -627,8 +594,8 @@ export function RunDetailPage(): ReactElement {
 
               {stuck === undefined ? (
                 <>
-                  <ApprovalGate run={run} />
                   <AttentionGate run={run} />
+                  <SubRunsGate run={run} />
                 </>
               ) : null}
             </div>

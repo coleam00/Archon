@@ -15,16 +15,17 @@ export interface RemovedCommand {
 
 const cli = (command: string): string => spellWorkflowCommand(CLI_WORKFLOW_SURFACE, command);
 
+/** A pause is answered by its ref, which `attention <run-id>` shows with its choices. */
+const ANSWER_BY_REF = `${cli('attention <run-id>')}, then ${cli('answer --ref <ref> --choose <decision> [--text <text>]')}`;
+
 /** Removed `/workflow` verbs. Routing, the `/workflow` dispatcher and `/help` read this. */
 export const REMOVED_WORKFLOW_SUBCOMMANDS: readonly RemovedCommand[] = [
   { name: 'status', instead: [cli('status')] },
   { name: 'get', instead: [cli('get <run-id>')] },
-  { name: 'cancel', instead: [cli('cancel <run-id>')] },
-  { name: 'resume', instead: [cli('resume <run-id>')] },
-  { name: 'abandon', instead: [cli('abandon <run-id>')] },
-  { name: 'approve', instead: [cli('approve <run-id> [comment]')] },
-  { name: 'reject', instead: [cli('reject <run-id> [reason]')] },
-  { name: 'respond', instead: [cli('respond <run-id> <decision> [text]')] },
+  { name: 'cancel', instead: [cli('cancel --run <run-id>')] },
+  { name: 'resume', instead: [cli('resume --run <run-id>')] },
+  { name: 'abandon', instead: [cli('abandon --run <run-id>')] },
+  ...['approve', 'reject', 'respond'].map(name => ({ name, instead: [ANSWER_BY_REF] })),
 ];
 
 /** Removed top-level chat commands. */
@@ -33,7 +34,7 @@ export const REMOVED_CHAT_COMMANDS: readonly RemovedCommand[] = [
     name: 'worktree',
     instead: [
       'archon isolation list',
-      'archon isolation cleanup [days]',
+      'archon isolation cleanup --days <n>',
       'archon isolation cleanup --merged',
       'archon complete <branch>',
     ],

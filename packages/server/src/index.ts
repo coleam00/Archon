@@ -53,6 +53,7 @@ import {
 import { hostSourceForgeReader } from '@archon/adapters/forge/source-forge-reader';
 import { bundledSourcePlugins } from '@archon/adapters/sources/bundled';
 import { createServerResourceStartHost } from './services/resource-start-hosting';
+import type { QueuedStartDrain } from '@archon/core/operations/queued-start-drain';
 import { createSqlWorkflowHost } from '@archon/core/workflows/sql-host';
 import { defaultTriggerHost, type TriggerHost } from '@archon/core/workflows/trigger-host';
 import { createWorkflowStore } from '@archon/core/workflows/store-adapter';
@@ -102,6 +103,8 @@ import {
 } from '@archon/paths/server-discovery';
 import { readArchonCommit } from '@archon/git/archon-commit';
 import { appVersion } from './app-version';
+import { serverOperatorDeps } from './services/operator-deps';
+import type { OperatorDeps } from '@archon/core/operations/operator-operations';
 import { registerServerRoutes } from './server-routes';
 import { startGitCredentialSource } from '@archon/core/github-auth/git-credential-source';
 import { getLog } from './server-log';
@@ -176,7 +179,7 @@ export async function startServer(opts: ServerOptions = {}): Promise<void> {
   // Per AGENTS.md "Do not guess lifecycle ownership":
   // surface ambiguous state to users and provide a one-click action instead.
   // Users transition a stuck `running` row via the per-row Cancel/Abandon
-  // buttons in the Web UI dashboard, or `archon workflow abandon <run-id>`.
+  // buttons in the Web UI dashboard, or `archon workflow abandon --run <run-id>`.
   // (`archon workflow cleanup` is a separate command that deletes OLD terminal
   // rows for disk hygiene — it does not handle stuck `running` rows.)
   // See #1216.
@@ -196,14 +199,27 @@ export async function startServer(opts: ServerOptions = {}): Promise<void> {
     workflowPlatforms: new Map([[web.adapter.getPlatformType(), web.adapter]]),
     activePlatforms: ['Web'],
   };
+  // Under `--no-wake` this server continues no due run.
+  const wakes = !opts.noWake;
+  const resourceStarts = await createResourceStarts();
+  // One set of operator deps for the HTTP API and every chat surface this server hosts. A run
+  // resumes on whichever platform it came from, read from the registry when it resumes.
+  const operatorDeps = serverOperatorDeps({
+    platforms: registry.workflowPlatforms,
+    webAdapter: web.adapter,
+    drainQueuedStarts: resourceStarts.drain,
+    wakes,
+    appVersion,
+  });
   const adapterContext: PlatformAdapterContext = {
     lockManager,
     botName: config.botName,
     registry,
     installedChatIds: new Set(chatPlugins.map(plugin => plugin.descriptor.id)),
+    operatorDeps,
   };
   if (!opts.skipPlatformAdapters) warnRetiredAdapters(adapterContext.installedChatIds);
-  const chat = await startChatHosting(chatPlugins, config, lockManager, registry);
+  const chat = await startChatHosting(chatPlugins, config, lockManager, registry, operatorDeps);
   const tracker = config.itemTracker
     ? new ItemTracker(config.itemTracker, hostItemTrackerForge())
     : undefined;
@@ -231,13 +247,10 @@ export async function startServer(opts: ServerOptions = {}): Promise<void> {
   assertWebAuthAtBoot();
   // In App mode, runs and the server's own git get their tokens from a loopback-only
   // source, never from the public listener below.
-  if (githubAppAuthProvider) startGitCredentialSource(githubAppAuthProvider);
+  if (githubAppAuthProvider) startGitCredentialSource(githubAppAuthProvider, createWorkflowStore());
 
   const app = new OpenAPIHono({ defaultHook: validationErrorHook });
   const port = opts.port ?? (await getPort());
-  // Under `--no-wake` this server continues no due run; its gate answers say so.
-  const wakes = !opts.noWake;
-  const resourceStarts = await createResourceStarts();
   const api = registerServerRoutes(app, {
     webAdapter: web.adapter,
     lockManager,
@@ -246,10 +259,10 @@ export async function startServer(opts: ServerOptions = {}): Promise<void> {
     adapters,
     githubAppAuthProvider,
     webhookSources: resourceStarts.webhookSources,
-    requestResourceStartDrain: resourceStarts.requestDrain,
+    drainQueuedStarts: resourceStarts.drain,
+    operatorDeps,
     webDistPath: opts.webDistPath,
     commit: await readArchonCommit(),
-    wakes,
   });
 
   const hostname = process.env.HOST || '0.0.0.0';
@@ -461,7 +474,8 @@ async function startChatHosting(
   chatPlugins: readonly LoadedChatPlugin[],
   config: MergedConfig,
   lockManager: ConversationLockManager,
-  registry: PlatformRegistry
+  registry: PlatformRegistry,
+  operatorDeps: OperatorDeps
 ): Promise<ChatHosting> {
   const inlinePlatforms = new Set(
     chatPlugins
@@ -474,6 +488,7 @@ async function startChatHosting(
     lockManager,
     registry.workflowPlatforms,
     registry.activePlatforms,
+    operatorDeps,
     { routes: config.attentionNotices, inlinePlatforms }
   );
   // Each route's activation baseline commits before the router's first scan.
@@ -495,6 +510,8 @@ async function createResourceStarts(): Promise<{
   webhookSources: Awaited<ReturnType<typeof loadWebhookSourcePlugins>> | undefined;
   triggerHost: TriggerHost;
   requestDrain: () => void;
+  /** Drain this server's host and say how it went: what a capacity change waits on. */
+  drain: () => Promise<QueuedStartDrain>;
   observeWaits: (() => void) | undefined;
 }> {
   const workflowHost = createSqlWorkflowHost();
@@ -536,7 +553,7 @@ async function createResourceStarts(): Promise<{
             getLog().error({ err: error }, 'source_observe_failed');
           })
     : undefined;
-  return { webhookSources, triggerHost, requestDrain, observeWaits };
+  return { webhookSources, triggerHost, requestDrain, drain: host.drain, observeWaits };
 }
 
 const isLoopbackHost = (hostname: string): boolean =>

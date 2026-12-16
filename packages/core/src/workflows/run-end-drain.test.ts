@@ -18,7 +18,6 @@ function terminalStore(wins: boolean, closes: ItemAskCloseResult[] = []): Termin
     failWorkflowRun: async () => ({ failed: wins }),
     cancelWorkflowRun: async () => ({ cancelled: wins }),
     cancelFanOutRun: async () => ({ cancelled: wins }),
-    resolveAndCancelApprovalGate: async () => ({ resolved: wins }),
     cancelResumableRunsForConversation: async () => [],
     answerItemAsk: nextClose,
     withdrawItemAsk: nextClose,

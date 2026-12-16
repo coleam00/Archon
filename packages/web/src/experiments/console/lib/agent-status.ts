@@ -12,7 +12,6 @@ import type {
   ProviderKeyConnection,
   ProviderModel,
 } from '../skills';
-import { modelRefBackend } from './model-options';
 
 export type AgentReadinessState = 'ready' | 'not-checked' | 'dynamic';
 
@@ -153,6 +152,12 @@ export function filterCredentials(
   return credentials.filter(
     c => c.displayName.toLowerCase().includes(q) || c.vendor.toLowerCase().includes(q)
   );
+}
+
+/** The `backend` of a `backend/model` ref, or null when there's no prefix. */
+export function modelRefBackend(value: string): string | null {
+  const i = value.indexOf('/');
+  return i > 0 ? value.slice(0, i) : null;
 }
 
 /** Model count per Pi backend id (the prefix of a `backend/model` id) in a Pi listing. */

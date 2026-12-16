@@ -1,4 +1,5 @@
 import { userRoleSchema } from '@archon/core/schemas/user';
+import { operationEntry } from './options';
 import type { HelpGroup } from './types';
 
 export const operatorHelp: HelpGroup = {
@@ -27,29 +28,40 @@ export const operatorHelp: HelpGroup = {
       spec: 'project config <id|name>',
       description: "Show a project's merged config with secrets removed (env key names only)",
     },
+    operationEntry(
+      'projectSet',
+      "Set a project's base branch (--base-branch), or follow the remote default (--clear-base-branch)"
+    ),
+    operationEntry(
+      'projectRemove',
+      'Remove a project and its worktrees; refused (exit 2) while work holds its checkouts'
+    ),
     {
       command: 'trigger',
       spec: 'trigger <fire|retry|drain|list|inspect|withdraw|recover-preparation|schedule>',
       description: 'Start configured workflows and inspect durable resource admission',
     },
-    {
-      command: 'hold',
-      spec: 'hold <set|allow|lift|list>',
-      description:
-        'Hold new runs on the install, a --project or an --item, allow one through a broader\nhold, or lift either and start what it kept; running runs continue',
-      scopedFlags: [
-        {
-          spec: '--project <id|name|key>',
-          description: 'The registered project to hold, allow or lift',
-        },
-        {
-          spec: '--item <key>',
-          description:
-            "The item (and the items part_of it) to hold, allow or lift, in --project or the working\ndirectory's project",
-        },
-        { spec: '--reason <text>', description: "Why, recorded with a 'set' or 'allow'" },
-      ],
-    },
+    operationEntry(
+      'holdSet',
+      'Hold new runs on the install, a --project or an --item in it; running runs continue'
+    ),
+    operationEntry(
+      'holdAllow',
+      'Allow a project, or an --item in it, through every broader hold that keeps it,\nthen drain, so what that opens starts'
+    ),
+    operationEntry(
+      'holdWithdraw',
+      'Withdraw the hold, or the allows, on the install, a --project or an --item in it,\nthen drain, so what it kept starts'
+    ),
+    operationEntry('holdList', 'List every hold and every allow through one'),
+    operationEntry(
+      'capacityList',
+      "Show each resource's limit and its source, holders and queue (--resource <name> for one)"
+    ),
+    operationEntry(
+      'capacitySet',
+      'Set how many runs a resource admits at once in the install config, then drain, so queued\nstarts that now fit start; lowering it ends no running run'
+    ),
     {
       command: 'pack',
       subcommand: 'graph',
@@ -225,13 +237,10 @@ export const operatorHelp: HelpGroup = {
       spec: 'trigger inspect <receipt-or-request-id>',
       description: 'Show causal receipt, disposition, blockers, and recovery guidance',
     },
-    {
-      command: 'trigger',
-      subcommand: 'retry',
-      spec: 'trigger retry <receipt-id> [<binding-id>]',
-      description:
-        'Start a refused run-ended, run-failed or asks-settled start again once its cause is fixed',
-    },
+    operationEntry(
+      'triggerRetry',
+      "Start a refused start again from the start it recorded once its cause is fixed (--receipt), or finish a stopped run's hand-off once its trigger files read (--ref)"
+    ),
     {
       command: 'trigger',
       subcommand: 'execute',

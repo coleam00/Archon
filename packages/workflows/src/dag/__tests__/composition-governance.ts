@@ -142,18 +142,16 @@ export function registerGovernanceTests() {
       expect(seen).toEqual(['codex']);
     });
 
-    it('AC12 — a composed approval pauses the PARENT run, with no child run id', async () => {
+    it('AC12 — a composed attention wait pauses the PARENT run, with no child run id', async () => {
       const block = buildWf('gate-blk', [
         { id: 'plan', prompt: 'plan' },
         {
           id: 'gate',
-          approval: { message: 'Approve?', capture_response: false },
+          wait: { attention: 'Approve?', form: 'approval' },
           depends_on: ['plan'],
         },
       ]);
-      const parent = buildWf('gate-parent', [{ id: 'inc', include: 'gate-blk' }], {
-        interactive: true,
-      });
+      const parent = buildWf('gate-parent', [{ id: 'inc', include: 'gate-blk' }]);
 
       const { workflows, errors } = expandWorkflowIncludes(
         new Map([
@@ -175,14 +173,12 @@ export function registerGovernanceTests() {
         })
       );
 
-      const pauseCalls = store.pauseWorkflowRun.mock.calls;
+      const pauseCalls = store.pauseWorkflowRunForWait.mock.calls;
       expect(pauseCalls.length).toBe(1);
       // One addressable run: the composition pauses the run that composed it. A `workflow:`
       // node would instead pause a second row the human approves by its own id.
       expect(pauseCalls[0][0]).toBe(runId);
-      const ctx = pauseCalls[0][1];
-      expect(ctx).toMatchObject({ type: 'approval', nodeId: 'inc__gate' });
-      expect('childRunId' in ctx).toBe(false);
+      expect(pauseCalls[0][1]).toMatchObject({ kind: 'attention', nodeId: 'inc__gate' });
       expect(store.createWorkflowRun).not.toHaveBeenCalled();
     });
   });

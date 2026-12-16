@@ -378,9 +378,23 @@ describe('public CLI adopted workflow source', () => {
       writePack(fixture.source, 'later source');
       writePack(fixture.target, 'later target');
       writeFileSync(join(fixture.target, 'allow-finish'), 'ready');
-      const resumed = runCli(fixture, ['workflow', 'resume', run.id, '--cwd', fixture.repo]);
+      const resumed = runCli(fixture, [
+        'workflow',
+        'resume',
+        '--run',
+        run.id,
+        '--cwd',
+        fixture.repo,
+      ]);
       expect(resumed.status, resumed.output).toBe(0);
+      // The resume returns once its detached owner claimed the run; that owner finishes it.
+      activeRuns.set(run.id, { home: fixture.home, pidFile: fixture.ownerPidFile });
+      const deadline = Date.now() + 30_000;
+      while (readRun(fixture, run.id).status === 'running' && Date.now() < deadline)
+        await Bun.sleep(25);
       expect(readRun(fixture, run.id).status).toBe('completed');
+      await waitForDetachedTestOwnerExit(fixture.ownerPidFile);
+      activeRuns.delete(run.id);
       expectProbe(fixture, 'fresh source');
     }, 120_000);
   }

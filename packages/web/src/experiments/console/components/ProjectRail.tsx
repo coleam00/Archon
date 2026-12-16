@@ -10,6 +10,7 @@ import { waitingCount } from '../lib/pending-input';
 import { forgeOverview, useProjectForge } from '../lib/project-forge';
 import * as skill from '../skills';
 import type { Project } from '../primitives/project';
+import { projectPath } from '../primitives/run';
 import { withBasePath } from '@/lib/base-path';
 
 interface ProjectRailProps {
@@ -378,7 +379,7 @@ export function ProjectRail({ onAddProject }: ProjectRailProps): ReactElement {
                   project={p}
                   selected={scope === p.id}
                   onClick={() => {
-                    navigate(`/console/p/${p.id}`);
+                    navigate(projectPath(p.id));
                   }}
                   onRemove={() => removeProject(p.id)}
                   onRename={name => renameProject(p.id, name)}

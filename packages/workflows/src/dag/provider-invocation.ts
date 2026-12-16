@@ -1,19 +1,10 @@
-import type {
-  AgentNode,
-  DagNode,
-  GateNode,
-  IncludeDirective,
-  LoopGroupNode,
-  LoopNode,
-} from '../schemas';
-import { gateReworkNode } from '../gate-rework';
+import type { AgentNode, DagNode, IncludeDirective, LoopGroupNode, LoopNode } from '../schemas';
 import { readComposedFanOutBody } from '../compiled-command';
 
 /**
  * How a node can reach a provider. Agent and loop nodes invoke one; a loop_group scopes
- * the provider its body inherits; an approval gate reaches one only through its
- * `on_reject` rework turn, carried here as the agent node that turn runs. Every other
- * kind is execution or coordination and never calls a provider.
+ * the provider its body inherits. Every other kind is execution or coordination and
+ * never calls a provider.
  *
  * This lives in its own module because it is the one owner of that classification and
  * both `capability-preflight.ts` and `provider-resolution.ts` read it: a node kind that
@@ -23,7 +14,6 @@ import { readComposedFanOutBody } from '../compiled-command';
 export type ProviderInvocation =
   | { kind: 'invokes'; node: AgentNode | LoopNode }
   | { kind: 'group'; node: LoopGroupNode }
-  | { kind: 'gate_rework'; node: GateNode; rework: AgentNode }
   /** A composed fan-out: each instance runs `body` in the fan-out's own scope. */
   | { kind: 'composed'; body: readonly DagNode[] }
   | { kind: 'none' };
@@ -40,12 +30,6 @@ export function providerInvocation(node: DagNode | IncludeDirective): ProviderIn
       return { kind: 'invokes', node };
     case 'loop_group':
       return { kind: 'group', node };
-    case 'gate': {
-      const rework = node.decisions.find(d => d.rework !== undefined)?.rework;
-      return rework
-        ? { kind: 'gate_rework', node, rework: gateReworkNode(node, rework.prompt) }
-        : { kind: 'none' };
-    }
     case 'compose_fan_out': {
       const body = readComposedFanOutBody(node);
       return body ? { kind: 'composed', body } : { kind: 'none' };

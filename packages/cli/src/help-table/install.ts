@@ -36,17 +36,21 @@ export const installHelp: HelpGroup = {
       command: 'update',
       spec: 'update',
       description:
-        'Update a source install: hold new starts, wait for live runs, back up, fast-forward,\ncheck, and lift only the hold it set; other installs are told what to run',
+        'Update a source, quick-installer or Homebrew install: hold new starts, wait for live runs,\nback up, move to the new code, check, and withdraw only the hold it set; Docker is told what to run',
       scopedFlags: [
-        { spec: '--dry-run', description: 'Print the plan; change nothing, not even a fetch' },
+        {
+          spec: '--dry-run',
+          description: 'Print the plan; change nothing installed (Homebrew still runs brew update)',
+        },
         {
           spec: '--ref <ref>',
           description:
-            "A commit the checkout knows to move to (default: its branch's upstream, read from the remote)",
+            "Source: a commit the checkout knows (default: its branch's upstream). Quick installer: a release tag such as v0.20.0 (default: the latest release)",
         },
         {
           spec: '--backup-dir <dir>',
-          description: 'Where the SQLite backup goes (default: $ARCHON_HOME/backups)',
+          description:
+            'Where the backup of the database and operator files goes (default: <home>-backups, beside the home)',
         },
         {
           spec: '--database-backed-up',

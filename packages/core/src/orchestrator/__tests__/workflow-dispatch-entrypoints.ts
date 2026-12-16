@@ -1,3 +1,4 @@
+import { unusedOperatorDeps } from '../../test/operator-deps';
 import { beforeEach, describe, expect, mock, test } from 'bun:test';
 import { makeTestResolvedWorkflow } from '@archon/workflows/test-utils';
 import type { ResolvedWorkflow } from '@archon/workflows/schemas/workflow';
@@ -11,7 +12,7 @@ import {
   mockGetOrCreateConversation,
   mockHandleCommand,
   mockListCodebases,
-  mockUpdateConversation,
+  mockSelectConversationProject,
   operator,
 } from '../../test/orchestrator-agent-harness';
 import { handleMessage } from '../orchestrator-agent';
@@ -26,7 +27,7 @@ export function registerNoProjectTests() {
       mockGetOrCreateConversation.mockReset();
       mockListCodebases.mockReset();
       mockHandleCommand.mockReset();
-      mockUpdateConversation.mockClear();
+      mockSelectConversationProject.mockClear();
       mockLaunchRun.mockClear();
       mockExecuteWorkflow.mockClear();
 
@@ -47,13 +48,11 @@ export function registerNoProjectTests() {
 
       const platform = makePlatform();
       await handleMessage(platform, 'conv-1', '/workflow run assist test prompt', {
+        operatorDeps: unusedOperatorDeps,
         actor: operator,
       });
 
-      expect(mockUpdateConversation).not.toHaveBeenCalledWith(
-        'conv-1-db',
-        expect.objectContaining({ codebase_id: expect.anything() })
-      );
+      expect(mockSelectConversationProject).not.toHaveBeenCalled();
       expect(mockLaunchRun).not.toHaveBeenCalled();
       expect(mockExecuteWorkflow).not.toHaveBeenCalled();
       expect(platform.sendMessage).toHaveBeenCalledWith(
@@ -102,6 +101,7 @@ export function registerStartNoticesTests() {
 
       const platform = makePlatform();
       await handleMessage(platform, 'conv-1', '/workflow run assist test prompt', {
+        operatorDeps: unusedOperatorDeps,
         actor: operator,
       });
 
@@ -135,6 +135,7 @@ export function registerStartNoticesTests() {
 
       // Must not throw: an undeliverable warning cannot fail the run.
       await handleMessage(platform, 'conv-1', '/workflow run assist test prompt', {
+        operatorDeps: unusedOperatorDeps,
         actor: operator,
       });
 
@@ -154,6 +155,7 @@ export function registerStartNoticesTests() {
 
       const platform = makePlatform();
       await handleMessage(platform, 'conv-1', '/workflow run assist test prompt', {
+        operatorDeps: unusedOperatorDeps,
         actor: operator,
       });
 
@@ -176,6 +178,7 @@ export function registerStartNoticesTests() {
 
       const platform = makePlatform();
       await handleMessage(platform, 'conv-1', '/workflow run assist test prompt', {
+        operatorDeps: unusedOperatorDeps,
         actor: operator,
       });
 
@@ -195,6 +198,7 @@ export function registerStartNoticesTests() {
 
       const platform = makePlatform();
       await handleMessage(platform, 'conv-1', '/workflow run assist test prompt', {
+        operatorDeps: unusedOperatorDeps,
         actor: operator,
       });
 
@@ -218,6 +222,7 @@ export function registerStartNoticesTests() {
       );
 
       await handleMessage(platform, 'conv-1', '/workflow run assist test prompt', {
+        operatorDeps: unusedOperatorDeps,
         actor: operator,
       });
       expect(mockLaunchRun).toHaveBeenCalled();

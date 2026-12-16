@@ -29,7 +29,7 @@ import { terminalFacts } from './attention-watch-events';
 import type { AttentionWatchOptions } from './engine-port';
 import { createFileWorkflowStore } from './file-store';
 import { splitAttentionRead, type AttentionRead } from './schemas/attention-degraded';
-import type { ApprovalContext, WorkflowWaitContext } from './schemas/workflow-run';
+import type { WorkflowWaitContext } from './schemas/workflow-run';
 import {
   executionClaim,
   WorkflowEventCursorError,
@@ -93,10 +93,14 @@ async function pausedAtAsk(
   return { runId, wait };
 }
 
-const gate = (): ApprovalContext & { pauseId: string } => ({
+/** An approval wait at `review`, each with its own occurrence. */
+const review = (): Extract<WorkflowWaitContext, { kind: 'attention' }> & { pauseId: string } => ({
+  owner: 'node',
   nodeId: 'review',
+  kind: 'attention',
+  waitingSince: new Date().toISOString(),
   message: 'Ship it?',
-  type: 'approval',
+  form: 'approval',
   pauseId: randomUUID(),
 });
 
@@ -769,15 +773,12 @@ describe('watchAttentionQueue', () => {
           { kind: 'started', stepName: 'work' }
         );
       } else {
-        await store.pauseWorkflowRun(runId, gate(), undefined, {
-          workflow_run_id: runId,
-          event_type: 'node_suspended',
-          step_name: 'work',
-          data: {},
-        });
-        await store.updateWorkflowRun(runId, {
-          metadata: { approval: undefined },
-        });
+        // A wait an older version recorded without a pause identity.
+        await store.pauseWorkflowRunForWait(
+          runId,
+          { ...review(), pauseId: undefined },
+          { kind: 'started', stepName: 'review' }
+        );
       }
     };
     await pause(from, 1);
@@ -1196,26 +1197,16 @@ describe('watchAttentionQueue', () => {
     const store = await makeStore();
     const stream = await watch(store);
     const runId = await running(store);
-    const first = gate();
-    await store.pauseWorkflowRun(runId, first, undefined, {
-      workflow_run_id: runId,
-      event_type: 'node_suspended',
-      step_name: 'review',
-      data: {},
-    });
+    const first = review();
+    await store.pauseWorkflowRunForWait(runId, first, { kind: 'started', stepName: 'review' });
     await stream.next(attentionOf(runId));
     await store.resumeWorkflowRun(runId);
     expect(await stream.next(ofRun(runId, 'resolved'))).toMatchObject({
       occurrence: first.pauseId,
       reason: 'withdrawn',
     });
-    const second = gate();
-    await store.pauseWorkflowRun(runId, second, undefined, {
-      workflow_run_id: runId,
-      event_type: 'node_suspended',
-      step_name: 'review',
-      data: {},
-    });
+    const second = review();
+    await store.pauseWorkflowRunForWait(runId, second, { kind: 'started', stepName: 'review' });
     await stream.next(
       line => line.type === 'attention' && line.item.ref.endsWith(`:${second.pauseId}`)
     );
@@ -1238,14 +1229,6 @@ describe('watchAttentionQueue', () => {
       held
         ? Promise.resolve({ events: [], next: cursor })
         : store.readWorkflowEventsAfter(cursor, options);
-    const answeredGate = await running(store);
-    const first = gate();
-    await store.pauseWorkflowRun(answeredGate, first, undefined, {
-      workflow_run_id: answeredGate,
-      event_type: 'node_suspended',
-      step_name: 'review',
-      data: {},
-    });
     const asked = await pausedAtAsk(store);
     const stream = await watch(holding);
     await stream.next(line => line.type === 'ready');
@@ -1253,47 +1236,22 @@ describe('watchAttentionQueue', () => {
     // While the tail is held, each answer is followed by a write that drops it from the row,
     // so only the answer event in the page can tell answered from withdrawn.
     held = true;
-    await store.resolveApprovalGate(
-      answeredGate,
-      { approval: { ...first, resolved: 'approved' } },
-      [
-        {
-          event_type: 'approval_received',
-          step_name: 'review',
-          data: { via: 'web', occurrence: first.pauseId, decision: 'approved' },
-        },
-      ],
-      { nodeId: first.nodeId, pauseId: first.pauseId }
-    );
-    await store.resumeWorkflowRun(answeredGate);
-    const second = gate();
-    await store.pauseWorkflowRun(answeredGate, second, undefined, {
-      workflow_run_id: answeredGate,
-      event_type: 'node_suspended',
-      step_name: 'review',
-      data: {},
-    });
     await store.answerAttentionWait(asked.runId, answer(asked.wait.pauseId));
     await store.resumeWorkflowRun(asked.runId);
     await store.pauseWorkflowRunForWait(asked.runId, ask(), { kind: 'started', stepName: 'ask' });
     held = false;
 
-    for (const [runId, occurrence, via] of [
-      [answeredGate, first.pauseId, 'web'],
-      [asked.runId, asked.wait.pauseId, 'cli'],
-    ] as const) {
-      expect(await stream.next(ofRun(runId, 'resolved'))).toMatchObject({
-        occurrence,
-        reason: 'answered',
-        answeredVia: via,
-        answeredAt: null,
-      });
-      await stream.next(() => stream.lines.filter(attentionOf(runId)).length === 2);
-    }
+    expect(await stream.next(ofRun(asked.runId, 'resolved'))).toMatchObject({
+      occurrence: asked.wait.pauseId,
+      reason: 'answered',
+      answeredVia: 'cli',
+      answeredAt: null,
+    });
+    await stream.next(() => stream.lines.filter(attentionOf(asked.runId)).length === 2);
     await stream.close();
     expect(
       stream.lines.filter(line => line.type === 'resolved' || line.type === 'attention')
-    ).toHaveLength(6);
+    ).toHaveLength(3);
   });
 
   test('the answering run reaches the line when the answer event is in a later page', async () => {
@@ -1613,12 +1571,19 @@ describe('watchAttentionQueue', () => {
     ).id;
     await store.claimPendingWorkflowRun(child);
     await store.failWorkflowRun(child, 'boom');
-    await store.pauseWorkflowRun(parent, {
-      nodeId: 'work',
-      message: '',
-      type: 'child_workflow',
-      childRunId: child,
-    });
+    await store.pauseWorkflowRunForWait(
+      parent,
+      {
+        owner: 'node',
+        nodeId: 'work',
+        kind: 'children',
+        pauseId: randomUUID(),
+        waitingSince: new Date().toISOString(),
+        childRunIds: [child],
+        unspawnedItems: 0,
+      },
+      { kind: 'started', stepName: 'work' }
+    );
     const died = Promise.withResolvers<void>();
     let checks = 0;
     const stream = await watch(

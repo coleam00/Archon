@@ -144,6 +144,7 @@ async function fixture() {
         path: '/usr/bin:/bin',
         schedule: { intervalSeconds: 1800, runAtLoad: false },
         output: 'log',
+        keyed: false,
         removeCommand: `archon trigger schedule remove ${flag} ${path}`,
         installCommand: `archon trigger schedule install ${flag} ${path}`,
       },
@@ -725,7 +726,8 @@ test('sees the wake watcher, and removes it, under another spelling of the home'
   });
 
   process.env.ARCHON_HOME = `${archonHome}${sep}`;
-  // The job records ARCHON_HOME as spelled: another spelling is refused, never a second job.
+  // The job records the resolved home: the symlink it was installed under and the home it
+  // points at are two paths, so the second is refused, never a second job.
   const installed = await jobs();
   const refusal = await installNativeSchedule(workflowWakeScheduleConfig(120), schedules).then(
     () => '',
@@ -890,23 +892,25 @@ describe('schedule finds the binding timer however ARCHON_HOME is spelled', () =
       expect(plist).toContain('<key>RunAtLoad</key>\n    <false/>');
     }
 
-    // The job records ARCHON_HOME as spelled, so another spelling is refused, never added,
-    // naming the spelling it was installed with and the commands that replace it.
-    for (const spelling of [archonHome, alias]) {
-      process.env.ARCHON_HOME = spelling;
-      const refusal = await schedule('install').then(
-        () => '',
-        (error: unknown) => (error as Error).message
-      );
-      expect(refusal).toContain(
-        `It was installed with ARCHON_HOME ${archonHome}${sep}; this install would record ${spelling}.`
-      );
-      expect(commandsIn(refusal).map(argumentsOf)).toEqual([
-        ['trigger', 'schedule', 'remove', '--config', path],
-        ['trigger', 'schedule', 'install', '--config', path],
-      ]);
-      expect(await timerFiles()).toEqual(installed);
-    }
+    // The job records the resolved home, so the plain spelling is the same job, and a
+    // symlink, which resolves to another path, is refused, never added, naming the home it
+    // was installed with and the commands that replace it.
+    process.env.ARCHON_HOME = archonHome;
+    await schedule('install');
+    expect(await timerFiles()).toEqual(installed);
+    process.env.ARCHON_HOME = alias;
+    const refusal = await schedule('install').then(
+      () => '',
+      (error: unknown) => (error as Error).message
+    );
+    expect(refusal).toContain(
+      `It was installed with ARCHON_HOME ${archonHome}; this install would record ${alias}.`
+    );
+    expect(commandsIn(refusal).map(argumentsOf)).toEqual([
+      ['trigger', 'schedule', 'remove', '--config', path],
+      ['trigger', 'schedule', 'install', '--config', path],
+    ]);
+    expect(await timerFiles()).toEqual(installed);
   });
 
   // A job an earlier release installed spells the binding file `--config`; `fire` also
@@ -971,6 +975,7 @@ describe('schedule finds the binding timer however ARCHON_HOME is spelled', () =
         path: '/usr/bin:/bin',
         schedule: { intervalSeconds: 1800, runAtLoad: false },
         output: 'log',
+        keyed: false,
         removeCommand: 'unused',
         installCommand: 'unused',
       },

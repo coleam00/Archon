@@ -2,14 +2,13 @@ import { mock } from 'bun:test';
 import { newNodeInvocation, startNodeExecution, finishNodeExecution } from '../node-execution';
 import { serializeNodeStateRecord } from '../node-record-serialization';
 import { dagNodeSchema } from '../schemas';
-import type { PersistedNodeOutput } from '../store';
+import type { IWorkflowStore, PersistedNodeOutput } from '../store';
 import type { WorkflowWaitContext, WorkflowRunStatus } from '../schemas';
-import { WorkflowRunPauseConflictError, type IWorkflowStore } from '../store';
 import { createMockStore, mockWorkflowRun, type MockWorkflowStore } from './test-utils';
 
 /**
- * Gate tests need the production running-to-paused CAS and subsequent reads of
- * its owner; the default static mocks cannot exercise concurrent admission.
+ * A store whose wait pause is seen by later reads of the run, which the default static
+ * mocks do not give.
  */
 export function createEscalationStore(
   runId: string,
@@ -28,14 +27,6 @@ export function createEscalationStore(
       status,
       metadata,
     })),
-    pauseWorkflowRun: mock<IWorkflowStore['pauseWorkflowRun']>(
-      async (_id, approvalContext, extraMetadata, suspension) => {
-        if (status !== 'running') throw new WorkflowRunPauseConflictError(runId);
-        status = 'paused';
-        metadata = { ...metadata, ...(extraMetadata ?? {}), approval: { ...approvalContext } };
-        if (suspension) await base.persistWorkflowEvent(suspension);
-      }
-    ),
     pauseWorkflowRunForWait: mock<NonNullable<IWorkflowStore['pauseWorkflowRunForWait']>>(
       async (_id, waitContext) => {
         status = 'paused';

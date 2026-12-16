@@ -414,25 +414,45 @@ describe('shared usage selection', () => {
         expect(countedUsage(fold)).toMatchObject({ costUsd: 0.25, costPartial: true });
         expect(fold.unreadable).toEqual([{ path: 'review' }]);
         const warnings = loggedWarnings.slice(before);
-        expect(warnings).toHaveLength(1);
-        expect(warnings[0]).toMatchObject({ errorName, path: 'review' });
-        expect(warnings[0]).not.toHaveProperty('err');
+        expect(warnings).toEqual([
+          { errorName, runId: 'run', stepName: 'review', dataLength: data.length },
+        ]);
         expect(JSON.stringify(warnings)).not.toContain('PRIVATE_OUTPUT');
       }
     }
   });
 
-  it('marks a completion that fails its record check unreadable, while resume still refuses it', async () => {
-    const row: DagResumeEvent = {
-      step_name: 'build',
-      event_type: 'node_completed',
-      data: { spend: {} },
-    };
+  // A node row that is not JSON and one whose record fails its check mean one thing to resume:
+  // the node is not completed, so a resume by hand runs it again, and cost is partial. Each row
+  // warns once, though the snapshot folds it for usage and for node state.
+  it.each([
+    ['not JSON', '{"node_output":"PRIVATE_OUTPUT'],
+    ['an invalid record', { spend: {}, node_output: 'PRIVATE_OUTPUT' }],
+  ])('a completion that is %s is not completed for resume, with one warning', async (_, data) => {
+    const row: DagResumeEvent = { step_name: 'build', event_type: 'node_completed', data };
     const fold = foldUsageHistory([row], 'run');
     expect(fold.unreadable).toEqual([{ path: 'build' }]);
     expect(countedUsage(fold).costPartial).toBe(true);
-    await expect(foldDagResumeSnapshot([row], 'run')).rejects.toThrow(
-      'Invalid node execution record'
+    const before = loggedWarnings.length;
+    const snapshot = await foldDagResumeSnapshot([row], 'run');
+    expect(snapshot.completedNodeOutputs.has('build')).toBe(false);
+    expect(snapshot.costPartial).toBe(true);
+    expect(loggedWarnings.slice(before)).toHaveLength(1);
+    expect(JSON.stringify(loggedWarnings)).not.toContain('PRIVATE_OUTPUT');
+  });
+
+  it('an unreadable row a readable completion supersedes only marks cost partial', async () => {
+    const completed = serializeNodeStateRecord(
+      finishNodeExecution(started('build'), { status: 'completed' }, { costUsd: 0.25 })
     );
+    const snapshot = await foldDagResumeSnapshot(
+      [
+        { step_name: 'build', event_type: 'node_failed', data: '{"error":' },
+        { ...completed, data: { ...completed.data, node_output: 'done' } },
+      ],
+      'run'
+    );
+    expect(snapshot.completedNodeOutputs.has('build')).toBe(true);
+    expect(snapshot.costPartial).toBe(true);
   });
 });

@@ -19,12 +19,14 @@ import {
   type IIsolationStore,
   type TaskBranchSelection,
 } from '@archon/isolation';
+import { offBranchPhrase } from '@archon/workflows/schemas/start-checkout';
 import { TERMINAL_WORKFLOW_STATUSES } from '@archon/workflows/schemas/workflow-run';
 import type { ResolvedWorkflow } from '@archon/workflows/schemas/workflow';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import type { IWorkflowStore } from '@archon/workflows/store';
 import { readWorktreeDisposition } from '@archon/workflows/terminal-record';
 import type { IWorkflowHostStore } from '../workflows/host-store';
+import { readOffBranch } from '../workflows/ended-checkout';
 
 /** Refusal reasons carry the operator's next action, not just the failure. */
 export class WorkflowAdoptionError extends Error {
@@ -132,10 +134,6 @@ async function defaultBranchExists(repoPath: string, branch: string): Promise<bo
   return localBranchExists(toRepoPath(repoPath), toBranchName(branch));
 }
 
-async function defaultCurrentBranch(workingPath: string): Promise<string | null> {
-  return getCurrentBranchStrict(toRepoPath(workingPath));
-}
-
 /**
  * Resolve the adoption fail-loud, in order:
  *  1. The adopted run must exist, be terminal, and share the new run's codebase.
@@ -227,13 +225,11 @@ async function reuseWorktreeLane(
       `Cannot adopt run '${adoptedRunId}': its surviving worktree has no recorded branch identity.`
     );
   }
-  const currentBranch = args.deps.currentBranch ?? defaultCurrentBranch;
-  const actualBranch = await currentBranch(workingPath);
-  if (actualBranch !== historicalBranch) {
+  const off = await readOffBranch(workingPath, historicalBranch, args.deps.currentBranch);
+  if (off) {
     throw new WorkflowAdoptionError(
       `Cannot adopt run '${adoptedRunId}': its worktree at '${workingPath}' ` +
-        `was recorded on branch '${historicalBranch}' but is now on ` +
-        `'${actualBranch ?? 'detached HEAD'}'. Restore the recorded branch or start a fresh run.`
+        `${offBranchPhrase(off)}. Restore the recorded branch or start a fresh run.`
     );
   }
   return { kind: 'reuse-worktree', environment };

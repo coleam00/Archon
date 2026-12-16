@@ -17,14 +17,9 @@ import type {
 } from '@archon/provider-contract';
 import type { IWorkflowStore, WorkflowStoreKind } from './store';
 import type { EffortLevel, WebSearchMode } from './schemas';
-import { OTHER_ATTENTION_OPTION, type AttentionOption } from './schemas/wait-node';
-import {
-  describeAttentionRecommendation,
-  legacyOccurrenceStep,
-  type RunAttention,
-  type WorkflowRun,
-} from './schemas/workflow-run';
+import type { WorkflowRun } from './schemas/workflow-run';
 import type { WorktreeDisposition } from './schemas/terminal-record';
+import type { OffBranch } from './schemas/start-checkout';
 import type {
   AsksCheckout,
   LinkedRunEndedStart,
@@ -111,7 +106,7 @@ export interface IWorkflowPlatform {
   getStreamingMode(): 'stream' | 'batch';
   getPlatformType(): string;
   /**
-   * Optional: how an operator types a run operation (`cancel <id>`, `approve <id>`) on
+   * Optional: how an operator types a run operation (`resume --run <id>`, `abandon --run <id>`) on
    * this surface. Absent means the CLI's `archon workflow <command>`: chat has no
    * commands that operate runs, so a chat surface names the CLI.
    */
@@ -133,12 +128,25 @@ export type WorkflowCommandSurface = Pick<
 >;
 
 /**
- * Spell a run operation (`cancel <id>`, `resume <id>`) the way the surface rendering the
+ * Spell a run operation (`resume --run <id>`, `abandon --run <id>`) the way the surface rendering the
  * message accepts it. A surface without its own spelling gets the CLI's
  * `archon workflow <command>`; this is the one place that fallback lives.
  */
 export function spellWorkflowCommand(surface: WorkflowCommandSurface, command: string): string {
   return surface.formatWorkflowCommand?.(command) ?? `archon workflow ${command}`;
+}
+
+/**
+ * Spell a run operation on run `runId` for the surface rendering the message. The operator
+ * table's run operations take their run by the exact id, as a flag, on every surface, so a
+ * short id or a positional never reaches them.
+ */
+export function spellRunCommand(
+  surface: WorkflowCommandSurface,
+  verb: 'cancel' | 'abandon' | 'resume' | 'restart',
+  runId: string
+): string {
+  return spellWorkflowCommand(surface, `${verb} --run ${runId}`);
 }
 
 /**
@@ -178,67 +186,9 @@ export function sourceReleaseNotice(
         ? 'A container run is not continued automatically; resume it by hand.'
         : 'A host that can read it continues the run on its next continuation scan.'
     }\n` +
-    `Resume: \`${spellWorkflowCommand(surface, `resume ${runId}`)}\` | ` +
-    `Abandon: \`${spellWorkflowCommand(surface, `abandon ${runId}`)}\``
+    `Resume: \`${spellRunCommand(surface, 'resume', runId)}\` | ` +
+    `Abandon: \`${spellRunCommand(surface, 'abandon', runId)}\``
   );
-}
-
-/**
- * How to answer an attention wait, one line per way, spelled for `surface`. The verbs are
- * the `approve`, `reject` and `respond` sugar every surface parses. A `multi_select`
- * answer carries several options at once, which only the CLI's `answer` verb (and its
- * HTTP route) takes, so that line is spelled for the CLI. A recommendation leads, and each
- * option's `does` text precedes the way to choose it. A wait paused before answers existed
- * (a legacy occurrence) takes no answer; it resumes.
- */
-export function attentionAnswerLines(
-  surface: WorkflowCommandSurface,
-  attention: Pick<
-    Extract<RunAttention, { kind: 'attention' }>,
-    'runId' | 'form' | 'options' | 'other' | 'occurrence' | 'recommendation'
-  >
-): string[] {
-  const { runId, options, recommendation } = attention;
-  const command = (text: string): string => `\`${spellWorkflowCommand(surface, text)}\``;
-  if (legacyOccurrenceStep(attention.occurrence) !== undefined)
-    return [`When it is done, resume: ${command(`resume ${runId}`)}`];
-  const choice = (option: AttentionOption): string =>
-    option.label === undefined ? option.id : `${option.label} (${option.id})`;
-  // What choosing an option does, before the way to choose it.
-  const does = (option: AttentionOption): string =>
-    option.does === undefined ? '' : `${option.does} `;
-  const recommended =
-    recommendation === undefined
-      ? []
-      : [`Recommended: ${describeAttentionRecommendation(recommendation)}`];
-  switch (attention.form) {
-    case 'message':
-      return [`Answer: ${command(`approve ${runId} <your answer>`)}`];
-    case 'approval':
-      return [
-        ...recommended,
-        `Approve: ${command(`approve ${runId} [text]`)}`,
-        `Reject: ${command(`reject ${runId} [text]`)}`,
-      ];
-    case 'select':
-      return [
-        ...recommended,
-        ...options.map(
-          option =>
-            `${choice(option)}: ${does(option)}${command(
-              `respond ${runId} ${option.id} ${attention.other === true && option.id === OTHER_ATTENTION_OPTION.id ? '<text>' : '[text]'}`
-            )}`
-        ),
-      ];
-    case 'multi_select':
-      return [
-        ...options
-          .filter(option => option.does !== undefined)
-          .map(option => `${choice(option)}: ${option.does ?? ''}`),
-        `Choose one or more of: ${options.map(choice).join(', ')}`,
-        `Answer: \`archon workflow answer ${runId} --occurrence ${attention.occurrence} --choose <id> [--choose <id>]… [--text <text>]\``,
-      ];
-  }
 }
 
 // ---------------------------------------------------------------------------
@@ -350,7 +300,8 @@ export interface RunFailedFacts {
  * The starts a completion causes: receipts for the ended run's own item, and linked
  * starts the completing write resolves against the items linked to it. `unread` are the
  * trigger files that do not read and may have been bindings of this end: the completion
- * records them on the run's stop (`handOffIncomplete`), since a start may be missing.
+ * records them on the run's stop (`handOffIncomplete`), since a start may be missing, until a
+ * retry (`archon trigger retry --ref`) hands the end on to them.
  */
 export interface RunEndedStarts {
   receipts: readonly SourceReceiptAcceptance[];
@@ -395,6 +346,15 @@ export interface WorkflowDeps {
    * fault, and the run then fails naming the reason, as for `runEndedStarts`.
    */
   asksCheckout?: (run: WorkflowRun, left: { waits: boolean }) => Promise<AsksCheckout | undefined>;
+  /**
+   * Optional: whether a completing run that may have changed its checkout left its worktree
+   * on another branch than its own, read before any of its hand-offs. Undefined when it is on
+   * its branch or holds no branch the engine keeps it to (a copy, a pull request's head, in
+   * place, no worktree). It throws only when HEAD cannot be read. Separate from
+   * `completedRunWorktree` on purpose: an answer here fails the run, a failure there is
+   * logged and dropped.
+   */
+  endedOffBranch?: (run: WorkflowRun) => Promise<OffBranch | undefined>;
   /**
    * Optional: release the worktree a completed run created. `assess` runs before the
    * completion write and its result goes into the terminal record; it returns null when
@@ -446,11 +406,6 @@ export interface WorkflowDeps {
      * on PATH. Throws when installation fails.
      */
     installCliShim: () => string;
-    /**
-     * Whether the install config lists repositories for the folder project `_folder/<slug>`.
-     * A folder project without an entry gets no GitHub credential.
-     */
-    folderHasTokenReach: (slug: string) => Promise<boolean>;
     /** Install Archon's git credential helper script; returns its path. Throws on failure. */
     installCredentialHelper: () => string;
   };

@@ -16,6 +16,20 @@ function realpathOrUndefined(path: string): string | undefined {
 }
 
 /**
+ * Which Archon install an argv runs, apart from the code it holds now: the resolved
+ * executable for a binary, or the resolved `cli.ts` of a source checkout, so two checkouts
+ * at the same commit are two installations and a link to the binary is the binary.
+ * `undefined` when that file does not resolve. `engineFingerprint` names the revision.
+ */
+export function installationOf(
+  programArguments: readonly string[],
+  binary: boolean = BUNDLED_IS_BINARY
+): string | undefined {
+  const file = programArguments[binary ? 0 : 1];
+  return file === undefined ? undefined : realpathOrUndefined(file);
+}
+
+/**
  * A path to the running executable that outlives an upgrade of it. A package manager that
  * keeps each version in its own directory and deletes the old one on upgrade publishes the
  * executable as a link in its prefix's `bin`, which the upgrade repoints: Homebrew's

@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { releaseAsset } from '../packages/paths/src/release-asset';
 import { serverReleaseAsset } from '../packages/paths/src/server-launch';
 import {
   pluginCompanionAsset,
@@ -50,6 +51,9 @@ test('release checksums include each release artifact once', () => {
   ) {
     throw new Error('release.yml no longer declares the artifacts or checksum command read here');
   }
+
+  // `archon update` downloads the archon asset by the name `releaseAsset` gives it.
+  expect(binaries).toEqual(targets.map(target => releaseAsset('archon', target)));
 
   const releaseArtifacts = [
     ...binaries,

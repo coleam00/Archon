@@ -15,13 +15,17 @@ import { getOrCreateConversation } from '../db/conversations';
 import { findOrCreateUserByPlatformIdentity } from '../db/users';
 import { handleMessage } from '../orchestrator/orchestrator-agent';
 import { setPlatformPolicies } from '../platforms/registry';
+import { probeRunOwner } from '../services/run-live-owner';
 import type { IPlatformAdapter, MessageMetadata } from '../types';
 import { ConversationLockManager } from '../utils/conversation-lock';
-import { createWorkflowDeps } from '../workflows/store-adapter';
+import { createWorkflowDeps, createWorkflowStore } from '../workflows/store-adapter';
+import { operatorAttentionQueue } from '../operations/attention-queue';
+import { createSqlWorkflowOperations, createWorkflowHostStore } from '../workflows/sql-host';
+import { operatorDepsWith } from './operator-deps';
 
 // Both run in the project checkout, so the second waits while the first holds it.
 export const GATED = `name: gated
-description: pauses at a gate and an attention wait
+description: pauses at two attention waits
 worktree:
   enabled: false
 nodes:
@@ -29,8 +33,9 @@ nodes:
     bash: echo before
   - id: review
     depends_on: [before]
-    approval:
-      message: Approve the plan?
+    wait:
+      attention: Approve the plan?
+      form: approval
   - id: ask
     depends_on: [review]
     wait:
@@ -133,8 +138,11 @@ function threadPlatform(sent: Sent[]): IPlatformAdapter {
 
 export interface Thread {
   sent: Sent[];
-  /** Type `text` in the thread, as `userId` when given; resolves once it was handled. */
-  type: (text: string, userId?: string) => Promise<void>;
+  /**
+   * Type `text` in the thread, as `userId` when given, adopting `adoptRunId` when given, as
+   * the run route declares it; resolves once it was handled.
+   */
+  type: (text: string, options?: { userId?: string; adoptRunId?: string }) => Promise<void>;
   /** Every run the thread's messages started or continued, settled. */
   settled: () => Promise<void>;
   userId: string;
@@ -148,12 +156,19 @@ export async function openThread(): Promise<Thread> {
   const platform = threadPlatform(sent);
   const locks = new ConversationLockManager();
   const detached: Promise<void>[] = [];
-  const type = (text: string, as = userId): Promise<void> =>
+  // What the attention operations read: the chat agent reads and answers the queue.
+  const operatorDeps = operatorDepsWith({
+    queue: operatorAttentionQueue(createWorkflowStore(), createWorkflowHostStore().isolation),
+    operations: createSqlWorkflowOperations(),
+  });
+  const type: Thread['type'] = (text, options = {}) =>
     new Promise<void>((resolve, reject) => {
       locks
         .acquireLock(THREAD, async () => {
           await handleMessage(platform, THREAD, text, {
-            actor: { kind: 'user', userId: as },
+            operatorDeps,
+            actor: { kind: 'user', userId: options.userId ?? userId },
+            ...(options.adoptRunId ? { workflowAdoptRunId: options.adoptRunId } : {}),
             // As the chat host passes them: a thread's runs share the thread's checkout.
             isolationHints: { workflowType: 'thread', workflowId: THREAD },
             onRunDetached: ({ settled }) => detached.push(settled),
@@ -204,10 +219,18 @@ export async function postedInThread(thread: Thread, text: string): Promise<Sent
   return message;
 }
 
+/**
+ * Wait until `runId` is paused at `node` and its executor has released the run's live-owner
+ * endpoint. The executor writes the pause before it closes that endpoint, so an abandon or
+ * cancel that arrives in between finds an owner it cannot stop and is refused.
+ */
 export async function paused(runId: string, node: 'review' | 'ask'): Promise<void> {
   await waitFor(async () => {
     const run = await createWorkflowDeps().store.getWorkflowRun(runId);
-    const at = node === 'review' ? run?.metadata.approval : run?.metadata.wait;
-    return run?.status === 'paused' && (at as { nodeId?: string } | undefined)?.nodeId === node;
-  }, `run ${runId} to pause at ${node}`);
+    return (
+      run?.status === 'paused' &&
+      (run.metadata.wait as { nodeId?: string } | undefined)?.nodeId === node &&
+      (await probeRunOwner(runId)) === 'absent'
+    );
+  }, `run ${runId} to pause at ${node} with its owner released`);
 }

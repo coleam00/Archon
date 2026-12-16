@@ -19,7 +19,7 @@ import { hostname, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { findRepoRoot } from '@archon/git';
 import { removeTempTree } from '@archon/paths/test-utils';
-import { workflowApproveCommand, workflowResumeCommand } from './workflow-control';
+import { continueResumedRun } from './workflow-control';
 import { workflowRunCommand } from './workflow-run-owned';
 import type { WorkflowRunOptions } from './workflow-shared';
 import { captureWorkflowCommand } from '../test-support/command';
@@ -106,7 +106,7 @@ async function runForeground(fixture: Fixture, name: string, options: WorkflowRu
 
 async function resumeForeground(fixture: Fixture, id: string) {
   return captureWorkflowCommand(fixture.archonHome, async host => {
-    await workflowResumeCommand(host, id, false, fixture.repo);
+    await continueResumedRun(host, id);
   });
 }
 
@@ -336,7 +336,7 @@ describe('resumed runs keep one conversation', () => {
 
   // A run created without provenance has no thread to continue. The resume stays
   // headless instead of inventing a CLI conversation and writing history into it.
-  test('workflow resume <run-id> of an origin-free run creates no conversation', async () => {
+  test('workflow resume --run <run-id> of an origin-free run creates no conversation', async () => {
     const fixture = makeFixture();
     await seedFailedRun(fixture, false);
 
@@ -349,7 +349,7 @@ describe('resumed runs keep one conversation', () => {
     expect(countMessages(fixture)).toBe(0);
   }, 120_000);
 
-  test('workflow resume <run-id> continues the run existing thread', async () => {
+  test('workflow resume --run <run-id> continues the run existing thread', async () => {
     const fixture = makeFixture();
     const before = await seedFailedRun(fixture);
 
@@ -366,32 +366,28 @@ describe('resumed runs keep one conversation', () => {
     expect(metadata.filter(entry => 'segment' in entry)).toEqual([]);
   }, 120_000);
 
-  test('workflow resume <run-id> --detach keeps the child in the run existing thread', async () => {
+  test('workflow resume --run <run-id> keeps its detached owner in the run existing thread', async () => {
     const fixture = makeFixture();
     const before = await seedFailedRun(fixture);
 
     const launched = runCli(fixture, [
       'workflow',
       'resume',
+      '--run',
       before.runId,
       '--cwd',
       fixture.repo,
-      '--detach',
       '--json',
     ]);
     if (launched.status !== 0) throw new Error(`detached resume failed: ${launched.output}`);
     const ack = JSON.parse(launched.output.trim()) as {
       ok: boolean;
-      runId: string;
-      action: string;
-      detached: boolean;
+      runs: { runId: string; workflowName: string }[];
     };
-    detachedRunIds.add(ack.runId);
+    detachedRunIds.add(before.runId);
     expect(ack).toMatchObject({
       ok: true,
-      runId: before.runId,
-      action: 'resume',
-      detached: true,
+      runs: [{ runId: before.runId, workflowName: WORKFLOW_NAME }],
     });
 
     expectResumedInPlace(await waitForDetachedDispatch(fixture), before);
@@ -485,7 +481,7 @@ function readRunClaim(fixture: Fixture, runId: string): { status: string; claim:
 }
 
 describe('a run its killed process left running', () => {
-  test('workflow resume <run-id> continues it from its completed nodes', async () => {
+  test('workflow resume --run <run-id> continues it from its completed nodes', async () => {
     const fixture = makeFixture();
     const before = await seedFailedRun(fixture, false);
     const claim = markKilledWhileRunning(fixture, before.runId);
@@ -500,7 +496,7 @@ describe('a run its killed process left running', () => {
     expect(after.claim).not.toBe(claim);
   }, 120_000);
 
-  test('workflow resume <run-id> refuses while its owner answers and names the owner', async () => {
+  test('workflow resume --run <run-id> refuses while its owner answers and names the owner', async () => {
     const fixture = makeFixture();
     const before = await seedFailedRun(fixture, false);
     const claim = markKilledWhileRunning(fixture, before.runId);
@@ -518,26 +514,6 @@ describe('a run its killed process left running', () => {
 });
 
 describe('origin-free continuations stay headless', () => {
-  test('workflow approve continues an origin-free run without a conversation', async () => {
-    const fixture = makeFixture();
-    const seeded = await seedRun(fixture, 'approve-origin-free', [
-      '  - id: review',
-      '    approval:',
-      '      message: Approve?',
-      '  - id: after',
-      '    depends_on: [review]',
-      '    bash: echo after',
-    ]);
-    expect(seeded.status).toBe('paused');
-
-    const approved = await captureWorkflowCommand(fixture.archonHome, async host => {
-      expect(await workflowApproveCommand(host, seeded.id, undefined, false, fixture.repo)).toBe(0);
-    });
-    expect(approved.status).toBe(0);
-    expect(readRun(fixture, 'approve-origin-free').status).toBe('completed');
-    expectNoConversation(fixture);
-  }, 120_000);
-
   // The owner resumes its own durable wait under the destination it already resolved.
   test('a durable wait resumed by its owner keeps an origin-free run headless', async () => {
     const fixture = makeFixture();
@@ -552,7 +528,8 @@ describe('origin-free continuations stay headless', () => {
       '  - id: cooldown',
       '    depends_on: [gate]',
       '    wait:',
-      '      duration_ms: 500',
+      '      event: ready',
+      '      deadline_ms: 500',
       '  - id: after',
       '    depends_on: [cooldown]',
       '    bash: echo after',
@@ -562,6 +539,8 @@ describe('origin-free continuations stay headless', () => {
 
     const resumed = await resumeForeground(fixture, seeded.id);
     expect(resumed.output).toContain('this process resumes the run at its deadline');
+    // An event wait's pause output names the ref the operator signals it with.
+    expect(resumed.output).toContain(`archon workflow signal --ref ${seeded.id}:`);
     expect(resumed.status).toBe(0);
     expect(readRun(fixture, 'wait-origin-free').status).toBe('completed');
     expectNoConversation(fixture);

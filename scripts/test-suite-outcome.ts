@@ -12,14 +12,20 @@ import { resolve } from 'node:path';
  *
  * Which jobs are gated, and on which output, is read from the workflow file itself, so a new job
  * cannot be judged by a stale list. A job is gated on outputs `k1`, `k2`, ... when its `if` is
- * exactly `needs.changes.outputs.<k1> == 'true' || needs.changes.outputs.<k2> == 'true' ...`;
- * every output that gates a job must be "true" or "false". Any other `if` leaves the job ungated,
- * so it must succeed.
+ * `STAGE_RULE` and then exactly `needs.changes.outputs.<k1> == 'true'`, or several of those joined
+ * by ` || ` in parentheses; every output that gates a job must be "true" or "false". Any other
+ * `if` leaves the job ungated, so it must succeed.
+ *
+ * On a pull request a failed job keeps the later stages from starting. Their jobs are then
+ * reported as not run, apart from the failure that stopped them.
  */
 
 const WORKFLOW = resolve(import.meta.dir, '../.github/workflows/test.yml');
 const AGGREGATE_JOB = 'test-suite';
 const DECISION_JOB = 'changes';
+
+/** How every staged job's `if` in the workflow begins; the workflow says why it reads so. */
+const STAGE_RULE = "!cancelled() && (github.event_name != 'pull_request' || !failure()) && ";
 
 /** One entry of the Actions `needs` context. */
 export interface NeedResult {
@@ -31,6 +37,17 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+/** The terms of the gate in a staged job's `if`; undefined when it is not `STAGE_RULE` and a gate. */
+function gateTerms(condition: unknown): string[] | undefined {
+  if (typeof condition !== 'string') return undefined;
+  const expression = /^\$\{\{ (.+) \}\}$/.exec(condition)?.[1];
+  if (!expression?.startsWith(STAGE_RULE)) return undefined;
+  return expression
+    .slice(STAGE_RULE.length)
+    .replace(/^\((.+)\)$/, '$1')
+    .split(' || ');
+}
+
 /** Each job the aggregate needs that runs only when a `changes` output says so, to those outputs. */
 export function jobGates(workflowYaml: string): Map<string, readonly string[]> {
   const parsed: unknown = Bun.YAML.parse(workflowYaml);
@@ -38,17 +55,16 @@ export function jobGates(workflowYaml: string): Map<string, readonly string[]> {
   const aggregate = jobs[AGGREGATE_JOB];
   const needs = isRecord(aggregate) ? aggregate.needs : undefined;
   if (!Array.isArray(needs)) throw new Error(`${AGGREGATE_JOB} has no needs list`);
-  const decision = jobs[DECISION_JOB];
-  const outputs = isRecord(decision) && isRecord(decision.outputs) ? decision.outputs : {};
+  const decisionJob = jobs[DECISION_JOB];
+  const outputs = isRecord(decisionJob) && isRecord(decisionJob.outputs) ? decisionJob.outputs : {};
   const outputOf = new Map(
     Object.keys(outputs).map(key => [`needs.${DECISION_JOB}.outputs.${key} == 'true'`, key])
   );
   const gates = new Map<string, readonly string[]>();
   for (const id of needs) {
     const job = typeof id === 'string' ? jobs[id] : undefined;
-    if (!isRecord(job) || typeof job.if !== 'string') continue;
-    const gate = job.if.split(' || ').map(term => outputOf.get(term));
-    if (gate.every((output): output is string => output !== undefined)) gates.set(id, gate);
+    const gate = isRecord(job) ? gateTerms(job.if)?.map(term => outputOf.get(term)) : undefined;
+    if (gate?.every((output): output is string => output !== undefined)) gates.set(id, gate);
   }
   return gates;
 }
@@ -68,6 +84,7 @@ export function testSuiteFailures(
   });
   if (undecided.length > 0) return undecided;
 
+  const stopped = Object.values(needs).some(({ result }) => result === 'failure');
   return Object.entries(needs).flatMap(([job, { result }]) => {
     if (job === DECISION_JOB || result === 'success') return [];
     const gate = gates.get(job);
@@ -77,7 +94,9 @@ export function testSuiteFailures(
     ) {
       return [];
     }
-    return [`${job} finished with ${result}`];
+    return result === 'skipped' && gate !== undefined && stopped
+      ? [`${job} did not run: a job before it failed`]
+      : [`${job} finished with ${result}`];
   });
 }
 

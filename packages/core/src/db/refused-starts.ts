@@ -9,21 +9,20 @@
  * of the same end that did start, it is listed here naming that run; once the run is deleted
  * the stop has nowhere to show, so it is listed here with no cause. A refusal of a binding
  * that cannot start (`binding` on its refusal) is always listed, naming its causing run, so
- * its kind never depends on whether a sibling started.
+ * its kind never depends on whether a sibling started. A run restarted and refused several
+ * times is listed once, as its newest refusal: restarting it again is the one action, and the
+ * newest refusal holds the current cause.
  */
 import {
   storedBindingRefusalSchema,
   type BindingRefusal,
   type RefusalCause,
+  refusedStartRetryable,
 } from '@archon/workflows/schemas/binding-refusal';
-import {
-  formOfSource,
-  RESOURCE_START_METADATA_KEY,
-  sourceReceiptInputSchema,
-} from '@archon/workflows/schemas/resource-start';
+import { RESOURCE_START_METADATA_KEY } from '@archon/workflows/schemas/resource-start';
 import { getDatabase, getDialect } from './connection';
 import { heldIntent } from './install-hold';
-import { launchRunsStep, stepRun } from './item-step';
+import { launchRunsStep, stepRun, storedStartCause } from './item-step';
 import { causingRunOf, steppedPast } from './item-stops';
 import type { TransactionQuery } from './resource-slots';
 import { parseStoredJson } from './stored-intent';
@@ -42,7 +41,9 @@ export interface StoredRefusedStart {
   refusedAt: string;
   /** The run on another item whose end or settled asks caused the start, or null. */
   causedBy: RefusalCause | null;
-  /** `archon trigger retry` accepts it: its receipt names a run as its cause (`formOfSource`). */
+  /** The run the start restarts, when `archon workflow restart` recorded it, or null. */
+  restartOf: string | null;
+  /** `archon trigger retry` can start it again: it recorded its start (`refusedStartRetryable`). */
   retryable: boolean;
 }
 
@@ -53,10 +54,13 @@ export interface StoredRefusedStart {
  * the binding clears nothing. A rejection with no item key (the source could not map one)
  * names nothing to list it on, and one an older binary wrote has no `refusal`; both stay in
  * `archon trigger list` only. A refusal a retry receipt retries is listed as that retry.
- * Oldest refusal first, as `listStoredRefusedStarts` reads it.
+ * Oldest refusal first, as `listStoredRefusedStarts` reads it, so a later row of the same
+ * restart replaces an earlier one; SQLite records seconds, so of two refusals in one second
+ * either may be the one listed.
  */
-export const refusedStartBindingsSql = `SELECT b.receipt_id, b.binding_id, b.host_id, b.intent,
-            r.source_actor, b.refusal, b.updated_at, COALESCE(b.item_key, r.item_key) AS item_key
+export const refusedStartBindingsSql = `SELECT b.receipt_id, b.binding_id, b.host_id, b.intent, b.refusal,
+            b.updated_at, COALESCE(b.item_key, r.item_key) AS item_key,
+            r.source_instance_id, r.source_actor
        FROM remote_agent_start_receipt_bindings b
        JOIN remote_agent_start_receipts r ON r.id = b.receipt_id
       WHERE b.preparation_status = 'rejected' AND b.refusal IS NOT NULL
@@ -74,10 +78,11 @@ export async function listStoredRefusedStarts(): Promise<StoredRefusedStart[]> {
     binding_id: string;
     host_id: string | null;
     intent: unknown;
-    source_actor: unknown;
     item_key: string;
     refusal: unknown;
     updated_at: string | Date;
+    source_instance_id: string | null;
+    source_actor: unknown;
   }>(refusedStartBindingsSql);
   const db = getDatabase();
   const query: TransactionQuery = (sql, params) => db.query(sql, params);
@@ -109,6 +114,11 @@ export async function listStoredRefusedStarts(): Promise<StoredRefusedStart[]> {
     )
       continue;
     const intent = heldIntent(row.intent);
+    const cause = storedStartCause({
+      id: String(row.receipt_id),
+      sourceInstanceId: row.source_instance_id,
+      sourceActor: row.source_actor,
+    });
     starts.push({
       receiptId: String(row.receipt_id),
       bindingId: row.binding_id,
@@ -120,18 +130,15 @@ export async function listStoredRefusedStarts(): Promise<StoredRefusedStart[]> {
       refusedAt: toIsoTimestamp(row.updated_at),
       causedBy:
         causedBy === undefined ? null : { runId: causedBy.runId, workflow: causedBy.workflow },
-      retryable: formOfSource(sourceOf(row.source_actor)) !== undefined,
+      restartOf: cause?.kind === 'restart' ? cause.runId : null,
+      retryable: refusedStartRetryable(row.intent, refusal.data),
     });
   }
-  return starts;
-}
-
-/** The receipt's source, or undefined when its actor does not read. */
-function sourceOf(stored: unknown): string | undefined {
-  const actor = sourceReceiptInputSchema.shape.sourceActor.safeParse(
-    stored == null ? null : parseStoredJson(stored)
+  // A restarted run lists only its newest refusal, the last of its rows that is still listed.
+  const newestOf = new Map(starts.map((start, index) => [start.restartOf, index]));
+  return starts.filter(
+    (start, index) => start.restartOf === null || newestOf.get(start.restartOf) === index
   );
-  return actor.success ? actor.data?.source : undefined;
 }
 
 /**

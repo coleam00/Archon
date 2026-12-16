@@ -3,7 +3,7 @@ import type { components } from '@/lib/api.generated';
 import { detailFixture } from '../primitives/run.test-fixtures';
 import { toRun } from '../primitives/run';
 import { HttpError } from '../lib/http';
-import { getRun, listRuns, respondRun, fetchArtifact, listRunsNeedingAttention } from './runs';
+import { getRun, listRuns, fetchArtifact, listRunsNeedingAttention } from './runs';
 
 const originalFetch = globalThis.fetch;
 const originalWindow = globalThis.window;
@@ -80,51 +80,6 @@ describe('run responses', () => {
   });
 });
 
-describe('respondRun', () => {
-  test('sends the displayed API occurrence and optional text unchanged', async () => {
-    const run = toRun({
-      id: 'review-run',
-      workflow_name: 'review',
-      codebase_id: null,
-      status: 'paused',
-      started_at: '2026-10-05T10:00:00Z',
-      metadata: {
-        approval: {
-          nodeId: 'review-gate',
-          pauseId: 'pause-before',
-          message: 'Review',
-          decisions: [{ id: 'approve' }, { id: 'revise' }],
-          decisionsAuthored: true,
-        },
-      },
-    });
-    globalThis.fetch = ((url, init) => {
-      expect(url).toBe('/api/workflows/runs/review-run/respond');
-      expect(init?.method).toBe('POST');
-      expect(JSON.parse(String(init?.body))).toEqual({
-        decision: 'revise',
-        text: 'Keep this feedback',
-        expectedGate: { nodeId: 'review-gate', pauseId: 'pause-before' },
-      });
-      return Promise.resolve(Response.json({ success: true }));
-    }) as typeof fetch;
-    const approval = run.approval;
-    if (approval?.pauseId === undefined) throw new Error('Missing displayed pause identity');
-    await respondRun(run.id, 'revise', 'Keep this feedback', {
-      nodeId: approval.nodeId,
-      pauseId: approval.pauseId,
-    });
-  });
-
-  test('preserves manual and legacy calls without an expected occurrence', async () => {
-    globalThis.fetch = ((_url, init) => {
-      expect(JSON.parse(String(init?.body))).toEqual({ decision: 'approve' });
-      return Promise.resolve(Response.json({ success: true }));
-    }) as typeof fetch;
-    await respondRun('legacy-run', 'approve');
-  });
-});
-
 test('artifact bytes use a generated route with the complete encoded filename', async () => {
   globalThis.fetch = ((input: RequestInfo | URL) => {
     expect(input).toBe('/api/artifacts/run%2F1/nested%2Fa%20b%25.md');
@@ -165,7 +120,7 @@ test('attention list keeps asks no run holds apart from run items, with refusals
   };
   const held = {
     ...base,
-    kind: 'awaiting_response',
+    kind: 'attention',
     ref: 'run-1:pause-1',
     item: { id: 'item-2', projectKey: 'acme', key: 'issues/8' },
     run: { id: 'run-1' },
@@ -264,14 +219,24 @@ describe('an entry no run holds that is not an ask', () => {
       retryable: false,
     },
   };
+  // A restart of run-7 its preparation refused: its entry offers that restart again.
+  const refusedRestart: typeof refusedStart = {
+    ...refusedStart,
+    ref: 'refused:receipt-3:restart',
+    start: { ...refusedStart.start, receiptId: 'receipt-3', restartOf: 'run-7' },
+  };
   const refusedLines = ['see the refusal: archon trigger inspect receipt-2'];
+  const stoppedLines = [
+    'stage-build failed: provider stream ended before settled',
+    'start it again from its record, which closes this: archon workflow restart --run run-9',
+  ];
 
-  test('keeps its ref and item, with the facts of a stop or the text the server wrote for another kind', async () => {
+  test('keeps its ref and item, and the text the server wrote for it', async () => {
     respond({
       runs: [],
       items: [stopped, refusedStart],
       answerRefusals: {},
-      lines: { [refusedStart.ref]: refusedLines },
+      lines: { [stopped.ref]: stoppedLines, [refusedStart.ref]: refusedLines },
     });
     expect((await listRunsNeedingAttention()).entries).toEqual([
       {
@@ -280,14 +245,10 @@ describe('an entry no run holds that is not an ask', () => {
         project: { key: 'p', codebaseId: 'cb-1', name: 'demo' },
         item: { id: 'i-9', projectKey: 'p', key: 'issue-9' },
         pausedAt: '2026-12-01T10:00:00.000Z',
-        stop: {
-          stoppedIn: stopped.stoppedIn,
-          summary: null,
-          checkout: null,
-          limit: undefined,
-          refused: undefined,
-          failed: stopped.failed,
-        },
+        lines: stoppedLines,
+        stoppedIn: { runId: 'run-9', workflow: 'stage-build' },
+        // It failed with a known outcome, so its text offers the restart.
+        restartable: true,
       },
       {
         ref: 'refused:receipt-2:b-2',
@@ -296,11 +257,27 @@ describe('an entry no run holds that is not an ask', () => {
         item: undefined,
         pausedAt: null,
         lines: refusedLines,
+        // A start no restart made offers no restart.
+        restartOf: undefined,
       },
     ]);
   });
 
-  test('a failed run that stopped no item keeps the run its card links to', async () => {
+  test("a refused restart's entry names the run it restarts", async () => {
+    respond({
+      runs: [],
+      items: [refusedRestart],
+      answerRefusals: {},
+      lines: { [refusedRestart.ref]: refusedLines },
+    });
+    const [entry] = (await listRunsNeedingAttention()).entries;
+    expect(entry).toMatchObject({
+      kind: 'refused_start',
+      restartOf: { runId: 'run-7', workflow: 'attend' },
+    });
+  });
+
+  test('a failed run that stopped no item keeps its text and the run its card links to', async () => {
     const { kind: _kind, ref: _ref, stoppedIn: _in, summary: _summary, ...shared } = stopped;
     const ref = 'run-failed:run-9';
     const failedIn = { runId: 'run-9', workflow: 'inspect' };
@@ -308,11 +285,10 @@ describe('an entry no run holds that is not an ask', () => {
       runs: [],
       items: [{ ...shared, kind: 'run_failed', ref, failedIn, failed: { error: 'refused' } }],
       answerRefusals: {},
-      // The card draws from the facts, so the server's text is not needed.
-      lines: {},
+      lines: { [ref]: ['inspect failed: refused'] },
     });
     expect((await listRunsNeedingAttention()).entries).toMatchObject([
-      { ref, kind: 'run_failed', failure: { failedIn, failed: { error: 'refused' } } },
+      { ref, kind: 'run_failed', lines: ['inspect failed: refused'], failedIn },
     ]);
   });
 
@@ -368,9 +344,11 @@ describe('an entry no run holds that is not an ask', () => {
   });
 
   test('without its text it fails the read rather than vanish from the page', async () => {
-    respond({ runs: [], items: [refusedStart], answerRefusals: {}, lines: {} });
-    await expect(listRunsNeedingAttention()).rejects.toThrow(
-      'Attention endpoint listed refused:receipt-2:b-2 without its text'
-    );
+    for (const item of [refusedStart, stopped]) {
+      respond({ runs: [], items: [item], answerRefusals: {}, lines: {} });
+      await expect(listRunsNeedingAttention()).rejects.toThrow(
+        `Attention endpoint listed ${item.ref} without its text`
+      );
+    }
   });
 });

@@ -138,14 +138,7 @@ describe('hydrateResumableRun', () => {
     };
     const since = '2026-10-19T10:00:00.000Z';
     const later = '2026-10-19T11:00:00.000Z';
-    const gate = { type: 'approval', nodeId: 'review', message: 'Ok?', pauseId: 'g-1' };
     const cases = [
-      {
-        name: 'an approval gate',
-        status: 'paused',
-        metadata: { approval: gate, pause_cause: 'gate' },
-        cause: 'continue_after_wait',
-      },
       {
         name: 'a time wait',
         status: 'paused',
@@ -183,7 +176,14 @@ describe('hydrateResumableRun', () => {
         name: 'a child workflow',
         status: 'paused',
         metadata: {
-          approval: { type: 'child_workflow', nodeId: 'sub', message: 'child', childRunId: 'c-1' },
+          wait: {
+            owner: 'node',
+            nodeId: 'sub',
+            kind: 'children',
+            pauseId: 'c-1',
+            waitingSince: since,
+            childRunIds: ['child-1'],
+          },
           pause_cause: 'child',
         },
         cause: 'continue_after_wait',
@@ -206,6 +206,7 @@ describe('hydrateResumableRun', () => {
             sessionId: null,
             sessionProvider: null,
             kind: 'attention',
+            pauseId: 'a-1',
             waitingSince: since,
             message: 'Ok?',
           },
@@ -213,15 +214,25 @@ describe('hydrateResumableRun', () => {
         },
         cause: 'continue_after_wait',
       },
-      // A resolved gate's context outlives it: approve, a later node fails, the operator
-      // resumes, the source is unreadable and the run is released. The release is the
-      // pause being continued, so the failures it stopped on run again.
+      // A resolved `metadata.approval` an older version wrote stays on the run: a later
+      // node fails, the operator resumes, the source is unreadable and the run is released.
+      // The release is the pause being continued, so the failures it stopped on run again.
       {
-        name: 'a source release after an earlier gate',
+        name: 'a source release beside a resolved legacy approval',
         status: 'paused',
         metadata: {
-          approval: { ...gate, resolved: 'approved' },
-          source_release: { nodeId: 'check', releaseId: 'r-1', releasedAt: since },
+          approval: {
+            type: 'approval',
+            nodeId: 'review',
+            message: 'Ok?',
+            pauseId: 'g-1',
+            resolved: 'approved',
+          },
+          source_release: {
+            nodeId: 'check',
+            releaseId: '0b5f7a2e-0000-4000-8000-000000000001',
+            releasedAt: since,
+          },
           pause_cause: 'source_release',
         },
         cause: 'retry_failed',
@@ -245,7 +256,7 @@ describe('hydrateResumableRun', () => {
       {
         name: 'a pause with no recorded cause',
         status: 'paused',
-        metadata: { approval: gate },
+        metadata: {},
         cause: 'retry_failed',
       },
       { name: 'a failed run', status: 'failed', metadata: {}, cause: 'retry_failed' },
@@ -331,14 +342,13 @@ describe('hydrateResumableRun', () => {
     expect(store.resumeWorkflowRun).toHaveBeenCalledWith('empty-prior', undefined, undefined);
   });
 
-  it('#2707 new-mode gate needs no carve-out: resolving it writes node_completed, so priorCompletedNodes already covers resume', async () => {
-    // A new-mode gate (no onRejectPrompt) never stages anything outside a
-    // node_completed event — this is the structural closure argument for
-    // #2714: the bug's mechanism (resolved-but-zero-completed-nodes) cannot
-    // occur for this path. Simulated here via the ORDINARY completed-nodes
-    // route, not the gate-state carve-out.
-    const candidate = makeRun({ id: 'paused-new-mode-gate', status: 'paused' });
-    const resumed = makeRun({ id: 'paused-new-mode-gate', status: 'running' });
+  it('#2707 a resolved attention wait needs no carve-out: answering writes node_completed, so priorCompletedNodes already covers resume', async () => {
+    // An answered attention wait stages nothing outside a node_completed event,
+    // so the #2714 mechanism (resolved but zero completed nodes) cannot occur
+    // for it. Simulated here via the ordinary completed-nodes route, with no
+    // pause-state carve-out.
+    const candidate = makeRun({ id: 'paused-answered-wait', status: 'paused' });
+    const resumed = makeRun({ id: 'paused-answered-wait', status: 'running' });
     const priorNodes = new Map([
       ['review', { output: JSON.stringify({ decision: 'reject', text: 'needs changes' }) }],
     ]);

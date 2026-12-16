@@ -20,13 +20,14 @@ import {
   type ItemStopped,
   type StoppedLimit,
   type StoppedRefusal,
+  type TriggerFileReport,
 } from '@archon/workflows/schemas/run-metadata';
 import { RUN_FAILED_METADATA_KEY, runFailureListed } from '@archon/workflows/schemas/item-role';
 import type { RefusalCause } from '@archon/workflows/schemas/binding-refusal';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import type { SourceReceiptAcceptance } from '@archon/workflows/schemas/resource-start';
 import { getDatabaseType, getDialect, pool } from './connection';
-import { recordedText, stepRun } from './item-step';
+import { liveStepOn, recordedText, stepRun } from './item-step';
 import type { TransactionQuery as Query } from './resource-slots';
 import {
   normalizeMetadata,
@@ -56,9 +57,11 @@ import { sqlInList } from './sql-in-list';
  * item leaves the stop listed. Nothing is listed while anything on the item still moves it,
  * whichever run it came from and whatever the stop records, a refused start or a limit
  * included, so the stop and the item's standing (`itemStanding`) agree: an open ask, which is
- * in attention and is what needs someone; another step pending, running or paused; or an
- * open wait. A refusal recorded beside an open wait stays readable on its run and in the item
- * read. The stop shows once the last of them closes.
+ * in attention and is what needs someone; another step pending, running or paused; an
+ * open wait; or, for a stop that is no failure, a step pending, running or paused on an item
+ * it depends on through an active `depends_on`, whose end can start its next step. A refusal
+ * recorded beside an open wait stays readable on its run and in the item read. The stop shows
+ * once the last of them closes.
  * A run that failed with stop reason `outcome_unknown` is listed by status alone, child runs
  * and runs with no item included: only resuming or abandoning it ends that.
  *
@@ -167,15 +170,20 @@ export function stoppedItemRunsSql(
                           AND (i.moved_on_at > r.started_at
                             OR (i.moved_on_at = r.started_at AND i.moved_on_tie > r.${tie})))
        -- Anything still moving the item, from this run or an earlier one, holds the stop back:
-       -- an open ask, an open wait, or a step that is pending, running or paused.
+       -- an open ask, an open wait, or a live step.
        AND NOT EXISTS (SELECT 1 FROM remote_agent_item_asks
                         WHERE item_id = r.item_id AND closed_as IS NULL)
        AND NOT EXISTS (SELECT 1 FROM remote_agent_item_waits
                         WHERE item_id = r.item_id AND closed_as IS NULL)
-       AND NOT EXISTS (
-         SELECT 1 FROM remote_agent_workflow_runs p
-         WHERE p.item_id = r.item_id AND ${stepRun('p')}
-           AND p.status IN ('pending', 'running', 'paused'))))
+       AND NOT ${liveStepOn('r.item_id')}
+       -- So does a live step of an item it depends on, for a stop that is no failure: that
+       -- run's end can start this item's next step (a linked start), and the merge it records
+       -- mid-run, as a landing run does, releases the wait before that start exists. A
+       -- failure is listed either way, as the depends_on wait reads it (goesOnElsewhere).
+       AND (r.status = 'failed' OR NOT EXISTS (
+         SELECT 1 FROM remote_agent_item_links d
+          WHERE d.from_item_id = r.item_id AND d.kind = 'depends_on' AND d.ended_at IS NULL
+            AND ${liveStepOn('d.to_item_id')}))))
      ORDER BY r.started_at, r.${tie}`;
 }
 
@@ -197,7 +205,7 @@ export async function listRunFailures(
     `SELECT r.*, CAST(r.origin AS TEXT) AS origin
        FROM remote_agent_workflow_runs r
       WHERE ${named}r.status = 'failed' AND r.parent_run_id IS NULL
-        -- A superset of what runFailureListed reads; it decides each row below.
+        -- A superset of what runFailureListed reads, status included; it decides each row below.
         AND (${text(RUN_FAILED_METADATA_KEY)} IS NOT NULL
           OR ${text(`${RUN_STOP_REASON_METADATA_KEY}.reason`)} = 'launch_failed')
         -- A failed run with a scheduled resume is due to move on by itself.
@@ -209,7 +217,7 @@ export async function listRunFailures(
       ORDER BY r.started_at, r.${tie}`,
     params
   );
-  return readableRuns(result.rows).filter(run => 'type' in run || runFailureListed(run.metadata));
+  return readableRuns(result.rows).filter(run => 'type' in run || runFailureListed(run));
 }
 
 /**
@@ -417,16 +425,61 @@ export async function dropRetriedRefusal(
 }
 
 /**
+ * Rewrite which trigger files the stop of `runId` lists as owed a hand-off of its end
+ * (`handOffIncomplete`): the files in `handedOn` leave it, and `unread` join it with their
+ * current report, replacing an entry for the same file. A run that recorded no stop gets one
+ * only when a file joins, as its completion would have; the key goes once it lists none.
+ */
+export async function changeHandOffIncomplete(
+  query: Query,
+  runId: string,
+  handedOn: ReadonlySet<string>,
+  unread: readonly TriggerFileReport[] = []
+): Promise<void> {
+  const joining = new Set(unread.map(entry => entry.file));
+  await changeRunStop(query, runId, stop => {
+    const { summary, handOffIncomplete = [], ...rest } = stop ?? { summary: null };
+    const listed = [
+      ...handOffIncomplete.filter(entry => !handedOn.has(entry.file) && !joining.has(entry.file)),
+      ...unread,
+    ];
+    if (stop === undefined && listed.length === 0) return undefined;
+    return itemStoppedMetadata(summary, {
+      ...rest,
+      ...(listed.length > 0 ? { handOffIncomplete: listed } : {}),
+    });
+  });
+}
+
+/**
  * Rewrite the stop of `runId` with `change` (undefined writes nothing), when it is a
  * completed run on an item. Locked,
  * so a sibling binding's refusal in another transaction adds to this stop rather than
  * replacing it: a limit and the preparation refusals of one run's end are kept together.
  */
-async function changeRunStop(
+export async function changeRunStop(
   query: Query,
   runId: string,
   change: (stop: ItemStopped | undefined) => Record<string, unknown> | undefined
 ): Promise<void> {
+  const run = await lockRunStop(query, runId);
+  if (run === undefined) return;
+  const changed = change(run.stop);
+  if (changed === undefined) return;
+  await query(
+    `UPDATE remote_agent_workflow_runs SET metadata = ${getDialect().jsonMerge('metadata', 2)} WHERE id = $1`,
+    [runId, JSON.stringify(changed)]
+  );
+}
+
+/**
+ * The stop of `runId`, with its row locked until the transaction ends, or undefined when it
+ * is not a completed run on an item.
+ */
+export async function lockRunStop(
+  query: Query,
+  runId: string
+): Promise<{ stop: ItemStopped | undefined } | undefined> {
   const run = (
     await query<{ metadata: unknown }>(
       `SELECT metadata FROM remote_agent_workflow_runs
@@ -434,15 +487,9 @@ async function changeRunStop(
       [runId]
     )
   ).rows[0];
-  if (run === undefined) return;
-  const changed = change(
-    readItemStopped(normalizeMetadata(run.metadata, { workflowRunId: runId }))
-  );
-  if (changed === undefined) return;
-  await query(
-    `UPDATE remote_agent_workflow_runs SET metadata = ${getDialect().jsonMerge('metadata', 2)} WHERE id = $1`,
-    [runId, JSON.stringify(changed)]
-  );
+  return run === undefined
+    ? undefined
+    : { stop: readItemStopped(normalizeMetadata(run.metadata, { workflowRunId: runId })) };
 }
 
 /**

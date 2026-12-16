@@ -1,13 +1,40 @@
 import { CHAT_PROJECT_ID_ARG } from '@archon/paths/workflow-scope';
+import type { CliAddress } from '@archon/core/operations/operation';
+import {
+  operatorDeclarations,
+  type OperatorOperationName,
+} from '@archon/core/operations/operator-declarations';
+import { COMMAND_FLAGS } from '../accepted-flags';
 import { RUN_PROJECT_CONFLICT_FLAGS } from '../dispatch-guards';
-import type { FlagHelp } from './types';
+import {
+  inputFlagSpec,
+  OPERATION_FLAG_VALUES,
+  type OPERATION_FLAGS,
+  operationSpec,
+} from '../routes/operator-operations';
+import type { FlagHelp, FlagOwner, HelpEntry } from './types';
+
+/**
+ * The commands that read `flag` themselves, as help owners, from the flag declaration. An
+ * operator operation accepts the chat project scope only to refuse it, so its help does not
+ * offer it.
+ */
+function ownersAccepting(flag: string): FlagOwner[] {
+  return Object.entries(COMMAND_FLAGS)
+    .filter(([, flags]) => (flags as readonly string[]).includes(flag))
+    .map(([path]) => {
+      const [command = '', ...subcommand] = path.split(' ');
+      return { command, subcommand: subcommand.join(' ') };
+    });
+}
 
 /** Every flag in global --help order; owners select a scoped help's slice. */
 export const orderedFlags: FlagHelp[] = [
   {
     spec: `--${CHAT_PROJECT_ID_ARG} <id>`,
-    description: 'Confine chat workflow commands to a registered project ID',
-    owners: [{ command: 'workflow' }],
+    description:
+      'Confine chat workflow commands to a registered project ID; refused by the operator\noperations (attention --ref, answer --ref, withdraw, label, signal, cancel, pause, resume), whose scope is their input',
+    owners: ownersAccepting(CHAT_PROJECT_ID_ARG),
   },
   {
     spec: '--cwd <path>',
@@ -32,10 +59,11 @@ export const orderedFlags: FlagHelp[] = [
   {
     spec: '--base-branch <name>',
     description:
-      'Initial repository registration only; omit to follow the remote default. Use --base for a run override.',
+      "Initial repository registration, or 'project set' on a registered project; omit at registration\nto follow the remote default. Use --base for a run override.",
     owners: [
       { command: 'workflow', subcommand: 'run' },
       { command: 'project', subcommand: 'add' },
+      { command: 'project', subcommand: 'set' },
     ],
   },
   {
@@ -86,7 +114,8 @@ export const orderedFlags: FlagHelp[] = [
   },
   {
     spec: '--config <path>',
-    description: 'Load a sparse YAML config layer for one fresh workflow run',
+    description:
+      "Load a sparse YAML config layer for a fresh run; on an item, it becomes the item's",
     owners: [{ command: 'workflow', subcommand: 'run' }],
   },
   {
@@ -103,10 +132,9 @@ export const orderedFlags: FlagHelp[] = [
   {
     spec: '--supersedes <run-id>',
     description:
-      "Record this fresh run as replacing the prior run's open item; with a workflow name, no lane inheritance,\n" +
-      "and when it names the same workflow, the prior run's recorded inputs, each --input replacing the one it names.\n" +
-      'With no name, start that run again from its record: project, workflow, source, base, inputs and\n' +
-      'checkout hand-off; an explicit --base wins over the recorded base',
+      "Record this fresh run as replacing the prior run's open item, with no lane inheritance;\n" +
+      "when it names the same workflow, the prior run's recorded inputs, each --input replacing the one it names.\n" +
+      "To start a run again from its record alone, use 'workflow restart'",
     owners: [{ command: 'workflow', subcommand: 'run' }],
   },
   {
@@ -143,11 +171,6 @@ export const orderedFlags: FlagHelp[] = [
     owners: [{ command: 'workflow', subcommand: 'run' }],
   },
   {
-    spec: '--pause-at-gates',
-    description: 'Stop a dry-run at approval gates instead of auto-approving',
-    owners: [{ command: 'workflow', subcommand: 'run' }],
-  },
-  {
     spec: '--providers <ids>',
     description: 'Add comma-separated maintained providers, skipping the setup provider question',
     owners: [{ command: 'setup' }],
@@ -170,7 +193,7 @@ export const orderedFlags: FlagHelp[] = [
   {
     spec: '--json',
     description:
-      'Output machine-readable JSON (list/status/get/artifacts/wait/attention/runs/approve/reject/respond/answer/cancel/pause/abandon/resume, project list/add/config)',
+      'Output machine-readable JSON (list/status/get/artifacts/wait/attention/runs/answer/cancel/pause/abandon/resume, project list/add/config)',
     owners: [],
   },
   {
@@ -182,43 +205,15 @@ export const orderedFlags: FlagHelp[] = [
     ],
   },
   {
-    spec: '--occurrence <id>',
-    description:
-      "For 'workflow approve/reject/respond/answer/attention label': refuse the write unless the run is still\npaused at this occurrence (the 'occurrence' that 'workflow wait --json' reports; required by answer\nand attention label)",
-    owners: [
-      { command: 'workflow', subcommand: 'approve' },
-      { command: 'workflow', subcommand: 'reject' },
-      { command: 'workflow', subcommand: 'respond' },
-      { command: 'workflow', subcommand: 'answer' },
-      { command: 'workflow', subcommand: 'attention label' },
-    ],
-  },
-  {
     spec: '--as <name>',
     description:
-      "For 'workflow approve/reject/respond/answer/rule/end/link/pause': the name the answerer declares for itself,\nrecorded with an attention wait's answer, a ruling, an end, a link or a pause as a claim (never checked; refused at a gate)",
-    owners: [
-      { command: 'workflow', subcommand: 'approve' },
-      { command: 'workflow', subcommand: 'reject' },
-      { command: 'workflow', subcommand: 'respond' },
-      { command: 'workflow', subcommand: 'answer' },
-      { command: 'workflow', subcommand: 'rule' },
-      { command: 'workflow', subcommand: 'end' },
-      { command: 'workflow', subcommand: 'link' },
-      { command: 'workflow', subcommand: 'pause' },
-    ],
+      "For 'workflow answer': the name the answerer declares for itself,\nrecorded with an attention wait's answer as a claim (never checked)",
+    owners: [{ command: 'workflow', subcommand: 'answer' }],
   },
   {
     spec: '--detach',
-    description:
-      "Run 'workflow run'/'approve'/'reject'/'respond'/'resume' in a detached background child (resume returns after acceptance, before completion)",
-    owners: [
-      { command: 'workflow', subcommand: 'run' },
-      { command: 'workflow', subcommand: 'approve' },
-      { command: 'workflow', subcommand: 'reject' },
-      { command: 'workflow', subcommand: 'respond' },
-      { command: 'workflow', subcommand: 'resume' },
-    ],
+    description: "Run 'workflow run' in a detached background child",
+    owners: [{ command: 'workflow', subcommand: 'run' }],
   },
   {
     spec: '--no-wait',
@@ -248,21 +243,11 @@ export const orderedFlags: FlagHelp[] = [
   {
     spec: '--item <key>',
     description:
-      "The item a 'workflow run' or 'trigger fire' start belongs to; for 'workflow runs': read the item's runs, open questions and answers; for 'workflow rule': the item the ruling is on; for 'workflow end': the item to end; for 'workflow merged': the item whose change merged; for 'workflow landing': the item whose landing branch is recorded; for 'workflow change': the item whose change is recorded; for 'workflow title': the item the title is set on; for 'workflow priority': the item to give priority or clear it on; for 'workflow link': the item the link is from; for 'workflow wait/cancel/abandon': the item whose runs to wait on or act on",
+      "The item a 'workflow run' or 'trigger fire' start belongs to; for 'workflow runs': read the item's runs, open questions and answers; for 'workflow wait': the item whose runs to wait on",
     owners: [
       { command: 'workflow', subcommand: 'run' },
       { command: 'workflow', subcommand: 'runs' },
-      { command: 'workflow', subcommand: 'rule' },
-      { command: 'workflow', subcommand: 'end' },
-      { command: 'workflow', subcommand: 'merged' },
-      { command: 'workflow', subcommand: 'landing' },
-      { command: 'workflow', subcommand: 'change' },
-      { command: 'workflow', subcommand: 'title' },
-      { command: 'workflow', subcommand: 'priority' },
-      { command: 'workflow', subcommand: 'link' },
       { command: 'workflow', subcommand: 'wait' },
-      { command: 'workflow', subcommand: 'cancel' },
-      { command: 'workflow', subcommand: 'abandon' },
       { command: 'trigger', subcommand: 'fire' },
     ],
   },
@@ -338,3 +323,66 @@ export const orderedFlags: FlagHelp[] = [
     owners: [{ command: 'setup' }, { command: 'complete' }],
   },
 ];
+
+/**
+ * The help rows of an operator operation's mode flag and input flags (in kebab case), from
+ * its declaration, so a flag an operation gains is in its help with no second edit.
+ */
+export function inputFlagRows(cli: CliAddress): FlagHelp[] {
+  const mode =
+    cli.modeFlag === undefined
+      ? []
+      : [{ spec: `--${cli.modeFlag.flag}`, description: cli.modeFlag.description }];
+  return [
+    ...mode,
+    ...Object.entries(cli.input).flatMap(([key, input]) =>
+      input === undefined
+        ? []
+        : [{ spec: inputFlagSpec(key, input), description: input.description }]
+    ),
+  ];
+}
+
+/**
+ * The help entry of an operator operation's command, whose command, subcommand and spec come
+ * from its declaration (`operationSpec`); only the description is written here.
+ */
+export function operationEntry(name: OperatorOperationName, description: string): HelpEntry {
+  const { cli } = operatorDeclarations[name];
+  const [command, subcommand] = cli.command;
+  return { command, subcommand, spec: operationSpec(cli), description };
+}
+
+/** The help rows of the flags every operator operation takes besides its input flags. */
+export const OPERATION_FLAG_ROWS: Readonly<Record<(typeof OPERATION_FLAGS)[number], FlagHelp>> = {
+  'data-file': {
+    spec: `--data-file ${OPERATION_FLAG_VALUES['data-file']}`,
+    description:
+      'In place of the input flags: the input as JSON, from a file or stdin, so its text\nneeds no shell quoting. Its keys are the camelCase input names; each input flag\nis its key in kebab case',
+  },
+  as: {
+    spec: `--as ${OPERATION_FLAG_VALUES.as}`,
+    description: 'The name the answerer declares for itself, recorded as a claim (never checked)',
+  },
+};
+
+/**
+ * Every whole `--name` token a help spec shows, such as `from` and `from-branch` in
+ * `--from, --from-branch <name>`, or `occurrence` in `<run-id> --occurrence <id>`.
+ */
+export function flagsIn(spec: string): string[] {
+  return (
+    spec
+      .split(/\s+/)
+      .flatMap(token => token.replace(/[[\]()]|,$/g, '').split('|'))
+      .filter(piece => piece.startsWith('--'))
+      .map(piece => piece.slice(2).split('=')[0] ?? '')
+      // `--` alone separates positionals; `--version` is answered before the parse.
+      .filter(name => name !== '' && name !== 'version')
+  );
+}
+
+/** The name a flag's spec declares: `--quiet, -q` is `quiet`. */
+export function flagNameOf(spec: string): string {
+  return spec.slice(2).split(/[ ,<]/)[0] ?? spec;
+}

@@ -9,7 +9,7 @@ import {
   resumeRefusal,
 } from '../resource-start-store';
 import {
-  NODE_LIFECYCLE_EVENT_TYPES,
+  NODE_STATE_EVENT_TYPES,
   WorkflowResourceBusyError,
   foldActiveNodeIds,
   foldQueuedNodes,
@@ -350,8 +350,6 @@ export async function createFileWorkflowStore(
         if (held) throw new ResumeCheckoutHeldError(run.id, run.status, held.id);
         return { ...recovered, ...checkout };
       }),
-    pauseWorkflowRun: (id, approval, extra, event) =>
-      write([id], view => view.pauseWorkflowRun(id, approval, extra, event)),
     pauseWorkflowRunForWait: (id, wait, pause) =>
       write([id], view => view.pauseWorkflowRunForWait(id, wait, pause)),
     releaseRunForUnreadableSource: (id, release, beforePublish) =>
@@ -362,14 +360,6 @@ export async function createFileWorkflowStore(
       write([id], view => view.pauseWorkflowRunForOperator(id, claimId)),
     clearWorkflowWaitContext: (id, wait, completion) =>
       write([id], view => view.clearWorkflowWaitContext(id, wait, completion)),
-    resolveApprovalGate: (id, metadata, events, expected) =>
-      write([id], view => view.resolveApprovalGate(id, metadata, events, expected)),
-    resolveAndCancelApprovalGate: async (id, events, cancellation, expected) =>
-      write(
-        [id],
-        view => view.resolveAndCancelApprovalGate(id, events, cancellation, expected),
-        await observedRun(id)
-      ),
     completeWorkflowRun: async (id, completion, metadata, result) =>
       write(
         [id],
@@ -474,6 +464,15 @@ export async function createFileWorkflowStore(
     recordItemLanding: async () => {
       throw new FileStoreUnsupportedError('items');
     },
+    getItemRunConfig: async () => {
+      throw new FileStoreUnsupportedError('items');
+    },
+    recordItemRunConfigs: async () => {
+      throw new FileStoreUnsupportedError('items');
+    },
+    listProjectItems: async () => {
+      throw new FileStoreUnsupportedError('items');
+    },
     getItemChange: async () => {
       throw new FileStoreUnsupportedError('items');
     },
@@ -489,7 +488,7 @@ export async function createFileWorkflowStore(
     setItemPriority: async () => {
       throw new FileStoreUnsupportedError('items');
     },
-    clearItemPriority: async () => {
+    withdrawItemPriority: async () => {
       throw new FileStoreUnsupportedError('items');
     },
     listItemLinks: async () => {
@@ -498,7 +497,7 @@ export async function createFileWorkflowStore(
     recordItemLink: async () => {
       throw new FileStoreUnsupportedError('items');
     },
-    endItemLink: async () => {
+    withdrawItemLink: async () => {
       throw new FileStoreUnsupportedError('items');
     },
     // An ask belongs to an item, and this store holds none, so it holds no asks: the
@@ -532,7 +531,7 @@ export async function createFileWorkflowStore(
           const active = new Set<string>();
           const queued = new Map<string, string>();
           for (const event of events) {
-            const type = NODE_LIFECYCLE_EVENT_TYPES.find(type => type === event.event_type);
+            const type = NODE_STATE_EVENT_TYPES.find(type => type === event.event_type);
             if (type) foldActiveNodeIds(active, event.step_name, type);
             foldQueuedNodes(queued, event.step_name, event.event_type, event.data);
           }

@@ -301,8 +301,10 @@ archon workflow run archon-ship --branch fix/x "..." --config .archon/config.fre
 
 Notes:
 - The layer applies to that fresh run and its descendants, and a run records it.
-  A later fresh start on the same item given no `--config` reuses the config of the
-  item's most recent run; `--config-from-run <run-id>` reuses a named run's layer.
+  On an item it becomes the item's run config: a later fresh start on the item given
+  no `--config` runs on it. `--config-from-run <run-id>` reuses a named run's layer.
+  To change the config of items in flight without starting anything:
+  `archon workflow config --project <p> [--item <key>] --config <absolute path>`.
 - Mutually exclusive with resuming an existing run.
 - One-off, ad-hoc rebinding without a file: use `--model tier=provider/model`
   instead; see `../operate/managing-runs.md`.
@@ -330,14 +332,14 @@ Follow the update guide at https://archon.diy/getting-started/updating/. It upda
 without breaking running work: hold new runs (`archon hold set`), wait until no run
 is live, update with the method Archon was installed with, update the packs and
 re-apply their bindings, check the install with `archon doctor` and `archon trigger
-check`, lift the hold (`archon hold lift`), and resume the runs that stopped. A
+check`, withdraw the hold (`archon hold withdraw`), and resume the runs that stopped. A
 release binary also needs its providers added again (`archon provider add <ids>`)
 and its forge plugin updated (`archon plugin update <id>`); the guide says when.
 
 Before updating to a given release, read its page in the "Upgrading" section of the
 docs (https://archon.diy/upgrading/, which lists each release's page). It lists the
 breaking changes that need an action from the operator; do each one it names before
-lifting the hold.
+withdrawing the hold.
 
 ## Project initialization for workflow authoring
 

@@ -14,8 +14,8 @@ the `type` field:
 | `workflow_start` / `workflow_complete` / `workflow_error` | Run lifecycle |
 | `workflow_resume` | A resumed execution picked the run back up here. The first execution writes `workflow_start`; every resume writes one `workflow_resume` instead, so the rows after the n-th one belong to the run's (n+1)-th segment. Transcripts written before this row existed repeat `workflow_start` on resume |
 | `node_start` / `node_complete` / `node_error` / `node_skipped` | Node lifecycle |
-| `node_suspended` | A node paused the run; `content` names why (a gate kind such as `approval`, or `wait`) |
-| `gate_decision` | How a gate was resolved: `step` (the gate node), `decision` (`approved`, `rejected`, or an author-declared decision), and `content` (the operator's comment or rejection reason, as the run's `approval_received` event stores it: an approve without a comment records `Approved`, and the field is absent when the event stores neither). No actor is recorded. Written by the process that approved or rejected, which is often not the one running the workflow |
+| `node_suspended` | A node paused the run; `content` names why: `wait`, or `child_workflow` / `fan_out` for a node waiting on sub-runs (a run from before 0.20 may also show `approval`, `interactive_loop` or `writeback`) |
+| `gate_decision` | Written only by versions before 0.20, at the approval gate 0.20 removed. How that gate was resolved: `step` (the gate node), `decision` (`approved`, `rejected`, or an author-declared decision), and `content` (the operator's comment or rejection reason, as the run's `approval_received` event stores it: an approve without a comment records `Approved`, and the field is absent when the event stores neither). No actor is recorded. Written by the process that approved or rejected, which is often not the one running the workflow |
 | `assistant` | AI assistant message; has `content` field with the full AI output |
 | `tool` | SDK tool invocation; has `tool_name` and `tool_input` |
 | `provider_event` | One event the provider streamed, unchanged, under `event`, with `attemptId`, `seq` and `observedAt` |
@@ -38,8 +38,8 @@ archon workflow logs <run-id> | jq 'select(.type == "node_error" or .type == "wo
 # What a specific node actually printed (evidence for "did this really do X?")
 archon workflow logs <run-id> | jq 'select(.type == "exec_output" and .step == "<node-id>")'
 
-# Where the run was resumed, and how each gate was decided
-archon workflow logs <run-id> | jq 'select(.type == "workflow_resume" or .type == "gate_decision")'
+# Where the run was resumed
+archon workflow logs <run-id> | jq 'select(.type == "workflow_resume")'
 
 # When a node's stream last renewed its watchdog, and with what chunk type
 archon workflow logs <run-id> | jq -s 'map(select(.type == "watchdog_reset" and .step == "<node-id>")) | sort_by(.ts) | last'
@@ -106,8 +106,8 @@ Four possibilities:
 
 1. **The AI is actually working.** Check `archon workflow logs <run-id> | tail`. If you see recent `tool` or `assistant` events, it's fine. Wait.
 2. **The process that ran it died and left an orphan row.** Archon never marks a `running` row failed on its own, because it cannot tell a live owner from a dead one. `archon workflow status --lost` lists runs whose recorded owner on this host does not answer, and the attention stream reports them as `owner_lost`. Then choose:
-   - Keep the work: `archon workflow resume <run-id> --detach` continues it from its completed nodes. Resume refuses while an owner still answers.
-   - End it: any cancel (Web UI Cancel, `archon workflow cancel <run-id>`, Slack's Cancel button) stops a live owner process before marking the row cancelled, and refuses when no owner answers; an orphan row gets that refusal, with the host and pid it recorded. For a verified orphan, `archon workflow abandon <run-id>` (or Abandon in the Web UI after the refused Cancel) marks the row cancelled. A cancelled run cannot be resumed.
+   - Keep the work: `archon workflow resume --run <run-id>` continues it from its completed nodes in a background process. Resume refuses as `live_owner` while an owner still answers.
+   - End it: any cancel (Web UI Cancel, `archon workflow cancel --run <run-id>`, Slack's Cancel button) stops a live owner process before marking the row cancelled, and refuses when no owner answers; an orphan row gets that refusal, with the host and pid it recorded. For a verified orphan, `archon workflow abandon --run <run-id>` (or Abandon in the Web UI after the refused Cancel) marks the row cancelled. A cancelled run cannot be resumed; `archon workflow restart --run <run-id>` starts it again from its record as a new run.
 3. **A node is past its `idle_timeout`.** The default is 30 minutes of complete silence (the timer resets on every streamed message; it's a deadlock detector, not a work limiter). Override with per-node `idle_timeout` (ms) if a node legitimately goes quiet for longer.
 4. **A tool call or background command never finished.** While the provider reports open work, `idle_timeout` does not fire. `archon workflow attention` lists a `stalled` item, and `archon workflow wait <run-id>` and `archon workflow status` show `stalled_tool_calls` attention, once that work has made no progress for `workflows.toolCallAttentionMs` (30 minutes by default). The engine first sends the agent up to `workflows.stallMessageLimit` messages in its session (shown in `workflow status`); if it still does not continue, `archon workflow end-turn <run-id>` ends that turn without cancelling the run; see `managing-runs.md`, "A stalled turn".
 
@@ -116,12 +116,13 @@ Four possibilities:
 Find the failed run, then resume it explicitly:
 
 ```bash
-archon workflow runs
+archon workflow runs --json
 archon workflow get <run-id>
-archon workflow resume <run-id>
+archon workflow resume --run <run-id>
+archon workflow logs <run-id> --follow
 ```
 
-`archon workflow resume <run-id>` targets that exact run and reuses its recorded working path/worktree. It takes a failed or paused run, or a run its killed process left `running` when no owner answers for it. A bare `archon workflow run my-workflow` starts a fresh run.
+`archon workflow resume --run <run-id>` targets that exact run, by its full id, and reuses its recorded working path/worktree. It takes a failed or paused run, or a run its killed process left `running` when no owner answers for it. A bare `archon workflow run my-workflow` starts a fresh run.
 
 **Session caveat:** A cold resume does not reconstruct the ambient sequential
 `context: shared` cursor. Explicit `context: { resume: node-id }` ancestry is
@@ -133,7 +134,7 @@ it. Artifact-based handoff remains the provider-independent path.
 
 A run is paused at a gate or an attention wait, but no message reached the conversation that started it.
 
-**Cause:** the platform could not deliver the pause notice. The run still waits. The failure is logged as `platform_message_send_failed` and recorded on the run as a `pause_notice_undelivered` event, which the console's run view shows. Answer the run by id: `archon workflow attention <run-id>` shows what it waits on, then `approve`, `reject` or `respond` for a gate, or `answer --occurrence <id>` for an attention wait (see `managing-runs.md`).
+**Cause:** the platform could not deliver the pause notice. The run still waits. The failure is logged as `platform_message_send_failed` and recorded on the run as a `pause_notice_undelivered` event, which the console's run view shows. Answer it by its ref: `archon workflow attention <run-id>` shows what it waits on and the ref, then `archon workflow answer --ref <ref>` decides a gate or an attention wait (see `managing-runs.md`).
 
 ### `MCP server connection failed: <server>`
 

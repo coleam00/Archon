@@ -9,7 +9,7 @@ import {
   checkInstallKind,
   checkTelemetry,
 } from './doctor-install';
-import { runningCheckout } from './update';
+import { runningCheckout } from './update-entry';
 
 describe('checkWorkspaceWritable', () => {
   const TMP = join(tmpdir(), 'archon-doctor-test-' + Date.now());

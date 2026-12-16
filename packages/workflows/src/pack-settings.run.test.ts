@@ -266,8 +266,9 @@ name: gated
 description: reads a setting after a gate
 nodes:
   - id: gate
-    approval:
-      message: hold
+    wait:
+      attention: hold
+      form: approval
   - id: after-gate
     prompt: "tone is $INPUTS.tone"
     depends_on: [gate]
@@ -298,7 +299,7 @@ nodes:
     expect(dispatchOf(run)).toMatchObject({ pack: 'alpha', pack_workflow: 'gated' });
 
     await writeProjectSettings('alpha', 'settings:\n  tone: after\n');
-    store.approveGate(run!.id);
+    store.answerWait(run!.id);
     const hydrated = await hydrateResumableRun(deps, (await store.getWorkflowRun(run!.id))!);
     expect(hydrated).not.toBeNull();
     await executeWorkflow(
@@ -347,8 +348,9 @@ name: gated
 description: reads a setting after a gate
 nodes:
   - id: gate
-    approval:
-      message: hold
+    wait:
+      attention: hold
+      form: approval
   - id: after-gate
     prompt: "tone is $INPUTS.tone"
     depends_on: [gate]
@@ -421,7 +423,7 @@ nodes:
       ]);
       expect(String(notices(store, run.id)[0]?.data?.text)).toContain(`${found} is not read`);
 
-      store.approveGate(run.id);
+      store.answerWait(run.id);
       const hydrated = await hydrateResumableRun(deps, (await store.getWorkflowRun(run.id))!);
       await executeWorkflow(
         deps,
@@ -457,7 +459,7 @@ nodes:
       { text: message, node: null, labels: { kind: 'pack_deprecated', pack: 'kit' } },
     ]);
 
-    store.approveGate(run.id);
+    store.answerWait(run.id);
     const hydrated = await hydrateResumableRun(deps, (await store.getWorkflowRun(run.id))!);
     const resumePlatform = makePlatform();
     await executeWorkflow(

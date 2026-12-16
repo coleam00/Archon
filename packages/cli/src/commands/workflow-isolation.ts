@@ -1,7 +1,7 @@
-import { CLI_WORKFLOW_SURFACE } from '@archon/workflows/deps';
+import { CLI_WORKFLOW_SURFACE, spellRunCommand } from '@archon/workflows/deps';
 import { ISOLATION_ENV_ID_METADATA_KEY } from '@archon/workflows/schemas/run-metadata';
 import { canonicalPath } from '@archon/paths/canonical-path';
-import { ProjectRegistrationError } from '@archon/core/handlers/clone';
+import { ProjectRegistrationError, rejectExistingChoice } from '@archon/core/handlers/clone';
 import { registerLocalProject } from '@archon/core/handlers/register-local-project';
 import { InvalidCodebaseDefaultCwdError } from '@archon/core/utils/codebase-path';
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
@@ -241,7 +241,15 @@ export async function resolveRunCodebase(
   assertRegistrationOptions(options, codebase, repoRoot);
 
   if (codebase) return { codebase, registered: false };
-  return registerRunCodebase(host, projectCwd, options);
+  const registered = await registerRunCodebase(host, projectCwd, options);
+  // From here the invocation's answer is the project it registered, so a later lookup (the
+  // item a start records its config on) finds it.
+  if (registered.codebase)
+    launchLookups.set(options, {
+      cwd,
+      found: Promise.resolve({ codebase: registered.codebase, repoRoot, cwd: projectCwd }),
+    });
+  return registered;
 }
 
 /**
@@ -329,10 +337,7 @@ function assertRegistrationOptions(
   if (options.registrationBaseBranch !== undefined) {
     if (options.folder || (!repoRoot && !codebase) || codebase?.kind === 'folder')
       throw new Error('Folder projects have no base branch; remove --base-branch.');
-    if (codebase)
-      throw new Error(
-        '--base-branch applies only to initial registration. This project is already registered; use --base for a run override.'
-      );
+    if (codebase) rejectExistingChoice({ baseBranch: options.registrationBaseBranch });
   }
   if (options.folder && codebase && codebase.kind !== 'folder') {
     throw new Error(
@@ -689,7 +694,7 @@ export function warnPreservedContainer(envId: string, runId: string | undefined)
   console.error(
     '\nWARNING: the write-back did not complete — the container + overlay volume are ' +
       'PRESERVED so your changes are not lost. ' +
-      `\`${CLI_WORKFLOW_SURFACE.formatWorkflowCommand(`resume ${runId ?? '<run-id>'}`)}\` retries the apply unless an ` +
+      `\`${spellRunCommand(CLI_WORKFLOW_SURFACE, 'resume', runId ?? '<run-id>')}\` retries the apply unless an ` +
       "earlier apply's outcome was never recorded; then resume refuses and the run failure " +
       'explains how to reconcile. Reclaim manually via ' +
       '`docker ps -a --filter label=diy.archon.managed=true`.'

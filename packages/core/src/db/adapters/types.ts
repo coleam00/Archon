@@ -139,7 +139,7 @@ export interface SqlDialect {
   daysSince(column: string): string;
 
   /**
-   * SQL expression reading the JSON value at a dotted key path (`approval.nodeId`).
+   * SQL expression reading the JSON value at a dotted key path (`wait.nodeId`).
    * A JSON string reads as its unquoted text on both dialects, and a JSON null or an
    * absent key reads as SQL NULL. Postgres returns every scalar as text; SQLite
    * returns numbers and booleans as SQL numbers.

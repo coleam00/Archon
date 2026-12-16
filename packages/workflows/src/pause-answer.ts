@@ -1,0 +1,124 @@
+/**
+ * How a run's pause is answered: the one owner of the answer text every surface prints
+ * for an attention wait (run detail, notices, the attention list, the chat
+ * prompt, the item tracker, chat plugins). Every pause is answered by its ref,
+ * `<runId>:<occurrence>` of the run that holds it (a sub-run's or fan-out child's own id),
+ * with exactly the choices the pause accepts. A surface adds headings and markup; it never
+ * builds an answer command or a choice list itself.
+ */
+import { spellWorkflowCommand, type WorkflowCommandSurface } from './deps';
+import type { RunAttentionQueueItem } from './attention-queue';
+import { describeAttentionRecommendation, type RunAttention } from './schemas/run-attention';
+import { OTHER_ATTENTION_OPTION, type AttentionOption } from './schemas/wait-node';
+
+/**
+ * A pause that takes an answer: an attention wait with its form and options. A
+ * `RunAttention` of kind `attention` is one.
+ */
+export type AnswerablePause = Pick<
+  Extract<RunAttention, { kind: 'attention' }>,
+  'kind' | 'runId' | 'occurrence' | 'ref' | 'form' | 'options' | 'other' | 'recommendation'
+>;
+
+/** The pause a paused run's queue item holds, for a surface that reads the queue. */
+export function queueItemPause(
+  item: Extract<RunAttentionQueueItem, { kind: 'attention' }>
+): AnswerablePause {
+  return {
+    kind: item.kind,
+    runId: item.run.id,
+    occurrence: item.run.occurrence,
+    ref: item.ref,
+    form: item.form,
+    options: item.options,
+    ...(item.other === true ? { other: true } : {}),
+    ...(item.recommendation !== undefined ? { recommendation: item.recommendation } : {}),
+  };
+}
+
+/** One way to answer a pause: what it is, what choosing it does, and its command. */
+export interface PauseAnswerChoice {
+  label: string;
+  does?: string;
+  /** The command, unspelled (`answer --ref ...`) or spelled for a surface. */
+  command: string;
+}
+
+/** Text on one line, so one choice stays one line. */
+const oneLine = (text: string): string => text.split(/\s+/u).join(' ').trim();
+
+const optionName = (option: { id: string; label?: string }): string =>
+  option.label === undefined ? option.id : `${option.label} (${option.id})`;
+
+const optionDoes = (option: AttentionOption): string | undefined =>
+  option.does === undefined ? undefined : oneLine(option.does);
+
+const withDoes = (choice: PauseAnswerChoice, does: string | undefined): PauseAnswerChoice =>
+  does === undefined ? choice : { ...choice, does };
+
+/**
+ * Every way to answer `pause`, unspelled: what its form accepts. Text for a message, one
+ * option for approval and select, one or more for multi_select (one command per option,
+ * each naming it first); the reserved `other` option needs text, and an approval or select
+ * wait's recommendation can be accepted as it is.
+ */
+export function pauseAnswerChoices(pause: AnswerablePause): PauseAnswerChoice[] {
+  const answer = (rest: string): string => `answer --ref ${pause.ref} ${rest}`;
+  const recommended: PauseAnswerChoice[] =
+    pause.recommendation === undefined
+      ? []
+      : [
+          {
+            label: 'Accept the recommendation',
+            does: oneLine(describeAttentionRecommendation(pause.recommendation)),
+            command: answer('--recommended [--text <why>]'),
+          },
+        ];
+  const other = (option: AttentionOption): boolean =>
+    pause.other === true && option.id === OTHER_ATTENTION_OPTION.id;
+  const optionChoice = (option: AttentionOption, more: string): PauseAnswerChoice =>
+    withDoes(
+      {
+        label: optionName(option),
+        command: answer(
+          `--choose ${option.id}${more} ${other(option) ? '--text <text>' : '[--text <text>]'}`
+        ),
+      },
+      optionDoes(option)
+    );
+  switch (pause.form) {
+    case 'message':
+      return [{ label: 'Answer', command: answer('--text <your answer>') }];
+    case 'approval':
+    case 'select':
+      return [...recommended, ...pause.options.map(option => optionChoice(option, ''))];
+    case 'multi_select':
+      // One complete command per option, so each line stays short and whole.
+      return pause.options.map(option => optionChoice(option, ' [--choose <id>]…'));
+  }
+}
+
+/** Every way to answer `pause`, with each command spelled for `surface`. */
+export function pauseAnswerCommands(
+  surface: WorkflowCommandSurface,
+  pause: AnswerablePause
+): PauseAnswerChoice[] {
+  return pauseAnswerChoices(pause).map(choice => ({
+    ...choice,
+    command: spellWorkflowCommand(surface, choice.command),
+  }));
+}
+
+/**
+ * Every way to answer `pause` as text lines, commands spelled for `surface`: what a choice
+ * does on a line of its own, then its command, indented under it. A description has no
+ * length bound and a surface may cut a long line, so a command never shares one.
+ */
+export function pauseAnswerLines(
+  surface: WorkflowCommandSurface,
+  pause: AnswerablePause
+): string[] {
+  return pauseAnswerCommands(surface, pause).flatMap(({ label, does, command }) =>
+    does === undefined ? [`${label}: \`${command}\``] : [`${label}: ${does}`, `  \`${command}\``]
+  );
+}

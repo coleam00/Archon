@@ -5,20 +5,20 @@
  * not undo it. An end is refused, naming it, while anything on the item is live. The runs
  * follow each other at once, as fast stages do, so on SQLite they share one second.
  */
+import { pauseAtAttention } from '../test/pause-at-attention';
 import { observesItemMetadata } from '@archon/workflows/schemas/item-role';
 import { expect, test } from 'bun:test';
 import { projectKeyForCodebase } from '@archon/paths/archon-paths';
 import { rootLogger, setLogSink } from '@archon/paths';
 import { listAttentionQueue } from '@archon/workflows/attention-queue';
 import { readHoldingItemEnd } from '@archon/workflows/item-end';
-import { ItemEndRefusedError } from '@archon/workflows/schemas/item-end';
+import { ItemEndRefusedError, type ItemEnd } from '@archon/workflows/schemas/item-end';
 import { itemStoppedMetadata } from '@archon/workflows/schemas/run-metadata';
 import {
   CONFORMANCE_CODEBASE_ID,
   CONFORMANCE_CONVERSATION_ID,
   resourceStartFixtures,
 } from '@archon/workflows/store-conformance';
-import { recordItemEnd } from '../operations/item-ends';
 import { readOpenWorkRuns } from '../operations/open-work';
 import { getLog as workflowRunLog } from './workflow-run-shared';
 import {
@@ -27,7 +27,6 @@ import {
   deleteByAge,
   itemDeps,
   openRefs,
-  operator,
   settledEvents,
   type Harness,
 } from './item-asks.conformance';
@@ -35,6 +34,20 @@ import { starts } from './start-limits.conformance';
 
 const projectKey = projectKeyForCodebase({ name: 'conformance', default_cwd: '/conformance' }, '');
 const end = { projectKey, key: 'pr-7', reason: 'Done by hand in another repository.' };
+
+/** An operator's end of `pr-7`, written through the store as the `itemEnd` operation writes it. */
+async function endItem(store: Harness['store']): Promise<ItemEnd> {
+  const found = await store.getItemRuns(end.projectKey, end.key);
+  if (found === null) throw new Error('No item pr-7');
+  return store.recordItemEnd({
+    itemId: found.item.id,
+    key: end.key,
+    reason: end.reason,
+    via: 'cli',
+    by: { declared: 'maintainer' },
+    fromRun: null,
+  });
+}
 const { launch } = resourceStartFixtures(CONFORMANCE_CODEBASE_ID, CONFORMANCE_CONVERSATION_ID);
 
 async function createOnItem(harness: Harness, parent?: string, observes = false): Promise<string> {
@@ -213,7 +226,7 @@ export function describeSqlItemEndConformance(makeHarness: () => Promise<Harness
       const child = await startOnItem(harness, parent);
       await harness.store.failWorkflowRun(child, 'child failed');
       await harness.store.failWorkflowRun(parent, 'parent failed');
-      const recorded = await recordItemEnd(harness.store, end, operator, 'cli');
+      const recorded = await endItem(harness.store);
       expect(await openWorkIds(harness)).toEqual([]);
 
       await harness.db.query('UPDATE remote_agent_item_ends SET reason = $1 WHERE id = $2', [
@@ -246,7 +259,7 @@ export function describeSqlItemEndConformance(makeHarness: () => Promise<Harness
       await harness.store.failWorkflowRun(ended, 'boom');
       expect(await openWorkIds(harness, 1)).toEqual([ended]);
 
-      await recordItemEnd(harness.store, end, operator, 'cli');
+      await endItem(harness.store);
       // The ended run is newer: filtering after the store's limit would return no run here.
       expect(await openWorkIds(harness, 1)).toEqual([withoutItem.id]);
 
@@ -269,7 +282,7 @@ export function describeSqlItemEndConformance(makeHarness: () => Promise<Harness
       expect(await stoppedRefs(harness)).toEqual([`stopped:${latest}`]);
 
       const before = Date.now();
-      const recorded = await recordItemEnd(harness.store, end, operator, 'cli');
+      const recorded = await endItem(harness.store);
       expect(recorded).toMatchObject({
         kind: 'ended',
         reason: end.reason,
@@ -421,7 +434,7 @@ export function describeSqlItemEndConformance(makeHarness: () => Promise<Harness
     const harness = await makeHarness();
     try {
       await stopOnItem(harness);
-      await recordItemEnd(harness.store, end, operator, 'cli');
+      await endItem(harness.store);
       const shadow = await createOnItem(harness, undefined, true);
       await harness.store.claimPendingWorkflowRun(shadow);
       await harness.store.completeWorkflowRun(shadow, { duration_ms: 1 }, undefined, {
@@ -470,7 +483,7 @@ export function describeSqlItemEndConformance(makeHarness: () => Promise<Harness
       await stopOnItem(harness);
       const failed = await startOnItem(harness);
       await harness.store.failWorkflowRun(failed, 'failed candidate');
-      const recorded = await recordItemEnd(harness.store, end, operator, 'cli');
+      const recorded = await endItem(harness.store);
       // A start on another item holds the resource, so the starts on this item queue.
       const { start, claimed } = starts(harness);
       const holder = (await start('other', {})).result;
@@ -487,7 +500,7 @@ export function describeSqlItemEndConformance(makeHarness: () => Promise<Harness
       expect(await holding(harness)).toEqual(recorded);
       expect(await openWorkIds(harness)).toEqual([]);
       // Nor does it keep the item from being ended again.
-      await recordItemEnd(harness.store, end, operator, 'cli');
+      await endItem(harness.store);
 
       const step = (await start('pr-7', {})).result;
       expect(step?.status).toBe('queued');
@@ -502,7 +515,7 @@ export function describeSqlItemEndConformance(makeHarness: () => Promise<Harness
     const harness = await makeHarness();
     try {
       await stopOnItem(harness);
-      await recordItemEnd(harness.store, end, operator, 'cli');
+      await endItem(harness.store);
       const next = await createOnItem(harness);
       expect(await holding(harness)).toBeNull();
       await harness.store.claimPendingWorkflowRun(next);
@@ -527,7 +540,7 @@ export function describeSqlItemEndConformance(makeHarness: () => Promise<Harness
     try {
       const failed = await startOnItem(harness);
       await harness.store.failWorkflowRun(failed, 'boom');
-      await recordItemEnd(harness.store, end, operator, 'cli');
+      await endItem(harness.store);
       expect(await openWorkIds(harness)).toEqual([]);
       // A start on another item holds the resource, so the start on this item queues.
       const { start } = starts(harness);
@@ -547,7 +560,7 @@ export function describeSqlItemEndConformance(makeHarness: () => Promise<Harness
     try {
       const failed = await startOnItem(harness);
       await harness.store.failWorkflowRun(failed, 'boom');
-      await recordItemEnd(harness.store, end, operator, 'cli');
+      await endItem(harness.store);
       expect(await holding(harness)).not.toBeNull();
       expect(await harness.store.getWorkflowRunStatus(failed)).toBe('failed');
       expect(await openWorkIds(harness)).toEqual([]);
@@ -570,7 +583,7 @@ export function describeSqlItemEndConformance(makeHarness: () => Promise<Harness
       await harness.store.failWorkflowRun(failed, 'boom');
       await harness.store.resumeWorkflowRun(failed);
       await harness.store.failWorkflowRun(failed, 'boom again');
-      await recordItemEnd(harness.store, end, operator, 'cli');
+      await endItem(harness.store);
       expect(await holding(harness)).not.toBeNull();
       await harness.store.resumeWorkflowRun(failed);
       await harness.store.failWorkflowRun(failed, 'and again');
@@ -586,7 +599,7 @@ export function describeSqlItemEndConformance(makeHarness: () => Promise<Harness
       // On SQLite the next run can reuse the deleted run's row id, within the same second.
       const failed = await startOnItem(harness);
       await harness.store.failWorkflowRun(failed, 'boom');
-      await recordItemEnd(harness.store, end, operator, 'cli');
+      await endItem(harness.store);
       await deleteByAge(harness, failed);
       expect(await holding(harness)).not.toBeNull();
       const next = await startOnItem(harness);
@@ -602,7 +615,7 @@ export function describeSqlItemEndConformance(makeHarness: () => Promise<Harness
     try {
       const step = await startOnItem(harness);
       await harness.store.failWorkflowRun(step, 'boom');
-      await recordItemEnd(harness.store, end, operator, 'cli');
+      await endItem(harness.store);
       expect(await holding(harness)).not.toBeNull();
       // The run keeps the execution claim the end recorded, so only its live status opens
       // the item; no run the end did not see is there to open it instead.
@@ -620,7 +633,7 @@ export function describeSqlItemEndConformance(makeHarness: () => Promise<Harness
     const harness = await makeHarness();
     try {
       await stopOnItem(harness);
-      await recordItemEnd(harness.store, end, operator, 'cli');
+      await endItem(harness.store);
       // The state a run leaves when its transaction began before the end and committed after.
       const late = await startOnItem(harness);
       await harness.store.failWorkflowRun(late, 'boom');
@@ -650,7 +663,7 @@ export function describeSqlItemEndConformance(makeHarness: () => Promise<Harness
       await harness.store.failWorkflowRun(grandchild, 'grandchild failed');
       await harness.store.failWorkflowRun(child, 'child failed');
       await harness.store.failWorkflowRun(parent, 'parent failed');
-      await recordItemEnd(harness.store, end, operator, 'cli');
+      await endItem(harness.store);
       expect(await holding(harness)).not.toBeNull();
       expect((await openWorkIds(harness)).sort()).toEqual([itemless.id, itemlessChild].sort());
       expect(await openWorkIds(harness, 1)).toHaveLength(1);
@@ -673,7 +686,7 @@ export function describeSqlItemEndConformance(makeHarness: () => Promise<Harness
       // operator left it.
       const first = await startOnItem(harness);
       await harness.store.failWorkflowRun(first, 'boom');
-      const recorded = await recordItemEnd(harness.store, end, operator, 'cli');
+      const recorded = await endItem(harness.store);
       const reopening = await startOnItem(harness);
       await harness.store.failWorkflowRun(reopening, 'boom again');
       expect(await holding(harness)).toBeNull();
@@ -687,8 +700,7 @@ export function describeSqlItemEndConformance(makeHarness: () => Promise<Harness
   test('an end is refused, naming it, while a run, a child run or a queued start is live', async () => {
     const harness = await makeHarness();
     try {
-      const refusedBy = async (store = harness.store) =>
-        (await refusal(recordItemEnd(store, end, operator, 'cli'))).blocker;
+      const refusedBy = async (store = harness.store) => (await refusal(endItem(store))).blocker;
 
       const pending = await createOnItem(harness);
       expect(await refusedBy()).toEqual({ kind: 'run', runId: pending, status: 'pending' });
@@ -711,11 +723,7 @@ export function describeSqlItemEndConformance(makeHarness: () => Promise<Harness
       expect(await refusedBy()).toEqual({ kind: 'run', runId: child, status: 'running' });
       await harness.store.completeWorkflowRun(child, { duration_ms: 1 });
       const paused = await startOnItem(harness);
-      await harness.store.pauseWorkflowRun(paused, {
-        nodeId: 'review',
-        message: 'Choose',
-        type: 'approval',
-      });
+      await pauseAtAttention(harness.store, paused);
       expect(await refusedBy()).toEqual({ kind: 'run', runId: paused, status: 'paused' });
       await harness.store.cancelWorkflowRun(paused);
 
@@ -758,7 +766,7 @@ export function describePostgresItemEndOverlap(makeHarness: () => Promise<Harnes
         );
         late = inserted.rows[0]?.id ?? '';
         // The end's own transaction cannot see this run yet, so nothing refuses it.
-        await recordItemEnd(harness.store, end, operator, 'cli');
+        await endItem(harness.store);
       });
       await harness.store.claimPendingWorkflowRun(late);
       await harness.store.failWorkflowRun(late, 'boom');

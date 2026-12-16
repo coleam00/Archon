@@ -9,8 +9,6 @@ import { join, sep } from 'node:path';
 import { RUN_PROJECT_CONFLICT_FLAGS } from '../dispatch-guards';
 import * as commands from '../commands/workflow';
 import { captureWorkflowCommand } from '../test-support/command';
-import { runInputsMetadata } from '@archon/workflows/schemas/run-metadata';
-import { makeContinuationRun } from '../test-support/workflow-continuation-fixture';
 import { runWorkflowRun } from './workflow-run';
 
 const roots: string[] = [];
@@ -46,8 +44,6 @@ type InvocationOptions = {
   sourceFile?: boolean;
   claimBeforeFailure?: boolean;
   positionals?: string[];
-  /** Runs on the host before the route; its result joins the route's values. */
-  prepare?: (host: WorkflowHost) => Promise<Record<string, unknown>>;
 };
 
 async function createDetachedRows(host: WorkflowHost, options: InvocationOptions) {
@@ -126,13 +122,11 @@ async function invoke(
       return options.missing ? null : (rows.find(row => row.id === id) ?? null);
     });
     try {
-      const prepared = options.prepare ? await options.prepare(host) : {};
       exitCode = await runWorkflowRun({
         host,
         commands: { ...commands, workflowRunCommand: run },
         values: {
           ...values,
-          ...prepared,
           ...(options.explicitSource ? { 'workflow-source': join(home, 'source') } : {}),
           ...(handedOver ? { 'internal-detached-run-id': handedOver.id } : {}),
         },
@@ -290,7 +284,7 @@ test.each(['', 'unknown/repo', '@cwd/unknown', '_folder/unknown', 'not a key'])(
 test('refuses ambiguous names, naming both ids', async () => {
   const result = await invoke({ project: repo.name }, [repo, { ...repo, id: 'duplicate' }]);
   expect(result.exitCode).toBe(1);
-  expect(result.output).toContain('matches 2 codebases');
+  expect(result.output).toContain('matches 2 projects');
   expect(result.output).toContain(repo.id);
   expect(result.output).toContain('duplicate');
   expect(result.run).not.toHaveBeenCalled();
@@ -365,7 +359,7 @@ test.each([
     name: 'ambiguous name',
     rows: [repo, { ...repo, id: 'duplicate' }],
     options: {},
-    error: 'matches 2 codebases',
+    error: 'matches 2 projects',
   },
 ])('records a detached project resolution refusal: $name', async ({ rows, options, error }) => {
   const result = await invoke({ project: repo.name }, [...rows], {
@@ -464,117 +458,12 @@ test.each(['source', 'project'])(
   }
 );
 
-const failedRun = (metadata: Record<string, unknown>): WorkflowRun =>
-  makeContinuationRun({
-    id: '0b1ee8da-1111-2222-3333-444455556666',
-    workflow_name: '@probe',
-    codebase_id: repo.id,
-    status: 'failed',
-    user_message: 'the message',
-    metadata,
-    working_path: null,
-    item_id: 'item-row',
-  });
-
-/** `workflow run --supersedes <id>` with no name, against a failed run with this metadata. */
-function restart(metadata: Record<string, unknown>, values: Record<string, unknown> = {}) {
-  const failed = failedRun(metadata);
-  return invoke({ project: repo.id, ...values }, [repo], {
+test('without a workflow name, --supersedes is refused with the usage: a restart is `workflow restart`', async () => {
+  const result = await invoke({ supersedes: '0b1ee8da-1111-2222-3333-444455556666' }, [repo], {
     positionals: ['workflow', 'run'],
-    prepare: async host => {
-      spyOn(host.deps.store, 'getWorkflowRun').mockImplementation(async id =>
-        id === failed.id ? failed : null
-      );
-      spyOn(host.deps.store, 'getItem').mockImplementation(async () => ({
-        id: 'item-row',
-        projectKey: 'acme/app',
-        key: 'item-7',
-      }));
-      return { supersedes: failed.id };
-    },
   });
-}
-
-const handoff = (lane: 'continue' | 'copy') => ({
-  checkout_handoff: {
-    runId: 'landed-run',
-    branch: 'archon/task-landed',
-    commit: 'a'.repeat(40),
-    lane,
-  },
-});
-
-test('without a workflow name, --supersedes starts the run from its record', async () => {
-  const result = await restart({ inputs: { note: "it's $x" } });
-  expect(result.exitCode, result.output).toBe(0);
-  const call = result.run.mock.calls[0];
-  expect(call?.slice(1, 4)).toEqual(['/launch', '@probe', 'the message']);
-  expect(call?.[4]).toMatchObject({
-    supersedesRunId: failedRun({}).id,
-    adoptRunId: undefined,
-    fromBranch: undefined,
-    recordedInputs: { note: "it's $x" },
-    configFromRun: failedRun({}).id,
-  });
-});
-
-test('without a workflow name, --supersedes passes a recorded number or boolean unchanged', async () => {
-  const result = await restart(runInputsMetadata({ count: 12, enabled: true, note: 'x' }));
-  expect(result.exitCode, result.output).toBe(0);
-  expect(result.run.mock.calls[0]?.[4]?.recordedInputs).toEqual({
-    count: 12,
-    enabled: true,
-    note: 'x',
-  });
-});
-
-test.each([false, true])(
-  'without a workflow name, a continue hand-off restarts as adoption of the hand-off run on the same item (detach: %p)',
-  async detach => {
-    const result = await restart(handoff('continue'), { detach });
-    expect(result.exitCode, result.output).toBe(0);
-    expect(result.run.mock.calls[0]?.[4]).toMatchObject({
-      adoptRunId: 'landed-run',
-      supersedesRunId: undefined,
-      item: 'item-7',
-      configFromRun: failedRun({}).id,
-    });
-  }
-);
-
-test('without a workflow name, a copy hand-off restarts on a fresh worktree at its commit', async () => {
-  const result = await restart(handoff('copy'));
-  expect(result.exitCode, result.output).toBe(0);
-  expect(result.run.mock.calls[0]?.[4]).toMatchObject({
-    supersedesRunId: failedRun({}).id,
-    fromBranch: 'a'.repeat(40),
-  });
-});
-
-test('without a workflow name, --supersedes --detach starts the same run from its record', async () => {
-  const result = await restart({ inputs: { note: 'x' } }, { detach: true });
-  expect(result.exitCode, result.output).toBe(0);
-  const call = result.run.mock.calls[0];
-  expect(call?.slice(1, 4)).toEqual(['/launch', '@probe', 'the message']);
-  expect(call?.[4]).toMatchObject({
-    detach: true,
-    restartOf: failedRun({}).id,
-    supersedesRunId: failedRun({}).id,
-    recordedInputs: { note: 'x' },
-  });
-});
-
-test.each([
-  ['input', ['note=other']],
-  ['input-file', ['note=inputs.txt']],
-  ['workflow-source', '/elsewhere'],
-  ['adopt', 'landed-run'],
-  ['from', 'a'.repeat(40)],
-  ['from-branch', 'feature'],
-])('without a workflow name, --supersedes refuses --%s, detached or not', async (flag, value) => {
-  for (const detach of [false, true]) {
-    const result = await restart({}, { [flag]: value, detach });
-    expect(result.exitCode).toBe(1);
-    expect(result.run).not.toHaveBeenCalled();
-  }
+  expect(result.exitCode).toBe(1);
+  expect(result.output).toContain('Usage: archon workflow run <name> [message]');
+  expect(result.output).not.toContain('--supersedes');
+  expect(result.run).not.toHaveBeenCalled();
 });

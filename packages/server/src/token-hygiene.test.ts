@@ -33,6 +33,7 @@
  * `curl` and the forge plugin. No `mock.module`, so this file shares a process with nothing
  * it could pollute.
  */
+import { unusedOperatorDeps } from '@archon/core/test/operator-deps';
 import { afterAll, beforeAll, describe, spyOn, test } from 'bun:test';
 import { generateKeyPairSync } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -41,6 +42,7 @@ import { delimiter, dirname, join } from 'node:path';
 import type { Fetch } from '@archon/adapters/forge/github/api';
 import type { PlatformAdapterContext } from './platform-adapters';
 import { rootLogger } from '@archon/paths';
+import { GIT_CREDENTIAL_PORT_ENV } from '@archon/paths/github-token-env';
 import {
   assertTokenAbsent,
   type CapturedOutput,
@@ -455,6 +457,7 @@ function adapter(form: GitHubTokenForm, token: string) {
     form === 'app' ? { kind: 'app', provider: appProvider() } : { kind: 'pat', token },
     'hygiene-webhook-secret',
     new ConversationLockManager(),
+    unusedOperatorDeps,
     'archon',
     { retryDelayMs: () => 0 }
   );
@@ -466,6 +469,7 @@ function platformContext(): PlatformAdapterContext {
     botName: 'archon',
     registry: { workflowPlatforms: new Map(), activePlatforms: [] },
     installedChatIds: new Set<string>(),
+    operatorDeps: unusedOperatorDeps,
   };
 }
 
@@ -514,7 +518,6 @@ function appInstallations(provider = appProvider()) {
     resolveInstallationToken: (owner: string, repo: string) =>
       provider.getInstallationToken(owner, repo),
     installCliShim: () => binDir,
-    folderHasTokenReach: async () => false,
     installCredentialHelper: installCredentialHelperScript,
   };
 }
@@ -981,17 +984,26 @@ const PATHS: TokenPath[] = [
         run: async (token, _form, captured) => {
           fake.appToken = token;
           const provider = appProvider();
-          const environment = await resolveWorkflowGithubEnvironment(
-            {
-              githubApp: appInstallations(provider),
-              store: { getCodebase: async () => null },
-            },
-            widgetCodebase(),
-            undefined,
-            { envVars: {} }
-          );
-          must(environment.envVars?.GH_TOKEN === token, 'the bot token in the run env');
-          captured.record(JSON.stringify(environment.protectedEnvKeys));
+          // A running App host serves a git credential source, so the run gets the shim.
+          const previousPort = process.env[GIT_CREDENTIAL_PORT_ENV];
+          process.env[GIT_CREDENTIAL_PORT_ENV] = '3090';
+          try {
+            const environment = await resolveWorkflowGithubEnvironment(
+              {
+                githubApp: appInstallations(provider),
+                store: { getCodebase: async () => null },
+              },
+              widgetCodebase(),
+              undefined,
+              { envVars: {} },
+              { unselectedGitHubGit: 'inherit' }
+            );
+            must(environment.envVars?.GH_TOKEN === token, 'the bot token in the run env');
+            captured.record(JSON.stringify(environment.protectedEnvKeys));
+          } finally {
+            if (previousPort === undefined) delete process.env[GIT_CREDENTIAL_PORT_ENV];
+            else process.env[GIT_CREDENTIAL_PORT_ENV] = previousPort;
+          }
         },
       },
       'user token injected over the bot token': {
@@ -1008,7 +1020,8 @@ const PATHS: TokenPath[] = [
             },
             widgetCodebase(),
             'user-1',
-            { envVars: {} }
+            { envVars: {} },
+            { unselectedGitHubGit: 'inherit' }
           );
           must(environment.envVars?.GH_TOKEN === token, 'the user token over the bot token');
           captured.record(JSON.stringify(environment.protectedEnvKeys));
@@ -1029,7 +1042,8 @@ const PATHS: TokenPath[] = [
               },
               widgetCodebase(),
               'user-1',
-              { envVars: {} }
+              { envVars: {} },
+              { unselectedGitHubGit: 'inherit' }
             )
           );
         },
@@ -1050,7 +1064,8 @@ const PATHS: TokenPath[] = [
             },
             widgetCodebase(),
             'user-1',
-            { envVars: {} }
+            { envVars: {} },
+            { unselectedGitHubGit: 'inherit' }
           );
           must(environment.envVars?.GH_TOKEN === '', 'the scrub');
           captured.record(JSON.stringify(environment.protectedEnvKeys));

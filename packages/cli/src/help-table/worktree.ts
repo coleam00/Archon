@@ -1,46 +1,25 @@
+import { operationEntry } from './options';
 import type { HelpGroup } from './types';
 
 export const worktreeHelp: HelpGroup = {
   entries: [
+    operationEntry('isolationList', 'List all active worktrees/environments'),
+    operationEntry(
+      'isolationCleanupStale',
+      'Remove eligible worktrees inactive for n+ days, and containers created n+ days ago'
+    ),
+    operationEntry(
+      'isolationCleanupMerged',
+      "Remove merged worktrees, and ended runs' worktrees whose commits are all on the remote"
+    ),
     {
       command: 'isolation',
-      subcommand: 'list',
-      spec: 'isolation list',
-      description: 'List all active worktrees/environments',
-    },
-    {
-      command: 'isolation',
-      subcommand: 'cleanup',
-      spec: 'isolation cleanup [days]',
-      description:
-        'Remove eligible worktrees by inactivity, containers by creation age (default: 7 days)',
-    },
-    {
-      command: 'isolation',
-      subcommand: 'cleanup',
-      spec: 'isolation cleanup --merged [--json]',
-      description:
-        "Remove merged worktrees, and ended runs' worktrees whose commits are all on the remote",
-      scopedFlags: [
-        {
-          spec: '--merged',
-          description:
-            "Remove merged worktrees, and ended runs' worktrees whose commits are all on the remote",
-        },
-        {
-          spec: '--include-closed',
-          description: 'Also remove worktrees covered by closed PRs',
-        },
-      ],
-    },
-    {
-      command: 'isolation',
-      subcommand: 'cleanup',
+      subcommand: 'cleanup schedule',
       spec: 'isolation cleanup schedule install|remove|status',
       description: 'Manage the OS timer that runs the merged cleanup',
       scopedFlags: [
         {
-          spec: '--interval <seconds>',
+          spec: 'install --interval <seconds>',
           description: 'Timer interval (positive integer, default: 21600)',
         },
       ],

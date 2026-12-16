@@ -9,6 +9,8 @@ import {
   type AgentNode,
   type DagNode,
   type IncludeDirective,
+  type LoopGroupNode,
+  type LoopNode,
   type ResolvedWorkflow,
   isIncludeDirective,
   isNodeContextResume,
@@ -37,10 +39,8 @@ export { providerInvocation, type ProviderInvocation };
 
 /** One node that can reach a provider, and what resolving its provider gave. */
 export interface ProviderInvokingNode {
-  /** The authored node: an agent, loop, loop_group, or a gate with a rework turn. */
-  node: DagNode;
-  /** The node the provider runs: `node` itself, or a gate's rework turn. */
-  invoked: DagNode;
+  /** The node: an agent, loop or loop_group. */
+  node: AgentNode | LoopNode | LoopGroupNode;
   /**
    * The `persist_sessions` default the node runs with: the workflow's at top level and
    * in a composed fan-out body, false inside a loop_group body, which the executor runs
@@ -48,7 +48,7 @@ export interface ProviderInvokingNode {
    */
   persistSessionsDefault: boolean;
   /**
-   * The run's own resolution of `invoked`; a group's body inherits its scope. Only a group
+   * The run's own resolution of `node`; a group's body inherits its scope. Only a group
    * resolves without a provider: any other node then fails with `NoDefaultProviderError`.
    */
   resolved:
@@ -92,9 +92,8 @@ export function walkProviderInvokingNodes(
       walkProviderInvokingNodes(invocation.body, start, visit);
       continue;
     }
-    const invoked = invocation.kind === 'gate_rework' ? invocation.rework : invocation.node;
-    const resolved = resolveInvoked(invoked, invocation.kind === 'group', start);
-    visit({ node: invocation.node, invoked, resolved, persistSessionsDefault: persistSessions });
+    const resolved = resolveInvoked(invocation.node, invocation.kind === 'group', start);
+    visit({ node: invocation.node, resolved, persistSessionsDefault: persistSessions });
     if (invocation.kind !== 'group') continue;
     walkProviderInvokingNodes(
       invocation.node.loop_group.nodes,
@@ -151,8 +150,7 @@ export function visitProviderInvokingNodes(
  * Collect providers used by AI nodes that CANNOT run inside a container
  * (`capabilities.containerExec === false`), recursing loop_group bodies. bash/
  * script/cancel nodes are deterministic (they exec via `docker exec` directly,
- * no provider) and are skipped; an approval node counts only when it has an
- * `on_reject` reprompt (the one AI turn it can spawn). Unknown providers are
+ * no provider) and are skipped. Unknown providers are
  * skipped here — they fail later with a clearer "unknown provider" error.
  */
 export function collectContainerIncompatibleProviders(

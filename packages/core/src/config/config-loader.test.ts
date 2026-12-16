@@ -154,6 +154,17 @@ describe('config-loader', () => {
     });
   });
 
+  test("setting one resource's capacity keeps the other resources and the file's comments", async () => {
+    mockFsReadFile.mockResolvedValue(
+      'concurrency:\n  # Check slots for the factory.\n  resources:\n    check: 2 # raised\n    build: 1\n'
+    );
+    await updateGlobalConfig({ concurrency: { resources: { check: 4 } } });
+    const yaml = mockFsWriteFile.mock.calls[0]?.[1] as string;
+    expect(Bun.YAML.parse(yaml)).toEqual({ concurrency: { resources: { check: 4, build: 1 } } });
+    expect(yaml).toContain('# Check slots for the factory.');
+    expect(yaml).toContain('# raised');
+  });
+
   test('invalid conversation limits refuse to load and cannot be persisted', async () => {
     mockFsReadFile.mockResolvedValue('concurrency:\n  maxConversations: -1\n');
     await expect(loadConfig()).rejects.toThrow(/Invalid concurrency config.*maxConversations/);
@@ -466,6 +477,21 @@ assistants:
         await updateGlobalConfig({ assistants: { pi: { model: 'xai/grok-4.7' } } });
 
         expect(written()).toBe(file.replace('openai/gpt-4o', 'xai/grok-4.7'));
+      });
+
+      test('a null assistants field is removed and the other fields of that provider are kept', async () => {
+        const file = `assistants:
+  codex:
+    model: gpt-a
+    modelReasoningEffort: high # was medium
+`;
+        mockFsReadFile.mockResolvedValue(file);
+
+        await updateGlobalConfig({
+          assistants: { codex: { model: 'gpt-b', modelReasoningEffort: null } },
+        });
+
+        expect(written()).toBe('assistants:\n  codex:\n    model: gpt-b\n');
       });
 
       test('the first-run template keeps its comments', async () => {
