@@ -1392,7 +1392,7 @@ test('runs paused on one provider limit list as one entry until they resume, bes
   ]);
   const withStall = await withRunLiveOwner(stalled.id, {}, listed);
   expect(withStall).toContain('3 item(s) need attention');
-  expect(withStall).toContain(`archon workflow end-turn ${stalled.id}`);
+  expect(withStall).toContain(`archon workflow end-turn --run ${stalled.id}`);
 
   // A resumed run leaves its limit's entry. No process owns it in this fixture, so it is
   // listed again as running with its owner gone, which is a separate item.

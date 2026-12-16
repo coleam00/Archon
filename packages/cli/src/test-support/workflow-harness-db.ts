@@ -169,12 +169,11 @@ mock.module('@archon/core/db/workflow-events', () => ({
   PROVIDER_EVENT_ROW_TYPES,
 }));
 
-// Reset-sessions runs the real resetWorkflowNodeSessions operation over this mocked
-// DB layer, as the other workflow commands do. Safe from mock.module pollution:
-// every suite using the harness is its own isolated `bun test` invocation.
-export const mockDeleteNodeSessions = mock(() => Promise.resolve({ deleted: 0 }));
+// The node-session DB layer, mocked so nothing a workflow command loads opens a database.
+// Safe from mock.module pollution: every suite using the harness is its own isolated
+// `bun test` invocation.
 mock.module('@archon/core/db/workflow-node-sessions', () => ({
-  deleteWorkflowNodeSessions: mockDeleteNodeSessions,
+  deleteWorkflowNodeSessions: mock(() => Promise.resolve({ deleted: 0 })),
   listWorkflowNodeSessions: mock(() => Promise.resolve([])),
   upsertWorkflowNodeSession: mock(() => Promise.resolve()),
 }));

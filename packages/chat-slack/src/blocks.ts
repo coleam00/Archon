@@ -468,7 +468,7 @@ export function buildStallNoticeBlocks(notice: StalledNotice): {
         elements: [
           {
             type: 'mrkdwn',
-            text: `The run is still running. To end the stalled turn and discard its unfinished work: \`archon workflow end-turn ${notice.runId}\``,
+            text: `The run is still running. To end the stalled turn and discard its unfinished work: \`archon workflow end-turn --run ${notice.runId}\``,
           },
         ],
       },

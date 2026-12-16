@@ -1,6 +1,6 @@
 /**
  * How the run operations (`workflow cancel`, `workflow abandon`, `workflow pause`,
- * `workflow resume`, `workflow restart`) read as CLI text: each run they acted on, and a refusal that lists the runs
+ * `workflow resume`, `workflow restart`, `workflow end-turn`) read as CLI text: each run they acted on, and a refusal that lists the runs
  * to choose from. The command itself is the operator table's (`./operator-operations`).
  */
 import type {
@@ -14,6 +14,7 @@ import type {
   RunResumeRefusal,
   runOperationEntries,
 } from '@archon/core/operations/run-operations';
+import type { RunEndTurnRefusal, RunEndTurnRequested } from '@archon/core/operations/end-turn';
 import type {
   RunRestarted,
   RunRestartRefusal,
@@ -118,7 +119,8 @@ function refusalText(
     | RunAbandonRefusal
     | RunPauseRefusal
     | RunResumeRefusal
-    | RunRestartRefusal,
+    | RunRestartRefusal
+    | RunEndTurnRefusal,
   acted: string[][],
   after: string[] = []
 ): string {
@@ -166,6 +168,15 @@ function restartedLines(run: RunRestarted): string[] {
   ];
 }
 
+/** An end-turn request is ended by the run's owner, not here; it says how to watch for that. */
+function endTurnRequestedLines(run: RunEndTurnRequested): string[] {
+  return [
+    `Recorded an end-turn request for ${run.nodes.join(', ')} on run ${run.runId}. A live owner ends the observed stall if it is still active at its next status check.`,
+    `Workflow: ${run.workflowName}`,
+    `Check progress, or whether its owner is lost: archon workflow wait ${run.runId}`,
+  ];
+}
+
 type RunEntries = typeof runOperationEntries;
 
 /** What each run operation prints. */
@@ -207,6 +218,11 @@ export const RUN_OPERATION_TEXT: {
   },
   runRestart: {
     text: async result => result.runs.map(run => restartedLines(run).join('\n')).join('\n\n'),
+    refusal: refusal => refusalText(refusal, []),
+  },
+  runEndTurn: {
+    text: async result =>
+      result.runs.map(run => endTurnRequestedLines(run).join('\n')).join('\n\n'),
     refusal: refusal => refusalText(refusal, []),
   },
 };

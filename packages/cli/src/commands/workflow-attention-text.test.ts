@@ -663,7 +663,7 @@ test('a stall names its node, how long it was quiet, each open call and how to e
         '3h 20m',
         'shell: find / -name zod (running 3h 30m)',
         'web_search (running 1h 0m)',
-        'archon workflow end-turn run-1',
+        'archon workflow end-turn --run run-1',
       ])
         expect(block).toContain(fact);
   } finally {
