@@ -99,13 +99,15 @@ test('qualified operations use the retained claim and its credential configurati
     { discovery, env: {} }
   );
   expect(missing.response).toMatchObject({ ok: false, error: { kind: 'no_credential' } });
-  // Dispatch reads `claimHost` alone: a marker without it claims the repository's own host.
+  // A reference written before `claimHost` existed marks the same claim, so it decodes at the
+  // boundary and reads through the bare host's plugin and credential.
   const marked = repoRefSchema.parse({ ...repo, claimHost: undefined, hostClaim: true });
-  const unmarked = await dispatchForge(
+  const legacy = await dispatchForge(
     { operationId: 'marked', op: 'repo.labels.list', repo: marked },
     { discovery, env: { BARE_TOKEN: 'fixture' } }
   );
-  expect(unmarked.response).toMatchObject({ ok: false, error: { kind: 'no_plugin_for_host' } });
+  expect(legacy.response.ok).toBe(true);
+  expect(legacy.credentialSource).toBe('BARE_TOKEN');
 });
 
 test.each([

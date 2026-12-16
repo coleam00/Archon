@@ -17,11 +17,13 @@ import {
   type ForgeResponse,
   type PluginMetadata,
 } from './operations';
-import { isDefaultPortClaim, type RepoRef } from './identity';
+import { repoRefSchema, type RepoRef } from './identity';
 import {
   discoverPlugins,
   PluginDiscoveryError,
+  repoClaim,
   remoteDispatchHosts,
+  unboundClaim,
   type DispatchHosts,
   type DiscoveredPlugin,
   type PluginDiscovery,
@@ -112,11 +114,6 @@ function remoteHost(remote: string | null): string | undefined {
   }
 }
 
-/** The claim whose plugin serves `repo`, whose own host is `host`. */
-function repoClaim(repo: RepoRef, host: string): string {
-  return repo.claimHost === undefined ? host : normalizeHost(repo.claimHost);
-}
-
 /** The hosts one dispatch reads: the identity the plugin answers with, and the claim that selected it. */
 function dispatchHosts(
   discovery: PluginDiscovery,
@@ -133,8 +130,8 @@ function dispatchHosts(
 /**
  * A resolved repository keeps the identity the plugin answered with. An alias host is not a
  * claim of its own, so its repository carries the canonical host's; an explicit-port authority
- * whose plugin came from its bare host's claim keeps that claim. `claimHost` is the one fact
- * written and read; `hostClaim` is derived from it for a reader that predates `claimHost`.
+ * whose plugin came from its bare host's claim keeps that claim. Only `claimHost` is written;
+ * the schema derives `hostClaim` from it for a reader that predates `claimHost`.
  */
 function retainHostClaim(response: ForgeResponse, hosts: DispatchHosts): ForgeResponse {
   if (!response.ok || response.result.op !== 'resolve' || response.result.value.kind !== 'resolved')
@@ -143,12 +140,7 @@ function retainHostClaim(response: ForgeResponse, hosts: DispatchHosts): ForgeRe
   const host =
     normalizeHost(value.repo.host) === hosts.repository ? value.repo.host : hosts.repository;
   const claimHost = hosts.selected === hosts.repository ? undefined : hosts.selected;
-  const repo: RepoRef = {
-    ...value.repo,
-    host,
-    claimHost,
-    hostClaim: claimHost !== undefined && isDefaultPortClaim(host, claimHost) ? true : undefined,
-  };
+  const repo = repoRefSchema.parse({ host, path: value.repo.path, claimHost });
   return { ...response, result: { op: 'resolve', value: { ...value, repo } } };
 }
 
@@ -218,6 +210,9 @@ async function dispatch(request: ForgeRequest, options: DispatchOptions): Promis
   }
   const repository = host ?? '';
   const hosts = dispatchHosts(discovery, request, repository);
+  const unbound =
+    request.op === 'resolve' ? undefined : unboundClaim(discovery, requestRepo(request));
+  if (unbound) return { response: errorResponse(request, unbound), plugin: null };
   const plugin = discovery.byHost.get(hosts.selected);
   if (!plugin) {
     return { response: unclaimedHost(request, discovery, hosts.selected, host), plugin: null };
@@ -463,6 +458,8 @@ export async function checkForgeAccess(
   } catch (error) {
     return { ok: false, error: discoveryFailure(error) };
   }
+  const unbound = request.repo === undefined ? undefined : unboundClaim(discovery, request.repo);
+  if (unbound) return { ok: false, error: unbound };
   const host = accessClaim(discovery, request, own);
   const plugin = discovery.byHost.get(host);
   if (!plugin) {
@@ -622,6 +619,7 @@ export function repoCredentialSource(
   repo: RepoRef,
   discovery: PluginDiscovery
 ): RepoCredentialSource | undefined {
+  if (unboundClaim(discovery, repo)) return undefined;
   const repository = normalizeHost(repo.host);
   const claim = repoClaim(repo, repository);
   const plugin = discovery.byHost.get(claim);

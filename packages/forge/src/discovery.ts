@@ -2,8 +2,9 @@ import { access, readdir, stat } from 'node:fs/promises';
 import { constants } from 'node:fs';
 import { delimiter, resolve } from 'node:path';
 import { envPath } from '@archon/paths/env-path';
-import type { PluginMetadata } from './operations';
+import type { ForgeError, PluginMetadata } from './operations';
 import { forgePluginNameSchema, pluginMetadataSchema } from './operations';
+import { isDefaultPortClaim, type RepoRef } from './identity';
 import {
   normalizeHost,
   parseForgePluginConfig,
@@ -78,6 +79,34 @@ export function remoteDispatchHosts(
     repository: authority,
     selected: claimed ? authority : (httpsDefaultPortRemoteHost(remote) ?? authority),
     aliased: false,
+  };
+}
+
+/** The claim whose plugin serves `repo`, whose own host is `host`. */
+export function repoClaim(repo: RepoRef, host: string): string {
+  return repo.claimHost === undefined ? host : normalizeHost(repo.claimHost);
+}
+
+/**
+ * The refusal for `repo` when no plugin binds its claim to the repository, or undefined when
+ * the claim is the repository's own host, an alias a plugin declares for it, or the bare host
+ * of its HTTPS authority on the default port — the only claims a `resolve` can write. A claim
+ * that is none of these names a forge the reference never resolved through, so it must select
+ * no plugin and no credential.
+ */
+export function unboundClaim(discovery: PluginDiscovery, repo: RepoRef): ForgeError | undefined {
+  const repository = normalizeHost(repo.host);
+  const claim = repoClaim(repo, repository);
+  if (
+    claim === repository ||
+    discovery.remoteAliases.get(claim) === repository ||
+    isDefaultPortClaim(repository, claim)
+  ) {
+    return undefined;
+  }
+  return {
+    kind: 'invalid_request',
+    message: `repository ${repo.host}/${repo.path} claims ${claim}, which no forge plugin binds to that repository; resolve the remote again`,
   };
 }
 

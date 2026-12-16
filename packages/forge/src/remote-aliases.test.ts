@@ -2,9 +2,9 @@ import { expect, test } from 'bun:test';
 import { join } from 'node:path';
 import { discoverPlugins } from './discovery';
 import { checkForgeAccess, dispatchForge, repoCredentialSource } from './dispatch';
-import type { PluginMetadata } from './operations';
+import { forgeOperationAuditSchema, type PluginMetadata } from './operations';
 import type { ForgePluginConfig } from './plugin-config';
-import type { RepoRef } from './identity';
+import { repoRefSchema, type RepoRef } from './identity';
 
 const metadata = {
   protocol: 1 as const,
@@ -270,12 +270,89 @@ test('an exact claim on an aliased authority keeps its credential while identity
   );
   expect(exactRead.response.ok).toBe(true);
   expect(exactRead.credentialSource).toBe('SSH_TOKEN');
+  // The project overview fills the credential environment from this helper, so it has to
+  // name the exact claim's variables on the reference that carries it.
+  expect(repoCredentialSource(exact, discovery)?.names).toEqual(['SSH_TOKEN']);
+  expect(repoCredentialSource(repo, discovery)?.names).toEqual(['GH_TOKEN']);
   const read = await dispatchForge(
     { operationId: 'canonical-read', op: 'repo.labels.list', repo },
     { discovery, env }
   );
   expect(read.response.ok).toBe(true);
   expect(read.credentialSource).toBe('GH_TOKEN');
+});
+
+test('a claim no plugin binds to the repository is refused before a plugin or credential is chosen', async () => {
+  const discovery = await discoverPlugins({
+    config: config(
+      [metadata, { ...metadata, name: 'other', hosts: ['other.example'], remoteAliases: {} }],
+      {
+        'forge.example': { plugin: 'test', token_env: 'CANONICAL_TOKEN' },
+        'other.example': { plugin: 'other', token_env: 'OTHER_TOKEN' },
+      },
+      undefined,
+      { 'forge.example': 'canonical-secret', 'other.example': 'other-secret' }
+    ),
+    env: {},
+  });
+  const env = { CANONICAL_TOKEN: 'canonical-secret', OTHER_TOKEN: 'other-secret' };
+  const repo = repoRefSchema.parse({
+    host: 'forge.example',
+    path: 'team/repo',
+    claimHost: 'other.example',
+  });
+  const read = await dispatchForge(
+    { operationId: 'unrelated-claim', op: 'repo.labels.list', repo },
+    { discovery, env }
+  );
+  expect(read.response).toMatchObject({ ok: false, error: { kind: 'invalid_request' } });
+  expect(read.plugin).toBeNull();
+  expect(read.credentialSource).toBeUndefined();
+  expect(repoCredentialSource(repo, discovery)).toBeUndefined();
+  expect(
+    await checkForgeAccess({ repo, operations: ['repo.labels.list'] }, { discovery, env })
+  ).toMatchObject({ ok: false, error: { kind: 'invalid_request' } });
+});
+
+test('an audit row an older binary wrote keeps resolving through its bare host claim', async () => {
+  const discovery = await discoverPlugins({
+    config: config(
+      [metadata],
+      { 'forge.example': { plugin: 'test', token_env: 'CANONICAL_TOKEN' } },
+      undefined,
+      { 'forge.example': 'canonical-secret' }
+    ),
+    env: {},
+  });
+  const env = { CANONICAL_TOKEN: 'canonical-secret' };
+  const written = await dispatchForge(
+    {
+      operationId: 'retained',
+      op: 'repo.labels.list',
+      repo: repoRefSchema.parse({
+        host: 'forge.example:443',
+        path: 'team/repo',
+        claimHost: 'forge.example',
+      }),
+    },
+    { discovery, env }
+  );
+  expect(written.response.ok).toBe(true);
+  // What an older binary persisted for the same read: the marker, and no `claimHost`.
+  const stored = forgeOperationAuditSchema.parse(
+    JSON.parse(JSON.stringify(written.audit), (key, value) =>
+      key === 'claimHost' ? undefined : value
+    )
+  );
+  const target = stored.target;
+  if (target === null || 'number' in target) throw new Error('Expected a repository target');
+  expect(target.claimHost).toBe('forge.example');
+  const replayed = await dispatchForge(
+    { operationId: 'replayed', op: 'repo.labels.list', repo: target },
+    { discovery, env }
+  );
+  expect(replayed.response.ok).toBe(true);
+  expect(replayed.credentialSource).toBe('CANONICAL_TOKEN');
 });
 
 test('an alias to an exact port claim cannot retain a different authorizing host claim', async () => {

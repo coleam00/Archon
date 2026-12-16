@@ -233,6 +233,39 @@ describe('GitHub outbound producer', () => {
     }
   });
 
+  test('an exact-claim reference still uses the canonical GitHub API origin', async () => {
+    const previous = process.env.GITHUB_URL;
+    process.env.GITHUB_URL = 'https://ssh.github.com';
+    try {
+      const urls: string[] = [];
+      const read = await handleGithubOperation(
+        {
+          operationId: 'labels-exact',
+          op: 'repo.labels.list',
+          repo: { host: 'github.com', path: 'owner/repo', claimHost: 'ssh.github.com:443' },
+        },
+        {
+          token: 'exact-secret',
+          fetch: async url => {
+            urls.push(String(url));
+            return json([]);
+          },
+        }
+      );
+      expect(read).toMatchObject({
+        ok: true,
+        result: {
+          op: 'repo.labels.list',
+          value: { repo: { host: 'github.com', path: 'owner/repo' } },
+        },
+      });
+      expect(urls).toEqual(['https://api.github.com/repos/owner/repo/labels?per_page=100&page=1']);
+    } finally {
+      if (previous === undefined) delete process.env.GITHUB_URL;
+      else process.env.GITHUB_URL = previous;
+    }
+  });
+
   test.each([
     ['a pull request', 'https://github.com/Archon/Repo/pull/42', { kind: 'pr', number: 42 }],
     ['an issue', 'https://github.com/Archon/Repo/issues/7', { kind: 'issue', number: 7 }],

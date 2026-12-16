@@ -20,7 +20,12 @@ export const repoRefSchema = z
   .object({
     host: nonEmpty,
     path: nonEmpty,
-    // Preserve the authorizing claim when HTTPS's explicit default port differs from it.
+    /**
+     * The marker a reference written before `claimHost` existed carries. It is read here,
+     * once, and never again: a marker-only reference decodes to the `claimHost` it stands
+     * for, and every reference this schema returns derives the marker back from `claimHost`
+     * for a reader that predates it.
+     */
     hostClaim: z.literal(true).optional(),
     /**
      * The claim whose plugin and credential serve this repository when that is not the
@@ -32,9 +37,22 @@ export const repoRefSchema = z
     claimHost: nonEmpty.optional(),
   })
   .refine(
-    repo => repo.hostClaim !== true || isDefaultPortClaim(repo.host, repo.host.slice(0, -4)),
+    repo =>
+      repo.claimHost !== undefined ||
+      repo.hostClaim !== true ||
+      isDefaultPortClaim(repo.host, repo.host.slice(0, -4)),
     'A host claim marker requires a bare host with an explicit :443 port'
-  );
+  )
+  .overwrite(repo => {
+    const claim = repo.claimHost ?? (repo.hostClaim === true ? repo.host.slice(0, -4) : undefined);
+    if (claim === undefined) return repo;
+    repo.claimHost = claim;
+    // Derived, never read: a reader that predates `claimHost` needs the marker to agree
+    // with it, and a marker that no longer does is dropped rather than left to mislead.
+    if (isDefaultPortClaim(repo.host, claim)) repo.hostClaim = true;
+    else delete repo.hostClaim;
+    return repo;
+  });
 export type RepoRef = z.infer<typeof repoRefSchema>;
 
 export const prRefSchema = z.object({
