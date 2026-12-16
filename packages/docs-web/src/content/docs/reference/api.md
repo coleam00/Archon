@@ -476,7 +476,7 @@ abandoned, or whose worktree is gone. The body is `{ "run": "<run-id>" }`, or
 `{ "project", "item" }` to restart an item's stopped run. Equivalent to
 `archon workflow restart --run <run-id>` from the CLI; both reach the same `runRestart`
 operation, and the `restartCommand` a resume or abandon returns names it. To start the run
-with other inputs or another workflow, start a run with `supersedes_run_id` instead.
+with other inputs or another workflow, start a run with `supersedes` on `POST /api/run/start` instead.
 
 #### Answer a paused run
 

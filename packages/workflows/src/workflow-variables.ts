@@ -206,7 +206,7 @@ export function substituteWorkflowVariables(
       if (!options?.adoptedRunDir && !currentAdoptedRunDir()) {
         throw new Error(
           '$ADOPTED_RUN_DIR is referenced but this run did not adopt a prior run. ' +
-            'Start it with `workflow run <name> --adopt <run-id>` (or adopt_run_id on the API) ' +
+            'Start it with `workflow run <name> --adopt <run-id>` (or adopt on runStart) ' +
             "to read an earlier run's artifacts by reference."
         );
       }

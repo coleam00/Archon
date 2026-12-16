@@ -230,6 +230,9 @@ export const RUN_OPERATION_TEXT: {
   },
   runStart: {
     text: async result => startedLines(result).join('\n'),
-    refusal: refusal => `Error: ${refusal.message}`,
+    refusal: refusal =>
+      refusal.code === 'missing_inputs'
+        ? `Error: ${refusal.message}\nPass them with --data-file as inputs: {"inputs": {"${refusal.inputs[0] ?? '<name>'}": "<value>"}}`
+        : `Error: ${refusal.message}`,
   },
 };

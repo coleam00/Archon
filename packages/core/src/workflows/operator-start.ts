@@ -14,6 +14,7 @@ import {
   type SourceReceiptAcceptance,
   withCheckoutFrom,
 } from '@archon/workflows/schemas/resource-start';
+import { START_RESOURCE_PREFIX } from '@archon/workflows/schemas/resource-name';
 import type { StartOverrides } from '@archon/workflows/schemas/start-overrides';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import type { IWorkflowStore } from '@archon/workflows/store';
@@ -36,7 +37,12 @@ export interface OperatorStart {
   startOverrides: StartOverrides;
 }
 
-/** The receipt that starts `start`: one matched binding, queued behind its resource's slot. */
+/**
+ * The receipt that starts `start`: one matched binding. Its resource is a slot of its own
+ * (`START_RESOURCE_PREFIX`), so it waits behind nothing, as a hand start of a workflow that
+ * declares no `resource:` takes no slot; a declared `resource:` replaces it at preparation
+ * (`preparedBindingStart`), so it counts against that slot as every start of the workflow does.
+ */
 export function operatorStart(start: OperatorStart): SourceReceiptAcceptance {
   const id = randomUUID();
   const binding: ResourceStartBindingIntent = {
@@ -44,8 +50,7 @@ export function operatorStart(start: OperatorStart): SourceReceiptAcceptance {
     bindingRevision: null,
     hostId: start.hostId,
     runAsUserId: start.runAsUserId,
-    // A declared `workflow.resource` still wins at preparation.
-    resource: start.workflowName,
+    resource: `${START_RESOURCE_PREFIX}${id}`,
     overlap: 'queue',
     launch: {
       cwd: start.cwd,

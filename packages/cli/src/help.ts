@@ -89,27 +89,41 @@ function operationsOf(entry: HelpEntry): CliAddress[] {
     .filter(cli => cli.command[0] === entry.command && cli.command[1] === entry.subcommand);
 }
 
-function selectFlagsFor(selected: HelpEntry[]): FlagHelp[] {
+/**
+ * The rows of `selected`'s Options blocks, the rows of the mode a block shows first (`own`).
+ * Scoped flags come first so they appear at the top of the scoped Options block: for an
+ * operation's block, its input flags from its declaration, then the entry's own; for the
+ * command's own block, the other way round. The flags every operation takes come last, so a
+ * global row that also covers the command's other modes is the one shown. A row whose flags
+ * an earlier row already shows is dropped, so a flag both modes take (`workflow run --branch`)
+ * reads in each block as that mode describes it.
+ */
+function selectFlagsFor(selected: HelpEntry[], own: CommandMode['kind'] = 'operation'): FlagHelp[] {
   const keys = new Set(selected.map(e => ownerKey(e)));
-  // Scoped flags come first so they appear at the top of the scoped Options block: an
-  // operation's input flags from its declaration, then the entry's own. The flags every
-  // operation takes come last, so a global row that also covers the command's other
-  // modes is the one shown.
-  const rows = [
-    ...selected.flatMap(e => [...operationsOf(e).flatMap(inputFlagRows), ...(e.scopedFlags ?? [])]),
+  const operationRows = selected.flatMap(e => operationsOf(e).flatMap(inputFlagRows));
+  const commandRows = [
+    ...selected.flatMap(e => e.scopedFlags ?? []),
     ...orderedFlags.filter(f => f.owners?.some(o => keys.has(ownerKey(o)))),
+  ];
+  const rows = [
+    ...(own === 'operation'
+      ? [...operationRows, ...commandRows]
+      : [...commandRows, ...operationRows]),
     ...Object.entries(OPERATION_FLAG_ROWS).flatMap(([flag, row]) =>
       selected.some(e => operationsOf(e).some(cli => operationFlags(cli).includes(flag)))
         ? [row]
         : []
     ),
   ];
-  // One flag, one row: a flag an operation and its command's own mode both take (`workflow run
-  // --branch`) is the first row naming it.
-  const seen = new Set<string>();
+  const shown = new Set<string>();
+  const specs = new Set<string>();
   return rows.filter(f => {
-    const key = flagsIn(f.spec).join(' ') || f.spec;
-    return !seen.has(key) && seen.add(key);
+    const flags = flagsIn(f.spec);
+    if (specs.has(f.spec) || (flags.length > 0 && flags.every(flag => shown.has(flag))))
+      return false;
+    specs.add(f.spec);
+    for (const flag of flags) shown.add(flag);
+    return true;
   });
 }
 
@@ -150,7 +164,10 @@ function flagGroupsFor(
   selected: CommandMode | undefined
 ): FlagGroup[] {
   const rows = selectFlagsFor(entries);
-  if (selected !== undefined) return [{ title: 'Options:', flags: acceptedBy(selected, rows) }];
+  if (selected !== undefined)
+    return [
+      { title: 'Options:', flags: acceptedBy(selected, selectFlagsFor(entries, selected.kind)) },
+    ];
   // An operation selected by a flag is a mode beside the command's own: by its mode flag
   // alone, or by its selecting input flag or `--data-file`.
   // Every entry of the path runs the same operations, so they are counted once.
@@ -172,7 +189,7 @@ function flagGroupsFor(
   if (operationModes.length === 0 || commandMode === undefined)
     return [{ title: 'Options:', flags: rows }];
   return [
-    { title: 'Options:', flags: acceptedBy(commandMode, rows) },
+    { title: 'Options:', flags: acceptedBy(commandMode, selectFlagsFor(entries, 'command')) },
     ...operationModes.map(({ title, mode }) => ({ title, flags: acceptedBy(mode, rows) })),
   ];
 }

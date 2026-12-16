@@ -1093,6 +1093,24 @@ Did you mean:
   - custom-review
 ```
 
+#### Starting through `runStart`: `workflow run --workflow`
+
+`archon workflow run --workflow <name> --project <project>` starts a run through the `runStart`
+operation, as the console, `POST /api/run/start` and chat do: the start is recorded for this
+install's trigger host, which admits, queues or refuses it, and the run starts in the background.
+It takes the flags its help lists under `Options with --workflow or --data-file`. Declared inputs
+and an inline config layer have no flag: pass them with `--data-file` as `inputs` and `config`,
+beside the other input keys in camelCase.
+
+```bash
+echo '{"workflow":"review-block","project":"my-project","inputs":{"diff":"..."}}' \
+  | archon workflow run --data-file - --json
+```
+
+It prints the run it admitted or queued, or the refusal, which exits 2; `--json` prints
+`{ ok, ... }` with the result or `refusal: { code, message }`. The positional form above is
+unchanged.
+
 ### `workflow status`
 
 Show active runs (running and paused) for the current project, resolved from `cwd` through its registered checkout, including linked git worktrees. `--all` shows active runs across the install. Under [`--chat-project-id`](#global-options) the selected project is used and `--all` is rejected. For every status, use `workflow runs`.

@@ -26,7 +26,7 @@ export const workflowHelp: HelpGroup = {
     },
     operationEntry(
       'runStart',
-      "Start a run as the console, the API and chat do: recorded for this install's host,\nwhich admits, queues or refuses it; the run starts in the background\nA refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }"
+      "Start a run as the console, the API and chat do: recorded for this install's host,\nwhich admits, queues or refuses it; the run starts in the background\nDeclared inputs and a config layer go in --data-file, as inputs and config\nA refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }"
     ),
     {
       command: 'workflow',
