@@ -15,7 +15,6 @@ import { landingCreateCommand } from '@archon/core/workflows/item-landing';
 import { removeTempTree } from '@archon/paths/test-utils';
 import { type CommandOutput, captureWorkflowCommandOutput } from '../test-support/command';
 import * as workflowScope from '../workflow-scope';
-import { projectAddCommand } from './project';
 import { operatorOperationCommand } from './operator-operations';
 import { workflowRunCommand } from './workflow-run-owned';
 
@@ -250,7 +249,11 @@ test('a hand start on an item is cut from its landing branch unless --base names
   const saved = readFileSync(config, 'utf8');
   writeFileSync(config, `${saved}\nstore: files\n`);
   try {
-    succeeded(await invoke(host => projectAddCommand(host, { path: projectRoot, json: true })));
+    succeeded(
+      await invoke(host =>
+        operatorOperationCommand(host, 'projectAdd', { path: projectRoot }, true, callerEnv)
+      )
+    );
     // By key: the file store registers the project under another id.
     const onFiles = await record({
       project: lonely.projectKey,

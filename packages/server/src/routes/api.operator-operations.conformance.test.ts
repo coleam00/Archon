@@ -41,6 +41,7 @@ const REFUSAL_STATUS = {
   not_retryable: 409,
   refused_again: 409,
   unknown_run: 404,
+  unknown_scope: 404,
   unknown_project: 404,
   unknown_item: 404,
   unknown_ruling: 404,
@@ -58,6 +59,9 @@ const REFUSAL_STATUS = {
   no_run: 409,
   several_runs: 409,
   not_running: 409,
+  nothing_stalled: 409,
+  unreadable_attention: 409,
+  stalls_changed: 409,
   starting: 409,
   no_owner_answered: 409,
   sub_run: 409,
@@ -84,6 +88,11 @@ const REFUSAL_STATUS = {
   project_missing: 409,
   no_start_user: 409,
   refused: 409,
+  not_a_repository: 400,
+  registration_refused: 400,
+  kind_detection_failed: 500,
+  name_taken: 409,
+  storage_would_move: 409,
   base_branch_invalid: 400,
   base_branch_not_found: 400,
   checkouts_held: 409,
@@ -114,6 +123,17 @@ const REFUSAL_STATUS = {
   not_held: 409,
   nothing_to_withdraw: 409,
   store_unreadable: 409,
+  other_store_history: 409,
+  retention_off: 409,
+  unknown_attempt: 404,
+  untracked_project: 404,
+  owner_running: 409,
+  unknown_branch: 404,
+  branch_ambiguous: 409,
+  not_a_worktree: 400,
+  completion_blocked: 409,
+  not_removable: 409,
+  removal_incomplete: 500,
 };
 
 let operatorDeps: OperatorDeps | undefined;
@@ -230,7 +250,11 @@ function callerOnTheRequest(host: ConformanceHost): void {
     });
     return run.id;
   }
-  async function postAs(verb: 'cancel' | 'abandon' | 'pause', caller: string, body: object) {
+  async function postAs(
+    verb: 'cancel' | 'abandon' | 'pause' | 'end-turn',
+    caller: string,
+    body: object
+  ) {
     return operatorApp(host.deps).request(`/api/run/${verb}`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', [DEFAULT_WEB_AUTH_HEADER]: caller },
@@ -253,21 +277,23 @@ function callerOnTheRequest(host: ConformanceHost): void {
     expect(await statusOf(runId)).toBe('cancelled');
   });
 
-  test('cancel reports a caller lookup failure as 503 without changing the run', async () => {
-    const runId = await runOf('starter');
-    const users = await import('@archon/core/db/users');
-    const lookup = spyOn(users, 'findOrCreateUserByPlatformIdentity');
-    lookup.mockRejectedValueOnce(new Error('synthetic lookup unavailable'));
-    try {
-      const result = await cancelAs('caller-unavailable', { run: runId });
-      expect(result.status).toBe(503);
-      const body = await result.json();
-      expect(body).not.toHaveProperty('refusal');
-      expect(await statusOf(runId)).toBe('pending');
-    } finally {
-      lookup.mockRestore();
-    }
-  });
+  for (const verb of ['cancel', 'end-turn'] as const) {
+    test(`${verb} reports a caller lookup failure as 503 without changing the run`, async () => {
+      const runId = await runOf('starter');
+      const users = await import('@archon/core/db/users');
+      const lookup = spyOn(users, 'findOrCreateUserByPlatformIdentity');
+      lookup.mockRejectedValueOnce(new Error('synthetic lookup unavailable'));
+      try {
+        const result = await postAs(verb, 'caller-unavailable', { run: runId });
+        expect(result.status).toBe(503);
+        const body = await result.json();
+        expect(body).not.toHaveProperty('refusal');
+        expect(await statusOf(runId)).toBe('pending');
+      } finally {
+        lookup.mockRestore();
+      }
+    });
+  }
 
   test('cancel reports a role lookup failure as 503 but still refuses an absent role', async () => {
     const runId = await runOf('starter');

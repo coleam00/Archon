@@ -338,8 +338,8 @@ async function recordItemsMovedOn(query: Query, ids: readonly string[]): Promise
 const DELETE_CHUNK = 500;
 
 /**
- * `workflow cleanup <days>`'s window: started, and last resumed, before `$1` days ago, so a
- * run resumed inside the window is not old however long ago it began.
+ * The old-run sweep's window (`runDeleteOld`): started, and last resumed, before `$1` days
+ * ago, so a run resumed inside the window is not old however long ago it began.
  */
 function startedBefore(): string {
   const cutoff = getDialect().nowMinusDays(1);
@@ -382,6 +382,13 @@ const FIRST_KEPT_REASON = `CASE ${retentionGuards
   .join('\n                   ')}
               END`;
 
+/** The old runs: what `deleteOldWorkflowRuns` deletes and `listOldWorkflowRuns` lists. */
+function oldRuns(): string {
+  return `SELECT id, output_root, codebase_id FROM remote_agent_workflow_runs
+         WHERE ${startedBefore()}
+           AND ${ENDED_AND_UNREFERENCED}`;
+}
+
 function assertWindowDays(olderThanDays: number): void {
   if (!Number.isInteger(olderThanDays) || olderThanDays < 0) {
     throw new Error(
@@ -407,12 +414,9 @@ export async function deleteOldWorkflowRuns(
   assertWindowDays(olderThanDays);
   try {
     return await getDatabase().withTransaction(async query => {
-      const selected = await query<DeletedWorkflowRun>(
-        `SELECT id, output_root, codebase_id FROM remote_agent_workflow_runs
-         WHERE ${startedBefore()}
-           AND ${ENDED_AND_UNREFERENCED}${getDialect().rowLock()}`,
-        [olderThanDays]
-      );
+      const selected = await query<DeletedWorkflowRun>(`${oldRuns()}${getDialect().rowLock()}`, [
+        olderThanDays,
+      ]);
       const runs = [...selected.rows];
       for (let start = 0; start < runs.length; start += DELETE_CHUNK) {
         const ids = runs.slice(start, start + DELETE_CHUNK).map(run => run.id);
@@ -434,6 +438,15 @@ export async function deleteOldWorkflowRuns(
     getLog().error({ err, olderThanDays }, 'db.workflow_runs_cleanup_failed');
     throw new Error(`Failed to clean up old workflow runs: ${err.message}`);
   }
+}
+
+/** The runs `deleteOldWorkflowRuns(olderThanDays)` would delete now; reads only. */
+export async function listOldWorkflowRuns(
+  olderThanDays: number
+): Promise<{ runs: DeletedWorkflowRun[] }> {
+  assertWindowDays(olderThanDays);
+  const result = await pool.query<DeletedWorkflowRun>(oldRuns(), [olderThanDays]);
+  return { runs: [...result.rows] };
 }
 
 /**

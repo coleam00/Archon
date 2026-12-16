@@ -41,7 +41,7 @@ import { notPermittedRefusalSchema, requireStartActor, type RunActor } from './r
 import {
   projectAmbiguousRefusalSchema,
   projectTargetRefusalKinds,
-  resolveItemProject,
+  resolveTargetProject,
   unknownProjectRefusalSchema,
 } from './run-target';
 
@@ -120,7 +120,7 @@ type Resolved<T> =
 
 /**
  * The project and item an operator named, as the target the store writes. `project` resolves
- * exactly as an item operation's does (`resolveItemProject`): a registered project's id, its
+ * exactly as an item operation's does (`resolveTargetProject`): a registered project's id, its
  * name, or its project key, which is how a hold names its project (`project <key>`) and how
  * the commands a hold prints spell it. A name or key two projects share is refused as
  * ambiguous, and a key no codebase is registered as is refused. An item key the store does
@@ -132,7 +132,7 @@ async function projectTarget(
   project: string,
   item: string | undefined
 ): Promise<Resolved<AllowTarget>> {
-  const resolved = await resolveItemProject(deps.holds.codebases, project);
+  const resolved = await resolveTargetProject(deps.holds.codebases, project);
   if (!resolved.ok) return refuse(resolved.refusal);
   const projectKey = resolved.project.key;
   return {

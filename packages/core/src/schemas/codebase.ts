@@ -45,7 +45,7 @@ export const projectBaseBranchInspectionSchema = z.discriminatedUnion('kind', [
 
 export type ProjectBaseBranchInspection = z.infer<typeof projectBaseBranchInspectionSchema>;
 
-export const codebaseSourceError = 'Provide either "url" or "path", not both and not neither';
+const codebaseSourceError = 'Provide either "url" or "path", not both and not neither';
 export const codebaseSourceSchema = z.union(
   [z.object({ url: z.string().min(1) }).strict(), z.object({ path: z.string().min(1) }).strict()],
   { error: codebaseSourceError }

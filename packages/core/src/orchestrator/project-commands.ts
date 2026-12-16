@@ -1,7 +1,7 @@
 /**
- * Chat project commands: /register-project, /update-project, /remove-project,
- * /setproject and /detach-project. Register and update are the chat writers of
- * `default_cwd`.
+ * Chat project commands: /update-project, /remove-project, /setproject and
+ * /detach-project. Update is the chat writer of `default_cwd`; a project is
+ * registered through the `projectAdd` operation.
  */
 import { existsSync } from 'fs';
 import { isAbsolute } from 'node:path';
@@ -15,112 +15,19 @@ import { adminOnlyRefusal } from '../operations/operation';
 import { operatorDeclarations } from '../operations/operator-declarations';
 import { adminMay, UserLookupFailedError, type RunActor } from '../operations/run-authorization';
 import * as userDb from '../db/users';
-import { ProjectRegistrationError } from '../handlers/sql-registration';
-import {
-  decideLocalProject,
-  ProjectKindDetectionError,
-  registerLocalProject,
-} from '../handlers/register-local-project';
-import { toError } from '../utils/error';
 import { safeDeactivateSession } from '../state/session-transitions';
-import type { ProjectRegistration } from './chat-tools';
+import { decideLocalProject } from '../handlers/register-local-project';
+import { toError } from '../utils/error';
 import { getLog } from './agent-log';
-import { parseSlashCommand, quoteCommandArg } from '../utils/command-args';
+import { parseSlashCommand } from '../utils/command-args';
 import { resolveProjectReference } from '../services/project-reference';
 
-function parseProjectRegistration(message: string): ProjectRegistration | null {
-  const { command, args } = parseSlashCommand(message);
-  if (command !== 'register-project') return null;
-  const folder = args[0] === '--folder';
-  const [projectName, ...pathParts] = folder ? args.slice(1) : args;
-  if (!projectName || pathParts.length === 0) return null;
-  return {
-    projectName,
-    projectPath: pathParts.join(' '),
-    ...(folder ? { folder: true } : {}),
-  };
-}
-
-export async function handleRegisterProject(message: string): Promise<string> {
-  const registration = parseProjectRegistration(message);
-  if (!registration) return 'Usage: /register-project [--folder] <name> <path>';
-  try {
-    return await registerProject(registration);
-  } catch (error) {
-    if (error instanceof ProjectKindDetectionError) return error.message;
-    return `Could not register ${registration.folder ? 'folder project' : 'project'}: ${toError(error).message}`;
-  }
-}
-
-export async function registerProject({
-  projectName,
-  projectPath,
-  folder,
-}: ProjectRegistration): Promise<string> {
-  // Canonicalize through the one shared canonicalizer (`canonicalPath`), the same
-  // one `registerFolder`, the CLI gate and `archon doctor` use. Calling a
-  // different realpath variant here is what made a chat-registered project and a
-  // CLI-registered project disagree on Windows and register two rows (#2927).
-  // Chat input gets no shell expansion, so `~/work` arrives literally and only
-  // this call can resolve it.
-  const path = await canonicalPath(projectPath);
-
-  // Check if codebase already exists with this name
-  const existing = await codebaseDb.listCodebaseRegistrations();
-  const alreadyExists = existing.find(c => c.name.toLowerCase() === projectName.toLowerCase());
-
-  if (alreadyExists && !isAbsolute(alreadyExists.stored_default_cwd))
-    return repairLegacyRegistration(alreadyExists.id, projectName, path, folder);
-
-  try {
-    const registered = await registerLocalProject(codebaseDb, {
-      path: path,
-      folder,
-      name: projectName,
-    });
-    if (registered.status === 'not_a_repository')
-      return notARepository(projectName, registered.path);
-    const { result } = registered;
-    const kindNote = folder ? '\nKind: folder project (runs in place)' : '';
-    return `Project "${result.name}" ${result.alreadyExisted ? 'is already registered' : 'registered successfully!'}\nPath: ${result.defaultCwd}\nID: ${result.codebaseId}${kindNote}`;
-  } catch (error) {
-    if (error instanceof ProjectRegistrationError)
-      return `Could not register ${folder ? 'folder project' : 'project'}: ${error.message}`;
-    throw error;
-  }
-}
-
 /**
- * Re-root a row an older version stored with a relative path. The destination
- * goes through registration's own decision, so a repair never puts a second
- * project on a checkout another project already holds.
+ * How a chat user registers a project: the assistant does it with its `projectAdd` tool, or
+ * the user runs the CLI. A reply names the way, not the tool, which the user cannot call.
  */
-async function repairLegacyRegistration(
-  id: string,
-  projectName: string,
-  canonicalPath: string,
-  folder: boolean | undefined
-): Promise<string> {
-  // A repair writes the path, so it must exist.
-  if (!existsSync(canonicalPath)) return `Path does not exist: ${canonicalPath}`;
-  const decision = await decideLocalProject(codebaseDb, canonicalPath, { folder, mode: 'write' });
-  if (decision.kind === 'not_a_repository') return notARepository(projectName, decision.path);
-  if (decision.kind === 'held')
-    return (
-      `Project "${decision.codebase.name}" already holds ${decision.codebase.default_cwd}, so "${projectName}" was not moved there. ` +
-      `Remove one of the two projects, or point "${projectName}" at a path no project holds.`
-    );
-  const { target } = decision;
-  await codebaseDb.repairCodebaseRegistration(id, { default_cwd: target.path, kind: target.kind });
-  return `Project "${projectName}" re-registered successfully!\nPath: ${target.path}\nID: ${id}`;
-}
-
-function notARepository(projectName: string, path: string): string {
-  return (
-    `Not a git repository: ${path}\n` +
-    `To register it as a folder project, run /register-project --folder ${quoteCommandArg(projectName)} ${quoteCommandArg(path)}`
-  );
-}
+export const REGISTER_PROJECT_HINT =
+  'ask the assistant to register its directory, or run `archon project add --path <dir>`';
 
 /** The refusal /update-project and /remove-project give for a name more than one project shares. */
 function ambiguousRegistration(
@@ -161,7 +68,7 @@ export async function handleUpdateProject(message: string): Promise<string> {
     projectName
   );
   if (reference.kind === 'not_found')
-    return `Project "${projectName}" not found. Use /register-project to create it.`;
+    return `Project "${projectName}" not found. To register it, ${REGISTER_PROJECT_HINT}.`;
   if (reference.kind === 'ambiguous')
     return ambiguousRegistration(
       projectName,
@@ -169,6 +76,7 @@ export async function handleUpdateProject(message: string): Promise<string> {
       '/update-project <id> <new-path>'
     );
   const codebase = reference.project;
+  if (!isAbsolute(codebase.stored_default_cwd)) return repairLegacyRegistration(codebase, newPath);
 
   try {
     await codebaseDb.updateCodebase(codebase, { default_cwd: newPath });
@@ -178,7 +86,7 @@ export async function handleUpdateProject(message: string): Promise<string> {
     // case where "removed" is the honest answer; anything else is an
     // operational DB failure and should say so instead of blaming data state.
     if (err instanceof codebaseDb.CodebaseNotFoundError) {
-      return `Project "${codebase.name}" could not be updated — it appears to have been removed. Use /register-project to re-create it.`;
+      return `Project "${codebase.name}" could not be updated — it appears to have been removed. To register it again, ${REGISTER_PROJECT_HINT}.`;
     }
     return `Project "${codebase.name}" could not be updated — database error. Please try again.`;
   }
@@ -187,6 +95,45 @@ export async function handleUpdateProject(message: string): Promise<string> {
     'project.update_completed'
   );
   return `Project "${codebase.name}" updated.\nOld path: ${codebase.stored_default_cwd}\nNew path: ${newPath}`;
+}
+
+/**
+ * Re-root a row an older version stored with a relative path, keeping its kind. The
+ * destination goes through registration's own decision, so a repair never puts a second
+ * project on a checkout another project already holds, and the write refuses a path that
+ * would move the project's Archon storage or worktrees.
+ */
+async function repairLegacyRegistration(
+  codebase: codebaseDb.CodebaseRegistration,
+  path: string
+): Promise<string> {
+  const { name } = codebase;
+  try {
+    const decision = await decideLocalProject(codebaseDb, path, {
+      folder: codebase.kind === 'folder',
+      mode: 'write',
+    });
+    if (decision.kind === 'not_a_repository')
+      return `Not a git repository: ${decision.path}. "${name}" is a repository project; nothing was changed.`;
+    if (decision.kind === 'held')
+      return (
+        `Project "${decision.codebase.name}" already holds ${decision.codebase.default_cwd}, so "${name}" was not moved there. ` +
+        `Remove one of the two projects, or point "${name}" at a path no project holds.`
+      );
+    const { target } = decision;
+    await codebaseDb.repairCodebaseRegistration(codebase.id, {
+      default_cwd: target.path,
+      kind: target.kind,
+    });
+    getLog().info(
+      { name, oldPath: codebase.stored_default_cwd, newPath: target.path, id: codebase.id },
+      'project.repair_completed'
+    );
+    return `Project "${name}" repaired.\nOld path: ${codebase.stored_default_cwd}\nNew path: ${target.path}`;
+  } catch (error) {
+    getLog().warn({ err: toError(error), codebaseId: codebase.id, path }, 'project.repair_failed');
+    return `Could not repair "${name}": ${toError(error).message}`;
+  }
 }
 
 /**
@@ -261,7 +208,7 @@ export async function handleSetProject(
     const available = codebases.map(c => c.name).join(', ');
     return available
       ? `Project "${projectName}" not found.\nRegistered projects: ${available}`
-      : `Project "${projectName}" not found. No projects registered — use /register-project.`;
+      : `Project "${projectName}" not found. No projects registered — to register one, ${REGISTER_PROJECT_HINT}.`;
   }
   if (reference.kind === 'ambiguous') {
     const candidates = reference.candidates.map(c => `  - ${c.id} (${c.default_cwd})`).join('\n');

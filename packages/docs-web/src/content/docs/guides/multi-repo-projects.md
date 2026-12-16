@@ -22,7 +22,7 @@ archon workflow run archon-investigate --folder "How do these services call each
 # → Folder project — running in place (no worktree isolation).
 ```
 
-You can also register before the first run from the CLI (`archon project add ~/platform --folder`), from chat (`/register-project --folder platform ~/platform`) or the web console's **Add Project** (choose **Local path**, paste the path and select **Register as a folder project**). These choices work for git roots too. Without the folder choice, a path registers its git repository's root, and a path in no git repository is refused; every surface tells you to choose folder. An existing repo registration is not converted.
+You can also register before the first run from the CLI (`archon project add --path ~/platform --folder`), from chat (the `projectAdd` tool with `folder: true`) or the web console's **Add Project** (choose **Local path**, paste the path and select **Register as a folder project**). These choices work for git roots too. Without the folder choice, a path registers its git repository's root, and a path in no git repository is refused; every surface tells you to choose folder. An existing repo registration is not converted.
 
 ## How work happens across repos
 

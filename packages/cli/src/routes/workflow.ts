@@ -256,15 +256,6 @@ export async function runWorkflowRuns(route: WorkflowRoute): Promise<number> {
   });
 }
 
-export async function runWorkflowEndTurn(route: WorkflowRoute): Promise<number> {
-  const endTurnRunId = route.positionals[2];
-  if (!endTurnRunId) {
-    return await fail(route.json, 'Usage: archon workflow end-turn <run-id>');
-  }
-  const { workflowEndTurnCommand } = await import('../commands/workflow-end-turn');
-  return await workflowEndTurnCommand(route.host, endTurnRunId, route.json, route.effectiveCwd);
-}
-
 export async function runWorkflowAttention(route: WorkflowRoute): Promise<number> {
   const { positionals, values, json, effectiveCwd } = route;
   if (positionals[3] !== undefined) {
@@ -286,58 +277,6 @@ export async function runWorkflowAttention(route: WorkflowRoute): Promise<number
     notices: values.notices as boolean | undefined,
     after: values.after as string | undefined,
   });
-}
-
-export async function runWorkflowCleanup(route: WorkflowRoute): Promise<number> {
-  const daysArg = route.positionals[2];
-  // The window is retention.days in the config, so it takes no days argument.
-  if (route.values.retention)
-    return daysArg === undefined && !route.values.orphans
-      ? await route.commands.workflowRetentionCommand(route.host, { yes: !!route.values.yes })
-      : await fail(route.json, 'Usage: archon workflow cleanup --retention [--yes]');
-  if (route.values.orphans)
-    return daysArg === undefined
-      ? await route.commands.workflowOrphanCleanupCommand(route.host, { yes: !!route.values.yes })
-      : await fail(route.json, 'Usage: archon workflow cleanup --orphans [--yes]');
-  const days = daysArg ? Number(daysArg) : 7;
-  if (Number.isNaN(days) || days < 0) {
-    return await fail(
-      route.json,
-      'Usage: archon workflow cleanup [days] | --orphans [--yes] | --retention [--yes]\n' +
-        '  days: delete terminal runs older than N days, with their files (default: 7)'
-    );
-  }
-  return await route.commands.workflowCleanupCommand(route.host, days);
-}
-
-export async function runWorkflowResetSessions(route: WorkflowRoute): Promise<number> {
-  const { positionals, values, json } = route;
-  const workflowName = positionals[2];
-  const extras = positionals.slice(3);
-  if (!workflowName) {
-    return await fail(
-      json,
-      'Usage: archon workflow reset-sessions <workflow-name> [--scope <key>] [--node <id>] [--yes] [--json]\n' +
-        '  Without --scope: deletes persisted sessions across ALL scopes (requires --yes).'
-    );
-  }
-  // Reject extra positionals — this is a destructive command and silently
-  // dropping `archon workflow reset-sessions wf planner` (likely intent: filter to
-  // node "planner") to a cross-scope wipe would be a foot-gun.
-  if (extras.length > 0) {
-    return await fail(
-      json,
-      'Usage: archon workflow reset-sessions <workflow-name> [--scope <key>] [--node <id>] [--yes] [--json]\n' +
-        `Error: unexpected positional argument(s): ${extras.join(' ')}. Use --node <id> to filter by node.`
-    );
-  }
-  await route.commands.workflowResetSessionsCommand(route.host, workflowName, {
-    scope: values.scope as string | undefined,
-    node: values.node as string | undefined,
-    yes: values.yes as boolean | undefined,
-    json,
-  });
-  return 0;
 }
 
 export async function runWorkflowNotice(route: WorkflowRoute): Promise<number> {

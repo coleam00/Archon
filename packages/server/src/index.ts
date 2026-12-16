@@ -202,6 +202,16 @@ export async function startServer(opts: ServerOptions = {}): Promise<void> {
   // Under `--no-wake` this server continues no due run.
   const wakes = !opts.noWake;
   const resourceStarts = await createResourceStarts();
+  // App credentials are a server credential, not part of the webhook adapter: they feed
+  // the git credential source and project registration clones with or without WEBHOOK_SECRET. Incomplete
+  // App settings, or App credentials beside GH_TOKEN or GITHUB_TOKEN, fail boot here.
+  const githubAppAuthProvider = initializeWorkflowGitHubAppAuth();
+  if (githubAppAuthProvider && !isPerUserGitHubEnabled()) {
+    getLog().warn(
+      'github_app.per_user_disabled — set TOKEN_ENCRYPTION_KEY (and GITHUB_APP_CLIENT_ID) to enable per-user GitHub identity'
+    );
+  }
+
   // One set of operator deps for the HTTP API and every chat surface this server hosts. A run
   // resumes on whichever platform it came from, read from the registry when it resumes.
   const operatorDeps = serverOperatorDeps({
@@ -210,6 +220,7 @@ export async function startServer(opts: ServerOptions = {}): Promise<void> {
     drainQueuedStarts: resourceStarts.drain,
     wakes,
     appVersion,
+    githubAppAuth: githubAppAuthProvider ?? undefined,
   });
   const adapterContext: PlatformAdapterContext = {
     lockManager,
@@ -225,16 +236,6 @@ export async function startServer(opts: ServerOptions = {}): Promise<void> {
     : undefined;
   // Each project's plugin check and activation baseline complete before its first scan.
   await tracker?.activate();
-
-  // App credentials are a server credential, not part of the webhook adapter: they feed
-  // the git credential source and API clones with or without WEBHOOK_SECRET. Incomplete
-  // App settings, or App credentials beside GH_TOKEN or GITHUB_TOKEN, fail boot here.
-  const githubAppAuthProvider = initializeWorkflowGitHubAppAuth();
-  if (githubAppAuthProvider && !isPerUserGitHubEnabled()) {
-    getLog().warn(
-      'github_app.per_user_disabled — set TOKEN_ENCRYPTION_KEY (and GITHUB_APP_CLIENT_ID) to enable per-user GitHub identity'
-    );
-  }
 
   // Platform adapters (skipped in CLI serve mode or when not configured)
   let adapters = NO_PLATFORM_ADAPTERS;

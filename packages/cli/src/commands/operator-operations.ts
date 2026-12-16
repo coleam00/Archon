@@ -2,10 +2,12 @@
  * The operator operations as CLI commands. Each command parses its input flags, or the
  * operation's JSON input from `--data-file <path|->`, into the operation's input schema, calls
  * the operation every surface calls, and prints its result or its typed refusal. This module
- * owns only the transport: flags, the JSON envelope, and the exit code of a refusal, and
+ * owns only the transport: flags (a relative path flag resolved against the working
+ * directory), the JSON envelope, and the exit code of a refusal, and
  * the host's own part (`OperationHost`): an input default from where it runs. How a result
  * reads as text is optional per operation; without it, text mode prints the result.
  */
+import { resolve } from 'node:path';
 import { loadStoreSelection } from '@archon/core/config/store-selection';
 import { createLogger } from '@archon/paths';
 import {
@@ -13,6 +15,7 @@ import {
   operatorAttentionQueue,
 } from '@archon/core/operations/attention-queue';
 import { deleteProject } from '@archon/core/operations/project-delete';
+import { renameCodebase } from '@archon/core/db/codebases';
 import { FileStoreUnsupportedError } from '@archon/workflows/file-store';
 import {
   drainFailureReasons,
@@ -20,7 +23,10 @@ import {
   type QueuedStartDrain,
 } from '@archon/core/operations/queued-start-drain';
 import type { RunOperationDeps } from '@archon/core/operations/run-operations';
-import { homeBackupInstall, type HomeBackupDeps } from '@archon/core/operations/home-backup';
+import {
+  homeBackupInstall,
+  type HomeBackupDeps,
+} from '@archon/core/operations/home-backup-install';
 import {
   depsOf,
   invokeOperation,
@@ -42,7 +48,7 @@ import {
   type OperatorOperationName,
   type OperatorOperations,
 } from '@archon/core/operations/operator-operations';
-import { triggerRetryDeps } from '@archon/core/operations/trigger-operations';
+import { triggerRetryDeps } from '@archon/core/operations/trigger-retry';
 import { runRestartDeps } from '@archon/core/operations/run-restart-operation';
 import { defaultTriggerHost } from '@archon/core/workflows/trigger-host';
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
@@ -59,7 +65,9 @@ import { ATTENTION_OPERATION_TEXT } from './attention-operation-text';
 import { EVENT_WAIT_OPERATION_TEXT } from './event-wait-text';
 import { TRIGGER_OPERATION_TEXT } from './trigger-operation-text';
 import { RUN_OPERATION_TEXT } from './run-operation-text';
+import { RUN_CLEANUP_OPERATION_TEXT } from './run-cleanup-operation-text';
 import { CAPACITY_OPERATION_TEXT } from './capacity-operation-text';
+import { TRACKER_OPERATION_TEXT } from './tracker-operation-text';
 import { HOLD_OPERATION_TEXT } from './hold-operation-text';
 import { ISOLATION_OPERATION_TEXT } from './isolation-operation-text';
 import { ITEM_CONFIG_OPERATION_TEXT } from './item-config-operation-text';
@@ -67,6 +75,7 @@ import { ITEM_OPERATION_TEXT } from './item-operation-text';
 import { ITEM_RECORD_OPERATION_TEXT } from './item-record-operation-text';
 import { ITEM_END_OPERATION_TEXT } from './item-end-operation-text';
 import { LINK_OPERATION_TEXT } from './link-operation-text';
+import { NODE_SESSION_OPERATION_TEXT } from './node-session-operation-text';
 import { RULING_OPERATION_TEXT } from './ruling-operation-text';
 import { LANDING_OPERATION_TEXT } from './landing-operation-text';
 import { getArchonVersion } from './version';
@@ -112,7 +121,10 @@ export const OPERATOR_TEXT: OperationTexts<OperatorOperations> = {
   ...EVENT_WAIT_OPERATION_TEXT,
   ...TRIGGER_OPERATION_TEXT,
   ...RUN_OPERATION_TEXT,
+  ...RUN_CLEANUP_OPERATION_TEXT,
+  ...NODE_SESSION_OPERATION_TEXT,
   ...CAPACITY_OPERATION_TEXT,
+  ...TRACKER_OPERATION_TEXT,
   ...HOLD_OPERATION_TEXT,
   ...ISOLATION_OPERATION_TEXT,
   ...ITEM_CONFIG_OPERATION_TEXT,
@@ -149,13 +161,16 @@ function pairsOf(flag: string, values: unknown): Record<string, string> {
 }
 
 /**
- * A flag's value as its input key takes it: an integer flag's text, an optional sign and
- * decimal digits, as a whole number. Any other text (`0x10`, `1e1`, ` 5`) is a usage error
+ * A flag's value as its input key takes it: a path flag's relative path resolved against
+ * `cwd` (one starting with `~` is left for the operation to expand), and an integer flag's
+ * text, an optional sign and decimal digits, as a whole number. Any other text (`0x10`, `1e1`, ` 5`) is a usage error
  * naming the flag and its unit; whether the number is in range is the operation's input
  * schema's to say.
  */
-function flagValue(key: string, input: CliInputFlag, value: unknown): unknown {
-  if (input.kind !== 'integer' || typeof value !== 'string') return value;
+function flagValue(key: string, input: CliInputFlag, value: unknown, cwd: string): unknown {
+  if (typeof value !== 'string') return value;
+  if (input.kind === 'path') return value.startsWith('~') ? value : resolve(cwd, value);
+  if (input.kind !== 'integer') return value;
   const number = Number(value);
   if (!/^[+-]?\d+$/.test(value) || !Number.isSafeInteger(number))
     throw new UsageError(`${inputFlagSpec(key, input)} takes a whole number, not '${value}'.`);
@@ -170,7 +185,8 @@ function flagValue(key: string, input: CliInputFlag, value: unknown): unknown {
  */
 async function readInput(
   input: Readonly<Record<string, CliInputFlag | undefined>>,
-  flags: OperationFlags
+  flags: OperationFlags,
+  cwd: string
 ): Promise<unknown> {
   // A key's flag is spelled in kebab case (`includeClosed` is `--include-closed`).
   const given = Object.entries(input).flatMap(([key, flag]) => {
@@ -183,7 +199,7 @@ async function readInput(
       : Object.fromEntries(
           given.map(({ key, flag, value }) => [
             key,
-            flag.kind === 'pairs' ? pairsOf(kebab(key), value) : flagValue(key, flag, value),
+            flag.kind === 'pairs' ? pairsOf(kebab(key), value) : flagValue(key, flag, value, cwd),
           ])
         );
   const dataFile = string(flags['data-file']);
@@ -238,11 +254,12 @@ async function execute<Op extends AnyOperation>(
   store: OperationTextStore,
   flags: OperationFlags,
   json: boolean | undefined,
-  env: NodeJS.ProcessEnv
+  env: NodeJS.ProcessEnv,
+  cwd: string
 ): Promise<number> {
   let raw: unknown;
   try {
-    raw = await readInput(operation.cli.input, flags);
+    raw = await readInput(operation.cli.input, flags, cwd);
     // No input is an empty one for an operation whose every input is optional, and a usage
     // error for any other, naming the flags the call must give; an input that is a choice
     // between flags marks none, and its schema's refusal names the choice.
@@ -291,6 +308,7 @@ async function printResult<Op extends AnyOperation>(
 /**
  * Run operation `name` of `table` from the CLI: 0 when it did what was asked (or the code its
  * text gives the result), 2 for a typed refusal, 1 for a usage error. A failure throws to the CLI's error handler.
+ * `cwd` is the directory a relative path flag resolves against.
  */
 export async function runOperationCommand<T extends OperationTable, N extends keyof T & string>(
   table: T,
@@ -300,7 +318,8 @@ export async function runOperationCommand<T extends OperationTable, N extends ke
   json: boolean | undefined,
   env: NodeJS.ProcessEnv = process.env,
   texts: OperationTexts<T> = {},
-  hosts: OperationHosts<T> = {}
+  hosts: OperationHosts<T> = {},
+  cwd: string = process.cwd()
 ): Promise<number> {
   const operation = table[name];
   return execute(
@@ -311,14 +330,16 @@ export async function runOperationCommand<T extends OperationTable, N extends ke
     deps.store,
     flags,
     json,
-    env
+    env,
+    cwd
   );
 }
 
 /**
  * The CLI host's part in the operator operations. The attention feed, given no `--project`
  * or `--all`, reads the working directory's project, as the attention list does; core takes
- * its scope only from its input.
+ * its scope only from its input. The feed's `project` names only a registered project, so an
+ * unregistered directory's project cannot be passed to it.
  */
 function cliHosts(host: WorkflowHost, cwd: string): OperationHosts<OperatorOperations> {
   return {
@@ -326,18 +347,27 @@ function cliHosts(host: WorkflowHost, cwd: string): OperationHosts<OperatorOpera
       input: async input => {
         if (input.project !== undefined || input.all === true) return input;
         const project = await attentionProjectForCwd(host.records.codebases, cwd);
-        return { ...input, project: project.codebaseId ?? project.key };
+        if (project.codebaseId === null)
+          throw new Error(
+            'This directory is not a registered project, so `--wait` has no project to scope to. ' +
+              'Pass --all, or register it with `archon project add --path <dir>`; `archon workflow attention` ' +
+              'without --wait lists its runs from here.'
+          );
+        return { ...input, project: project.codebaseId };
       },
     },
   };
 }
 
 /**
- * Project removal reads and writes the SQL tables directly: on a file store it would find no
- * registration and still delete the managed clone, so that store refuses it before anything.
+ * Project rename and removal read and write the SQL tables directly: on a file store a removal
+ * would find no registration and still delete the managed clone, and a rename would find no
+ * row, so that store refuses both before anything.
  */
-async function refuseOnFileStore(): Promise<never> {
-  throw new FileStoreUnsupportedError('project removal');
+function refuseOnFileStore(capability: string): () => Promise<never> {
+  return async () => {
+    throw new FileStoreUnsupportedError(capability);
+  };
 }
 
 /**
@@ -393,6 +423,19 @@ function startedHere(
 }
 
 /**
+ * The CLI's projects: registration works on either store; rename and removal are SQL-only.
+ * A clone authenticates with the ambient Git credentials, as the CLI has no GitHub App.
+ */
+async function cliProjectDeps(host: WorkflowHost): Promise<OperatorDeps['projects']> {
+  const files = (await loadStoreSelection()) === 'files';
+  return {
+    codebases: host.records.codebases,
+    renameProject: files ? refuseOnFileStore('project rename') : renameCodebase,
+    deleteProject: files ? refuseOnFileStore('project removal') : deleteProject,
+  };
+}
+
+/**
  * What the operator operations read from the CLI, over the CLI's workflow host: the deps an
  * operation command and `archon chat`'s operation tools run over. `cwd` is the directory the
  * CLI runs in; a resumed run continues in a detached owner process started there.
@@ -405,11 +448,16 @@ export async function cliOperatorDeps(
   return {
     queue: operatorAttentionQueue(host.deps.store, host.records.isolation),
     operations: host.operations,
-    projects: {
-      codebases: host.records.codebases,
-      deleteProject: (await loadStoreSelection()) === 'files' ? refuseOnFileStore : deleteProject,
-    },
+    projects: await cliProjectDeps(host),
     runTargets: { store: host.deps.store, codebases: host.records.codebases },
+    endTurns: { store: host.deps.store },
+    // The CLI acts only as the operator, who reaches every conversation, so no conversation
+    // is ever looked up here.
+    nodeSessions: {
+      store: host.deps.store,
+      getConversation: id => host.records.conversations.getConversationById(id),
+      distinctUsers: () => false,
+    },
     // Loaded only when a resume continues a run, so other operations do not load the launch.
     continueRun: async (...args: Parameters<RunOperationDeps['continueRun']>) =>
       (await import('./workflow-detach')).cliContinueRun(cwd)(...args),
@@ -419,6 +467,7 @@ export async function cliOperatorDeps(
       (await import('./workflow-continuations')).continueSignaledWait(host, ref, runId),
     drainQueuedStarts: () => drainInstallStarts(forgeTrustedEnv),
     capacity: { store: host.deps.store },
+    runCleanup: { store: host.deps.store },
     holds: { store: host.deps.store, codebases: host.records.codebases },
     itemConfig: { store: host.deps.store },
     items: { store: host.deps.store },
@@ -461,6 +510,7 @@ export async function operatorOperationCommand(
     json,
     process.env,
     OPERATOR_TEXT,
-    cliHosts(host, cwd)
+    cliHosts(host, cwd),
+    cwd
   );
 }

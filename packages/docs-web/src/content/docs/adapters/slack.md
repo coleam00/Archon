@@ -99,7 +99,7 @@ Two slash commands give the team an alternative to @mention:
 | Command | What it does |
 | --- | --- |
 | `/archon <message>` | Starts a new thread in the current channel. To continue an existing thread, post `@archon <message>` in that thread. |
-| `/archon-workflow <subcommand>` | The chat `/workflow` commands: `list`, `reload`, `run <name> <args>` and `reset-sessions <workflow-name> [<node-id>]`. Run control (status, get, cancel, resume, abandon) and answering a pause are not chat commands: use `archon workflow <verb> <run-id>` or `archon workflow answer --ref <ref>` in the CLI, the run's controls in the Web UI, or the buttons Archon posts in the thread. A removed subcommand answers `Unknown command` and names its CLI replacement. |
+| `/archon-workflow <subcommand>` | The chat `/workflow` commands: `list`, `reload` and `run <name> <args>`. Run control (status, get, cancel, resume, abandon), answering a pause and resetting saved sessions are not chat commands: use the CLI (`archon --help` lists each command), the run's controls in the Web UI, or the buttons Archon posts in the thread. A removed subcommand answers `Unknown command` and names its CLI replacement. |
 
 For each command:
 
@@ -177,9 +177,9 @@ For streaming mode details, see [Configuration](/getting-started/configuration/)
 
 ## Usage
 
-Select a registered project by posting `@your-bot /setproject <name>` in the target thread. To register a local directory first, post `@your-bot /register-project [--folder] <name> <path>`, then select it; registration alone does not bind the conversation. Projectless questions still work. Selection applies to that conversation, not every channel.
+Select a registered project by posting `@your-bot /setproject <name>` in the target thread. To register a local directory first, ask the bot to register it (the `projectAdd` tool, which needs an admin), or run [`archon project add`](/reference/cli/#project-add), then select it; registration alone does not bind the conversation. Projectless questions still work. Selection applies to that conversation, not every channel.
 
-Slack registers `/archon` and `/archon-workflow`, not raw `/setproject` or `/register-project` slash commands. `/archon <message>` creates a new thread; use an @mention in the existing thread to scope that conversation.
+Slack registers `/archon` and `/archon-workflow`, not raw `/setproject` slash commands. `/archon <message>` creates a new thread; use an @mention in the existing thread to scope that conversation.
 
 Once scoped, the assistant launches and manages runs through its native tools (Claude, Codex, Pi). See [Chat tools](/getting-started/ai-assistants/#chat-tools).
 

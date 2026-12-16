@@ -19,12 +19,13 @@ These commands are handled deterministically by the orchestrator — they always
 
 ## Project Management
 
+Chat registers and renames a project through the `projectAdd` and `projectRename` tools on providers with native tools; elsewhere, use [`archon project add`](/reference/cli/#project-add) or the Web UI's **Add Project**.
+
 A command that takes `<id|name>` accepts a project id or its exact, case-sensitive name. A name that more than one project shares is refused with the ids of the projects that share it; name one by id.
 
 | Command | Description |
 |---------|-------------|
-| `/register-project [--folder] <name> <path>` | Register a local directory as a project. A path inside a git repository registers the repository at its root; a path in no repository needs `--folder`, which registers it as a folder project |
-| `/update-project <id\|name> <path>` | Update a project's directory path |
+| `/update-project <id\|name> <path>` | Update a project's directory path. A project an older version stored with a relative path is repaired the way registration decides a path, keeping its kind; the repair refuses a path another project holds or one that would move its storage or worktrees |
 | `/remove-project <id\|name>` | Remove a project: its worktrees, its registration, and the clone when Archon manages it. Only the operator or an admin may ([Who can use each operator operation](/reference/security/#who-can-use-each-operator-operation)). Refused, with nothing removed, while a run of the project is not terminal, a waiting start or open asks or waits hold one of its worktrees, Git would refuse to remove one of its worktrees (locked, an initialized submodule, uncommitted work, or missing from disk while Git still registers it), or a run works in the managed clone, or the clone holds another registered project or another project's worktree (held or not) |
 | `/setproject <id\|name>` | Bind this conversation to a registered project. Clears any working-directory/worktree override and starts a fresh AI session on the next message (chat history stays visible) |
 | `/detach-project "<current-project-name>"` | Make only this conversation neutral; the project stays registered. Requires the exact, unambiguous current name (quote names containing spaces). Refuses pending/running/paused/resumable failed runs and any attached worktree or container. Resolve runs through the CLI (`archon workflow cancel --run <run-id>` or `archon workflow abandon --run <run-id>`) or the Web UI run controls, and clean the environment through existing isolation controls before retrying. Supported on Web and independently scoped Slack conversations; refuses children with bound parents, forge conversations and ephemeral CLI chat |
@@ -38,13 +39,12 @@ A command that takes `<id|name>` accepts a project id or its exact, case-sensiti
 | `/workflow list` (or `ls`) | Show available workflows |
 | `/workflow reload` | Reload workflow definitions |
 | `/workflow run <name> [message]` | Run a workflow directly |
-| `/workflow reset-sessions <workflow-name> [<node-id>]` | Clear persisted AI session memory for this conversation |
 
 > **Note:** Workflows are YAML files in `.archon/workflows/`
 
 ## Run control
 
-Chat does not operate runs or worktrees. Check, cancel, resume, abandon or answer a run with the CLI, or with the run's controls in the Web UI. `/help` ends with the same list.
+Chat commands do not operate runs, worktrees or saved sessions. Check, cancel, resume, abandon or answer a run, or reset a workflow's saved sessions, with the CLI, or with the run's controls in the Web UI. An assistant whose provider runs Archon's tools in process reaches the same operations as tools. `/help` ends with the same list.
 
 | Task | CLI command |
 |------|-------------|
@@ -55,9 +55,12 @@ Chat does not operate runs or worktrees. Check, cancel, resume, abandon or answe
 | Resume a failed, paused or killed run | `archon workflow resume --run <run-id>` |
 | Start a stopped run again from its record | [`archon workflow restart --run <run-id>`](/reference/cli/#workflow-restart) |
 | Discard a run | `archon workflow abandon --run <run-id>` |
+| End a running run's stalled turn | [`archon workflow end-turn --run <run-id>`](/reference/cli/#workflow-end-turn) |
+| Clear a workflow's saved sessions for this conversation | [`archon workflow reset-sessions --workflow <name> --scope <conversation-id>`](/reference/cli/#workflow-reset-sessions); `/help` and `/workflow reset-sessions` print it with this conversation's id |
 | Answer a gate or attention wait | `archon workflow attention <run-id>` for its ref, then `archon workflow answer --ref <ref> --choose <decision> [--text <text>]` |
 | List or clean up worktrees | `archon isolation list`, `archon isolation cleanup --days <n>`, `archon isolation cleanup --merged` |
-| Finish a branch and remove its worktree | `archon complete <branch>` |
+| List, then delete, old runs or their files | [`archon workflow cleanup [--days <n>] [--yes]`](/reference/cli/#workflow-cleanup), `archon workflow cleanup --orphans [--yes]`, `archon workflow cleanup --retention [--yes]` |
+| Finish a branch and remove its worktree | `archon isolation complete --branch <branch>` |
 
 The chat agent can also run the operator operations among these through one tool each, such as `attentionFeed`, `attentionAnswer`, `runCancel`, `runResume` and `runAbandon` (see [Chat tools](/getting-started/ai-assistants/#chat-tools)). Slack's run-action buttons still work.
 

@@ -13,7 +13,7 @@ import { z } from 'zod';
 import {
   ADMIN_GRANT,
   adminMay,
-  requireStartActor,
+  requireResolvedActor,
   type NotPermittedRefusal,
   type RoleOf,
   type RunActor,
@@ -88,11 +88,13 @@ export interface RefusedOutcome<R> {
 export type OperationOutcome<Result, R> = { ok: true; result: Result } | RefusedOutcome<R>;
 
 /**
- * How a CLI flag carries one input key: a string, a boolean switch, a repeatable string
- * that fills an array, a whole number written as text, or a repeatable `key=value` that fills
- * a string map (the key ends at the first `=`).
+ * How a CLI flag carries one input key: a string, a filesystem path, a boolean switch, a
+ * repeatable string that fills an array, a whole number written as text, or a repeatable
+ * `key=value` that fills a string map (the key ends at the first `=`). A path is a string the
+ * CLI resolves against its working directory (`--cwd`) when it is relative, as a shell user
+ * means it; the operation, and every other surface, read it as given.
  */
-export type CliFlagKind = 'string' | 'boolean' | 'strings' | 'integer' | 'pairs';
+export type CliFlagKind = 'string' | 'path' | 'boolean' | 'strings' | 'integer' | 'pairs';
 
 /**
  * One input flag as an operation declares it: the kind its value parses as and the help row
@@ -109,7 +111,7 @@ export type CliInputFlag<K extends CliFlagKind = CliFlagKind> = (K extends 'bool
 export type CliFlagOf<V> = V extends boolean
   ? 'boolean'
   : V extends string
-    ? 'string'
+    ? 'string' | 'path'
     : V extends number
       ? 'integer'
       : V extends readonly string[]
@@ -205,16 +207,20 @@ export interface OperationHttp {
 /**
  * Who may use an operation. Everyone who reaches the install may read; the operator's own
  * side (the CLI, a workflow node) may do everything; a signed-in user may act on a run they
- * started, or on anything as an admin; what has no starter needs an admin.
+ * started, or on anything as an admin; on a conversation they may reach; what has neither
+ * needs an admin.
  *
  * - `anyone`: everyone who reaches the install. Nothing is checked.
  * - `runStarter`: the starter of the run it acts on, or an admin. Only the engine knows whose
  *   run it is, so its own check refuses (`assertMayAct`) and the entry lists `not_permitted`
  *   among the codes `run` returns; the table decides nothing a second time.
+ * - `conversationAccess`: whoever may reach the conversation it names, as a conversation route
+ *   decides (`conversationVisibilityOf`). Only the input names the conversation, so `run`
+ *   checks it and lists `not_permitted` among its codes, as a `runStarter` entry does.
  * - `admin`: the operator or an admin. `invokeOperation` checks it before the input is read,
  *   so `run` never sees a caller who may not and lists no `not_permitted` among its codes.
  */
-export type OperationPermission = 'anyone' | 'runStarter' | 'admin';
+export type OperationPermission = 'anyone' | 'runStarter' | 'conversationAccess' | 'admin';
 
 /** What the table reads to check an `admin` entry's caller; `operationOver` adds it to its deps. */
 export interface PermissionDeps {
@@ -312,30 +318,35 @@ const admitters: { readonly [P in OperationPermission]: Admitter<P> } = {
   anyone: async () => undefined,
   // The engine decides whether a known caller is permitted; a failed lookup is not a refusal.
   runStarter: async (_deps, actor) => {
-    requireStartActor(actor);
+    requireResolvedActor(actor);
     return undefined;
   },
+  // `run` refuses who may not reach the conversation its input names.
+  conversationAccess: async () => undefined,
   // A caller who cannot be looked up throws `UserLookupFailedError`: a failure, not a refusal.
   admin: async (deps, actor, declaration) =>
     (await adminMay(actor, deps.roleOf)) ? undefined : adminOnlyRefusal(declaration),
 };
 
+/** The permissions whose check is the entry's own `run`, which lists `not_permitted`. */
+type CheckedInRun = 'runStarter' | 'conversationAccess';
+
 /**
- * Whether the refusals fit the declared permission: only a `runStarter` entry's `run` returns
- * `not_permitted`, from the engine's check, and it must list it. An `admin` entry is refused
- * by the table before `run`, with `not_permitted` from its set; an `anyone` entry refuses no
- * one.
+ * Whether the refusals fit the declared permission: only an entry whose `run` checks the
+ * caller (a `runStarter` or `conversationAccess` entry) returns `not_permitted`, and it must
+ * list it. An `admin` entry is refused by the table before `run`, with `not_permitted` from
+ * its set; an `anyone` entry refuses no one.
  */
 type PermissionRefusals<
   P extends OperationPermission,
   R extends Refusal,
   Code,
 > = 'not_permitted' extends Code
-  ? P extends 'runStarter'
+  ? P extends CheckedInRun
     ? unknown
-    : 'only a runStarter entry lists not_permitted: the table refuses for an admin entry'
-  : P extends 'runStarter'
-    ? 'a runStarter entry lists not_permitted: the engine refuses who did not start the run'
+    : 'only a runStarter or conversationAccess entry lists not_permitted: the table refuses for an admin entry'
+  : P extends CheckedInRun
+    ? 'a runStarter or conversationAccess entry lists not_permitted: its run refuses who may not'
     : P extends 'admin'
       ? NotPermittedRefusal extends R
         ? unknown
@@ -484,7 +495,7 @@ export function adminOnlyRefusal(declaration: OperationDeclaration): NotPermitte
  * Run `operation` for `actor`: the one way every surface runs an entry. It checks the
  * declared permission first, so a caller who may not is refused before the input is read;
  * then parses `raw` as the input, lets the surface `prepare` it (fill a default only the
- * surface knows), and runs it. A caller who cannot be looked up on a restricted entry throws
+ * surface knows), and runs it. A caller who cannot be looked up on an `admin` or `runStarter` entry throws
  * `UserLookupFailedError`: not knowing who asks is a failure, never a refusal.
  */
 export async function invokeOperation<Op extends AnyOperation>(

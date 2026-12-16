@@ -169,12 +169,16 @@ export function attentionFeedConformance(host: ConformanceHost): void {
       });
     });
 
-    test('a project that names nothing is unknown_project', async () => {
-      expect(await host.call('attentionFeed', { project: 'no-such-project' })).toEqual({
-        ok: false,
-        refusal: { code: 'unknown_project', message: expect.any(String) },
-      });
-    });
+    // A project key no codebase has is refused too: a mistyped key must not read as empty.
+    test.each(['no-such-project', 'acme/no-such-project'])(
+      'a project that names nothing is unknown_project: %s',
+      async project => {
+        expect(await host.call('attentionFeed', { project })).toEqual({
+          ok: false,
+          refusal: { code: 'unknown_project', message: expect.any(String) },
+        });
+      }
+    );
 
     test('a withdrawn ask is absent from the open refs', async () => {
       const ref = await openAsk();

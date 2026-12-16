@@ -22,10 +22,13 @@ import { rulingOperationEntries } from './ruling-operations';
 import { landingOperationEntries } from './landing-operations';
 import { linkOperationEntries } from './link-operations';
 import { holdOperationEntries } from './hold-operations';
+import { nodeSessionOperationEntries } from './node-session-operations';
 import type { AnyOperation, TableDeps } from './operation';
 import type { OperatorDeclarations, OperatorOperationName } from './operator-declarations';
+import { trackerOperationEntries } from './tracker-operations';
 import { triggerOperationEntries } from './trigger-operations';
 import { runOperationEntries } from './run-operations';
+import { runCleanupOperationEntries } from './run-cleanup-operations';
 
 export type { OperatorOperationName } from './operator-declarations';
 
@@ -47,6 +50,8 @@ export const operatorOperations = operatorTable({
   ...projectOperationEntries,
   ...triggerOperationEntries,
   ...runOperationEntries,
+  ...runCleanupOperationEntries,
+  ...nodeSessionOperationEntries,
   ...itemConfigOperationEntries,
   ...itemOperationEntries,
   ...itemRecordOperationEntries,
@@ -55,6 +60,7 @@ export const operatorOperations = operatorTable({
   ...landingOperationEntries,
   ...linkOperationEntries,
   ...capacityOperationEntries,
+  ...trackerOperationEntries,
   ...isolationOperationEntries,
   ...homeBackupOperationEntries,
   ...homeRestoreOperationEntries,

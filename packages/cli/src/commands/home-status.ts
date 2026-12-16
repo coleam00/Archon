@@ -11,10 +11,10 @@ import {
   type HomeReport,
 } from '@archon/core/services/cleanup/home-report';
 import type { StoreInspection } from '@archon/core/services/cleanup/store-inspection';
-import type { RetentionKeptReason } from '@archon/core/services/cleanup/run-retention';
+import type { RetentionKeptReason } from '@archon/core/services/cleanup/reports';
 import { getArchonConfigPath } from '@archon/paths/archon-paths';
 import { writeJsonLine } from '../utils/stdout';
-import { KEPT_REASONS, UNLOCATED_REASONS, formatBytes } from './workflow-cleanup';
+import { KEPT_REASONS, UNLOCATED_REASONS, formatBytes } from './run-cleanup-operation-text';
 
 const STORE_NAMES: Record<HomeReport['store']['kind'], string> = {
   files: 'file store',

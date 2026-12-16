@@ -28,7 +28,7 @@ import {
   itemTargetSchema,
   projectAmbiguousRefusalSchema,
   projectTargetRefusalKinds,
-  resolveItemProject,
+  resolveTargetProject,
   unknownProjectRefusalSchema,
   type RunTargetDeps,
 } from './run-target';
@@ -180,7 +180,7 @@ const rulingRecord = operation(operatorDeclarations.rulingRecord, {
   refusals: { set: rulingRecordRefusals, codes: ['unknown_project', 'project_ambiguous'] },
   run: async (deps, input, actor, via) => {
     const { store } = deps.rulings;
-    const project = await resolveItemProject(deps.runTargets.codebases, input.project);
+    const project = await resolveTargetProject(deps.runTargets.codebases, input.project);
     if (!project.ok) return rulingRecordRefusals.refuse(project.refusal);
     const written = await store.recordItemRuling({
       projectKey: project.project.key,

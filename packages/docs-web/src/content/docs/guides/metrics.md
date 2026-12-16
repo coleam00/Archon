@@ -307,7 +307,7 @@ extends still counts.
   that fails before its judge node, leaves it unchanged. A record without `instrument_node`
   has an empty `measured_by`.
 - **Records live with their runs.** Deleting a run, for example with
-  `archon workflow cleanup`, deletes its records.
+  `archon workflow cleanup --yes`, deletes its records.
 
 ## Intervals and spend
 

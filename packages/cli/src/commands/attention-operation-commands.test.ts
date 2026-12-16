@@ -150,25 +150,19 @@ async function feedCommand(argv: string[], result: object) {
 
 // What a loop tells a timeout from a change by: the literal codes, not the text's own rule.
 test('a feed that timed out exits 3, and one that changed exits 0', async () => {
-  expect((await feedCommand(['--after', 'c'], { outcome: 'timeout', cursor: 'c' })).status).toBe(3);
+  expect(
+    (await feedCommand(['--after', 'c', '--all'], { outcome: 'timeout', cursor: 'c' })).status
+  ).toBe(3);
   const changed = { outcome: 'changed', cursor: 'c', items: [], open: [] };
-  expect((await feedCommand(['--after', 'c'], changed)).status).toBe(0);
+  expect((await feedCommand(['--after', 'c', '--all'], changed)).status).toBe(0);
 });
 
-test("a feed with no --project or --all reads the working directory's project, as the list does", async () => {
+// The feed's `project` names only a registered project; an unregistered directory has none.
+test('a feed with no --project or --all in an unregistered directory is refused before it runs', async () => {
   const timeout = { outcome: 'timeout', cursor: 'c' };
-  const { input, home } = await feedCommand([], timeout);
-  const { attentionProjectForCwd } = await import('@archon/core/operations/attention-queue');
-  const none = async () => null;
-  const project = await attentionProjectForCwd(
-    {
-      findCodebaseByDefaultCwd: none,
-      findCodebaseByPathPrefix: none,
-      listCodebaseClaims: async () => [],
-    },
-    home
-  );
-  expect(input).toEqual({ project: project.key });
+  const { status, input } = await feedCommand([], timeout);
+  expect(status).toBe(1);
+  expect(input).toBeUndefined();
   expect((await feedCommand(['--all'], timeout)).input).toEqual({ all: true });
   expect((await feedCommand(['--project', 'acme'], timeout)).input).toEqual({ project: 'acme' });
 });

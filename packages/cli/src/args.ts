@@ -78,11 +78,6 @@ const commandArgOptions = {
   scope: { type: 'string' },
   node: { type: 'string' },
   yes: { type: 'boolean' },
-  // `workflow cleanup --orphans`: list, or with --yes remove, files of runs with no row.
-  orphans: { type: 'boolean' },
-  // `workflow cleanup --retention`: list, or with --yes remove, files and streamed provider
-  // events of ended runs past retention.days, keeping their rows and other events.
-  retention: { type: 'boolean' },
   force: { type: 'boolean' },
   move: { type: 'boolean' },
   'conversation-id': { type: 'string' },
@@ -202,6 +197,8 @@ export const GLOBAL_FLAGS = [
 
 const FLAG_OPTIONS: Record<CliFlagKind, CliArgOption> = {
   string: { type: 'string' },
+  // Parsed as text; the command resolves a relative one against its working directory.
+  path: { type: 'string' },
   boolean: { type: 'boolean' },
   strings: { type: 'string', multiple: true },
   pairs: { type: 'string', multiple: true },

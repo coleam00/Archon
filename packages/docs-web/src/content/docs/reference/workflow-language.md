@@ -1173,7 +1173,7 @@ To stop or discard a run instead:
 
 Plain `archon workflow run` never resumes implicitly.
 
-> Not to be confused with `archon workflow cleanup [days]`, which **deletes** old terminal runs (`completed`/`failed`/`cancelled`) from the database for disk hygiene. It does not transition `running` rows.
+> Not to be confused with `archon workflow cleanup --days <n> --yes`, which **deletes** old terminal runs (`completed`/`failed`/`cancelled`) from the database for disk hygiene. It does not transition `running` rows.
 
 **Session context on resume**: Handles required by an explicit `context: { resume: node-id }` selector are restored for completed nodes, including every completed node that itself resumed a source and a completed loop group's owner sessions, so a resumed run continues the same [chain of resumers](#chains-of-resumers). The ambient sequential cursor is not reconstructed; a downstream node that relies on implicit inherited context should use an explicit selector or re-read durable artifacts. A failed AI node starts a new provider session when resume runs it again, so the reading and tool calls it had already made before the failure are repeated; resume does not replay its in-progress conversation. A node that must not repeat that work has to leave what it learned in durable artifacts and re-read them.
 
@@ -1305,13 +1305,15 @@ A node with `context: fresh` skips persistence (and in-run threading). The expli
 
 ### Clearing memory
 
+Resetting a workflow's saved sessions is the `nodeSessionReset` operator operation, the same on every surface:
+
 | Surface | Command |
 | --- | --- |
-| Chat | `/workflow reset-sessions <workflow-name> [<node-id>]` (scoped to current conversation) |
-| CLI | `archon workflow reset-sessions <workflow-name> [--scope <key>] [--node <id>] [--yes]` |
-| REST | `DELETE /api/workflows/{name}/node-sessions?scope=<key>&node=<id>` |
+| CLI | `archon workflow reset-sessions --workflow <name> (--scope <key> \| --all-scopes) [--node <id>]` |
+| HTTP | `POST /api/node-session/reset` with `{ workflow, scope \| allScopes: true, node? }` |
+| Chat | Ask the assistant: it is told the conversation's id as the scope, and resets through the `nodeSessionReset` tool when its provider runs Archon's tools in process. `/workflow reset-sessions` replies with the CLI command, this conversation's id filled in |
 
-Cross-scope resets are guarded so a dropped scope can't silently wipe every conversation's memory: the CLI requires `--yes` when `--scope` is omitted, and REST requires `?confirm=all-scopes`. When conversations are private to their owner (web auth enabled, or `ARCHON_WEB_AUTH_HEADER` set), REST refuses the cross-scope reset with `403`, and `scope` must name an existing conversation: a web or CLI conversation must be one you own, while a chat or forge conversation (Slack, GitHub) keeps its platform's own access model and needs no ownership. Chat always scopes automatically to the current conversation.
+The scope of a conversation's sessions is the conversation's id. The input names exactly one of `scope` and `allScopes`, so a dropped scope can't silently wipe every conversation's memory. When conversations are private to their owner (web auth enabled, or `ARCHON_WEB_AUTH_HEADER` set), only the operator (the CLI) may reset every scope, and a signed-in user's `scope` must name a conversation they may reach: a web or CLI conversation must be one they own, while a chat or forge conversation (Slack, GitHub) keeps its platform's own access model and needs no ownership. See [`workflow reset-sessions`](/reference/cli/#workflow-reset-sessions).
 
 ### Cost caveat
 
@@ -2276,7 +2278,7 @@ a scratch `ARCHON_HOME` the agent exports still wins. Bash and script nodes get 
 
 The ledger prevents lost state updates; it does not make an external review/comment and
 the state commit one transaction. Use resource admission to serialize work that must not
-repeat an external action. Retention is operator-run: `archon workflow cleanup <days>`
+repeat an external action. Retention is operator-run: `archon workflow cleanup --days <n> --yes`
 removes old history but retains each latest revision, including tombstones. Keeping the
 tombstone prevents a recreated document from reusing an old revision and accepting a stale write.
 
@@ -3775,7 +3777,7 @@ for it:
 - **It becomes a tracked environment with a lifecycle.** Each child worktree registers an
   isolation environment, so it appears in `archon isolation list` next to top-level run
   worktrees and is governed by the same `archon isolation cleanup [--merged]` and
-  `archon complete <branch>`. It is **not** removed when the child finishes: the branch
+  `archon isolation complete --branch <branch>`. It is **not** removed when the child finishes: the branch
   deliberately outlives the run so you can inspect or land it. Isolate many children and you
   accumulate many worktrees and branches to clean up.
 - **Resume reuses it, and fails if it is gone.** As long as the child's run row exists, a

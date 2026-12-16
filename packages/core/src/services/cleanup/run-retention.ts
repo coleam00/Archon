@@ -8,13 +8,10 @@
  * never start against half-removed files. Removal and its containment check are
  * `removeRunFiles`'s.
  */
-import type {
-  DeletedWorkflowRun,
-  IWorkflowStore,
-  RunFilesKeptReason,
-} from '@archon/workflows/store';
+import type { DeletedWorkflowRun, IWorkflowStore } from '@archon/workflows/store';
 import { loadRetentionDays } from '../../config/retention-config';
 import { getLog } from './log';
+import type { RetentionReport } from './reports';
 import {
   checkRemovable,
   locateRunFiles,
@@ -23,64 +20,7 @@ import {
   sourceEntriesFreedBy,
   sweepSourceStores,
 } from './run-files';
-import type { RemovePath, RunFileKind, RunPath } from './run-files';
-
-/**
- * Why a pass left a run's files: a store guard, a path of it that is a link the pass does
- * not follow (`containment`), or a database other Archon homes may share
- * (`runRetentionPass` decides that once per pass, and on such a database it replaces a
- * store guard's reason).
- */
-export type RetentionKeptReason = RunFilesKeptReason | 'outside_workspace' | 'shared_database';
-
-/**
- * Why a pass could not find an eligible run's files: no storage root can be built for it
- * (no trusted root, or an id that is not a run id).
- */
-export type RetentionUnlocatedReason = 'no_storage_root';
-
-export interface RetentionReport {
-  days: number;
-  /**
-   * False for a dry run: the bytes are what the pass would free, and nothing was removed. A
-   * dry run checks each path can be removed, so a path removal would refuse is in `failed`
-   * and its bytes are not counted.
-   */
-  applied: boolean;
-  /**
-   * Per project storage root, the runs whose files were (or would be) all removed, and the
-   * bytes removed, counting those of a run whose removal failed part way. `byKind` splits
-   * `bytes` by the kind of run file; the shared source store entries a pass frees are
-   * `source`.
-   */
-  projects: {
-    root: string;
-    runs: number;
-    bytes: number;
-    byKind: Record<RunFileKind, number>;
-    /**
-     * In a dry run, the shared source store entries the sweep of this project would free.
-     * An applied pass lists none: its sweep renames each entry aside before removing it.
-     */
-    sourceEntries: string[];
-  }[];
-  /** Runs past the window whose files stay, with why. */
-  kept: { runId: string; reason: RetentionKeptReason; detail?: string }[];
-  /**
-   * Paths that could not be checked, removed or measured, with the run and the error. A run
-   * with a failed path is not counted in `projects`; the run id stands in for a path that
-   * could not be built. A failure of a project's shared source store belongs to no one run.
-   */
-  failed: { runId?: string; path: string; error: string }[];
-  /** Runs whose files this pass could not find, with why; none of them is marked retired. */
-  unlocated: { runId: string; reason: RetentionUnlocatedReason }[];
-  /**
-   * Event rows of runs past the window that were (or would be) removed for good; a failure
-   * part way is in `failed` under the path `events`, with the rows removed before it here.
-   * The file store keeps every event: its logs are append-only.
-   */
-  events: { removed: number } | { kept: 'append_only_store' };
-}
+import type { RemovePath, RunPath } from './run-files';
 
 type RetentionStore = Pick<
   IWorkflowStore,
@@ -368,14 +308,16 @@ async function storeBytes(
 }
 
 /**
- * The unattended pass `archon serve` and `archon workflow wake --watch` run: the window
- * from `retention.days`, applied. Undefined when retention is off, without building the
- * store.
+ * A pass over the window from `retention.days`: the unattended one `archon serve` and
+ * `archon workflow wake --watch` run (`apply: true`), and the operator's `runRetireFiles`,
+ * which applies only on its confirmation. Undefined when retention is off, without building
+ * the store.
  */
 export async function runConfiguredRetention(
-  store: () => Promise<RetentionStore>
+  store: () => Promise<RetentionStore>,
+  { apply }: { apply: boolean }
 ): Promise<RetentionReport | undefined> {
   const days = await loadRetentionDays();
   if (days === false) return undefined;
-  return runRetentionPass(await store(), { days, apply: true });
+  return runRetentionPass(await store(), { days, apply });
 }

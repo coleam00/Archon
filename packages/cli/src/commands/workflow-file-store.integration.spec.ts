@@ -520,7 +520,7 @@ test('state commands use files, retain scope and CAS, and cleanup preserves late
     setSystemTime();
   }
   const before = await readdir(join(root, 'state'), { recursive: true });
-  const cleanup = await workflow(f, ['cleanup', '7']);
+  const cleanup = await workflow(f, ['cleanup'], { days: '7', yes: true });
   expect(cleanup, cleanup.output + cleanup.error).toMatchObject({ code: 0 });
   expect(cleanup.output).toContain('2 state revision');
   for (const name of ['old-live', 'old-deleted'])

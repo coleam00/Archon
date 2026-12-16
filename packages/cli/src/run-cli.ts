@@ -427,10 +427,6 @@ function requiresGitRepo(
   if (operationOf(operations.declarations, command, subcommand, values) !== undefined) return false;
   if (command !== 'workflow') return true;
   if (subcommand === 'attention' || subcommand === 'notice') return false;
-  // Run-file retention and the orphan listing cover the whole install and never read the
-  // working project.
-  if (subcommand === 'cleanup' && (values.retention === true || values.orphans === true))
-    return false;
   if (subcommand === 'result' && values['project-of'] !== undefined) return false;
   // A resume's detached owner (`cliContinueRun`) continues the run its id names, from the
   // run's own record; the operation it serves needs no working project either.
@@ -484,7 +480,7 @@ async function resolveRegisteredCwd(
       return await fail(
         ctx.json,
         'Error: Not in a git repository.\n' +
-          'Register this folder as a project: run with --folder, or use /register-project in chat.'
+          'Register this folder as a project: run with --folder, or register it with archon project add --path <dir> --folder.'
       );
     }
     return codebase?.kind === 'folder' ? codebase.default_cwd : (repoRoot ?? realCwd);
@@ -565,14 +561,8 @@ async function dispatchGatedCommand(
           return await workflowRoutes.runWorkflowWait(route);
         case 'runs':
           return await workflowRoutes.runWorkflowRuns(route);
-        case 'end-turn':
-          return await workflowRoutes.runWorkflowEndTurn(route);
         case 'attention':
           return await workflowRoutes.runWorkflowAttention(route);
-        case 'cleanup':
-          return await workflowRoutes.runWorkflowCleanup(route);
-        case 'reset-sessions':
-          return await workflowRoutes.runWorkflowResetSessions(route);
         case 'event':
           return await workflowRoutes.runWorkflowEvent(route);
         case 'notice':
@@ -593,8 +583,6 @@ async function dispatchGatedCommand(
       return await routes.runIsolation(ctx);
     case 'validate':
       return await routes.runValidate(ctx);
-    case 'complete':
-      return await routes.runComplete(ctx);
     case 'serve':
       return await routes.runServe(ctx);
     case 'doctor':

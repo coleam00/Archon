@@ -10,6 +10,7 @@ import { setPlatformPolicies } from '@archon/core/platforms/registry';
 import { registerHostProviders } from '@archon/core/providers/register-host-providers';
 import { defaultPlatformPolicies } from '@archon/adapters/platform-policies';
 import { registerWorkflowRunLaunchRoute } from '../routes/api.workflow-run-launch';
+import { routeStores } from '../services/route-stores';
 
 // The two host registrations the server makes at boot before any workflow is discovered.
 await registerHostProviders();
@@ -19,6 +20,7 @@ const workflow = process.argv[2];
 let dispatched = 0;
 const app = new OpenAPIHono();
 registerWorkflowRunLaunchRoute(app, {
+  store: routeStores().store,
   dispatchToOrchestrator: async () => {
     dispatched += 1;
     return { accepted: true, status: 'started', turnId: 'turn-1' };

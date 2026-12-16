@@ -533,7 +533,7 @@ A guard here must protect an action the node it lives in takes.
 - verifies the effect of something this node just did: exit 0 is not proof, and a
   forge can accept a write and silently not apply it; or
 - refuses to proceed on a question it asked and could not get an answer to, where
-  guessing is irreversible. `archon complete` blocking a branch delete it could not
+  guessing is irreversible. `archon isolation complete` blocking a branch delete it could not
   prove safe is the shape.
 
 **Cut** a guard when it re-asserts an invariant something else already established.

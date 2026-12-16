@@ -5,7 +5,9 @@
  */
 import { CHAT_PROJECT_ID_ARG } from '@archon/paths/workflow-scope';
 
-import { INVOKE_WORKFLOW_SCHEMA, REGISTER_PROJECT_SCHEMA } from './chat-tools';
+import { INVOKE_WORKFLOW_SCHEMA } from './chat-tools';
+import { operatorDeclarations } from '../operations/operator-declarations';
+import type { addProjectInputSchema } from '../operations/project-operations';
 import { resolveProjectAssistant } from '../config/project-assistant';
 import type { Codebase, Conversation } from '../types';
 import type { WorkflowDefinition } from '@archon/workflows/schemas/workflow';
@@ -232,11 +234,11 @@ ${!projectName && channel === 'cli' ? 'Before launching or managing runs, ask th
       prompt: exampleTask,
       inputs: '{"base_branch":"dev"}',
     } satisfies Record<keyof typeof INVOKE_WORKFLOW_SCHEMA.properties, string>;
+    const register = operatorDeclarations.projectAdd.name;
     const registerExample = {
-      name: 'my-new-app',
       path: `${workspaces}/user/my-new-app/source`,
-      folder: false,
-    } satisfies Record<keyof typeof REGISTER_PROJECT_SCHEMA.properties, string | boolean>;
+      name: 'my-new-app',
+    } satisfies Partial<Record<keyof typeof addProjectInputSchema.shape, string>>;
     return `${routingRules}
 
 ${projectSelection}
@@ -268,7 +270,7 @@ Response: "Adding dark mode would involve... [answer the question]. If you'd lik
 
 ## Project Setup
 
-When a user asks to register an existing local directory, call the \`register_project\` tool with ${REGISTER_PROJECT_SCHEMA.required.map(name => `\`${name}\``).join(' and ')}.
+When a user asks to register an existing local directory, call the \`${register}\` tool with \`path\`, the directory's absolute path, and \`name\` when the user names the project.
 Pass \`folder: true\` when the user wants Archon to run in place without managing git.
 A folder project may itself be a git repository. Git belongs to the user and agent.
 Without \`folder\`, a path registers its git repository's root, and a path in no git repository is refused; pass \`folder: true\` for it.
@@ -276,8 +278,10 @@ Without \`folder\`, a path registers its git repository's root, and a path in no
 When a user asks to clone a new repository:
 1. Following the path guidance below, choose an unoccupied source path under ${workspaces}/:
    git clone https://github.com/{owner}/{repo} "{unoccupied-source-path}"
-2. Register it by calling \`register_project\` with the project name and the path to \`source\`, e.g.
-   register_project(${REGISTER_PROJECT_SCHEMA.required.map(name => `${name}: "${registerExample[name]}"`).join(', ')})
+2. Register it by calling \`${register}\` with the path to \`source\` and the project name, e.g.
+   ${register}(${Object.entries(registerExample)
+     .map(([key, value]) => `${key}: "${value}"`)
+     .join(', ')})
 
 ${projectMaintenance}`;
   }
@@ -299,19 +303,17 @@ ${promptRules('message argument')}
 
 ## Project Setup
 
-Ask the user to submit an explicit command:
-   /register-project {project-name} "{path}"
+Registering a project needs an admin. Ask the user to register it, with Add Project in the Web UI or on the CLI:
+   archon project add --path "{absolute-path}" --name "{project-name}"
 For in-place execution without Archon-managed git:
-   /register-project --folder {project-name} "{path}"
+   archon project add --path "{absolute-path}" --name "{project-name}" --folder
 A folder project may itself be a git repository. Without --folder, a path registers its git repository's root, and a path in no git repository is refused; it needs --folder.
 Displaying a command does not execute it. After registration, ask the user to submit /setproject <name> in this conversation.
 
 When asked to clone a repository, choose an unoccupied source path following the guidance below:
    git clone https://github.com/{owner}/{repo} "{unoccupied-source-path}"
-Then ask the user to submit:
-   /register-project {project-name} {path-to-source}
-For example:
-   /register-project my-new-app ${workspaces}/user/my-new-app/source
+Then ask the user to register it, for example:
+   archon project add --path "${workspaces}/user/my-new-app/source" --name "my-new-app"
 
 ${projectMaintenance}`;
 }
@@ -415,6 +417,16 @@ ${codebaseId ? `Add \`--${CHAT_PROJECT_ID_ARG} ${JSON.stringify(codebaseId)}\` t
 When the user asks what's running, whether a run passed/failed, or to answer / resume / cancel a run, use these commands directly instead of invoking a workflow. The \`archon-cli\` skill has the full reference if it is loaded.`;
 }
 
+/**
+ * This conversation's id, which operations that act on a conversation take: the `scope` of
+ * the workflow sessions saved for it. Without it the assistant could reset only every scope.
+ */
+function formatConversationSection(conversationId: string): string {
+  return `## This Conversation
+
+This conversation's id is \`${conversationId}\`. It is the \`scope\` of the workflow sessions saved for this conversation: to make a workflow forget its earlier sessions here, reset them with this scope (the \`nodeSessionReset\` operation, or \`archon workflow reset-sessions --workflow <name> --scope ${conversationId}\`). Reset every scope only when the user asks for every conversation.`;
+}
+
 /** Build cacheable chat context with the selected launch and run-management transport. */
 export async function buildOrchestratorSystemAppend(
   conversation: Conversation,
@@ -429,7 +441,8 @@ export async function buildOrchestratorSystemAppend(
   const prompt = await (scopedCodebase
     ? buildProjectScopedPrompt(scopedCodebase, codebases, workflows, channel)
     : buildOrchestratorPrompt(codebases, workflows, channel));
+  const conversationSection = formatConversationSection(conversation.id);
   return scopedCodebase && channel === 'cli'
-    ? `${prompt}\n\n${buildRunManagementSection(scopedCodebase.id)}`
-    : prompt;
+    ? `${prompt}\n\n${buildRunManagementSection(scopedCodebase.id)}\n\n${conversationSection}`
+    : `${prompt}\n\n${conversationSection}`;
 }

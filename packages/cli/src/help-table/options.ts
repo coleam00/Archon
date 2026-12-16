@@ -85,7 +85,7 @@ export const orderedFlags: FlagHelp[] = [
   {
     spec: '--folder',
     description:
-      'Register the target directory (the project add path, else the current directory), with or without git, as a folder project; workflow run runs in place',
+      'Register the directory (for project add, its --path; for workflow run, the current directory),\nwith or without git, as a folder project; workflow run runs in place',
     owners: [
       { command: 'workflow', subcommand: 'run' },
       { command: 'project', subcommand: 'add' },
@@ -318,9 +318,8 @@ export const orderedFlags: FlagHelp[] = [
   },
   {
     spec: '--force',
-    description:
-      "For 'setup': overwrite existing values instead of merging\nFor 'complete': remove even when safety checks block it",
-    owners: [{ command: 'setup' }, { command: 'complete' }],
+    description: "For 'setup': overwrite existing values instead of merging",
+    owners: [{ command: 'setup' }],
   },
 ];
 
