@@ -268,15 +268,18 @@ Returns the active isolation environments (worktrees and containers) associated 
 | GET | `/api/isolation/list` | List every project's active worktrees and the container environments. Changes nothing: a record whose worktree directory is gone is listed as it is. 200 with `{ projects, totalEnvironments, containers }`, the result `archon isolation list --json` prints |
 | POST | `/api/isolation/cleanup-stale` | Remove eligible worktrees inactive for `days` or more and containers created that long ago, from `{ days }` (a whole number, `0` or more), project by project. 200 with `{ days, projects, totals }`, the result `archon isolation cleanup --days <n> --json` prints, also when some removals or a project failed. A project whose checkout is gone is not checked: its worktree records are kept and listed in `repositoryGone`, with the `reason` and the `release` call (`isolationCleanupMerged` with `{ releaseGone: true }`) that releases them. 403 `not_permitted` unless the caller is the operator or an admin; nothing is removed |
 | POST | `/api/isolation/cleanup-merged` | Remove merged worktrees, and ended runs' worktrees whose commits are all on the remote, from `{ includeClosed?, releaseGone? }`, both false by default, across every project. 200 with `{ projects, totals }`, the result `archon isolation cleanup --merged --json` prints, also when a project failed; a project whose checkout is gone is released only with `releaseGone: true`, and otherwise reported with the `reason` and that `release` call. 403 `not_permitted` unless the caller is the operator or an admin; nothing is removed |
+| POST | `/api/isolation/complete` | Remove one branch's worktree and local branch, keeping its remote branch, from `{ branch, force? }` (`force` is `true` or absent). The branch is looked up among every project's active environments. 200 with `{ branch, codebaseId, workingPath, branchDeleted, warnings, notes }`, the result `archon isolation complete --json` prints. 409 `completion_blocked` with `blockers` (each a `reason` and `message`) when the completion checks or a holder keep it, which `force: true` overrides; 404 `unknown_branch`; 409 `branch_ambiguous`; 400 `not_a_worktree`; 409 `not_removable` (an unregistered platform, or a worktree whose ownership cannot be proved, kept for inspection), which `force` does not override; 500 `removal_incomplete` when Git left part of the checkout behind, saying what was already done. 403 `not_permitted` unless the caller is the operator or an admin; nothing is removed |
 
-These are the operations `archon isolation list`, `isolation cleanup --days <n>` and
-`isolation cleanup --merged` call ([fields](/reference/cli/#isolation-cleanup)). They refuse
-a query or body their schema does not take, with 400 and
-`{ error, refusal: { code: "input_invalid", message } }`. The two cleanups also refuse a
-caller who is neither the operator nor an admin, with 403 and
+These are the operations `archon isolation list`, `isolation cleanup --days <n>`,
+`isolation cleanup --merged` and `isolation complete` call
+([fields](/reference/cli/#isolation-cleanup)). They refuse a query or body their schema does
+not take, with 400 and `{ error, refusal: { code: "input_invalid", message } }`. The two
+cleanups and completion also refuse a caller who is neither the operator nor an admin, with
+403 and
 `{ error, refusal: { code: "not_permitted", message } }`, before anything is removed; listing
-is open to any caller ([Security](/reference/security/#who-can-use-each-operator-operation)). What could not be cleaned is
-reported in the result. A file-store install answers 500: only the database store keeps
+is open to any caller ([Security](/reference/security/#who-can-use-each-operator-operation)). A cleanup reports what it
+could not clean in its result; completion names one branch, so it refuses with the codes
+above. A file-store install answers 500: only the database store keeps
 isolation records.
 
 ---

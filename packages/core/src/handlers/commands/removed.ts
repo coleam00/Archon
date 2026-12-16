@@ -47,7 +47,7 @@ export const REMOVED_CHAT_COMMANDS: readonly RemovedCommand[] = [
       'archon isolation list',
       'archon isolation cleanup --days <n>',
       'archon isolation cleanup --merged',
-      'archon complete <branch>',
+      'archon isolation complete --branch <branch>',
     ],
   },
 ];

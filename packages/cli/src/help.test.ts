@@ -860,9 +860,10 @@ Commands:
                              Remove eligible worktrees inactive for n+ days, and containers created n+ days ago
   isolation cleanup --merged [--include-closed] [--release-gone] [--data-file <path|->] [--json]
                              Remove merged worktrees, and ended runs' worktrees whose commits are all on the remote
+  isolation complete --branch <name> [--force] [--data-file <path|->] [--json]
+                             Remove a branch's worktree and local branch; keep its remote branch
   isolation cleanup schedule install|remove|status
                              Manage the OS timer that runs the merged cleanup
-  complete <branch> [...]    Remove worktree and local branch; retain remote branch
   serve                      Start the web UI server (binary installs download server and UI on first run)
   skill add [path]           Add archon-cli into .claude/skills and .agents/skills
   provider add <id...>       Add maintained providers matching this Archon release (connects your agent CLI or SDK)
@@ -966,7 +967,6 @@ Options:
   --download-only            Download server and web UI without starting the server
   --no-wake                  For 'serve': continue no paused runs and record no waker pass; another waker continues them
   --force                    For 'setup': overwrite existing values instead of merging
-                             For 'complete': remove even when safety checks block it
 
 Examples:
   archon chat "What does the orchestrator do?"
