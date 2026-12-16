@@ -1442,6 +1442,7 @@
       "listCodebases",
       "removeUnregisteredCheckout",
       "renameCodebase",
+      "repairCodebaseRegistration",
       "updateCodebase",
       "updateCodebaseCommands"
     ],

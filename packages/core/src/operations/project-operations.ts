@@ -274,10 +274,10 @@ export const addProjectInputSchema = z
     name: z.string().trim().min(1).max(255).optional(),
   })
   .refine(input => (input.url === undefined) !== (input.path === undefined), {
-    message: 'Give url or path, not both',
+    message: 'Give exactly one of url (--url) or path (--path)',
   })
   .refine(input => input.url === undefined || (input.folder === undefined && !input.name), {
-    message: 'folder and name apply only to path',
+    message: 'folder (--folder) and name (--name) apply only to path (--path)',
   });
 
 export const addProjectResultSchema = z.object({

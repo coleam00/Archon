@@ -4,6 +4,7 @@
  * registered through the `projectAdd` operation.
  */
 import { existsSync } from 'fs';
+import { isAbsolute } from 'node:path';
 import { canonicalPath } from '@archon/paths/canonical-path';
 import type { IPlatformAdapter, Conversation } from '../types';
 import * as db from '../db/conversations';
@@ -15,6 +16,8 @@ import { operatorDeclarations } from '../operations/operator-declarations';
 import { adminMay, UserLookupFailedError, type RunActor } from '../operations/run-authorization';
 import * as userDb from '../db/users';
 import { safeDeactivateSession } from '../state/session-transitions';
+import { decideLocalProject } from '../handlers/register-local-project';
+import { toError } from '../utils/error';
 import { getLog } from './agent-log';
 import { parseSlashCommand } from '../utils/command-args';
 import { resolveProjectReference } from '../services/project-reference';
@@ -66,6 +69,7 @@ export async function handleUpdateProject(message: string): Promise<string> {
       '/update-project <id> <new-path>'
     );
   const codebase = reference.project;
+  if (!isAbsolute(codebase.stored_default_cwd)) return repairLegacyRegistration(codebase, newPath);
 
   try {
     await codebaseDb.updateCodebase(codebase, { default_cwd: newPath });
@@ -84,6 +88,45 @@ export async function handleUpdateProject(message: string): Promise<string> {
     'project.update_completed'
   );
   return `Project "${codebase.name}" updated.\nOld path: ${codebase.stored_default_cwd}\nNew path: ${newPath}`;
+}
+
+/**
+ * Re-root a row an older version stored with a relative path, keeping its kind. The
+ * destination goes through registration's own decision, so a repair never puts a second
+ * project on a checkout another project already holds, and the write refuses a path that
+ * would move the project's Archon storage or worktrees.
+ */
+async function repairLegacyRegistration(
+  codebase: codebaseDb.CodebaseRegistration,
+  path: string
+): Promise<string> {
+  const { name } = codebase;
+  try {
+    const decision = await decideLocalProject(codebaseDb, path, {
+      folder: codebase.kind === 'folder',
+      mode: 'write',
+    });
+    if (decision.kind === 'not_a_repository')
+      return `Not a git repository: ${decision.path}. "${name}" is a repository project; nothing was changed.`;
+    if (decision.kind === 'held')
+      return (
+        `Project "${decision.codebase.name}" already holds ${decision.codebase.default_cwd}, so "${name}" was not moved there. ` +
+        `Remove one of the two projects, or point "${name}" at a path no project holds.`
+      );
+    const { target } = decision;
+    await codebaseDb.repairCodebaseRegistration(codebase.id, {
+      default_cwd: target.path,
+      kind: target.kind,
+    });
+    getLog().info(
+      { name, oldPath: codebase.stored_default_cwd, newPath: target.path, id: codebase.id },
+      'project.repair_completed'
+    );
+    return `Project "${name}" repaired.\nOld path: ${codebase.stored_default_cwd}\nNew path: ${target.path}`;
+  } catch (error) {
+    getLog().warn({ err: toError(error), codebaseId: codebase.id, path }, 'project.repair_failed');
+    return `Could not repair "${name}": ${toError(error).message}`;
+  }
 }
 
 /**

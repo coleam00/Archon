@@ -303,6 +303,37 @@ export async function updateCodebase(
   }
 }
 
+/**
+ * Re-root a row an older version stored with a relative `default_cwd`, keeping its ID and
+ * history. Refused, with nothing written, when the replacement would move the project's
+ * Archon storage or worktrees.
+ */
+export async function repairCodebaseRegistration(
+  id: string,
+  replacement: Pick<Codebase, 'default_cwd' | 'kind'>
+): Promise<void> {
+  const result = await pool.query<Codebase>('SELECT * FROM remote_agent_codebases WHERE id = $1', [
+    id,
+  ]);
+  const current = result.rows[0];
+  if (!current) throw new CodebaseNotFoundError(id);
+  assertAbsoluteDefaultCwd(replacement.default_cwd, current.name);
+  const currentPaths = await getProjectLocations(current);
+  const replacementPaths = await getProjectLocations({ ...current, ...replacement });
+  const moved = currentPaths.findIndex((path, i) => path !== replacementPaths[i]);
+  if (moved !== -1 || currentPaths.length !== replacementPaths.length) {
+    throw new Error(
+      `Repairing "${current.name}" would move its Archon storage (worktrees, state, logs, artifacts). ` +
+        'Nothing was changed; use a replacement path and kind that keep the same storage location.'
+    );
+  }
+  const updated = await pool.query(
+    `UPDATE remote_agent_codebases SET default_cwd = $1, kind = $2, updated_at = ${getDialect().now()} WHERE id = $3`,
+    [replacement.default_cwd, replacement.kind, id]
+  );
+  if ((updated.rowCount ?? 0) === 0) throw new CodebaseNotFoundError(id);
+}
+
 export class CodebaseNameTakenError extends Error {
   constructor(public codebaseName: string) {
     super(`A project named "${codebaseName}" is already registered`);

@@ -4790,12 +4790,11 @@ When using `--branch`, workflows run inside the worktree directory.
 > **Commands and workflows load from the working directory at runtime.** The CLI reads directly from disk, including uncommitted changes. The server uses the registered project's saved checkout path, including an existing local checkout or a subdirectory of it. A new webhook registration creates a managed clone at `~/.archon/workspaces/owner/repo/source/`, or at a suffixed path such as `owner/repo-2/source/` when that project name is taken; commit and push edits from another checkout so that clone can receive them when it syncs. Existing-registration webhook readiness skips sync to preserve local changes. Worktree runs use files in their worktree.
 
 Legacy registrations with a relative stored project path fail with a project-named
-error. Repoint it in Archon chat with
+error. Repair it in Archon chat with
 `/update-project "project-name" /absolute/path/to/project`; changing the CLI's
-working directory does not repair the stored path. `/update-project` writes the
-path as given, without registration's checks, so point it at the project's own
-checkout: another path can move the project's storage and worktrees. The
-project keeps its identity and history. See
+working directory does not repair the stored path. Repair refuses a replacement
+path that another project holds or that would move managed storage or worktrees.
+A successful repair preserves the existing project's identity and history. See
 [Stored project path is relative](/reference/troubleshooting/#stored-project-path-is-relative)
 for recovery details.
 

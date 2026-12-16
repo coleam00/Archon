@@ -23,6 +23,7 @@ import {
   mockGetConversationByPlatformId,
   mockGetOrCreateConversation,
   mockListCodebases,
+  mockRepairCodebaseRegistration,
   mockUpdateCodebase,
   mockSelectConversationProject,
   mockUpdateConversation,
@@ -647,7 +648,7 @@ describe('handleMessage — project removal and legacy registrations', () => {
     }
   });
 
-  test('update and removal remain available for legacy registrations', async () => {
+  test('a legacy registration is repaired by update and still removable', async () => {
     mockListCodebases.mockResolvedValue([
       { ...makeNamedCodebase('my-app'), default_cwd: 'projects/repo' },
     ]);
@@ -656,12 +657,12 @@ describe('handleMessage — project removal and legacy registrations', () => {
       operatorDeps: unusedOperatorDeps,
       actor: operator,
     });
-    expect(mockUpdateCodebase).toHaveBeenCalledWith(
-      expect.objectContaining({ id: 'id-my-app', name: 'my-app' }),
-      {
-        default_cwd: await canonicalPath('/'),
-      }
-    );
+    // A legacy row is repaired through registration's decision, keeping its kind.
+    expect(mockRepairCodebaseRegistration).toHaveBeenCalledWith('id-my-app', {
+      default_cwd: await canonicalPath('/'),
+      kind: 'repo',
+    });
+    expect(mockUpdateCodebase).not.toHaveBeenCalled();
     mockDeleteCodebase.mockClear();
     await handleMessage(platform, 'conv-1', '/remove-project my-app', {
       operatorDeps: unusedOperatorDeps,

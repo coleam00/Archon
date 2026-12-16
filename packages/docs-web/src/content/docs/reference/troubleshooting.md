@@ -521,9 +521,11 @@ In Archon chat, supply the project's actual absolute path:
 /update-project "my-project" /absolute/path/to/project
 ```
 
-This keeps the registration's ID, kind, settings, and history, and writes the path as
-given: it does not apply registration's checks. Point it at the project's own checkout
-(a repository's root, or the folder itself); another path can move Archon storage or
-worktrees, including cross-run state and repo-local worktrees configured with
-`worktree.path`.
+For a legacy relative path, the repair decides the replacement the way a new
+registration would, keeping the project's kind: a path inside a git repository as the
+repository at its root, and a path in no repository is refused for a repository
+project. It refuses a path another project already holds, and a path that would move
+Archon storage or worktrees, including cross-run state and repo-local worktrees
+configured with `worktree.path`; nothing is changed. A successful repair preserves the
+registration's ID, settings, and history.
 Archon does not guess a replacement or rewrite legacy rows automatically.

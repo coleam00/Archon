@@ -70,6 +70,9 @@ export const mockCreateCodebase = mock<typeof CodebaseDb.createCodebase>(() =>
     updated_at: new Date(),
   })
 );
+export const mockRepairCodebaseRegistration = mock<typeof CodebaseDb.repairCodebaseRegistration>(
+  () => Promise.resolve()
+);
 export const mockUpdateCodebase = mock<typeof CodebaseDb.updateCodebase>(() => Promise.resolve());
 export const mockDeleteCodebase = mock<typeof CodebaseDb.deleteCodebase>(() => Promise.resolve());
 export class MockCodebaseNotFoundError extends Error {
