@@ -42,7 +42,6 @@ import type * as IsolationEnvironmentDb from '../../db/isolation-environments';
 import type * as SessionDb from '../../db/sessions';
 import type * as WorkflowDb from '../../db/workflows';
 import type * as WorkflowEventDb from '../../db/workflow-events';
-import type * as WorkflowNodeSessionDb from '../../db/workflow-node-sessions';
 import { DetachedRunOwnerUnavailableError as RealDetachedRunOwnerUnavailableError } from '../../services/run-owner-stop';
 
 export const operator: RunActor = { kind: 'operator' };
@@ -319,15 +318,11 @@ mock.module('../../db/workflow-events', () => ({
   createWorkflowEvent: mockCreateWorkflowEvent,
 }));
 
-// Mock the node-session DB layer so /workflow reset-sessions exercises the real
-// operation (resetWorkflowNodeSessions) without touching a database. Safe from
+// Mock the node-session DB layer so nothing the handlers load opens a database. Safe from
 // mock.module pollution because command-handler.test.ts runs as its own isolated
 // `bun test` invocation (declared by @archon-test-isolated).
-export const mockDeleteWorkflowNodeSessions = mock<
-  typeof WorkflowNodeSessionDb.deleteWorkflowNodeSessions
->(() => Promise.resolve({ deleted: 0 }));
 mock.module('../../db/workflow-node-sessions', () => ({
-  deleteWorkflowNodeSessions: mockDeleteWorkflowNodeSessions,
+  deleteWorkflowNodeSessions: mock(() => Promise.resolve({ deleted: 0 })),
   listWorkflowNodeSessions: mock(() => Promise.resolve([])),
   upsertWorkflowNodeSession: mock(() => Promise.resolve()),
 }));
@@ -544,7 +539,6 @@ export function clearAllMocks(): void {
   mockFailWorkflowRun.mockClear();
   mockUpdateWorkflowRun.mockClear();
   mockCreateWorkflowEvent.mockClear();
-  mockDeleteWorkflowNodeSessions.mockClear();
   // Isolation mocks
   mockIsolationCreate.mockClear();
   mockIsolationDestroy.mockClear();

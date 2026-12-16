@@ -48,7 +48,6 @@ import { registerProjectForgeRoute } from './api.project-forge';
 import { registerProviderKeyRoutes } from './api.provider-keys';
 import { registerProviderRoutes } from './api.providers';
 import { registerAttentionStreamRoute, registerRunAttentionRoutes } from './api.run-attention';
-import { registerRunCleanupRoutes, registerRunControlRoutes } from './api.run-control';
 import { registerUserAiPrefsRoutes } from './api.user-ai-prefs';
 import { registerWebPushRoutes } from './api.web-push';
 import { registerWorkflowRunLaunchRoute } from './api.workflow-run-launch';
@@ -165,8 +164,6 @@ export function registerApiRoutes(
   registerAttentionStreamRoute(app, stores.watchAttention);
   registerDashboardRunsRoute(app, stores);
   registerConversationProcessingRoute(app, { lockManager });
-  registerRunControlRoutes(app, stores);
-  registerRunCleanupRoutes(app);
   registerWorkflowRunReadRoutes(app, stores);
   registerMetricsRoute(app, stores.store);
   registerMetricViewsRoute(app, {

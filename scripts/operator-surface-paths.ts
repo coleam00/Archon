@@ -50,8 +50,6 @@ export type OperatorSurfacePath = (
 const INSTALL_CONFIG = { outOfScope: 'install-config' } as const;
 const CHAT_TRANSPORT = { outOfScope: 'chat-transport' } as const;
 const READS = { outOfScope: 'reads' } as const;
-/** #7805: ending a stalled turn and resetting node sessions move onto the table. */
-const RUN_TURN_AND_SESSIONS = { leftover: 7805 } as const;
 /** #7807: registering and renaming a project move onto the table. */
 const PROJECT_REGISTER_RENAME = { leftover: 7807 } as const;
 /** #7808: starting a run moves onto the table, on every surface. */
@@ -79,8 +77,6 @@ export const operatorSurfacePaths: readonly OperatorSurfacePath[] = [
   { kind: 'writer', name: 'addMessage', reason: CHAT_TRANSPORT },
   // Resolving who a Web request comes from creates their user on first sight.
   { kind: 'writer', name: 'findOrCreateWebUser', reason: { outOfScope: 'internal-engine' } },
-  { kind: 'writer', name: 'requestEndTurn', reason: RUN_TURN_AND_SESSIONS },
-  { kind: 'writer', name: 'resetWorkflowNodeSessions', reason: RUN_TURN_AND_SESSIONS },
   { kind: 'writer', name: 'setUserTiers', reason: INSTALL_CONFIG },
   { kind: 'writer', name: 'setUserAliases', reason: INSTALL_CONFIG },
   { kind: 'writer', name: 'setUserDefault', reason: INSTALL_CONFIG },
@@ -105,12 +101,6 @@ export const operatorSurfacePaths: readonly OperatorSurfacePath[] = [
   { kind: 'web', method: 'put', path: '/api/codebases/{id}/env', reason: INSTALL_CONFIG },
   { kind: 'web', method: 'delete', path: '/api/codebases/{id}/env/{key}', reason: INSTALL_CONFIG },
   { kind: 'web', method: 'post', path: '/api/workflows/{name}/run', reason: RUN_START },
-  {
-    kind: 'web',
-    method: 'post',
-    path: '/api/workflows/runs/{runId}/end-turn',
-    reason: RUN_TURN_AND_SESSIONS,
-  },
   { kind: 'web', method: 'post', path: '/api/auth/github/device/start', reason: INSTALL_CONFIG },
   { kind: 'web', method: 'post', path: '/api/auth/github/device/poll', reason: INSTALL_CONFIG },
   { kind: 'web', method: 'delete', path: '/api/auth/github', reason: INSTALL_CONFIG },

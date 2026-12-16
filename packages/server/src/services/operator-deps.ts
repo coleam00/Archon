@@ -20,6 +20,7 @@ import {
 import { createWorkflowDeps, createWorkflowStore } from '@archon/core/workflows/store-adapter';
 import { defaultTriggerHost } from '@archon/core/workflows/trigger-host';
 import type { WebAdapter } from '../adapters/web';
+import { installHasDistinctUsers } from '../auth';
 import { serverContinueRun, type WorkflowResumePlatforms } from './workflow-resume-service';
 
 export interface ServerOperatorHost {
@@ -64,6 +65,12 @@ export function serverOperatorDeps(host: ServerOperatorHost): OperatorDeps {
       }
     ),
     runTargets: { store, codebases: records.codebases },
+    endTurns: { store },
+    nodeSessions: {
+      store,
+      getConversation: id => records.conversations.getConversationById(id),
+      distinctUsers: () => installHasDistinctUsers(),
+    },
     continueRun: serverContinueRun(host.platforms, host.webAdapter),
     // Reported, not run here: the scheduler admits a signalled wait as due on its next tick,
     // so the request does not wait for the run.

@@ -27,9 +27,6 @@ import * as userDb from '@archon/core/db/users';
 import * as userAiPrefs from '@archon/core/db/user-ai-prefs-store';
 import { deleteWebPushSubscription } from '@archon/core/db/web-push-subscriptions';
 import { registerLocalProject } from '@archon/core/handlers/register-local-project';
-import { requestEndTurn } from '@archon/core/operations/end-turn';
-import { createSqlWorkflowOperations } from '@archon/core/workflows/sql-host';
-import { createWorkflowStore } from '@archon/core/workflows/store-adapter';
 import { subscribeWebPush } from './web-push';
 
 // Each writer calls through at call time, so a test's module mock of what it wraps applies.
@@ -57,11 +54,6 @@ export const routeWriters = {
   /** The user a Web identity names, created on its first request. */
   findOrCreateWebUser: (id: string, displayName?: string) =>
     userDb.findOrCreateUserByPlatformIdentity('web', id, displayName),
-  requestEndTurn: (runId: string, stalls: Parameters<typeof requestEndTurn>[2]) =>
-    requestEndTurn(createWorkflowStore(), runId, stalls),
-  resetWorkflowNodeSessions: (
-    ...args: Parameters<ReturnType<typeof createSqlWorkflowOperations>['resetWorkflowNodeSessions']>
-  ) => createSqlWorkflowOperations().resetWorkflowNodeSessions(...args),
   setUserTiers: (...args: Parameters<typeof userAiPrefs.setUserTiers>) =>
     userAiPrefs.setUserTiers(...args),
   setUserAliases: (...args: Parameters<typeof userAiPrefs.setUserAliases>) =>

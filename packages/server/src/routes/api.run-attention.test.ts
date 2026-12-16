@@ -131,7 +131,7 @@ describe('the attention queue over HTTP', () => {
     ]);
     expect(body.runs).toEqual([]);
     expect(body.lines[body.items[0]?.ref ?? '']?.join('\n')).toContain(
-      'archon workflow end-turn run-stalled'
+      'archon workflow end-turn --run run-stalled'
     );
     // The list's refusal comes from the one "may answer" rule: a stall takes no answer, for
     // anyone, before any run's permission is asked.
