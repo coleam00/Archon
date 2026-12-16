@@ -19,8 +19,9 @@ If `doctor` is green, the install works: skip to the skills and the forge plugin
 person needs them, else to Config files. Only set up what is actually broken. To
 move a working install to a newer release, read "Update Archon" below.
 
-The first run in a checkout Archon has not seen registers the project before it
-starts; `archon project add --path .` registers it ahead of time.
+A run starts only in a registered project. Register a checkout once with
+`archon project add --path <dir>` (add `--folder` for a non-git folder), then pass the
+name, id or key `archon project list` shows as `--project`.
 To set up the SDLC pack on a project, read `../operate/queues.md` ("Setting up the
 pack"): it points at the pack README's setup guide, which is the source of truth.
 

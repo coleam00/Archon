@@ -52,7 +52,7 @@ The overlay's upper layer **is** the diff by overlayfs construction, so computin
 
 ```bash
 # Register the folder once, then run in a container
-bun run cli project add --path /path/to/ops-root --folder
+bun run cli project add --path /path/to/ops-root --folder --name ops-root
 bun run cli workflow run --workflow my-workflow --project ops-root --container --message "reorganize the invoices"
 ```
 

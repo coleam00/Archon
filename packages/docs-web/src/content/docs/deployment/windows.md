@@ -64,7 +64,7 @@ WSL2 provides a full Linux environment that runs seamlessly on Windows.
 
 WSL2 can access your Windows files at `/mnt/c/` (for C: drive). Register a project there once, then start runs in it by name:
 ```bash
-archon project add --path /mnt/c/Users/YourName/Projects/my-repo
+archon project add --path /mnt/c/Users/YourName/Projects/my-repo --name my-repo
 archon workflow run --workflow archon-investigate --project my-repo --message "Why does the build fail on Windows?"
 ```
 

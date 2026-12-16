@@ -288,7 +288,10 @@ archon workflow test build-change
 
 The brief is the input the whole run is measured against. A vague brief gets a confident plan for a change you didn't want. State the problem, why it matters, the outcome you want, what must not change, and how you will know it is done; see [The input is the contract](/getting-started/quick-start/#the-input-is-the-contract).
 
+Register the repository as a project once, if you have not, then start the run:
+
 ```bash
+archon project add --path . --name my-app
 archon workflow run --workflow build-change --project my-app --branch feat/version-flag --input test_command="npm test" --message "$(cat <<'BRIEF'
 Problem: the CLI has no way to print its version, so bug reports never say
 which release they were filed against.
@@ -302,7 +305,7 @@ BRIEF
 )"
 ```
 
-The run works in its own git worktree on the branch `feat/version-flag`, so its edits stay out of your checkout. `my-app` is the project you registered with `archon project add --path .`. The CLI follows the run. After `plan` finishes, the run waits at the gate: the CLI prints `Run <run-id> needs attention:` with the gate's question and the commands that answer it, and exits 0. Read the plan and answer:
+The run works in its own git worktree on the branch `feat/version-flag`, so its edits stay out of your checkout. The CLI follows the run. After `plan` finishes, the run waits at the gate: the CLI prints `Run <run-id> needs attention:` with the gate's question and the commands that answer it, and exits 0. Read the plan and answer:
 
 ```bash
 archon workflow attention                       # paused runs that need you, with their refs

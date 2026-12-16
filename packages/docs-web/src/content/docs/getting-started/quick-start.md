@@ -47,7 +47,7 @@ In any git repository, register it as a project once, then start a run in it:
 
 ```bash
 cd your-project
-archon project add --path .     # registers the repository as project 'your-project'
+archon project add --path . --name your-project
 archon workflow list
 archon workflow run --workflow archon-investigate --project your-project --message "Why does the login test fail?"
 ```

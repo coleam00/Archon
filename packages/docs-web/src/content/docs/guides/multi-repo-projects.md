@@ -17,7 +17,7 @@ Register the multi-repo root as a folder project once, then start runs in it by 
 
 ```bash
 # ~/platform contains auth-service/, billing-service/, ... — with or without git at the root
-archon project add --path ~/platform --folder     # registers folder project "platform"
+archon project add --path ~/platform --folder --name platform     # a folder project
 archon workflow run --workflow archon-investigate --project platform --message "How do these services call each other?"
 ```
 
@@ -40,7 +40,7 @@ You can also register from chat (the `projectAdd` tool with `folder: true`) or t
 Folder projects intentionally run in the live checkout — `--branch` and `--from` are rejected. If you want Archon-managed **worktree isolation** for a single service (an isolated branch per run, auto PR flow), register that service repo as its **own** project:
 
 ```bash
-archon project add --path ~/platform/auth-service      # a real git repo: a normal repo project
+archon project add --path ~/platform/auth-service --name auth-service      # a real git repo: a normal repo project
 archon workflow run --workflow archon-implement --project auth-service --branch fix-auth --message "Fix the token refresh bug"
 # → isolated worktree + branch
 ```
