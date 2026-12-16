@@ -2725,6 +2725,7 @@ declare module 'archon:script' {
       readonly setBy: string;
       readonly setAt: string;
       readonly reason: string | null;
+      readonly setId: string | null;
     }>;
     readonly held: ReadonlyArray<{
       readonly receiptId: string;
@@ -3846,6 +3847,7 @@ declare module 'archon:script' {
         readonly setBy: string;
         readonly setAt: string;
         readonly reason: string | null;
+        readonly setId: string | null;
       }>;
       readonly held: ReadonlyArray<{
         readonly receiptId: string;

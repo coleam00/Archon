@@ -13337,6 +13337,7 @@ export interface components {
             /** Format: date-time */
             setAt: string;
             reason: string | null;
+            setId: string | null;
           }[];
         }
       | {
@@ -13497,6 +13498,7 @@ export interface components {
                     /** Format: date-time */
                     setAt: string;
                     reason: string | null;
+                    setId: string | null;
                   }[];
                 }
               | {
@@ -16040,6 +16042,7 @@ export interface components {
         /** Format: date-time */
         setAt: string;
         reason: string | null;
+        setId: string | null;
       };
       alreadySet: boolean;
     };
@@ -16146,6 +16149,7 @@ export interface components {
           /** Format: date-time */
           setAt: string;
           reason: string | null;
+          setId: string | null;
         };
       }[];
       alreadySet: boolean;
@@ -16179,6 +16183,7 @@ export interface components {
               /** Format: date-time */
               setAt: string;
               reason: string | null;
+              setId: string | null;
             }[];
             receiptId: string;
             bindingId: string;
@@ -16217,6 +16222,7 @@ export interface components {
               /** Format: date-time */
               setAt: string;
               reason: string | null;
+              setId: string | null;
             }[];
             requestId: string;
             hostId: string;
@@ -16269,6 +16275,7 @@ export interface components {
             /** Format: date-time */
             setAt: string;
             reason: string | null;
+            setId: string | null;
           };
           allows: {
             target:
@@ -16317,6 +16324,7 @@ export interface components {
               /** Format: date-time */
               setAt: string;
               reason: string | null;
+              setId: string | null;
             };
           }[];
           stillHeld: (
@@ -16349,6 +16357,7 @@ export interface components {
                   /** Format: date-time */
                   setAt: string;
                   reason: string | null;
+                  setId: string | null;
                 }[];
                 receiptId: string;
                 bindingId: string;
@@ -16387,6 +16396,7 @@ export interface components {
                   /** Format: date-time */
                   setAt: string;
                   reason: string | null;
+                  setId: string | null;
                 }[];
                 requestId: string;
                 hostId: string;
@@ -16453,6 +16463,7 @@ export interface components {
               /** Format: date-time */
               setAt: string;
               reason: string | null;
+              setId: string | null;
             };
           }[];
           stillHeld: (
@@ -16485,6 +16496,7 @@ export interface components {
                   /** Format: date-time */
                   setAt: string;
                   reason: string | null;
+                  setId: string | null;
                 }[];
                 receiptId: string;
                 bindingId: string;
@@ -16523,6 +16535,7 @@ export interface components {
                   /** Format: date-time */
                   setAt: string;
                   reason: string | null;
+                  setId: string | null;
                 }[];
                 requestId: string;
                 hostId: string;
@@ -16543,6 +16556,8 @@ export interface components {
       project?: string;
       /** @description With project: the item in it, and the items part_of it */
       item?: string;
+      /** @description Withdraw only the scope's hold, and only while its setId is this one */
+      setId?: string;
     };
     HoldListResult: {
       holds: {
@@ -16571,6 +16586,7 @@ export interface components {
         /** Format: date-time */
         setAt: string;
         reason: string | null;
+        setId: string | null;
       }[];
       allows: {
         target:
@@ -16619,6 +16635,7 @@ export interface components {
           /** Format: date-time */
           setAt: string;
           reason: string | null;
+          setId: string | null;
         };
       }[];
     };
@@ -17053,6 +17070,7 @@ export interface components {
         /** Format: date-time */
         setAt: string;
         reason: string | null;
+        setId: string | null;
       }[];
       held: {
         receiptId: string;
@@ -17835,6 +17853,7 @@ export interface components {
         /** Format: date-time */
         setAt: string;
         reason: string | null;
+        setId: string | null;
       }[];
       held: {
         receiptId: string;

@@ -72,7 +72,7 @@ export const holdRefusalSchema = z.discriminatedUnion('code', [
   z.object({ code: z.literal('held'), message }),
   /** An allow on a scope no broader hold keeps. */
   z.object({ code: z.literal('not_held'), message }),
-  /** A withdrawal of a scope that has no hold and no allow. */
+  /** A withdrawal of a scope that has no hold and no allow, or whose hold is not the set named. */
   z.object({ code: z.literal('nothing_to_withdraw'), message }),
   inputInvalidRefusalSchema,
 ]);
@@ -303,7 +303,15 @@ const holdAllow = operation(operatorDeclarations.holdAllow, {
 });
 
 export const withdrawHoldInputSchema = z
-  .strictObject({ project: projectField.optional(), item: holdItemField })
+  .strictObject({
+    project: projectField.optional(),
+    item: holdItemField,
+    setId: z
+      .string()
+      .min(1)
+      .optional()
+      .describe("Withdraw only the scope's hold, and only while its setId is this one"),
+  })
   .refine(itemHasProject, ITEM_NEEDS_PROJECT);
 
 /**
@@ -320,7 +328,11 @@ export const withdrawHoldResultSchema = z.discriminatedUnion('withdrawn', [
   z.object({ withdrawn: z.literal('allow'), allows: z.array(holdAllowSchema), ...opened }),
 ]);
 
-/** Withdraw the scope's hold, with the allows that excepted it, or the scope's allows. */
+/**
+ * Withdraw the scope's hold, with the allows that excepted it, or the scope's allows. With
+ * `setId`, only the scope's hold, and only while it is that set: the store compares and
+ * withdraws in one step, so a hold set again by someone else in between is kept.
+ */
 const holdWithdraw = operation(operatorDeclarations.holdWithdraw, {
   input: withdrawHoldInputSchema,
   result: withdrawHoldResultSchema,
@@ -332,11 +344,17 @@ const holdWithdraw = operation(operatorDeclarations.holdWithdraw, {
     const resolved = await holdTarget(deps, input);
     if (!resolved.ok) return resolved;
     const before = await deps.holds.store.listHeldStarts();
-    const withdrawn = await deps.holds.store.withdrawHold(resolved.target);
+    const withdrawn = await deps.holds.store.withdrawHold(
+      resolved.target,
+      input.setId === undefined ? undefined : { setId: input.setId }
+    );
     if (withdrawn.withdrawn === null)
       return refuse({
         code: 'nothing_to_withdraw',
-        message: `Nothing is held or allowed on ${describeHoldTarget(resolved.target)}.`,
+        message:
+          input.setId === undefined
+            ? `Nothing is held or allowed on ${describeHoldTarget(resolved.target)}.`
+            : `No hold on ${describeHoldTarget(resolved.target)} is the set ${input.setId}; nothing was withdrawn.`,
       });
     return { ok: true, result: { ...withdrawn, ...(await startOpened(deps, before)) } };
   },
