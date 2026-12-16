@@ -497,6 +497,38 @@ export async function cliOperatorDeps(
 }
 
 /**
+ * Operator operation `name` from its CLI route (`subcommand` is the command's second word), on
+ * a workflow host of its own. An operation that continues a run in this process (`workflow
+ * signal`) builds a host that executes workflows, so a misconfigured GitHub App fails before
+ * anything is written.
+ */
+export async function cliOperatorOperation(
+  name: OperatorOperationName,
+  flags: OperationFlags,
+  json: boolean | undefined,
+  context: { forgeTrustedEnv: NodeJS.ProcessEnv; cwd: string; subcommand: string | undefined }
+): Promise<number> {
+  const [{ createCliWorkflowHost }, { isContinueSubcommand }] = await Promise.all([
+    import('../utils/workflow-host'),
+    import('../dispatch-guards'),
+  ]);
+  const { forgeTrustedEnv, cwd, subcommand } = context;
+  const host = await createCliWorkflowHost(
+    isContinueSubcommand(subcommand) ? { forgeTrustedEnv } : undefined
+  );
+  return operatorOperationCommand(host, name, flags, json, forgeTrustedEnv, cwd);
+}
+
+/** The operator deps `archon chat`'s operation tools run over, on a workflow host of their own. */
+export async function cliChatOperatorDeps(
+  cwd: string,
+  forgeTrustedEnv: NodeJS.ProcessEnv
+): Promise<OperatorDeps> {
+  const { createCliWorkflowHost } = await import('../utils/workflow-host');
+  return cliOperatorDeps(await createCliWorkflowHost(), cwd, forgeTrustedEnv);
+}
+
+/**
  * Operator operation `name` from the CLI, over the CLI's workflow host. `cwd` is the directory
  * the command runs in, the process's own unless `--cwd` names another.
  */

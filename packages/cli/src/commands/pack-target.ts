@@ -11,8 +11,7 @@ import { defaultTriggerHost } from '@archon/core/workflows/trigger-host';
 import { sameForgeLogin } from '@archon/forge';
 import { findRepoRoot } from '@archon/git';
 import { getHomeBindingsPath } from '@archon/paths/archon-paths';
-import { cliRunAsUser } from '../utils/cli-run-as';
-import { createCliWorkflowHost } from '../utils/workflow-host';
+import { createCliCommandHost } from '../utils/command-host';
 
 export interface PackBindingsOptions {
   /**
@@ -183,7 +182,7 @@ export async function targetFrom(
     options.runAs ??
     choose(
       'runAs',
-      (await cliRunAsUser((await createCliWorkflowHost()).records.users)).runAsUserId,
+      (await (await createCliCommandHost()).writers.cliRunAsUser()).runAsUserId,
       'your user, as trigger whoami reports'
     );
   return {

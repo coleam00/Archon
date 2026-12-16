@@ -63,7 +63,7 @@ import {
 } from './trigger-receipt';
 import { spellRunCommand, CLI_WORKFLOW_SURFACE } from '@archon/workflows/deps';
 
-export { spawnAdmitted } from '../utils/spawn-admitted';
+import { spawnAdmitted } from '../utils/spawn-admitted';
 
 /** The input names a binding maps, for a message that tells the operator what to pass. */
 function mappedNames(inputs: Readonly<Record<string, unknown>> | undefined): string {
@@ -611,6 +611,28 @@ export interface TriggerDependencies {
   schedules?: NativeScheduleOptions;
   /** How long `fire` waits for another process preparing its binding; by default a minute. */
   preparationWait?: PreparationWait;
+}
+
+/**
+ * `archon trigger` from its route, on a workflow host of its own that executes workflows. A
+ * `trigger execute` process was handed its run by a drain of the host it runs for
+ * (`executorHost`), so the run it ends admits that host's next start; each admitted run
+ * starts in its own detached `trigger execute` process.
+ */
+export async function cliTriggerCommand(
+  action: string | undefined,
+  args: string[],
+  options: TriggerOptions,
+  context: { forgeTrustedEnv: NodeJS.ProcessEnv; executorHost: string | undefined }
+): Promise<number | void> {
+  const { createCliWorkflowHost } = await import('../utils/workflow-host');
+  const host = await createCliWorkflowHost(
+    { forgeTrustedEnv: context.forgeTrustedEnv },
+    context.executorHost
+  );
+  return triggerCommand(host, action, args, options, {
+    dispatch: (requestId, hostId) => spawnAdmitted(host, requestId, hostId),
+  });
 }
 
 /**

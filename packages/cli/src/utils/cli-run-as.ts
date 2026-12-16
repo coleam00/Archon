@@ -1,4 +1,4 @@
-import type { WorkflowHost } from '@archon/core/workflows/host-store';
+import type { IWorkflowHostStore } from '@archon/core/workflows/host-store';
 import { FileStoreUnsupportedError } from '@archon/workflows/file-store';
 import { requireCliUser } from './cli-user';
 
@@ -8,9 +8,11 @@ import { requireCliUser } from './cli-user';
  * created on first use, as any CLI identity is.
  */
 export async function cliRunAsUser(
-  users: WorkflowHost['records']['users']
+  users: Pick<IWorkflowHostStore['users'], 'findOrCreateUserByPlatformIdentity'>
 ): Promise<{ runAsUserId: string; cliIdentity: string }> {
-  const { cliId, user } = await requireCliUser(users);
+  const { cliId, user } = await requireCliUser(id =>
+    users.findOrCreateUserByPlatformIdentity('cli', id, id)
+  );
   if (!user) throw new FileStoreUnsupportedError('trigger identities');
   return { runAsUserId: user.id, cliIdentity: cliId };
 }

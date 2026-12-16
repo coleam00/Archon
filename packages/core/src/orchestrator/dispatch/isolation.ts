@@ -9,6 +9,7 @@ import { getLog } from '../agent-log';
 import { validateAndResolveIsolation } from './isolation-resolver';
 import type { RunEstate } from './launch';
 import type { DispatchScope, PreparedAiConfiguration } from './scope';
+import { chatWriters } from '../chat-writers';
 
 /** Where a fresh run executes, and what the engine needs to know about that checkout. */
 export interface RunCheckout {
@@ -84,7 +85,7 @@ async function resolveNewIsolation(
   );
   // A worker's record was created for this project, so its binding always applies.
   if (estate.kind === 'worker')
-    await db
+    await chatWriters
       .bindConversationCheckout(estate.conversation.id, codebase.id, { cwd: result.cwd })
       .catch((e: unknown) => {
         getLog().warn(

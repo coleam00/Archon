@@ -8,6 +8,7 @@ import {
   checkTracker,
   findSurfaceSites,
   findWebCalls,
+  type ReaderSurface,
   repositoryLayout,
   type CommandResult,
   type SurfaceLayout,
@@ -18,10 +19,34 @@ const track = trackTempRoots();
 
 const TABLE = 'packages/core/src/operations/operator-operations.ts';
 const WRITERS = 'packages/server/src/services/route-writers.ts';
+const CLI_WRITERS = 'packages/cli/src/utils/cli-writers.ts';
+const CLI_HOST = 'packages/cli/src/utils/workflow-host.ts';
 const ADAPTER = 'packages/core/src/workflows/store-adapter.ts';
 
-/** A tree with a two-module table, SQL composition behind a barrel, and one writer. */
-function fixture(surfaces: Record<string, string>): { root: string; layout: SurfaceLayout } {
+/** Two reader surfaces: server routes, and CLI modules with one engine-host module. */
+const SERVER: ReaderSurface = {
+  surface: 'server',
+  readers: ['packages/server/src/routes/'],
+  engineHost: [],
+  writers: [{ file: WRITERS, export: 'routeWriters' }],
+  fullStore: new Set([ADAPTER]),
+  instead: 'take the readers from route-stores.ts',
+};
+const CLI: ReaderSurface = {
+  surface: 'cli',
+  readers: ['packages/cli/src/'],
+  engineHost: ['packages/cli/src/commands/engine.ts'],
+  writers: [{ file: CLI_WRITERS, export: 'cliHostWriters' }],
+  fullStore: new Set([ADAPTER, CLI_HOST]),
+  instead: 'take the command host',
+};
+
+/**
+ * A tree with a two-module table, SQL composition behind a barrel, a route writer over a db
+ * write, and CLI writers returned by a function of the host.
+ */
+function fixture(given: Record<string, string>): { root: string; layout: SurfaceLayout } {
+  const surfaces = { 'packages/cli/src/commands/engine.ts': 'export const engine = 1;', ...given };
   const root = track(mkdtempSync(join(tmpdir(), 'operator-surface-')));
   const write = (path: string, content: string): void => {
     mkdirSync(join(root, path, '..'), { recursive: true });
@@ -69,16 +94,23 @@ function fixture(surfaces: Record<string, string>): { root: string; layout: Surf
       '};',
     ].join('\n')
   );
+  write(CLI_HOST, 'export const createCliWorkflowHost = () => ({ store: {} });');
+  write(
+    CLI_WRITERS,
+    [
+      "import * as codebaseDb from '../../../core/src/db/codebases';",
+      'export function cliHostWriters(host: { put(id: string): string }) {',
+      '  return {',
+      '    putDocument: (id: string) => host.put(id),',
+      '    renameProject: (id: string) => codebaseDb.renameCodebase(id),',
+      '  };',
+      '}',
+    ].join('\n')
+  );
   for (const [path, content] of Object.entries(surfaces)) write(path, content);
   return {
     root,
-    layout: {
-      table: TABLE,
-      writers: WRITERS,
-      surfaces: Object.keys(surfaces),
-      isRouteModule: file => file.startsWith('packages/server/src/routes/'),
-      fullStore: new Set([ADAPTER]),
-    },
+    layout: { table: TABLE, surfaces: Object.keys(surfaces), readerSurfaces: [SERVER, CLI] },
   };
 }
 
@@ -120,14 +152,42 @@ describe('surface sites', () => {
       'packages/server/src/routes/read.ts': `import * as db from '${DB}'; export const x = () => db.getCodebase('a');`,
       'packages/server/src/services/composition.ts': `import { createWorkflowStore } from '../../../core/src/workflows/store-adapter'; import { renameCodebase } from '${DB}'; export const x = [createWorkflowStore, renameCodebase];`,
     });
-    const { sites, writers } = findSurfaceSites(root, layout);
-    expect(writers).toEqual(['renameProject']);
+    const { sites } = findSurfaceSites(root, layout);
     expect(sites.map(site => [site.file, site.rule, site.writers ?? []]).sort()).toEqual([
       ['packages/server/src/routes/barrel.ts', 'store', []],
-      ['packages/server/src/routes/dynamic-write.ts', 'writer', ['renameProject']],
-      ['packages/server/src/routes/named-write.ts', 'writer', ['renameProject']],
-      ['packages/server/src/routes/namespace-write.ts', 'writer', ['renameProject']],
+      ['packages/server/src/routes/dynamic-write.ts', 'writer', ['routeWriters.renameProject']],
+      ['packages/server/src/routes/named-write.ts', 'writer', ['routeWriters.renameProject']],
+      ['packages/server/src/routes/namespace-write.ts', 'writer', ['routeWriters.renameProject']],
     ]);
+  });
+
+  test('writer keys are read per surface, from an object or the object a function returns', () => {
+    const { root, layout } = fixture({});
+    const { writers } = findSurfaceSites(root, layout);
+    expect(writers.map(writer => [writer.surface.surface, writer.name])).toEqual([
+      ['server', 'renameProject'],
+      ['cli', 'putDocument'],
+      ['cli', 'renameProject'],
+    ]);
+  });
+
+  test("a CLI module may not build the full host or reach a writer's write; an engine-host module may", () => {
+    const { root, layout } = fixture({
+      'packages/cli/src/commands/metrics.ts':
+        "import { createCliWorkflowHost } from '../utils/workflow-host'; export const x = createCliWorkflowHost;",
+      'packages/cli/src/commands/rename.ts': `import { renameCodebase } from '../../../core/src/db/codebases'; export const x = renameCodebase;`,
+      'packages/cli/src/commands/engine.ts': `import { createCliWorkflowHost } from '../utils/workflow-host'; import { renameCodebase } from '../../../core/src/db/codebases'; export const x = [createCliWorkflowHost, renameCodebase];`,
+    });
+    const { sites } = findSurfaceSites(root, layout);
+    expect(sites.map(site => [site.file, site.rule, site.writers ?? []]).sort()).toEqual([
+      ['packages/cli/src/commands/metrics.ts', 'store', []],
+      ['packages/cli/src/commands/rename.ts', 'writer', ['cliHostWriters.renameProject']],
+    ]);
+    // An engine-host module that is gone fails, so the list cannot keep a stale exemption.
+    const gone = { ...CLI, engineHost: ['packages/cli/src/commands/gone.ts'] };
+    expect(() => findSurfaceSites(root, { ...layout, readerSurfaces: [SERVER, gone] })).toThrow(
+      'lists engine host packages/cli/src/commands/gone.ts, which no longer exists'
+    );
   });
 });
 
@@ -144,11 +204,18 @@ test("the repository's layout covers the chat tools, the chat host, CLI commands
       'packages/server/src/adapters/web/persistence.ts',
     ])
   );
-  expect(layout.isRouteModule('packages/server/src/routes/api.items.ts')).toBe(true);
-  expect(layout.isRouteModule('packages/server/src/adapters/web/persistence.ts')).toBe(true);
-  expect(layout.isRouteModule('packages/server/src/services/route-stores.ts')).toBe(false);
-  expect(layout.fullStore.has('packages/server/src/services/operator-deps.ts')).toBe(true);
-  expect(layout.fullStore.has('packages/core/src/workflows/store-adapter.ts')).toBe(true);
+  const surfaceOf = (name: string) => layout.readerSurfaces.find(item => item.surface === name);
+  expect(surfaceOf('server')?.readers).toEqual([
+    'packages/server/src/routes/',
+    'packages/server/src/adapters/web',
+  ]);
+  expect(surfaceOf('server')?.fullStore.has('packages/server/src/services/operator-deps.ts')).toBe(
+    true
+  );
+  expect(surfaceOf('cli')?.fullStore.has('packages/cli/src/utils/workflow-host.ts')).toBe(true);
+  expect(surfaceOf('chat')?.readers).toEqual(['packages/core/src/orchestrator/']);
+  for (const surface of layout.readerSurfaces)
+    expect(surface.fullStore.has('packages/core/src/workflows/store-adapter.ts')).toBe(true);
   expect(web).toContain('packages/web/src/experiments/console/skills/projects.ts');
 });
 
@@ -162,18 +229,24 @@ describe('the closed list', () => {
   };
   const writer: OperatorSurfacePath = {
     kind: 'writer',
+    surface: 'server',
     name: 'renameProject',
     reason: { leftover: 7807 },
   };
+  const found = [{ surface: SERVER, writers: SERVER.writers[0]!, name: 'renameProject' }];
 
   test('an entry whose path is gone fails, and so does a path with no entry', () => {
     expect(checkPaths({ ...base, paths: [writer] })).toEqual([
-      'operator-surface-paths.ts lists writer renameProject, which no longer exists; remove the entry.',
+      'operator-surface-paths.ts lists writer server renameProject, which no longer exists; remove the entry.',
     ]);
-    expect(checkPaths({ ...base, writers: ['renameProject'], paths: [] })[0]).toContain(
+    expect(checkPaths({ ...base, writers: found, paths: [] })[0]).toContain(
       'routeWriters.renameProject has no entry'
     );
-    expect(checkPaths({ ...base, writers: ['renameProject'], paths: [writer] })).toEqual([]);
+    expect(checkPaths({ ...base, writers: found, paths: [writer] })).toEqual([]);
+    // A writer of the same name on another surface is another path.
+    expect(
+      checkPaths({ ...base, writers: found, paths: [{ ...writer, surface: 'cli' }] })
+    ).toHaveLength(2);
   });
 
   test('an import site passes only with its entry, and the message names the operations', () => {
@@ -226,9 +299,9 @@ describe('the closed list', () => {
 
 describe('the tracker step', () => {
   const paths: OperatorSurfacePath[] = [
-    { kind: 'writer', name: 'a', reason: { leftover: 1 } },
-    { kind: 'writer', name: 'b', reason: { leftover: 1 } },
-    { kind: 'writer', name: 'c', reason: { outOfScope: 'reads' } },
+    { kind: 'writer', surface: 'server', name: 'a', reason: { leftover: 1 } },
+    { kind: 'writer', surface: 'cli', name: 'b', reason: { leftover: 1 } },
+    { kind: 'writer', surface: 'chat', name: 'c', reason: { outOfScope: 'reads' } },
   ];
   const answering =
     (result: Partial<CommandResult>) =>

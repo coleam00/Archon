@@ -1,4 +1,4 @@
-import type { WorkflowHost } from '@archon/core/workflows/host-store';
+import type { CliReaders } from '../utils/command-host';
 import type { Codebase } from '@archon/core/schemas/codebase';
 import {
   resolveWorkflowAdoption,
@@ -62,7 +62,7 @@ export type ContinuationDeclaration = {
  * refuse is refused before the fork too.
  */
 export async function resolveContinuationDeclaration(
-  host: WorkflowHost,
+  host: CliReaders,
   options: Pick<WorkflowRunOptions, 'adoptRunId' | 'supersedesRunId' | 'container'>,
   codebase: Codebase | null | undefined
 ): Promise<ContinuationDeclaration | undefined> {
@@ -121,7 +121,7 @@ export async function resolveContinuationDeclaration(
  * to the orchestrator gate.
  */
 export async function assertCliWorkflowRequirementsMet(
-  host: WorkflowHost,
+  host: CliReaders,
   workflow: RequirementBearingWorkflow,
   cliUser: CliUser
 ): Promise<void> {
@@ -148,7 +148,7 @@ export async function assertCliWorkflowRequirementsMet(
  * `archon ai tier list`.
  */
 export async function maybePrintTierNotice(
-  host: WorkflowHost,
+  host: CliReaders,
   workflow: Pick<WorkflowDefinition, 'model'> & {
     readonly nodes: readonly WorkflowDefinition['nodes'][number][];
   },
@@ -228,7 +228,7 @@ export async function maybePrintTierNotice(
  * notice would then name defaults the user may have replaced.
  */
 async function readTierNoticePrefs(
-  host: WorkflowHost,
+  host: CliReaders,
   cliUserId: string | undefined
 ): Promise<UserAiPrefsLayer | undefined> {
   if (!cliUserId) return {};

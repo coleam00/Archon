@@ -9,7 +9,7 @@ import { join, sep } from 'node:path';
 import { RUN_PROJECT_CONFLICT_FLAGS } from '../dispatch-guards';
 import * as commands from '../commands/workflow';
 import { captureWorkflowCommand } from '../test-support/command';
-import { runWorkflowRun } from './workflow-run';
+import { startWorkflowRun } from './workflow-run';
 
 const roots: string[] = [];
 afterEach(async () => {
@@ -122,7 +122,7 @@ async function invoke(
       return options.missing ? null : (rows.find(row => row.id === id) ?? null);
     });
     try {
-      exitCode = await runWorkflowRun({
+      exitCode = await startWorkflowRun({
         host,
         commands: { ...commands, workflowRunCommand: run },
         values: {

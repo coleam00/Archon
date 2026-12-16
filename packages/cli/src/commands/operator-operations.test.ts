@@ -15,17 +15,18 @@ import { kebab } from '@archon/core/operations/operation-names';
 import { type CliOperations, operationSpec, operationUsage } from '../routes/operator-operations';
 import { operatorOperations } from '@archon/core/operations/operator-operations';
 import { captureCli, captureCommand } from '../test-support/command';
+import { createCliWorkflowHost } from '../utils/workflow-host';
 import { runOperationCommand, type OperationCommandDeps } from './operator-operations';
 
 const track = trackTempRoots();
 
-/** The fixture table, served over the CLI's workflow host as the operator table is. */
+/** The fixture table, served over a CLI workflow host as the operator table is. */
 const echoCli: CliOperations<typeof echoOperations> = {
   declarations: echoOperations,
-  run: (route, name) =>
+  run: async (route, name) =>
     runOperationCommand(
       echoOperations,
-      { store: route.host.deps.store },
+      { store: (await createCliWorkflowHost()).deps.store },
       name,
       route.values,
       route.json
@@ -144,10 +145,10 @@ test('a flag it does not read, a positional, or no input at all is a usage error
 /** The two `tally` operations on one command, served as the operator table is. */
 const tallyCli: CliOperations<typeof tallyOperations> = {
   declarations: tallyOperations,
-  run: (route, name) =>
+  run: async (route, name) =>
     runOperationCommand(
       tallyOperations,
-      { store: route.host.deps.store },
+      { store: (await createCliWorkflowHost()).deps.store },
       name,
       route.values,
       route.json
