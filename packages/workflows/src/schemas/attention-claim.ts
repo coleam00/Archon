@@ -8,14 +8,14 @@ import { z } from 'zod';
 import { attentionAnswererSchema, type AttentionAnswerer } from './run-wait';
 
 /**
- * Who holds a claim, as an answer records who gave it (`answererOf`): a declared name, a
- * signed-in user, or null for the install operator, a caller that names nobody.
+ * Who holds a claim, as an answer records who gave it (`answererOf`): a declared name (the
+ * operator unnamed is the install operator by name), a signed-in user, or null for nobody named.
  */
 export type ClaimHolder = AttentionAnswerer | null;
 
 export const attentionClaimSchema = z
   .object({
-    /** The holder; null is the install operator. */
+    /** The holder; null names nobody. */
     by: attentionAnswererSchema.nullable(),
     /** When the lease ends and the item is free again, unless the holder claims it again. */
     leaseEnds: z.string().datetime(),
@@ -44,9 +44,9 @@ export function claimBlocks(
   return claim !== undefined && !sameClaimHolder(claim.by, by);
 }
 
-/** The holder in words, as an answerer is named: a declared name, a user, or the install operator. */
+/** The holder in words, as an answerer is named: a declared name, a user, or nobody named. */
 export function claimHolderText(by: ClaimHolder): string {
-  if (by === null) return 'the install operator';
+  if (by === null) return 'nobody named';
   return 'declared' in by ? `${by.declared} (self-declared)` : `user ${by.userId}`;
 }
 

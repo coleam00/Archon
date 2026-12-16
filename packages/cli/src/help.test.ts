@@ -693,6 +693,12 @@ Commands:
   forge resolve              Resolve an explicit remote through optional forge plugins
   forge checks               Observe checks for an explicit qualified pull request
   user <list|role|link>      List users, link identities and manage roles as the operator
+  operator-token create --name <name> [--data-file <path|->] [--json]
+                             Create a named operator token for HTTP and MCP callers; it is shown only once
+  operator-token list [--data-file <path|->] [--json]
+                             List the live operator tokens by id and name
+  operator-token revoke --id <id> [--data-file <path|->] [--json]
+                             Revoke an operator token; its next request is refused
   project list               List registered projects (id, kind, name, key, path)
   project config <id|name>   Show a project's merged config with secrets removed (env key names only)
   project add [--url <url>] [--path <path>] [--folder] [--base-branch <name>] [--name <name>] [--data-file <path|->] [--json]
@@ -823,7 +829,7 @@ Commands:
   item end --project <id|name|key> --item <key> --reason <text> [--data-file <path|->] [--as <name>] [--json]
                              End an item: nothing more will happen on it. Its stop, and the refused starts on it now,
                              leave attention and reads show who ended it and why; a new step, start or resume opens it again.
-                             Refused while anything on the item is active or waiting, naming it; needs --as. Admin only
+                             Refused while anything on the item is active or waiting, naming it; --as records who ends it. Admin only
                              A refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }
   link record --project <id|name|key> --item <key> --kind <depends_on|part_of|duplicate_of> --to <key> [--data-file <path|->] [--as <name>] [--json]
                              Record a link from one item to another of the same project: depends_on, part_of or

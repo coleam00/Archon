@@ -32,7 +32,7 @@ You can feed this into tools like Swagger UI or use it to generate typed API cli
 
 ## Authentication
 
-Authentication is optional for a local or trusted solo install. When Web authentication is enabled, the API requires a Better Auth session or a trusted proxy identity unless `ARCHON_WEB_AUTH_REQUIRED=false`. The `/api/auth/` and `/api/health` surfaces are exempt from that general gate, but per-user endpoints still require an identity.
+Authentication is optional for a local or trusted solo install. When Web authentication is enabled, the API requires a Better Auth session or a trusted proxy identity unless `ARCHON_WEB_AUTH_REQUIRED=false`. The `/api/auth/` and `/api/health` surfaces are exempt from that general gate, but per-user endpoints still require an identity. An [operator token](#operator-tokens) is the third identity: it names an operator's agent or connector client, and reaches only the operator operations and the attention queue.
 
 The trusted identity header defaults to `X-Archon-User` and can be changed with `ARCHON_WEB_AUTH_HEADER`. Bind the server to loopback (`HOST=127.0.0.1`) or keep the app port reachable only through a trusted reverse proxy. The proxy must strip client-supplied identity headers. If the proxy supplies an identity header, it must set that value only from an authenticated identity. For network deployments, see the [reverse-proxy deployment guide](/deployment/reverse-proxy/#authentication-and-headers).
 
@@ -590,8 +590,9 @@ user who is not an admin).
 and `ruling withdraw` call, and refuse the same way: 404 for `unknown_project` and `unknown_ruling`;
 409 for `already_withdrawn`; 400 for `project_ambiguous` and `input_invalid` (blank text
 included); 403 for `not_permitted` (only the operator side or an admin may rule, since a ruling
-reaches every later run on the item). The body takes no `as`: a signed-in user is recorded as
-themselves, and an operator request records no name.
+reaches every later run on the item). The body takes no `as`: a request with an
+[operator token](#operator-tokens) is recorded under the token's name, a signed-in user as
+themselves, and any other operator request as the install operator (`ARCHON_USER_ID`, else `$USER`, else `operator`, as a declared name).
 
 `POST /api/landing/record` is the operation `archon landing record` calls, and refuses the same
 way: 404 for `unknown_project`; 400 for `project_ambiguous`, `unknown_start_point` (`from` names
@@ -600,11 +601,10 @@ included); 500 for `create_failed` (the branch could not be created on the proje
 nothing was recorded); 403 for `not_permitted` (only the operator side or an admin may record
 one). The push runs as the server process, with its git credentials.
 
-`POST /api/item/end` is the operation `archon item end` calls, and refuses the same way: 400 for
-`unattributed` (an end names who ends it, and the body takes no `as`, so an operator request
-with no signed-in user is refused; the user is recorded otherwise. On an install without web
-auth every HTTP end is refused this way: end the item with `archon item end --as <name>`), `project_ambiguous` and
-`input_invalid` (a blank reason included); 404 for `unknown_project` and `unknown_item`; 409 for
+`POST /api/item/end` is the operation `archon item end` calls, and refuses the same way. The
+body takes no `as`: the end records the [operator token](#operator-tokens)'s name, or the
+signed-in user, or for an operator request with neither the install operator (`ARCHON_USER_ID`, else `$USER`, else `operator`, as a declared name). It refuses: 400 for
+`project_ambiguous` and `input_invalid` (a blank reason included); 404 for `unknown_project` and `unknown_item`; 409 for
 `item_active`, with `blocker` naming the first step, queued start, ask or wait on the item that
 is active or waiting; 403 for `not_permitted` (only the operator side or an admin may end an
 item).
@@ -990,6 +990,47 @@ The CLI equivalent of this whole surface is [`archon ai`](/reference/cli/#ai). F
 | DELETE | `/api/web-push/subscriptions` | Remove a browser push subscription by endpoint for the current user |
 
 Subscription writes require a resolved Web identity, including on solo installs.
+
+---
+
+## Operator tokens
+
+An operator token names who an HTTP or MCP request comes from: an operator's agent, a
+connector client, a script. Send it on every request as
+
+```
+Authorization: Bearer archon_op_…
+```
+
+The request then acts as the operator, and every write it makes (an item end, a ruling, a link,
+an answer) records the token's name as `by: { declared: "<name>" }`, as `--as <name>` does on
+the CLI. No body takes an `as` of its own. An `Authorization` value that is not an operator
+token is not read, so a proxy's own credential can sit beside it on another header.
+
+| Method | Path | Description |
+|--------|------|-------------|
+| POST | `/api/operator-token/create` | Create a token named `{ name }` (1 to 64 characters on one line; names may repeat, so a token can be rotated). 200 with `{ token: { id, name, createdAt, token } }`: the token itself is in this answer only, and Archon keeps only its SHA-256 hash |
+| GET | `/api/operator-token/list` | List the live tokens as `{ tokens: [{ id, name, createdAt }] }`, never the tokens themselves |
+| POST | `/api/operator-token/revoke` | Revoke the token `{ id }` names. 200 with `{ id }`; the token's next request is refused |
+
+These are the operations `archon operator-token create`, `list` and `revoke` call, and only the
+operator or an admin may call them. A refusal answers `{ error, refusal: { code, message } }`:
+403 for `not_permitted`; 404 for `unknown_token` (no live token has the id); 400 for
+`input_invalid` and, when the chat agent asks to create one, `surface_unsupported` (a chat keeps
+the token in its transcript and sends it to the model).
+
+A request with an unknown or revoked token is refused with **401** before any route runs, on
+every install. **503** means the token could not be looked up.
+
+Without a token, nothing changes: on an install without web login every request acts as the
+operator, and an item fact it writes records the install operator by the rule a run start
+uses; with web login a request names the signed-in user. On an install
+with web login (and `ARCHON_WEB_AUTH_REQUIRED` not `false`), a token passes the API gate only
+on the operator operations (every `/api/<resource>/<action>` route the
+[operator permissions table](/reference/security/#who-can-use-each-operator-operation) lists),
+`/api/runs/attention`, `/api/runs/attention/stream` and `/mcp`. Every other route, including
+conversations, messages and credentials, answers 401 to a token: sign in for those. See
+[Security](/reference/security/#operator-tokens) for what a token lets its holder do.
 
 ---
 

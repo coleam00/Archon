@@ -457,6 +457,17 @@ CREATE TABLE IF NOT EXISTS remote_agent_user_ai_prefs (
 ALTER TABLE remote_agent_user_ai_prefs
   ADD COLUMN IF NOT EXISTS default_model VARCHAR(255);
 
+-- Named operator tokens (`archon operator-token create`): a request that sends one as
+-- `Authorization: Bearer <token>` acts as the operator under `name`. token_hash is the hex
+-- SHA-256 of the token, never the token itself; revoking a token deletes its row. Names may
+-- repeat, so a token can be rotated under the same name.
+CREATE TABLE IF NOT EXISTS remote_agent_operator_tokens (
+  id UUID PRIMARY KEY,
+  name TEXT NOT NULL,
+  token_hash TEXT NOT NULL UNIQUE,
+  created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW()
+);
+
 -- ============================================================================
 -- Web auth (opt-in): role on the canonical user + Better Auth tables
 -- ============================================================================

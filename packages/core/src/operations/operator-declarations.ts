@@ -27,6 +27,7 @@ import { itemDeclarations } from './operator-declarations/item';
 import { landingDeclarations } from './operator-declarations/landing';
 import { linkDeclarations } from './operator-declarations/link';
 import { nodeSessionDeclarations } from './operator-declarations/node-session';
+import { operatorTokenDeclarations } from './operator-declarations/operator-token';
 import { projectDeclarations } from './operator-declarations/project';
 import { rulingDeclarations } from './operator-declarations/ruling';
 import { runDeclarations } from './operator-declarations/run';
@@ -49,7 +50,8 @@ export const operatorDeclarations = joinDeclarations(
   capacityDeclarations,
   trackerDeclarations,
   backupDeclarations,
-  holdDeclarations
+  holdDeclarations,
+  operatorTokenDeclarations
 );
 
 export type OperatorDeclarations = typeof operatorDeclarations;

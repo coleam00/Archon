@@ -453,6 +453,14 @@ export class SqliteAdapter implements IDatabase {
         UNIQUE(user_id, provider)
       );
 
+      -- Named operator tokens, stored as the SHA-256 of the token; see migrations/000_combined.sql.
+      CREATE TABLE IF NOT EXISTS remote_agent_operator_tokens (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        token_hash TEXT NOT NULL UNIQUE,
+        created_at TEXT NOT NULL DEFAULT (datetime('now'))
+      );
+
       -- User AI preferences (Phase 3): personal model tiers, @custom aliases,
       -- and default assistant. NON-encrypted — model names are not secrets
       -- (mirrors codebase_env_vars, not the provider-key store). One row per

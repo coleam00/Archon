@@ -52,7 +52,6 @@ const REFUSAL_STATUS = {
   unknown_link: 404,
   outside_project: 404,
   already_ended: 409,
-  unattributed: 400,
   item_active: 409,
   project_ambiguous: 400,
   item_unreadable: 409,
@@ -137,6 +136,8 @@ const REFUSAL_STATUS = {
   completion_blocked: 409,
   not_removable: 409,
   removal_incomplete: 500,
+  surface_unsupported: 400,
+  unknown_token: 404,
 };
 
 let operatorDeps: OperatorDeps | undefined;
@@ -345,6 +346,64 @@ function callerOnTheRequest(host: ConformanceHost): void {
   });
 }
 
+/**
+ * An operator token names its caller over HTTP, through the server's gate: an item ended with a
+ * token records the token's name, and a revoked token is refused on its next request before
+ * anything is written.
+ */
+function operatorTokenRequests(host: ConformanceHost): void {
+  async function failedStep(key: string): Promise<string> {
+    const run = await host.store.createWorkflowRun({
+      workflow_name: 'build',
+      user_message: '',
+      codebase_id: host.codebaseId,
+      item_key: key,
+    });
+    await host.store.failWorkflowRun(run.id, 'failed');
+    return run.item_id ?? '';
+  }
+  const endWith = (authorization: string, item: string) =>
+    operatorApp(host.deps).request('/api/item/end', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization },
+      body: JSON.stringify({ project: 'conformance', item, reason: 'Done.' }),
+    });
+
+  test('an item ended with a token named factory-agent records factory-agent', async () => {
+    const { createOperatorToken } = await import('@archon/core/db/operator-tokens');
+    const { token } = await createOperatorToken('factory-agent');
+    const itemId = await failedStep('token-end');
+    const response = await endWith(`Bearer ${token}`, 'token-end');
+    expect(response.status).toBe(200);
+    expect(await host.store.getHoldingItemEnd(itemId)).toMatchObject({
+      by: { declared: 'factory-agent' },
+      via: 'api',
+    });
+  });
+
+  test('a revoked token is refused 401 on its next request, and nothing is written', async () => {
+    const { createOperatorToken, revokeOperatorToken } = await import(
+      '@archon/core/db/operator-tokens'
+    );
+    const { id, token } = await createOperatorToken('revoked-agent');
+    await revokeOperatorToken(id);
+    const itemId = await failedStep('token-revoked');
+    const response = await endWith(`Bearer ${token}`, 'token-revoked');
+    expect(response.status).toBe(401);
+    expect(await host.store.getHoldingItemEnd(itemId)).toBeNull();
+  });
+
+  test('an Authorization value that is not an operator token is not ours: the request acts as the install operator', async () => {
+    const { installOperatorId } = await import('@archon/core/operations/operator-identity');
+    const itemId = await failedStep('token-foreign');
+    const response = await endWith('Bearer some-proxy-credential', 'token-foreign');
+    expect(response.status).toBe(200);
+    expect(await host.store.getHoldingItemEnd(itemId)).toMatchObject({
+      by: { declared: installOperatorId(process.env) ?? 'operator' },
+    });
+  });
+}
+
 // Through the server's own registrar, so an entry it leaves out fails here.
 runOperatorConformance(
   'HTTP',
@@ -352,6 +411,6 @@ runOperatorConformance(
     operatorDeps = deps;
     return httpSurface(operatorOperations, operatorApp(deps), REFUSAL_STATUS);
   },
-  [isolationCallers, callerOnTheRequest],
-  { signsIn: true }
+  [isolationCallers, callerOnTheRequest, operatorTokenRequests],
+  { signsIn: true, namesOperator: true }
 );

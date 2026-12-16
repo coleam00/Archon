@@ -3,7 +3,8 @@
  * implementation of its declaration in `./operator-declarations`; the operator table holds it,
  * and its `admin` permission is the one check of who may end an item.
  *
- * An end must say who: one with nobody named is refused. The store refuses while a step, a
+ * An end records who said it (`itemAct`): a signed-in user, the operator under a declared name
+ * (`--as` on the CLI, an operator token over HTTP), or else the install operator. The store refuses while a step, a
  * queued start of a step, an ask or a wait on the item is live (`ItemEndRefusedError`). A
  * trigger start not yet prepared has no role (`ItemStart`), so it refuses nothing; once it is
  * prepared as a step it opens the end as any new step does. While the end holds, the refused
@@ -53,8 +54,6 @@ export const itemEndRefusals = refusalSet({
     projectAmbiguousRefusalSchema,
     /** Ending never creates an item. */
     unknownItemRefusalSchema,
-    /** Nobody said who ends the item; an end records who said it. */
-    z.object({ code: z.literal('unattributed'), message: z.string() }),
     /** Something on the item is active or waiting; `blocker` names it. */
     z.object({
       code: z.literal('item_active'),
@@ -67,7 +66,6 @@ export const itemEndRefusals = refusalSet({
     not_permitted: 'forbidden',
     ...projectTargetRefusalKinds,
     ...itemTargetRefusalKinds,
-    unattributed: 'invalid',
     item_active: 'conflict',
     input_invalid: 'invalid',
   },
@@ -75,7 +73,7 @@ export const itemEndRefusals = refusalSet({
     forbidden: 'Only the operator or an admin may end an item',
     unknown: 'No project matches the target, or the project has no item under the key',
     invalid:
-      'Nobody is named, the project name is shared by several projects, or the input is not a project, an item and a non-blank reason',
+      'The project name is shared by several projects, or the input is not a project, an item and a non-blank reason',
     conflict: 'Something on the item is active or waiting',
   },
 });
@@ -110,19 +108,11 @@ const itemEnd = operation(operatorDeclarations.itemEnd, {
   result: itemEndResultSchema,
   refusals: {
     set: itemEndRefusals,
-    codes: ['unattributed', 'unknown_project', 'project_ambiguous', 'unknown_item', 'item_active'],
+    codes: ['unknown_project', 'project_ambiguous', 'unknown_item', 'item_active'],
   },
   run: async (deps, input, actor, via) => {
     const { store } = deps.itemEnds;
     const act = await itemAct(store, actor, via);
-    if (act.by === null)
-      return itemEndRefusals.refuse({
-        code: 'unattributed',
-        // HTTP and chat carry a name only as a signed-in user; an operator request names
-        // nobody, so without web auth an item is ended on the CLI.
-        message:
-          'Say who ends the item: call as a signed-in user, or as the operator with a declared name (on the CLI: `archon item end --as <name>`). On an install without web auth, the operator names itself only on the CLI.',
-      });
     const project = await resolveTargetProject(deps.runTargets.codebases, input.project);
     if (!project.ok) return itemEndRefusals.refuse(project.refusal);
     // The raw read, not `readTargetItem`: an end needs no readable run.
