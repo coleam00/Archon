@@ -214,6 +214,14 @@ export const workflowHelp: HelpGroup = {
       'Withdraw an ask, or the open waits (wait:<run-id>), a completed run left;\nit closes unanswered'
     ),
     operationEntry(
+      'attentionClaim',
+      "Claim a pause or ask by its ref before working it: another operator's answer is refused\n(claim_held) until the lease ends (--minutes, default 15, at most 120) or you release it.\nClaiming again renews it; --as names who holds it"
+    ),
+    operationEntry(
+      'attentionRelease',
+      'Release your claim on a pause or ask by its ref, so another operator can claim it'
+    ),
+    operationEntry(
       'attentionLabel',
       "Set or remove labels on the attention wait a ref names; only a paused run's\nwait: attention takes labels"
     ),

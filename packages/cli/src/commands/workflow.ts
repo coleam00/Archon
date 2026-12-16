@@ -4,7 +4,7 @@
  */
 
 import { checkoutSharedEventDataSchema } from '@archon/workflows/schemas/workflow-event';
-import type { WorkflowHost } from '@archon/core/workflows/host-store';
+import type { CliCommandHost } from '../utils/command-host';
 import { isDurableWorkflowEventType, type WorkflowEventType } from '@archon/workflows/store';
 import { resolveRunIdArg } from './workflow-shared';
 
@@ -83,15 +83,15 @@ export async function workflowResultCommand(
 ): ReturnType<ResultModule['workflowResultCommand']> {
   return (await import('./workflow-result')).workflowResultCommand(...args);
 }
-export async function operatorOperationCommand(
-  ...args: Parameters<OperatorOperationsModule['operatorOperationCommand']>
-): ReturnType<OperatorOperationsModule['operatorOperationCommand']> {
-  return (await import('./operator-operations')).operatorOperationCommand(...args);
+export async function cliOperatorOperation(
+  ...args: Parameters<OperatorOperationsModule['cliOperatorOperation']>
+): ReturnType<OperatorOperationsModule['cliOperatorOperation']> {
+  return (await import('./operator-operations')).cliOperatorOperation(...args);
 }
-export async function continueResumedRun(
-  ...args: Parameters<ControlModule['continueResumedRun']>
-): ReturnType<ControlModule['continueResumedRun']> {
-  return (await import('./workflow-control')).continueResumedRun(...args);
+export async function cliContinueResumedRun(
+  ...args: Parameters<ControlModule['cliContinueResumedRun']>
+): ReturnType<ControlModule['cliContinueResumedRun']> {
+  return (await import('./workflow-control')).cliContinueResumedRun(...args);
 }
 
 export { isWorkflowEventType } from '@archon/workflows/store';
@@ -101,16 +101,16 @@ export { isWorkflowEventType } from '@archon/workflows/store';
  * Required event writes propagate storage failures; ordinary observability remains best-effort.
  */
 export async function workflowEventEmitCommand(
-  host: WorkflowHost,
+  host: CliCommandHost,
   runId: string,
   eventType: WorkflowEventType,
   data?: Record<string, unknown>,
   cwd?: string
 ): Promise<void> {
   const resolvedId = await resolveRunIdArg(host, runId, cwd, 'require-match');
-  const store = host.deps.store;
+  const { writers } = host;
   if (eventType === 'workflow.checkout_shared') {
-    await store.persistWorkflowEvent({
+    await writers.persistWorkflowEvent({
       workflow_run_id: resolvedId,
       event_type: eventType,
       data: checkoutSharedEventDataSchema.parse(data),
@@ -119,7 +119,7 @@ export async function workflowEventEmitCommand(
     return;
   }
   if (isDurableWorkflowEventType(eventType)) {
-    await store.persistWorkflowEvent({
+    await writers.persistWorkflowEvent({
       workflow_run_id: resolvedId,
       event_type: eventType,
       data,
@@ -127,7 +127,7 @@ export async function workflowEventEmitCommand(
     console.log(`Event persisted: ${eventType} for run ${resolvedId}`);
     return;
   }
-  await store.createWorkflowEvent({
+  await writers.createWorkflowEvent({
     workflow_run_id: resolvedId,
     event_type: eventType,
     data,

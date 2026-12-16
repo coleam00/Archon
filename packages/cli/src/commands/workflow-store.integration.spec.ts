@@ -138,13 +138,13 @@ nodes:
     sqlAccesses = 0;
     const {
       workflowRunCommand,
-      operatorOperationCommand,
-      continueResumedRun,
       workflowGetCommand,
       workflowRunsCommand,
       workflowStatusCommand,
       workflowLogsCommand,
     } = await import('./workflow');
+    const { operatorOperationCommand } = await import('./operator-operations');
+    const { continueResumedRun } = await import('./workflow-control');
     await workflowRunCommand(host, project, 'portable', 'Run the portable workflow', {
       folder: true,
       noWorktree: true,
@@ -290,9 +290,8 @@ nodes:
     }
   );
   try {
-    const { workflowRunCommand, workflowWaitCommand, operatorOperationCommand } = await import(
-      './workflow'
-    );
+    const { workflowRunCommand, workflowWaitCommand } = await import('./workflow');
+    const { operatorOperationCommand } = await import('./operator-operations');
     const { workflowContinuationCommand } = await import('./workflow-continuations');
     await workflowRunCommand(host, project, 'portable-wait', 'Wait for ready', {
       folder: true,
@@ -483,7 +482,7 @@ test('a resumed run names the cancel node it reached and settles without an erro
   try {
     expect((await host.deps.store.getWorkflowRun(runId))?.status).toBe('failed');
     log.mockClear();
-    const { continueResumedRun } = await import('./workflow');
+    const { continueResumedRun } = await import('./workflow-control');
     const resumed = await outcomeOf(continueResumedRun(host, runId));
     expect(resumed).toBeUndefined();
     expect((await host.deps.store.getWorkflowRun(runId))?.status).toBe('cancelled');
@@ -500,7 +499,7 @@ test('wake continues a recorded reject to the cancel node and reports cancelled_
     const paused = await host.deps.store.getWorkflowRun(runId);
     const attention = paused ? runAttention(paused) : null;
     if (attention?.kind !== 'attention') throw new Error('Run not awaiting an answer');
-    const { operatorOperationCommand } = await import('./workflow');
+    const { operatorOperationCommand } = await import('./operator-operations');
     // An answer records the reject and returns; only the wake continues the run.
     expect(
       await operatorOperationCommand(

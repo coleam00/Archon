@@ -1,6 +1,6 @@
 import { formatSkipCause } from '@archon/workflows/skip-cause';
 import { formatDuration } from '@archon/paths/duration';
-import type { WorkflowHost } from '@archon/core/workflows/host-store';
+import type { CliReaders } from '../utils/command-host';
 import {
   isExecNodeRecord,
   readNodeRecordData,
@@ -320,7 +320,7 @@ function executionFields(
  * never read them, and a long run has thousands.
  */
 export function listRunEvents(
-  host: WorkflowHost,
+  host: CliReaders,
   runId: string,
   rawEvents: boolean
 ): Promise<WorkflowEventRow[]> {
@@ -359,7 +359,7 @@ export function buildRunNodes(
 export async function withRunDetail<
   Run extends Pick<WorkflowRun, 'id' | 'status' | 'metadata' | 'completed_at'>,
 >(
-  host: WorkflowHost,
+  host: CliReaders,
   runs: Run[],
   suppliedEvents?: Map<string, WorkflowEventRow[]>
 ): Promise<(Run & { nodes: NodeSummary[]; attention: RunAttention | null })[]> {
@@ -381,7 +381,7 @@ export async function withRunDetail<
  * run summary with a warning, while JSON callers must fail the request.
  */
 export async function fetchVerboseEvents(
-  host: WorkflowHost,
+  host: CliReaders,
   runId: string,
   rawEvents: boolean
 ): Promise<{ events: WorkflowEventRow[]; failed: boolean }> {

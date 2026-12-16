@@ -37,7 +37,6 @@ import {
   readEventInputs,
   type FireFlagOptions,
 } from './trigger-fire-flags';
-import { releaseQueuedLaunchSource } from '@archon/core/workflows/queued-launch-source';
 import { CLIAdapter } from '../adapters/cli-adapter';
 import { writeJsonLine } from '../utils/stdout';
 import {
@@ -63,7 +62,9 @@ import {
 } from './trigger-receipt';
 import { spellRunCommand, CLI_WORKFLOW_SURFACE } from '@archon/workflows/deps';
 
-export { spawnAdmitted } from '../utils/spawn-admitted';
+import { spawnAdmitted } from '../utils/spawn-admitted';
+import { commandHostOf } from '../utils/command-host';
+import { recoverTriggerPreparation, withdrawTrigger } from './trigger-repair';
 
 /** The input names a binding maps, for a message that tells the operator what to pass. */
 function mappedNames(inputs: Readonly<Record<string, unknown>> | undefined): string {
@@ -528,43 +529,6 @@ async function heldForUsageLimit(
   return { provider, resetAt: resumeAt, runId };
 }
 
-async function recoverTriggerPreparation(
-  host: WorkflowHost,
-  args: string[],
-  options: TriggerOptions
-): Promise<void> {
-  if (!args[0] || !args[1] || !options.owner || !options.yes)
-    throw new Error(
-      'After confirming the exact preparation owner is stopped: archon trigger recover-preparation <receipt-id> <binding-id> --owner <recorded-owner-id> --yes'
-    );
-  const reset = await host.deps.store.resetStartBindingPreparation({
-    receiptId: args[0],
-    bindingId: args[1],
-    ownerId: options.owner,
-  });
-  if (!reset)
-    throw new Error('Preparation ownership no longer matches; inspect the receipt again.');
-  await writeJsonLine({ recovered: true });
-}
-
-async function withdrawTrigger(host: WorkflowHost, args: string[]): Promise<void> {
-  if (!args[0]) throw new Error('Usage: archon trigger withdraw <queued-request-id>');
-  const withdrawn = await host.deps.store.withdrawQueuedResourceStart(args[0]);
-  if (!withdrawn) throw new Error('Only untouched queued requests can be withdrawn.');
-  const { launch } = withdrawn;
-  // An unreadable launch names no source to remove; the request no longer holds the queue.
-  if (launch === null) {
-    await writeJsonLine({ requestId: args[0], withdrawn: true, launch: 'unreadable' });
-    return;
-  }
-  try {
-    await releaseQueuedLaunchSource(launch);
-  } catch (error) {
-    throw new Error(`Request withdrawn, but ${(error as Error).message}`, { cause: error });
-  }
-  await writeJsonLine({ requestId: args[0], withdrawn: true });
-}
-
 async function scheduleTrigger(
   host: WorkflowHost,
   args: string[],
@@ -614,6 +578,28 @@ export interface TriggerDependencies {
 }
 
 /**
+ * `archon trigger` from its route, on a workflow host of its own that executes workflows. A
+ * `trigger execute` process was handed its run by a drain of the host it runs for
+ * (`executorHost`), so the run it ends admits that host's next start; each admitted run
+ * starts in its own detached `trigger execute` process.
+ */
+export async function cliTriggerCommand(
+  action: string | undefined,
+  args: string[],
+  options: TriggerOptions,
+  context: { forgeTrustedEnv: NodeJS.ProcessEnv; executorHost: string | undefined }
+): Promise<number | void> {
+  const { createCliWorkflowHost } = await import('../utils/workflow-host');
+  const host = await createCliWorkflowHost(
+    { forgeTrustedEnv: context.forgeTrustedEnv },
+    context.executorHost
+  );
+  return triggerCommand(host, action, args, options, {
+    dispatch: (requestId, hostId) => spawnAdmitted(host, requestId, hostId),
+  });
+}
+
+/**
  * Runs one `archon trigger` action. `check` returns its exit status after printing its report;
  * every other action returns nothing and throws on failure.
  */
@@ -659,9 +645,9 @@ export async function triggerCommand(
     case 'inspect':
       return triggerInspect(host, args);
     case 'recover-preparation':
-      return recoverTriggerPreparation(host, args, options);
+      return recoverTriggerPreparation(commandHostOf(host), args, options);
     case 'withdraw':
-      return withdrawTrigger(host, args);
+      return withdrawTrigger(commandHostOf(host), args);
     case 'schedule':
       return scheduleTrigger(host, args, options, dependencies.schedules ?? {});
     default:

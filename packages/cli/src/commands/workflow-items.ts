@@ -3,7 +3,7 @@
  * as `workflow runs --item` reads it, a page at a time. The host command behind the
  * `archon:script` `items()` export; `GET /api/items/window` returns the same document.
  */
-import type { WorkflowHost } from '@archon/core/workflows/host-store';
+import type { CliReaders } from '../utils/command-host';
 import {
   attentionQueueSource,
   projectRefForCodebase,
@@ -26,7 +26,7 @@ async function refuse(json: boolean | undefined, message: string): Promise<numbe
 }
 
 export async function workflowItemsCommand(
-  host: WorkflowHost,
+  host: CliReaders,
   cwd: string,
   query: ItemWindowQuery,
   json: boolean | undefined

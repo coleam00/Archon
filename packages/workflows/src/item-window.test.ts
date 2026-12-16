@@ -152,6 +152,7 @@ function source(world: World = {}): ItemWindowSource {
           );
         return { item, runs, descendantIds: [] };
       },
+      listAttentionClaims: async () => new Map(),
       listEventsForRuns: async () => new Map(),
       listUsageHistories: async () => new Map(),
       getWorkflowRunsByIds: async () => [],

@@ -15,12 +15,12 @@ import { adminOnlyRefusal } from '../operations/operation';
 import { operatorDeclarations } from '../operations/operator-declarations';
 import { adminMay, UserLookupFailedError, type RunActor } from '../operations/run-authorization';
 import * as userDb from '../db/users';
-import { safeDeactivateSession } from '../state/session-transitions';
 import { decideLocalProject } from '../handlers/register-local-project';
 import { toError } from '../utils/error';
 import { getLog } from './agent-log';
 import { parseSlashCommand } from '../utils/command-args';
 import { resolveProjectReference } from '../services/project-reference';
+import { chatWriters } from './chat-writers';
 
 /**
  * How a chat user registers a project: the assistant does it with its `projectAdd` tool, or
@@ -79,7 +79,7 @@ export async function handleUpdateProject(message: string): Promise<string> {
   if (!isAbsolute(codebase.stored_default_cwd)) return repairLegacyRegistration(codebase, newPath);
 
   try {
-    await codebaseDb.updateCodebase(codebase, { default_cwd: newPath });
+    await chatWriters.updateProject(codebase, { default_cwd: newPath });
   } catch (err) {
     getLog().warn({ err: err as Error, codebaseId: codebase.id, newPath }, 'project.update_failed');
     // Row gone (deleted between the fetch above and the UPDATE) is the only
@@ -121,7 +121,7 @@ async function repairLegacyRegistration(
         `Remove one of the two projects, or point "${name}" at a path no project holds.`
       );
     const { target } = decision;
-    await codebaseDb.repairCodebaseRegistration(codebase.id, {
+    await chatWriters.repairProjectRegistration(codebase.id, {
       default_cwd: target.path,
       kind: target.kind,
     });
@@ -220,7 +220,7 @@ export async function handleSetProject(
   // still active — resuming old-project context under the new project's cwd.
   const session = await sessionDb.getActiveSession(conversation.id);
   if (session) {
-    await safeDeactivateSession(session.id, 'setproject');
+    await chatWriters.deactivateSession(session.id, 'setproject');
   }
 
   // Intentionally non-destructive: clearing isolation_env_id detaches the
@@ -230,7 +230,7 @@ export async function handleSetProject(
   // `archon isolation cleanup --days <n>|--merged` or the periodic isolation cleanup reaps it; we
   // surface that to the user below instead of tearing it down.
   const detachedWorktree = conversation.isolation_env_id !== null;
-  await db.selectConversationProject(conversation.id, codebase.id, 'clear');
+  await chatWriters.selectConversationProject(conversation.id, codebase.id, 'clear');
   if (detachedWorktree) {
     getLog().info(
       { conversationId: conversation.id, isolationEnvId: conversation.isolation_env_id },
@@ -266,7 +266,7 @@ export async function handleDetachProject(
   }
   const conversation = await db.getConversationByPlatformId(platform.getPlatformType(), platformId);
   if (!conversation) return 'Cannot detach: this conversation does not exist.';
-  const result = await db.detachConversationProject({
+  const result = await chatWriters.detachConversationProject({
     conversationId: conversation.id,
     projectName: args[0],
     platformType: platform.getPlatformType(),

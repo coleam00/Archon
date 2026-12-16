@@ -40,6 +40,7 @@ import * as itemRunConfigsDb from '../db/item-run-configs';
 import * as itemChangesDb from '../db/item-changes';
 import * as itemPrioritiesDb from '../db/item-priorities';
 import * as itemAsksDb from '../db/item-asks';
+import * as attentionClaimsDb from '../db/attention-claims';
 import * as itemWaitsDb from '../db/item-waits';
 import * as itemStopsDb from '../db/item-stops';
 import * as workflowDb from '../db/workflows';
@@ -398,6 +399,9 @@ export function createWorkflowStore(): IWorkflowStore {
       itemAsksDb.answerItemAsk(input, await asksSettledStarts(input.askId)),
     withdrawItemAsk: async input =>
       itemAsksDb.withdrawItemAsk(input, await asksSettledStarts(input.askId)),
+    listAttentionClaims: attentionClaimsDb.listAttentionClaims,
+    claimAttentionItem: attentionClaimsDb.claimAttentionItem,
+    releaseAttentionClaim: attentionClaimsDb.releaseAttentionClaim,
     listOpenItemWaits: itemWaitsDb.listOpenItemWaits,
     withdrawItemWaits: itemWaitsDb.withdrawItemWaits,
     listStoppedItemRuns,

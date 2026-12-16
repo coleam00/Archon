@@ -248,6 +248,8 @@ A caller who may not is refused with `not_permitted` and nothing is written (for
 | `attentionFeed` | `archon workflow attention` | `POST /api/attention/feed` | Anyone who reaches the install |
 | `attentionAnswer` | `archon workflow answer` | `POST /api/attention/answer` | The run's starter or an admin |
 | `attentionWithdraw` | `archon workflow withdraw` | `POST /api/attention/withdraw` | The run's starter or an admin |
+| `attentionClaim` | `archon workflow claim` | `POST /api/attention/claim` | The run's starter or an admin |
+| `attentionRelease` | `archon workflow release` | `POST /api/attention/release` | The run's starter or an admin |
 | `attentionLabel` | `archon workflow label` | `POST /api/attention/label` | The run's starter or an admin |
 | `waitSignal` | `archon workflow signal` | `POST /api/wait/signal` | The run's starter or an admin |
 | `projectAdd` | `archon project add` | `POST /api/project/add` | Admin only |

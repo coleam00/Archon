@@ -12,7 +12,7 @@ import { providerEventEnvelopeSchema } from '@archon/workflows/schemas/provider-
 import type { WorkflowEmitterEvent } from '@archon/workflows/event-emitter';
 import type { NodeExecutionMetadata } from '@archon/workflows/schemas/node-execution';
 import { readNodeEmitterEvent } from '@archon/workflows/node-event-write';
-import type { WorkflowHost } from '@archon/core/workflows/host-store';
+import type { CliReaders } from '../utils/command-host';
 import { deadlineWaitCursor, resumeCursorMatches } from '@archon/workflows/store';
 import type { ResolvedWorkflow, WorkflowExecutionResult } from '@archon/workflows/schemas/workflow';
 import { runAttention, type WorkflowRun } from '@archon/workflows/schemas/workflow-run';
@@ -174,7 +174,7 @@ export function workflowEventLine(
 
 /** What a settled foreground run reports, and where. */
 export interface RunResultPresentation {
-  host: WorkflowHost;
+  host: CliReaders;
   workflow: ResolvedWorkflow;
   result: WorkflowExecutionResult;
   adapter: CLIAdapter;
@@ -270,7 +270,7 @@ function presentHandoff(
 }
 
 async function readRunForPresentation(
-  host: WorkflowHost,
+  host: CliReaders,
   result: WorkflowExecutionResult
 ): Promise<WorkflowRun | null> {
   if (
@@ -304,7 +304,7 @@ function printRunFacts(workflow: ResolvedWorkflow, run: WorkflowRun | null, lead
 }
 
 /** One read, so a present run and its report cannot be paired wrongly. */
-async function printRunUsage(host: WorkflowHost, run: WorkflowRun | null): Promise<void> {
+async function printRunUsage(host: CliReaders, run: WorkflowRun | null): Promise<void> {
   const lines =
     run === null
       ? ['  Usage: unavailable (persisted run unavailable)']
@@ -334,7 +334,7 @@ export function printRefusedStart(run: WorkflowRun | null): void {
 }
 
 async function presentDurableWait(
-  host: WorkflowHost,
+  host: CliReaders,
   runId: string,
   waitCursor: ReturnType<typeof deadlineWaitCursor>,
   destination: RunDestination

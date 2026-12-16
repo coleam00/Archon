@@ -31,6 +31,7 @@ import {
 } from './linked-starts.conformance-harness';
 import { describeSqlItemAskStartConformance } from './item-ask-starts.conformance';
 import { describeSqlItemAskConformance } from './item-asks.conformance';
+import { describeSqlAttentionClaimConformance } from './attention-claims.conformance';
 import {
   describeSqlRunEventRetentionConformance,
   replyChunk,
@@ -432,6 +433,7 @@ describe.skipIf(!baseUrl)('scratch PostgreSQL', () => {
     }
   });
   describeSqlItemAskConformance(makeHarness);
+  describeSqlAttentionClaimConformance(makeHarness);
   describeSqlItemWaitConformance(makeHarness);
   describeSqlItemStopConformance(makeHarness);
   describeSqlItemStopHandOffConformance(makeHarness);

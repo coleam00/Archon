@@ -207,7 +207,7 @@ export const orderedFlags: FlagHelp[] = [
   {
     spec: '--as <name>',
     description:
-      "For 'workflow answer': the name the answerer declares for itself,\nrecorded with an attention wait's answer as a claim (never checked)",
+      "For 'workflow answer': the name the answerer declares for itself,\nrecorded with an attention wait's answer as said (never checked)",
     owners: [{ command: 'workflow', subcommand: 'answer' }],
   },
   {
@@ -361,7 +361,7 @@ export const OPERATION_FLAG_ROWS: Readonly<Record<(typeof OPERATION_FLAGS)[numbe
   },
   as: {
     spec: `--as ${OPERATION_FLAG_VALUES.as}`,
-    description: 'The name the answerer declares for itself, recorded as a claim (never checked)',
+    description: 'The name the answerer declares for itself, recorded as said (never checked)',
   },
 };
 

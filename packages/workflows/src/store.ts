@@ -39,6 +39,7 @@ import type { AttentionAnswerWrite, AttentionLabelWrite } from './store/attentio
 import type { CheckoutClaimedRun, CheckoutUse, ICheckoutPathStore } from './store/checkout-claim';
 import type { WorkflowResumeCursor } from './store/continuation-cursors';
 import type { IWorkflowEventFeed } from './store/event-feed';
+import type { AttentionClaim, IAttentionClaimStore } from './schemas/attention-claim';
 import type {
   NodeStateEventInput,
   ObservabilityEventInput,
@@ -170,7 +171,8 @@ export interface IWorkflowStore
     IResourceStartStore,
     IStateDocumentStore,
     IUsageHistoryStore,
-    IWorkflowEventFeed {
+    IWorkflowEventFeed,
+    IAttentionClaimStore {
   setToolCallAttention(
     runId: string,
     streamId: string,
@@ -571,9 +573,13 @@ export interface IWorkflowStore
    * Atomically add one answer to the stored attention wait (`answeredAttentionWait`) and
    * commit its `wait_answered` audit row (`waitAnsweredEvent`), without changing
    * lifecycle. Writes nothing, and returns `answered: false`, when the run is no longer
-   * paused at that unanswered wait.
+   * paused at that unanswered wait, or with `heldBy` when another operator's claim holds the
+   * pause (`IAttentionClaimStore`).
    */
-  answerAttentionWait(id: string, write: AttentionAnswerWrite): Promise<{ answered: boolean }>;
+  answerAttentionWait(
+    id: string,
+    write: AttentionAnswerWrite
+  ): Promise<{ answered: true } | { answered: false; heldBy?: AttentionClaim }>;
   /**
    * Atomically apply one label write to an open attention wait (`labeledAttentionWait`)
    * and commit its `attention_labeled` audit row (`attentionLabeledEvent`). Writes
