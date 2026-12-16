@@ -60,8 +60,8 @@ import { createWorkflowStore } from '@archon/core/workflows/store-adapter';
 import {
   startWorkflowContinuationScheduler,
   stopWorkflowContinuationScheduler,
-  workflowResumeTargetForRun,
 } from './services/workflow-resume-service';
+import { runDeliveryTarget, type RunDeliveryPlatforms } from './services/run-delivery';
 import {
   pool,
   ConversationLockManager,
@@ -201,7 +201,8 @@ export async function startServer(opts: ServerOptions = {}): Promise<void> {
   };
   // Under `--no-wake` this server continues no due run.
   const wakes = !opts.noWake;
-  const resourceStarts = await createResourceStarts();
+  // A drained start streams on the platform of the conversation it names (`startDelivery`).
+  const resourceStarts = await createResourceStarts(registry.workflowPlatforms);
   // App credentials are a server credential, not part of the webhook adapter: they feed
   // the git credential source and project registration clones with or without WEBHOOK_SECRET. Incomplete
   // App settings, or App credentials beside GH_TOKEN or GITHUB_TOKEN, fail boot here.
@@ -281,11 +282,13 @@ export async function startServer(opts: ServerOptions = {}): Promise<void> {
 
   // Web background runs execute against a hidden worker conversation but deliver
   // to their visible parent; other runs use their owning conversation directly.
+  const wakeHost = createSqlWorkflowHost();
   startWorkflowContinuationScheduler({
     wake: wakes
       ? {
-          host: createSqlWorkflowHost(),
-          resolveDestination: run => workflowResumeTargetForRun(run, registry.workflowPlatforms),
+          host: wakeHost,
+          resolveDestination: run =>
+            runDeliveryTarget(wakeHost.records.conversations, run, registry.workflowPlatforms),
         }
       : undefined,
     onTick: () => {
@@ -507,7 +510,7 @@ async function startChatHosting(
   return { host, webPush, router };
 }
 
-async function createResourceStarts(): Promise<{
+async function createResourceStarts(platforms: RunDeliveryPlatforms): Promise<{
   webhookSources: Awaited<ReturnType<typeof loadWebhookSourcePlugins>> | undefined;
   triggerHost: TriggerHost;
   requestDrain: () => void;
@@ -532,7 +535,7 @@ async function createResourceStarts(): Promise<{
     : undefined;
   // The host `pack bindings` writes for by default, so a default setup's starts run here.
   const triggerHost = defaultTriggerHost();
-  const host = createServerResourceStartHost(triggerHost.hostId, workflowHost);
+  const host = createServerResourceStartHost(triggerHost.hostId, workflowHost, platforms);
   const requestDrain = (): void => void host.requestDrain();
   const observer =
     webhookSources &&

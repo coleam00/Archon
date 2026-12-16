@@ -68,7 +68,7 @@ import type {
   WorkflowExecutionResult,
   WorkflowLoadResult,
 } from '@archon/workflows/schemas/workflow';
-import type { WorkflowItem } from '@archon/workflows/schemas/workflow-run';
+import type { WorkflowItem, WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import {
   runInputsMetadata,
   WORKFLOW_SOURCE_METADATA_KEY,
@@ -265,7 +265,7 @@ async function prepareBinding(
       run: {
         id: source.runId,
         workflow_name: workflow.name,
-        origin: { userId: intent.runAsUserId },
+        origin: { userId: intent.runAsUserId, ...started.origin },
         codebase_id: codebase.id,
         ...started.run,
         metadata: {
@@ -763,12 +763,15 @@ export interface StartAdmittedResourceStartInput {
   requestId: string;
   hostId: string;
   host: WorkflowHost;
-  /** Builds delivery for a run; correlation does not imply chat history. */
-  createPlatform: (run: {
-    runId: string;
-    conversationId: string;
-    origin: import('@archon/workflows/schemas/workflow-run').WorkflowRunOrigin | null;
-  }) => IWorkflowPlatform;
+  /**
+   * Where the pending run executes: its platform, conversation id (`fallbackConversationId`,
+   * a bare correlation id, when the host has none) and the run as delivery left it. A throw
+   * fails the still-pending run as `launch_failed`.
+   */
+  createDelivery: (
+    run: WorkflowRun,
+    fallbackConversationId: string
+  ) => Promise<{ platform: IWorkflowPlatform; conversationId: string; run: WorkflowRun }>;
   /**
    * Called once this process holds the run's exact live-owner lock, before the engine
    * claims the run. Returns the release called after the run settles. The CLI settles
@@ -852,20 +855,17 @@ export async function startAdmittedResourceStart(
 
 async function prepareAdmittedResourceSubmission(
   input: StartAdmittedResourceStartInput,
-  { launch, run }: Awaited<ReturnType<typeof loadAdmittedResourceStart>>,
+  { launch, run: admitted }: Awaited<ReturnType<typeof loadAdmittedResourceStart>>,
   onExecutionClaimed: (claim: string | null) => void,
   onContainer: (container: NonNullable<ExecutionLane['container']>) => void
 ): Promise<WorkflowEngineSubmitInput> {
   const { host } = input;
-  const frozen = await resolveContinuationWorkflow(host.deps, run, launch.execution.cwd);
-  if (!frozen) throw new Error(`Admitted run '${run.id}' has no frozen workflow source.`);
+  const frozen = await resolveContinuationWorkflow(host.deps, admitted, launch.execution.cwd);
+  if (!frozen) throw new Error(`Admitted run '${admitted.id}' has no frozen workflow source.`);
   const codebase = await host.records.codebases.getCodebase(launch.run.codebase_id);
-  if (!codebase) throw new Error(`Admitted run '${run.id}' names a missing project.`);
-  const platform = input.createPlatform({
-    conversationId: launch.execution.conversationId,
-    runId: run.id,
-    origin: run.origin,
-  });
+  if (!codebase) throw new Error(`Admitted run '${admitted.id}' names a missing project.`);
+  const delivered = await input.createDelivery(admitted, launch.execution.conversationId);
+  const { platform, run, conversationId } = delivered;
   const sealed = readWorkflowRunConfigMetadata(run.metadata);
   const runConfig = sealed
     ? { runConfig: { layer: unsealWorkflowRunConfig(sealed), source: sealed.source } }
@@ -897,16 +897,16 @@ async function prepareAdmittedResourceSubmission(
   });
   if (execution.container) onContainer(execution.container);
   if (run.conversation_id)
-    await host.records.conversations.updateConversation(run.conversation_id, {
+    // Guarded by project, as chat's binding is: a thread on another project keeps its own.
+    await host.records.conversations.bindConversationCheckout(run.conversation_id, codebase.id, {
       cwd: execution.cwd,
-      codebase_id: codebase.id,
       isolation_env_id: execution.envId ?? null,
     });
 
   const baseBranch = codebase.default_branch?.trim() || undefined;
   return {
     platform,
-    conversationId: launch.execution.conversationId,
+    conversationId,
     cwd: execution.cwd,
     workflow: frozen.workflow,
     userMessage: run.user_message ?? '',

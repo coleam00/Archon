@@ -101,7 +101,8 @@ export const runDeclarations = declareOperations({
         conversation: {
           kind: 'string',
           value: '<id>',
-          description: "The run's conversation id, to correlate it with the caller's own",
+          description:
+            'An Archon conversation, by record id, that the run is recorded on and streams into; one you cannot reach is refused',
         },
       },
       switches: {

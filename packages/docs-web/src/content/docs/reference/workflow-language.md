@@ -1261,7 +1261,7 @@ Sessions are keyed by `(workflow_name, node_id, scope_key, provider)`. The scope
 
 A run started without a conversation (for example, by code that calls the workflow engine or store with no origin) has no scope. Its `persist_session` nodes start fresh, save nothing for later runs, and get no scope artifacts. Resuming that run is unaffected: it continues from its own completed nodes like any other run.
 
-The **CLI is different**: `archon workflow run` starts a run without a conversation, so its `persist_session` nodes start fresh on every invocation, and `--conversation` does not change that. Resuming a run that a chat launched keeps that chat's scope.
+The **CLI is different**: `archon workflow run` starts a run without a conversation, so its `persist_session` nodes start fresh on every invocation, unless `--conversation` names an Archon conversation: the run then has that conversation's scope. Resuming a run that a chat launched keeps that chat's scope.
 
 ### Concurrent runs
 

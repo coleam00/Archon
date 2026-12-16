@@ -163,7 +163,11 @@ async function startInProcess(
     host,
     hostId: start.hostId,
     requestId: start.requestId,
-    createPlatform: () => new HeadlessPlatform(),
+    createDelivery: async (run, conversationId) => ({
+      platform: new HeadlessPlatform(),
+      conversationId,
+      run,
+    }),
   });
 }
 

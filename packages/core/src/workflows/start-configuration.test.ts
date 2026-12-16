@@ -144,6 +144,7 @@ describe("a start's own choices at preparation", () => {
       metadata: { continuation: { mode: 'adopt' } },
       lane: 'continue',
       conversationId: 'caller-1',
+      origin: { conversationId: 'caller-1' },
     });
   });
 
@@ -151,6 +152,7 @@ describe("a start's own choices at preparation", () => {
     expect(startLaunchFields(intent({}), 'run-1')).toMatchObject({
       run: { user_message: '' },
       conversationId: 'start-run-1',
+      origin: {},
     });
     expect(startLaunchFields(intent(undefined, 'nightly'), 'run-1').conversationId).toBe(
       'trigger-run-1'

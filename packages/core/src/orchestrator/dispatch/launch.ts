@@ -27,6 +27,7 @@ import { runDetached } from './detached-run';
 import { resolveRunCheckout, type RunCheckout } from './isolation';
 import type { CapturedSource, DispatchScope, PreparedAiConfiguration } from './scope';
 import { chatWriters } from '../chat-writers';
+import { createWorkerConversation } from '../../workflows/worker-conversation';
 
 type WorkflowDeps = ReturnType<typeof createWorkflowDeps>;
 
@@ -252,24 +253,15 @@ async function resolveRunEstate(scope: DispatchScope): Promise<RunEstate> {
   if (!platform.prepareBackgroundConversation)
     return { kind: 'thread', conversationId, conversation };
   const prepare = platform.prepareBackgroundConversation.bind(platform);
-  const workerConversationId = `${platform.getPlatformType()}-worker-${Date.now()}-${Math.random().toString(36).substring(2, 8)}`;
-  // The worker carries the parent's attribution, so "my runs" queries find it.
-  const worker = await chatWriters.getOrCreateConversation(
+  const worker = await createWorkerConversation(
+    chatWriters,
     platform.getPlatformType(),
-    workerConversationId,
-    scope.codebase.id,
-    undefined,
+    scope.codebase,
     scope.userId
   );
-  // The worker's own record, created on the start's project: its checkout is the project's
-  // until its run's is bound, and it is hidden.
-  await chatWriters.bindConversationCheckout(worker.id, scope.codebase.id, {
-    cwd: scope.codebase.default_cwd,
-  });
-  await chatWriters.updateConversation(worker.id, { hidden: true });
   return {
     kind: 'worker',
-    conversationId: workerConversationId,
+    conversationId: worker.platform_conversation_id,
     conversation: worker,
     prepareConversation: prepare,
   };
