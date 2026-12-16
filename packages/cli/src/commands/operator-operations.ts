@@ -363,9 +363,24 @@ async function execute<Op extends AnyOperation>(
     const refusal = namingMeantKeys(outcome.refusal, operation.cli.input, raw);
     return printRefusal(refusal, json, text?.refusal);
   }
-  await printResult(outcome.result, json, text, store);
-  if (host?.follow !== undefined) return host.follow(outcome.result, flags, json);
-  return text?.exitCode?.(outcome.result) ?? 0;
+  return finish(outcome.result, { json, text, host, store, flags });
+}
+
+/** Print a result, then follow it when the host does, and give the command's exit code. */
+async function finish<Op extends AnyOperation>(
+  result: ResultOf<Op>,
+  context: {
+    json: boolean | undefined;
+    text: OperationText<Op> | undefined;
+    host: OperationHost<Op> | undefined;
+    store: OperationTextStore;
+    flags: OperationFlags;
+  }
+): Promise<number> {
+  const { json, text, host, store, flags } = context;
+  await printResult(result, json, text, store);
+  if (host?.follow !== undefined) return host.follow(result, flags, json);
+  return text?.exitCode?.(result) ?? 0;
 }
 
 /** Print an operation's result. */

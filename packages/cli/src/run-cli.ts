@@ -340,20 +340,32 @@ async function dispatchCommand(operations: CliOperations, ctx: CliRouteContext):
   if (command === 'workflow' && subcommand === 'types') {
     return await workflowRoutes.runWorkflowTypes(ctx);
   }
-  // A resume's detached owner continues the run its id names, from the run's own record, and
-  // `try` names its project and source in its flags: neither reads the working project.
-  if (command === 'workflow' && subcommand === 'run' && ctx.values['internal-resume-run']) {
-    const { runResumeOwner } = await import('./routes/workflow-run');
-    return await runResumeOwner(await workflowRoutes.loadWorkflowCommands(ctx));
-  }
-  if (command === 'workflow' && subcommand === 'try') {
-    const { runWorkflowTry } = await import('./routes/workflow-run');
-    return await runWorkflowTry(await workflowRoutes.loadWorkflowCommands(ctx));
-  }
+  const ungated = ungatedWorkflowRoute(ctx);
+  if (ungated !== undefined) return await ungated();
 
   const effectiveCwd = await resolveEffectiveCwd(ctx, operations);
   if (typeof effectiveCwd === 'number') return effectiveCwd;
   return await dispatchGatedCommand(operations, { ...ctx, effectiveCwd });
+}
+
+/**
+ * The `workflow` commands that read no working project, routed before the gate: a resume's
+ * detached owner continues the run its id names, from the run's own record, and `try` names
+ * its project and source in its flags.
+ */
+function ungatedWorkflowRoute(ctx: CliRouteContext): (() => Promise<number>) | undefined {
+  if (ctx.command !== 'workflow') return undefined;
+  if (ctx.subcommand === 'run' && ctx.values['internal-resume-run'] !== undefined)
+    return async () => {
+      const { runResumeOwner } = await import('./routes/workflow-run');
+      return await runResumeOwner(await workflowRoutes.loadWorkflowCommands(ctx));
+    };
+  if (ctx.subcommand === 'try')
+    return async () => {
+      const { runWorkflowTry } = await import('./routes/workflow-run');
+      return await runWorkflowTry(await workflowRoutes.loadWorkflowCommands(ctx));
+    };
+  return undefined;
 }
 
 // Commands that don't require git repo validation

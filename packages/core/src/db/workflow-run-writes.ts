@@ -145,9 +145,9 @@ export async function updateWorkflowRun(
   if (updates.working_path !== undefined) {
     values.push(updates.working_path);
     // Write-once, structurally, exactly like `output_root` above (#2872): a run
-    // row created before its checkout existed — `run --detach` creates it in the
-    // launching process, before the fork — gets its path from the process that
-    // resolves the checkout, and no later writer can repoint a live run.
+    // row created before its checkout existed — admission creates it before its
+    // executor starts — gets its path from the process that resolves the checkout,
+    // and no later writer can repoint a live run.
     setClauses.push(`working_path = COALESCE(working_path, $${values.length})`);
   }
 

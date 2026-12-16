@@ -120,7 +120,7 @@ export async function workflowStatusCommand(
 /**
  * Block until a run needs attention, loses its owner, or reaches the caller's deadline.
  *
- * The point of the verb: a host that launched a run with `--detach` waits on one
+ * The point of the verb: a host that started a run with `--no-follow` waits on one
  * command instead of polling `workflow get`. Exit codes describe the COMMAND, not the
  * run — 0 the run said something, 3 the deadline passed with the run still live, 1 the
  * wait itself failed. A `failed` or `cancelled` run is still exit 0 with its status on

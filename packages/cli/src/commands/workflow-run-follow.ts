@@ -51,6 +51,34 @@ function pause(signal: AbortSignal): Promise<void> {
   });
 }
 
+type Admission = { runId: string } | { ended: string };
+
+/** Where a queued request stands: the run it admitted, why it ended, or undefined while queued. */
+async function queuedAdmission(host: Follow, requestId: string): Promise<Admission | undefined> {
+  // A queued start's request id is the id of the run it creates once admitted.
+  const request = await host.deps.store.getResourceStartRequest(requestId);
+  if (request?.status === 'admitted') return { runId: requestId };
+  if (request?.status === 'queued') return undefined;
+  return { ended: `The queued start ${requestId} was ${request?.status ?? 'removed'}.` };
+}
+
+/**
+ * Where a start no drain has prepared stands: admitted, queued (its request id), refused, or
+ * undefined while it waits for a drain.
+ */
+async function receiptAdmission(
+  host: Follow,
+  receiptId: string
+): Promise<Admission | { queued: string } | undefined> {
+  const binding = (await host.deps.store.getStartReceipt(receiptId))?.bindings[0];
+  if (binding?.status === 'rejected')
+    return { ended: `The start was refused: ${binding.error ?? 'no reason was recorded'}` };
+  const disposition = binding?.disposition;
+  if (disposition?.status === 'admitted') return { runId: disposition.runId };
+  if (disposition?.status === 'queued') return { queued: disposition.requestId };
+  return undefined;
+}
+
 /**
  * The run a start admitted, once its host admits it: a queued start waits for a slot, and a
  * start no drain has prepared yet waits for one. Else why it never ran, or undefined when the
@@ -60,24 +88,15 @@ async function admittedRun(
   host: Follow,
   start: RunStarted,
   signal: AbortSignal
-): Promise<{ runId: string } | { ended: string } | undefined> {
-  const { store } = host.deps;
+): Promise<Admission | undefined> {
   let queued = start.status === 'queued' ? start.runId : null;
   while (!signal.aborted) {
-    if (queued !== null) {
-      // A queued start's request id is the id of the run it creates once admitted.
-      const request = await store.getResourceStartRequest(queued);
-      if (request?.status === 'admitted') return { runId: queued };
-      if (request?.status !== 'queued')
-        return { ended: `The queued start ${queued} was ${request?.status ?? 'removed'}.` };
-    } else {
-      const binding = (await store.getStartReceipt(start.receiptId))?.bindings[0];
-      if (binding?.status === 'rejected')
-        return { ended: `The start was refused: ${binding.error ?? 'no reason was recorded'}` };
-      const disposition = binding?.disposition;
-      if (disposition?.status === 'admitted') return { runId: disposition.runId };
-      if (disposition?.status === 'queued') queued = disposition.requestId;
-    }
+    const read =
+      queued === null
+        ? await receiptAdmission(host, start.receiptId)
+        : await queuedAdmission(host, queued);
+    if (read !== undefined && 'queued' in read) queued = read.queued;
+    else if (read !== undefined) return read;
     await pause(signal);
   }
   return undefined;
