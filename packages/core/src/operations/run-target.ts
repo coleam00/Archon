@@ -171,6 +171,12 @@ export interface RunTargetDeps {
   };
 }
 
+/** Why a project spec names no one registered project. */
+export type ProjectTargetRefusal = Extract<
+  RunTargetRefusal,
+  { code: 'unknown_project' | 'project_ambiguous' }
+>;
+
 type Refused<C extends RunTargetRefusal['code']> = {
   ok: false;
   refusal: Extract<RunTargetRefusal, { code: C }>;

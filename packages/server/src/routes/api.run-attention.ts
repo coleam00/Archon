@@ -3,7 +3,10 @@ import { type OpenAPIHono, createRoute, z } from '@hono/zod-openapi';
 import { streamSSE } from 'hono/streaming';
 import * as codebaseDb from '@archon/core/db/codebases';
 import * as workflowDb from '@archon/core/db/workflows';
-import { resolveTargetProject } from '@archon/core/operations/run-target';
+import {
+  type ProjectTargetRefusal,
+  resolveTargetProject,
+} from '@archon/core/operations/run-target';
 import { UserLookupFailedError } from '@archon/core/operations/run-authorization';
 import {
   answerRefusalReason,
@@ -29,7 +32,6 @@ import {
   getValidatedQuery,
   jsonError,
   openApiRouteRegistrar,
-  type ProjectRefusal,
   projectAmbiguousErrorSchema,
   refuseProject,
   unknownProjectErrorSchema,
@@ -125,7 +127,7 @@ function attentionHttpRequest(
  */
 async function attentionScopeOf(
   project: string | undefined
-): Promise<{ scope: AttentionQueueScope } | { refusal: ProjectRefusal }> {
+): Promise<{ scope: AttentionQueueScope } | { refusal: ProjectTargetRefusal }> {
   if (project === undefined) return { scope: { kind: 'all' } };
   const resolved = await resolveTargetProject(codebaseDb, project);
   return resolved.ok

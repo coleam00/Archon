@@ -213,11 +213,16 @@ test('the queue scopes by project the way archon state names it, across a rename
         project: scratchKey,
       })
     )
-  ).toMatchObject({
-    code: 1,
+  ).toEqual({
+    code: 2,
     json: {
       ok: false,
-      error: expect.stringContaining(unknownProjectMessage(scratchKey, { byKey: true })),
+      action: 'attention',
+      error: unknownProjectMessage(scratchKey, { byKey: true }),
+      refusal: {
+        code: 'unknown_project',
+        message: unknownProjectMessage(scratchKey, { byKey: true }),
+      },
     },
   });
 
@@ -668,11 +673,16 @@ test('watch streams the queue by project, refuses a run id or a stray cursor, an
         project: betaKey,
       })
     )
-  ).toMatchObject({
-    code: 1,
+  ).toEqual({
+    code: 2,
     json: {
       ok: false,
-      error: expect.stringContaining(unknownProjectMessage(betaKey, { byKey: true })),
+      action: 'attention',
+      error: unknownProjectMessage(betaKey, { byKey: true }),
+      refusal: {
+        code: 'unknown_project',
+        message: unknownProjectMessage(betaKey, { byKey: true }),
+      },
     },
   });
   expect(runsOf((await watch({ all: true })).lines)).toEqual(

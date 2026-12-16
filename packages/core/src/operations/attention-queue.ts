@@ -30,11 +30,7 @@ import {
 import type { TriggerFileReport } from '@archon/workflows/schemas/run-metadata';
 import type { Codebase } from '../schemas/codebase';
 import { resolveCodebaseForPath } from '../services/codebase-checkout-resolver';
-import {
-  ambiguousProjectNameMessage,
-  resolveProjectReference,
-  unknownProjectMessage,
-} from '../services/project-reference';
+import { resolveProjectReference } from '../services/project-reference';
 import { observeRunOwner, observeStartExecutor } from '../services/run-attention-watch';
 import {
   awaitingExecution,
@@ -237,20 +233,6 @@ export async function projectRefOf(
   if (byKey.length > 1) return { kind: 'ambiguous', candidates: byKey };
   const [keyed] = byKey;
   return keyed ? { kind: 'found', project: projectRefForCodebase(keyed) } : { kind: 'not_found' };
-}
-
-/** {@link projectRefOf}, throwing when the spec names no one project. */
-export async function resolveAttentionProject(
-  codebases: Pick<IWorkflowHostStore['codebases'], 'listCodebases'>,
-  spec: string
-): Promise<RegisteredProjectRef> {
-  const lookup = await projectRefOf(codebases, spec);
-  if (lookup.kind === 'found') return lookup.project;
-  throw new Error(
-    lookup.kind === 'ambiguous'
-      ? ambiguousProjectNameMessage(spec, lookup.candidates)
-      : unknownProjectMessage(spec, { byKey: true })
-  );
 }
 
 /**

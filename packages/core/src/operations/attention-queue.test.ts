@@ -1,7 +1,8 @@
 import { describe, expect, test } from 'bun:test';
 import type { Codebase } from '../schemas/codebase';
 import { unknownProjectMessage } from '../services/project-reference';
-import { projectRefForCodebase, resolveAttentionProject } from './attention-queue';
+import { projectRefForCodebase, type RegisteredProjectRef } from './attention-queue';
+import { resolveTargetProject } from './run-target';
 
 function codebase(id: string, name: string): Codebase {
   return {
@@ -18,10 +19,14 @@ function codebase(id: string, name: string): Codebase {
   };
 }
 
-const resolve = (rows: Codebase[], spec: string): ReturnType<typeof resolveAttentionProject> =>
-  resolveAttentionProject({ listCodebases: async () => rows }, spec);
+/** The project `spec` names among `rows`, or its refusal's message thrown. */
+async function resolve(rows: Codebase[], spec: string): Promise<RegisteredProjectRef> {
+  const resolved = await resolveTargetProject({ listCodebases: async () => rows }, spec);
+  if (!resolved.ok) throw new Error(resolved.refusal.message);
+  return resolved.project;
+}
 
-describe('resolveAttentionProject', () => {
+describe('what a project spec names (projectRefOf, through resolveTargetProject)', () => {
   const acmeWeb = codebase('acme-web-id', 'acme/web');
   const webTools = codebase('web-tools-id', 'web-tools');
 

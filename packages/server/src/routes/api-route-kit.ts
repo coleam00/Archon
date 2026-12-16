@@ -4,7 +4,7 @@ import type { RefusalKind } from '@archon/core/operations/operation';
 import {
   projectAmbiguousRefusalSchema,
   projectTargetRefusalKinds,
-  type resolveTargetProject,
+  type ProjectTargetRefusal,
   unknownProjectRefusalSchema,
 } from '@archon/core/operations/run-target';
 import { createLogger } from '@archon/paths';
@@ -60,17 +60,12 @@ export const projectAmbiguousErrorSchema = z.object({
   refusal: projectAmbiguousRefusalSchema,
 });
 
-export type ProjectRefusal = Extract<
-  Awaited<ReturnType<typeof resolveTargetProject>>,
-  { ok: false }
->['refusal'];
-
 /**
  * Answer a project refusal as the operations do: its body, at its kind's status. Every route
  * that resolves a `project` answers its refusal here, so a mistyped project reads the same on
  * every route.
  */
-export function refuseProject(c: Context, refusal: ProjectRefusal): Response {
+export function refuseProject(c: Context, refusal: ProjectTargetRefusal): Response {
   return c.json(
     { error: refusal.message, refusal },
     REFUSAL_KIND_STATUS[projectTargetRefusalKinds[refusal.code]]

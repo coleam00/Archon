@@ -1,8 +1,6 @@
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
-import {
-  attentionQueueSource,
-  resolveAttentionProject,
-} from '@archon/core/operations/attention-queue';
+import { attentionQueueSource } from '@archon/core/operations/attention-queue';
+import { resolveTargetProject } from '@archon/core/operations/run-target';
 import { unknownProjectMessage } from '@archon/core/services/project-reference';
 import { FileStoreUnsupportedError } from '@archon/workflows/file-store';
 import { reportItemMetrics } from '@archon/workflows/item-metrics';
@@ -63,7 +61,9 @@ interface MetricsProject {
 }
 
 async function resolveProject(host: MetricsHost, spec: string): Promise<MetricsProject> {
-  const project = await resolveAttentionProject(host.records.codebases, spec);
+  const resolved = await resolveTargetProject(host.records.codebases, spec);
+  if (!resolved.ok) throw new MetricsUsageError(resolved.refusal.message);
+  const { project } = resolved;
   const codebase = await host.records.codebases.getCodebase(project.codebaseId);
   // Removed between the two reads: the project names nothing now.
   if (codebase === null) throw new MetricsUsageError(unknownProjectMessage(spec, { byKey: true }));
