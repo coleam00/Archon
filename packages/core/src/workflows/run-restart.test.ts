@@ -85,9 +85,9 @@ describe('a restart start read by a binary that predates restarts', () => {
   test('its start_overrides parse under the older schema, which drops the restart', async () => {
     const [binding] = (await restartReceipt()).bindings;
     const stored = JSON.parse(JSON.stringify(binding?.startOverrides));
-    expect(stored.restart).toEqual({
-      runId: RUN_ID,
-      userMessage: 'the message',
+    expect(stored).toEqual({
+      restart: { runId: RUN_ID },
+      message: 'the message',
       continuation: { runId: RUN_ID, mode: 'supersede' },
     });
     expect(startOverridesBeforeRestart.parse(stored)).toEqual({});

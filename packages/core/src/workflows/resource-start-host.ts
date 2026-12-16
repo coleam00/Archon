@@ -74,8 +74,7 @@ import {
   WORKFLOW_SOURCE_METADATA_KEY,
 } from '@archon/workflows/schemas/workflow-run';
 import { assertWorkflowRequirementsMet } from '@archon/workflows/utils/workflow-requirements';
-import { startConfiguration } from './start-configuration';
-import { restartLaunchFields } from './run-restart';
+import { startConfiguration, startLaunchFields } from './start-configuration';
 import { unsealWorkflowRunConfig } from '../config/run-config';
 import type { Codebase } from '../schemas/codebase';
 import type { WorkflowHost } from './host-store';
@@ -229,13 +228,13 @@ async function prepareBinding(
   item: WorkflowItem | null,
   { runConfig, models, replay }: Awaited<ReturnType<typeof startConfiguration>>
 ): Promise<PreparationResult> {
-  const restarted = restartLaunchFields(intent.startOverrides?.restart);
   const cwd = await canonicalPath(intent.launch.cwd);
   return await withCapturedSource(async owner => {
     const codebase = await findOrRegisterCodebase(host, cwd);
     const captured = await captureBindingDefinitions(host, intent, cwd, codebase, item);
     let { source } = captured;
     owner.hold(source);
+    const started = startLaunchFields(intent, source.runId);
     const workflow = selectBindingWorkflow(intent.launch, captured.discovered);
     await assertBindingRequirements(host, intent, workflow);
     const bindingInputs = resolveBindingInputs(intent, workflow);
@@ -247,7 +246,7 @@ async function prepareBinding(
     // lane is refused here, before the read, when it would have no worktree to cut.
     let lane: BindingLane | { prHeadOf: PrHeadRunMetadata['pr'] };
     if (intent.checkoutFrom) {
-      const chosen = handoffIsolation(intent.checkoutFrom, workflow, codebase, restarted.lane);
+      const chosen = handoffIsolation(intent.checkoutFrom, workflow, codebase, started.lane);
       lane = {
         isolation: chosen.isolation,
         handoff: { ...intent.checkoutFrom, lane: chosen.lane },
@@ -292,7 +291,7 @@ async function prepareBinding(
         workflow_name: workflow.name,
         origin: { userId: intent.runAsUserId },
         codebase_id: codebase.id,
-        ...restarted.run,
+        ...started.run,
         metadata: {
           ...bindingRunMetadata(
             workflow,
@@ -302,11 +301,11 @@ async function prepareBinding(
             preparedAi,
             chosen
           ),
-          ...restarted.metadata,
+          ...started.metadata,
         },
         ...(isolation.kind === 'in-place' ? { working_path: cwd } : {}),
       },
-      execution: { cwd, conversationId: `${restarted.cause}-${source.runId}`, isolation },
+      execution: { cwd, conversationId: started.conversationId, isolation },
     };
 
     const disposition = await host.deps.store.completeStartBindingPreparation({

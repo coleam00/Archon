@@ -735,6 +735,8 @@ export interface IResourceStartStore extends IHandOffStore {
     binding?: TriggerFileReport;
     /** What failed, for a refusal at a bare preparation stage: the error's text, credentials masked. */
     problem?: string;
+    /** The required inputs an `inputs_missing` refusal had no value for. */
+    inputs?: string[];
   }): Promise<boolean>;
   resetStartBindingPreparation(input: {
     receiptId: string;

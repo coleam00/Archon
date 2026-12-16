@@ -1,10 +1,8 @@
 import { unusedOperatorDeps } from '../../test/operator-deps';
 import { expect, mock, test } from 'bun:test';
-import { GitFailure, toBranchName } from '@archon/git';
 import {
   makeCodebase,
   makeDispatchConversation,
-  makeIsolationEnvironment,
   makePlatform,
   makeResumableRun,
   mockCloseRunLiveOwner,
@@ -15,24 +13,19 @@ import {
   mockGetOrCreateConversation,
   mockHandleCommand,
   mockHydrateResumableRun,
-  mockResolveWorkflowAdoption,
-  mockResolveWorkflowSourceRoot,
   mockStartRunLiveOwner,
-  mockStartWorkflow,
   operator,
   detachedRuns,
 } from '../../test/orchestrator-agent-harness';
-import { workflowStartRefusal } from '../../operations/workflow-start-admission';
 import { handleMessage } from '../orchestrator-agent';
-import type { setupRoutingTests } from './workflow-dispatch-adoption';
+import type { setupRoutingTests } from './workflow-dispatch-routing';
 export function registerResumeInputTests(fixture: ReturnType<typeof setupRoutingTests>) {
   test('an IMPLICIT auto-resume of a required-input workflow is not re-gated', async () => {
     // The dangerous case: a plain `/workflow run <name>` (a start request) on a
     // workflow with a paused run. `dispatchOrchestratorWorkflow` auto-detects that run
     // for every platform, so gating only against an EXPLICIT resume refused a legitimate
     // continuation — the run row already holds its validated inputs, and a user saying
-    // "run it" again supplies nothing. Reachable from chat and from a repeat
-    // POST /api/workflows/:name/run that reuses a conversation id.
+    // "run it" again supplies nothing.
     mockGetOrCreateConversation.mockReturnValueOnce(Promise.resolve(makeDispatchConversation()));
     mockGetCodebase.mockReturnValueOnce(Promise.resolve(makeCodebase()));
     mockHandleCommand.mockReturnValueOnce(
@@ -65,280 +58,11 @@ export function registerResumeInputTests(fixture: ReturnType<typeof setupRouting
     expect(mockExecuteWorkflow.mock.calls[0][3]).toBe('/repos/test-repo/worktrees/paused');
   });
 
-  // The run route asks before it dispatches. Its answer has to be the dispatch's own: the
-  // same refusal for a fresh start, and none for the continuation the test above accepts.
-  test('run-route admission refuses a fresh start and admits the continuation the dispatch accepts', async () => {
-    const start = {
-      conversationId: 'conv-1',
-      conversation: makeDispatchConversation(),
-      workflowName: 'test-workflow',
-      inputs: undefined,
-      declaredContinuation: undefined,
-      actor: operator,
-    };
-    const prepare = (): void => {
-      mockGetCodebase.mockReturnValueOnce(Promise.resolve(makeCodebase()));
-      mockStartWorkflow.mockReturnValueOnce(
-        Promise.resolve(fixture.makeWorkflowResult({ inputs: { diff: { required: true } } }))
-      );
-    };
-
-    prepare();
-    expect(await workflowStartRefusal(start)).toEqual({
-      kind: 'missing_inputs',
-      message: expect.stringContaining("requires input 'diff'"),
-      inputs: ['diff'],
-    });
-
-    prepare();
-    mockListResumableRunsByParentConversation.mockReturnValueOnce(
-      Promise.resolve([
-        makeResumableRun({
-          id: 'implicit-resume-1',
-          working_path: '/repos/test-repo/worktrees/paused',
-          status: 'paused',
-        }),
-      ])
-    );
-    expect(await workflowStartRefusal(start)).toBeUndefined();
-
-    // With several open runs the dispatch lists them, so admission must not refuse first.
-    prepare();
-    mockListResumableRunsByParentConversation.mockReturnValueOnce(
-      Promise.resolve([
-        makeResumableRun({ id: 'open-run-a', status: 'paused' }),
-        makeResumableRun({ id: 'open-run-b', status: 'failed' }),
-      ])
-    );
-    expect(await workflowStartRefusal(start)).toBeUndefined();
-
-    prepare();
-    expect(await workflowStartRefusal({ ...start, inputs: { diff: 'D1' } })).toBeUndefined();
-    // A conversation in a worktree runs the canonical repository's workflow, not this one.
-    mockGetCodebase.mockReturnValueOnce(Promise.resolve(makeCodebase()));
-    mockResolveWorkflowSourceRoot.mockResolvedValueOnce('/repos/test-repo');
-    expect(await workflowStartRefusal(start)).toBeUndefined();
-    // Asking changes nothing: no run is resumed, started or queued.
-    expect(mockExecuteWorkflow).not.toHaveBeenCalled();
-    expect(mockLaunchRun).not.toHaveBeenCalled();
-  });
-
-  // Admission makes the dispatch's adoption decision: the shared resolver picks the lane,
-  // and the worktree policy is judged on the definition this start resolved, as the dispatch
-  // judges it before it captures anything. It does so wherever the conversation sits.
-  test.each([
-    ['the registered checkout', undefined, true],
-    ['the registered checkout', undefined, false],
-    ['a worktree conversation', '/repos/test-repo', true],
-    ['a worktree conversation', '/repos/test-repo', false],
-  ])(
-    'run-route admission judges an adoption from %s on the resolved definition (source root %p, worktrees %p)',
-    async (_where, sourceRoot, worktreeEnabled) => {
-      mockResolveWorkflowSourceRoot.mockResolvedValue(sourceRoot);
-      mockGetCodebase.mockReturnValueOnce(Promise.resolve(makeCodebase()));
-      mockStartWorkflow.mockReturnValueOnce(
-        Promise.resolve(fixture.makeWorkflowResult({ worktreeEnabled }))
-      );
-      mockResolveWorkflowAdoption.mockResolvedValueOnce({
-        adoptedRun: makeResumableRun({ id: 'run-to-adopt', status: 'completed' }),
-        lane: {
-          kind: 'checkout-branch',
-          taskBranch: { kind: 'existing', branch: toBranchName('feature/adopted') },
-        },
-      });
-
-      const refusal = await workflowStartRefusal({
-        conversationId: 'conv-1',
-        conversation: makeDispatchConversation(),
-        workflowName: 'test-workflow',
-        inputs: undefined,
-        declaredContinuation: {
-          run: makeResumableRun({ id: 'run-to-adopt', status: 'completed' }),
-          stamp: { mode: 'adopt' },
-        },
-        actor: operator,
-      });
-
-      if (worktreeEnabled) expect(refusal).toBeUndefined();
-      else
-        expect(refusal).toEqual({
-          kind: 'continuation_refused',
-          message: expect.stringContaining('disables worktrees'),
-        });
-      expect(mockResolveWorkflowAdoption).toHaveBeenCalledWith(
-        expect.objectContaining({ adoptedRunId: 'run-to-adopt', codebaseId: makeCodebase().id })
-      );
-      expect(mockExecuteWorkflow).not.toHaveBeenCalled();
-      expect(mockLaunchRun).not.toHaveBeenCalled();
-    }
-  );
-
-  test('run-route admission verifies a reused worktree before admitting it', async () => {
-    const { verifyWorktreeOwnership } = await import('@archon/git');
-    const environment = makeIsolationEnvironment({ working_path: '/wt/adopted' });
-    mockGetCodebase.mockReturnValueOnce(Promise.resolve(makeCodebase()));
-    mockStartWorkflow.mockReturnValueOnce(Promise.resolve(fixture.makeWorkflowResult()));
-    mockResolveWorkflowAdoption.mockResolvedValueOnce({
-      adoptedRun: makeResumableRun({ id: 'run-to-adopt', status: 'completed' }),
-      lane: { kind: 'reuse-worktree', environment },
-    });
-    const owned = (verifyWorktreeOwnership as ReturnType<typeof mock>).mockRejectedValueOnce(
-      new GitFailure('adoption_refused', 'Cannot adopt /wt/adopted: not this repository.')
-    );
-
-    try {
-      const refusal = await workflowStartRefusal({
-        conversationId: 'conv-1',
-        conversation: makeDispatchConversation(),
-        workflowName: 'test-workflow',
-        inputs: undefined,
-        declaredContinuation: {
-          run: makeResumableRun({ id: 'run-to-adopt', status: 'completed' }),
-          stamp: { mode: 'adopt' },
-        },
-        actor: operator,
-      });
-
-      expect(refusal).toEqual({
-        kind: 'continuation_refused',
-        message: 'Cannot adopt /wt/adopted: not this repository.',
-      });
-      expect(mockExecuteWorkflow).not.toHaveBeenCalled();
-      expect(mockLaunchRun).not.toHaveBeenCalled();
-    } finally {
-      owned.mockClear();
-    }
-  });
-
-  test('run-route admission refuses a worktree-disabled adoption before verifying the reused worktree', async () => {
-    const { verifyWorktreeOwnership } = await import('@archon/git');
-    const environment = makeIsolationEnvironment({ working_path: '/wt/adopted' });
-    mockGetCodebase.mockReturnValueOnce(Promise.resolve(makeCodebase()));
-    mockStartWorkflow.mockReturnValueOnce(
-      Promise.resolve(fixture.makeWorkflowResult({ worktreeEnabled: false }))
-    );
-    mockResolveWorkflowAdoption.mockResolvedValueOnce({
-      adoptedRun: makeResumableRun({ id: 'run-to-adopt', status: 'completed' }),
-      lane: { kind: 'reuse-worktree', environment },
-    });
-    const ownership = verifyWorktreeOwnership as ReturnType<typeof mock>;
-    ownership.mockClear();
-    ownership.mockRejectedValue(
-      new GitFailure('adoption_refused', 'Cannot adopt /wt/adopted: not this repository.')
-    );
-
-    try {
-      const refusal = await workflowStartRefusal({
-        conversationId: 'conv-1',
-        conversation: makeDispatchConversation(),
-        workflowName: 'test-workflow',
-        inputs: undefined,
-        declaredContinuation: {
-          run: makeResumableRun({ id: 'run-to-adopt', status: 'completed' }),
-          stamp: { mode: 'adopt' },
-        },
-        actor: operator,
-      });
-
-      expect(refusal?.message).toContain('disables worktrees');
-      expect(ownership).not.toHaveBeenCalled();
-      expect(mockExecuteWorkflow).not.toHaveBeenCalled();
-      expect(mockLaunchRun).not.toHaveBeenCalled();
-    } finally {
-      ownership.mockClear();
-      ownership.mockImplementation(async () => {});
-    }
-  });
-
-  // A start that declares another run's continuation starts fresh, so the dispatch refuses it
-  // where the conversation would continue a run or list several (#6678). The run route must
-  // give that refusal before it saves the message or attachments, not answer "accepted".
-  test.each([
-    { mode: 'adopt' as const, runs: [{ id: 'open-paused', status: 'paused' as const }] },
-    { mode: 'supersede' as const, runs: [{ id: 'open-paused', status: 'paused' as const }] },
-    {
-      mode: 'adopt' as const,
-      runs: [
-        { id: 'open-paused', status: 'paused' as const },
-        { id: 'open-failed', status: 'failed' as const },
-      ],
-    },
-    {
-      mode: 'supersede' as const,
-      runs: [
-        { id: 'open-paused', status: 'paused' as const },
-        { id: 'open-failed', status: 'failed' as const },
-      ],
-    },
-  ])(
-    'run-route admission refuses a declared $mode beside $runs.length open run(s)',
-    async ({ mode, runs }) => {
-      mockGetCodebase.mockReturnValueOnce(Promise.resolve(makeCodebase()));
-      mockStartWorkflow.mockReturnValueOnce(Promise.resolve(fixture.makeWorkflowResult()));
-      mockListResumableRunsByParentConversation.mockReturnValueOnce(
-        Promise.resolve(runs.map(run => makeResumableRun(run)))
-      );
-
-      const refusal = await workflowStartRefusal({
-        conversationId: 'conv-1',
-        conversation: makeDispatchConversation(),
-        workflowName: 'test-workflow',
-        inputs: undefined,
-        declaredContinuation: {
-          run: makeResumableRun({ id: 'declared-target', status: 'completed' }),
-          stamp: { mode },
-        },
-        actor: operator,
-      });
-
-      expect(refusal?.kind).toBe('continuation_refused');
-      expect(refusal?.message).toContain(`Cannot ${mode} run 'declared-target'`);
-      for (const run of runs) expect(refusal?.message).toContain(run.id);
-      expect(mockResolveWorkflowAdoption).not.toHaveBeenCalled();
-      expect(mockHydrateResumableRun).not.toHaveBeenCalled();
-      expect(mockExecuteWorkflow).not.toHaveBeenCalled();
-      expect(mockLaunchRun).not.toHaveBeenCalled();
-    }
-  );
-
-  // Beside one failed run the dispatch starts the declared run rather than offering the failed
-  // one (#6691), so admission admits it too, including a declaration of that failed run.
-  test.each(['adopt', 'supersede'] as const)(
-    'run-route admission admits a declared %s of the one failed run',
-    async mode => {
-      mockGetCodebase.mockReturnValueOnce(Promise.resolve(makeCodebase()));
-      mockStartWorkflow.mockReturnValueOnce(Promise.resolve(fixture.makeWorkflowResult()));
-      const failed = makeResumableRun({ id: 'open-failed', status: 'failed' });
-      mockListResumableRunsByParentConversation.mockReturnValueOnce(Promise.resolve([failed]));
-      if (mode === 'adopt')
-        mockResolveWorkflowAdoption.mockResolvedValueOnce({
-          adoptedRun: failed,
-          lane: { kind: 'fresh-worktree' },
-        });
-
-      const refusal = await workflowStartRefusal({
-        conversationId: 'conv-1',
-        conversation: makeDispatchConversation(),
-        workflowName: 'test-workflow',
-        inputs: undefined,
-        declaredContinuation: { run: failed, stamp: { mode } },
-        actor: operator,
-      });
-
-      expect(refusal).toBeUndefined();
-      expect(mockListResumableRunsByParentConversation).toHaveBeenCalledTimes(1);
-    }
-  );
-
   test('tells the caller when supplied inputs could not be applied to an auto-resumed run', async () => {
     // The resume replays its own row's inputs; values supplied on this call cannot
     // reach it. Accepting them and silently running something else is the failure this
-    // guards — the caller gets a 200 and no way to tell their values were dropped.
-    mockGetOrCreateConversation.mockReturnValueOnce(Promise.resolve(makeDispatchConversation()));
+    // guards — the caller gets no way to tell their values were dropped.
     mockGetCodebase.mockReturnValueOnce(Promise.resolve(makeCodebase()));
-    mockHandleCommand.mockReturnValueOnce(
-      Promise.resolve(fixture.makeWorkflowResult({ inputs: { diff: { required: true } } }))
-    );
     mockListResumableRunsByParentConversation.mockReturnValueOnce(
       Promise.resolve([
         makeResumableRun({
@@ -350,11 +74,11 @@ export function registerResumeInputTests(fixture: ReturnType<typeof setupRouting
     );
 
     const platform = makePlatform();
-    await handleMessage(platform, 'conv-1', '/workflow run test-workflow', {
-      operatorDeps: unusedOperatorDeps,
-      actor: operator,
-      workflowInputs: { diff: 'D-new' },
-    });
+    await fixture.dispatchWithInputs(
+      platform,
+      { diff: 'D-new' },
+      fixture.makeWorkflowResult({ inputs: { diff: { required: true } } })
+    );
 
     const sent = platform.sendMessage.mock.calls.map(c => String(c[1])).join('\n');
     expect(sent).toContain('not applied');
@@ -364,71 +88,6 @@ export function registerResumeInputTests(fixture: ReturnType<typeof setupRouting
     expect(sent).not.toContain('D-new');
     // The resume still proceeds; the run holds real work and a worktree.
     expect(mockExecuteWorkflow).toHaveBeenCalled();
-  });
-
-  test('tells the caller when model bindings could not be applied to an auto-resumed run', async () => {
-    mockGetOrCreateConversation.mockReturnValueOnce(Promise.resolve(makeDispatchConversation()));
-    mockGetCodebase.mockReturnValueOnce(Promise.resolve(makeCodebase()));
-    mockHandleCommand.mockReturnValueOnce(Promise.resolve(fixture.makeWorkflowResult()));
-    mockListResumableRunsByParentConversation.mockReturnValueOnce(
-      Promise.resolve([
-        makeResumableRun({
-          id: 'implicit-model-resume',
-          working_path: '/repos/test-repo/worktrees/paused',
-          status: 'paused',
-        }),
-      ])
-    );
-
-    const platform = makePlatform();
-    await handleMessage(platform, 'conv-1', '/workflow run test-workflow', {
-      operatorDeps: unusedOperatorDeps,
-      actor: operator,
-      workflowModelOverrides: {
-        tiers: { large: 'openai/gpt-5.6' },
-        aliases: { '@planner': 'codex/gpt-5.6-sol' },
-      },
-    });
-
-    const sent = platform.sendMessage.mock.calls.map(c => String(c[1])).join('\n');
-    expect(sent).toContain('were not applied');
-    expect(sent).toContain('@planner, large');
-    expect(sent).toContain('implicit-model-resume');
-    expect(sent).not.toContain('openai/gpt-5.6');
-    expect(mockExecuteWorkflow).toHaveBeenCalled();
-    expect(mockExecuteWorkflow.mock.calls[0]?.[7]?.modelOverrideLayer).toBeUndefined();
-  });
-
-  test('refuses a new run config when the command would auto-resume existing work', async () => {
-    mockGetOrCreateConversation.mockReturnValueOnce(Promise.resolve(makeDispatchConversation()));
-    mockGetCodebase.mockReturnValueOnce(Promise.resolve(makeCodebase()));
-    mockHandleCommand.mockReturnValueOnce(Promise.resolve(fixture.makeWorkflowResult()));
-    mockListResumableRunsByParentConversation.mockReturnValueOnce(
-      Promise.resolve([
-        makeResumableRun({
-          id: 'implicit-config-resume',
-          working_path: '/repos/test-repo/worktrees/paused',
-          status: 'paused',
-        }),
-      ])
-    );
-
-    const platform = makePlatform();
-    await handleMessage(platform, 'conv-1', '/workflow run test-workflow', {
-      operatorDeps: unusedOperatorDeps,
-      actor: operator,
-      workflowRunConfig: {
-        source: { kind: 'http', label: 'inline' },
-        layer: { docsPath: 'handbook' },
-      },
-    });
-
-    const sent = platform.sendMessage.mock.calls.map(c => String(c[1])).join('\n');
-    expect(sent).toContain('a new run config cannot be applied');
-    expect(sent).toContain('force a fresh run');
-    expect(mockHydrateResumableRun).not.toHaveBeenCalled();
-    expect(mockExecuteWorkflow).not.toHaveBeenCalled();
-    expect(mockLaunchRun).not.toHaveBeenCalled();
   });
 
   test('reports a deferred input error on a lost resume race when values were supplied', async () => {

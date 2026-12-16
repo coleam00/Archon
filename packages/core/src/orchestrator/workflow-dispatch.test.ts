@@ -1,6 +1,6 @@
 // @archon-test-isolated
 import { describe } from 'bun:test';
-import { registerAdoptionTests, setupRoutingTests } from './__tests__/workflow-dispatch-adoption';
+import { registerFreshStartTests, setupRoutingTests } from './__tests__/workflow-dispatch-routing';
 import {
   registerNoProjectTests,
   registerStartNoticesTests,
@@ -12,7 +12,7 @@ import { registerThreadTests } from './__tests__/workflow-dispatch-thread';
 
 describe('workflow dispatch routing', () => {
   const fixture = setupRoutingTests();
-  registerAdoptionTests(fixture);
+  registerFreshStartTests(fixture);
   registerResumeSelectionTests(fixture);
   registerLaunchInputTests(fixture);
   registerResumeInputTests(fixture);

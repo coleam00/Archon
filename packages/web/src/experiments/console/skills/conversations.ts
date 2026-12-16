@@ -5,9 +5,9 @@ import { toConversationSummary, type ConversationSummary } from '../primitives/c
 /**
  * Conversation verbs for the project-scoped agent chat.
  *
- * This is the second place (after startRun.ts) where the legacy "conversation"
- * concept lives in the console. A chat makes the conversation a first-class
- * entity, so these verbs are the sanctioned home for create / list / send.
+ * This is where the "conversation" concept lives in the console: a chat makes the
+ * conversation a first-class entity, so these verbs are the sanctioned home for
+ * create / list / send. Starting a run takes none (`startRun`).
  *
  *   - createConversation: POST /api/conversations. When `message` is supplied
  *     the backend dispatches it to the orchestrator atomically and the response
@@ -19,7 +19,7 @@ import { toConversationSummary, type ConversationSummary } from '../primitives/c
  *     conversations are private (web auth, or a proxy setting
  *     ARCHON_WEB_AUTH_HEADER); with no identity (solo installs) nothing narrows.
  *   - sendMessage:        POST /api/conversations/:id/message. JSON, or
- *     multipart when files are attached (mirrors startRun's multipart path).
+ *     multipart when files are attached.
  *   - cancelConversation: POST /api/conversations/:id/cancel. Stops the reply the
  *     turn id names while it is in flight; resolves false when it is not running.
  */

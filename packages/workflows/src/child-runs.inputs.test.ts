@@ -560,8 +560,8 @@ nodes:
   // -------------------------------------------------------------------------
 
   it('delivers directly-supplied inputs to BOTH the AI and shell surfaces of a top-level run', async () => {
-    // No parent anywhere: the values come from `opts.inputs` (the CLI's --input / the
-    // run route's `inputs` map) and must reach the same two surfaces a child's do.
+    // No parent anywhere: the values come from `opts.inputs` (the CLI's --input /
+    // `runStart`'s `inputs` map) and must reach the same two surfaces a child's do.
     await writeWorkflow(
       'direct-inputs',
       `

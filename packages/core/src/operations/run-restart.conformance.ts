@@ -334,7 +334,7 @@ export function runRestartConformance(host: ConformanceHost): void {
         refused('refused', {
           receiptId: expect.any(String),
           reason: missing,
-          refusal: { reason: 'launch_preparation_failed', problem: missing },
+          refusal: { reason: 'workflow_unknown', problem: missing },
         })
       );
       const first = refusedRestart(outcome);
