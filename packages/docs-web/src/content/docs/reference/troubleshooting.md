@@ -426,7 +426,7 @@ See the [AI Assistants → Binary path configuration](/getting-started/ai-assist
 **Fix:** Raise the timeout:
 
 ```bash
-ARCHON_CLAUDE_FIRST_EVENT_TIMEOUT_MS=120000 archon workflow run ...
+ARCHON_CLAUDE_FIRST_EVENT_TIMEOUT_MS=120000 archon workflow run --workflow <name> --project <project> ...
 ```
 
 > Running `archon` from inside a Claude Code session (or another coding agent) is a supported, normal way to drive Archon — it no longer emits a warning.
@@ -440,13 +440,13 @@ ARCHON_CLAUDE_FIRST_EVENT_TIMEOUT_MS=120000 archon workflow run ...
 - `Cannot adopt <path>: path contains a full git checkout, not a worktree.`
 - `Cannot adopt <path>: .git pointer is not a git-worktree reference.`
 
-**Registration refusal:** `Project "<name>" is already registered at <path>` means this is another clone of a registered remote. Two clones of one remote cannot be separate Archon projects. Run from the named registered checkout and use `--branch` or `git worktree add` for parallel checkouts. For a fresh run from a separate clone, bind it to the existing project instead:
+**Registration refusal:** `Project "<name>" is already registered at <path>` means this is another clone of a registered remote. Two clones of one remote cannot be separate Archon projects. Run from the named registered checkout and use `--branch` or `git worktree add` for parallel checkouts. A run started for the existing project works in its registered checkout or a worktree cut from it, whatever directory you start it from:
 
 ```bash
-archon workflow run archon-investigate --project owner/repo --cwd /other/clone --no-worktree
+archon workflow run --workflow archon-investigate --project owner/repo
 ```
 
-Use `archon project list` to find the registered name or ID. `--no-worktree` executes in the clone; isolated execution uses the registered checkout. See [workflow run](/reference/cli/#workflow-run-name-message). Removing a worktree or changing the branch name does not resolve a registration refusal.
+Use `archon project list` to find the registered name or ID. `--no-worktree` runs in the registered checkout, not in the separate clone. See [workflow run](/reference/cli/#workflow-run). Removing a worktree or changing the branch name does not resolve a registration refusal.
 
 Inspect the run with `archon workflow get <full-run-id>`, or run `archon workflow runs` from the registered checkout. From the separate clone, `workflow runs` falls back to an install-wide list limited to 20 rows by default.
 

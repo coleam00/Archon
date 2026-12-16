@@ -21,7 +21,7 @@ tier keywords or aliases at launch. The persistent config stays untouched:
 
 ```bash
 # Rebind one or more tiers / @aliases for this run only; repeat per binding
-archon workflow run <workflow> --branch fix/x "..." \
+archon workflow run --workflow <workflow> --project <project> --branch fix/x --message "..." \
   --model large=codex/<model> \
   --model small=minimax/MiniMax-M3
 ```
@@ -37,7 +37,7 @@ Verify before dispatching real work:
 
 ```bash
 # dry-run prints each node's resolved provider/model without AI spend
-archon workflow run <workflow> "test" --dry-run --model large=...   # see 'runs on:' lines
+archon workflow dry-run <workflow> --message "test" --model large=...   # see 'runs on:' lines
 ```
 
 For reusable alternate setups, prefer a config layer instead of long flag lists
@@ -254,7 +254,7 @@ to be prepared: check it with `archon trigger inspect <receiptId>`. A refusal ex
 (only a new event its binding matches starts it again), `source_missing`,
 `project_missing`, `no_start_user`, or `refused` when admission or preparation refused
 the start, with its `reason`; fix the cause and restart again. To change inputs or the
-workflow, use `archon workflow run <name> --supersedes <run-id>` instead.
+workflow, use `archon workflow run --workflow <name> --project <project> --supersedes <run-id>` instead.
 
 ## A run an older version paused at a removed pause
 

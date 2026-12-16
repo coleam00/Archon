@@ -378,7 +378,7 @@ Chat picks its provider from your personal default, then the conversation's reco
 
 When your just-me settings cannot be read, or a stored one is not valid, Archon refuses the run, dry run, validation or chat message that needs them and names the command that fixes them. It does not continue on the install config. See [`ai`](/reference/cli/#ai).
 
-For a single run, `archon workflow run --model <name>=<spec>` or the console's **Start a new run** card rebinds named tiers or aliases without touching shared config. See [`workflow run`](/reference/cli/#workflow-run-name-message).
+For a single run, `archon workflow run --model <name>=<spec>` or the console's **Start a new run** card rebinds named tiers or aliases without touching shared config. See [`workflow run`](/reference/cli/#workflow-run).
 
 ## How assistant selection works
 

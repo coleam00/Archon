@@ -254,15 +254,17 @@ queue reads the install's settings again.
 
 ### 8. Run each queue once by hand
 
-Every command here starts a run that writes to the tracker, so ask before each. Run
-them from the clone. Replace `42` with an issue a maintainer wrote; its body should
-state the problem, why it matters, the desired outcome, the invariants and acceptance.
+Every command here starts a run that writes to the tracker, so ask before each. A run
+starts in a registered project: if the clone is not one yet, `archon project add --path .`
+registers it, and `archon project list` shows the name to pass as `--project` (`my-repo`
+below). Replace `42` with an issue a maintainer wrote; its body should state the
+problem, why it matters, the desired outcome, the invariants and acceptance.
 
-Start each run with `--detach`, which returns at once and prints the run's id, then
-wait for it:
+Start each run with `--no-follow`, which returns once the start is admitted or queued
+and prints the run's id, then wait for it:
 
 ```bash
-archon workflow run archon-intake --input number=42 --detach
+archon workflow run --workflow archon-intake --project my-repo --input number=42 --no-follow
 archon workflow wait <run-id> --json
 ```
 
@@ -284,7 +286,7 @@ or `parked`), and `value.facts.merge.status` is the merge queue's (`waiting`, `a
 its status and its artifacts, not the stage's decision.
 
 ```bash
-archon workflow run archon-build-queue --input number=42 --item issue-42 --detach
+archon workflow run --workflow archon-build-queue --project my-repo --input number=42 --item issue-42 --no-follow
 archon workflow wait <run-id> --json
 archon state get work/42
 ```
@@ -296,11 +298,11 @@ its review from the review the earlier round published, not from the start.
 `archon-build-pick` starts a build for every waiting issue, or for the work you describe
 in words. It starts each build through the build-queue binding file (see step 10, "Let it
 run on its own"), so it needs that file's path:
-`archon workflow run archon-build-pick --input build_queue_binding=<file> "build the retry fix"`.
+`archon workflow run --workflow archon-build-pick --project my-repo --input build_queue_binding=<file> --message "build the retry fix"`.
 
 ```bash
-archon workflow run archon-merge-queue --item issue-42 --detach
-archon workflow run archon-discoveries --detach
+archon workflow run --workflow archon-merge-queue --project my-repo --item issue-42 --no-follow
+archon workflow run --workflow archon-discoveries --project my-repo --no-follow
 ```
 
 The merge stage decides the issue's pull request, the one the build queue finished: it
@@ -310,7 +312,7 @@ discoveries drain files, tracks or drops what runs noticed outside their task. A
 merge, the clone's default branch is behind the remote: `git pull` brings the merged
 work.
 
-The queues work on the repository the clone's `origin` (or its only remote) names. When
+The queues work on the repository the project checkout's `origin` (or its only remote) names. When
 `origin` is a fork, add `--input repo_host=<host> --input repo_path=<owner>/<repo>`.
 
 The stages also run alone, without the queues: `archon-ship` takes an issue or request
@@ -320,7 +322,7 @@ take one that ended not ready further, start it again in the same worktree with 
 item and your note:
 
 ```bash
-archon workflow run archon-deliver --adopt <run-id> "#42: the flaky test is out of scope; skip it"
+archon workflow run --workflow archon-deliver --project my-repo --adopt <run-id> --message "#42: the flaky test is out of scope; skip it"
 ```
 
 ### 9. Answer what the pack asks

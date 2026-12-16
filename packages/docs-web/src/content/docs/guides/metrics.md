@@ -47,7 +47,7 @@ nodes:
 ```
 
 ```bash
-archon workflow run count-commits
+archon workflow run --workflow count-commits --project my-app
 archon metrics repo.commits --since 7d
 ```
 
