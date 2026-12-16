@@ -31,6 +31,7 @@ export type { WorkflowOperationsDeps } from './workflow/context';
 export {
   assertAnswerAdmissible,
   ChildRunRedirectError,
+  ClaimHeldError,
   expectedPauseForOccurrence,
   StalePauseAnswerError,
   workflowOperationErrorMessage,

@@ -14,7 +14,6 @@ import {
 import { existsSync } from 'fs';
 import type { IPlatformAdapter, HandleMessageContext, Conversation, Codebase } from '../types';
 import type { SendQueryOptions } from '@archon/providers/types';
-import * as db from '../db/conversations';
 import * as codebaseDb from '../db/codebases';
 import * as sessionDb from '../db/sessions';
 import * as commandHandler from '../handlers/command-handler';
@@ -46,8 +45,8 @@ import {
   loadWorkflowResultContext,
   reportWorkspaceSync,
 } from './chat-context';
-import * as messageDb from '../db/messages';
 import { dispatchOrchestratorWorkflow, handleWorkflowRunCommand } from './workflow-dispatch';
+import { chatWriters } from './chat-writers';
 
 /** A message whose sender is known, or who has none by design. */
 type MessageContext = HandleMessageContext & { readonly actor: StartActor };
@@ -107,7 +106,7 @@ export async function handleMessage(
     // execution identity; each turn's prefs/credentials resolve from the
     // SENDER when the adapter supplied one (see executionUserId in prepareChatTurnRequest).
     // Per-message attribution happens on workflow_runs.
-    let conversation = await db.getOrCreateConversation(
+    let conversation = await chatWriters.getOrCreateConversation(
       platform.getPlatformType(),
       conversationId,
       undefined,
@@ -170,7 +169,7 @@ export async function handleMessage(
     // the refusal below the persist instead is what orphans the row.
     // Fire-and-forget: a DB failure must not break platform delivery (#1182).
     if (platform.capabilities.messagePersistence === 'core') {
-      messageDb
+      chatWriters
         .addMessage(conversation.id, 'user', message, undefined, userId)
         .catch((e: unknown) => {
           const err = e instanceof Error ? e : new Error(String(e));
@@ -211,10 +210,10 @@ export async function handleMessage(
     const cwd = await resolveChatCwd(conversation, codebases);
 
     // 4. Update activity and get/create session
-    await db.touchConversation(conversation.id);
+    await chatWriters.touchConversation(conversation.id);
     let session = await sessionDb.getActiveSession(conversation.id);
     if (!session) {
-      session = await sessionDb.transitionSession(conversation.id, 'first-message', {
+      session = await chatWriters.transitionSession(conversation.id, 'first-message', {
         ai_assistant_type: conversation.ai_assistant_type,
       });
     }

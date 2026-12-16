@@ -1,5 +1,5 @@
 import type { AttentionDegraded } from '@archon/workflows/schemas/attention-degraded';
-import type { WorkflowHost } from '@archon/core/workflows/host-store';
+import type { CliReaders } from '../utils/command-host';
 import type { AttentionWatch } from '@archon/workflows/engine-port';
 import { WorkflowEventCursorError, workflowEventCursor } from '@archon/workflows/store';
 import { attentionWatchReader, type AttentionWatchLevel } from '@archon/workflows/attention-needs';
@@ -85,7 +85,7 @@ export interface WorkflowAttentionOptions {
  * short run id still matches from a project subdirectory.
  */
 export async function resolveAttentionRunId(
-  host: WorkflowHost,
+  host: CliReaders,
   runId: string,
   cwd: string
 ): Promise<string> {
@@ -101,7 +101,7 @@ class AttentionProjectRefused extends Error {
   }
 }
 
-async function requestedProject(host: WorkflowHost, spec: string): Promise<RegisteredProjectRef> {
+async function requestedProject(host: CliReaders, spec: string): Promise<RegisteredProjectRef> {
   const resolved = await resolveTargetProject(host.records.codebases, spec);
   if (!resolved.ok) throw new AttentionProjectRefused(resolved.refusal);
   return resolved.project;
@@ -109,7 +109,7 @@ async function requestedProject(host: WorkflowHost, spec: string): Promise<Regis
 
 /** Chat scope takes precedence over the CLI's explicit or working-directory scope. */
 export async function attentionScope(
-  host: WorkflowHost,
+  host: CliReaders,
   cwd: string,
   opts: Pick<WorkflowAttentionOptions, 'project' | 'all'>
 ): Promise<AttentionQueueScope> {
@@ -143,7 +143,7 @@ export async function attentionScope(
  * affects no run.
  */
 export async function workflowAttentionWatch(
-  host: WorkflowHost,
+  host: CliReaders,
   cwd: string,
   opts: WorkflowAttentionOptions
 ): Promise<number> {
@@ -227,7 +227,7 @@ export async function workflowAttentionWatch(
  * Read-only; answering goes through `answer`.
  */
 export async function workflowAttentionCommand(
-  host: WorkflowHost,
+  host: CliReaders,
   cwd: string,
   runId: string | undefined,
   opts: WorkflowAttentionOptions
@@ -295,7 +295,7 @@ function rejectFlagsWithoutTheirMode(opts: WorkflowAttentionOptions): void {
  * oldest first, or how many fall under each project or label value.
  */
 async function noticesCommand(
-  host: WorkflowHost,
+  host: CliReaders,
   scope: AttentionQueueScope,
   labels: AttentionQueueItem['labels'],
   countBy: ReturnType<typeof parseAttentionQueueRequest>['countBy'],
@@ -350,7 +350,7 @@ function rejectConflictingAttentionOptions(
 
 /** `workflow attention <run-id>`: the one item the run stands for, null when it needs none. */
 async function attentionRunCommand(
-  host: WorkflowHost,
+  host: CliReaders,
   cwd: string,
   source: AttentionQueueSource,
   runId: string,

@@ -7,10 +7,9 @@
  * reads the forge through for a merge made any other way.
  */
 import { closeDatabase } from '@archon/core/db/connection';
-import { recordForgeMerge, type ForgeMergeRecord } from '@archon/workflows/item-merge-record';
+import type { ForgeMergeRecord } from '@archon/workflows/item-merge-record';
 import { readCallingNode } from '../utils/calling-node';
-import { createCliWorkflowHost } from '../utils/workflow-host';
-import type { WorkflowHost } from '@archon/core/workflows/host-store';
+import { type CliCommandHost, createCliCommandHost } from '../utils/command-host';
 import type { WorkflowItem } from '@archon/workflows/schemas/workflow-run';
 import { NoRunItemError, resolveRunItem } from './item-target';
 
@@ -27,8 +26,8 @@ export interface RunMergeFacts {
 /** The run's item, or undefined for a run on none. A file-store run is never on an item. */
 async function runItem(
   runId: string
-): Promise<{ host: WorkflowHost; item: WorkflowItem } | undefined> {
-  const host = await createCliWorkflowHost();
+): Promise<{ host: CliCommandHost; item: WorkflowItem } | undefined> {
+  const host = await createCliCommandHost();
   try {
     return { host, item: await resolveRunItem(host, runId) };
   } catch (error) {
@@ -51,8 +50,7 @@ export async function recordRunMerge(
     if (found === undefined) return 'no_item';
     const { at } = facts;
     if (at === undefined) return 'no_merge_time';
-    return await recordForgeMerge(
-      found.host.deps.store,
+    return await found.host.writers.recordForgeMerge(
       found.item,
       { ...facts, at },
       { via: 'forge', fromRun: readCallingNode(runId, env) }
@@ -72,7 +70,7 @@ export async function recordRunChange(
     const found = await runItem(runId);
     if (found === undefined) return 'no_item';
     const { projectKey, key } = found.item;
-    await found.host.deps.store.recordItemChange({
+    await found.host.writers.recordItemChange({
       projectKey,
       key,
       change,

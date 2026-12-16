@@ -6,7 +6,7 @@ import { isFullRunId, resolveProjectRun } from '@archon/core/workflows/run-id';
 import { readChatProjectScope } from '../workflow-scope';
 
 import type { Conversation } from '@archon/core/schemas/conversation';
-import type { WorkflowHost } from '@archon/core/workflows/host-store';
+import type { CliReaders } from '../utils/command-host';
 import { findCodebaseForCheckoutPath } from '@archon/core/services/codebase-checkout-resolver';
 import {
   workflowOperationErrorMessage,
@@ -196,7 +196,7 @@ export function destinationCorrelationId(destination: RunDestination): string {
 // Transport correlation never creates chat provenance. Only a continued run's stored
 // origin can attach a recorder; losing that destination must refuse the continuation.
 export async function resolveRunDestination(
-  host: WorkflowHost,
+  host: CliReaders,
   options: WorkflowRunOptions,
   continuationRun: WorkflowRun | undefined
 ): Promise<RunDestination> {
@@ -238,7 +238,7 @@ export async function resolveRunDestination(
 }
 
 export async function resolveRunTranscriptPath(
-  host: WorkflowHost,
+  host: CliReaders,
   run: WorkflowRun
 ): Promise<string | null> {
   const codebase = run.codebase_id
@@ -318,7 +318,7 @@ export function jsonWriteError(runId: string, action: string, error: unknown) {
   return { ok: false, runId, action, error: workflowOperationErrorMessage(error) } as const;
 }
 
-export async function inheritedWorkflowCodebase(host: WorkflowHost, all?: boolean) {
+export async function inheritedWorkflowCodebase(host: CliReaders, all?: boolean) {
   const scope = readChatProjectScope();
   if (scope === undefined) return undefined;
   if (all) throw new Error('--all cannot override the selected chat project.');
@@ -328,7 +328,7 @@ export async function inheritedWorkflowCodebase(host: WorkflowHost, all?: boolea
 }
 
 export async function assertInheritedWorkflowCodebase(
-  host: WorkflowHost,
+  host: CliReaders,
   codebaseId: string | null | undefined
 ): Promise<void> {
   const selected = await inheritedWorkflowCodebase(host);
@@ -380,7 +380,7 @@ function prefixOutsideProject(runId: string, onPrefixMiss: PrefixMiss): string {
  * which run from any directory, use it so an existing run is not reported missing.
  */
 export async function resolveRunIdArg(
-  host: WorkflowHost,
+  host: CliReaders,
   runId: string,
   cwd?: string,
   onPrefixMiss: PrefixMiss = 'pass-through',
@@ -409,7 +409,7 @@ export async function resolveRunIdArg(
 }
 
 async function resolveProjectScopedRunId(
-  host: WorkflowHost,
+  host: CliReaders,
   runId: string,
   codebaseId: string
 ): Promise<string> {
@@ -420,7 +420,7 @@ async function resolveProjectScopedRunId(
 }
 
 export async function resolveDiscoveryCwdForCodebase(
-  host: WorkflowHost,
+  host: CliReaders,
   runId: string,
   codebaseId: string
 ): Promise<string> {

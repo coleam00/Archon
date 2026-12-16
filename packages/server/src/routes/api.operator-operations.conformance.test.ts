@@ -14,6 +14,8 @@ import {
   type OperatorDeps,
   type OperatorOperationName,
 } from '@archon/core/operations/operator-operations';
+import { UserLookupFailedError } from '@archon/core/operations/run-authorization';
+import { CancelRefusedError } from '@archon/core/operations/workflow-operations';
 import { startRunLiveOwner } from '@archon/core/services/run-live-owner';
 import { operatorPause } from '@archon/workflows/schemas/operator-pause';
 import { DEFAULT_WEB_AUTH_HEADER, webAuthHeaderName } from '../auth/config';
@@ -33,6 +35,7 @@ const REFUSAL_STATUS = {
   not_event_wait: 400,
   not_labelable: 409,
   already_answered: 409,
+  claim_held: 409,
   answer_invalid: 400,
   input_invalid: 400,
   cursor_invalid: 400,
@@ -402,6 +405,32 @@ function callerOnTheRequest(host: ConformanceHost): void {
       expect(error).not.toContain(cause.message);
     } finally {
       lookup.mockRestore();
+    }
+  });
+
+  test('an item-wide cancel retains an earlier cleanup refusal when a later lookup fails', async () => {
+    const item = 'caller-role-batch-refusal';
+    const owner = 'batch-refusal-starter';
+    const runIds = [await runOf(owner, item), await runOf(owner, item), await runOf(owner, item)];
+    const detail = 'synthetic container diagnostic';
+    const cancel = spyOn(host.deps.operations, 'cancelWorkflow')
+      .mockRejectedValueOnce(new CancelRefusedError('not_stopped', detail, 'abandon'))
+      .mockRejectedValueOnce(
+        new UserLookupFailedError(new Error('synthetic role lookup interruption'))
+      );
+    try {
+      const result = await cancelAs(owner, { project: 'conformance', item, all: true });
+      expect(result.status).toBe(503);
+      expect(cancel).toHaveBeenCalledTimes(2);
+      const { error } = errorSchema.parse(await result.json());
+      expect(error).toContain(cancel.mock.calls[0][0]);
+      expect(error).toContain('not_stopped');
+      expect(error).toContain('Inspect the managed container');
+      expect(error).not.toContain(detail);
+      expect(error).not.toContain('nothing was started');
+      expect(await Promise.all(runIds.map(statusOf))).toEqual(['pending', 'pending', 'pending']);
+    } finally {
+      cancel.mockRestore();
     }
   });
 

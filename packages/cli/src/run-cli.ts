@@ -469,11 +469,11 @@ async function resolveRegisteredCwd(
   const databaseLookup = await usesDatabaseStore();
   try {
     if (databaseLookup) markDatabaseRouteLoaded();
-    const { createCliWorkflowHost } = await import('./utils/workflow-host');
+    const { createCliCommandHost } = await import('./utils/command-host');
     const { resolveCodebaseForPath } = await import(
       '@archon/core/services/codebase-checkout-resolver'
     );
-    const host = await createCliWorkflowHost();
+    const host = await createCliCommandHost();
     const { codebase, repoRoot } = await resolveCodebaseForPath(realCwd, host.records.codebases);
     if (!repoRoot && codebase?.kind !== 'folder') {
       if (isByIdRead(ctx)) return await refuseShortRunId(ctx);
@@ -515,10 +515,10 @@ async function dispatchGatedCommand(
 ): Promise<number> {
   const { command, subcommand } = ctx;
   // Every operator operation is routed from its entry's CLI address, ahead of the commands,
-  // over the workflow host its deps are built from.
+  // each over a workflow host it builds.
   const operation = operationOf(operations.declarations, command, subcommand, ctx.values);
   if (operation !== undefined) {
-    const route = await workflowRoutes.prepareWorkflowRoute(ctx);
+    const route = await workflowRoutes.loadWorkflowCommands(ctx);
     return await runOperation(route, operations, operation);
   }
   switch (command) {
@@ -545,10 +545,11 @@ async function dispatchGatedCommand(
     case 'workflow': {
       // `list` reads definitions only, so it builds no workflow host.
       if (subcommand === 'list') return await workflowRoutes.runWorkflowList(ctx);
+      // `run` starts a run on the engine in this process, on the full host its route builds.
+      if (subcommand === 'run')
+        return await runWorkflowRun(await workflowRoutes.loadWorkflowCommands(ctx));
       const route = await workflowRoutes.prepareWorkflowRoute(ctx);
       switch (subcommand) {
-        case 'run':
-          return await runWorkflowRun(route);
         case 'status':
           return await workflowRoutes.runWorkflowStatus(route);
         case 'get':

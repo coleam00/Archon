@@ -2602,7 +2602,10 @@ hand. A container run is only continued by hand; the result names the `resume` c
 left, which has no paused run to name. A ref names its item in the whole install, so an answer by
 ref runs from any directory. [`workflow withdraw`](#workflow-withdraw) closes an ask, or the
 waits a run left, unanswered. A kind that takes no answer is refused as such first, for anyone;
-then the answer is held to the rule of the run behind the item: whoever started it, or an admin.
+then the answer is held to the rule of the run behind the item: whoever started it, or an admin;
+then an item another operator has [claimed](#workflow-claim) is refused `claim_held` until the
+lease ends. The answer's write checks the claim again as it commits, so of two answers racing
+under claims only one is recorded.
 
 ```bash
 archon workflow answer --ref ask:<id> --choose keep --as planner --json   # answer an ask
@@ -2684,13 +2687,15 @@ on `code`, never on `message`:
 | `not_event_wait` | Only an event wait takes a [signal](#workflow-signal); the ref names another pause or item |
 | `not_labelable` | Only an open `wait: attention` pause a run holds takes labels, not an ask a completed run left |
 | `already_answered` | The ask was answered differently; that answer stands |
+| `claim_held` | Another operator holds the item (see [`workflow claim`](#workflow-claim)); `claim` is `{ by, leaseEnds }`, the holder and when the lease ends. Nothing was recorded |
 | `answer_invalid` | The answer does not fit the item: an option it does not declare, `other` without text, or `--recommended` with no recommendation |
 | `input_invalid` | The input does not match the operation's schema, such as `choose` and `recommended` together, an empty `ref`, or a key the operation does not take (a misspelt `text` is refused, not dropped) |
 
 Exit `1` is a usage error (`{ ok: false, error }`): no input, both `--data-file` and an answer
 flag, a `--data-file` that is not JSON, a positional, or a flag the command does not take (an
 attention command by ref takes only its own flags and `--json`, `--cwd`, `--quiet`,
-`--verbose`, and `--as` on `workflow answer` and `workflow withdraw`; `--chat-project-id` is
+`--verbose`, and `--as` on `workflow answer`, `workflow withdraw`, `workflow claim` and
+`workflow release`; `--chat-project-id` is
 refused, since a ref names one item across the install and project scope on refs comes in a
 later change).
 It is also a failure of Archon's own. The HTTP
@@ -2718,9 +2723,51 @@ as [answering by ref](#answering-by-ref) does. Withdrawing what is
 already withdrawn exits `0` with `unchanged: true`. A refusal exits `2` with
 `{ ok: false, refusal }`: `unknown_ref`, `not_permitted`, `run_deleted`, `item_moved` (the pause the ref named is over, with `movedTo`), `item_closed` (an ask answered or replaced, or waits
 already met or replaced, with `closedAs`), `takes_no_answer` (an open item no answer moves,
-such as a stall or a refused start, with the item and what does move it) or `not_withdrawable`
-(any other item). The HTTP
+such as a stall or a refused start, with the item and what does move it), `claim_held` (another
+operator holds the ask) or `not_withdrawable` (any other item). The HTTP
 equivalent is `POST /api/attention/withdraw`.
+
+### `workflow claim`
+
+Claim the question a ref names before working it, so no other operator works or answers it
+while you do. The claim is a lease: it holds for `--minutes <n>` (default 15, at most 120)
+and then lapses by itself, with nothing acting. Claiming again as the holder renews it from
+now. Every list, read and feed batch shows the item's `claim`, and another operator's answer,
+or withdrawal of a claimed ask, is refused `claim_held` until the lease ends or the holder
+[releases](#workflow-release) it. Claiming is optional: an item nobody holds takes anyone's
+answer. Only a question takes a claim: a `wait: attention` pause a run holds, or an ask a
+completed run left. A claim reserves answering; labels stay open to anyone who may act on the
+run. Held to the rule an answer is, and runs from any directory.
+
+```bash
+archon workflow claim --ref <ref> --as triage-agent --json             # claim for 15 minutes
+archon workflow claim --ref <ref> --as triage-agent --minutes 60 --json  # or renew, for an hour
+```
+
+The holder is who the caller is, as an answer records it: the name `--as` declares, a
+signed-in user, or, for a caller that names nobody, the install operator. Until operators carry
+their own identity over HTTP, every HTTP caller without a web login, and every CLI caller
+without `--as`, is the same holder, the install operator, and never refuses another. Agents that
+share a queue claim with `--as`.
+
+`--json` prints `{ ok: true, ref, action: "claim", claim: { by, leaseEnds }, renewed }`: `by`
+is `{ declared }`, `{ userId }` or null for the install operator, and `renewed` is true when
+the caller already held the item. A refusal exits `2` with `{ ok: false, refusal }`:
+`claim_held` when another operator holds it, with their `claim`, or `unknown_ref`,
+`not_permitted`, `run_deleted`, `item_closed`, `item_moved` or `takes_no_answer`, as for an
+answer. The HTTP equivalent is `POST /api/attention/claim`.
+
+### `workflow release`
+
+Let go of your claim on the item a ref names, so another operator can claim it at once.
+
+```bash
+archon workflow release --ref <ref> --as triage-agent --json
+```
+
+`--json` prints `{ ok: true, ref, action: "release", unchanged }`; `unchanged` is true when
+nobody held the item. Another operator's claim stays and is refused `claim_held`; the other
+refusals are an answer's. The HTTP equivalent is `POST /api/attention/release`.
 
 ### `workflow label`
 

@@ -16,7 +16,6 @@ import {
   TerminalStatusWriteError,
   requireTerminalStatusWrite,
 } from '@archon/workflows/terminal-status-write';
-import * as db from '../../db/conversations';
 import { startRunLiveOwner } from '../../services/run-live-owner';
 import type { Conversation, IPlatformAdapter } from '../../types';
 import { consoleRunUrl } from '../../utils/console-url';
@@ -27,6 +26,7 @@ import { getLog } from '../agent-log';
 import { runDetached } from './detached-run';
 import { resolveRunCheckout, type RunCheckout } from './isolation';
 import type { CapturedSource, DispatchScope, PreparedAiConfiguration } from './scope';
+import { chatWriters } from '../chat-writers';
 
 type WorkflowDeps = ReturnType<typeof createWorkflowDeps>;
 
@@ -254,7 +254,7 @@ async function resolveRunEstate(scope: DispatchScope): Promise<RunEstate> {
   const prepare = platform.prepareBackgroundConversation.bind(platform);
   const workerConversationId = `${platform.getPlatformType()}-worker-${Date.now()}-${Math.random().toString(36).substring(2, 8)}`;
   // The worker carries the parent's attribution, so "my runs" queries find it.
-  const worker = await db.getOrCreateConversation(
+  const worker = await chatWriters.getOrCreateConversation(
     platform.getPlatformType(),
     workerConversationId,
     scope.codebase.id,
@@ -263,10 +263,10 @@ async function resolveRunEstate(scope: DispatchScope): Promise<RunEstate> {
   );
   // The worker's own record, created on the start's project: its checkout is the project's
   // until its run's is bound, and it is hidden.
-  await db.bindConversationCheckout(worker.id, scope.codebase.id, {
+  await chatWriters.bindConversationCheckout(worker.id, scope.codebase.id, {
     cwd: scope.codebase.default_cwd,
   });
-  await db.updateConversation(worker.id, { hidden: true });
+  await chatWriters.updateConversation(worker.id, { hidden: true });
   return {
     kind: 'worker',
     conversationId: workerConversationId,

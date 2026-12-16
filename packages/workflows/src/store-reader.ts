@@ -2,17 +2,20 @@ import type { IWorkflowStore } from './store';
 
 /**
  * The store methods that only read: what a reader of the store (the server's routes and its Web
- * hosting) may call. Each is classified by what its implementation does, never by its name.
- * Writes stay off this list, so a holder of `WorkflowStoreReader` cannot call one: a write a
- * route still makes goes through a named writer (`services/route-writers.ts` in the server),
- * and an operator operation's writes through the operator table. A method a reader needs joins
- * here once its implementation is read and found to write nothing.
+ * hosting, and CLI commands) may call. Each is classified by what its implementation does,
+ * never by its name. Writes stay off this list, so a holder of `WorkflowStoreReader` cannot
+ * call one: a write a route or CLI command still makes goes through a named writer
+ * (`services/route-writers.ts` in the server, `utils/cli-host-writers.ts` in the CLI), and an
+ * operator operation's writes through the operator table. A method a reader needs joins here
+ * once its implementation is read and found to write nothing.
  */
 export type WorkflowStoreReadMethod =
+  | 'findAdoptingRuns'
   | 'findChildRuns'
   | 'findOpenWorkRuns'
   | 'findWorkflowRunsByIdPrefix'
   | 'getCodebase'
+  | 'getCodebaseEnvVars'
   | 'getHoldingItemEnd'
   | 'getItem'
   | 'getItemLanding'
@@ -23,6 +26,8 @@ export type WorkflowStoreReadMethod =
   | 'getResourceStartRequest'
   | 'getRunLimit'
   | 'getStartReceipt'
+  | 'getStateDocument'
+  | 'getStateDocuments'
   | 'getWorkflowEventHead'
   | 'getWorkflowRun'
   | 'getWorkflowRunForAttention'
@@ -30,10 +35,13 @@ export type WorkflowStoreReadMethod =
   | 'getWorkflowRunsByIds'
   | 'holdsKeeping'
   | 'listAllHeldItemStarts'
+  | 'listAttentionClaims'
   | 'listAttentionQueueRows'
+  | 'listAttentionWaitStarts'
   | 'listDueWorkflowContinuations'
   | 'listEventsForRuns'
   | 'listHeldItemStarts'
+  | 'listHeldStarts'
   | 'listHolds'
   | 'listItemAsks'
   | 'listItemLinks'
@@ -49,11 +57,15 @@ export type WorkflowStoreReadMethod =
   | 'listRefusedStarts'
   | 'listRunFailures'
   | 'listSkippedItemStarts'
+  | 'listStateDocuments'
+  | 'listStateRevisions'
   | 'listStoppedItemRuns'
   | 'listUnfinishedRuns'
   | 'listUnreadableQueuedStarts'
   | 'listUsageHistories'
   | 'listUsageLimitedStarts'
+  | 'listWorkflowEvents'
+  | 'listWorkflowNoticeRows'
   | 'listWorkflowRuns'
   | 'readItemStartLimits'
   | 'readWorkflowEventsAfter';

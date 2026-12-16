@@ -136,6 +136,59 @@ export const attentionDeclarations = declareOperations({
       failure: 'Failed to withdraw the attention item',
     },
   },
+  attentionClaim: {
+    resource: 'attention',
+    action: 'claim',
+    permission: 'runStarter',
+    cli: {
+      takesAs: true,
+      command: ['workflow', 'claim'],
+      input: {
+        ref: {
+          kind: 'string',
+          required: true,
+          value: '<ref>',
+          description:
+            'The pause or ask to claim, by the ref the attention queue lists; claiming again as\nthe holder renews the lease from now',
+        },
+        minutes: {
+          kind: 'integer',
+          value: '<minutes>',
+          description: 'How long the claim holds, 1 to 120 (default 15)',
+        },
+      },
+      noProjectScope: REF_SCOPE,
+    },
+    http: {
+      method: 'post',
+      summary: 'Claim an attention item by its ref, or renew the claim the caller holds',
+      failure: 'Failed to claim the attention item',
+    },
+  },
+  attentionRelease: {
+    resource: 'attention',
+    action: 'release',
+    permission: 'runStarter',
+    cli: {
+      takesAs: true,
+      command: ['workflow', 'release'],
+      input: {
+        ref: {
+          kind: 'string',
+          required: true,
+          value: '<ref>',
+          description:
+            'The pause or ask whose claim to let go, by the ref the attention queue lists',
+        },
+      },
+      noProjectScope: REF_SCOPE,
+    },
+    http: {
+      method: 'post',
+      summary: 'Release the claim the caller holds on an attention item',
+      failure: 'Failed to release the attention item',
+    },
+  },
   attentionLabel: {
     resource: 'attention',
     action: 'label',

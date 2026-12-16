@@ -84,11 +84,33 @@ interface Acted<Done, Refused> {
   refused: { runId: string; refusal: Refused }[];
 }
 
+type InterruptedBatchRefusal = { code: string; next?: string };
+
+function interruptedBatchMessage({
+  done,
+  refused,
+}: Acted<{ runId: string }, InterruptedBatchRefusal>): string {
+  const message = ['Archon could not verify the caller for every run.'];
+  if (done.length > 0) {
+    message.push(`The operation already applied to: ${done.map(run => run.runId).join(', ')}.`);
+  }
+  for (const { runId, refusal } of refused) {
+    message.push(`Run ${runId} was refused (${refusal.code}).`);
+    if (refusal.code === 'not_stopped' && refusal.next === 'abandon') {
+      message.push('Inspect the managed container and confirm it stopped before retrying.');
+    }
+  }
+  message.push(
+    'Check the database with `archon doctor` and review the reported outcomes before retrying.'
+  );
+  return message.join(' ');
+}
+
 /**
  * Act on each run of a resolved target, one at a time, in start order. One run's refusal
  * does not stop the rest. A failed caller lookup stops the batch and reports any progress.
  */
-async function actOnEach<Done extends { runId: string }, Refused>(
+async function actOnEach<Done extends { runId: string }, Refused extends InterruptedBatchRefusal>(
   runs: readonly WorkflowRun[],
   act: (run: WorkflowRun) => Promise<RunOutcome<Done, Refused>>
 ): Promise<Acted<Done, Refused>> {
@@ -100,13 +122,8 @@ async function actOnEach<Done extends { runId: string }, Refused>(
       else acted.refused.push({ runId: run.id, refusal: outcome.refusal });
     }
   } catch (error) {
-    if (error instanceof UserLookupFailedError && acted.done.length > 0) {
-      throw new UserLookupFailedError(
-        toError(error.cause),
-        'Archon could not verify the caller for every run. ' +
-          `The operation already applied to: ${acted.done.map(run => run.runId).join(', ')}. ` +
-          'Check the database with `archon doctor` and review the run states before retrying.'
-      );
+    if (error instanceof UserLookupFailedError && acted.done.length + acted.refused.length > 0) {
+      throw new UserLookupFailedError(toError(error.cause), interruptedBatchMessage(acted));
     }
     throw error;
   }

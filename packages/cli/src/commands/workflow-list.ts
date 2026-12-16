@@ -11,7 +11,7 @@ import type {
   WorkflowLoadResult,
   WorkflowWithSource,
 } from '@archon/workflows/schemas/workflow';
-import { createCliWorkflowHost } from '../utils/workflow-host';
+import { createCliCommandHost } from '../utils/command-host';
 import { writeJsonLine, writeStderr, writeStdout } from '../utils/stdout';
 import { resolveDryRunEnvironment } from './workflow-dry-run';
 
@@ -161,7 +161,7 @@ export async function workflowTestCommand(
       sourceConfig: workflowSourceConfigFrom(config),
       config,
       resolveExecConfig: async () =>
-        resolveDryRunEnvironment(await createCliWorkflowHost(), invokingCwd, config),
+        resolveDryRunEnvironment(await createCliCommandHost(), invokingCwd, config),
       ...(target !== undefined ? { target } : {}),
     });
   } catch (error) {

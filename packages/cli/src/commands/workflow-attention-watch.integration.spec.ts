@@ -25,12 +25,9 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { removeTempTree } from '@archon/paths/test-utils';
 import { captureWorkflowCommand } from '../test-support/command';
-import {
-  operatorOperationCommand,
-  workflowGetCommand,
-  continueResumedRun,
-  workflowRunCommand,
-} from './workflow';
+import { workflowGetCommand, workflowRunCommand } from './workflow';
+import { operatorOperationCommand } from './operator-operations';
+import { continueResumedRun } from './workflow-control';
 import { workflowAttentionCommand, type WorkflowAttentionOptions } from './workflow-attention';
 import { attentionStreamText } from './workflow-attention-text';
 

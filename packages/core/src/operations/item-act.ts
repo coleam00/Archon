@@ -5,15 +5,21 @@ import { attentionAnswererSchema } from '@archon/workflows/schemas/workflow-run'
 import type { IWorkflowStore } from '@archon/workflows/store';
 import { answererOf, type RunActor } from './run-authorization';
 
+/** Who `actor` acts as on an item, its declared name checked; null is the install operator. */
+export function itemActor(actor: RunActor): ItemAct['by'] {
+  const by = answererOf(actor) ?? null;
+  if (by !== null && !attentionAnswererSchema.safeParse(by).success)
+    throw new Error('The declared name must be 1 to 64 characters on one line.');
+  return by;
+}
+
 /** Checks what an answer's attribution is checked for: the declared name and the run named. */
 export async function itemAct(
   store: Pick<IWorkflowStore, 'getWorkflowRun'>,
   actor: RunActor,
   via: RecordSurface
 ): Promise<ItemAct> {
-  const by = answererOf(actor) ?? null;
-  if (by !== null && !attentionAnswererSchema.safeParse(by).success)
-    throw new Error('The declared name must be 1 to 64 characters on one line.');
+  const by = itemActor(actor);
   const fromRun = actor.kind === 'operator' ? (actor.fromRun ?? null) : null;
   if (fromRun !== null && (await store.getWorkflowRun(fromRun.runId)) === null)
     throw new Error(

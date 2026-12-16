@@ -24,6 +24,7 @@ import {
 } from './schemas/run-metadata';
 import { bindingRefusalSchema, refusalCauseSchema } from './schemas/binding-refusal';
 import { projectRefSchema } from './project-ref';
+import { attentionClaimSchema } from './schemas/attention-claim';
 
 /** Where a fan-out child sits in its parent: the parent run, the fan-out node, the item index. */
 export const fanOutPositionSchema = z.object({
@@ -113,6 +114,8 @@ const attentionItemSchema = z
     artifacts: z.array(artifactPointerSchema).optional(),
     /** Set on an ask a completed run left: the run, which no longer holds anything. */
     askedIn: z.object({ runId: z.string(), workflow: z.string() }).optional(),
+    /** Set while an operator holds the item; it lapses at `leaseEnds` with nothing acting. */
+    claim: attentionClaimSchema.optional(),
   })
   .meta({ id: 'AttentionQueueAttentionItem' });
 

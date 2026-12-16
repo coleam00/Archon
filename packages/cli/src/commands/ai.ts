@@ -33,22 +33,14 @@ import { password, text, isCancel, cancel } from '@clack/prompts';
 import { writeJsonLine } from '../utils/stdout';
 import { createLogger } from '@archon/paths';
 import {
-  persistProviderApiKey,
   listUserProviderKeys,
-  deleteUserProviderKey,
   listConnectableVendors,
   isConnectableVendor,
   normalizeCredentialVendor,
   LEGACY_VENDOR_ALIASES,
   SUBSCRIPTION_PROVIDERS,
-  startOAuth,
-  pollOAuth,
   loadConfig,
-  updateGlobalConfig,
   getUserAiPrefs,
-  setUserTiers,
-  setUserAliases,
-  setUserDefault,
   isEffortRung,
   type TiersPatch,
   type EffortRung,
@@ -63,11 +55,11 @@ import {
   validEffortsForProvider,
 } from '@archon/workflows/model-validation';
 import type { TierName, RawAliasEntry } from '@archon/workflows/model-validation';
-import * as userDb from '@archon/core/db/users';
 import { listProviderAttemptHolders } from '@archon/core/db/provider-attempts';
 import { USER_DEFAULT_COVERAGE } from '../help-table/install';
 import { installOperatorId } from '@archon/core/operations/operator-identity';
 import { cliUserOrReport } from '../utils/cli-user';
+import { cliWriters } from '../utils/cli-writers';
 
 let cachedLog: ReturnType<typeof createLogger> | undefined;
 function getLog(): ReturnType<typeof createLogger> {
@@ -127,14 +119,14 @@ export async function aiKeySetCommand(provider: string | undefined): Promise<num
     console.error(`Unknown provider '${provider}'. Known: ${knownProvidersList()}.`);
     return 1;
   }
-  const user = (await cliUserOrReport(userDb))?.user;
+  const user = (await cliUserOrReport(cliWriters.findOrCreateCliUser))?.user;
   if (!user) return 1;
 
   const apiKey = await readApiKey(vendor);
   if (apiKey === null) return 1; // cancelled or empty (message already printed)
 
   try {
-    const result = await persistProviderApiKey(user.id, vendor, apiKey);
+    const result = await cliWriters.persistProviderApiKey(user.id, vendor, apiKey);
     console.log(
       `✓ Stored an ${result.kind} for '${result.provider}' (encrypted). ` +
         'It will be injected into your runs and chats.'
@@ -148,7 +140,7 @@ export async function aiKeySetCommand(provider: string | undefined): Promise<num
 }
 
 export async function aiListCommand(): Promise<number> {
-  const user = (await cliUserOrReport(userDb))?.user;
+  const user = (await cliUserOrReport(cliWriters.findOrCreateCliUser))?.user;
   if (!user) return 1;
 
   try {
@@ -182,11 +174,11 @@ export async function aiLogoutCommand(provider: string | undefined): Promise<num
     console.error(`Unknown provider '${provider}'. Known: ${knownProvidersList()}.`);
     return 1;
   }
-  const user = (await cliUserOrReport(userDb))?.user;
+  const user = (await cliUserOrReport(cliWriters.findOrCreateCliUser))?.user;
   if (!user) return 1;
 
   try {
-    await deleteUserProviderKey(user.id, vendor);
+    await cliWriters.deleteUserProviderKey(user.id, vendor);
     console.log(`✓ Disconnected '${vendor}'.`);
     return 0;
   } catch (err) {
@@ -225,11 +217,11 @@ export async function aiLoginCommand(providerArg: string | undefined): Promise<n
     );
     return 1;
   }
-  const user = (await cliUserOrReport(userDb))?.user;
+  const user = (await cliUserOrReport(cliWriters.findOrCreateCliUser))?.user;
   if (!user) return 1;
 
   try {
-    const start = await startOAuth(user.id, provider);
+    const start = await cliWriters.startProviderOAuth(user.id, provider);
     if (start.mode === 'device') {
       console.log(
         `\n→ Visit ${start.verificationUri ?? '(pending)'} and enter code: ${start.userCode ?? '(pending)'}`
@@ -269,7 +261,7 @@ async function pollLoginLoop(
   // The pasted code is submitted on the first poll only; later polls just check status.
   let pendingCode = code;
   for (let i = 0; i < MAX_POLLS; i++) {
-    const res = pollOAuth(sessionId, userId, pendingCode);
+    const res = cliWriters.pollProviderOAuth(sessionId, userId, pendingCode);
     pendingCode = undefined;
     if (res.status === 'connected') {
       console.log(`\n✓ Connected '${provider}' subscription. Stored encrypted in Archon's DB.`);
@@ -376,13 +368,13 @@ export async function aiTierSetCommand(
   let dropped: DroppedUserAiPrefs | undefined;
   try {
     if (resolvedScope === 'user') {
-      const user = (await cliUserOrReport(userDb))?.user;
+      const user = (await cliUserOrReport(cliWriters.findOrCreateCliUser))?.user;
       if (!user) return 1;
-      dropped = await setUserTiers(user.id, { [tier]: entry });
+      dropped = await cliWriters.setUserTiers(user.id, { [tier]: entry });
     } else {
       const tiers: TiersPatch = {};
       tiers[tier] = entry;
-      await updateGlobalConfig({ tiers });
+      await cliWriters.updateGlobalConfig({ tiers });
     }
     const scopeLabel = resolvedScope === 'user' ? ' (just you)' : '';
     console.log(
@@ -410,15 +402,15 @@ export async function aiTierUnsetCommand(
   }
   try {
     if (resolvedScope === 'user') {
-      const user = (await cliUserOrReport(userDb))?.user;
+      const user = (await cliUserOrReport(cliWriters.findOrCreateCliUser))?.user;
       if (!user) return 1;
-      const dropped = await setUserTiers(user.id, { [tier]: null });
+      const dropped = await cliWriters.setUserTiers(user.id, { [tier]: null });
       console.log(`✓ Unset your tier '${tier}' (falls back to the install config).`);
       reportDropped('tiers', dropped);
     } else {
       const tiers: TiersPatch = {};
       tiers[tier] = null;
-      await updateGlobalConfig({ tiers });
+      await cliWriters.updateGlobalConfig({ tiers });
       // Only claude and codex ship built-in tier defaults — for any other
       // default provider an unset install tier resolves to nothing, and
       // claiming a fallback here would hide the very state the tier
@@ -452,7 +444,7 @@ async function readUserPrefsBestEffort(): Promise<UserAiPrefs> {
   const cliId = installOperatorId(process.env);
   if (!cliId) return {};
   try {
-    const user = await userDb.findOrCreateUserByPlatformIdentity('cli', cliId, cliId);
+    const user = await cliWriters.findOrCreateCliUser(cliId);
     return await getUserAiPrefs(user.id);
   } catch (err) {
     getLog().warn({ err: err as Error }, 'cli.ai_user_prefs_read_failed');
@@ -525,11 +517,11 @@ export async function aiAliasSetCommand(
   let dropped: DroppedUserAiPrefs | undefined;
   try {
     if (resolvedScope === 'user') {
-      const user = (await cliUserOrReport(userDb))?.user;
+      const user = (await cliUserOrReport(cliWriters.findOrCreateCliUser))?.user;
       if (!user) return 1;
-      dropped = await setUserAliases(user.id, { [name]: entry });
+      dropped = await cliWriters.setUserAliases(user.id, { [name]: entry });
     } else {
-      await updateGlobalConfig({ aliases: { [name]: entry } });
+      await cliWriters.updateGlobalConfig({ aliases: { [name]: entry } });
     }
     const scopeLabel = resolvedScope === 'user' ? ' (just you)' : '';
     console.log(
@@ -557,13 +549,13 @@ export async function aiAliasUnsetCommand(
   }
   try {
     if (resolvedScope === 'user') {
-      const user = (await cliUserOrReport(userDb))?.user;
+      const user = (await cliUserOrReport(cliWriters.findOrCreateCliUser))?.user;
       if (!user) return 1;
-      const dropped = await setUserAliases(user.id, { [name]: null });
+      const dropped = await cliWriters.setUserAliases(user.id, { [name]: null });
       console.log(`✓ Unset your alias '${name}'.`);
       reportDropped('aliases', dropped);
     } else {
-      await updateGlobalConfig({ aliases: { [name]: null } });
+      await cliWriters.updateGlobalConfig({ aliases: { [name]: null } });
       console.log(`✓ Unset alias '${name}'.`);
     }
     return 0;
@@ -629,7 +621,7 @@ export async function aiAliasListCommand(json?: boolean): Promise<number> {
  * and also drives workflow defaults). Caller validates the provider.
  */
 export async function setInstallDefault(provider: string, model?: string): Promise<void> {
-  await updateGlobalConfig({
+  await cliWriters.updateGlobalConfig({
     defaultAssistant: provider,
     ...(model ? { assistants: { [provider]: { model } } } : {}),
   });
@@ -661,9 +653,9 @@ export async function aiDefaultCommand(
   }
   try {
     if (resolvedScope === 'user') {
-      const user = (await cliUserOrReport(userDb))?.user;
+      const user = (await cliUserOrReport(cliWriters.findOrCreateCliUser))?.user;
       if (!user) return 1;
-      await setUserDefault(user.id, provider, model ?? null);
+      await cliWriters.setUserDefault(user.id, provider, model ?? null);
       if (model) {
         console.log(`✓ Your chat default set to '${provider}/${model}' (just you).`);
       } else {

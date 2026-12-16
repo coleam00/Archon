@@ -31,6 +31,7 @@ import {
   workflow,
   withoutClaudeLogin,
 } from '../test-support/file-store-scratch';
+import { commandHostOf } from '../utils/command-host';
 
 // The file-backed store, proven in this process against the real file host the CLI builds
 // from `store: files`, with every SQL open trapped. Where the CLI process is the subject
@@ -451,7 +452,7 @@ test('state commands use files, retain scope and CAS, and cleanup preserves late
   ) {
     return inProcess(host =>
       stateCommand(
-        host,
+        commandHostOf(host),
         subcommand,
         name,
         { cwd: f.project, ...options },

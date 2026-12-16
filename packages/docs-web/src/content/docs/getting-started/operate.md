@@ -214,6 +214,8 @@ nodes:
 
 An answer command exits non-zero when the answer is refused, including with `--json` (`ok: false`). An answer accepted while the run's resource is full exits 0: the run keeps its place and a continuation host continues it when a slot frees. If two handlers watch the same class, the second answer to the same pause is refused.
 
+To keep two handlers from working the same item at all, each [claims](/reference/cli/#workflow-claim) an item before reading its evidence: `archon workflow claim --ref <ref> --as <handler> --json`. The item then carries `claim` in every list, read and feed batch, and another operator's answer is refused `claim_held` until the lease ends (15 minutes by default) or the holder runs `archon workflow release`. A handler skips an item whose `claim` names someone else. Claiming is optional: an item nobody holds takes anyone's answer.
+
 A handler can also classify instead of answer. A cheap classifier lists the `kind: attention` items with no `class` label, asks a small model for a typed class, urgency and whether an agent can answer, and writes the result back:
 
 ```bash
@@ -227,9 +229,9 @@ The write merges: a key it sets replaces that key, a key it unsets is removed, a
 
 Everything above is also JSON, for scripts and agents. The list, the single read, the stream and `workflow wait` share the run projection for readable runs. An unreadable stored descendant is an exception: a batch can omit its blocked parent, while a single read or `workflow wait` can fail.
 
-An ask a completed run left on its item is listed as an `attention` item with no `run`: its `askedIn` names the run that left it, its options carry a `cost`, and it carries a `context` and any `artifacts`. An ask with no recommendation carries `noRecommendation` instead when its stage said why it recommends none, and the text output prints it as `no recommendation: <reason>`. Answer or withdraw it by its `ref`. The web console shows these asks on its **Needs you** pages, one row per item, which opens to answer them by `ref`.
+An ask a completed run left on its item is listed as an `attention` item with no `run`: its `askedIn` names the run that left it, its options carry a `cost`, and it carries a `context` and any `artifacts`. An ask with no recommendation carries `noRecommendation` instead when its stage said why it recommends none, and the text output prints it as `no recommendation: <reason>`. Answer or withdraw it by its `ref`. A question an operator has claimed carries `claim: { by, leaseEnds }`: the holder (`{ declared }`, `{ userId }`, or null for the install operator) and when the lease ends. It lapses at `leaseEnds` with nothing acting, and the field is then absent. The web console shows these asks on its **Needs you** pages, one row per item, which opens to answer them by `ref`.
 
-Over HTTP the list also returns `answerRefusals`: each listed `ref` the caller may not answer, with the reason, by the one rule the answer route enforces: a kind that takes no answer first, then the permission of the run behind it. A `ref` absent from it is one the caller may answer.
+Over HTTP the list also returns `answerRefusals`: each listed `ref` the caller may not answer, with the reason, by the one rule the answer route enforces: a kind that takes no answer first, then the permission of the run behind it, then another operator's claim. A `ref` absent from it is one the caller may answer.
 
 It also returns `lines`: for each listed `stalled` item and each item no run holds, by `ref`, the lines `archon workflow attention` prints under that item's heading, its next step included. The web console's **Needs you** pages draw every item but a stall from these lines, so they say what the CLI says, its next step included. A stopped item's and a failed run's card also link the run. A stopped item's card offers **Restart**, a failed run's card offers **Resume**, **Restart** when its `restart` is `record`, and **Abandon**, and a refused start that was the restart of a run (`restartOf`) offers **Restart** for that run. **Restart** starts the run again as [`workflow restart`](/reference/cli/#workflow-restart) does and shows the new run, or why the restart was refused. A stalled run's card shows its node and open calls, and a button that ends all of that run's stalled turns, as `end-turn` does. A project's tab shows what this list returns for that project (`?project=`), and the install-wide page shows them all. When the server could not read every run (`degraded`), the page says so and offers to read again, also when nothing else is listed.
 
@@ -245,6 +247,8 @@ It also returns `lines`: for each listed `stalled` item and each item no run hol
 | Label | `archon workflow label --ref <ref> [--set k=v]… [--unset k]…` | `POST /api/attention/label` |
 | Answer | `archon workflow answer --ref <ref> [--choose <id>… \| --recommended] [--text <text>]` | `POST /api/attention/answer` |
 | Withdraw an ask | `archon workflow withdraw --ref <ref>` | `POST /api/attention/withdraw` |
+| Claim an item before working it, or renew the claim | `archon workflow claim --ref <ref> [--minutes <n>] [--as <name>]` | `POST /api/attention/claim` |
+| Release a claim | `archon workflow release --ref <ref> [--as <name>]` | `POST /api/attention/release` |
 | Retry a refused start | `archon trigger retry --receipt <receipt-id> [--binding <binding-id>]` | `POST /api/trigger/retry` |
 | Finish a hand-off an unread trigger file left incomplete | `archon trigger retry --ref stopped:<run-id>` | `POST /api/trigger/retry` |
 | Give up on the run | `archon workflow abandon --run <run-id>` | `POST /api/run/abandon` |

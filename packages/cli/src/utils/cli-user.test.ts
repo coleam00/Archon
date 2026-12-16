@@ -33,13 +33,13 @@ describe('cliUserOrReport', () => {
     const saved = keys.map(key => process.env[key]);
     for (const key of keys) delete process.env[key];
     const errors = spyOn(console, 'error').mockImplementation(() => undefined);
-    const findOrCreateUserByPlatformIdentity = mock(async () => ({ id: 'never' }));
+    const findOrCreate = mock(async () => ({ id: 'never' }));
     try {
-      expect(await cliUserOrReport({ findOrCreateUserByPlatformIdentity })).toBeNull();
+      expect(await cliUserOrReport(findOrCreate)).toBeNull();
       expect(errors).toHaveBeenCalledWith(
         'Could not determine your CLI identity. Set ARCHON_USER_ID (or $USER).'
       );
-      expect(findOrCreateUserByPlatformIdentity).not.toHaveBeenCalled();
+      expect(findOrCreate).not.toHaveBeenCalled();
     } finally {
       errors.mockRestore();
       keys.forEach((key, i) => {

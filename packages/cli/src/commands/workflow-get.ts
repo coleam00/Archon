@@ -1,4 +1,4 @@
-import type { WorkflowHost } from '@archon/core/workflows/host-store';
+import type { CliReaders } from '../utils/command-host';
 import { eventWaitRef } from '@archon/workflows/attention-queue';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import type { WorkflowEventRow } from '@archon/workflows/schemas/workflow-event';
@@ -33,7 +33,7 @@ import {
  * `runId` may be the short id printed by `workflow runs` (see resolveRunIdArg).
  */
 export async function workflowGetCommand(
-  host: WorkflowHost,
+  host: CliReaders,
   runId: string,
   json?: boolean,
   verbose?: boolean,
@@ -172,7 +172,7 @@ function loopRoundsField(run: WorkflowRun, events: WorkflowEventRow[]) {
 }
 
 async function readGetHistory(
-  host: WorkflowHost,
+  host: CliReaders,
   run: WorkflowRun,
   json: boolean | undefined,
   rawEvents: boolean | undefined,

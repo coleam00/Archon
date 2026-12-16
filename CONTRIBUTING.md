@@ -313,16 +313,26 @@ isolation) are reached only through the operator table, `operatorOperations` in
   entry module is protected the moment the table imports it. Type-only imports are allowed. A
   helper a surface needs from such a module (deps it builds, text it shows) moves to a sibling
   module the table does not import, as `trigger-retry.ts` and `home-backup-install.ts` did;
-- a server route or Web-hosting module (`routes/`, `adapters/web`) imports what builds the
-  full store: the SQL composition (`SQL_COMPOSITION` in `scripts/check-workflow-persistence.ts`),
-  directly or through a barrel, or the server's operator deps (`services/operator-deps.ts`).
-  It also fails when such a module reaches a function a named route writer wraps other than
-  through `routeWriters`;
+- a reader module imports what builds its surface's full store, or reaches a function one of
+  its surface's named writers wraps other than through that writer. Each surface's reader
+  modules, engine host, writers and full-store builders are one table in the check,
+  `READER_SURFACES`:
+  - server: routes and Web hosting (`routes/`, `adapters/web`) may not import the SQL
+    composition (`SQL_COMPOSITION` in `scripts/check-workflow-persistence.ts`), directly or
+    through a barrel, nor the server's operator deps (`services/operator-deps.ts`); their writes
+    are `routeWriters` (`services/route-writers.ts`);
+  - CLI: every module under `packages/cli/src` but its engine host may not import the SQL
+    composition, the file store's host (`workflows/file-host.ts`) nor the CLI's host builder
+    (`utils/workflow-host.ts`); their writes are `cliWriters` (`utils/cli-writers.ts`) and
+    `cliHostWriters` (`utils/cli-host-writers.ts`);
+  - chat: the orchestrator (`packages/core/src/orchestrator`) may not import the SQL
+    composition or the file store's host; its writes are `chatWriters`
+    (`orchestrator/chat-writers.ts`);
 - the Web client calls a non-GET route, through `requestJson` or `buildApiUrl`, that no
   operator declaration generates, or spells its route or method as anything but a literal.
 
-The reader types guard the server's store. Routes and Web hosting get the workflow store and
-host records from `services/route-stores.ts` as `WorkflowStoreReader` and
+The reader types guard the store on the server and the CLI. Routes and Web hosting get the
+workflow store and host records from `services/route-stores.ts` as `WorkflowStoreReader` and
 `WorkflowHostRecordsReader`: picks of the read methods of `IWorkflowStore` and
 `IWorkflowHostStore`, declared beside them. Calling a write on them fails type-check. A write a
 route still makes is a named writer in `services/route-writers.ts`, called by its name. The
@@ -333,8 +343,29 @@ the attention list's reads, with no store in reach. A read a route needs joins
 `services/route-stores.type-test.ts` fails type-check if a write becomes reachable through
 either.
 
+A CLI command holds the same readers: `createCliCommandHost` (`utils/command-host.ts`) gives it
+a `CliCommandHost`, the CLI's workflow host as `CliReaders` (derived from `WorkflowHost`, with
+the reader store and records) and `writers`, the host-bound `cliHostWriters`. A write it makes
+without a host, such as `archon user role` or `archon ai tier set`, is one of `cliWriters`.
+`utils/command-host.type-test.ts` fails type-check if a write becomes reachable through the
+command host. The CLI also runs the engine in-process, and the engine needs the full store, so
+the modules that run it (run start and execution, run ownership, detached runs, continuations,
+waits, triggers, wake passes) and the table's own CLI path (`commands/operator-operations.ts`)
+are the CLI surface's engine host in `READER_SURFACES`. They keep the full `WorkflowHost`, are
+exempt from the store and writer rules, and never hand a `WorkflowHost`, a store or
+`WorkflowDeps` to a command module. A route whose command runs on the engine calls an
+engine-host function that builds its own host (`cliTriggerCommand`, `cliOperatorOperation`)
+rather than build one itself. A module joins the engine host only when it holds the full host
+because it runs the engine or is the table's path; that is a change to the check, read in
+review. An engine-host entry whose file is gone fails the check.
+
+The chat host holds no workflow host: it reads the database modules and writes through
+`chatWriters`. Its run start (`orchestrator/dispatch`), which builds the full store, is on the
+closed list under #7808.
+
 What still goes around the table is on one closed list, `scripts/operator-surface-paths.ts`:
-each import, writer and Web route with its reason. The reason is typed, so an entry without one
+each import, writer and Web route with its reason. A writer's entry names its surface and key
+(`writer cli setInstallHold`), so the same key on two surfaces is two entries. The reason is typed, so an entry without one
 does not compile. It is out of scope under the operator-operations lane rule (#7511), or a
 leftover that names the open issue moving it onto the table. To add a path, add its entry with
 the reason that is true of it; a new leftover needs an open issue first. To remove one, delete
@@ -342,15 +373,6 @@ the site and its entry in the same change: an entry whose site is gone fails the
 does a site with no entry. CI's `static` job also runs the check with `--tracker`, which fails
 when a leftover's issue is closed, and fails when it cannot read the tracker. Local lint runs
 only the offline rules.
-
-The list holds what the check can see, so it is not yet every path around the table. CLI
-commands and the chat host still hold the full store: the check sees only their imports of
-handler modules, and their direct store writes are neither detected nor listed until #7813 gives
-them readers and named writers. The known ones are `archon state` put, patch and delete,
-`isolation complete` (#7806), starting a run from the CLI and chat (#7808), `tracker release`
-and `ai capacity release` (#7809), `workflow cleanup` (#7810), `workflow event emit`, run
-ownership leases, `forge-merge-record`, `workflow-detach` and `update-deps`. Do not list them
-until the check can see them: an entry for a site it cannot detect fails as gone.
 
 ### Publishing the container image
 

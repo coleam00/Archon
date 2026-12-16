@@ -1,9 +1,26 @@
 import { resolve } from 'path';
 import { RUN_PROJECT_CONFLICT_FLAGS } from '../dispatch-guards';
 import { DETACHED_RUN_OWNER_ENV, DETACHED_LAUNCH_TOKEN_ENV } from '../utils/detached-run-control';
+import type { WorkflowHost } from '@archon/core/workflows/host-store';
 import { fail, isPathDirectory } from './context';
-import type { WorkflowRoute } from './workflow';
+import type { WorkflowCommandRoute } from './workflow';
 import type { WorkflowRunOptions } from '../commands/workflow-shared';
+
+/** `workflow run` with its command module loaded and the full host its run starts on. */
+export type WorkflowRunRoute = WorkflowCommandRoute & { host: WorkflowHost };
+
+/**
+ * `workflow run`'s host. A run starts on the engine in this process, so it is the full workflow
+ * host, one that executes workflows: its deps capture GitHub App auth when built, and a
+ * misconfigured App fails here, before any run row exists.
+ */
+export async function withRunHost(route: WorkflowCommandRoute): Promise<WorkflowRunRoute> {
+  const { createCliWorkflowHost } = await import('../utils/workflow-host');
+  return {
+    ...route,
+    host: await createCliWorkflowHost({ forgeTrustedEnv: route.forgeTrustedEnv }),
+  };
+}
 
 /** The first refusal among the worktree flags `workflow run` cannot combine (`worktreeFlagRefusal`). */
 async function worktreeFlagConflict(values: Record<string, unknown>): Promise<string | undefined> {
@@ -36,7 +53,7 @@ function workflowSourceConflict(values: Record<string, unknown>): string | undef
 }
 
 /** Resolves `--workflow-source`, or returns the exit code of its refusal. */
-async function resolveWorkflowSource(route: WorkflowRoute): Promise<string | undefined | 1> {
+async function resolveWorkflowSource(route: WorkflowRunRoute): Promise<string | undefined | 1> {
   const { values, json } = route;
   const workflowSourceFlag = values['workflow-source'] as string | undefined;
   if (workflowSourceFlag === undefined) return undefined;
@@ -54,7 +71,7 @@ async function resolveWorkflowSource(route: WorkflowRoute): Promise<string | und
 }
 
 async function refuseRunStartup(
-  { host, values, json }: WorkflowRoute,
+  { host, values, json }: WorkflowRunRoute,
   message: string
 ): Promise<1> {
   const { recordDetachedChildStartupFailure } = await import('../commands/workflow-detach');
@@ -70,7 +87,7 @@ async function refuseRunStartup(
   return await fail(json, message);
 }
 
-async function resolveRunProject(route: WorkflowRoute): Promise<string | undefined | 1> {
+async function resolveRunProject(route: WorkflowRunRoute): Promise<string | undefined | 1> {
   const { values, host } = route;
   const project = values.project as string | undefined;
   if (project === undefined) return undefined;
@@ -130,7 +147,7 @@ async function resolveInputFilePaths(
 }
 
 function buildRunOptions(
-  { values, cwd, json, detachedRunConfig }: WorkflowRoute,
+  { values, cwd, json, detachedRunConfig }: WorkflowRunRoute,
   workflowSource: string | undefined,
   codebaseId: string | undefined,
   inputFiles: Record<string, string> | undefined
@@ -182,15 +199,20 @@ function buildRunOptions(
   };
 }
 
-export async function runWorkflowRun(route: WorkflowRoute): Promise<number> {
-  const { positionals, values, json } = route;
-  const workflowName = positionals[2];
-  const resumeRunId = values['internal-resume-run'] as string | undefined;
+export async function runWorkflowRun(route: WorkflowCommandRoute): Promise<number> {
+  const resumeRunId = route.values['internal-resume-run'] as string | undefined;
   if (resumeRunId !== undefined) {
     // A resume's detached owner (`cliContinueRun`): the run's record names what it continues.
-    await route.commands.continueResumedRun(route.host, resumeRunId);
+    await route.commands.cliContinueResumedRun(resumeRunId, route.forgeTrustedEnv);
     return 0;
   }
+  return await startWorkflowRun(await withRunHost(route));
+}
+
+/** `workflow run <name>`: a fresh, adopted or superseding run, on the route's host. */
+export async function startWorkflowRun(route: WorkflowRunRoute): Promise<number> {
+  const { positionals, values, json } = route;
+  const workflowName = positionals[2];
   if (!workflowName) return await fail(json, 'Usage: archon workflow run <name> [message]');
   const userMessage = positionals.slice(3).join(' ') || '';
   const worktreeConflict = await worktreeFlagConflict(values);
@@ -233,7 +255,7 @@ export async function runWorkflowRun(route: WorkflowRoute): Promise<number> {
  * same workflow. A full run id is resolved in its own run's project; a prefix, in the launch
  * project as the start resolves it.
  */
-async function supersededRun(route: WorkflowRoute, codebaseId: string | undefined) {
+async function supersededRun(route: WorkflowRunRoute, codebaseId: string | undefined) {
   const { findLaunchCodebase } = await import('../commands/workflow-isolation');
   const { resolveContinuationDeclaration } = await import('../commands/workflow-run-preflight');
   const { isFullRunId } = await import('@archon/core/workflows/run-id');

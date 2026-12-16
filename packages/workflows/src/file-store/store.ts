@@ -511,6 +511,15 @@ export async function createFileWorkflowStore(
     withdrawItemAsk: async () => {
       throw new FileStoreUnsupportedError('items');
     },
+    // This store keeps no claims: a claim write is refused, so none is ever held and every
+    // answer passes as it does for a lone operator.
+    listAttentionClaims: async () => new Map(),
+    claimAttentionItem: async () => {
+      throw new FileStoreUnsupportedError('attention claims');
+    },
+    releaseAttentionClaim: async () => {
+      throw new FileStoreUnsupportedError('attention claims');
+    },
     // A wait belongs to an item too: none are open, and none can be withdrawn.
     listOpenItemWaits: async () => [],
     withdrawItemWaits: async () => ({ kind: 'not_found' }),
