@@ -9,8 +9,8 @@ export function missingInputsOf(err: unknown): readonly string[] | undefined {
   const body = err.serverBody;
   if (typeof body !== 'object' || body === null || !('refusal' in body)) return undefined;
   const refusal: unknown = body.refusal;
-  if (typeof refusal !== 'object' || refusal === null || !('kind' in refusal)) return undefined;
-  if (refusal.kind !== 'missing_inputs' || !('inputs' in refusal)) return undefined;
+  if (typeof refusal !== 'object' || refusal === null || !('code' in refusal)) return undefined;
+  if (refusal.code !== 'missing_inputs' || !('inputs' in refusal)) return undefined;
   return Array.isArray(refusal.inputs)
     ? refusal.inputs.filter((name): name is string => typeof name === 'string')
     : undefined;

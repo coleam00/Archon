@@ -3,8 +3,8 @@
  * implementation of its declaration in `./operator-declarations`; the operator table holds it,
  * and its `admin` permission is the one check of who may end an item.
  *
- * An end records who said it when the caller is named: a signed-in user, or the operator under
- * a declared name (`--as` on the CLI, an operator token over HTTP). The store refuses while a step, a
+ * An end records who said it (`itemAct`): a signed-in user, the operator under a declared name
+ * (`--as` on the CLI, an operator token over HTTP), or else the install operator. The store refuses while a step, a
  * queued start of a step, an ask or a wait on the item is live (`ItemEndRefusedError`). A
  * trigger start not yet prepared has no role (`ItemStart`), so it refuses nothing; once it is
  * prepared as a step it opens the end as any new step does. While the end holds, the refused

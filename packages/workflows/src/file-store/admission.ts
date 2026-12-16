@@ -11,7 +11,7 @@ import { join } from 'node:path';
 import { z } from 'zod';
 import { createLogger } from '@archon/paths/logger';
 import { FileStoreUnsupportedError } from './errors';
-import { PROVIDER_RESOURCE_PREFIX } from '../schemas/resource-name';
+import { ENGINE_RESOURCE_PREFIXES } from '../schemas/resource-name';
 import {
   preparedWorkflowLaunchSchema,
   type ResourceStartDisposition,
@@ -283,7 +283,7 @@ export function createFileAdmissionStore(
         const slots: ResourceSlotInspection[] = [];
         for (const resource of names.sort(compareCodeUnits))
           if (
-            !resource.startsWith(PROVIDER_RESOURCE_PREFIX) &&
+            !ENGINE_RESOURCE_PREFIXES.some(prefix => resource.startsWith(prefix)) &&
             (await tx.read(pathFor('slots', resource), z.unknown())) !== null
           )
             slots.push(await inspectSlot(tx, resource));

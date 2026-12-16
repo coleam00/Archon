@@ -9,7 +9,7 @@ import { getRegistration, providerRegistry } from '@archon/providers';
 import type { IAgentProvider } from '@archon/providers';
 import { doctorLog, loadMergedConfig, type CheckResult } from './doctor-check';
 import { loadProviderDeps } from './doctor-connected-providers';
-import { resolveCliUserId } from '../utils/cli-user';
+import { installOperatorId } from '@archon/core/operations/operator-identity';
 import {
   diagnosisFor,
   modelDecidesCredential,
@@ -214,7 +214,7 @@ async function storedCredentialRows(
   env: NodeJS.ProcessEnv,
   credentials: ProviderCredentialCatalog
 ): Promise<{ vendor: string; kind: StoredCredentialKind }[]> {
-  const cliId = resolveCliUserId(env);
+  const cliId = installOperatorId(env);
   if (credentials.kind !== 'static' || credentials.specs.length === 0 || !cliId) return [];
   try {
     const { normalizeCredentialVendor } = await import('@archon/providers');

@@ -13,7 +13,7 @@ import { PrHeadUnavailableError } from '@archon/workflows/pr-head-start';
 import { ForgeRequirementError } from '@archon/workflows/run-forge-access';
 import { redactCredentialText } from '@archon/paths/credential-redaction';
 import type { ResourceStartBindingIntent } from '@archon/workflows/schemas/resource-start';
-import { BindingStartsNothingError } from './binding-workflow';
+import { BindingMissingInputsError, BindingStartsNothingError } from './binding-workflow';
 
 const PREPARATION_STAGES = ['run_as_user', 'run_configuration', 'launch_preparation'] as const;
 export type PreparationStage = (typeof PREPARATION_STAGES)[number];
@@ -55,13 +55,16 @@ export function preparationRefusal(error: unknown, stage: PreparationStage) {
     return { refusal: 'file_setting_missing', fileSetting: error.fileSetting } as const;
   if (error instanceof NoDefaultProviderError) return { refusal: 'no_default_provider' } as const;
   // A binding that starts nothing stores its bare problem: the error's own text names a
-  // binding, which a restart does not have, and adds a period after the problem.
-  const text =
-    error instanceof BindingStartsNothingError
-      ? error.problem
-      : error instanceof Error
-        ? error.message
-        : String(error);
+  // binding, which a restart or an operator start does not have, and adds a period after it.
+  if (error instanceof BindingStartsNothingError)
+    return { refusal: 'workflow_unknown', problem: storedProblem(error.problem) } as const;
+  if (error instanceof BindingMissingInputsError)
+    return {
+      refusal: 'inputs_missing' as const,
+      problem: storedProblem(error.message),
+      inputs: [...error.missing],
+    };
+  const text = error instanceof Error ? error.message : String(error);
   return { refusal: preparationStageFailure(stage), problem: storedProblem(text) };
 }
 

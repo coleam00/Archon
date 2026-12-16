@@ -378,18 +378,8 @@ export interface IsolationHints {
   isForkPR?: boolean;
   prFetchFailed?: boolean;
 
-  // Task-specific
-  /** Branch ownership for task isolation. Only consumed when workflowType === 'task'. */
-  taskBranch?: TaskBranchSelection;
-
   /** Expected base branch for this workflow. When set, reused worktrees are validated with merge-base. */
   baseBranch?: BranchName;
-
-  /**
-   * A new worktree is cut from this landing branch (`IsolationRequest.landing`). Only a
-   * new worktree takes it, so a caller that sets it asks for a checkout of its own.
-   */
-  landing?: WorktreeLanding;
 
   // Cross-reference hints
   linkedIssues?: number[];

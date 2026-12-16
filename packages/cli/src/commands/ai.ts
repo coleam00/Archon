@@ -66,7 +66,8 @@ import type { TierName, RawAliasEntry } from '@archon/workflows/model-validation
 import * as userDb from '@archon/core/db/users';
 import { listProviderAttemptHolders } from '@archon/core/db/provider-attempts';
 import { USER_DEFAULT_COVERAGE } from '../help-table/install';
-import { cliUserOrReport, resolveCliUserId } from '../utils/cli-user';
+import { installOperatorId } from '@archon/core/operations/operator-identity';
+import { cliUserOrReport } from '../utils/cli-user';
 
 let cachedLog: ReturnType<typeof createLogger> | undefined;
 function getLog(): ReturnType<typeof createLogger> {
@@ -448,7 +449,7 @@ export async function aiTierUnsetCommand(
  * identity resolves or the DB read fails (solo installs just see config).
  */
 async function readUserPrefsBestEffort(): Promise<UserAiPrefs> {
-  const cliId = resolveCliUserId();
+  const cliId = installOperatorId(process.env);
   if (!cliId) return {};
   try {
     const user = await userDb.findOrCreateUserByPlatformIdentity('cli', cliId, cliId);

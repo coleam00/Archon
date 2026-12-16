@@ -97,56 +97,25 @@ function draft() {
   return {
     render,
     button,
-    attach: () => {
-      const input = elements(tree).find(
-        element =>
-          element.type === 'input' &&
-          isValidElement<{ type?: string }>(element) &&
-          element.props.type === 'file'
-      );
-      if (
-        !isValidElement<{
-          onChange: (event: { target: { files: File[]; value: string } }) => void;
-        }>(input)
-      )
-        throw new Error('Missing file input');
-      input.props.onChange({ target: { files: [new File(['brief'], 'brief.txt')], value: '' } });
-      expect(render()).toContain('brief.txt');
-    },
   };
 }
 
-// Each refusal shape renders the same way with or without files; one attached case
-// covers the multipart request and that the attachment survives the refusal.
-for (const [refusal, attached] of [
-  ['long', false],
-  ['detailed launch', false],
-  ['detailed conversation', false],
-  ['empty launch', false],
-  ['empty conversation', false],
-  ['proxy', false],
-  ['long', true],
-] as const) {
-  test(`draft displays ${refusal} refusal and stays open (attached: ${String(attached)})`, async () => {
+for (const refusal of ['long', 'detailed', 'empty', 'proxy'] as const) {
+  test(`draft displays ${refusal} refusal and stays open`, async () => {
     const message = `Launch refused: ${'credential preflight detail; '.repeat(12)}TAIL-MUST-BE-VISIBLE`;
     const detail = `No codebase with id missing-project-${'x'.repeat(250)}-DETAIL-TAIL`;
-    const detailed = refusal.startsWith('detailed');
-    const conversationRefused = refusal.endsWith('conversation');
     const html = `<img src=x onerror="alert(1)">${'Bad gateway '.repeat(40)}`;
-    const requests: { url: string; body: RequestInit['body'] }[] = [];
+    const requests: string[] = [];
     globalThis.window = { location: { origin: 'http://localhost' } } as Window & typeof globalThis;
     set(K.workflows(projectCwd), {
       workflows: [toWorkflow({ workflow: { name: 'review-block' }, source: 'project' })],
       recommended: [],
     });
     globalThis.fetch = Object.assign(
-      async (input: RequestInfo | URL, init?: RequestInit) => {
-        const url = String(input);
-        requests.push({ url, body: init?.body });
-        if (init?.method === 'DELETE') return Response.json({ success: true });
-        if (url === '/api/conversations' && !conversationRefused)
-          return Response.json({ conversationId: 'web-test' });
-        if (detailed) return Response.json({ error: message, detail }, { status: 400 });
+      async (input: RequestInfo | URL) => {
+        requests.push(String(input));
+        if (refusal === 'detailed')
+          return Response.json({ error: message, detail }, { status: 400 });
         return refusal === 'long'
           ? Response.json({ error: message }, { status: 409 })
           : new Response(refusal === 'proxy' ? html : '', { status: 502 });
@@ -155,14 +124,12 @@ for (const [refusal, attached] of [
     );
 
     const card = draft();
-    if (attached) card.attach();
     card.button('Start run')();
     await new Promise(resolve => setTimeout(resolve, 0));
     const rendered = card.render();
     expect(rendered).toContain('Cancel draft');
     card.button('Start run');
-    if (attached) expect(rendered).toContain('brief.txt');
-    if (detailed) {
+    if (refusal === 'detailed') {
       expect(rendered).toContain(`${message}: ${detail}`);
       expect(rendered).toContain('DETAIL-TAIL');
     } else if (refusal === 'long') {
@@ -176,22 +143,10 @@ for (const [refusal, attached] of [
       );
     } else {
       expect(rendered).toContain('API error 502');
-      expect(rendered).toContain(
-        refusal === 'empty conversation' ? '/api/conversations' : '/api/workflows/review-block/run'
-      );
+      expect(rendered).toContain('/api/run/start');
     }
-    // A 4xx refusal discards the conversation the start created; a 502 keeps it.
-    const discarded = refusal === 'long' || refusal === 'detailed launch';
-    expect(requests.map(r => r.url)).toEqual(
-      conversationRefused
-        ? ['/api/conversations']
-        : [
-            '/api/conversations',
-            '/api/workflows/review-block/run',
-            ...(discarded ? ['/api/conversations/web-test'] : []),
-          ]
-    );
-    if (!conversationRefused) expect(requests[1]?.body instanceof FormData).toBe(attached);
+    // One request: a start creates nothing else, so a refusal leaves nothing to clean up.
+    expect(requests).toEqual(['/api/run/start']);
   });
 }
 
@@ -211,9 +166,7 @@ test('a required input does not block Start run, and the engine refusal is shown
   globalThis.fetch = Object.assign(
     async (input: RequestInfo | URL) => {
       urls.push(String(input));
-      return String(input).startsWith('/api/conversations')
-        ? Response.json({ conversationId: 'web-test' })
-        : Response.json({ error: refusal }, { status: 400 });
+      return Response.json({ error: refusal }, { status: 400 });
     },
     { preconnect: originalFetch.preconnect }
   );
@@ -222,10 +175,6 @@ test('a required input does not block Start run, and the engine refusal is shown
   // `button` fails on a disabled control: nothing is filled, and the card still sends the start.
   card.button('Start run')();
   await new Promise(resolve => setTimeout(resolve, 0));
-  expect(urls).toEqual([
-    '/api/conversations',
-    '/api/workflows/review-block/run',
-    '/api/conversations/web-test',
-  ]);
+  expect(urls).toEqual(['/api/run/start']);
   expect(card.render()).toContain(refusal.replaceAll("'", '&#x27;'));
 });

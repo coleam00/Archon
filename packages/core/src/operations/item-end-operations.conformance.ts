@@ -86,7 +86,9 @@ export function itemEndConformance(host: ConformanceHost): void {
       return (outcome.result as { open: string[] }).open;
     }
 
-    test('an end by the operator unnamed holds and records nobody', async () => {
+    test('an end by the operator unnamed holds and records the install operator', async () => {
+      const { installOperatorId } = await import('./operator-identity');
+      const by = { declared: installOperatorId(process.env) ?? 'operator' };
       const itemId = await failedStep('end-nobody');
       expect(
         await host.call('itemEnd', {
@@ -94,8 +96,8 @@ export function itemEndConformance(host: ConformanceHost): void {
           item: 'end-nobody',
           reason: 'Nothing more.',
         })
-      ).toMatchObject({ ok: true, result: { end: { by: null } } });
-      expect(await host.store.getHoldingItemEnd(itemId)).toMatchObject({ by: null });
+      ).toMatchObject({ ok: true, result: { end: { by } } });
+      expect(await host.store.getHoldingItemEnd(itemId)).toMatchObject({ by });
     });
 
     // Where the operator can name itself, it ends as that name; else an admin signs in.

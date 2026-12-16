@@ -15,7 +15,7 @@ import {
 } from '../../test/orchestrator-agent-harness';
 import { ConversationLockManager } from '../../utils/conversation-lock';
 import { handleMessage } from '../orchestrator-agent';
-import type { setupRoutingTests } from './workflow-dispatch-adoption';
+import type { setupRoutingTests } from './workflow-dispatch-routing';
 
 /**
  * A workflow started from a chat thread leaves the thread, and the conversation slot, free

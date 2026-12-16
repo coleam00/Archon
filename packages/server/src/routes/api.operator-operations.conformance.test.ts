@@ -86,6 +86,9 @@ const REFUSAL_STATUS = {
   project_missing: 409,
   no_start_user: 409,
   refused: 409,
+  unknown_workflow: 404,
+  missing_inputs: 400,
+  continuation_refused: 409,
   not_a_repository: 400,
   registration_refused: 400,
   kind_detection_failed: 500,
@@ -389,11 +392,14 @@ function operatorTokenRequests(host: ConformanceHost): void {
     expect(await host.store.getHoldingItemEnd(itemId)).toBeNull();
   });
 
-  test('an Authorization value that is not an operator token is not ours: the request acts as the operator', async () => {
+  test('an Authorization value that is not an operator token is not ours: the request acts as the install operator', async () => {
+    const { installOperatorId } = await import('@archon/core/operations/operator-identity');
     const itemId = await failedStep('token-foreign');
     const response = await endWith('Bearer some-proxy-credential', 'token-foreign');
     expect(response.status).toBe(200);
-    expect(await host.store.getHoldingItemEnd(itemId)).toMatchObject({ by: null });
+    expect(await host.store.getHoldingItemEnd(itemId)).toMatchObject({
+      by: { declared: installOperatorId(process.env) ?? 'operator' },
+    });
   });
 }
 

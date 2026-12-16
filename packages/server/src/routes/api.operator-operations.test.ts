@@ -6,6 +6,7 @@
 import { describe, expect, spyOn, test } from 'bun:test';
 import { echoOperations } from '@archon/core/operations/operation.test-fixture';
 import { operatorOperations, type OperatorDeps } from '@archon/core/operations/operator-operations';
+import type { RunStarted } from '@archon/core/operations/run-start-operation';
 import { OpenAPIHono } from '@hono/zod-openapi';
 import { httpSurface, operationApp } from '../test-support/operation-surface';
 import { operatorRoutes } from '../services/operator-routes';
@@ -103,5 +104,38 @@ test('the API serves the operations over the deps the server gives it', async ()
     expect(set.mock.calls[0]?.[0]).toBe(operatorDeps);
   } finally {
     set.mockRestore();
+  }
+});
+
+test('a run starts through runStart at /api/run/start; the old run route is gone', async () => {
+  const started: RunStarted = {
+    receiptId: 'r1',
+    workflowName: 'build',
+    status: 'admitted',
+    runId: 'run-1',
+    start: { receiptId: 'r1', outcome: 'matched', bindings: [] },
+  };
+  const start = spyOn(operatorOperations.runStart, 'run').mockImplementation(async () => ({
+    ok: true,
+    result: started,
+  }));
+  try {
+    const app = new OpenAPIHono({ defaultHook: validationErrorHook });
+    registerApiRoutes(app, {} as never, {} as never, undefined, undefined, {}, undefined, {
+      operator: operatorRoutes({} as OperatorDeps),
+    });
+    const post = (path: string, body: object) =>
+      app.request(path, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+    const response = await post('/api/run/start', { workflow: 'build', project: 'p' });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual(started);
+    expect((await post('/api/workflows/build/run', { message: 'go' })).status).toBe(404);
+    expect(start).toHaveBeenCalledTimes(1);
+  } finally {
+    start.mockRestore();
   }
 });

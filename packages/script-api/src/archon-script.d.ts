@@ -2573,6 +2573,8 @@ declare module 'archon:script' {
         readonly kind: 'restart';
         readonly runId: string;
       } | {
+        readonly kind: 'operator_start';
+      } | {
         readonly kind: 'receipt';
         readonly receiptId: string;
         readonly sourceInstanceId: string;
@@ -3059,7 +3061,7 @@ declare module 'archon:script' {
         readonly receiptId: string;
         readonly bindingId: string;
         readonly workflow: string;
-        readonly reason: 'checkout_refused' | 'inputs_unmapped' | 'link_refused' | 'no_default_provider' | 'file_setting_missing' | 'run_as_user_failed' | 'run_configuration_failed' | 'launch_preparation_failed';
+        readonly reason: 'checkout_refused' | 'inputs_unmapped' | 'link_refused' | 'no_default_provider' | 'file_setting_missing' | 'workflow_unknown' | 'inputs_missing' | 'run_as_user_failed' | 'run_configuration_failed' | 'launch_preparation_failed';
         readonly refusedAt: string;
         readonly fileSetting?: {
           readonly setting: string;
@@ -3176,6 +3178,7 @@ declare module 'archon:script' {
           readonly label: string;
         };
         readonly problem?: string;
+        readonly inputs?: ReadonlyArray<string>;
         readonly reasonText: string;
         readonly causedBy?: {
           readonly runId: string;
@@ -3691,6 +3694,8 @@ declare module 'archon:script' {
           readonly kind: 'restart';
           readonly runId: string;
         } | {
+          readonly kind: 'operator_start';
+        } | {
           readonly kind: 'receipt';
           readonly receiptId: string;
           readonly sourceInstanceId: string;
@@ -4145,7 +4150,7 @@ declare module 'archon:script' {
           readonly receiptId: string;
           readonly bindingId: string;
           readonly workflow: string;
-          readonly reason: 'checkout_refused' | 'inputs_unmapped' | 'link_refused' | 'no_default_provider' | 'file_setting_missing' | 'run_as_user_failed' | 'run_configuration_failed' | 'launch_preparation_failed';
+          readonly reason: 'checkout_refused' | 'inputs_unmapped' | 'link_refused' | 'no_default_provider' | 'file_setting_missing' | 'workflow_unknown' | 'inputs_missing' | 'run_as_user_failed' | 'run_configuration_failed' | 'launch_preparation_failed';
           readonly refusedAt: string;
           readonly fileSetting?: {
             readonly setting: string;
@@ -4262,6 +4267,7 @@ declare module 'archon:script' {
             readonly label: string;
           };
           readonly problem?: string;
+          readonly inputs?: ReadonlyArray<string>;
           readonly reasonText: string;
           readonly causedBy?: {
             readonly runId: string;

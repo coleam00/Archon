@@ -996,8 +996,8 @@ bash nodes pass to `gh pr create --base`). Five sources can supply it, highest f
 | 5 | Live symbolic HEAD advertised by the selected remote; with no remote, the checkout's current branch | the repo |
 
 Level 2 applies to a fresh run on an item: `--item <key>`, or the item of the run that
-`--supersedes` or `--adopt` names (or `supersedes_run_id` or `adopt_run_id` on the HTTP
-run route), and every [trigger start](/guides/workflow-triggers/#land-an-items-runs-on-its-own-branch)
+`--supersedes` or `--adopt` names (or `supersedes` or `adopt` on `runStart`, as
+`POST /api/run/start` and chat take it), and every [trigger start](/guides/workflow-triggers/#land-an-items-runs-on-its-own-branch)
 on an item. A run on no item, or on an item where neither it nor anything it is part of
 records a branch, skips it. Levels 3 and 4 are project choices; level 5 is resolved live using `worktree.remote`
 or the automatically selected remote. Use `--base` for a different base on one dispatch. New registrations store a branch only when explicitly chosen with `--base-branch`.
@@ -1010,9 +1010,9 @@ a remote, so a run on an item that records one is refused there. A later run tha
 a worktree Archon cut (the same `--branch`, `--adopt`, a trigger lane's `branch` or
 hand-off, or a chat conversation's worktree) reports the base that worktree was cut from,
 unless `--base` or a landing branch names another. A start that creates a new branch on an
-item with a landing branch (`--item`, `--supersedes`, `supersedes_run_id`) never reuses a
+item with a landing branch (`--item`, `--supersedes`, or `runStart`'s `item` or `supersedes`) never reuses a
 conversation's worktree: it gets a new one cut from the landing branch. An adoption
-(`--adopt`, `adopt_run_id`) is not cut again: it keeps the surviving worktree or checks out
+(`--adopt`, or `runStart`'s `adopt`) is not cut again: it keeps the surviving worktree or checks out
 the adopted run's exact branch, and proposes against the landing branch. In an
 Archon-managed clone the landing branch is only fetched; the clone's own checkout stays
 on its branch.
@@ -1092,6 +1092,24 @@ Did you mean:
   - archon-review
   - custom-review
 ```
+
+#### Starting through `runStart`: `workflow run --workflow`
+
+`archon workflow run --workflow <name> --project <project>` starts a run through the `runStart`
+operation, as the console, `POST /api/run/start` and chat do: the start is recorded for this
+install's trigger host, which admits, queues or refuses it, and the run starts in the background.
+It takes the flags its help lists under `Options with --workflow or --data-file`. Declared inputs
+and an inline config layer have no flag: pass them with `--data-file` as `inputs` and `config`,
+beside the other input keys in camelCase.
+
+```bash
+echo '{"workflow":"review-block","project":"my-project","inputs":{"diff":"..."}}' \
+  | archon workflow run --data-file - --json
+```
+
+It prints the run it admitted or queued, or the refusal, which exits 2; `--json` prints
+`{ ok, ... }` with the result or `refusal: { code, message }`. The positional form above is
+unchanged.
 
 ### `workflow status`
 
@@ -2048,7 +2066,7 @@ changes how every reader sees an item other users' runs are on. Ends need the da
 | `--project <id\|name\|key>` | The project the item is in, by codebase id, codebase name or project key |
 | `--item <key>` | The item to end. A key nothing has named is refused; an end never writes an item |
 | `--reason <text>` | Why nothing more will happen on the item; not blank |
-| `--as <name>` | Who ends the item, recorded as a claim nothing checks. Without it the end records no name. Over HTTP an [operator token](/reference/api/#operator-tokens) names who ends it |
+| `--as <name>` | Who ends the item, recorded as a claim nothing checks. Without it the end records the install operator: `ARCHON_USER_ID`, else `$USER`, else `operator`. Over HTTP an [operator token](/reference/api/#operator-tokens) names who ends it |
 
 Called from inside a workflow node, an end records the node's run and node as `fromRun`, read
 from the node's environment.
@@ -4652,7 +4670,7 @@ A binding can also [map its item from its event](/guides/workflow-triggers/#put-
 
 A continuation started with `--adopt <run-id>` or `--supersedes <run-id>` and no `--item` belongs to the item of the run it continues, so a fix round or a rerun stays in the item's history. `--item <key>` names another item instead, and a continuation of a run with no item has none. `--supersedes` can name a run of another project by its full id; that run's item cannot be inherited, so the continuation is refused before it starts unless it passes `--item`. The same holds when the continuation has no registered project. A continuation of a run with no item starts in every case. [`workflow restart`](#workflow-restart) takes no `--item`: the new run is on the item of the run it restarts.
 
-An item records its [run config](#per-run-config-files): the config a fresh start on it runs on when the start names none. It is a fact about the item, like its landing branch, and nothing changes it by itself. A start that names a config records it on the item: `workflow run --item <key>` (or inheriting the item through `--supersedes`) with `--config` or `--config-from-run`, and `trigger fire --config` for the starts it creates. A binding start (`trigger fire`, a run-ended or an asks-settled binding) on an item that records none applies the binding's `launch.configSource` and records it, so editing that file later changes no item already in flight. [`workflow config`](#workflow-config) sets it for one item, or for every open item of a project, without starting anything. A start that names no config runs on the item's, and a run keeps the config it started with: a running, paused or resumed run never changes config, and a start already queued keeps the launch it was sealed with. A [restart](#workflow-restart) runs on the config of the run it restarts and leaves the item's as it is. With no record, a start runs on the binding's `configSource` or else the install's config. That item is the one in the project the run starts in, so `workflow run --project <name> --item <key>` reads the item in the selected project, the one the run is written onto. An `--adopt` start inherits the adopted run's AI configuration instead, and records nothing. A run started on the item's config records where it came from: its `metadata.run_config.source.label` reads `item <key> (<label>)`. A `--config` file with no keys returns the item to the install's config. When the item's record cannot be read, a start that names no config is refused: a binding start is rejected as `run_configuration_failed`, and `workflow run` exits with an error naming the item; set the config again with `workflow config`. A binding start in a project not registered yet records nothing until the project is; its next start records the binding's config. A start on no item records nothing. Items started before this record existed carry, from the upgrade, the config their latest run was started with.
+An item records its [run config](#per-run-config-files): the config a fresh start on it runs on when the start names none. It is a fact about the item, like its landing branch, and nothing changes it by itself. A start that names a config records it on the item: `workflow run --item <key>` (or inheriting the item through `--supersedes`) with `--config` or `--config-from-run`, `runStart` (the console, `POST /api/run/start`, chat) on an item with `config` or `configFromRun`, and `trigger fire --config` for the starts it creates. A binding start (`trigger fire`, a run-ended or an asks-settled binding) on an item that records none applies the binding's `launch.configSource` and records it, so editing that file later changes no item already in flight. [`workflow config`](#workflow-config) sets it for one item, or for every open item of a project, without starting anything. A start that names no config runs on the item's, and a run keeps the config it started with: a running, paused or resumed run never changes config, and a start already queued keeps the launch it was sealed with. A [restart](#workflow-restart) runs on the config of the run it restarts and leaves the item's as it is. With no record, a start runs on the binding's `configSource` or else the install's config. That item is the one in the project the run starts in, so `workflow run --project <name> --item <key>` reads the item in the selected project, the one the run is written onto. An `--adopt` start inherits the adopted run's AI configuration instead, and records nothing. A run started on the item's config records where it came from: its `metadata.run_config.source.label` reads `item <key> (<label>)`. A `--config` file with no keys returns the item to the install's config. When the item's record cannot be read, a start that names no config is refused: a binding start is rejected as `run_configuration_failed`, and `workflow run` exits with an error naming the item; set the config again with `workflow config`. A binding start in a project not registered yet records nothing until the project is; its next start records the binding's config. A start on no item records nothing. Items started before this record existed carry, from the upgrade, the config their latest run was started with.
 
 A run started with no item, and no run to inherit one from, has none. One item is worked by at most one run of a workflow at a time: a start of a workflow on an item waits, or is skipped or refused, while another run of that workflow on the item is not terminal. See [one run of a workflow per item](/guides/workflow-triggers/#one-run-of-a-workflow-per-item). `archon workflow runs --item <key>` reads an item: its runs, open questions, and answers with rulings. Each run carries its `cause`: the run whose end started it, the run whose asks settling started it, the run and node that fired it, the trigger source that started it, or `null` for a start by hand, and `hasResult`: whether it completed with a readable `returns:` value, which `archon workflow get <id> --json` shows at `terminal_record.returns.value` and [`workflow result`](#workflow-result) reads and a later run on the item reads through a [`result_of` input](/reference/workflow-language/#reading-an-earlier-runs-result), and `resultCommit`: the commit that result holds at, which an [`at: checkout`](/reference/workflow-language/#the-result-that-holds-at-this-runs-commit) input matches, or `null`, and `changeSize`: `{ base, commit, files, added, removed }`, the change's own diff from `base` to `commit`, the clean commit a completed or failed run ended on, with renames detected. `base` is the merge base of `commit` with the run's landing branch (`$BASE_BRANCH`), read at its remote-tracking ref when the project has a remote and at the local branch otherwise, as a worktree is cut from it. The size is what a pull request to that branch shows: a merge of the landing branch into the change adds nothing, a branch merged into the change counts as part of it, and a run cut with `--from` counts everything the change carries over the landing branch. The ref is read as last fetched, and the measure fetches nothing: every fetch Archon makes updates it, as does `git fetch <remote> <branch>` in a clone that fetches that branch, but landing commits merged from a fetch that left it behind (a fetch by URL) count as the change's own. It is measured once when the run ends, whether or not the workflow declares `returns:`, and kept on the run's row; sizes recorded by older Archon versions measured from the commit the work was cut from and stay as recorded. `changeSize` is `null`, never zero, when the checkout ended dirty or on no commit, when the run resolved no landing branch, when several remotes and no `worktree.remote` leave the remote ambiguous, when the landing branch's ref is missing, when it shares no commit with the change, and on runs that ended before sizes were recorded. The run logs the reason as `workflow.change_size_unavailable`. The text output prints it on a `change:` line. With `--json`, a run a [`checkout: pr-head`](/guides/workflow-triggers/#start-on-a-pull-requests-head) binding started carries `prHead`: `{ pr, commit, ref }`, the pull request and the head commit it checked out as the forge reported them when the start was prepared, unchanged when the head moves later; it is `null` for any other start. A run whose end a trigger file that did not read may have bound carries `handOffIncomplete`: each such file with its `file`, `reason` and `fix`, kept on the run after a later step moves the item on; the text prints it under the run. `GET /api/items?project=<project>&key=<key>` is the same read over HTTP. `workflow wait` also accepts `--item <key>`, and `cancel` and `abandon` accept `--project <project> --item <key>`; none of them chooses between an item's runs: `wait` reports every run that settled, and `cancel` and `abandon` refuse when more than one run applies unless `--all` is passed.
 

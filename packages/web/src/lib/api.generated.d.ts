@@ -1667,106 +1667,6 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
-  '/api/workflows/{name}/run': {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    get?: never;
-    put?: never;
-    /**
-     * Run a workflow via the orchestrator (JSON or multipart with file uploads)
-     * @description Accepts `application/json` with `{ conversationId, message, inputs?, config?, tiers?, aliases? }` or `multipart/form-data` with `conversationId`, `message`, optional `inputs` and `config` fields holding their objects JSON-encoded, optional `tiers` and `aliases` JSON object fields, and optional file attachments (max 5 files, 10 MB each). `message` may be empty: what a run needs to start is decided by the workflow's declared inputs, not by this route. `inputs` supplies values for the workflow's declared `inputs:` (#2554). A start the engine refuses is answered before anything is written or queued, with `{ error, refusal: { kind } }`: a workflow that does not resolve (`workflow_unavailable`), a missing required input (`missing_inputs`, whose `refusal.inputs` names them), an undeclared key or an unmet `requires:` (`gate_refused`). For the input refusals `error` is the text `archon workflow run` prints. A start that names `adopt_run_id` is refused as `continuation_refused` when admission refuses the adoption: the project's codebase, a missing estate, a reused worktree that is not this project, or the worktree setting of the workflow it resolves. An adoption's input and capability gates are still judged by the dispatch on the definition its lane executes. A start whose conversation sits in a worktree, or that continues a paused run of the same workflow in the conversation, is judged by the dispatch. The route answers once the dispatch has created or continued the run, with its `runId`, or has refused the start before any run exists, with `{ error, refusal: { kind } }`: HTTP 400, 409 or 500 by kind. The conversation shows the same refusal. A start queued behind another turn of the conversation answers HTTP 200 without `runId`; its outcome arrives on the conversation when it runs. `config` supplies a sparse runtime layer; `tiers` and `aliases` rebind named model presets above it. Caller-supplied filesystem config paths are rejected. JSON and multipart requests may supply `adopt_run_id` or `supersedes_run_id`, but not both. Unique prefixes resolve in the conversation selected project; full IDs select the exact run. Missing project scope for a prefix, unknown or ambiguous IDs, and non-terminal targets return HTTP 400 before queuing; an ambiguous prefix's error names up to five matching run IDs, newest first, and counts the rest. Execution rechecks targets after queuing. If the conversation holds a run of the same workflow that dispatch would continue, or several it would list, either declaration is refused as `continuation_refused` (HTTP 409) before anything is written or queued, and execution refuses it again before any of those runs is resumed. Beside one failed run the declaration starts a fresh run instead of offering that run for resume; a failed run can itself be the declaration target. A refused continuation names the existing runs: resume one with `archon workflow resume --run <id>`, abandon it with `archon workflow abandon --run <id>` before retrying, or use a conversation with no open run. An accepted fresh supersede records `adopted_from_run_id` and `metadata.continuation.mode: "supersede"` on the new run.
-     */
-    post: {
-      parameters: {
-        query?: never;
-        header?: never;
-        path: {
-          name: string;
-        };
-        cookie?: never;
-      };
-      requestBody: {
-        content: {
-          'application/json': components['schemas']['WorkflowRunLaunchJson'];
-          'multipart/form-data': components['schemas']['WorkflowRunLaunchMultipart'];
-        };
-      };
-      responses: {
-        /** @description Started, continued, or queued behind another turn */
-        200: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['WorkflowRunLaunchResponse'];
-          };
-        };
-        /** @description Bad request, or a start the dispatch refused */
-        400: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['WorkflowRunLaunchError'];
-          };
-        };
-        /** @description Authentication required */
-        401: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-        /** @description Not found */
-        404: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-        /** @description A start that conflicts with runs the conversation holds */
-        409: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['WorkflowRunLaunchError'];
-          };
-        };
-        /** @description Server error, or a start that failed before its run existed */
-        500: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['WorkflowRunLaunchError'];
-          };
-        };
-        /** @description Identity backend unavailable */
-        503: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-      };
-    };
-    delete?: never;
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
   '/api/runs/attention': {
     parameters: {
       query?: never;
@@ -3400,6 +3300,109 @@ export interface paths {
           };
           content: {
             'application/json': components['schemas']['RunRestartRefusalError'];
+          };
+        };
+        /** @description The body is not a JSON document */
+        415: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description Server error */
+        500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description The caller could not be looked up */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/run/start': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Start a workflow run in a project: recorded as a start the host admits, queues or refuses; answers with the run once admitted */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          'application/json': components['schemas']['RunStartInput'];
+        };
+      };
+      responses: {
+        /** @description Done, or nothing changed because it already was */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['RunStartResult'];
+          };
+        };
+        /** @description The input is not a start, a required input has no value, or the project is ambiguous */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['RunStartRefusalError'];
+          };
+        };
+        /** @description The caller may not start the run, or act on the run it continues */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['RunStartRefusalError'];
+          };
+        };
+        /** @description No project, workflow or run matches the one named */
+        404: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['RunStartRefusalError'];
+          };
+        };
+        /** @description The run it continues cannot be continued, or its start was refused */
+        409: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['RunStartRefusalError'];
           };
         };
         /** @description The body is not a JSON document */
@@ -9276,6 +9279,10 @@ export interface components {
         }
       | {
           /** @enum {string} */
+          kind: 'operator_start';
+        }
+      | {
+          /** @enum {string} */
           kind: 'receipt';
           receiptId: string;
           sourceInstanceId: string;
@@ -9812,126 +9819,6 @@ export interface components {
        */
       code?: 'CWD_REQUIRED' | 'INVALID_CWD';
     };
-    WorkflowRunLaunchResponse: components['schemas']['DispatchResponse'] & {
-      runId?: string;
-    };
-    WorkflowRunLaunchError: {
-      error: string;
-      detail?: string;
-      refusal?: components['schemas']['StartRefusal'];
-    };
-    StartRefusal:
-      | {
-          /** @enum {string} */
-          kind: 'missing_inputs';
-          inputs: string[];
-        }
-      | {
-          /** @enum {string} */
-          kind:
-            | 'no_project'
-            | 'workflow_unavailable'
-            | 'gate_refused'
-            | 'continuation_refused'
-            | 'resume_offered'
-            | 'access_refused'
-            | 'source_unavailable'
-            | 'start_failed';
-        };
-    /** @description Launch a workflow. adopt_run_id and supersedes_run_id are mutually exclusive. */
-    WorkflowRunLaunchJson: {
-      conversationId: string;
-      message: string;
-      inputs?: {
-        [key: string]: string;
-      } | null;
-      tiers?: {
-        small?: string;
-        medium?: string;
-        large?: string;
-      } | null;
-      aliases?: {
-        [key: string]: string;
-      } | null;
-      config?: components['schemas']['WorkflowRunLaunchConfig'];
-      adopt_run_id?: string;
-      supersedes_run_id?: string;
-      /**
-       * @description Not supported. HTTP callers cannot ask the server to read a filesystem path; send config content.
-       * @enum {string}
-       */
-      configPath?: never;
-    };
-    /** @description Sparse raw run configuration. Use assistant or defaultAssistant, never both. Provider names, model presets and assistants settings are validated against the live provider registry. */
-    WorkflowRunLaunchConfig: {
-      assistant?: string;
-      assistants?: {
-        [key: string]: {
-          [key: string]: unknown;
-        };
-      };
-      aliases?: {
-        [key: string]: {
-          provider: string;
-          model: string;
-          /** @enum {string} */
-          effort?: 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max' | 'ultra' | 'persistent';
-        };
-      };
-      tiers?: {
-        small?: {
-          provider: string;
-          model: string;
-          /** @enum {string} */
-          effort?: 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max' | 'ultra' | 'persistent';
-        };
-        medium?: {
-          provider: string;
-          model: string;
-          /** @enum {string} */
-          effort?: 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max' | 'ultra' | 'persistent';
-        };
-        large?: {
-          provider: string;
-          model: string;
-          /** @enum {string} */
-          effort?: 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max' | 'ultra' | 'persistent';
-        };
-      };
-      workflows?: {
-        toolCallAttentionMs?: number;
-        autoResumeOnQuotaReset?: boolean;
-      };
-      defaultAssistant?: string;
-      docs?: {
-        path?: string;
-      };
-      env?: {
-        [key: string]: string;
-      };
-    };
-    /** @description Launch a workflow with file attachments. adopt_run_id and supersedes_run_id are mutually exclusive. */
-    WorkflowRunLaunchMultipart: {
-      conversationId: string;
-      message: string;
-      /** @description JSON encoding of WorkflowRunLaunchJson.inputs. */
-      inputs?: string;
-      /** @description JSON encoding of WorkflowRunLaunchJson.tiers. */
-      tiers?: string;
-      /** @description JSON encoding of WorkflowRunLaunchJson.aliases. */
-      aliases?: string;
-      /** @description JSON encoding of WorkflowRunLaunchConfig. */
-      config?: string;
-      adopt_run_id?: string;
-      supersedes_run_id?: string;
-      /**
-       * @description Not supported. HTTP callers cannot ask the server to read a filesystem path; send config content.
-       * @enum {string}
-       */
-      configPath?: never;
-      /** @description Repeated files parts, each at most 10485760 bytes. Upload MIME type restrictions apply. */
-      files?: string[];
-    };
     RunsNeedingAttentionResponse: {
       runs: components['schemas']['DashboardWorkflowRun'][];
       items: components['schemas']['AttentionQueueItem'][];
@@ -10039,7 +9926,7 @@ export interface components {
         node_id: string;
         provider: string;
       }[];
-      /** @description The inputs the run was invoked with (`--input`, the run route's `inputs`, a parent's `with:`), as text by name: not the pack settings and declared defaults `metadata.inputs` also holds. What re-running the run supplies again. Empty for a run started before runs recorded it. */
+      /** @description The inputs the run was invoked with (`--input`, `runStart`'s `inputs`, a parent's `with:`), as text by name: not the pack settings and declared defaults `metadata.inputs` also holds. What re-running the run supplies again. Empty for a run started before runs recorded it. */
       supplied_inputs: {
         [key: string]: string;
       };
@@ -10842,6 +10729,8 @@ export interface components {
           | 'link_refused'
           | 'no_default_provider'
           | 'file_setting_missing'
+          | 'workflow_unknown'
+          | 'inputs_missing'
           | 'run_as_user_failed'
           | 'run_configuration_failed'
           | 'launch_preparation_failed';
@@ -10990,6 +10879,7 @@ export interface components {
               label: string;
             };
         problem?: string;
+        inputs?: string[];
         reasonText: string;
         causedBy?: {
           runId: string;
@@ -12078,6 +11968,7 @@ export interface components {
                   label: string;
                 };
             problem?: string;
+            inputs?: string[];
           };
           bindingRevision: string | null;
           snapshot: boolean;
@@ -13287,6 +13178,7 @@ export interface components {
                   label: string;
                 };
             problem?: string;
+            inputs?: string[];
           };
         }
       | {
@@ -13304,6 +13196,207 @@ export interface components {
           /** @description Instead of run: the item whose run to act on */
           item: string;
         };
+    RunStartResult: {
+      receiptId: string;
+      workflowName: string;
+      /** @enum {string} */
+      status: 'admitted' | 'queued' | 'pending';
+      runId: string | null;
+      start: {
+        receiptId: string;
+        /** @enum {string} */
+        outcome: 'matched' | 'unmatched' | 'unsupported' | 'malformed';
+        reason?: string;
+        bindings: {
+          bindingId: string;
+          hostId: string | null;
+          workflow: string | null;
+          /** @enum {string} */
+          status: 'pending' | 'preparing' | 'failed' | 'rejected' | 'unmatched' | 'complete';
+          error: string | null;
+          retryable: boolean;
+          disposition:
+            | {
+                /** @enum {string} */
+                status: 'admitted';
+                /** Format: uuid */
+                requestId: string;
+                /** Format: uuid */
+                runId: string;
+              }
+            | {
+                /** @enum {string} */
+                status: 'queued';
+                /** Format: uuid */
+                requestId: string;
+                blocker:
+                  | {
+                      /** @enum {string} */
+                      kind: 'run';
+                      /** Format: uuid */
+                      id: string;
+                    }
+                  | {
+                      /** @enum {string} */
+                      kind: 'request';
+                      /** Format: uuid */
+                      id: string;
+                    };
+              }
+            | {
+                /** @enum {string} */
+                status: 'skipped';
+                /** Format: uuid */
+                requestId: string;
+                blocker:
+                  | {
+                      /** @enum {string} */
+                      kind: 'run';
+                      /** Format: uuid */
+                      id: string;
+                    }
+                  | {
+                      /** @enum {string} */
+                      kind: 'request';
+                      /** Format: uuid */
+                      id: string;
+                    };
+              }
+            | unknown;
+        }[];
+        unread?: string;
+      };
+    };
+    RunStartRefusalError: {
+      error: string;
+      refusal: components['schemas']['RunStartRefusal'];
+    };
+    RunStartRefusal:
+      | {
+          /** @enum {string} */
+          code: 'unknown_project';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'project_ambiguous';
+          message: string;
+          candidates: {
+            id: string;
+            name: string;
+          }[];
+        }
+      | {
+          /** @enum {string} */
+          code: 'not_permitted';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'unknown_workflow';
+          message: string;
+          receiptId: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'missing_inputs';
+          message: string;
+          receiptId: string;
+          inputs: string[];
+        }
+      | {
+          /** @enum {string} */
+          code: 'unknown_run';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'continuation_refused';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'refused';
+          message: string;
+          receiptId: string;
+          reason: string;
+          refusal?: {
+            reason: string;
+            limit?: {
+              name: string;
+              starts: number;
+              granted: number;
+              used: number;
+              bindingId: string;
+              workflow: string;
+              receiptId?: string;
+            };
+            fileSetting?: {
+              setting: string;
+              path: string;
+              /** @enum {string} */
+              origin: 'supplied' | 'project' | 'workflow_default' | 'pack_default';
+            };
+            checkoutHeld?: {
+              runId: string;
+              /** @enum {string} */
+              waitingFor?: 'preparation' | 'capacity' | 'asks' | 'waits';
+              itemKey?: string;
+              requestId?: string;
+            };
+            binding?: {
+              file: string;
+              reason: string;
+              fix: string;
+            };
+            route?:
+              | {
+                  /** @enum {string} */
+                  kind: 'redeliver';
+                  deliveryId: string;
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'resend';
+                  messageId: string;
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'readd_label';
+                  label: string;
+                };
+            problem?: string;
+            inputs?: string[];
+          };
+        }
+      | {
+          /** @enum {string} */
+          code: 'input_invalid';
+          message: string;
+        };
+    RunStartInput: {
+      workflow: string;
+      project: string;
+      item?: string;
+      message?: string;
+      inputs?: {
+        [key: string]: unknown;
+      };
+      config?: {
+        [key: string]: unknown;
+      };
+      configFromRun?: string;
+      model?: {
+        [key: string]: string;
+      };
+      branch?: string;
+      from?: string;
+      base?: string;
+      noWorktree?: boolean;
+      adopt?: string;
+      supersedes?: string;
+      conversation?: string;
+    };
     RunEndTurnResult: {
       runs: {
         runId: string;
@@ -16031,6 +16124,10 @@ export interface components {
             }
           | {
               /** @enum {string} */
+              kind: 'operator_start';
+            }
+          | {
+              /** @enum {string} */
               kind: 'receipt';
               receiptId: string;
               sourceInstanceId: string;
@@ -16904,6 +17001,10 @@ export interface components {
               /** @enum {string} */
               kind: 'restart';
               runId: string;
+            }
+          | {
+              /** @enum {string} */
+              kind: 'operator_start';
             }
           | {
               /** @enum {string} */
@@ -17850,7 +17951,7 @@ export interface components {
       item_id: string | null;
       /** Format: date-time */
       files_retired_at: string | null;
-      /** @description The inputs the run was invoked with (`--input`, the run route's `inputs`, a parent's `with:`), as text by name: not the pack settings and declared defaults `metadata.inputs` also holds. What re-running the run supplies again. Empty for a run started before runs recorded it. */
+      /** @description The inputs the run was invoked with (`--input`, `runStart`'s `inputs`, a parent's `with:`), as text by name: not the pack settings and declared defaults `metadata.inputs` also holds. What re-running the run supplies again. Empty for a run started before runs recorded it. */
       supplied_inputs: {
         [key: string]: string;
       };
