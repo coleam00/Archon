@@ -503,7 +503,7 @@ describe('removed continue command', () => {
 describe('workflow model arguments', () => {
   it('parses repeated --model values without accepting a coarse provider flag', () => {
     const parsed = parseArgs({
-      args: ['workflow', 'run', 'x', '--model', 'large=openai/gpt-5.6', '--model', '@p=large'],
+      args: ['workflow', 'run', '--model', 'large=openai/gpt-5.6', '--model', '@p=large'],
       options: cliArgOptions,
       allowPositionals: true,
       strict: true,
@@ -511,7 +511,7 @@ describe('workflow model arguments', () => {
     expect(parsed.values.model).toEqual(['large=openai/gpt-5.6', '@p=large']);
     expect(() =>
       parseArgs({
-        args: ['workflow', 'run', 'x', '--provider', 'pi'],
+        args: ['workflow', 'run', '--provider', 'pi'],
         options: cliArgOptions,
         allowPositionals: true,
         strict: true,

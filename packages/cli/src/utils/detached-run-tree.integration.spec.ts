@@ -562,9 +562,9 @@ describe('detached run tree stop', () => {
       `leaves a Windows ${mode} run running and owned when its launcher is cancelled`,
       async () => {
         // The launching run's job object holds every process the run starts, so a detached
-        // owner launched from a node would die with it. `--detach` goes through the job
-        // broker instead, so the child owner starts outside the job, and stopping it stays
-        // the operator's call.
+        // owner launched from a node would die with it. A detached owner starts through the
+        // job broker instead, so it runs outside the job, and stopping it stays the
+        // operator's call.
 
         const { runId, dir, marker, store } = await startWindowsRunOwner(mode);
         await withFixtureCleanup(
