@@ -388,6 +388,28 @@ export function holdConformance(host: ConformanceHost): void {
       );
     });
 
+    test('a project key two projects share is refused with each of them, and nothing is held', async () => {
+      // Two folder projects whose names slug alike share a key but not a name, so the key,
+      // not the name, is what is ambiguous.
+      const { getDatabase } = await import('../db/connection');
+      const twins = [
+        { id: 'hold-key-twin-a', name: 'Hold Key Twin' },
+        { id: 'hold-key-twin-b', name: 'hold-key-twin' },
+      ];
+      for (const { id, name } of twins)
+        await getDatabase().query(
+          "INSERT INTO remote_agent_codebases (id, name, default_cwd, kind) VALUES ($1, $2, $3, 'folder')",
+          [id, name, join(host.home, id)]
+        );
+      const key = '_folder/hold-key-twin';
+      expect(await call('holdSet', { project: key })).toEqual(
+        refused('project_ambiguous', {
+          candidates: expect.arrayContaining(twins.map(({ id, name }) => ({ id, name }))),
+        })
+      );
+      expect((await host.store.listHolds()).holds).toEqual([]);
+    });
+
     test('an input that does not fit is refused before anything is written', async () => {
       expect(await call('holdSet', { item: 'orphan' })).toEqual(refused('input_invalid'));
       expect(await call('holdWithdraw', { item: 'orphan' })).toEqual(refused('input_invalid'));

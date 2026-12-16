@@ -683,8 +683,8 @@ host's own drain. A failure's `error` gives the reasons behind it, redacted, as 
 A refusal answers `{ error, refusal: { code, message, ... } }`: 404 for
 `unknown_project`; 403 for `not_permitted`; 409 for `allowed` (the scope is allowed through a
 broader hold: withdraw the allow first), `held` (an allow on a scope held itself), `not_held` (an allow
-on a scope no broader hold keeps) and `nothing_to_withdraw`; 400 for `project_ambiguous` (a name two
-projects share; `candidates` lists each `{ id, name }`) and `input_invalid` (an item key over 200 characters included). A caller whose
+on a scope no broader hold keeps) and `nothing_to_withdraw`; 400 for `project_ambiguous` (a name or
+project key two projects share; `candidates` lists each `{ id, name }`) and `input_invalid` (an item key over 200 characters included). A caller whose
 user record cannot be looked up gets 503.
 
 Every POST route of these operator operations, the attention ones included, reads its body as a

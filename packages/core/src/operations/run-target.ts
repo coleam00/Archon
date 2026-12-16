@@ -187,8 +187,12 @@ export function targetRun(run: WorkflowRun): TargetRun {
 
 /**
  * The project a target names by codebase id, codebase name or project key: always a
- * registered one ({@link projectRefOf}). Item operations, attention and their routes resolve
- * `project` here, so a project that names nothing is refused the same way everywhere.
+ * registered one ({@link projectRefOf}). Admission registers a project before it writes an
+ * item, so an item is only ever in a registered project, and a hold keeps starts in one; a key
+ * with no codebase is a mistake, and acting on it would read as "no item", list attention as
+ * empty, or write an item or hold nothing ever reads. Item operations, holds, attention and
+ * their routes resolve `project` here, so a project that names nothing is refused the same way
+ * everywhere.
  */
 export async function resolveTargetProject(
   codebases: RunTargetDeps['runTargets']['codebases'],
