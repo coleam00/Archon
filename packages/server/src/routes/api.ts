@@ -3,10 +3,7 @@ import { cors } from 'hono/cors';
 import { join } from 'node:path';
 import { loadConfig, type CloneOptions, type ConversationLockManager } from '@archon/core';
 import { webPushPayloadSchema } from '@archon/core/schemas/web-push';
-import {
-  createSqlWorkflowHost,
-  createSqlWorkflowOperations,
-} from '@archon/core/workflows/sql-host';
+import { createSqlWorkflowHost } from '@archon/core/workflows/sql-host';
 import { createWorkflowStore } from '@archon/core/workflows/store-adapter';
 import * as codebaseDb from '@archon/core/db/codebases';
 import { changeMergeState, forgePluginsOnce, viewWorkItem } from '@archon/adapters/forge-host';
@@ -56,7 +53,6 @@ import { registerProviderKeyRoutes } from './api.provider-keys';
 import { registerProviderRoutes } from './api.providers';
 import { registerAttentionStreamRoute, registerRunAttentionRoutes } from './api.run-attention';
 import { registerOperatorOperationRoutes } from './api.operator-operations';
-import { registerRunCleanupRoutes, registerRunControlRoutes } from './api.run-control';
 import { registerUserAiPrefsRoutes } from './api.user-ai-prefs';
 import { registerWebPushRoutes } from './api.web-push';
 import { registerWorkflowRunLaunchRoute } from './api.workflow-run-launch';
@@ -121,7 +117,6 @@ export function registerApiRoutes(
       wakes: false,
       appVersion,
     });
-  const operations = createSqlWorkflowOperations();
   const dispatchToOrchestrator = createOrchestratorDispatch(webAdapter, lockManager, operatorDeps);
 
   app.openAPIRegistry.register('DagNodeSseEvent', dagNodeSseEventSchema);
@@ -184,8 +179,6 @@ export function registerApiRoutes(
   );
   registerDashboardRunsRoute(app);
   registerConversationProcessingRoute(app, { lockManager });
-  registerRunControlRoutes(app, operations);
-  registerRunCleanupRoutes(app, operations);
   registerWorkflowRunReadRoutes(app);
   registerMetricsRoute(app, createWorkflowStore());
   registerMetricViewsRoute(app, {

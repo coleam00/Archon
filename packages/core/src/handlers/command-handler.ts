@@ -84,8 +84,8 @@ export const CHAT_COMMANDS: readonly ChatCommand[] = [
     summary: 'Run and drive workflows; the subcommands follow',
     group: 'workflows',
     phase: 'conversation',
-    handler: ({ operations, conversation, args, surface }) =>
-      handleWorkflowCommand(operations, conversation, args, surface),
+    handler: ({ conversation, args, surface }) =>
+      handleWorkflowCommand(conversation, args, surface),
   },
   {
     name: 'register-project',
@@ -166,7 +166,7 @@ export const CHAT_COMMANDS: readonly ChatCommand[] = [
     summary: 'Show this help message',
     group: 'session',
     phase: 'conversation',
-    handler: ({ surface }) => helpCommand(surface, CHAT_COMMANDS),
+    handler: ({ surface, conversation }) => helpCommand(surface, CHAT_COMMANDS, conversation.id),
   },
 ];
 
@@ -183,7 +183,8 @@ export function findChatCommand(command: string): ChatCommandRoute | undefined {
     removed && {
       name: removed.name,
       phase: 'conversation',
-      handler: () => removedCommandReply(`/${removed.name}`, removed),
+      handler: ({ conversation }) =>
+        removedCommandReply(`/${removed.name}`, removed, conversation.id),
     }
   );
 }

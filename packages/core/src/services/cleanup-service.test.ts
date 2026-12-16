@@ -1107,7 +1107,7 @@ describe('failed-run lock release', () => {
     expect(report.skipped).toContainEqual({
       id: 'env-stale-failed',
       reason:
-        'stale but 3 unpushed commit(s); remove it explicitly with archon complete stale-failed --force',
+        'stale but 3 unpushed commit(s); remove it explicitly with archon isolation complete --branch stale-failed --force',
     });
     expect(mockDestroy).not.toHaveBeenCalled();
   });

@@ -144,7 +144,7 @@ test('a cleared-stall refusal also closes the confirmation', async () => {
     async () =>
       Response.json(
         { error: 'Run has no stalled tools or background work to end' },
-        { status: 400 }
+        { status: 409 }
       ),
     { preconnect: originalFetch.preconnect }
   );
@@ -173,8 +173,7 @@ test('keep waiting records nothing, and the confirmed action sends one request',
         typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
       requests.push({ path, method: init?.method, body: init?.body });
       return Response.json({
-        success: true,
-        message: 'Recorded an end-turn request for implement.',
+        runs: [{ runId: 'run-1', workflowName: 'build', nodes: ['implement'] }],
       });
     },
     { preconnect: originalFetch.preconnect }
@@ -191,9 +190,10 @@ test('keep waiting records nothing, and the confirmed action sends one request',
     await settle();
     expect(requests).toEqual([
       {
-        path: '/api/workflows/runs/run-1/end-turn',
+        path: '/api/run/end-turn',
         method: 'POST',
         body: JSON.stringify({
+          run: 'run-1',
           stalls: [{ streamId: 'stream', toolCallId: 'tool', raisedAt: stalledCall.raisedAt }],
         }),
       },
@@ -231,8 +231,7 @@ test('a confirmation sends the stalls it opened on, not the ones a refetch bring
     async (_input: RequestInfo | URL, init?: RequestInit) => {
       bodies.push(init?.body);
       return Response.json({
-        success: true,
-        message: 'Recorded an end-turn request for implement.',
+        runs: [{ runId: 'run-1', workflowName: 'build', nodes: ['implement'] }],
       });
     },
     { preconnect: originalFetch.preconnect }
@@ -246,6 +245,7 @@ test('a confirmation sends the stalls it opened on, not the ones a refetch bring
     await settle();
     expect(bodies).toEqual([
       JSON.stringify({
+        run: 'run-1',
         stalls: [{ streamId: 'stream', toolCallId: 'tool', raisedAt: stalledCall.raisedAt }],
       }),
     ]);
@@ -276,7 +276,7 @@ test('the recorded notice survives the refetch that clears the stall list', asyn
   const originalFetch = globalThis.fetch;
   globalThis.fetch = Object.assign(
     async () =>
-      Response.json({ success: true, message: 'Recorded an end-turn request for implement.' }),
+      Response.json({ runs: [{ runId: 'run-1', workflowName: 'build', nodes: ['implement'] }] }),
     { preconnect: originalFetch.preconnect }
   );
   const mounted = await mount(<Harness />);

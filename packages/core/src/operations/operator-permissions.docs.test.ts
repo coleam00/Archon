@@ -9,6 +9,7 @@ const HEADING = '## Who can use each operator operation';
 const PHRASE: Record<OperationPermission, string> = {
   anyone: 'Anyone who reaches the install',
   runStarter: "The run's starter or an admin",
+  conversationAccess: 'Whoever may reach the conversation',
   admin: 'Admin only',
 };
 

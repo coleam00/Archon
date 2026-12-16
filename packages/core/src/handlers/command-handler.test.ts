@@ -69,6 +69,11 @@ describe('CommandHandler', () => {
         { command: '/workflow approve abc ok', cli: 'archon workflow answer --ref <ref>' },
         { command: '/workflow reject abc no', cli: 'archon workflow answer --ref <ref>' },
         { command: '/workflow respond abc ship', cli: 'archon workflow answer --ref <ref>' },
+        {
+          command: '/workflow reset-sessions deploy',
+          // The reply names the conversation it was typed in, so the command runs as shown.
+          cli: 'archon workflow reset-sessions --workflow <name> --scope conv-123',
+        },
       ]) {
         test(`${command} is unknown and names ${cli}`, async () => {
           const result = await handleCommand(

@@ -45,6 +45,8 @@ import type { OperatorDeps, OperatorOperationName } from './operator-operations'
 import { runOperationsConformance } from './run-operations.conformance';
 import { runResumeConformance } from './run-resume.conformance';
 import { runRestartConformance } from './run-restart.conformance';
+import { runEndTurnConformance } from './end-turn.conformance';
+import { nodeSessionConformance } from './node-session-operations.conformance';
 
 /** What a surface answered: the operation's result, or its refusal. */
 export type SurfaceOutcome = { ok: true; result: unknown } | { ok: false; refusal: Refusal };
@@ -107,6 +109,8 @@ const FIXTURES: readonly ((host: ConformanceHost) => void)[] = [
   runOperationsConformance,
   runResumeConformance,
   runRestartConformance,
+  runEndTurnConformance,
+  nodeSessionConformance,
   capacityConformance,
   trackerConformance,
   isolationConformance,
@@ -250,6 +254,14 @@ export function runOperatorConformance(
         // No surface starts what a retry writes here; its host's drain would.
         ...triggerRetryDeps({ deps: { ...createWorkflowDeps(), store }, records }),
         runTargets: { store, codebases: records.codebases },
+        endTurns: { store },
+        // Conversations are private here, so a surface that signs a user in shows who may
+        // reach which; the operator reaches every one whatever this says.
+        nodeSessions: {
+          store,
+          getConversation: id => records.conversations.getConversationById(id),
+          distinctUsers: () => true,
+        },
         // A restart's start is prepared and admitted on the conformance host before the
         // operation reads it back, as the CLI does; an admitted run is left pending, as nothing
         // executes it. A refused preparation is on its receipt, which the operation reports.

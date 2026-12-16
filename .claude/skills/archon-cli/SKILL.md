@@ -103,7 +103,7 @@ Route by intent:
   mid-node, and that node's provider session and unsaved work are lost. Let a run reach
   its next pause or end when you only want to stop launching more. When one turn is
   stuck on a tool or background command that never finishes, `archon workflow
-  end-turn <run-id>` ends that turn and keeps the run (`operate/managing-runs.md`,
+  end-turn --run <run-id>` ends that turn and keeps the run (`operate/managing-runs.md`,
   "A stalled turn").
 - **Merge only what was reviewed.** When you merge a pull request by hand, pin the
   merge to the reviewed head (`gh pr merge <n> --match-head-commit <sha>`), read the

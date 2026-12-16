@@ -118,7 +118,7 @@ test('a stall posts the node and its open tools without controls', async () => {
   });
   expect(slack.posts[0]).toMatchObject({ channel: 'C9', thread_ts: 'thread' });
   const shown = JSON.stringify(blocksOf(0));
-  for (const fact of ['deploy', '`inspect`', '`shell`, `web_search`', 'end-turn run-1'])
+  for (const fact of ['deploy', '`inspect`', '`shell`, `web_search`', 'end-turn --run run-1'])
     expect(shown).toContain(fact);
   expect(buttons()).toEqual([]);
 });

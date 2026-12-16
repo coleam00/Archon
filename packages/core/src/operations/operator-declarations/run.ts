@@ -149,6 +149,39 @@ export const runDeclarations = declareOperations({
       failure: 'Failed to resume the run',
     },
   },
+  runEndTurn: {
+    resource: 'run',
+    action: 'endTurn',
+    permission: 'runStarter',
+    cli: {
+      command: ['workflow', 'end-turn'],
+      input: {
+        run: {
+          kind: 'string',
+          value: '<run-id>',
+          description:
+            'The running run whose stalled turns to end, by its full id; the run keeps running',
+        },
+        project: {
+          kind: 'string',
+          value: '<project>',
+          description: 'With --item: the project the item is in, by id, name or key',
+        },
+        item: {
+          kind: 'string',
+          value: '<key>',
+          description: 'In place of --run: the item whose running run has a stalled turn',
+        },
+      },
+      noProjectScope: RUN_TARGET_SCOPE,
+    },
+    http: {
+      method: 'post',
+      summary:
+        "Record a request to end a running run's stalled turns, discarding their unfinished work, without cancelling the run; by run id or by item",
+      failure: 'Failed to record the end-turn request',
+    },
+  },
   runRestart: {
     resource: 'run',
     action: 'restart',
