@@ -101,6 +101,7 @@ import {
   handoffIsolation,
 } from './resource-start-lanes';
 import {
+  assertItemNotNeeded,
   BindingStartsNothingError,
   resolveBindingInputs,
   selectStartedWorkflow,
@@ -108,6 +109,7 @@ import {
 import { landingLane, withRecordedLanding } from './resource-start-landing';
 import {
   bindingItem,
+  bindingItemKey,
   captureBindingDefinitions,
   definitionsStartCommit,
 } from './binding-definitions';
@@ -205,7 +207,7 @@ async function prepareBinding(
   host: WorkflowHost,
   intent: ResourceStartBindingIntent,
   identity: BindingIdentity,
-  item: WorkflowItem | null,
+  { itemKey, item }: { itemKey: string | undefined; item: WorkflowItem | null },
   { runConfig, models, replay }: Awaited<ReturnType<typeof startConfiguration>>
 ): Promise<PreparationResult> {
   const cwd = await canonicalPath(intent.launch.cwd);
@@ -218,6 +220,7 @@ async function prepareBinding(
     const workflow = selectBindingWorkflow(intent.launch, captured.discovered);
     await assertBindingRequirements(host, intent, workflow);
     const bindingInputs = resolveBindingInputs(intent, workflow);
+    if (itemKey === undefined) await assertItemNotNeeded(cwd, workflow, bindingInputs);
     // Before it takes a slot, so the refusal lands on the item's stop. A start on another
     // run's checkout opens its files there, not here, so its run's own start checks them.
     if (!intent.checkoutFrom) await assertReadFileSettings(cwd, workflow, bindingInputs);
@@ -327,10 +330,12 @@ async function prepareClaimedBinding(
       throw new Error('The configured run-as user no longer exists.');
     }
     stage = 'run_configuration';
-    const place = await bindingItem(host, intent, identity.receiptId);
+    const itemKey = await bindingItemKey(host, intent, identity.receiptId);
+    const place = itemKey === undefined ? null : await bindingItem(host, intent, itemKey);
     const configuration = await startConfiguration(host.deps.store, intent, place);
     stage = 'launch_preparation';
-    return await prepareBinding(host, intent, identity, place?.item ?? null, configuration);
+    const on = { itemKey, item: place?.item ?? null };
+    return await prepareBinding(host, intent, identity, on, configuration);
   } catch (error) {
     if (host.engineChanged?.())
       return await leaveForInstalledEngine(

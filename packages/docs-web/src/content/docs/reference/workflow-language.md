@@ -1941,9 +1941,11 @@ When a run starts, after any wait for its [resource](/guides/workflow-triggers/#
   the stage starts, so it is the latest one, unless a later run of the same workflow completed
   first.
 - The value is resolved once, written into the run's `$INPUTS`, and kept on resume.
-- A run with no item is refused before it does any work, unless every `result_of` input is
-  supplied. A `workflow:` child carries no item, so its parent passes the value through
-  `with:`.
+- A start with no item is refused unless every `result_of` input is supplied, or set in the
+  project's pack settings. A top-level start is refused before a run is created, with reason
+  `item_missing`, as for [asks](#asks-decisions-a-run-leaves-on-its-item). A `workflow:` child
+  carries no item, so its parent passes the value through `with:`; a child that lacks it is
+  cancelled as `precondition_failed` before any node runs.
 - `result_of` with `default:` or `required: true` is contradictory, and the workflow is refused
   at load, naming the input and both keys. A dry run has no item and previews an unsupplied
   `result_of` input as `null`.
@@ -2100,8 +2102,8 @@ Each entry is one completed run:
   terminal record of a run outside the list, such as the reset run, does not.
 - In a pack's workflow, bare names in `history_of` and `reset_on` name the pack's own
   workflows, as they do in `result_of`.
-- As with `result_of`: a supplied value wins, the value is kept on resume, a run with no item
-  is refused unless the input is supplied, and a `workflow:` child gets it from its parent's
+- As with `result_of`: a supplied value wins, the value is kept on resume, a start with no
+  item is refused unless the input is supplied, and a `workflow:` child gets it from its parent's
   `with:`.
 - `history_of` with `default:`, `required: true` or `result_of`, `reset_on` without
   `history_of`, and `reset_on` naming the same workflow as `history_of` are contradictory,
@@ -2878,9 +2880,10 @@ property; remove it from output_format`), or when it is the returns node and the
 
 What the engine does with them:
 
-- **They belong to an item.** A top-level run of a workflow that declares asks, started with no
-  item, is refused before any node runs and cancelled as `precondition_failed`: start it with
-  `--item <key>`. The file store holds no items, so it refuses the run before it starts.
+- **They belong to an item.** A top-level start of a workflow that declares asks, with no item,
+  is refused before a run is created, with reason `item_missing`: its caller gets the refusal,
+  which says to start it on an item (`--item <key>` on the CLI, which exits 2), and
+  `archon trigger inspect <receipt-id>` shows it. The file store holds no items, so it refuses the run before it starts.
 - **They open with the completion.** When the run completes, its asks open on its item in the
   same write that completes the run. A run that fails or is cancelled opens none, even when its
   returns node ran. A value that is not a list of asks fails the run at its end, naming the
@@ -2963,8 +2966,8 @@ path.
 
 What the engine does with them:
 
-- **They belong to an item.** A top-level run of a workflow that declares waits, started with
-  no item, is refused before any node runs, as for asks. The file store holds no items.
+- **They belong to an item.** A top-level start of a workflow that declares waits, with no
+  item, is refused before a run is created, as for asks. The file store holds no items.
 - **They open with the completion.** The waits open on the run's item in the write that
   completes the run, and a later completed run of the same workflow on the same item closes the
   ones still open as `replaced`, even when it leaves none. While an end holds on the item, its

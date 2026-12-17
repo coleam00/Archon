@@ -11867,6 +11867,7 @@ export interface components {
           | 'file_setting_missing'
           | 'workflow_unknown'
           | 'inputs_missing'
+          | 'item_missing'
           | 'container_unavailable'
           | 'run_as_user_failed'
           | 'run_configuration_failed'

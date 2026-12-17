@@ -14,7 +14,11 @@ import { PrHeadUnavailableError } from '@archon/workflows/pr-head-start';
 import { ForgeRequirementError } from '@archon/workflows/run-forge-access';
 import { redactCredentialText } from '@archon/paths/credential-redaction';
 import type { ResourceStartBindingIntent } from '@archon/workflows/schemas/resource-start';
-import { BindingMissingInputsError, BindingStartsNothingError } from './binding-workflow';
+import {
+  BindingMissingInputsError,
+  BindingNeedsItemError,
+  BindingStartsNothingError,
+} from './binding-workflow';
 
 const PREPARATION_STAGES = ['run_as_user', 'run_configuration', 'launch_preparation'] as const;
 export type PreparationStage = (typeof PREPARATION_STAGES)[number];
@@ -73,6 +77,8 @@ export function preparationRefusal(error: unknown, stage: PreparationStage) {
       problem: storedProblem(error.message),
       inputs: [...error.missing],
     };
+  if (error instanceof BindingNeedsItemError)
+    return { refusal: 'item_missing', problem: storedProblem(error.message) } as const;
   const text = error instanceof Error ? error.message : String(error);
   return { refusal: preparationStageFailure(stage), problem: storedProblem(text) };
 }
