@@ -438,6 +438,7 @@ describe('executeDagWorkflow -- script nodes', () => {
         finalize: mock(async () => ({ requiresApproval: false })),
         applyChanges: mock(async () => ({ filesApplied: 0, filesDeleted: 0, warnings: [] })),
         discardChanges: mock(async () => undefined),
+        destroy: mock(async () => undefined),
       };
       mockDeps.store.releaseRunForUnreadableSource.mockImplementation(
         async (_id, _release, beforePublish) => {

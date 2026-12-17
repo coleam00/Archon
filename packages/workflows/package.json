@@ -122,6 +122,7 @@
     "./subprocess": "./src/subprocess.ts",
     "./logger": "./src/logger.ts",
     "./container-context": "./src/container-context.ts",
+    "./container-gate": "./src/dag/container-gate.ts",
     "./structured-output": "./src/structured-output.ts",
     "./throughput": "./src/throughput.ts",
     "./run-usage-format": "./src/run-usage-format.ts",

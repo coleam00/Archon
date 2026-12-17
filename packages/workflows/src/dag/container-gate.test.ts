@@ -25,7 +25,9 @@ import {
   withProviderCapabilities,
 } from './test-utils';
 import { executeDagWorkflow } from '../dag-executor';
+import { hasUnresolvedWriteback, releaseRunContainer } from './container-gate';
 import type { IWorkflowStore } from '../store';
+import type { WorkflowRun } from '../schemas/workflow-run';
 import { createFileWorkflowStore } from '../file-store/store';
 import * as sourceLoader from '../workflow-source/load';
 import {
@@ -87,6 +89,7 @@ describe('executeDagWorkflow -- container write-back gate', () => {
         warnings: [] as string[],
       })),
       discardChanges: mock(async () => undefined),
+      destroy: mock(async () => undefined),
       ...over,
     };
   }
@@ -954,8 +957,8 @@ describe('executeDagWorkflow -- container write-back gate', () => {
   });
 
   // A stateful store that accumulates metadata from updateWorkflowRun,
-  // so an apply-throw test can inspect the FINAL run metadata — the exact input the CLI
-  // teardown's `hasUnresolvedWriteback` reads to decide preserve-vs-destroy.
+  // so an apply-throw test can inspect the FINAL run metadata — the exact input
+  // `releaseRunContainer` reads, through `hasUnresolvedWriteback`, to decide preserve-vs-destroy.
   function statefulGateStore(initialMeta: Record<string, unknown>): {
     store: IWorkflowStore;
     metadata: Record<string, unknown>;
@@ -976,10 +979,6 @@ describe('executeDagWorkflow -- container write-back gate', () => {
     );
     return { store, metadata };
   }
-
-  /** The predicate the CLI teardown uses to PRESERVE the volume (mirror of hasUnresolvedWriteback). */
-  const wouldPreserve = (m: Record<string, unknown>): boolean =>
-    m.pending_writeback !== undefined && m.writeback_resolved !== true;
 
   async function runGateWithStore(
     store: IWorkflowStore,
@@ -1016,7 +1015,7 @@ describe('executeDagWorkflow -- container write-back gate', () => {
       }),
     });
     await expect(runGateWithStore(store, backend, 'approve')).rejects.toThrow(/read-only/);
-    expect(wouldPreserve(metadata)).toBe(true);
+    expect(hasUnresolvedWriteback(metadata)).toBe(true);
   });
 
   // A held claim with no recorded resolution means a prior attempt may have crashed
@@ -1035,7 +1034,7 @@ describe('executeDagWorkflow -- container write-back gate', () => {
     expect(store.releaseWritebackClaim).not.toHaveBeenCalled();
     expect(store.completeWorkflowRun).not.toHaveBeenCalled();
     expect(metadata.writeback_resolved).toBeUndefined();
-    expect(wouldPreserve(metadata)).toBe(true);
+    expect(hasUnresolvedWriteback(metadata)).toBe(true);
   });
 
   it('resume after an apply whose resolution was recorded completes without a second apply', async () => {
@@ -1051,7 +1050,7 @@ describe('executeDagWorkflow -- container write-back gate', () => {
     expect(store.claimWriteback).not.toHaveBeenCalled();
     expect(backend.applyChanges).not.toHaveBeenCalled();
     expect(store.completeWorkflowRun).toHaveBeenCalledTimes(1);
-    expect(wouldPreserve(metadata)).toBe(false);
+    expect(hasUnresolvedWriteback(metadata)).toBe(false);
   });
 
   // N1 — an apply-throw in AUTO mode must ALSO leave pending_writeback set (auto sets the
@@ -1077,7 +1076,7 @@ describe('executeDagWorkflow -- container write-back gate', () => {
     });
     await expect(runGateWithStore(store, backend, 'auto')).rejects.toThrow(/read-only/);
     expect(metadata.pending_writeback).toBeDefined(); // marker set before the throw
-    expect(wouldPreserve(metadata)).toBe(true);
+    expect(hasUnresolvedWriteback(metadata)).toBe(true);
   });
 
   it.each([
@@ -1099,7 +1098,7 @@ describe('executeDagWorkflow -- container write-back gate', () => {
       expect(store.pauseWorkflowRunForWait).not.toHaveBeenCalled();
       expect(store.completeWorkflowRun).toHaveBeenCalledTimes(1);
       expect(metadata.writeback_outcome).toBe(decision === 'apply' ? 'applied' : 'discarded');
-      expect(wouldPreserve(metadata)).toBe(false);
+      expect(hasUnresolvedWriteback(metadata)).toBe(false);
     }
   );
 
@@ -1332,5 +1331,39 @@ describe('executeDagWorkflow -- container write-back gate', () => {
       persistedEvents(store).filter(event => event.event_type.startsWith('container_'))
     ).toEqual([]);
     expect(platform.sendMessage).not.toHaveBeenCalled();
+  });
+});
+
+describe('releaseRunContainer', () => {
+  function release(run: Promise<WorkflowRun>, ended: 'ending' | 'if-ended') {
+    const store = createMockStore();
+    store.getWorkflowRun = mock(() => run);
+    const destroy = mock(async () => undefined);
+    const backend = {
+      suspend: mock(async () => undefined),
+      prepareSuspend: mock(async () => async () => undefined),
+      finalize: mock(async () => ({ requiresApproval: false })),
+      applyChanges: mock(async () => ({ filesApplied: 0, filesDeleted: 0, warnings: [] })),
+      discardChanges: mock(async () => undefined),
+      destroy,
+    };
+    return releaseRunContainer({ store }, 'run-1', { envId: 'env-1', backend }, ended).then(
+      () => destroy
+    );
+  }
+
+  it('keeps the container when the run cannot be read', async () => {
+    expect(await release(Promise.reject(new Error('store gone')), 'ending')).not.toHaveBeenCalled();
+  });
+
+  it('keeps the container of a paused run, which continues in it', async () => {
+    const paused = Promise.resolve(makeWorkflowRun('run-1', { status: 'paused' }));
+    expect(await release(paused, 'ending')).not.toHaveBeenCalled();
+  });
+
+  it('removes it for a run about to end, and only once ended for if-ended', async () => {
+    const running = () => Promise.resolve(makeWorkflowRun('run-1', { status: 'running' }));
+    expect(await release(running(), 'ending')).toHaveBeenCalledWith('env-1');
+    expect(await release(running(), 'if-ended')).not.toHaveBeenCalled();
   });
 });
