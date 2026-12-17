@@ -314,10 +314,10 @@ export const addProjectInputSchema = z
     name: z.string().trim().min(1).max(255).optional(),
   })
   .refine(input => (input.url === undefined) !== (input.path === undefined), {
-    message: 'Give exactly one of url (--url) or path (--path)',
+    message: 'Give exactly one of url or path',
   })
   .refine(input => input.url === undefined || (input.folder === undefined && !input.name), {
-    message: 'folder (--folder) and name (--name) apply only to path (--path)',
+    message: 'folder and name apply only to path',
   });
 
 export const addProjectResultSchema = z.object({
@@ -367,7 +367,7 @@ const projectAdd = operation(operatorDeclarations.projectAdd, {
         if (local.status === 'not_a_repository')
           return refuse({
             code: 'not_a_repository',
-            message: `Not a git repository: ${local.path}. Set folder (--folder) to register it as a folder project.`,
+            message: `Not a git repository: ${local.path}. Set folder to register it as a folder project.`,
           });
         registered = local.result;
       }

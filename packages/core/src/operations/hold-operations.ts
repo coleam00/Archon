@@ -104,7 +104,7 @@ const { refuse } = holdRefusals;
 
 const projectField = z.string().min(1);
 const ITEM_NEEDS_PROJECT = {
-  message: 'item (--item) names an item in one project: name project (--project) too',
+  message: 'item names an item in one project: name project too',
   path: ['item'],
 };
 
@@ -258,8 +258,7 @@ const holdSet = operation(operatorDeclarations.holdSet, {
 export const allowHoldInputSchema = z.strictObject({
   project: z
     .string({
-      error:
-        'nothing is broader than the install, so an allow names project (--project), or project and item (--item)',
+      error: 'nothing is broader than the install, so an allow names project, or project and item',
     })
     .min(1),
   item: holdItemField,

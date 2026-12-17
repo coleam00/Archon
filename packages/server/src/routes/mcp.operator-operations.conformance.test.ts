@@ -1,10 +1,11 @@
 // @archon-test-isolated
 /**
  * The operator operations over MCP at `/mcp`, through the server's gate: the attention
- * operations through their `attention_*` tools and the rest of the table through `operate`,
- * read back from the tool result as a client reads it. The own fixtures are what only this
- * transport carries: who may call, the tool list, the legacy fallback, the skill, and an
- * operator's walk through one ask.
+ * operations through their `attention_*` tools, `operatorWhoami` through `whoami`, and the rest
+ * of the table through `operate_read` or `operate_write`, read back from the tool result as a
+ * client reads it. The own fixtures are what only this transport carries: who may call, the
+ * tool list, the instructions, the legacy fallback, the skill, and an operator's walk through
+ * one ask.
  */
 import { expect, test } from 'bun:test';
 import { askIdOfRef, askItemRef } from '@archon/workflows/attention-item-refs';
@@ -15,6 +16,7 @@ import {
 } from '@archon/core/operations/operation.conformance';
 import { modelMayCall } from '@archon/core/operations/model-surfaces';
 import { operationNames } from '@archon/core/operations/operation';
+import { modelOperationNames } from '@archon/core/orchestrator/operation-tools';
 import { operatorOperations } from '@archon/core/operations/operator-operations';
 import { DEFAULT_WEB_AUTH_HEADER } from '../auth/config';
 import {
@@ -55,101 +57,161 @@ function mcpCallers(host: ConformanceHost): void {
   });
 }
 
-/** What a client sees of the server: the seven tools, the legacy fallback, the skill. */
+/** What a client sees of the server: the nine tools, the instructions, the legacy fallback, the skill. */
 function mcpCatalog(host: ConformanceHost): void {
   async function bearer(): Promise<Record<string, string>> {
     const { createOperatorToken } = await import('@archon/core/db/operator-tokens');
     return { authorization: `Bearer ${(await createOperatorToken('catalog')).token}` };
   }
 
-  test('tools/list lists the seven tools with their hints, and operate names every operation a model may call and no other', async () => {
+  /** A legacy (pre-2026-07-28) JSON-RPC request: no per-request envelope. */
+  async function legacy(app: ReturnType<typeof operatorApp>, body: Record<string, unknown>) {
+    return mcpAnswer(
+      await app.request('/mcp', {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          accept: 'application/json, text/event-stream',
+          ...(await bearer()),
+        },
+        body: JSON.stringify({ jsonrpc: '2.0', ...body }),
+      })
+    );
+  }
+
+  const initialize = {
+    id: 1,
+    method: 'initialize',
+    params: {
+      protocolVersion: '2025-11-25',
+      capabilities: {},
+      clientInfo: { name: 'legacy', version: '1' },
+    },
+  };
+
+  test('tools/list lists the nine tools, each read tool over operations that change nothing', async () => {
     const answer = await mcpAnswer(
       await mcpRequest(operatorApp(host.deps), 'tools/list', {}, await bearer())
     );
     const tools = (answer.result as { tools: Record<string, unknown>[] }).tools;
     const hints = Object.fromEntries(tools.map(tool => [tool.name, tool.annotations]));
-    expect(hints).toEqual({
-      attention_list: { readOnlyHint: true, destructiveHint: false },
-      attention_wait: { readOnlyHint: true, destructiveHint: false },
-      attention_get: { readOnlyHint: true, destructiveHint: false },
-      attention_claim: { readOnlyHint: false, destructiveHint: false },
-      attention_answer: { readOnlyHint: false, destructiveHint: true },
-      attention_release: { readOnlyHint: false, destructiveHint: false },
-      operate: { readOnlyHint: false, destructiveHint: true },
-    });
     // In the order an operator calls them.
-    expect(Object.keys(hints)).toEqual([
-      'attention_list',
-      'attention_wait',
-      'attention_get',
-      'attention_claim',
-      'attention_answer',
-      'attention_release',
-      'operate',
+    expect(Object.entries(hints)).toEqual([
+      ['attention_list', { readOnlyHint: true, destructiveHint: false }],
+      ['attention_wait', { readOnlyHint: true, destructiveHint: false }],
+      ['attention_get', { readOnlyHint: true, destructiveHint: false }],
+      ['attention_claim', { readOnlyHint: false, destructiveHint: false }],
+      ['attention_answer', { readOnlyHint: false, destructiveHint: true }],
+      ['attention_release', { readOnlyHint: false, destructiveHint: false }],
+      ['whoami', { readOnlyHint: true, destructiveHint: false }],
+      ['operate_read', { readOnlyHint: true, destructiveHint: false }],
+      ['operate_write', { readOnlyHint: false, destructiveHint: true }],
     ]);
+    // ChatGPT tells connected accounts apart by the tool marked as the profile.
+    expect(tools.find(tool => tool.name === 'whoami')?._meta).toEqual({ 'openai/profile': true });
     const wait = tools.find(tool => tool.name === 'attention_wait');
     expect(wait?.inputSchema).toMatchObject({
-      properties: { after: expect.any(Object), timeout: expect.any(Object) },
+      properties: {
+        after: expect.any(Object),
+        timeout: { description: expect.stringContaining('30 when left out') },
+      },
       required: ['after'],
     });
     // A model on MCP may have no shell: no description or input schema carries CLI text.
     expect(tools.filter(tool => offSurfaceCliText(JSON.stringify(tool))).map(t => t.name)).toEqual(
       []
     );
-    const operate = tools.find(tool => tool.name === 'operate');
-    const description = String(operate?.description);
-    for (const name of operationNames(operatorOperations))
-      expect({ name, listed: description.includes(`- ${name}: `) }).toEqual({
+
+    // Every operation a model may call is in exactly one operate tool's name enum, the one its
+    // readOnly picks, and that tool's description lists it; no other operation is in either.
+    const operate = (name: string) => {
+      const tool = tools.find(candidate => candidate.name === name);
+      const schema = tool?.inputSchema as { properties: { name: { enum: string[] } } };
+      return { names: schema.properties.name.enum, description: String(tool?.description) };
+    };
+    const read = operate('operate_read');
+    const write = operate('operate_write');
+    const callable = modelOperationNames(operatorOperations);
+    expect([...read.names, ...write.names].sort()).toEqual([...callable].sort());
+    for (const name of callable)
+      expect({ name, read: read.names.includes(name), write: write.names.includes(name) }).toEqual({
         name,
-        listed: modelMayCall(operatorOperations[name]),
+        read: operatorOperations[name].readOnly,
+        write: !operatorOperations[name].readOnly,
       });
+    for (const name of operationNames(operatorOperations))
+      expect({
+        name,
+        read: read.description.includes(`- ${name}: `),
+        write: write.description.includes(`- ${name}: `),
+      }).toEqual({ name, read: read.names.includes(name), write: write.names.includes(name) });
   });
 
-  test('operate does not run an operation a model may not call: its name is not one it accepts', async () => {
+  test('neither operate tool runs an operation a model may not call: its name is not one they accept', async () => {
+    for (const tool of ['operate_read', 'operate_write']) {
+      const answer = await mcpAnswer(
+        await mcpRequest(
+          operatorApp(host.deps),
+          'tools/call',
+          { name: tool, arguments: { name: 'operatorTokenCreate', input: { name: 'leak' } } },
+          await bearer()
+        )
+      );
+      expect(answer.result).toMatchObject({
+        isError: true,
+        structuredContent: {
+          ok: false,
+          refusal: { code: 'input_invalid', message: expect.stringMatching(/^name: /) },
+        },
+      });
+    }
+    const listed = await host.deps.operatorTokens.listOperatorTokens();
+    expect(listed.map(({ name }) => name)).not.toContain('leak');
+  });
+
+  test('operate_read does not run a write: its name is not one it accepts', async () => {
+    const before = await host.deps.projects.codebases.getCodebase(host.codebaseId);
     const answer = await mcpAnswer(
       await mcpRequest(
         operatorApp(host.deps),
         'tools/call',
-        { name: 'operate', arguments: { name: 'operatorTokenCreate', input: { name: 'leak' } } },
+        {
+          name: 'operate_read',
+          arguments: { name: 'projectRename', input: { project: 'conformance', name: 'renamed' } },
+        },
         await bearer()
       )
     );
     expect(answer.result).toMatchObject({
       isError: true,
-      structuredContent: {
-        ok: false,
-        refusal: { code: 'input_invalid', message: expect.stringMatching(/^name: /) },
-      },
+      structuredContent: { ok: false, refusal: { code: 'input_invalid' } },
     });
-    const listed = await host.deps.operatorTokens.listOperatorTokens();
-    expect(listed.map(({ name }) => name)).not.toContain('leak');
+    expect((await host.deps.projects.codebases.getCodebase(host.codebaseId))?.name).toBe(
+      before?.name
+    );
+  });
+
+  test('initialize and server/discover carry the same instructions, whose first paragraph stands alone in 512 characters', async () => {
+    const app = operatorApp(host.deps);
+    const initialized = await legacy(app, initialize);
+    const discovered = await mcpAnswer(
+      await mcpRequest(app, 'server/discover', {}, await bearer())
+    );
+    const instructions = (initialized.result as { instructions?: unknown }).instructions;
+    expect(typeof instructions).toBe('string');
+    expect((discovered.result as { instructions?: unknown }).instructions).toBe(instructions);
+    // ChatGPT shows only the first 512 characters: they must be whole sentences.
+    const [lead = ''] = String(instructions).split('\n\n');
+    expect(lead.length).toBeLessThanOrEqual(512);
+    expect(lead.endsWith('.')).toBe(true);
+    expect(offSurfaceCliText(String(instructions))).toBe(false);
   });
 
   test('a client that still sends initialize is served by the stateless fallback', async () => {
     const app = operatorApp(host.deps);
-    const legacy = async (body: Record<string, unknown>) =>
-      mcpAnswer(
-        await app.request('/mcp', {
-          method: 'POST',
-          headers: {
-            'content-type': 'application/json',
-            accept: 'application/json, text/event-stream',
-            ...(await bearer()),
-          },
-          body: JSON.stringify({ jsonrpc: '2.0', ...body }),
-        })
-      );
-    const initialized = await legacy({
-      id: 1,
-      method: 'initialize',
-      params: {
-        protocolVersion: '2025-11-25',
-        capabilities: {},
-        clientInfo: { name: 'legacy', version: '1' },
-      },
-    });
+    const initialized = await legacy(app, initialize);
     expect(initialized.result).toMatchObject({ serverInfo: { name: 'archon' } });
-    const listed = await legacy({
+    const listed = await legacy(app, {
       id: 2,
       method: 'tools/call',
       params: { name: 'attention_list', arguments: {} },
@@ -178,13 +240,13 @@ function mcpCatalog(host: ConformanceHost): void {
       ok: false,
       refusal: { code: 'input_invalid', message: 'missing required input: ref' },
     });
-    expect(await call('operate', { name: 'projectRename', input: {} })).toEqual({
+    expect(await call('operate_write', { name: 'projectRename', input: {} })).toEqual({
       ok: false,
       refusal: { code: 'input_invalid', message: 'missing required input: project, name' },
     });
   });
 
-  test('resources/list lists the skill and one reference per operation operate runs, each read whole and small', async () => {
+  test('resources/list lists the skill and one reference per operation the operate tools run, each read whole and small', async () => {
     const app = operatorApp(host.deps);
     const listedSkills = await mcpAnswer(await mcpRequest(app, 'skills/list', {}, await bearer()));
     const skills = (listedSkills.result as { skills: { frontmatter: { name: string } }[] }).skills;
@@ -211,6 +273,9 @@ function mcpCatalog(host: ConformanceHost): void {
     expect(rename).toContain('# projectRename\n');
     expect(rename).toContain('"required"');
     expect(rename.length).toBeLessThan(8 * 1024);
+    // Each reference names the operate tool that runs it.
+    expect(rename).toContain('Run it with operate_write.');
+    expect(await read('references/operations/holdList.md')).toContain('Run it with operate_read.');
 
     // No skill file carries CLI text a model with no shell could not act on.
     const texts = await Promise.all(
@@ -288,7 +353,11 @@ function mcpAttentionWalk(host: ConformanceHost): void {
       timeout: 5,
       project: 'conformance',
     });
-    expect(waited).toMatchObject({ ok: true, outcome: 'changed' });
+    expect(waited).toMatchObject({
+      ok: true,
+      outcome: 'changed',
+      next: 'Call attention_wait again with after set to this cursor.',
+    });
     expect((waited.open as string[]).includes(ref)).toBe(true);
 
     expect(await tool('attention_get', { ref })).toMatchObject({ ok: true });

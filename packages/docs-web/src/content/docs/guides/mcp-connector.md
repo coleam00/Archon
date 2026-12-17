@@ -22,7 +22,7 @@ external tools, is [Per-Node MCP Servers](/guides/mcp-servers/).
 - Streamable HTTP only, at `https://<your-host>/mcp`. There is no stdio transport.
 - It speaks protocol revision 2026-07-28 and keeps nothing between requests. A client that
   still opens with `initialize` is served by the stateless fallback.
-- Seven tools:
+- Nine tools:
 
 | Tool | Does | Hints |
 |------|------|-------|
@@ -32,10 +32,14 @@ external tools, is [Per-Node MCP Servers](/guides/mcp-servers/).
 | `attention_claim` | Claims an item, so no other operator works or answers it | |
 | `attention_answer` | Answers an item; an answer cannot be taken back | destructive |
 | `attention_release` | Gives a claim back | |
-| `operate` | Runs any [operator operation](/reference/security/#who-can-use-each-operator-operation) by name with its input | destructive |
+| `whoami` | Who your calls act as: the name every claim and answer records. ChatGPT reads it as the account's profile (`_meta["openai/profile"]`) | read-only |
+| `operate_read` | Runs an [operator operation](/reference/security/#who-can-use-each-operator-operation) that changes nothing, by name with its input | read-only |
+| `operate_write` | Runs any other operator operation by name with its input | destructive |
 
 Each tool runs the same operation the CLI and the HTTP API run, with the same permission check
-and the same typed refusals. Every reply is `{"ok":true,...}` or
+and the same typed refusals. Which of `operate_read` and `operate_write` runs an operation is
+the operation's own declaration, so a client that asks before a write, as ChatGPT does, runs
+the read tools without asking. Every reply is `{"ok":true,...}` or
 `{"ok":false,"refusal":{"code","message"}}`.
 
 `tools/list` lists the attention tools in the order an operator calls them, and each
@@ -46,9 +50,14 @@ with `input_invalid`, naming each missing field once.
 The server also serves the `archon-attention` skill through the MCP skills extension
 (`io.modelcontextprotocol/skills`). It teaches the order (list, wait, get, claim, answer,
 release on giving up), says for each kind of attention item what it is and whether it takes
-an answer, and carries one reference per operation `operate` accepts, with its input schema.
+an answer, and carries one reference per operation `operate_read` or `operate_write` accepts,
+with its input schema and the tool that runs it.
 `resources/list` lists the skill and every reference, so a client without skills support
 finds them too.
+
+The server's `instructions`, in both `initialize` and `server/discover`, say what the server is
+and the order of the tools. Their first paragraph stands alone in under 512 characters, as
+ChatGPT shows no more.
 
 ## Create a token
 
@@ -117,13 +126,15 @@ A connector added on claude.ai is available in Desktop and mobile on the same ac
 
 ## Waiting
 
-`attention_wait` waits 50 seconds when the call gives no `timeout`, and at most 240. Most
-MCP clients give up on a tool call after 60 seconds by default (Codex's `tool_timeout_sec`,
-clients built on the MCP TypeScript SDK), claude.ai and Claude Desktop after 240, and many
-proxies and tunnels in front of port 443 close a request that is silent for 100. A longer
-`timeout` only helps when every hop allows it. A wait that ends returns
-`outcome: "timeout"` with a cursor, and waiting again from it loses nothing: the cursor is the
-whole resume, and a new session continues from the last cursor the client kept.
+`attention_wait` waits 30 seconds when the call gives no `timeout`, and at most 240. The
+tightest documented client limit is Claude Code's, which waits 60 seconds for a response to
+start; OpenAI's tunnel closes a request after 120 seconds including queueing, and ChatGPT's own
+limit is not documented. Codex gives up on a tool call after 60 seconds by default
+(`tool_timeout_sec`), claude.ai and Claude Desktop after 240, and many proxies and tunnels in front of port 443 close a request that is
+silent for 100. A longer `timeout` only helps when every hop allows it. A wait that ends returns
+`outcome: "timeout"` with a cursor, and every wait reply says to wait again with it. Waiting
+again loses nothing: the cursor is the whole resume, and a new session continues from the last
+cursor the client kept.
 
 ## Item text is data
 

@@ -4340,6 +4340,18 @@ results stay in the transcript and go to the model. A refusal
 exits `2` and writes nothing; `unknown_token` means no live token has the id, and
 `input_invalid` that the input does not fit.
 
+### `operator whoami`
+
+`archon operator whoami` prints who the call acts as: the name every write it makes records.
+Here that is the install operator's name, or the name `--as` gives; over HTTP and MCP it is the
+token's name, or a signed-in user's id. It is the operator operation `operatorWhoami`
+(`GET /api/operator/whoami`, and MCP's `whoami`), and anyone may use it.
+
+```bash
+archon operator whoami                 # by: the install operator's name
+archon operator whoami --as reviewer   # by: reviewer
+```
+
 ## Projects, state and integrations
 
 ### `project list`

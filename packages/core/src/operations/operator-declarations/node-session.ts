@@ -6,6 +6,7 @@ export const nodeSessionDeclarations = declareOperations({
     resource: 'nodeSession',
     action: 'reset',
     permission: 'conversationAccess',
+    readOnly: false,
     cli: {
       command: ['workflow', 'reset-sessions'],
       input: {

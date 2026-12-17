@@ -302,6 +302,7 @@ A caller who may not is refused with `not_permitted` and nothing is written (for
 | `holdList` | `archon hold list` | `GET /api/hold/list` | Anyone who reaches the install |
 | `credentialUse` | `archon credential use` | `POST /api/credential/use` | Admin only |
 | `credentialList` | `archon credential list` | `GET /api/credential/list` | Anyone who reaches the install |
+| `operatorWhoami` | `archon operator whoami` | `GET /api/operator/whoami` | Anyone who reaches the install |
 | `operatorTokenCreate` | `archon operator-token create` | `POST /api/operator-token/create` | Admin only |
 | `operatorTokenList` | `archon operator-token list` | `GET /api/operator-token/list` | Admin only |
 | `operatorTokenRevoke` | `archon operator-token revoke` | `POST /api/operator-token/revoke` | Admin only |

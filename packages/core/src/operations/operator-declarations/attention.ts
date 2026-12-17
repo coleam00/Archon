@@ -7,6 +7,7 @@ export const attentionDeclarations = declareOperations({
     resource: 'attention',
     action: 'get',
     permission: 'anyone',
+    readOnly: true,
     cli: {
       command: ['workflow', 'attention'],
       input: {
@@ -31,6 +32,7 @@ export const attentionDeclarations = declareOperations({
     resource: 'attention',
     action: 'feed',
     permission: 'anyone',
+    readOnly: true,
     cli: {
       command: ['workflow', 'attention'],
       modeFlag: {
@@ -67,11 +69,11 @@ export const attentionDeclarations = declareOperations({
       noProjectScope:
         "this command: its scope is --project, --all, or the working directory's project.",
     },
-    // POST: a cursor over many items outgrows a query string.
+    // A read despite the POST: a cursor over many items outgrows a query string.
     http: {
       method: 'post',
       summary:
-        'Wait until the attention items differ from a cursor, then return what changed, every open ref and the next cursor',
+        'Wait until the attention items differ from a cursor or the timeout passes: on a change, return what changed, every open ref and the next cursor; on a timeout, only the next cursor',
       failure: 'Failed to read the attention feed',
     },
   },
@@ -79,6 +81,7 @@ export const attentionDeclarations = declareOperations({
     resource: 'attention',
     action: 'answer',
     permission: 'runStarter',
+    readOnly: false,
     cli: {
       takesAs: true,
       command: ['workflow', 'answer'],
@@ -117,6 +120,7 @@ export const attentionDeclarations = declareOperations({
     resource: 'attention',
     action: 'withdraw',
     permission: 'runStarter',
+    readOnly: false,
     cli: {
       takesAs: true,
       command: ['workflow', 'withdraw'],
@@ -140,6 +144,7 @@ export const attentionDeclarations = declareOperations({
     resource: 'attention',
     action: 'claim',
     permission: 'runStarter',
+    readOnly: false,
     cli: {
       takesAs: true,
       command: ['workflow', 'claim'],
@@ -169,6 +174,7 @@ export const attentionDeclarations = declareOperations({
     resource: 'attention',
     action: 'release',
     permission: 'runStarter',
+    readOnly: false,
     cli: {
       takesAs: true,
       command: ['workflow', 'release'],
@@ -193,6 +199,7 @@ export const attentionDeclarations = declareOperations({
     resource: 'attention',
     action: 'label',
     permission: 'runStarter',
+    readOnly: false,
     cli: {
       command: ['workflow', 'label'],
       input: {

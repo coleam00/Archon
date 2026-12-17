@@ -2,9 +2,9 @@
  * The `archon-attention` skill, served over MCP through the skills extension
  * (`io.modelcontextprotocol/skills`) from one in-memory file map. `SKILL.md` is prose, imported
  * as text so a compiled binary embeds it, followed by a section on each kind of attention item
- * generated from the kinds' own descriptions and core's answer rule. Each operation `operate`
- * runs has its own reference, generated from the operator table, so one operation's input
- * reads whole in a small read and none drifts.
+ * generated from the kinds' own descriptions and core's answer rule. Each operation a model may
+ * call has its own reference, generated from the operator table, so one operation's input
+ * reads whole in a small read, names the `operate` tool that runs it, and none drifts.
  *
  * The map is served through a `SkillSource` rather than `SkillCatalog`: the catalog lists only
  * `SKILL.md` in `resources/list`, and a client that shows the skill only as resources (Claude
@@ -23,7 +23,7 @@ import {
   attentionQueueItemVariants,
   type AttentionQueueItem,
 } from '@archon/workflows/attention-queue';
-import { OPERATE_NAMES, operationReferencePath } from './mcp-tools';
+import { MODEL_OPERATION_NAMES, operationReferencePath } from './mcp-tools';
 import skill from './skill/SKILL.md' with { type: 'text' };
 
 export const MCP_SKILL_NAME = 'archon-attention';
@@ -48,13 +48,15 @@ function kindsSection(): string {
   return ['## The kinds of item', '', ...lines].join('\n');
 }
 
-/** One operation's reference: what it does, who may use it, and its input schema. */
-function operationReference(name: (typeof OPERATE_NAMES)[number]): string {
+/** One operation's reference: what it does, who may use it, the tool that runs it, and its input schema. */
+function operationReference(name: (typeof MODEL_OPERATION_NAMES)[number]): string {
   const operation = operatorOperations[name];
   return [
     `# ${name}`,
     '',
     operationToolDescription(operation),
+    '',
+    `Run it with ${operation.readOnly ? 'operate_read' : 'operate_write'}.`,
     '',
     '```json',
     JSON.stringify(toolInputSchema(operation), null, 2),
@@ -74,7 +76,7 @@ function skillFiles(): Map<string, { text: string; description: string }> {
       },
     ],
   ]);
-  for (const name of OPERATE_NAMES)
+  for (const name of MODEL_OPERATION_NAMES)
     files.set(operationReferencePath(name), {
       text: operationReference(name),
       description: `The ${name} operation's input schema: ${operatorOperations[name].http.summary}`,

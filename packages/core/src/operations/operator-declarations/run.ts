@@ -13,6 +13,7 @@ export const runDeclarations = declareOperations({
     resource: 'run',
     action: 'start',
     permission: 'identified',
+    readOnly: false,
     cli: {
       command: ['workflow', 'run'],
       input: {
@@ -122,6 +123,7 @@ export const runDeclarations = declareOperations({
     resource: 'run',
     action: 'cancel',
     permission: 'runStarter',
+    readOnly: false,
     cli: {
       command: ['workflow', 'cancel'],
       input: {
@@ -157,6 +159,7 @@ export const runDeclarations = declareOperations({
     resource: 'run',
     action: 'abandon',
     permission: 'runStarter',
+    readOnly: false,
     cli: {
       command: ['workflow', 'abandon'],
       input: {
@@ -195,6 +198,7 @@ export const runDeclarations = declareOperations({
     resource: 'run',
     action: 'pause',
     permission: 'runStarter',
+    readOnly: false,
     cli: {
       takesAs: true,
       command: ['workflow', 'pause'],
@@ -231,6 +235,7 @@ export const runDeclarations = declareOperations({
     resource: 'run',
     action: 'resume',
     permission: 'runStarter',
+    readOnly: false,
     cli: {
       command: ['workflow', 'resume'],
       input: {
@@ -268,6 +273,7 @@ export const runDeclarations = declareOperations({
     resource: 'run',
     action: 'endTurn',
     permission: 'runStarter',
+    readOnly: false,
     cli: {
       command: ['workflow', 'end-turn'],
       input: {
@@ -301,6 +307,7 @@ export const runDeclarations = declareOperations({
     resource: 'run',
     action: 'restart',
     permission: 'runStarter',
+    readOnly: false,
     cli: {
       command: ['workflow', 'restart'],
       input: {
@@ -335,6 +342,7 @@ export const runDeclarations = declareOperations({
     resource: 'run',
     action: 'releaseContainer',
     permission: 'runStarter',
+    readOnly: false,
     cli: {
       command: ['workflow', 'release-container'],
       input: {
@@ -362,6 +370,7 @@ export const runDeclarations = declareOperations({
     resource: 'run',
     action: 'deleteOld',
     permission: 'admin',
+    readOnly: false,
     cli: {
       command: ['workflow', 'cleanup'],
       input: {
@@ -386,6 +395,7 @@ export const runDeclarations = declareOperations({
     resource: 'run',
     action: 'removeOrphanFiles',
     permission: 'admin',
+    readOnly: false,
     cli: {
       command: ['workflow', 'cleanup'],
       modeFlag: {
@@ -407,6 +417,7 @@ export const runDeclarations = declareOperations({
     resource: 'run',
     action: 'retireFiles',
     permission: 'admin',
+    readOnly: false,
     cli: {
       command: ['workflow', 'cleanup'],
       modeFlag: {

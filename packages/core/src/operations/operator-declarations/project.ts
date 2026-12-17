@@ -8,6 +8,7 @@ export const projectDeclarations = declareOperations({
     // A project has no starter: registering, renaming, moving, changing or removing one reaches
     // every run in it.
     permission: 'admin',
+    readOnly: false,
     cli: {
       input: {
         url: {
@@ -48,6 +49,7 @@ export const projectDeclarations = declareOperations({
     resource: 'project',
     action: 'rename',
     permission: 'admin',
+    readOnly: false,
     cli: {
       input: {
         project: {
@@ -74,6 +76,7 @@ export const projectDeclarations = declareOperations({
     resource: 'project',
     action: 'move',
     permission: 'admin',
+    readOnly: false,
     cli: {
       input: {
         project: {
@@ -101,6 +104,7 @@ export const projectDeclarations = declareOperations({
     resource: 'project',
     action: 'set',
     permission: 'admin',
+    readOnly: false,
     cli: {
       input: {
         project: {
@@ -131,6 +135,7 @@ export const projectDeclarations = declareOperations({
     resource: 'project',
     action: 'remove',
     permission: 'admin',
+    readOnly: false,
     cli: {
       input: {
         project: {

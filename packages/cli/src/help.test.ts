@@ -697,6 +697,8 @@ Commands:
                              List the live operator tokens by id and name
   operator-token revoke --id <id> [--data-file <path|->] [--json]
                              Revoke an operator token; its next request is refused
+  operator whoami [--data-file <path|->] [--as <name>] [--json]
+                             Print who the call acts as: the name its writes record
   project list               List registered projects (id, kind, name, key, path)
   project config <id|name>   Show a project's merged config with secrets removed (env key names only)
   project add [--url <url>] [--path <path>] [--folder] [--base-branch <name>] [--name <name>] [--data-file <path|->] [--json]

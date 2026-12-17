@@ -6,6 +6,7 @@ export const capacityDeclarations = declareOperations({
     resource: 'capacity',
     action: 'list',
     permission: 'anyone',
+    readOnly: true,
     cli: {
       input: {
         resource: {
@@ -26,6 +27,7 @@ export const capacityDeclarations = declareOperations({
     action: 'set',
     // An install-wide number reaches every user's runs.
     permission: 'admin',
+    readOnly: false,
     cli: {
       input: {
         resource: {
@@ -53,6 +55,7 @@ export const capacityDeclarations = declareOperations({
     action: 'release',
     // A holder has no starter, and freeing one admits other users' attempts.
     permission: 'admin',
+    readOnly: false,
     cli: {
       input: {
         attempt: {

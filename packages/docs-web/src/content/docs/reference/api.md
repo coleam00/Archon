@@ -1057,6 +1057,7 @@ token is not read, so a proxy's own credential can sit beside it on another head
 | POST | `/api/operator-token/create` | Create a token named `{ name }` (1 to 64 characters on one line; names may repeat, so a token can be rotated). 200 with `{ token: { id, name, createdAt, token } }`: the token itself is in this answer only, and Archon keeps only its SHA-256 hash |
 | GET | `/api/operator-token/list` | List the live tokens as `{ tokens: [{ id, name, createdAt }] }`, never the tokens themselves |
 | POST | `/api/operator-token/revoke` | Revoke the token `{ id }` names. 200 with `{ id }`; the token's next request is refused |
+| GET | `/api/operator/whoami` | Who the caller acts as: 200 with `{ by }`, the name or user id every write it makes records (`{ declared: "<name>" }` for a token, `{ userId }` for a signed-in user), or `null` when the request identifies nobody. Anyone may call it |
 
 These are the operations `archon operator-token create`, `list` and `revoke` call, and only the
 operator or an admin may call them. A refusal answers `{ error, refusal: { code, message } }`:
@@ -1082,12 +1083,13 @@ conversations, messages and credentials, answers 401 to a token: sign in for tho
 
 | Method | Path | Description |
 |--------|------|-------------|
-| POST | `/mcp` | The MCP server (Streamable HTTP, protocol revision 2026-07-28, stateless, with a fallback for clients that send `initialize`): the `attention_*` tools, `operate` and the `archon-attention` skill |
+| POST | `/mcp` | The MCP server (Streamable HTTP, protocol revision 2026-07-28, stateless, with a fallback for clients that send `initialize`): the `attention_*` tools, `whoami`, `operate_read`, `operate_write` and the `archon-attention` skill |
 
 `/mcp` takes only an operator token, on every install: a request without one, including a
 signed-in or proxy-identified user's, is refused with **401** and `WWW-Authenticate: Bearer`.
-An unknown or revoked token gets `WWW-Authenticate: Bearer error="invalid_token"`. `operate`
-runs every operator operation except `operatorTokenCreate`. It is not in
+An unknown or revoked token gets `WWW-Authenticate: Bearer error="invalid_token"`.
+`operate_read` runs every operator operation that changes nothing, and `operate_write` every
+other one, except `operatorTokenCreate`. It is not in
 the OpenAPI document. [Work attention from an MCP client](/guides/mcp-connector/) says how to
 connect Claude Code, Codex and claude.ai.
 

@@ -15,6 +15,7 @@ export const operatorHelp: HelpGroup = {
     ),
     operationEntry('operatorTokenList', 'List the live operator tokens by id and name'),
     operationEntry('operatorTokenRevoke', 'Revoke an operator token; its next request is refused'),
+    operationEntry('operatorWhoami', 'Print who the call acts as: the name its writes record'),
     {
       command: 'project',
       subcommand: 'list',
