@@ -80,6 +80,13 @@ export function unreadableStartRef(requestId: string): string {
   return `${UNREADABLE_START_REF_PREFIX}${requestId}`;
 }
 
+const UNDRAINED_START_REF_PREFIX = 'undrained-start:';
+
+/** The ref of a queued request on a host this install does not drain; nothing reads it back. */
+export function undrainedStartRef(requestId: string): string {
+  return `${UNDRAINED_START_REF_PREFIX}${requestId}`;
+}
+
 const USAGE_LIMITED_START_REF_PREFIX = 'usage-limited-start:';
 
 /** The ref of a queued start a provider's usage limit holds; nothing reads it back. */

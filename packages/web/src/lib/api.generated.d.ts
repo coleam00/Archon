@@ -11048,6 +11048,7 @@ export interface components {
       | components['schemas']['AttentionQueueRefusedStartItem']
       | components['schemas']['AttentionQueuePreparationLostItem']
       | components['schemas']['AttentionQueueUnreadableStartItem']
+      | components['schemas']['AttentionQueueUndrainedStartItem']
       | components['schemas']['AttentionQueueUsageLimitedStartItem']
       | components['schemas']['AttentionQueueNoWakerItem']
       | components['schemas']['AttentionQueueUnreadTriggerFilesItem'];
@@ -11677,6 +11678,38 @@ export interface components {
         behind: number;
       };
     };
+    AttentionQueueUndrainedStartItem: {
+      /**
+       * @description discriminator enum property added by openapi-typescript
+       * @enum {string}
+       */
+      kind: 'undrained_start';
+      ref: string;
+      project: {
+        key: string;
+        codebaseId: string | null;
+        name: string;
+      } | null;
+      item?: {
+        id: string;
+        projectKey: string;
+        key: string;
+        title?: string | null;
+      };
+      priority: boolean;
+      revision: number;
+      labels: {
+        [key: string]: string;
+      };
+      /** Format: date-time */
+      pausedAt: string | null;
+      start: {
+        requestId: string;
+        resource: string;
+        hostId: string;
+        blockerRunId: string | null;
+      };
+    };
     AttentionQueueUsageLimitedStartItem: {
       /**
        * @description discriminator enum property added by openapi-typescript
@@ -11891,6 +11924,7 @@ export interface components {
             | components['schemas']['AttentionQueueRefusedStartItem']
             | components['schemas']['AttentionQueuePreparationLostItem']
             | components['schemas']['AttentionQueueUnreadableStartItem']
+            | components['schemas']['AttentionQueueUndrainedStartItem']
             | components['schemas']['AttentionQueueUsageLimitedStartItem']
             | components['schemas']['AttentionQueueNoWakerItem']
             | components['schemas']['AttentionQueueUnreadTriggerFilesItem'];

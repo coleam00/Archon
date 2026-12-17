@@ -1,15 +1,13 @@
 /**
- * Which trigger hosts a CLI process drains on its own, in one place: the hosts this
- * install's trigger files name (`ARCHON_HOME/triggers`). The one exception is the run end
- * of a `trigger execute --host <hostId>` process, which also drains `<hostId>`: a drain of
- * that host handed it its run. A host known only from the store, or from a setting such as
- * `ARCHON_TRIGGER_HOST`, belongs to another machine or process and is left to its drain.
- * A run end, each `workflow wake` pass, `archon update` and a hold withdrawal or allow all drain
- * through here, so a policy on who may drain a host has one place to apply.
+ * How a CLI process drains the hosts this install covers (`installHosts` in core: the
+ * install's trigger host, its adopted ids and the hosts its trigger files name, plus the
+ * `--host` of a `trigger execute` process at its run end). A host known only from the store
+ * belongs to another machine and is left to its drain. A run end, each `workflow wake` pass,
+ * `archon update` and a hold withdrawal or allow all drain through here.
  */
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
 import { drainResourceStartHost } from '@archon/core/workflows/resource-start-host';
-import { getTriggersPath, readTriggerFileHosts } from '@archon/core/workflows/run-ended';
+import { installHosts } from '@archon/core/workflows/trigger-host';
 import type { StartedExecutor } from '@archon/core/workflows/start-executor';
 import type { HoldDeps } from '@archon/core/operations/hold-operations';
 import {
@@ -17,31 +15,6 @@ import {
   type QueuedStartDrain,
 } from '@archon/core/operations/queued-start-drain';
 import { engineChangedSinceLoad } from './engine-fingerprint';
-
-/**
- * The hosts a drain from this process covers, and the trigger files that did not read.
- * `executorHost` is the `--host` of a `trigger execute` process, for its run end only.
- */
-export async function installHosts(
-  executorHost?: string
-): Promise<{ hostIds: string[]; failures: Error[] }> {
-  const named = await readTriggerFileHosts(getTriggersPath());
-  return {
-    hostIds: [
-      ...new Set([...(executorHost === undefined ? [] : [executorHost]), ...named.hostIds]),
-    ],
-    failures: named.failures,
-  };
-}
-
-/**
- * The hosts this install's run ends and wake passes drain, for a reader that tells an
- * operator what admits a waiting start. A trigger file that does not read is reported by
- * the drains.
- */
-export async function servedHosts(): Promise<ReadonlySet<string>> {
-  return new Set((await installHosts()).hostIds);
-}
 
 export interface InstallHostsDrain {
   hostIds: string[];

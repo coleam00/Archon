@@ -33,6 +33,8 @@ beforeEach(async () => {
   root = await mkdtemp(join(tmpdir(), 'archon-hold-'));
   process.env.ARCHON_HOME = join(root, 'home');
   process.env.ARCHON_USER_ID = 'operator';
+  // The install's own host is the one its trigger files name, never this machine's name.
+  process.env.ARCHON_TRIGGER_HOST = 'host';
   delete process.env.DATABASE_URL;
   resetDatabase();
 });
@@ -144,8 +146,8 @@ async function firedProject() {
 
 test('a fire under the hold is listed as held and starts exactly once after the withdrawal', async () => {
   const { host, project, config, triggerFile } = await firedProject();
-  // The withdrawal drains the host a trigger file on this install names, and not one named only
-  // by a config kept elsewhere.
+  // The withdrawal drains the hosts this install covers, and not one named only by a config
+  // kept elsewhere.
   const elsewhere = join(root, 'elsewhere.json');
   await writeFile(elsewhere, triggerFile('elsewhere', 'fired-elsewhere', 'other-host'));
   const dispatched: string[] = [];
@@ -196,12 +198,10 @@ test('a fire under the hold is listed as held and starts exactly once after the 
   expect(heldDrain).toEqual({ hostId: 'host', drained: true, holds: [hold] });
   expect(dispatched).toEqual([]);
 
-  // A host named only by ARCHON_TRIGGER_HOST is not one this install drains.
-  process.env.ARCHON_TRIGGER_HOST = 'other-host';
   const withdrawn = await holdOp(host, 'holdWithdraw', {});
   expect(withdrawn.status).toBe(0);
-  // Both starts wait once the hold is gone; the withdrawal drains only the host a trigger file here
-  // names, so it admits the first, exactly once.
+  // Both starts wait once the hold is gone; the withdrawal drains only this install's host, so
+  // it admits the first, exactly once.
   expect(withdrawn.json).toEqual({
     ok: true,
     withdrawn: 'hold',

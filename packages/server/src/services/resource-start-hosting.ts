@@ -1,10 +1,11 @@
 /**
  * The server as a resource-start host.
  *
- * The server drains one host ID: `ARCHON_TRIGGER_HOST`, or the machine's host name, the
- * same default `archon pack bindings` writes (`defaultTriggerHost`). Drains run after a webhook receipt commits and on
- * every continuation-scheduler tick, so queued work advances once its blocker ends
- * without an external cron. Admitted runs start in-process through the engine port, on the
+ * The server drains the install's trigger host and the former ids it adopted
+ * (`installTriggerHost`), the default `archon pack bindings` writes. It does not drain the
+ * other hosts the trigger files name: CLI run ends and wake passes do. Drains run after a
+ * webhook receipt commits and on every continuation-scheduler tick, so queued work advances
+ * once its blocker ends without an external cron. Admitted runs start in-process through the engine port, on the
  * platform of the conversation they name (`startDelivery`), as a resumed run continues.
  */
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
@@ -28,10 +29,13 @@ import {
 
 const log = createLogger('resource-start-hosting');
 
-/** How the pass that covered a drain request ended: `error` when it failed (it is logged too). */
+/**
+ * How the pass that covered a drain request ended: the hosts it drained, and one failure per
+ * host whose drain failed (each is logged too).
+ */
 export interface ResourceStartDrainOutcome {
-  hostId: string;
-  error?: unknown;
+  hostIds: string[];
+  failures: { hostId: string; error: unknown }[];
 }
 
 export interface ServerResourceStartHost {
@@ -42,18 +46,18 @@ export interface ServerResourceStartHost {
    */
   requestDrain(): Promise<ResourceStartDrainOutcome>;
   /**
-   * `requestDrain`, as a capacity change reports it: this host, and its failure explained by
+   * `requestDrain`, as a capacity change reports it: these hosts, and their failures explained by
    * the same reasons the CLI prints (`queuedStartDrainOf`). The failures behind it are in the log.
    */
   drain(): Promise<QueuedStartDrain>;
 }
 
 export function createServerResourceStartHost(
-  hostId: string,
+  hostIds: readonly [string, ...string[]],
   host: WorkflowHost,
   platforms: RunDeliveryPlatforms
 ): ServerResourceStartHost {
-  const startAdmitted = async (requestId: string): Promise<StartedExecutor> => {
+  const startAdmitted = async (requestId: string, hostId: string): Promise<StartedExecutor> => {
     let delivered: Delivered | undefined;
     let finish: (() => Promise<void>) | undefined;
     const settled = startAdmittedResourceStart({
@@ -121,12 +125,19 @@ export function createServerResourceStartHost(
     let outcome: ResourceStartDrainOutcome;
     do {
       again = false;
-      outcome = { hostId };
-      try {
-        await drainResourceStartHost({ ...host, hostId, startAdmitted });
-      } catch (error) {
-        log.error({ err: error as Error, hostId }, 'resource_start.drain_failed');
-        outcome = { hostId, error };
+      outcome = { hostIds: [...hostIds], failures: [] };
+      // One host's failure does not keep the others from draining.
+      for (const hostId of hostIds) {
+        try {
+          await drainResourceStartHost({
+            ...host,
+            hostId,
+            startAdmitted: requestId => startAdmitted(requestId, hostId),
+          });
+        } catch (error) {
+          log.error({ err: error as Error, hostId }, 'resource_start.drain_failed');
+          outcome.failures.push({ hostId, error });
+        }
       }
     } while (again);
     running = undefined;
@@ -144,11 +155,7 @@ export function createServerResourceStartHost(
   return {
     requestDrain,
     async drain(): Promise<QueuedStartDrain> {
-      const { error } = await requestDrain();
-      return queuedStartDrainOf({
-        hostIds: [hostId],
-        failures: error === undefined ? [] : [{ hostId, error }],
-      });
+      return queuedStartDrainOf(await requestDrain());
     },
   };
 }

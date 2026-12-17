@@ -366,6 +366,26 @@ const unreadableStartItemSchema = z
   })
   .meta({ id: 'AttentionQueueUnreadableStartItem' });
 
+const undrainedStartItemSchema = z
+  .object({
+    kind: z.literal('undrained_start'),
+    ...itemBase,
+    /**
+     * A queued request on a host no drain of this install covers: it waits until that host
+     * drains. `archon trigger drain --host <hostId>` admits it in queue order. On a shared
+     * database it may be another machine's, and only its own drain or that command moves it.
+     * `blockerRunId` is the run it was queued behind, when a run held it. `pausedAt` is when
+     * it was queued.
+     */
+    start: z.object({
+      requestId: z.string(),
+      resource: z.string(),
+      hostId: z.string(),
+      blockerRunId: z.string().nullable(),
+    }),
+  })
+  .meta({ id: 'AttentionQueueUndrainedStartItem' });
+
 const usageLimitedStartItemSchema = z
   .object({
     kind: z.literal('usage_limited_start'),
@@ -469,6 +489,7 @@ const attentionQueueItemKinds = z.discriminatedUnion('kind', [
   refusedStartItemSchema,
   preparationLostItemSchema,
   unreadableStartItemSchema,
+  undrainedStartItemSchema,
   usageLimitedStartItemSchema,
   noWakerItemSchema,
   unreadTriggerFilesItemSchema,
@@ -494,6 +515,7 @@ export const attentionQueueItemVariants = {
   refused_start: refusedStartItemSchema,
   preparation_lost: preparationLostItemSchema,
   unreadable_start: unreadableStartItemSchema,
+  undrained_start: undrainedStartItemSchema,
   usage_limited_start: usageLimitedStartItemSchema,
   no_waker: noWakerItemSchema,
   unread_trigger_files: unreadTriggerFilesItemSchema,

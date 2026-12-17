@@ -195,7 +195,7 @@ async function handOffToInstalledEngine(
   const log = createLogger('cli.run-end-drain');
   const [{ installHosts }, { startTriggerExecutor }, { detachedChildEnv }, { mkdir }] =
     await Promise.all([
-      import('./install-hosts'),
+      import('@archon/core/workflows/trigger-host'),
       import('./run-job-escape'),
       import('./detached-run-control'),
       import('node:fs/promises'),

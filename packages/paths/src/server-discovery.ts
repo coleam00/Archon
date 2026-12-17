@@ -10,20 +10,12 @@
  * home's own file can tell a server for another home from the right one.
  */
 import { randomUUID } from 'node:crypto';
-import {
-  chmodSync,
-  linkSync,
-  mkdirSync,
-  readdirSync,
-  readFileSync,
-  renameSync,
-  rmSync,
-  writeFileSync,
-} from 'node:fs';
+import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { getArchonHome } from './home-paths';
 import { isPidProvablyGone } from './process-owner';
 import { isMissingPathError } from './missing-path';
+import { publishOnce, restrictToOwner } from './publish-once';
 
 const STORE_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
@@ -49,15 +41,6 @@ function readFileIfPresent(path: string): string | null {
   }
 }
 
-/** Writable only by the home's owner; `writeFileSync`'s mode is diluted by the umask. */
-function restrictToOwner(path: string): void {
-  try {
-    chmodSync(path, 0o600);
-  } catch {
-    // Windows and filesystems without POSIX permissions keep their defaults.
-  }
-}
-
 /** The home's store id, or null when the home has none or its file is not one. */
 export function readStoreId(archonHome: string = getArchonHome()): string | null {
   const content = readFileIfPresent(getStoreIdPath(archonHome))?.trim();
@@ -80,22 +63,9 @@ export function ensureStoreId(archonHome: string = getArchonHome()): string {
         'clients that recorded the old id will treat this home as a different store.'
     );
   }
-  mkdirSync(archonHome, { recursive: true });
   const id = randomUUID();
-  const tempPath = `${path}.${String(process.pid)}.${randomUUID()}.tmp`;
-  try {
-    writeFileSync(tempPath, `${id}\n`, { mode: 0o600 });
-    restrictToOwner(tempPath);
-    // A hard link publishes the complete file and fails when it exists, so two servers
-    // starting on one home agree on the first id written.
-    linkSync(tempPath, path);
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
-    return ensureStoreId(archonHome);
-  } finally {
-    rmSync(tempPath, { force: true });
-  }
-  return id;
+  // Two servers starting on one home agree on the first id written.
+  return publishOnce(path, `${id}\n`) === 'published' ? id : ensureStoreId(archonHome);
 }
 
 /**

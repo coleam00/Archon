@@ -53,6 +53,7 @@ async function runStartDeps() {
       drains += 1;
       return { hostIds: [], failures: [] };
     },
+    triggerHostId: 'install-host',
     wakes: false,
     appVersion: 'test',
   });
@@ -61,12 +62,11 @@ async function runStartDeps() {
 
 test("an operator start runs as the CLI's user for the install identity, recorded for this server's host", async () => {
   const { findOrCreateUserByPlatformIdentity } = await import('@archon/core/db/users');
-  const { defaultTriggerHost } = await import('@archon/core/workflows/trigger-host');
   process.env.ARCHON_USER_ID = 'install-operator';
   const { runStart, drains } = await runStartDeps();
   const cliUser = await findOrCreateUserByPlatformIdentity('cli', 'install-operator');
   expect(await runStart.runAs({ kind: 'operator' })).toBe(cliUser.id);
-  expect(runStart.hostId).toBe(defaultTriggerHost().hostId);
+  expect(runStart.hostId).toBe('install-host');
   await runStart.started([]);
   expect(drains()).toBe(1);
 });

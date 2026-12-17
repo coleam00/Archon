@@ -106,6 +106,7 @@ export type AttentionQueueItemWithoutRun =
           | 'refused_start'
           | 'preparation_lost'
           | 'unreadable_start'
+          | 'undrained_start'
           | 'usage_limited_start'
           | 'no_waker'
           | 'unread_trigger_files';
@@ -123,6 +124,8 @@ export type RefusedStartQueueItem = Extract<AttentionQueueItem, { kind: 'refused
 export type PreparationLostQueueItem = Extract<AttentionQueueItem, { kind: 'preparation_lost' }>;
 /** An unreadable queued request's queue item. */
 export type UnreadableStartQueueItem = Extract<AttentionQueueItem, { kind: 'unreadable_start' }>;
+/** The queue item of a queued request on a host this install does not drain. */
+export type UndrainedStartQueueItem = Extract<AttentionQueueItem, { kind: 'undrained_start' }>;
 
 /** What the queue reads: the store, and the host's record of each checkout's branch. */
 export interface AttentionQueueSource {

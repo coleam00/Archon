@@ -81,6 +81,8 @@ export function childBlockLines(block: {
 const oneLine = (text: string): string => text.split(/\s+/u).join(' ').trim();
 
 type Ask = Extract<AttentionQueueItem, { kind: 'attention' }>;
+/** The queue item of one kind. */
+type ItemOf<Kind extends AttentionQueueItem['kind']> = Extract<AttentionQueueItem, { kind: Kind }>;
 
 /** What an ask recommends and offers. */
 function offerLines(ask: Ask): string[] {
@@ -624,6 +626,8 @@ export function attentionItemWithoutRunLines(item: ItemWithoutRun): string[] {
       return preparationLostLines(item);
     case 'unreadable_start':
       return unreadableStartLines(item);
+    case 'undrained_start':
+      return undrainedStartLines(item);
     case 'usage_limited_start':
       return usageLimitedStartLines(item);
     case 'no_waker':
@@ -730,9 +734,7 @@ function refusalText(reason: string): string {
  * A binding start whose preparer is gone: what it was for, and the recovery that returns it
  * to pending so the next drain of its host prepares it again.
  */
-function preparationLostLines(
-  item: Extract<AttentionQueueItem, { kind: 'preparation_lost' }>
-): string[] {
+function preparationLostLines(item: ItemOf<'preparation_lost'>): string[] {
   const { receiptId, bindingId, hostId, workflow, itemKey, ownerId } = item.start;
   const on = itemKey === null ? '' : ` on item ${itemKey}`;
   return [
@@ -747,9 +749,7 @@ function preparationLostLines(
  * A queued request whose launch does not read: what it holds behind it, and the withdrawal
  * that frees them.
  */
-function unreadableStartLines(
-  item: Extract<AttentionQueueItem, { kind: 'unreadable_start' }>
-): string[] {
+function unreadableStartLines(item: ItemOf<'unreadable_start'>): string[] {
   const { requestId, resource, hostId, behind } = item.start;
   return [
     behind === 0
@@ -759,10 +759,18 @@ function unreadableStartLines(
   ];
 }
 
+/** A queued start on a host this install does not drain: the drain that admits it, or its withdrawal. */
+function undrainedStartLines(item: ItemOf<'undrained_start'>): string[] {
+  const { requestId, resource, hostId, blockerRunId } = item.start;
+  const behind = blockerRunId === null ? '' : `; it was queued behind run ${blockerRunId}`;
+  return [
+    `a start queued on ${resource} waits on host ${hostId}, which this install does not drain${behind}`,
+    `admit it: archon trigger drain --host ${hostId}; or withdraw it: ${withdrawCommand(requestId)}`,
+  ];
+}
+
 /** A queued start a usage limit holds: the limit, its credential, its reset and the waiting run. */
-function usageLimitedStartLines(
-  item: Extract<AttentionQueueItem, { kind: 'usage_limited_start' }>
-): string[] {
+function usageLimitedStartLines(item: ItemOf<'usage_limited_start'>): string[] {
   const { requestId, resource, hostId, workflow } = item.start;
   const { credential, switchWith: to } = item;
   const on = credential === undefined ? '' : ` on ${limitCredentialLabel(credential)}`;

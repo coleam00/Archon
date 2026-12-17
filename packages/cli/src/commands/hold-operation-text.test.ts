@@ -32,7 +32,7 @@ test('a withdrawal says drained only of the hosts whose drain ran, and names the
   expect(text).toContain('archon trigger drain --host failed');
   expect(text).toContain('the executor did not start');
   // An undrained host is another machine's.
-  expect(lines.find(line => line.includes('other'))).toContain('no trigger file here names');
+  expect(lines.find(line => line.includes('other'))).toContain('which this install does not drain');
 });
 
 test('hold list names each set id, which hold withdraw --set-id takes', async () => {

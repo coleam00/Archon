@@ -7,7 +7,7 @@ import {
   assertCheckoutRemote,
   ProjectRegistrationError,
 } from '@archon/core/services/registration-remote';
-import { defaultTriggerHost } from '@archon/core/workflows/trigger-host';
+import { installTriggerHost } from '@archon/core/workflows/trigger-host';
 import { sameForgeLogin } from '@archon/forge';
 import { findRepoRoot } from '@archon/git';
 import { getHomeBindingsPath } from '@archon/paths/archon-paths';
@@ -139,7 +139,7 @@ async function currentCheckout(repo: Target['repo']): Promise<string> {
 
 /**
  * The target from the flags, with every omitted one defaulted for this machine: the
- * trigger host the server drains (`defaultTriggerHost`), the user `trigger whoami` reports, the
+ * install's trigger host (`installTriggerHost`), the user `trigger whoami` reports, the
  * checkout of `--repo` around the current directory, and a folder under the Archon home,
  * never in the repository, because the files name this machine's paths and user. An
  * explicit flag always wins.
@@ -161,10 +161,9 @@ export async function targetFrom(
 
   let hostId = options.host;
   if (hostId === undefined) {
-    // The host this machine's server drains, so its starts run there. `trigger fire` and
-    // a run end drain the host the files themselves name, so it also matches this
-    // machine's other starts.
-    const host = defaultTriggerHost();
+    // The install's trigger host, which its server and every CLI drain cover, and which its
+    // hand starts record on, so the bindings share one queue per resource with them.
+    const host = await installTriggerHost();
     hostId = choose('host', host.hostId, host.from);
   }
   const cwd =

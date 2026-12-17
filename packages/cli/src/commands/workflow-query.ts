@@ -15,7 +15,7 @@ import { startOriginText } from '@archon/workflows/schemas/start-origin-text';
 import { itemReadLines } from './workflow-item-text';
 import { attentionItemLines } from './workflow-attention-text';
 import { refusedStartItems } from '@archon/workflows/queue-items-without-run';
-import { servedHosts } from '../utils/install-hosts';
+import { drainedHosts } from '@archon/core/workflows/trigger-host';
 import {
   activeNodeLabels,
   type DashboardWorkflowRun,
@@ -378,7 +378,7 @@ async function readItemCommand(
     await writeJsonLine(read);
     return 0;
   }
-  const served = await servedHosts();
+  const served = await drainedHosts();
   console.log(`\n${itemReadLines(read, served).join('\n')}\n`);
   return 0;
 }
@@ -408,7 +408,7 @@ async function readItemOfRunCommand(
     await writeJsonLine(read);
     return 0;
   }
-  const served = await servedHosts();
+  const served = await drainedHosts();
   console.log(`\n${itemReadLines(read, served).join('\n')}\n`);
   return 0;
 }
