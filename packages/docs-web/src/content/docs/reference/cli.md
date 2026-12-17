@@ -2570,7 +2570,8 @@ it to tell an agent's answers from a person's.
 
 The answer records `answeredVia` and `answeredAt` on the run's `metadata.wait`, and
 `answeredBy` when the answerer is known: `{ declared }` is the operator's name, here the
-`--as` name or the install operator's, and over HTTP or MCP an operator token's name; and
+`--as` name or the install operator's, which nothing checks, and for a request that carries
+an operator token, the token's name; and
 `{ userId }` is the Archon user that Archon resolved a chat platform's sender to. A
 `wait_answered` event carries the surface as `via`, the `occurrence`, the answer, and the
 answerer as `by`. When the command runs inside a workflow node, the event also carries
