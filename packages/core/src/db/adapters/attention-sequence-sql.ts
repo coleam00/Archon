@@ -51,6 +51,7 @@ export const ATTENTION_SEQUENCE_TABLES: readonly CountedTable[] = [
   { table: 'remote_agent_item_merges' },
   { table: 'remote_agent_attention_claims' },
   { table: 'remote_agent_resource_start_requests' },
+  { table: 'remote_agent_host_drains' },
   { table: 'remote_agent_start_receipts' },
   { table: 'remote_agent_start_receipt_bindings' },
   { table: 'remote_agent_resource_slots' },

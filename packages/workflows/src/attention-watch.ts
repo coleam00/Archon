@@ -26,6 +26,7 @@ import {
   leftByRun,
 } from './attention-queue';
 import {
+  inQuery,
   isInAttentionScope,
   matchesAttentionLabels,
   selectAttentionQueue,
@@ -229,8 +230,8 @@ export async function watchAttentionQueue(
     return delivery;
   }
 
-  const inQuery = (item: AttentionQueueItem): boolean =>
-    isInAttentionScope(item.project, scope) && matchesAttentionLabels(item, labels);
+  // The list's own rule (`inQuery`), so the install's own kinds show in every scope here too.
+  const inWatch = (item: AttentionQueueItem): boolean => inQuery(item, { scope, labels });
   const emitOpen = async (
     item: AttentionQueueItem,
     cursor: WorkflowEventCursor,
@@ -537,7 +538,7 @@ export async function watchAttentionQueue(
     cursor: WorkflowEventCursor
   ): Promise<void> => {
     const items = view?.items ?? [];
-    const shown = items.filter(inQuery);
+    const shown = items.filter(inWatch);
     // What closed goes first: a new pause of the run has a new ref.
     for (const prev of heldBy(runId)) {
       if (shown.some(item => item.ref === prev.ref)) continue;
@@ -583,7 +584,7 @@ export async function watchAttentionQueue(
     if (source.itemsWithoutRun === undefined) return 0;
     const cursor = position();
     const read = splitAttentionRead(await source.itemsWithoutRun(scope));
-    const now = new Map(read.values.filter(inQuery).map(item => [item.ref, item]));
+    const now = new Map(read.values.filter(inWatch).map(item => [item.ref, item]));
     const unreadable = new Set(read.degraded.map(report => report.runId));
     if ([...unreadable].some(runId => !unreadableAskRuns.has(runId)))
       await emit({ type: 'degraded', reason: 'run_unreadable', cursor });

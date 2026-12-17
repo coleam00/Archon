@@ -4,6 +4,7 @@
  * starts, and `trigger check` reports the bindings that cannot work: real SQLite, every
  * command and every start it hands off run in this process.
  */
+import { Database } from 'bun:sqlite';
 import { describe, expect, test } from 'bun:test';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
@@ -22,15 +23,16 @@ import {
 
 const track = trackTempRoots();
 
-/** The `undrained_start` items `workflow attention` lists. */
-async function undrained(
+/** The items of `kind` `workflow attention` lists. */
+async function listed(
   fixture: Fixture,
+  kind: string,
   env: Record<string, string> = {}
-): Promise<{ start: unknown }[]> {
+): Promise<Record<string, unknown>[]> {
   const { items } = JSON.parse(
     await fixture.cli(route.attention, ['workflow', 'attention', '--all', '--json'], env)
-  ) as { items: { kind: string; start: unknown }[] };
-  return items.filter(item => item.kind === 'undrained_start');
+  ) as { items: { kind: string }[] };
+  return items.filter(item => item.kind === kind);
 }
 
 /**
@@ -73,7 +75,7 @@ describe('a run end on a trigger host', () => {
         expect(await fixture.during(route.run, [...runOf('quick'), '--no-follow'])).toBe(0);
         expect(starts()).toEqual([{ status: 'admitted' }, { status: 'queued' }]);
         // It waits for its slot on a host this install drains: nothing for attention.
-        expect(await undrained(fixture, env)).toEqual([]);
+        expect(await listed(fixture, 'undrained_start', env)).toEqual([]);
       } finally {
         writeFileSync(join(fixture.projectRoot, 'release'), '');
       }
@@ -111,6 +113,65 @@ describe('a run end on a trigger host', () => {
     expect(readFileSync(join(fixture.projectRoot, 'quick-ran'), 'utf8')).toBe('ran\n');
   });
 
+  test('a run end whose drain fails lists the failure in attention until a later drain admits the start', async () => {
+    const fixture = await makeFixture(track, 'drain-fails');
+    const held = await startHeld(fixture);
+    const requests = () =>
+      fixture.rows<{ id: string; status: string; launch: string }>(
+        `SELECT id, status, launch FROM remote_agent_resource_start_requests WHERE host_id = '${HOST}'`
+      );
+    const setLaunch = (id: string, launch: string): void => {
+      const database = new Database(join(fixture.archonHome, 'archon.db'));
+      try {
+        database.run('PRAGMA busy_timeout = 5000');
+        database.run('UPDATE remote_agent_resource_start_requests SET launch = ? WHERE id = ?', [
+          launch,
+          id,
+        ]);
+      } finally {
+        database.close();
+      }
+    };
+    let queued: { id: string; launch: string } | undefined;
+    try {
+      const config = fixture.fireConfig('quick', 'quick', 'pool', 1, HOST, true);
+      expect(await fixture.during(route.trigger, ['trigger', 'fire', '--binding', config])).toBe(0);
+      [queued] = requests();
+      expect(queued).toMatchObject({ status: 'queued' });
+      // Its launch no longer reads, so the drain the held run's end runs fails.
+      if (queued) setLaunch(queued.id, '{');
+    } finally {
+      writeFileSync(join(fixture.projectRoot, 'release'), '');
+    }
+    expect(await held.ended).toEqual([0]);
+    if (queued === undefined) throw new Error('nothing was queued');
+    // The failed drain marks nothing: the start waits, queued, for the next drain.
+    expect(requests()).toEqual([expect.objectContaining({ id: queued.id, status: 'queued' })]);
+    const drainWith = `archon trigger drain --host ${HOST}`;
+    expect(await listed(fixture, 'drain_failed')).toEqual([
+      expect.objectContaining({
+        host: {
+          hostId: HOST,
+          cause: expect.stringContaining(`Queued request '${queued.id}' is invalid`),
+          failedAt: expect.any(String),
+        },
+        queued: [{ requestId: queued.id, resource: 'pool' }],
+        drainWith,
+      }),
+    ]);
+    expect(await fixture.cli(route.attention, ['workflow', 'attention', '--all'])).toContain(
+      drainWith
+    );
+
+    // Once its launch reads again, the drain attention names admits it and the item closes.
+    setLaunch(queued.id, queued.launch);
+    await fixture.cli(route.trigger, ['trigger', 'drain', '--host', HOST]);
+    await fixture.settle();
+    expect(requests()).toEqual([expect.objectContaining({ status: 'admitted' })]);
+    expect(readFileSync(join(fixture.projectRoot, 'quick-ran'), 'utf8')).toBe('ran\n');
+    expect(await listed(fixture, 'drain_failed')).toEqual([]);
+  });
+
   test('a hand start takes a free slot even when another host has a start queued on it', async () => {
     const fixture = await makeFixture(track, 'free-slot');
     // The end of the held run drains the host this file names, never one known only from
@@ -145,7 +206,7 @@ describe('a run end on a trigger host', () => {
     const [request] = fixture.rows<{ id: string }>(
       "SELECT id FROM remote_agent_resource_start_requests WHERE host_id = 'other-host'"
     );
-    expect(await undrained(fixture)).toEqual([
+    expect(await listed(fixture, 'undrained_start')).toEqual([
       expect.objectContaining({
         start: {
           requestId: request?.id,

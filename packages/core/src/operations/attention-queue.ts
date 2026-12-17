@@ -31,6 +31,7 @@ import {
   undrainedStartItems,
   type UndrainedStartItemStore,
 } from '@archon/workflows/undrained-start-items';
+import { drainFailedItems, type DrainFailedItemStore } from '@archon/workflows/drain-failed-items';
 import {
   containerLeakedItems,
   type ContainerLeakedItemStore,
@@ -62,6 +63,7 @@ type QueueStore = AttentionQueueSource['store'] &
   RefusedStartItemStore &
   UnreadableStartItemStore &
   UndrainedStartItemStore &
+  DrainFailedItemStore &
   UsageLimitedStartItemStore &
   ContainerLeakedItemStore &
   Pick<IWorkflowStore, 'listUnfinishedRuns' | 'getResourceStartRequest' | 'findChildRuns'>;
@@ -103,6 +105,7 @@ export function attentionQueueSource<Store extends QueueStore>(
       ...(await preparationLostItems(store, reads?.preparing)),
       ...(await unreadableStartItems(store)),
       ...(await undrainedStartItems(store, await drainedHosts(store))),
+      ...(await drainFailedItems(store)),
       ...(await usageLimitedStartItems(store)),
       ...unreadTriggerFilesItems(await unreadTriggerFiles()),
       ...(await containerLeakedItems(

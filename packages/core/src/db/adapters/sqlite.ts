@@ -901,6 +901,15 @@ export class SqliteAdapter implements IDatabase {
 
       ${resourceSlotHoldersTable('remote_agent_resource_slot_holders')}
 
+      -- Host drain outcomes; see migrations/000_combined.sql.
+      CREATE TABLE IF NOT EXISTS remote_agent_host_drains (
+        host_id TEXT PRIMARY KEY,
+        outcome TEXT NOT NULL CHECK (outcome IN ('ok', 'failed')),
+        cause TEXT,
+        outcome_at TEXT NOT NULL DEFAULT (datetime('now')),
+        CHECK ((outcome = 'failed') = (cause IS NOT NULL))
+      );
+
       CREATE TABLE IF NOT EXISTS remote_agent_resource_start_requests (
         queue_position INTEGER PRIMARY KEY AUTOINCREMENT,
         id TEXT NOT NULL UNIQUE,

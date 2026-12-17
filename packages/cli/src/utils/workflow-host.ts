@@ -185,7 +185,9 @@ async function afterRunEnded(
  * loaded: the file this process runs may be the one the upgrade deleted. Inside a Windows
  * run the broker runs it by the executable path the owner started from, which a Windows
  * upgrade replaces in place. A drain that cannot be started leaves the starts pending for
- * the next drain of their host (a run end, a wake pass, `trigger drain`), and is logged.
+ * the next drain of their host (a run end, a wake pass, `trigger drain`), and is logged and
+ * recorded as the host's failed drain (`recordHostDrain`), which attention lists while
+ * starts stay queued on that host.
  */
 async function handOffToInstalledEngine(
   host: WorkflowHost,
@@ -195,13 +197,19 @@ async function handOffToInstalledEngine(
   engine: LoadedEngine
 ): Promise<void> {
   const log = createLogger('cli.run-end-drain');
-  const [{ installHosts }, { startTriggerExecutor }, { detachedChildEnv }, { mkdir }] =
-    await Promise.all([
-      import('@archon/core/workflows/trigger-host'),
-      import('./run-job-escape'),
-      import('./detached-run-control'),
-      import('node:fs/promises'),
-    ]);
+  const [
+    { installHosts },
+    { recordHostDrain },
+    { startTriggerExecutor },
+    { detachedChildEnv },
+    { mkdir },
+  ] = await Promise.all([
+    import('@archon/core/workflows/trigger-host'),
+    import('@archon/core/workflows/host-drain-record'),
+    import('./run-job-escape'),
+    import('./detached-run-control'),
+    import('node:fs/promises'),
+  ]);
   const hostIds = [
     ...new Set([...causedHosts, ...(await installHosts(host.deps.store, executorHost)).hostIds]),
   ];
@@ -224,6 +232,13 @@ async function handOffToInstalledEngine(
         { err: error as Error, workflowRunId: runId, hostId },
         'run_end_drain.installed_engine_spawn_failed'
       );
+      // Logged, not thrown: a failed record must not keep the other hosts' drains from starting.
+      await recordHostDrain(host.deps.store, hostId, { error }).catch((recordError: unknown) => {
+        log.error(
+          { err: recordError as Error, workflowRunId: runId, hostId },
+          'resource_start.drain_record_failed'
+        );
+      });
     }
   }
 }

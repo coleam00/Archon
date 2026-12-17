@@ -24,6 +24,7 @@ import {
 } from './schemas/run-metadata';
 import { bindingRefusalSchema, refusalCauseSchema } from './schemas/binding-refusal';
 import { projectRefSchema } from './project-ref';
+import { heldStartSchema } from './schemas/hold';
 import { attentionClaimSchema } from './schemas/attention-claim';
 import { nodeCredentialSchema, type NodeCredential } from './schemas/node-execution';
 import { CREDENTIAL_SWITCH_OPERATION } from './credential-switch';
@@ -433,6 +434,32 @@ const undrainedStartItemSchema = z
       'A queued start on a host no drain of this install covers. It waits until that host drains, or until the operator drains that host on the machine (on the CLI: `archon trigger drain --host`).',
   });
 
+/** A start waiting on a host, as `listHeldStarts` reads it, without the holds it has none of. */
+const drainFailedStartSchema = z.discriminatedUnion('kind', [
+  heldStartSchema.options[0].omit({ holds: true }),
+  heldStartSchema.options[1].omit({ holds: true }),
+]);
+
+const drainFailedItemSchema = z
+  .object({
+    kind: z.literal('drain_failed'),
+    ...itemBase,
+    /**
+     * A host whose last drain failed (`recordHostDrain`). `starts` are the starts waiting on it
+     * that no hold keeps (`listHeldStarts`): unprepared bindings and queued requests, at least
+     * one. They wait for the next drain or wake pass, or for `drainWith`, which drains the host
+     * now. `pausedAt` is when the host started failing.
+     */
+    host: z.object({ hostId: z.string(), cause: z.string(), failedAt: z.string().datetime() }),
+    starts: z.array(drainFailedStartSchema).min(1),
+    drainWith: z.string(),
+  })
+  .meta({
+    id: 'AttentionQueueDrainFailedItem',
+    description:
+      'A host whose last drain failed while starts no hold keeps wait on it, shown in every scope. Unlike `undrained_start`, this host is drained: its starts wait for the next drain, or for the operator to drain the host now (on the CLI: `archon trigger drain --host`). It takes no answer and closes once a drain of the host succeeds or nothing waits there. Nothing marks a start failed for it.',
+  });
+
 const usageLimitedStartItemSchema = z
   .object({
     kind: z.literal('usage_limited_start'),
@@ -537,6 +564,7 @@ const attentionQueueItemKinds = z.discriminatedUnion('kind', [
   preparationLostItemSchema,
   unreadableStartItemSchema,
   undrainedStartItemSchema,
+  drainFailedItemSchema,
   usageLimitedStartItemSchema,
   noWakerItemSchema,
   unreadTriggerFilesItemSchema,
@@ -564,6 +592,7 @@ export const attentionQueueItemVariants = {
   preparation_lost: preparationLostItemSchema,
   unreadable_start: unreadableStartItemSchema,
   undrained_start: undrainedStartItemSchema,
+  drain_failed: drainFailedItemSchema,
   usage_limited_start: usageLimitedStartItemSchema,
   no_waker: noWakerItemSchema,
   unread_trigger_files: unreadTriggerFilesItemSchema,

@@ -743,6 +743,18 @@ CREATE TABLE IF NOT EXISTS remote_agent_resource_start_requests (
   FOREIGN KEY (receipt_id, binding_id) REFERENCES remote_agent_start_receipt_bindings(receipt_id, binding_id) ON DELETE SET NULL
 );
 
+-- Host drain outcomes (#7931): one row per host whose drain failed, kept while it keeps
+-- failing (outcome_at is when it started) and set to 'ok' by the next drain that succeeds.
+-- A host that never failed has no row, so a healthy drain writes nothing. Attention lists a
+-- failed host while starts are queued on it.
+CREATE TABLE IF NOT EXISTS remote_agent_host_drains (
+  host_id TEXT PRIMARY KEY,
+  outcome TEXT NOT NULL CHECK (outcome IN ('ok', 'failed')),
+  cause TEXT,
+  outcome_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW(),
+  CHECK ((outcome = 'failed') = (cause IS NOT NULL))
+);
+
 -- Provider-attempt holders on the shared resource slot (#2816): owner process
 -- columns, and the holder-kind CHECK widened from ('run'). Unreleased dev databases
 -- created the narrow CHECK; re-adding the named constraint converges them. Every

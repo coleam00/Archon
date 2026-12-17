@@ -148,15 +148,23 @@ describe('a run end on a replaced engine', () => {
     expect(launched[0]?.program[0]).toBe(process.execPath);
   });
 
-  testOnPosixHost('a drain that cannot start is logged', async () => {
-    const file = await stub(join(await scratch(), '.archon', 'bin', 'archon'));
-    const engine = loadEngine(file, true);
-    await replace(file);
-    launchFails = true;
-    await endRun(engine);
-    expect(launched).toHaveLength(1);
-    expect(logged).toEqual([
-      { level: 'error', fields: expect.objectContaining({ hostId: 'host' }) },
-    ]);
-  });
+  testOnPosixHost(
+    'a drain that cannot start is logged and recorded as the host failing to drain',
+    async () => {
+      const file = await stub(join(await scratch(), '.archon', 'bin', 'archon'));
+      const engine = loadEngine(file, true);
+      await replace(file);
+      launchFails = true;
+      await endRun(engine);
+      expect(launched).toHaveLength(1);
+      expect(logged).toEqual([
+        { level: 'error', fields: expect.objectContaining({ hostId: 'host' }) },
+      ]);
+      // Attention lists it while starts are queued on the host (`drainFailedItems`).
+      const { store } = (await createCliWorkflowHost(undefined, 'host')).deps;
+      expect(await store.listFailedHostDrains()).toEqual([
+        { hostId: 'host', cause: 'spawn failed', failedAt: expect.any(String) },
+      ]);
+    }
+  );
 });

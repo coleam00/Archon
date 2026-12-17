@@ -629,6 +629,8 @@ export function attentionItemWithoutRunLines(item: ItemWithoutRun): string[] {
       return unreadableStartLines(item);
     case 'undrained_start':
       return undrainedStartLines(item);
+    case 'drain_failed':
+      return drainFailedLines(item);
     case 'usage_limited_start':
       return usageLimitedStartLines(item);
     case 'no_waker':
@@ -769,6 +771,15 @@ function undrainedStartLines(item: ItemOf<'undrained_start'>): string[] {
   return [
     `a start queued on ${resource} waits on host ${hostId}, which this install does not drain${behind}`,
     `admit it: archon trigger drain --host ${hostId}; or withdraw it: ${withdrawCommand(requestId)}`,
+  ];
+}
+
+/** A host whose last drain failed: since when, why, what waits on it, and the drain to run now. */
+function drainFailedLines({ host, starts, drainWith }: ItemOf<'drain_failed'>): string[] {
+  const waits = starts.length === 1 ? '1 start waits' : `${String(starts.length)} starts wait`;
+  return [
+    `the drain of host ${host.hostId} has failed since ${host.failedAt}: ${host.cause}`,
+    `${waits} on it for the next drain or wake pass; drain it now: ${drainWith}`,
   ];
 }
 
