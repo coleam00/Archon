@@ -28,7 +28,8 @@ import {
   type RunExecutorReadStore,
   type RunResolution,
 } from '@archon/workflows/run-attention-resolution';
-import { executionClaim } from '@archon/workflows/store';
+import { executionClaim, type IWorkflowStore } from '@archon/workflows/store';
+import { ATTENTION_BACKSTOP_MS } from '@archon/workflows/attention-queue';
 import type { RunOwnerLossWatch } from '@archon/workflows/attention-watch';
 
 import {
@@ -42,7 +43,10 @@ import { DETACHED_RUN_STOP_HANDOFF_GRACE_MS } from './run-stop-bounds';
 import type { RunOwnerObservation } from '../schemas/workflow-run';
 
 export type { RunExecutorReadStore };
-export type RunDoorbell = (runId: string, onDoorbell: () => void) => Promise<(() => void) | null>;
+
+/** What a wait reads, and the store's attention signal when it has one. */
+export type RunAttentionWaitStore = RunExecutorReadStore &
+  Pick<IWorkflowStore, 'subscribeAttention'>;
 
 let cachedLog: ReturnType<typeof createLogger> | undefined;
 function getLog(): ReturnType<typeof createLogger> {
@@ -50,6 +54,10 @@ function getLog(): ReturnType<typeof createLogger> {
   return cachedLog;
 }
 
+/**
+ * How often a wait re-reads a run whose owner it must observe and cannot watch: no write
+ * reports an owner gone. Without an attention signal, every wait re-reads at this cadence.
+ */
 export const DEFAULT_ATTENTION_POLL_INTERVAL_MS = 1000;
 
 export type RunWaitResult =
@@ -62,10 +70,13 @@ export type RunWaitResult =
 export interface RunAttentionWaitOptions {
   /** Stop waiting when this aborts. The run row is left untouched. */
   signal?: AbortSignal;
-  doorbell?: RunDoorbell;
   /** Give up after this long. Omitted means wait until the run says something. */
   deadlineMs?: number;
-  /** Backstop re-read cadence. Defaults to `DEFAULT_ATTENTION_POLL_INTERVAL_MS`. */
+  /**
+   * The re-read cadence while the run needs an owner no watch observes, and always for a
+   * store with no attention signal. Defaults to `DEFAULT_ATTENTION_POLL_INTERVAL_MS`. With a
+   * signal, any other wait re-reads when it moves, or after `ATTENTION_BACKSTOP_MS`.
+   */
   pollIntervalMs?: number;
   /**
    * Called once after the required durable and live watches are attached. `ownerLiveness`
@@ -86,7 +97,7 @@ export interface UnknownOwnerLiveness {
 
 type WakeSource =
   | 'immediate'
-  | 'notify'
+  | 'signal'
   | 'interval'
   | 'deadline'
   | 'owner_attention'
@@ -146,7 +157,7 @@ type OwnerRecheck =
 
 /** Block until durable attention, owner loss, deadline, or caller abort. */
 export async function waitForRunAttention(
-  store: RunExecutorReadStore,
+  store: RunAttentionWaitStore,
   runId: string,
   opts: RunAttentionWaitOptions = {}
 ): Promise<RunWaitResult> {
@@ -171,12 +182,12 @@ export async function waitForRunAttention(
 }
 
 /**
- * One wait's state and its phases: subscribe to the doorbell, settle what the row says
- * (delivering `onAttached` once the required watches hold), wait for the next wake, and
+ * One wait's state and its phases: subscribe to the attention signal, settle what the row
+ * says (delivering `onAttached` once the required watches hold), wait for the next wake, and
  * close every watch it opened.
  */
 function openAttentionWait(
-  store: RunExecutorReadStore,
+  store: RunAttentionWaitStore,
   runId: string,
   opts: RunAttentionWaitOptions,
   deadlineAt: number | undefined
@@ -195,7 +206,9 @@ function openAttentionWait(
   let ownerWatchEnded = false;
   let controlHandoffUntil: number | undefined;
   let attached = false;
-  let unsubscribeDoorbell: (() => void) | null | undefined;
+  let unsubscribeSignal: (() => void) | undefined;
+  /** The last settle needed an owner that no watch observes, so only a re-read can tell. */
+  let observingOwner = false;
 
   const queueWake = (source: WakeSource): void => {
     if (wake) wake(source);
@@ -203,15 +216,14 @@ function openAttentionWait(
   };
 
   const subscribe = async (): Promise<void> => {
-    try {
-      unsubscribeDoorbell = await opts.doorbell?.(runId, () => {
-        queueWake('notify');
-      });
-    } catch (err) {
-      // Notifications only reduce latency; durable polling must survive subscription failure.
-      getLog().debug({ err, runId }, 'run_attention.doorbell_unavailable');
-    }
+    unsubscribeSignal = await store.subscribeAttention?.(() => {
+      queueWake('signal');
+    });
   };
+
+  /** A wake that only a re-read finds comes on the poll; anything written, on the signal. */
+  const intervalMs = (): number =>
+    unsubscribeSignal === undefined || observingOwner ? pollIntervalMs : ATTENTION_BACKSTOP_MS;
 
   const nextWake = (): Promise<WakeSource> => {
     if (pendingWake) {
@@ -235,7 +247,7 @@ function openAttentionWait(
       timers.push(
         setTimeout(() => {
           finish('interval');
-        }, pollIntervalMs)
+        }, intervalMs())
       );
       if (deadlineAt !== undefined) {
         timers.push(
@@ -366,6 +378,7 @@ function openAttentionWait(
 
   const settle = async (wakeSource: WakeSource): Promise<Settled> => {
     if (ownerWatchEnded) discardOwnerWatch();
+    observingOwner = false;
     const run = await store.getWorkflowRun(runId);
     if (!run) return { kind: 'not_found', runId };
     const resolution = await resolveRunAttention(store, run);
@@ -376,7 +389,11 @@ function openAttentionWait(
       );
       return { kind: 'attention', attention: resolution.attention };
     }
-    if (resolution.kind === 'owner_required') return settleOwnerRequired(resolution, run.status);
+    if (resolution.kind === 'owner_required') {
+      const settled = await settleOwnerRequired(resolution, run.status);
+      observingOwner = ownerWatch === undefined;
+      return settled;
+    }
     controlHandoffUntil = undefined;
     discardOwnerWatch();
     await deliverAttached(run.status);
@@ -385,7 +402,7 @@ function openAttentionWait(
 
   const close = (): void => {
     discardOwnerWatch();
-    unsubscribeDoorbell?.();
+    unsubscribeSignal?.();
   };
 
   return { subscribe, settle, nextWake, close };
@@ -396,12 +413,12 @@ function openAttentionWait(
  * reports the observed status, and any other end of the wait means the run no longer
  * needs watching. A running row's tool-call attention is not an end of the wait: a process
  * that died mid-call leaves exactly that row, so the watch reads running rows without it
- * and keeps asking for their owner. Polls only; one notification
- * listener per running run would hold one database connection each.
+ * and keeps asking for their owner.
  */
-export function runOwnerLossWatch(store: RunExecutorReadStore): RunOwnerLossWatch {
+export function runOwnerLossWatch(store: RunAttentionWaitStore): RunOwnerLossWatch {
   return async (runId, signal, claim) => {
-    const ownerStore: RunExecutorReadStore = {
+    const ownerStore: RunAttentionWaitStore = {
+      subscribeAttention: store.subscribeAttention,
       findChildRuns: id => store.findChildRuns(id),
       getWorkflowRun: async id => {
         const run = await store.getWorkflowRun(id);

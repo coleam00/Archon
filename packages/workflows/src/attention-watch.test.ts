@@ -2170,6 +2170,30 @@ describe('items runs stopped', () => {
     }
   });
 
+  test('with an attention signal, a tick reads what commits no event only after a move', async () => {
+    const store = await makeStore();
+    let move: () => void = () => undefined;
+    store.subscribeAttention = async onMove => {
+      move = onMove;
+      return () => undefined;
+    };
+    const source = stoppedSource();
+    source.stops = [stop('r1')];
+    const stream = await watch(store, {}, source.host);
+    try {
+      // The snapshot and the first tick read; later quiet ticks do not.
+      await ticks(source.scopes, 1);
+      await Bun.sleep(100);
+      expect(source.scopes).toHaveLength(2);
+      source.stops = [];
+      move();
+      await stream.next(about('stopped:r1', 'resolved'));
+      expect(source.scopes).toHaveLength(3);
+    } finally {
+      await stream.close();
+    }
+  });
+
   test("a tick with events reads the stops a change to their runs' items can show", async () => {
     const store = await makeStore();
     const source = stoppedSource();

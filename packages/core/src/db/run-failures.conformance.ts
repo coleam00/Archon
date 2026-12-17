@@ -370,9 +370,13 @@ export function describeSqlRunFailureConformance(makeHarness: () => Promise<Harn
         const failed = await observe(harness);
         const ref = `run-failed:${failed}`;
         await until(() => about(ref).length > 0);
-        // Quiet ticks name the shown run, so none of them reads the entry as closed.
+        // A read after an unrelated write names the shown run, so it does not read the entry
+        // as closed.
         const seen = reads.length;
-        await until(() => reads.length >= seen + 3);
+        await harness.db.query(
+          "INSERT INTO remote_agent_attention_claims (ref, by_declared, lease_ends_at) VALUES ('ask:unrelated', 'a', '2099-01-01T00:00:00.000Z')"
+        );
+        await until(() => reads.length >= seen + 1);
         expect(reads.at(-1)).toEqual({ shown: [failed], changed: [] });
         expect(about(ref)).toEqual(['attention']);
         await createOnItem(harness, 'inspect', 'pr-7', true);

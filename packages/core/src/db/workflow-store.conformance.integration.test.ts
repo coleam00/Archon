@@ -22,6 +22,7 @@ import { describeLinkedStartConformance } from './linked-starts.conformance-harn
 import { describeSqlItemAskStartConformance } from './item-ask-starts.conformance';
 import { describeSqlItemAskConformance } from './item-asks.conformance';
 import { describeSqlAttentionClaimConformance } from './attention-claims.conformance';
+import { describeSqlAttentionSequenceConformance } from './attention-sequence.conformance';
 import { describeSqlRunEventRetentionConformance } from './run-event-retention.conformance';
 import { describeSqlUsageHistoryConformance } from './usage-history.conformance';
 import { describeSqlItemStopConformance } from './item-stops.conformance';
@@ -73,6 +74,7 @@ describeHoldConformance(makeHarness);
 describeLinkedStartConformance(makeHarness);
 describeSqlItemAskConformance(makeHarness);
 describeSqlAttentionClaimConformance(makeHarness);
+describeSqlAttentionSequenceConformance(makeHarness);
 describeSqlItemWaitConformance(makeHarness);
 describeSqlItemStopConformance(makeHarness);
 describeSqlItemStopHandOffConformance(makeHarness);

@@ -7,6 +7,7 @@ import { Pool } from 'pg';
 import type { PoolClient } from 'pg';
 import type { DbNotificationListener, IDatabase, QueryResult, SqlDialect } from './types';
 import { WORKFLOW_EVENT_NOTIFY_CHANNEL } from './types';
+import { POSTGRES_ATTENTION_SEQUENCE_SQL } from './attention-sequence-sql';
 import { createLogger } from '@archon/paths';
 import { LEGACY_VENDOR_ALIASES } from '@archon/providers/credential-catalog';
 import { getSchemaSQL } from '../bundled-schema';
@@ -16,14 +17,14 @@ import { PENDING_ADOPTION_SQL } from '../credential-adoption';
 
 const SCHEMA_LOCK_SQL = 'SELECT pg_advisory_xact_lock(1796)';
 const SCHEMA_CURRENT_SAVEPOINT = 'schema_current';
-const NOTIFY_TRIGGER_SAVEPOINT = 'notify_trigger';
+const PUSH_TRIGGERS_SAVEPOINT = 'push_triggers';
 
 /**
  * Postgres-only: NOTIFY `archon_dashboard_event` on every workflow_events insert, so
  * the server's PgNotifyListener can wake the dashboard poller to stream events from
  * out-of-process (CLI) runs in real time. Idempotent (CREATE OR REPLACE + DROP IF
- * EXISTS) — applied on every convergence. Deliberately NOT in the shared bundled schema:
- * SQLite has no triggers/NOTIFY, and this syntax would break its schema init.
+ * EXISTS) — applied on every convergence. Not in the bundled schema, which SQLite does
+ * not run: SQLite has no NOTIFY, and its schema init runs no PL/pgSQL.
  */
 const WORKFLOW_EVENT_NOTIFY_SQL = `
 CREATE OR REPLACE FUNCTION archon_notify_workflow_event() RETURNS trigger AS $$
@@ -39,7 +40,7 @@ CREATE TRIGGER archon_workflow_event_notify
 `;
 
 /**
- * Fingerprint of everything a boot converges: the bundled schema, the notify trigger
+ * Fingerprint of everything a boot converges: the bundled schema, the push triggers
  * and the app version the vintage row records. A boot that finds this fingerprint
  * already recorded skips convergence entirely. Running the DDL on every boot is not
  * free: DROP/CREATE TRIGGER takes an exclusive lock on remote_agent_workflow_events,
@@ -51,6 +52,8 @@ function schemaFingerprint(schemaSql: string): string {
     .update(schemaSql)
     .update('\0')
     .update(WORKFLOW_EVENT_NOTIFY_SQL)
+    .update('\0')
+    .update(POSTGRES_ATTENTION_SEQUENCE_SQL)
     .update('\0')
     .update(APP_VERSION)
     .digest('hex');
@@ -243,7 +246,7 @@ export class PostgresAdapter implements IDatabase, DbNotificationListener {
 
   private async recoverSavepoint(
     client: PoolClient,
-    savepoint: typeof SCHEMA_CURRENT_SAVEPOINT | typeof NOTIFY_TRIGGER_SAVEPOINT,
+    savepoint: typeof SCHEMA_CURRENT_SAVEPOINT | typeof PUSH_TRIGGERS_SAVEPOINT,
     originalError: unknown
   ): Promise<void> {
     try {
@@ -297,7 +300,7 @@ export class PostgresAdapter implements IDatabase, DbNotificationListener {
          WHERE remote_agent_schema_version.app_version IS DISTINCT FROM EXCLUDED.app_version`,
       [preExisting ? null : APP_VERSION, APP_VERSION]
     );
-    if (await this.installNotifyTrigger(client)) {
+    if (await this.installPushTriggers(client)) {
       const completion = await client.query(
         'UPDATE remote_agent_schema_version SET schema_fingerprint = $1 WHERE id = 1',
         [fingerprint]
@@ -308,19 +311,24 @@ export class PostgresAdapter implements IDatabase, DbNotificationListener {
     }
   }
 
-  /** Trigger permissions are optional: retain polling without publishing completion. */
-  private async installNotifyTrigger(client: PoolClient): Promise<boolean> {
-    await client.query(`SAVEPOINT ${NOTIFY_TRIGGER_SAVEPOINT}`);
+  /**
+   * The workflow-event NOTIFY and the attention sequence's triggers. Trigger permissions are
+   * optional: without them, the event tail and attention waiters fall back to their reads,
+   * and completion is not published.
+   */
+  private async installPushTriggers(client: PoolClient): Promise<boolean> {
+    await client.query(`SAVEPOINT ${PUSH_TRIGGERS_SAVEPOINT}`);
     try {
       await client.query(WORKFLOW_EVENT_NOTIFY_SQL);
-      await client.query(`RELEASE SAVEPOINT ${NOTIFY_TRIGGER_SAVEPOINT}`);
+      await client.query(POSTGRES_ATTENTION_SEQUENCE_SQL);
+      await client.query(`RELEASE SAVEPOINT ${PUSH_TRIGGERS_SAVEPOINT}`);
       return true;
     } catch (e) {
       if ((e as { code?: unknown } | null)?.code !== '42501') throw e;
-      await this.recoverSavepoint(client, NOTIFY_TRIGGER_SAVEPOINT, e);
+      await this.recoverSavepoint(client, PUSH_TRIGGERS_SAVEPOINT, e);
       getLog().warn(
         { err: e instanceof Error ? e : new Error(String(e)) },
-        'db.postgres_notify_trigger_install_failed'
+        'db.postgres_push_triggers_install_failed'
       );
       return false;
     }

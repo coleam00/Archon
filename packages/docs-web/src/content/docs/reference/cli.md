@@ -1884,8 +1884,11 @@ install did not issue or the stream's own position (with `--json`, the last line
 **`--wait`** answers once and exits, for an agent that acts when a command returns (a
 background command whose exit wakes it, or a command in an outer loop). Without `--after` it
 prints every open item in scope at once. Its scope is a registered project, so in an
-unregistered directory it needs `--all`. With `--after <cursor>` it reads the queue every two
-seconds until the items differ from what the cursor describes, then prints one batch:
+unregistered directory it needs `--all`. With `--after <cursor>` it waits until the items differ
+from what the cursor describes, then prints one batch. A write that opens, changes or closes
+an item, from any process, wakes the wait at once on PostgreSQL and within about a quarter of
+a second on SQLite. The kinds that open with no write (a clock passing, or an owner observed
+gone) are found by a read every two seconds:
 
 ```json
 { "ok": true, "outcome": "changed", "cursor": "af1.…", "items": [ … ], "open": ["<ref>", …] }

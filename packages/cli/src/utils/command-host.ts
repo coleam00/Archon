@@ -31,8 +31,6 @@ export interface CliReaders {
   records: WorkflowHostRecordsReader;
   operations: Pick<WorkflowHost['operations'], 'getWorkflowStatus'>;
   engine: Pick<WorkflowHost['engine'], 'watchAttention'>;
-  /** Rings when a run's row changes, so a waiting read wakes instead of polling. */
-  doorbell?: WorkflowHost['doorbell'];
 }
 
 /** A command's host: the readers, and the writes a command makes outside the table. */

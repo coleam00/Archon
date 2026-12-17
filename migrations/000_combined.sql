@@ -619,6 +619,12 @@ CREATE CONSTRAINT TRIGGER archon_workflow_event_order
   DEFERRABLE INITIALLY DEFERRED
   FOR EACH ROW EXECUTE FUNCTION archon_assign_workflow_event_order();
 
+-- The install's attention sequence: advanced by a trigger on every table the attention
+-- readers read, which also NOTIFYs, so a waiter wakes when the list may have changed. The
+-- triggers are generated in TypeScript (packages/core/src/db/adapters/attention-sequence-sql.ts)
+-- and applied with the workflow-event NOTIFY trigger.
+CREATE SEQUENCE IF NOT EXISTS remote_agent_attention_sequence;
+
 -- ============================================================================
 -- Schema vintage (#2316)
 -- ============================================================================

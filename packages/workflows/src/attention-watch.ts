@@ -12,6 +12,7 @@ import { splitAttentionRead } from './schemas/attention-degraded';
 import { isDeepStrictEqual } from 'node:util';
 import { createLogger } from '@archon/paths';
 import {
+  ATTENTION_BACKSTOP_MS,
   attentionQueueItemsForRun,
   withAttentionClaims,
   isHeldByRun,
@@ -109,6 +110,7 @@ export type AttentionWatchStore = Pick<
   | 'listWorkflowRuns'
   | 'listEventsForRuns'
   | 'listAttentionClaims'
+  | 'subscribeAttention'
 >;
 
 /** What the queue reports for one run now: its row, its own items, its project. */
@@ -571,8 +573,8 @@ export async function watchAttentionQueue(
 
   /**
    * Items no run holds commit no event of their own to the feed, so they are read again
-   * each time the tail reaches the head and compared with the open set. An ask's answer
-   * or withdrawal writes an event on the run that left it, which brings the tail here.
+   * when the tail reaches the head after the attention signal moved (`readsAttention`) and
+   * compared with the open set.
    * Stopped items are read as `stoppedReadSchedule` scopes them; the scope names every open
    * stop and failed run that stopped no item (`scopedRunOf`), so either read can close any open item it no longer lists. Resolves to the number
    * of stopped items the read listed.
@@ -611,8 +613,8 @@ export async function watchAttentionQueue(
 
   /**
    * Setting or clearing an item's priority commits no event, so each paused run's open item
-   * on an item is read for its priority each time the tail reaches the head, and sent again
-   * when it changed. Items no run holds are read by `reconcileItemsWithoutRun`.
+   * on an item is read for its priority with `reconcileItemsWithoutRun`, and sent again when
+   * it changed. Items no run holds are read by `reconcileItemsWithoutRun`.
    */
   const refreshPriorities = async (): Promise<void> => {
     const cursor = position();
@@ -702,11 +704,39 @@ export async function watchAttentionQueue(
     if (view?.run.status === 'running' && inScope) arm(view.run, view.project);
   };
 
+  /**
+   * Whether the tail reaching the head reads what commits no event: first, then after the
+   * attention signal moved or the backstop passed; on every tick for a store with no signal.
+   * The flag clears before the read, so a move during it is kept for the next.
+   */
+  let attentionMoved = true;
+  let attentionReadAt = 0;
+  const readsAttention = (): boolean => {
+    const now = Date.now();
+    const quiet = !attentionMoved && now - attentionReadAt < ATTENTION_BACKSTOP_MS;
+    if (store.subscribeAttention !== undefined && quiet) return false;
+    attentionMoved = false;
+    attentionReadAt = now;
+    return true;
+  };
+  // A move also ticks the tail, so the read runs without waiting for the next poll.
+  const doorbell = async (ring: () => void): Promise<() => void> => {
+    const unsubscribeEvents = await host.doorbell?.(ring);
+    const unsubscribeAttention = await store.subscribeAttention?.(() => {
+      attentionMoved = true;
+      ring();
+    });
+    return () => {
+      unsubscribeEvents?.();
+      unsubscribeAttention?.();
+    };
+  };
+
   try {
     await armUnfinished();
     follower = await followWorkflowEventFeed(store, start, handle, {
       pollIntervalMs,
-      ...(host.doorbell ? { doorbell: host.doorbell } : {}),
+      doorbell,
       beginPage: page => {
         // Here, not in `handle`, which returns early for some runs whose events still count.
         stoppedReads.noteEvents(page.events.map(({ event }) => event.workflow_run_id));
@@ -720,11 +750,13 @@ export async function watchAttentionQueue(
         // Owner-loss discovery must not wait on an unrelated read: the reconcile's failure
         // still reaches the follower, after the scan ran.
         try {
-          await stoppedReads.read(
-            [...open.values()].flatMap(scopedRunOf),
-            reconcileItemsWithoutRun
-          );
-          await refreshPriorities();
+          if (readsAttention()) {
+            await stoppedReads.read(
+              [...open.values()].flatMap(scopedRunOf),
+              reconcileItemsWithoutRun
+            );
+            await refreshPriorities();
+          }
           await closeLostStalls();
         } finally {
           await armUnfinished(true);

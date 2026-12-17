@@ -151,7 +151,6 @@ export async function workflowWaitItemCommand(
         item.runs.map(targetRun)
       );
     results = await waitForItemAttention(host.deps.store, item.runs, item.read, {
-      doorbell: host.doorbell,
       ...(timeoutSeconds === undefined ? {} : { deadlineMs: timeoutSeconds * 1000 }),
       onAttached: (runId, observedStatus, ownerLiveness) =>
         announceWaitAttached(runId, observedStatus, json, ownerLiveness),

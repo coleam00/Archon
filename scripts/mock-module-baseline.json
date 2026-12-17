@@ -1695,8 +1695,7 @@
     "packages/core/src/utils/error-formatter.ts": ["formatProviderFailure"],
     "packages/core/src/workflows/sql-host.ts": [
       "createWorkflowHostStore",
-      "subscribeToSqlEventDoorbell",
-      "subscribeToSqlRunDoorbell"
+      "subscribeToSqlEventDoorbell"
     ],
     "packages/core/src/workflows/store-adapter.ts": [
       "completedRunWorktreeDeps",
