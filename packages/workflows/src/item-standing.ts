@@ -124,10 +124,14 @@ export function itemStanding(facts: {
   const status = (wanted: WorkflowRun['status']): boolean =>
     steps.some(run => run.status === wanted);
   const live = steps.filter(run => LIVE_WORKFLOW_STATUSES.includes(run.status));
-  // A stop, a refused start and work nothing moves take no answer: they need a decision, so they
-  // do not make the item wait. Every other question, but for the two kinds below, is one the item waits on.
+  // A stop, a refused start, a start queued on a host nothing here drains and work nothing
+  // moves take no answer: they need a decision, so they do not make the item wait. Every other
+  // question, but for the two kinds below, is one the item waits on.
   const needsDecision = (question: StandingQuestion): boolean =>
-    question.kind === 'stopped' || question.kind === 'refused_start' || nothingMovesIt(question);
+    question.kind === 'stopped' ||
+    question.kind === 'refused_start' ||
+    question.kind === 'undrained_start' ||
+    nothingMovesIt(question);
   const stops = facts.questions.filter(needsDecision);
   // A stalled run is still running, and a failed run no stop shows did not move the item:
   // neither says anything about where the item stands.

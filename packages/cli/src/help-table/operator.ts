@@ -106,7 +106,7 @@ export const operatorHelp: HelpGroup = {
         {
           spec: '--host <host-id>',
           description:
-            "The execution host that runs the starts (default: this machine's host name)",
+            "The execution host that runs the starts (default: the install's trigger host)",
         },
         {
           spec: '--run-as <user-id>',

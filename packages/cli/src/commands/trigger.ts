@@ -9,6 +9,7 @@ import {
   startAdmittedResourceStart,
 } from '@archon/core/workflows/resource-start-host';
 import { type BindingSource, firedSource } from '@archon/core/workflows/trigger-files';
+import { installTriggerHost } from '@archon/core/workflows/trigger-host';
 import { checkoutHeldText } from '@archon/workflows/attention-text';
 import { retryCommand } from '@archon/workflows/trigger-commands';
 import type { StartedExecutor } from '@archon/core/workflows/start-executor';
@@ -106,8 +107,12 @@ export type TriggerDispatch = (
   hostId: string
 ) => Promise<StartedExecutor | null>;
 
+/** The CLI's user, and the install's trigger host with where it came from and its adopted ids. */
 async function triggerWhoami(host: WorkflowHost): Promise<void> {
-  await writeJsonLine(await cliRunAsUser(host.records.users));
+  await writeJsonLine({
+    ...(await cliRunAsUser(host.records.users)),
+    triggerHost: await installTriggerHost(host.deps.store),
+  });
 }
 
 /**

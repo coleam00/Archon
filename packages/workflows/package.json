@@ -45,6 +45,7 @@
     "./pause-answer": "./src/pause-answer.ts",
     "./attention-item-refs": "./src/attention-item-refs.ts",
     "./queue-items-without-run": "./src/queue-items-without-run.ts",
+    "./undrained-start-items": "./src/undrained-start-items.ts",
     "./container-leaked-item": "./src/container-leaked-item.ts",
     "./attention-counts": "./src/attention-counts.ts",
     "./attention-watch": "./src/attention-watch.ts",
