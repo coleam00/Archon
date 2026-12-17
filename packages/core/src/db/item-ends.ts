@@ -110,7 +110,10 @@ function holdsOverRuns(): string {
  * one of its steps, a queued start of a step (`queuedItemStarts`), an open ask, an open wait.
  * Null when there is none. A binding not yet prepared has no role, so it blocks nothing.
  */
-async function blockerOf(query: TransactionQuery, itemId: string): Promise<ItemEndBlocker | null> {
+export async function blockerOf(
+  query: TransactionQuery,
+  itemId: string
+): Promise<ItemEndBlocker | null> {
   const run = await query<{ id: string; status: string }>(
     `${runTree('$1')}
      SELECT CAST(r.id AS TEXT) AS id, r.status FROM remote_agent_workflow_runs r
@@ -132,11 +135,6 @@ async function blockerOf(query: TransactionQuery, itemId: string): Promise<ItemE
   );
   if (wait.rows[0]) return { kind: 'open_wait', runId: wait.rows[0].run_id };
   return null;
-}
-
-/** See `IWorkflowStore.getItemBlocker`. */
-export async function getItemBlocker(itemId: string): Promise<ItemEndBlocker | null> {
-  return blockerOf((sql, params) => pool.query(sql, params), itemId);
 }
 
 /**
@@ -225,7 +223,15 @@ export async function recordItemEnd(
  * have no run yet are read with the item's other starts (`readHoldingItemEnd`).
  */
 export async function getHoldingItemEnd(itemId: string): Promise<ItemEnd | ItemEndDegraded | null> {
-  const result = await pool.query<EndRow>(
+  return holdingItemEnd((sql, params) => pool.query(sql, params), itemId);
+}
+
+/** `getHoldingItemEnd` read through `query`, such as inside an admitting transaction. */
+export async function holdingItemEnd(
+  query: TransactionQuery,
+  itemId: string
+): Promise<ItemEnd | ItemEndDegraded | null> {
+  const result = await query<EndRow>(
     `SELECT e.* FROM remote_agent_item_ends e
      WHERE e.item_id = $1 AND ${holdsOverRuns()}
      ORDER BY e.seq DESC LIMIT 1`,

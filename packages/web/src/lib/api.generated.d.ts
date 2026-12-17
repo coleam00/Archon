@@ -3131,7 +3131,7 @@ export interface paths {
             'application/json': components['schemas']['TriggerRetryRefusalError'];
           };
         };
-        /** @description The binding was not refused, cannot be retried, was not refused at its start limit or its item is not stopped when a grant was asked, or its retry was refused again with the current reason; or the hand-off is complete or none of its files can be handed on yet */
+        /** @description The binding was not refused, cannot be retried, was not refused at its start limit when a grant was asked, or its retry was refused again with the current reason; or the hand-off is complete or none of its files can be handed on yet */
         409: {
           headers: {
             [name: string]: unknown;
@@ -13088,40 +13088,6 @@ export interface components {
           /** @enum {string} */
           code: 'not_grantable';
           message: string;
-        }
-      | {
-          /** @enum {string} */
-          code: 'item_active';
-          message: string;
-          blocker:
-            | {
-                /** @enum {string} */
-                kind: 'run';
-                runId: string;
-                /** @enum {string} */
-                status: 'pending' | 'running' | 'completed' | 'failed' | 'cancelled' | 'paused';
-              }
-            | {
-                /** @enum {string} */
-                kind: 'queued_start';
-                requestId: string;
-              }
-            | {
-                /** @enum {string} */
-                kind: 'open_ask';
-                ref: string;
-              }
-            | {
-                /** @enum {string} */
-                kind: 'open_wait';
-                runId: string;
-              };
-        }
-      | {
-          /** @enum {string} */
-          code: 'item_ended';
-          message: string;
-          endId: string;
         }
       | {
           /** @enum {string} */

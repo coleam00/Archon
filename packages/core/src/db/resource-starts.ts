@@ -1,4 +1,3 @@
-import { storedBindingRefusal } from '@archon/workflows/schemas/binding-refusal';
 import { skippedFireNotice } from '@archon/workflows/skipped-fire-notice';
 import { WORKFLOW_NOTICE_LIMITS } from '@archon/workflows/workflow-notice';
 import { insertWorkflowEvent } from './workflow-events';
@@ -625,13 +624,7 @@ export async function completeStartBindingPreparation(
       await query(
         `UPDATE remote_agent_start_receipt_bindings SET preparation_status = 'rejected', preparation_error = $4, forge_refusal = NULL, refusal = $5, updated_at = ${getDialect().now()}
           WHERE receipt_id = $1 AND binding_id = $2 AND preparation_owner = $3`,
-        [
-          input.receiptId,
-          input.bindingId,
-          input.ownerId,
-          counted.refused,
-          storedBindingRefusal('start_limit', { limit: counted.limit }),
-        ]
+        [input.receiptId, input.bindingId, input.ownerId, counted.refused, counted.refusal]
       );
       return { status: 'refused', reason: counted.refused };
     }

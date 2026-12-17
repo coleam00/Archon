@@ -25,7 +25,6 @@ import { inputInvalidRefusalSchema, operationOver, refusalSet } from './operatio
 import { operatorDeclarations } from './operator-declarations';
 import { itemActor } from './item-act';
 import { notPermittedRefusalSchema, type RunActor } from './run-authorization';
-import { itemEndBlockerSchema } from '@archon/workflows/schemas/item-end';
 import type { StartReceiptInspection } from '@archon/workflows/resource-start-store';
 import { readStartBack } from './start-read-back';
 import { snapshotNote, type TriggerRetryDeps } from './trigger-retry';
@@ -62,14 +61,6 @@ export const triggerRetryRefusalSchema = z.discriminatedUnion('code', [
    * another limit: a grant raises only the limit the start was refused at.
    */
   z.object({ code: z.literal('not_grantable'), message: z.string() }),
-  /**
-   * A grant was asked while the item is not stopped: `blocker` is what is active or waiting on
-   * it (a live run, a queued start of a step, an open ask or wait), as an end is refused on.
-   * Nothing was written.
-   */
-  z.object({ code: z.literal('item_active'), message: z.string(), blocker: itemEndBlockerSchema }),
-  /** A grant was asked while an end holds on the item (`endId`). Nothing was written. */
-  z.object({ code: z.literal('item_ended'), message: z.string(), endId: z.string() }),
   /**
    * The retry was written and refused again, with the current reason. `receiptId` is the
    * retry's receipt, linked to the refused one; retry that one once the cause is fixed.
@@ -117,8 +108,6 @@ export const triggerRetryRefusals = refusalSet({
     binding_required: 'invalid',
     not_retryable: 'conflict',
     not_grantable: 'conflict',
-    item_active: 'conflict',
-    item_ended: 'conflict',
     refused_again: 'conflict',
     unknown_ref: 'unknown',
     not_incomplete: 'conflict',
@@ -131,7 +120,7 @@ export const triggerRetryRefusals = refusalSet({
     unknown: 'No receipt has this id, or the ref names no stopped item',
     forbidden: 'Only the operator side or an admin may retry a refused start',
     conflict:
-      'The binding was not refused, cannot be retried, was not refused at its start limit or its item is not stopped when a grant was asked, or its retry was refused again with the current reason; or the hand-off is complete or none of its files can be handed on yet',
+      'The binding was not refused, cannot be retried, was not refused at its start limit when a grant was asked, or its retry was refused again with the current reason; or the hand-off is complete or none of its files can be handed on yet',
     invalid: 'The request does not name one refused start or one stopped item',
   },
 });
@@ -235,8 +224,6 @@ const triggerRetry = operation(operatorDeclarations.triggerRetry, {
       'binding_required',
       'not_retryable',
       'not_grantable',
-      'item_active',
-      'item_ended',
       'refused_again',
       'unknown_ref',
       'not_incomplete',
@@ -259,10 +246,6 @@ const triggerRetry = operation(operatorDeclarations.triggerRetry, {
         return refuse({ code: result.kind, message: result.message });
       case 'binding_required':
         return refuse({ code: result.kind, message: result.message, refused: result.refused });
-      case 'item_active':
-        return refuse({ code: result.kind, message: result.message, blocker: result.blocker });
-      case 'item_ended':
-        return refuse({ code: result.kind, message: result.message, endId: result.endId });
       case 'retried': {
         // The retry's start, as its receipt reads once the surface started it.
         const {

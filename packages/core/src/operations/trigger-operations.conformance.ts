@@ -338,42 +338,80 @@ export function triggerConformance(host: ConformanceHost): void {
       });
     });
 
-    test('a grant is refused, writing nothing, while its item is not stopped', async () => {
-      // A live step on the item.
-      const live = await refusedAtLimit(`grant-${crypto.randomUUID()}`);
-      const item = (await host.store.getItem(live.itemId))?.key ?? '';
-      const run = await host.store.createWorkflowRun({
+    /**
+     * Grant the refusal `refusedId`, then prepare the granted start as its host would: admission
+     * refuses it with a reason containing `blocker`, and it is neither run nor counted.
+     */
+    async function grantRefusedAtAdmission(
+      refusedId: string,
+      itemId: string,
+      blocker: string
+    ): Promise<void> {
+      const granted = await grant({ receipt: refusedId });
+      if (!granted.ok) throw new Error(granted.refusal.message);
+      const { receiptId } = granted.result as { receiptId: string };
+      expect(await prepare(receiptId)).toEqual({
+        status: 'refused',
+        reason: expect.stringContaining(blocker),
+      });
+      expect((await host.store.getStartReceipt(receiptId))?.bindings[0]).toMatchObject({
+        status: 'rejected',
+        refusal: { reason: 'item_not_stopped' },
+        requestStatus: null,
+      });
+      expect((await host.store.readItemStartLimits(itemId)).limits[0]).toMatchObject({
+        granted: 0,
+        used: 1,
+      });
+    }
+
+    const stepOn = async (itemId: string) =>
+      host.store.createWorkflowRun({
         workflow_name: 'build',
         user_message: '',
         codebase_id: host.codebaseId,
-        item_key: item,
+        item_key: (await host.store.getItem(itemId))?.key ?? '',
       });
+
+    test('admission refuses a granted start while its item is not stopped on the refusal it retries', async () => {
+      // A live step on the item.
+      const live = await refusedAtLimit(`grant-${crypto.randomUUID()}`);
+      const run = await stepOn(live.itemId);
       await host.store.claimPendingWorkflowRun(run.id);
-      expect(await grant({ receipt: live.refusedId })).toEqual(
-        refused('item_active', { blocker: { kind: 'run', runId: run.id, status: 'running' } })
-      );
+      await grantRefusedAtAdmission(live.refusedId, live.itemId, `Run ${run.id} on item`);
       await host.store.failWorkflowRun(run.id, 'failed');
 
-      // A start of a step queued on the item, behind a run on another item.
-      const queued = await refusedAtLimit(`grant-${crypto.randomUUID()}`);
-      const resource = `grant-${crypto.randomUUID()}`;
-      const holder = await bindingStart(`grant-${crypto.randomUUID()}`, { resource });
-      const waiting = await bindingStart((await host.store.getItem(queued.itemId))?.key ?? '', {
-        resource,
+      // Another start on the item that waits for preparation, as a hand start held does.
+      const waiting = await refusedAtLimit(`grant-${crypto.randomUUID()}`);
+      const other = receipt();
+      await host.store.acceptStartReceipt({
+        receipt: { ...other, itemKey: (await host.store.getItem(waiting.itemId))?.key ?? '' },
+        outcome: 'matched',
+        bindings: [
+          {
+            bindingId: 'hand',
+            bindingRevision: null,
+            hostId: 'elsewhere',
+            runAsUserId: 'operator',
+            resource: 'pool',
+            capacity: 1,
+            overlap: 'queue',
+            launch: {
+              cwd: host.home,
+              workflowName: 'build',
+              inputs: {},
+              isolation: { kind: 'in-place' },
+            },
+          },
+        ],
       });
-      if (holder.disposition?.status !== 'admitted' || waiting.disposition?.status !== 'queued')
-        throw new Error('the start was not queued');
-      expect(await grant({ receipt: queued.refusedId })).toEqual(
-        refused('item_active', {
-          blocker: { kind: 'queued_start', requestId: waiting.disposition.requestId },
-        })
-      );
-      await host.store.cancelWorkflowRun(holder.disposition.runId);
-      await host.store.withdrawQueuedResourceStart(waiting.disposition.requestId);
+      await grantRefusedAtAdmission(waiting.refusedId, waiting.itemId, 'waits for preparation');
 
-      // An end that holds on the item.
+      // An end recorded after the grant was written and before its host prepared it.
       const ended = await refusedAtLimit(`grant-${crypto.randomUUID()}`);
-      const end = await host.store.recordItemEnd({
+      const granted = await grant({ receipt: ended.refusedId });
+      if (!granted.ok) throw new Error(granted.refusal.message);
+      await host.store.recordItemEnd({
         itemId: ended.itemId,
         key: (await host.store.getItem(ended.itemId))?.key ?? '',
         reason: 'Done here.',
@@ -381,18 +419,32 @@ export function triggerConformance(host: ConformanceHost): void {
         by: null,
         fromRun: null,
       });
-      expect(await grant({ receipt: ended.refusedId })).toEqual(
-        refused('item_ended', { endId: end.id })
-      );
+      const { receiptId } = granted.result as { receiptId: string };
+      expect(await prepare(receiptId)).toEqual({
+        status: 'refused',
+        reason: expect.stringContaining('is ended'),
+      });
+      expect(await host.store.getHoldingItemEnd(ended.itemId)).toMatchObject({
+        reason: 'Done here.',
+      });
 
-      // Nothing was written: once the item stops again, the first grant is no replay.
-      const ok = await grant({ receipt: live.refusedId });
-      expect(ok).toMatchObject({ ok: true, result: { replay: false } });
+      // A step that ran on the item since the refusal, as a plain retry or a hand start does.
+      const moved = await refusedAtLimit(`grant-${crypto.randomUUID()}`);
+      const { getDatabase } = await import('../db/connection');
+      // SQLite records seconds; the refusal is put a minute back, so the step is after it.
+      await getDatabase().query(
+        "UPDATE remote_agent_start_receipt_bindings SET updated_at = datetime(updated_at, '-1 minute') WHERE receipt_id = $1",
+        [moved.refusedId]
+      );
+      const step = await stepOn(moved.itemId);
+      await host.store.claimPendingWorkflowRun(step.id);
+      await host.store.completeWorkflowRun(step.id, { duration_ms: 1 });
+      await grantRefusedAtAdmission(moved.refusedId, moved.itemId, 'A step started on item');
     });
 
     // Who may grant is fixed here, not read from the declaration: only the operator or an admin.
     if (host.signsIn)
-      test('a signed-in member may not grant, and nothing is written', async () => {
+      test('a signed-in member may not grant and nothing is written; a signed-in admin grants as itself', async () => {
         const { signedIn } = await import('./operator-permissions.conformance');
         const { refusedId } = await refusedAtLimit(`grant-${crypto.randomUUID()}`);
         expect(
@@ -401,9 +453,17 @@ export function triggerConformance(host: ConformanceHost): void {
             grant: true,
           })
         ).toEqual(refused('not_permitted'));
-        expect(await grant({ receipt: refusedId })).toMatchObject({
+        // A signed-in admin grants it: nothing was written before, and the admin is the granter.
+        const admin = await signedIn(host, 'admin');
+        const user = await host.users.findUserByPlatformIdentity('web', admin);
+        expect(
+          await host.callAs(admin, 'triggerRetry', { receipt: refusedId, grant: true })
+        ).toEqual({
           ok: true,
-          result: { replay: false },
+          result: expect.objectContaining({
+            replay: false,
+            granted: { limit: 'rounds', by: user?.id },
+          }),
         });
       });
 

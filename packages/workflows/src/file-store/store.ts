@@ -448,8 +448,6 @@ export async function createFileWorkflowStore(
     },
     // An end belongs to an item: none holds here, and none can be recorded.
     getHoldingItemEnd: async () => null,
-    // The file store keeps no items, so nothing on one is active.
-    getItemBlocker: async () => null,
     recordItemEnd: async () => {
       throw new FileStoreUnsupportedError('items');
     },

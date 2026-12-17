@@ -339,8 +339,11 @@ async function triggerFire(
     inherited: () => inheritedItemKey(host, sourceActor, config.binding.launch.cwd),
   });
   const priority = await firePriority(host, options, recorded, itemKey, config.binding.launch.cwd);
+  // A fire answers no ask, so it grants nothing: only the answer that settles an asks-settled
+  // binding's asks, or an operator's granted retry, raises a limit.
+  const { grants: _grants, ...fired } = config.binding;
   const binding = {
-    ...config.binding,
+    ...fired,
     ...(eventInputs !== undefined ? { eventInputs } : {}),
     ...(startOverrides === undefined ? {} : { startOverrides }),
     bindingRevision: triggerRevision(config),

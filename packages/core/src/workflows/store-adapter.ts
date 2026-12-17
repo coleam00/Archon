@@ -365,7 +365,6 @@ export function createWorkflowStore(): IWorkflowStore {
     recordItemRuling: itemRulingsDb.recordItemRuling,
     withdrawItemRuling: itemRulingsDb.withdrawItemRuling,
     getHoldingItemEnd: itemEndsDb.getHoldingItemEnd,
-    getItemBlocker: itemEndsDb.getItemBlocker,
     recordItemEnd: itemEndsDb.recordItemEnd,
     listItemsInWindow: itemsDb.listItemsInWindow,
     listProjectItems: itemsDb.listProjectItems,

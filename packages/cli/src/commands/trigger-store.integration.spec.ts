@@ -707,6 +707,38 @@ test('fire exits 0 naming the owner when another process holds preparation past 
   }
 });
 
+test('a fire of an asks-settled file grants nothing: only its answer raises a limit', async () => {
+  const { host, configPath, restore } = await fireFixture();
+  const file = JSON.parse(await readFile(configPath, 'utf8')) as Record<string, unknown> & {
+    binding: Record<string, unknown>;
+  };
+  const { schedule: _schedule, ...rest } = file;
+  await writeFile(
+    configPath,
+    JSON.stringify({
+      ...rest,
+      binding: { ...file.binding, grants: 'build-rounds' },
+      on: { asksSettled: { workflowName: 'plan', settled: 'answered' } },
+    })
+  );
+  try {
+    const { printed } = await captureFire(() =>
+      triggerCommand(
+        host,
+        'fire',
+        [],
+        { binding: configPath },
+        { dispatch: noDispatch, env: NO_RUN }
+      )
+    );
+    const intent = (await host.deps.store.getStartReceipt(printed.id))?.bindings[0]?.intent;
+    expect(intent?.launch.workflowName).toBe('portable');
+    expect(intent?.grants).toBeUndefined();
+  } finally {
+    restore();
+  }
+});
+
 test("fire fails when another process's preparation of its binding fails", async () => {
   const { host, configPath, restore } = await fireFixture();
   const store = host.deps.store;

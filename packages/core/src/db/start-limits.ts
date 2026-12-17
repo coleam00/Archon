@@ -13,7 +13,6 @@
  * cleanup cannot undo a reset. An item with neither a limit nor a grant has nothing to
  * reset: every limited start on it comes after.
  */
-import type { StoppedLimit } from '@archon/workflows/schemas/run-metadata';
 import { z } from 'zod';
 import type { ItemStartLimits } from '@archon/workflows/resource-start-store';
 import type {
@@ -31,6 +30,12 @@ import {
 } from '@archon/workflows/start-limit';
 import { getDatabase, getDialect } from './connection';
 import { recordRefusedStartStop } from './item-stops';
+import { blockerOf, holdingItemEnd } from './item-ends';
+import { listUnpreparedStarts } from './install-hold';
+import { itemRanSince } from './refused-starts';
+import { blockerSubject } from '@archon/workflows/schemas/item-end';
+import { storedBindingRefusal } from '@archon/workflows/schemas/binding-refusal';
+import { retryCommand } from '@archon/workflows/trigger-commands';
 import { lockAdmission, type TransactionQuery as Query } from './resource-slots';
 import { toIsoTimestamp } from './timestamps';
 
@@ -198,22 +203,30 @@ function startLimitRow(row: StartLimitRequestRow): StartLimitRow {
  * refused: the count is per item, and letting it through would start it without a limit.
  * A grant on no item raises nothing. A start an operator granted (`grantedBy`, by
  * `archon trigger retry --grant`) raises the limit it counts under by the one start it makes,
- * so it is admitted at the limit and counts as one more granted and one more used; a grant its
- * binding declares (`grants`) never lifts that binding's own cap. A start refused at its limit
- * may stop its item (`recordRefusedStartStop`). `start` names the receipt, the binding and the
- * start's stored intent.
+ * so it is admitted at the limit and counts as one more granted and one more used, while the
+ * item is still stopped on the refusal it retries (`grantUnanswered`); a grant its binding
+ * declares (`grants`) never lifts that binding's own cap. A start refused at its limit may stop
+ * its item (`recordRefusedStartStop`). `start` names the receipt, the binding and the start's
+ * stored intent. A refusal carries what the binding row stores as its `refusal`.
  */
 export async function countStartLimits(
   query: Query,
   item: { id: string; key: string } | null,
   start: { receiptId: string; bindingId: string; persisted: ResourceStartBindingIntent }
-): Promise<StartLimitColumns | { refused: string; limit?: StoppedLimit }> {
+): Promise<StartLimitColumns | { refused: string; refusal: string }> {
   const { limit, grants, grantedBy } = start.persisted;
   const grantsLimit = item === null ? null : (grants ?? null);
   if (limit === undefined) return { startLimit: null, grantsLimit, grantedBy: null };
   if (item === null)
     return {
       refused: `Start limit '${limit.name}' counts starts per item, and this start names no item.`,
+      refusal: storedBindingRefusal('start_limit'),
+    };
+  const unanswered = grantedBy === undefined ? null : await grantUnanswered(query, item, start);
+  if (unanswered !== null)
+    return {
+      refused: `${unanswered}, so the item is no longer stopped on the refusal this start was granted past; nothing was granted. Once the item stops there again, start it again with its grant: ${retryCommand({ receipt: start.receiptId, binding: start.bindingId })}`,
+      refusal: storedBindingRefusal('item_not_stopped'),
     };
   const rows = (await query<StartLimitRequestRow>(startLimitRowsSql(), [item.id])).rows.map(
     startLimitRow
@@ -242,10 +255,47 @@ export async function countStartLimits(
         receipt: start.receiptId,
         binding: bindingId,
       }),
-      limit: stop,
+      refusal: storedBindingRefusal('start_limit', { limit: stop }),
     };
   }
   return { startLimit: JSON.stringify(limit), grantsLimit, grantedBy: grantedBy ?? null };
+}
+
+/**
+ * Why an operator's grant no longer answers the stop of the item it was given on, or null
+ * while it does. A grant answers a stopped item, so it is judged as the start would run, in the
+ * admitting transaction: an end that holds (`holdingItemEnd`); work on the item that is active
+ * or waiting, as an end is refused on (`blockerOf`); another start on the item waiting for
+ * preparation (`listUnpreparedStarts`, by item key); or a step started on the item since the
+ * refusal the start retries (`itemRanSince`), such as a plain retry or a hand start that ran.
+ */
+async function grantUnanswered(
+  query: Query,
+  item: { id: string; key: string },
+  start: { receiptId: string; bindingId: string }
+): Promise<string | null> {
+  const end = await holdingItemEnd(query, item.id);
+  if (end !== null && !('type' in end)) return `Item '${item.key}' is ended ('${end.reason}')`;
+  const blocker = await blockerOf(query, item.id);
+  if (blocker !== null) return blockerSubject(item.key, blocker);
+  const waiting = (await listUnpreparedStarts(item.key, query)).find(
+    other => other.receiptId !== start.receiptId || other.bindingId !== start.bindingId
+  );
+  if (waiting !== undefined)
+    return `The start of ${waiting.workflow ?? 'a workflow'} on item ${item.key} (receipt ${waiting.receiptId}) waits for preparation`;
+  const retried = await query<{ retries_receipt_id: string | null }>(
+    'SELECT retries_receipt_id FROM remote_agent_start_receipts WHERE id = $1',
+    [start.receiptId]
+  );
+  const refused = retried.rows[0]?.retries_receipt_id ?? null;
+  const ran =
+    refused !== null &&
+    (await itemRanSince(
+      item.id,
+      { receiptId: String(refused), bindingId: start.bindingId },
+      query
+    ));
+  return ran ? `A step started on item ${item.key} after the start it grants was refused` : null;
 }
 
 /** See `IResourceStartStore.readItemStartLimits`. Each limit stands by its latest recorded spec. */

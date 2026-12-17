@@ -106,7 +106,12 @@ export const storedBindingRefusalSchema = bindingRefusalSchema.extend({
 export const refusalCauseSchema = z.object({ runId: z.string(), workflow: z.string() });
 export type RefusalCause = z.infer<typeof refusalCauseSchema>;
 /** The codes this binary writes into `BindingRefusal.reason`. */
-export type BindingRefusalReason = StartRefusalReason | 'start_limit' | 'rejected_by_source';
+export type BindingRefusalReason =
+  | StartRefusalReason
+  | 'start_limit'
+  | 'rejected_by_source'
+  /** An operator-granted start whose item was no longer stopped on the refusal it retries. */
+  | 'item_not_stopped';
 
 /**
  * Whether a refusal with this reason was made after the start was recorded. A refusal made

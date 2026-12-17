@@ -142,7 +142,10 @@ function storedPreparer(stored: unknown): ProcessOwner | null {
  * checkout, which `store-adapter` resolves to the item's project, and its cause. Its role is
  * `unprepared` (`item-step.ts`): nothing records one before preparation.
  */
-export async function listUnpreparedStarts(itemKey: string): Promise<
+export async function listUnpreparedStarts(
+  itemKey: string,
+  query: TransactionQuery = (sql, params) => getDatabase().query(sql, params)
+): Promise<
   {
     receiptId: string;
     bindingId: string;
@@ -152,7 +155,7 @@ export async function listUnpreparedStarts(itemKey: string): Promise<
     cause: ReturnType<typeof storedStartCause>;
   }[]
 > {
-  const rows = await getDatabase().query<{
+  const rows = await query<{
     receipt_id: string;
     binding_id: string;
     intent: unknown;

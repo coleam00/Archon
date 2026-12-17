@@ -160,6 +160,7 @@ const REFUSAL_REASONS: Record<BindingRefusalReason, string> = {
   launch_preparation_failed: 'preparing its launch failed',
   start_limit: 'it reached its start limit',
   rejected_by_source: 'the event was rejected before a start was recorded',
+  item_not_stopped: 'its grant no longer answered the item: it was not stopped on that refusal',
 };
 
 /**

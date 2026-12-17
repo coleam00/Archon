@@ -11,9 +11,9 @@
  * its refusal.
  *
  * A granted retry (`--grant`) is the operator's way past a used start limit: on a start
- * refused at its limit, while its item is still stopped, the rebuilt start records who granted
- * it (`grantedBy`), so admission admits it as one more granted and one more used start of the
- * limit it counts under (`countStartLimits`).
+ * refused at its limit, the rebuilt start records who granted it (`grantedBy`), so admission
+ * admits it as one more granted and one more used start of the limit it counts under, while
+ * the item is still stopped on that refusal (`countStartLimits`).
  */
 import { createHash, randomUUID } from 'node:crypto';
 import type {
@@ -23,8 +23,6 @@ import type {
 import { refusalRouteLine } from '@archon/workflows/attention-text';
 import { retryCommand } from '@archon/workflows/trigger-commands';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
-import { readHoldingItemEnd } from '@archon/workflows/item-end';
-import { blockerSubject, type ItemEndBlocker } from '@archon/workflows/schemas/item-end';
 import type { WorkflowHost } from './host-store';
 import {
   asksCheckoutMetadata,
@@ -75,9 +73,7 @@ export type RetryRefusedStartResult =
   | { kind: 'not_refused'; message: string }
   | { kind: 'binding_required'; refused: string[]; message: string }
   | { kind: 'not_retryable'; message: string }
-  | { kind: 'not_grantable'; message: string }
-  | { kind: 'item_active'; message: string; blocker: ItemEndBlocker }
-  | { kind: 'item_ended'; message: string; endId: string };
+  | { kind: 'not_grantable'; message: string };
 
 type NotRetried = Exclude<RetryRefusedStartResult, { kind: 'retried' }>;
 
@@ -106,13 +102,7 @@ export async function retryRefusedStart(
   // A linked start refused on the ended run's item records the item it was for here.
   const { itemKey: named, ...intent } = binding.intent;
   const itemKey = named ?? receipt.itemKey;
-  const granting = await grantOf(
-    host,
-    receipt,
-    binding,
-    { cwd: intent.launch.cwd, itemKey },
-    grant
-  );
+  const granting = await grantOf(host, receipt, binding, grant);
   if ('kind' in granting) return granting;
   // The same cause, so the stop, the rebuild and the item read it as the refused start's.
   const retry = retryReceipt(
@@ -180,32 +170,30 @@ export async function retryRefusedStart(
   );
 }
 
-type NotGranted = Extract<NotRetried, { kind: 'not_grantable' | 'item_active' | 'item_ended' }>;
-
 /**
  * What a retry of `binding` carries: nothing without `grant`. With it, who granted the start
  * past the limit it was refused at (`grantedBy`), and the retry's once-key. Refused for a
- * refusal a grant does not get past (`refusalGrantable`), and while the item is not stopped
- * (`itemNotStopped`). The key is the first refusal of the `retries` chain this one belongs
- * to: the refusal and the plain retries refused again after it are one stopped start, so it is
- * granted once, however often or from whichever of its receipts. An earlier plain retry, keyed
- * without `grant`, does not shadow it.
+ * refusal a grant does not get past (`refusalGrantable`). Whether the item is still stopped on
+ * the refusal is admission's to judge, when the start would run (`countStartLimits`). The key
+ * is the first refusal of the `retries` chain this one belongs to: the refusal and the plain
+ * retries refused again after it are one stopped start, so it is granted once, however often
+ * or from whichever of its receipts. An earlier plain retry, keyed without `grant`, does not
+ * shadow it.
  */
 async function grantOf(
   host: Pick<WorkflowHost, 'deps' | 'records'>,
   receipt: StartReceiptInspection,
   binding: Pick<StartBindingInspection, 'bindingId' | 'refusal'>,
-  { cwd, itemKey }: { cwd: string; itemKey: string | null },
   grant: { by: string } | undefined
-): Promise<{ grant?: { grantedBy: string }; key?: string[] } | NotGranted> {
+): Promise<
+  { grant?: { grantedBy: string }; key?: string[] } | Extract<NotRetried, { kind: 'not_grantable' }>
+> {
   if (grant === undefined) return {};
-  if (!refusalGrantable(binding.refusal) || itemKey === null)
+  if (!refusalGrantable(binding.refusal))
     return {
       kind: 'not_grantable',
       message: `Binding ${binding.bindingId} of receipt ${receipt.id} was refused for '${binding.refusal?.reason ?? 'no recorded reason'}', not at a start limit on an item; a grant raises only the start limit a start was refused at. Fix the cause, then retry it without a grant (on the CLI: \`${retryCommand({ receipt: receipt.id, binding: binding.bindingId })}\`).`,
     };
-  const active = await itemNotStopped(host, cwd, itemKey);
-  if (active !== null) return active;
   let first = receipt;
   for (let parent = first.retries; parent !== null; parent = first.retries) {
     const read = await host.deps.store.getStartReceipt(parent);
@@ -213,41 +201,6 @@ async function grantOf(
     first = read;
   }
   return { grant: { grantedBy: grant.by }, key: [first.id, binding.bindingId, 'grant'] };
-}
-
-/**
- * Why item `itemKey` is not stopped, or null when it is: a grant answers a stopped item, so it
- * is refused while an end holds on it (`readHoldingItemEnd`) or while anything on it is active
- * or waiting (`getItemBlocker`, what an end refuses on too). Read before anything is written;
- * admission still judges the start as any other.
- */
-async function itemNotStopped(
-  host: Pick<WorkflowHost, 'deps' | 'records'>,
-  cwd: string,
-  itemKey: string
-): Promise<NotGranted | null> {
-  const { store } = host.deps;
-  const projectKey = await rebuildReads(host).projectKeyOf(cwd);
-  const found = projectKey === null ? null : await store.getItemRuns(projectKey, itemKey);
-  if (found === null)
-    return {
-      kind: 'not_grantable',
-      message: `Item '${itemKey}' of the refused start is not found in a registered project, so whether it is still stopped cannot be read; nothing was granted.`,
-    };
-  const end = await readHoldingItemEnd(store, found.item.id);
-  if (end !== null && !('type' in end))
-    return {
-      kind: 'item_ended',
-      endId: end.id,
-      message: `Item '${itemKey}' is ended ('${end.reason}'), and a grant answers a stopped item; nothing was granted.`,
-    };
-  const blocker = await store.getItemBlocker(found.item.id);
-  if (blocker === null) return null;
-  return {
-    kind: 'item_active',
-    blocker,
-    message: `${blockerSubject(itemKey, blocker)}, so the item is not stopped and a grant has nothing to answer; nothing was granted.`,
-  };
 }
 
 /** Why a refusal that recorded no start cannot be retried: what it said, and what starts it. */

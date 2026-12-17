@@ -186,10 +186,11 @@ async function laterStepStarts(): Promise<Set<string>> {
  */
 export async function itemRanSince(
   itemId: string,
-  start: Pick<StoredRefusedStart, 'receiptId' | 'bindingId'>
+  start: Pick<StoredRefusedStart, 'receiptId' | 'bindingId'>,
+  query: TransactionQuery = (sql, params) => getDatabase().query(sql, params)
 ): Promise<boolean> {
   const receiptOf = getDialect().jsonText('w.metadata', `${RESOURCE_START_METADATA_KEY}.receiptId`);
-  const result = await getDatabase().query(
+  const result = await query(
     `SELECT 1 FROM remote_agent_workflow_runs w
       WHERE w.item_id = $1 AND w.parent_run_id IS NULL AND ${stepRun('w')}
         AND w.started_at > (SELECT b.updated_at FROM remote_agent_start_receipt_bindings b
