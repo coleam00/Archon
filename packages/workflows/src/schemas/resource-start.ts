@@ -368,7 +368,7 @@ export type BindingWake = z.infer<typeof bindingWakeSchema>;
  * withdrawn start does not. Every file of one pack binding shares the name, so they share
  * one count. When a run of `resetOn` completes on the item the count starts again; without
  * it the count never resets by itself. An asks-settled binding that `grants` the name
- * allows one more start on that item each time it starts.
+ * allows one more start on that item each time it starts, as `trigger retry --grant` does.
  */
 export const startLimitSchema = z
   .object({
@@ -467,11 +467,12 @@ export const resourceStartBindingIntentSchema = z
      */
     limit: startLimitSchema.optional(),
     /**
-     * The name of a `limit` this binding's start raises by one on its item, once the start
-     * is admitted. Only an asks-settled binding grants: the answer that settles the asks is
-     * how an operator allows one more round. Kept out of the `intent` column like `limit`.
+     * A `limit` this start raises by one on its item once admitted. Only an operator grants: by
+     * an asks-settled binding's answer, or by `trigger retry --grant` on the start's own limit,
+     * which records `grantedBy` (`recordedActorName`). Both kept out of the `intent` column.
      */
     grants: z.string().min(1).optional(),
+    grantedBy: z.string().min(1).optional(),
     ...startOverridesField,
   })
   .strict();
@@ -756,6 +757,7 @@ const triggerConfigShape = {
     wake: true,
     // A binding file cannot choose the config and models of its starts.
     startOverrides: true,
+    grantedBy: true,
   }),
   item: itemMappingSchema.optional(),
   schedule: z

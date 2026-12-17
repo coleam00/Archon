@@ -13,9 +13,12 @@
  *
  * Queued and admitted starts count; a queued start is a start already promised, and the
  * queue admits it later without asking again. A grant counts once its start is admitted.
+ * A start that grants its own limit (an operator's `archon trigger retry --grant`) is
+ * admitted even when none is left: it raises the allowance by the one start it makes.
  */
 import { z } from 'zod';
 import { startLimitSchema, type StartLimit } from './schemas/resource-start';
+import { retryCommand } from './trigger-commands';
 
 /**
  * The limit a start request counted under, as stored. More than one binary version reads
@@ -142,12 +145,20 @@ export async function withLimitBindings(
   }));
 }
 
-/** Why admission refused a start at its limit, written where `trigger inspect` shows it. */
-export function startLimitRefusal(standing: StartLimitStanding, itemKey: string): string {
+/**
+ * Why admission refused a start at its limit, written where `trigger inspect` shows it, with
+ * both ways past it: an operator's granted retry of this start (`refused`), or an
+ * asks-settled binding that grants the limit.
+ */
+export function startLimitRefusal(
+  standing: StartLimitStanding,
+  itemKey: string,
+  refused: { receipt: string; binding: string }
+): string {
   const allowed = standing.starts + standing.granted;
   const since =
     standing.since === null
       ? ''
       : ` since '${standing.resetOn ?? 'the reset'}' last completed at ${standing.since}`;
-  return `Start limit '${standing.name}' reached on item '${itemKey}': ${String(standing.used)} of ${String(allowed)} starts used${since}. An asks-settled binding that grants '${standing.name}' allows one more.`;
+  return `Start limit '${standing.name}' reached on item '${itemKey}': ${String(standing.used)} of ${String(allowed)} starts used${since}. One more start: ${retryCommand({ ...refused, grant: true })}, recorded as your grant; an asks-settled binding that grants '${standing.name}' allows one too.`;
 }

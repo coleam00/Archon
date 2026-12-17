@@ -19,6 +19,11 @@ export const triggerDeclarations = declareOperations({
           value: '<binding-id>',
           description: 'The refused binding to start again; required when several were refused',
         },
+        grant: {
+          kind: 'boolean',
+          description:
+            'Allow one more start past the start limit it was refused at, recorded as granted by you; only for a start refused at its limit',
+        },
         ref: {
           kind: 'string',
           value: '<stopped-ref>',

@@ -9,6 +9,10 @@
  * trigger file, so after a fix to its binding, firing the binding runs the current one. A
  * retry writes a new receipt linked to the refused one (`retries`); the refused receipt keeps
  * its refusal.
+ *
+ * A granted retry (`--grant`) is the operator's way past a used start limit: on a start
+ * refused at its limit, the rebuilt start `grants` that limit and records who granted it, so
+ * admission admits it as one more granted and one more used start (`countStartLimits`).
  */
 import { createHash, randomUUID } from 'node:crypto';
 import type {
@@ -30,6 +34,7 @@ import {
   withCheckoutFrom,
 } from '@archon/workflows/schemas/resource-start';
 import {
+  refusalGrantable,
   refusalRedelivers,
   refusalRoute,
   refusedStartRetryable,
@@ -62,11 +67,14 @@ export type RetryRefusedStartResult =
       bindingRevision: string | null;
       snapshot: boolean;
       acceptance: SourceReceiptAcceptance;
+      /** The limit a granted retry raised, and who granted it; null for a plain retry. */
+      granted: { limit: string; by: string } | null;
     }
   | { kind: 'unknown_receipt'; message: string }
   | { kind: 'not_refused'; message: string }
   | { kind: 'binding_required'; refused: string[]; message: string }
-  | { kind: 'not_retryable'; message: string };
+  | { kind: 'not_retryable'; message: string }
+  | { kind: 'not_grantable'; message: string };
 
 type NotRetried = Exclude<RetryRefusedStartResult, { kind: 'retried' }>;
 
@@ -76,12 +84,16 @@ type NotRetried = Exclude<RetryRefusedStartResult, { kind: 'retried' }>;
  * so a second or concurrent retry of the same start is a replay and one retry prepares at most
  * one start. The new receipt is matched when the start builds now, or refused again with the
  * current reason, which the causing run's stop then shows in place of the old one. Writes
- * nothing when there is nothing to retry.
+ * nothing when there is nothing to retry. With `grant`, the start must have been refused at its
+ * start limit, and it is admitted past that limit as granted by `grant.by`; a granted retry
+ * has its own once-key, so an earlier plain retry of the same refusal does not shadow it and
+ * a second granted retry replays it rather than granting twice.
  */
 export async function retryRefusedStart(
   host: Pick<WorkflowHost, 'deps' | 'records'>,
   receiptId: string,
-  bindingId?: string
+  bindingId?: string,
+  grant?: { by: string }
 ): Promise<RetryRefusedStartResult> {
   const { store } = host.deps;
   const receipt = await store.getStartReceipt(receiptId);
@@ -93,12 +105,19 @@ export async function retryRefusedStart(
     return { kind: 'not_retryable', message: noStartRecorded(receipt.id, binding) };
   // A linked start refused on the ended run's item records the item it was for here.
   const { itemKey: named, ...intent } = binding.intent;
+  const granting = grantOf(receipt.id, binding, binding.intent, grant);
+  if ('kind' in granting) return granting;
   const itemKey = named ?? receipt.itemKey;
   // The same cause, so the stop, the rebuild and the item read it as the refused start's.
-  const retry = retryReceipt(receipt, binding.bindingId, {
-    sourceActor: receipt.sourceActor,
-    ...(itemKey === null ? {} : { itemKey }),
-  });
+  const retry = retryReceipt(
+    receipt,
+    binding.bindingId,
+    { sourceActor: receipt.sourceActor, ...(itemKey === null ? {} : { itemKey }) },
+    granting.grant !== null
+  );
+  // The start this retry makes, granted past its limit when the operator granted it.
+  const matchedStart = (start: ResourceStartBindingIntent) =>
+    matched(retry, { ...start, ...granting.grant });
   const retried = (acceptance: SourceReceiptAcceptance, snapshot: boolean) =>
     store.acceptStartReceipt(acceptance).then(
       (written): RetryRefusedStartResult => ({
@@ -108,11 +127,12 @@ export async function retryRefusedStart(
         bindingRevision: binding.bindingRevision,
         snapshot,
         acceptance,
+        granted: grantIn(acceptance),
       })
     );
   // Not caused by a run: the start as recorded, which admission and preparation judge again.
   if (formOfSource(receipt.sourceActor?.source) === undefined)
-    return retried(matched(retry, intent), true);
+    return retried(matchedStart(intent), true);
   const found = await runStartFile(receipt, binding, intent);
   if ('kind' in found) return found;
   const { file } = found;
@@ -137,7 +157,7 @@ export async function retryRefusedStart(
   // linked item did not hold yet (`link_refused`), or by an Archon that recorded no inputs, it
   // is mapped again from its recorded cause, as the binding would. A start whose inputs mapped
   // to nothing records none either; mapping it again gives nothing again.
-  if (intent.eventInputs !== undefined) return retried(matched(retry, start), false);
+  if (intent.eventInputs !== undefined) return retried(matchedStart(start), false);
   const rebuilt = await rebuildStart(
     file,
     {
@@ -149,10 +169,48 @@ export async function retryRefusedStart(
   );
   return retried(
     'intent' in rebuilt
-      ? matched(retry, rebuilt.intent)
+      ? matchedStart(rebuilt.intent)
       : refusedAcceptance(file, retry, rebuilt.refused),
     false
   );
+}
+
+/** What a granted retry sets on the start it makes: the limit it raises, and who granted it. */
+type StartGrant = Required<Pick<ResourceStartBindingIntent, 'grants' | 'grantedBy'>>;
+
+/**
+ * The grant a retry of `binding` carries: null without `grant`, else the start limit it was
+ * refused at, raised for this one start, and who granted it. Refused for a binding refused for
+ * any other reason, whose cause a grant does not fix, and for a start that already grants
+ * another limit: one start carries one grant.
+ */
+function grantOf(
+  receiptId: string,
+  binding: Pick<StartBindingInspection, 'bindingId' | 'refusal'>,
+  { limit, grants }: ResourceStartBindingIntent,
+  grant: { by: string } | undefined
+): { grant: StartGrant | null } | Extract<NotRetried, { kind: 'not_grantable' }> {
+  if (grant === undefined) return { grant: null };
+  const subject = `Binding ${binding.bindingId} of receipt ${receiptId}`;
+  if (!refusalGrantable(binding.refusal) || limit === undefined)
+    return {
+      kind: 'not_grantable',
+      message: `${subject} was refused for '${binding.refusal?.reason ?? 'no recorded reason'}', not at its start limit; a grant raises only the start limit a start was refused at. Fix the cause, then retry it without a grant (on the CLI: \`${retryCommand({ receipt: receiptId, binding: binding.bindingId })}\`).`,
+    };
+  if (grants !== undefined && grants !== limit.name)
+    return {
+      kind: 'not_grantable',
+      message: `${subject} already grants start limit '${grants}', and one start carries one grant; it cannot also be granted past its own limit '${limit.name}'.`,
+    };
+  return { grant: { grants: limit.name, grantedBy: grant.by } };
+}
+
+/** The grant the retry wrote: none on a plain retry, or one refused again at the hand-off. */
+function grantIn(acceptance: SourceReceiptAcceptance): { limit: string; by: string } | null {
+  const [start] = acceptance.bindings;
+  return start?.grants !== undefined && start.grantedBy !== undefined
+    ? { limit: start.grants, by: start.grantedBy }
+    : null;
 }
 
 /** Why a refusal that recorded no start cannot be retried: what it said, and what starts it. */
@@ -172,19 +230,21 @@ function noStartRecorded(
 function retryReceipt(
   refused: Pick<StartReceiptInspection, 'id' | 'sourceInstanceId'>,
   bindingId: string,
-  from: Pick<SourceReceiptInput, 'sourceActor' | 'itemKey'>
+  from: Pick<SourceReceiptInput, 'sourceActor' | 'itemKey'>,
+  granted = false
 ): SourceReceiptInput {
+  // A granted retry has its own key: a plain retry of the same start, refused again at the
+  // same limit, must not make the granted one replay that refusal.
+  const key = granted ? [refused.id, bindingId, 'grant'] : [refused.id, bindingId];
   return {
     id: randomUUID(),
     sourceInstanceId: refused.sourceInstanceId,
     // The once-key: a retry of the same start replays. The link is `retries`, which is what
     // readers read; this stays an idempotency key, as every source's delivery id is.
-    deliveryId: `${refused.id}:${bindingId}`,
+    deliveryId: key.join(':'),
     // Stable across retries of one start, so a replay never reads as a digest conflict when
     // the checkout read again, or the event mapped again, differs.
-    contentDigest: createHash('sha256')
-      .update(JSON.stringify([refused.id, bindingId]))
-      .digest('hex'),
+    contentDigest: createHash('sha256').update(JSON.stringify(key)).digest('hex'),
     receivedAt: new Date().toISOString(),
     occurredAt: null,
     ...from,

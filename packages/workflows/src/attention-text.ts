@@ -31,6 +31,7 @@ import {
   refusalRecordsStart,
   type RefusalRoute,
   refusalRoute,
+  retryLine,
 } from './schemas/binding-refusal';
 import { describeOperatorPause, operatorPause } from './schemas/operator-pause';
 import type { FileSettingRefusal } from './schemas/pack-settings';
@@ -170,19 +171,11 @@ export function refusedStartLines(refused: readonly StoppedRefusal[]): string[] 
     `the start of ${start.workflow} (binding ${start.bindingId}) was refused before launch at ${start.refusedAt}: ${refusalReasonText(start)}`,
     ...refusalFixLines(start),
     // Every stopped refusal recorded its start unless it was made while mapping its inputs.
-    ...(refusalRecordsStart(start.reason) ? [retryLine(start.receiptId, start.bindingId)] : []),
+    ...(refusalRecordsStart(start.reason)
+      ? [retryLine(start.receiptId, start.bindingId, start)]
+      : []),
     `see the refusal: archon trigger inspect ${start.receiptId}`,
   ]);
-}
-
-/**
- * The offer to retry a refused start, for one whose start was recorded
- * (`refusedStartRetryable`): every surface that offers it says this, and none claims more.
- * Whether a run-caused start's trigger file is unchanged is the retry's to check, so the
- * offer names that condition rather than asserting it.
- */
-export function retryLine(receiptId: string, bindingId: string | undefined): string {
-  return `once that is fixed, start it again from its recorded start: ${retryCommand({ receipt: receiptId, ...(bindingId === undefined ? {} : { binding: bindingId }) })} (a start a run caused starts again only while its trigger file is unchanged since the refusal)`;
 }
 
 /**
@@ -284,6 +277,11 @@ const ended = (workflow: string, outcome: string | null): string =>
 type StoppedItem = Extract<AttentionQueueItem, { kind: 'stopped' }>;
 
 /** A stop's start refused at its limit, and how many starts the limit has had. */
+/** The way past a limit whose stop named no receipt (an older binary recorded it). */
+function limitByHandLine(limit: NonNullable<StoppedItem['limit']>): string {
+  return `one more start: an asks-settled binding that grants '${limit.name}', or a start of ${limit.workflow} by hand`;
+}
+
 function limitText(limit: NonNullable<StoppedItem['limit']>): string {
   return `its start of ${limit.workflow} was refused at start limit '${limit.name}': ${String(limit.used)} of ${String(limit.starts + limit.granted)} starts used`;
 }
@@ -321,10 +319,11 @@ function stopCauseLines(item: StoppedItem): string[] {
   if (limit !== undefined)
     return [
       `${ended(workflow, outcome)}; ${limitText(limit)}`,
-      `one more start: an asks-settled binding that grants '${limit.name}', or a start of ${limit.workflow} by hand`,
       // Only a start a run caused is refused onto its stop, so retry accepts every one; a
       // stop recorded before the limit named its receipt has none to name.
-      ...(limit.receiptId === undefined ? [] : [retryLine(limit.receiptId, limit.bindingId)]),
+      limit.receiptId === undefined
+        ? limitByHandLine(limit)
+        : retryLine(limit.receiptId, limit.bindingId, { reason: 'start_limit', limit }),
     ];
   // A refused start says only what was refused: others the end caused may have started.
   if (refused !== undefined)
@@ -658,7 +657,6 @@ function refusedStartItemLines(
     limit !== undefined
       ? [
           `${what} at start limit '${limit.name}': ${String(limit.used)} of ${String(limit.starts + limit.granted)} starts used`,
-          `one more start: an asks-settled binding that grants '${limit.name}', or a start of ${limit.workflow} by hand`,
         ]
       : [`${what}: ${bindingRefusalText(item.start)}`];
   const { causedBy } = item.start;
@@ -667,7 +665,7 @@ function refusedStartItemLines(
   lines.push(...refusalFixLines(item.start));
   lines.push(
     item.start.retryable
-      ? retryLine(receiptId, bindingId)
+      ? retryLine(receiptId, bindingId, item.start)
       : `archon trigger retry does not apply: ${refusalRouteLine(refusalRoute(item.start))}`
   );
   // What `listStoredRefusedStarts` clears it on: a step on the item, or this binding

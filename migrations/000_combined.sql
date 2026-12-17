@@ -856,6 +856,9 @@ ALTER TABLE remote_agent_start_receipt_bindings ADD COLUMN IF NOT EXISTS start_o
 -- The pull request a `checkout: pr-head` binding starts on, kept beside `intent` for the
 -- same reason.
 ALTER TABLE remote_agent_start_receipt_bindings ADD COLUMN IF NOT EXISTS checkout_pr TEXT;
+-- Who granted `grants_limit` by `archon trigger retry --grant`; NULL for an asks-settled
+-- binding's grant, whose answer records who. Kept beside `intent` for the same reason.
+ALTER TABLE remote_agent_start_receipt_bindings ADD COLUMN IF NOT EXISTS granted_by TEXT;
 ALTER TABLE remote_agent_resource_start_requests ADD COLUMN IF NOT EXISTS start_limit TEXT;
 ALTER TABLE remote_agent_resource_start_requests ADD COLUMN IF NOT EXISTS grants_limit TEXT;
 

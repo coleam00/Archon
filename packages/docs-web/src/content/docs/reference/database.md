@@ -416,7 +416,7 @@ The tables defined in `migrations/000_combined.sql` are prefixed with `remote_ag
   - Keyed by `(receipt_id, binding_id)`; deleted with the owning receipt
   - Tracks binding revision, host, intent, preparation status, owner, and error
   - `event_input_names` lists which of the intent's inputs came from the source event; preparation passes those only to a workflow that declares them
-  - `start_limit` holds the binding's start limit (JSON) and `grants_limit` the name of the limit it grants; kept beside the intent, which older binaries parse strictly. A start refused at its limit is `rejected` with the reason in `preparation_error`
+  - `start_limit` holds the binding's start limit (JSON), `grants_limit` the name of the limit it grants and `granted_by` who granted it by `archon trigger retry --grant` (null for an asks-settled binding's grant); kept beside the intent, which older binaries parse strictly. An older binary does not count a start's own grant, so it refuses a granted retry it prepares at the limit. A start refused at its limit is `rejected` with the reason in `preparation_error`
 
 - **`remote_agent_resource_slots`** - Keyed resource capacity
   - Stores capacity per `resource_key` for workflow and provider-attempt admission
@@ -570,8 +570,8 @@ because its record stays strict or because an older reader must not act as if it
 absent, goes one of two other ways. Each has a limit:
 
 - **A column of its own**, which the older binary does not read. The intent's
-  `event_input_names`, `checkout_from`, `item_key`, `start_limit` and `grants_limit`
-  columns are built this way, beside an intent older binaries parse strictly. The older
+  `event_input_names`, `checkout_from`, `item_key`, `start_limit`, `grants_limit` and
+  `granted_by` columns are built this way, beside an intent older binaries parse strictly. The older
   binary still reads the row and carries on with its older behaviour, so this fits only a
   field whose absence is acceptable to the older binary. `checkout_pr`, the pull request a
   `checkout: pr-head` binding starts on, is a column too, and is the one exception: an

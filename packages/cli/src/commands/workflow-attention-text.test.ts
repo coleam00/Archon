@@ -420,9 +420,13 @@ test('a refused start names its item, its reason and what moves it on', () => {
   expect(limited).toContain("start limit 'rounds': 1 of 1 starts used");
   // Retry is named exactly when it accepts the receipt, at a limit too.
   expect(limited).not.toContain('archon trigger retry --receipt r-1');
-  expect(lines('start_limit', rounds, true)).toContain(
-    'start it again from its recorded start: archon trigger retry --receipt r-1 --binding build'
+  // At its limit, the retry offered is the operator's grant, not a fix and retry or a hand start.
+  const grantable = lines('start_limit', rounds, true);
+  expect(grantable).toContain(
+    "one more start: archon trigger retry --receipt r-1 --binding build --grant (recorded as your grant; an asks-settled binding that grants 'rounds' allows one too"
   );
+  expect(grantable).not.toContain('by hand');
+  expect(grantable).not.toContain('once that is fixed');
   // A code a newer binary wrote reads as it is.
   expect(lines('a_newer_code')).toContain('a_newer_code');
   // A linked start names the run on another item that caused it.
@@ -654,12 +658,34 @@ test('a stopped item names its stage and outcome, and its commands work from any
     'brief'
   ).join('\n');
   expect(limited).toContain("'build-rounds'");
-  // A start refused onto a stop was caused by its run, so retry accepts it.
-  expect(limited).toContain('archon trigger retry --receipt r-limit');
+  // A start refused onto a stop was caused by its run, so its granted retry moves it on.
+  expect(limited).toContain(
+    "one more start: archon trigger retry --receipt r-limit --binding b --grant (recorded as your grant; an asks-settled binding that grants 'build-rounds' allows one too"
+  );
+  expect(limited).not.toContain('by hand');
   expect(limited).toContain('3 of 3');
   expect(limited).toContain(
     "archon workflow run --workflow build --project <project> --item 'release 1' --cwd '/srv/acme web'"
   );
+  // A stop an older binary recorded names no receipt, so only a grant or a hand start is offered.
+  const older = attentionItemLines(
+    {
+      ...stopped,
+      limit: {
+        name: 'build-rounds',
+        starts: 2,
+        granted: 1,
+        used: 3,
+        bindingId: 'b',
+        workflow: 'build',
+      },
+    },
+    'brief'
+  ).join('\n');
+  expect(older).toContain(
+    "one more start: an asks-settled binding that grants 'build-rounds', or a start of build by hand"
+  );
+  expect(older).not.toContain('--grant');
 
   // A refused start says what was refused, never that nothing started: a sibling may have.
   const refusal = (bindingId: string) => ({

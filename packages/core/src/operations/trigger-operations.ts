@@ -11,17 +11,19 @@
  * surface's, as for the starts an answer's settlement writes: the CLI prepares it before the
  * operation reads it back, and a server's drain prepares it on its host.
  */
-import { retryCommand } from '@archon/workflows/trigger-commands';
 import type { IWorkflowStore } from '@archon/workflows/store';
 import { stoppedRunIdOfRef } from '@archon/workflows/attention-item-refs';
-import { bindingRefusalSchema } from '@archon/workflows/schemas/binding-refusal';
+import {
+  bindingRefusalSchema,
+  refusedRetryCommand,
+} from '@archon/workflows/schemas/binding-refusal';
 import { z } from 'zod';
 import type { HandOffFile } from '../workflows/retry-handoff';
 import { withdrawQueuedStart } from '../workflows/queued-launch-source';
 import { attentionStartSchema } from './attention-operations';
 import { inputInvalidRefusalSchema, operationOver, refusalSet } from './operation';
 import { operatorDeclarations } from './operator-declarations';
-import { notPermittedRefusalSchema } from './run-authorization';
+import { notPermittedRefusalSchema, recordedActorName } from './run-authorization';
 import { readStartBack } from './start-read-back';
 import { snapshotNote, type TriggerRetryDeps } from './trigger-retry';
 
@@ -52,6 +54,11 @@ export const triggerRetryRefusalSchema = z.discriminatedUnion('code', [
    * mapped), or for a start a run caused, its trigger file was removed or changed since.
    */
   z.object({ code: z.literal('not_retryable'), message: z.string() }),
+  /**
+   * A grant was asked for a start not refused at its start limit, or one that already grants
+   * another limit: a grant raises only the limit the start was refused at.
+   */
+  z.object({ code: z.literal('not_grantable'), message: z.string() }),
   /**
    * The retry was written and refused again, with the current reason. `receiptId` is the
    * retry's receipt, linked to the refused one; retry that one once the cause is fixed.
@@ -98,6 +105,7 @@ export const triggerRetryRefusals = refusalSet({
     not_refused: 'conflict',
     binding_required: 'invalid',
     not_retryable: 'conflict',
+    not_grantable: 'conflict',
     refused_again: 'conflict',
     unknown_ref: 'unknown',
     not_incomplete: 'conflict',
@@ -110,7 +118,7 @@ export const triggerRetryRefusals = refusalSet({
     unknown: 'No receipt has this id, or the ref names no stopped item',
     forbidden: 'Only the operator side or an admin may retry a refused start',
     conflict:
-      'The binding was not refused, cannot be retried, or its retry was refused again with the current reason; or the hand-off is complete or none of its files can be handed on yet',
+      'The binding was not refused, cannot be retried, was not refused at its start limit when a grant was asked, or its retry was refused again with the current reason; or the hand-off is complete or none of its files can be handed on yet',
     invalid: 'The request does not name one refused start or one stopped item',
   },
 });
@@ -126,6 +134,12 @@ export const triggerRetryInputSchema = z.union(
         .describe('The refused receipt, as the attention queue or the trigger list names it'),
       /** The refused binding to retry; needed only when the receipt refused several. */
       binding: z.string().min(1).optional(),
+      grant: z
+        .literal(true)
+        .optional()
+        .describe(
+          'Admit a start refused at its start limit as one more start of that limit, recorded as granted by the caller'
+        ),
     }),
     z.strictObject({
       ref: z
@@ -148,6 +162,8 @@ export const triggerRetryInputSchema = z.union(
  * start ran as recorded at binding revision `bindingRevision` (a fire, a schedule, a webhook
  * or a label): a fix to the binding since then is not in it, so fire the binding to run its
  * current definition. A start a run caused is checked against its unchanged trigger file.
+ * `granted` names the start limit a granted retry raised and who granted it; null for a plain
+ * retry.
  */
 const receiptRetryResultSchema = z.object({
   receiptId: z.string(),
@@ -156,6 +172,7 @@ const receiptRetryResultSchema = z.object({
   replay: z.boolean(),
   bindingRevision: z.string().nullable(),
   snapshot: z.boolean(),
+  granted: z.object({ limit: z.string(), by: z.string() }).nullable(),
   start: attentionStartSchema,
 });
 
@@ -204,6 +221,7 @@ const triggerRetry = operation(operatorDeclarations.triggerRetry, {
       'not_refused',
       'binding_required',
       'not_retryable',
+      'not_grantable',
       'refused_again',
       'unknown_ref',
       'not_incomplete',
@@ -211,13 +229,18 @@ const triggerRetry = operation(operatorDeclarations.triggerRetry, {
       'end_unreadable',
     ],
   },
-  run: async (deps, input) => {
+  run: async (deps, input, actor, via) => {
     if ('ref' in input) return retryHandOffOf(deps, input.ref);
-    const result = await deps.triggerRetry.retry(input.receipt, input.binding);
+    const result = await deps.triggerRetry.retry(
+      input.receipt,
+      input.binding,
+      input.grant === true ? { by: recordedActorName(actor, via) } : undefined
+    );
     switch (result.kind) {
       case 'unknown_receipt':
       case 'not_refused':
       case 'not_retryable':
+      case 'not_grantable':
         return refuse({ code: result.kind, message: result.message });
       case 'binding_required':
         return refuse({ code: result.kind, message: result.message, refused: result.refused });
@@ -232,7 +255,7 @@ const triggerRetry = operation(operatorDeclarations.triggerRetry, {
           return refuse({
             code: 'refused_again',
             // The cause comes last, so nothing is appended to text that may end in its own period.
-            message: `The retry was refused again. Fix the cause, then retry it with ${retryCommand({ receipt: result.receiptId })}.${result.snapshot ? ` ${snapshotNote(result.bindingRevision)}` : ''} The cause: ${refusedAgain.reason}`,
+            message: `The retry was refused again. Fix the cause, then retry it with ${refusedRetryCommand(result.receiptId, undefined, refusedAgain.refusal)}.${result.snapshot ? ` ${snapshotNote(result.bindingRevision)}` : ''} The cause: ${refusedAgain.reason}`,
             receiptId: result.receiptId,
             replay: result.replay,
             ...refusedAgain,
@@ -248,6 +271,7 @@ const triggerRetry = operation(operatorDeclarations.triggerRetry, {
             replay: result.replay,
             bindingRevision: result.bindingRevision,
             snapshot: result.snapshot,
+            granted: result.granted,
             start,
           },
         };

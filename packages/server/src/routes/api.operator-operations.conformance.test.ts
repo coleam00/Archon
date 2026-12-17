@@ -41,6 +41,7 @@ const REFUSAL_STATUS = {
   not_refused: 409,
   binding_required: 400,
   not_retryable: 409,
+  not_grantable: 409,
   refused_again: 409,
   unknown_run: 404,
   unknown_scope: 404,

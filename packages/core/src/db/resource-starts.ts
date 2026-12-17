@@ -42,7 +42,7 @@ import {
   preparedWorkflowLaunchSchema,
   readResourceStartOrigin,
 } from '@archon/workflows/schemas/resource-start';
-import { countStartLimits, type StartLimitColumns } from './start-limits';
+import { countStartLimits, limitColumns, type StartLimitColumns } from './start-limits';
 export { readItemStartLimits } from './start-limits';
 import { workflowRunStatusSchema } from '@archon/workflows/schemas/workflow-run';
 import { getDatabase, getDialect } from './connection';
@@ -698,7 +698,7 @@ export async function replaceStartBindingIntent(input: {
   const result = await getDatabase().query(
     `UPDATE remote_agent_start_receipt_bindings
         SET intent = $4, event_input_names = $5, item_key = $6, start_limit = $7, grants_limit = $8,
-            binding_revision = $9, host_id = $10
+            granted_by = $9, binding_revision = $10, host_id = $11
       WHERE receipt_id = $1 AND binding_id = $2 AND preparation_status = 'preparing' AND preparation_owner = $3`,
     [
       input.receiptId,
@@ -707,8 +707,7 @@ export async function replaceStartBindingIntent(input: {
       stored,
       eventInputNames,
       intent.itemKey ?? null,
-      intent.limit ? JSON.stringify(intent.limit) : null,
-      intent.grants ?? null,
+      ...limitColumns(intent),
       intent.bindingRevision,
       intent.hostId,
     ]

@@ -96,10 +96,11 @@ const requestLimits = (fixture: Fixture, receiptId: string) =>
       WHERE receipt_id = '${receiptId}'`
   );
 
-const retry = (fixture: Fixture, receipt: string, binding?: string) =>
+const retry = (fixture: Fixture, receipt: string, binding?: string, grant = false) =>
   fixture.cli(route.retry, [
     ...['trigger', 'retry', '--receipt', receipt],
     ...(binding === undefined ? [] : ['--binding', binding]),
+    ...(grant ? ['--grant'] : []),
   ]);
 
 describe('a start refused at the hand-off, retried from its receipt', () => {
@@ -330,11 +331,39 @@ describe('a linked start refused for a missing link, retried once the link exist
     );
     expect(atLimit?.status).toBe('rejected');
 
-    // Still at the limit: refused again for it.
+    // Still at the limit: refused again for it, and the refusal names the granted retry.
     const stillAtLimit = await retry(fixture, atLimit?.id ?? '');
     expect(stillAtLimit.exitCode).not.toBe(0);
+    expect(stillAtLimit.stderr + stillAtLimit.stdout).toContain('--grant');
     const limitAgain = receipts(fixture).find(row => row.retries_receipt_id === atLimit?.id);
     expect(limitAgain?.refusal).toContain('start_limit');
+
+    // Attention offers the operator's way past the limit on the latest refusal.
+    const attention = (await fixture.cli(route.attention, ['workflow', 'attention'])).stdout;
+    expect(attention).toContain(
+      `one more start: archon trigger retry --receipt ${limitAgain?.id ?? ''} --binding land-orders --grant (recorded as your grant`
+    );
+    expect(attention).not.toContain('by hand');
+
+    // The operator grants one more start: admitted at the limit, counted as granted and used.
+    const granted = await retry(fixture, limitAgain?.id ?? '', undefined, true);
+    expect(granted.exitCode, granted.stderr).toBe(0);
+    expect(granted.stdout).toContain("Granted one more start of start limit 'land-rounds'");
+    await fixture.settle();
+    const grantedRow = fixture.rows<{ id: string; granted_by: string | null }>(
+      `SELECT r.id, b.granted_by FROM remote_agent_start_receipts r
+         JOIN remote_agent_start_receipt_bindings b ON b.receipt_id = r.id
+        WHERE r.retries_receipt_id = '${limitAgain?.id ?? ''}' AND b.grants_limit IS NOT NULL`
+    );
+    expect(grantedRow).toEqual([{ id: expect.any(String), granted_by: expect.any(String) }]);
+    expect(requestLimits(fixture, grantedRow[0]?.id ?? '')).toEqual([
+      { start_limit: expect.stringContaining('land-rounds'), grants_limit: 'land-rounds' },
+    ]);
+    // A second granted retry of the same refusal replays it and grants nothing more.
+    const twice = await retry(fixture, limitAgain?.id ?? '', undefined, true);
+    expect(twice.exitCode, twice.stderr).toBe(0);
+    expect(twice.stdout).toContain('was already retried');
+    await fixture.settle();
 
     // A run that resets the count lets the retry start it, under the same limit.
     const reset = await fixture.run('pinned', '--item', 'order-1');
@@ -343,7 +372,9 @@ describe('a linked start refused for a missing link, retried once the link exist
     const afterReset = await retry(fixture, limitAgain?.id ?? '');
     expect(afterReset.exitCode, afterReset.stderr).toBe(0);
     await fixture.settle();
-    const landed = receipts(fixture).find(row => row.retries_receipt_id === limitAgain?.id);
+    const landed = receipts(fixture)
+      .filter(row => row.retries_receipt_id === limitAgain?.id)
+      .at(-1);
     expect(landed?.status).toBe('complete');
     expect(requestLimits(fixture, landed?.id ?? '')).toEqual([
       { start_limit: expect.stringContaining('land-rounds'), grants_limit: null },
@@ -351,7 +382,12 @@ describe('a linked start refused for a missing link, retried once the link exist
     const lands = fixture.rows<{ status: string }>(
       `SELECT status FROM remote_agent_workflow_runs WHERE workflow_name = 'land'`
     );
-    expect(lands).toEqual([{ status: 'completed' }, { status: 'completed' }]);
+    // The first land, the granted one, and the one after the reset.
+    expect(lands).toEqual([
+      { status: 'completed' },
+      { status: 'completed' },
+      { status: 'completed' },
+    ]);
   });
 });
 

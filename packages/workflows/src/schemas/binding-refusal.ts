@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { shellWord } from '../shell-word';
-import { withdrawCommand } from '../trigger-commands';
+import { retryCommand, withdrawCommand } from '../trigger-commands';
 import { fileSettingRefusalSchema } from './pack-settings';
 import {
   stoppedLimitSchema,
@@ -135,6 +135,54 @@ export function refusedStartRetryable<T>(
     intent !== undefined &&
     (refusal === null || refusal === undefined || refusalRecordsStart(refusal.reason))
   );
+}
+
+/**
+ * Whether `archon trigger retry --grant` applies to a refusal: only a start refused at its
+ * start limit, which the grant admits as one more, granted start of that limit. Every other
+ * refusal has a cause to fix, which a grant does not.
+ */
+export function refusalGrantable(refusal: { reason: string } | null | undefined): boolean {
+  return refusal?.reason === 'start_limit';
+}
+
+/**
+ * The `archon trigger retry` command for a refused binding, with `--grant` when its refusal is
+ * one a grant gets past (`refusalGrantable`). Offer it only where `refusedStartRetryable`.
+ */
+export function refusedRetryCommand(
+  receipt: string,
+  binding: string | undefined,
+  refusal: { reason: string } | null | undefined
+): string {
+  return retryCommand({
+    receipt,
+    ...(binding === undefined ? {} : { binding }),
+    ...(refusalGrantable(refusal) ? { grant: true as const } : {}),
+  });
+}
+
+/**
+ * The offer to retry a refused start, for one whose start was recorded
+ * (`refusedStartRetryable`), by the refusal it recorded: every surface that offers it says
+ * this, and none claims more. A start refused at its start limit is offered the granted
+ * retry (`refusalGrantable`), the operator's way past the limit; any other has a cause to fix
+ * first. Whether a run-caused start's trigger file is unchanged is the retry's to check, so the
+ * offer names that condition rather than asserting it.
+ */
+export function retryLine(
+  receiptId: string,
+  bindingId: string | undefined,
+  refusal: { reason: string; limit?: { name: string } } | null | undefined
+): string {
+  const command = refusedRetryCommand(receiptId, bindingId, refusal);
+  const unchanged =
+    'a start a run caused starts again only while its trigger file is unchanged since the refusal';
+  if (refusalGrantable(refusal)) {
+    const limit = refusal?.limit === undefined ? 'the limit' : `'${refusal.limit.name}'`;
+    return `one more start: ${command} (recorded as your grant; an asks-settled binding that grants ${limit} allows one too; ${unchanged})`;
+  }
+  return `once that is fixed, start it again from its recorded start: ${command} (${unchanged})`;
 }
 
 /**

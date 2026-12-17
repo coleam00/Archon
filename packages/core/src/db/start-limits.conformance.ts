@@ -29,7 +29,7 @@ const LIMIT = { name: 'check', starts: 3, resetOn: 'plan' };
 
 type LimitFields = Pick<
   ResourceStartBindingIntent,
-  'limit' | 'grants' | 'eventInputs' | 'checkoutFrom' | 'checkoutPr'
+  'limit' | 'grants' | 'grantedBy' | 'eventInputs' | 'checkoutFrom' | 'checkoutPr'
 > & { inputs?: Record<string, string> };
 
 /**
@@ -75,6 +75,7 @@ export function starts(harness: Harness) {
           },
           ...(fields.limit ? { limit: fields.limit } : {}),
           ...(fields.grants ? { grants: fields.grants } : {}),
+          ...(fields.grantedBy ? { grantedBy: fields.grantedBy } : {}),
           ...(fields.eventInputs ? { eventInputs: fields.eventInputs } : {}),
           ...(fields.checkoutFrom ? { checkoutFrom: fields.checkoutFrom } : {}),
           ...(fields.checkoutPr ? { checkoutPr: fields.checkoutPr } : {}),
@@ -212,6 +213,34 @@ export function describeSqlStartLimitConformance(makeHarness: () => Promise<Harn
         status: 'refused',
         reason: expect.stringContaining('names no item'),
       });
+    } finally {
+      await harness.close();
+    }
+  });
+
+  test('a start that grants its own limit is admitted at the limit, as one more granted and used, and the next is refused', async () => {
+    const harness = await makeHarness();
+    try {
+      const { store } = harness;
+      const { start, admitted, plan, standing } = starts(harness);
+      const limit = { name: 'check', starts: 1, resetOn: 'plan' };
+      await admitted('g', { limit });
+      expect((await start('g', { limit })).result?.status).toBe('refused');
+      // An operator's granted retry: the start carries its own limit and grants it.
+      const granted = { limit, grants: 'check', grantedBy: 'operator-1' };
+      const { result, receiptId } = await start('g', granted);
+      if (result?.status !== 'admitted')
+        throw new Error(`Expected admitted, got ${result?.status}`);
+      const itemId = (await store.getWorkflowRun(result.runId))?.item_id ?? '';
+      expect(await standing(itemId)).toMatchObject({ granted: 1, used: 2, left: 0 });
+      // Who granted it reads back on the binding, beside the limit it raised.
+      expect((await store.getStartReceipt(receiptId))?.bindings[0]?.intent).toMatchObject(granted);
+      expect((await start('g', { limit })).result?.status).toBe('refused');
+      // A reset clears it like any grant.
+      await store.claimPendingWorkflowRun(result.runId);
+      await store.completeWorkflowRun(result.runId, { duration_ms: 1 });
+      await plan('g');
+      expect(await standing(itemId)).toMatchObject({ granted: 0, used: 0, left: 1 });
     } finally {
       await harness.close();
     }

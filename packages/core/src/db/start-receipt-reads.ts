@@ -69,7 +69,7 @@ export function disposition(row: RequestRow): ResourceStartDisposition {
 export function readStoredIntent(row: Record<string, unknown>): ResourceStartBindingIntent {
   const parsed = {
     ...parseStoredResourceStartIntent(parseStoredJson(row.intent)),
-    ...storedLimitFields(row.start_limit, row.grants_limit),
+    ...storedLimitFields(row.start_limit, row.grants_limit, row.granted_by),
   };
   const stored = withEventInputs(
     typeof row.item_key === 'string' ? { ...parsed, itemKey: row.item_key } : parsed,

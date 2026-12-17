@@ -3465,7 +3465,9 @@ admission refuses the start past the limit with a reason, and a completed run of
 workflow of this pack, on the item starts the count again. Every file the binding is written as
 counts under one name. The refused start starts nothing in its place. `grants: <binding id>`, on an asks-settled binding only, allows that
 binding one more start on the item each time this one starts; it must name a declared binding
-with a `limit`. A binding without `limit` starts as often as it matches.
+with a `limit`. An operator grants one more start without an ask through
+[`archon trigger retry --grant`](/reference/cli/#trigger) on a start refused at its limit. A binding
+without `limit` starts as often as it matches.
 
 An event binding with `wake:` starts its workflow on the item of an open
 [wait](#waits-what-an-item-waits-for-outside-archon): the wait `wake.wait` that a run of

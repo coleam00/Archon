@@ -14,7 +14,11 @@ import { retryHandOff, type RetryHandOffResult } from '../workflows/retry-handof
 export interface TriggerRetryDeps {
   triggerRetry: {
     /** `retryRefusedStart`, followed by the surface's start of what it wrote. */
-    retry(receiptId: string, bindingId: string | undefined): Promise<RetryRefusedStartResult>;
+    retry(
+      receiptId: string,
+      bindingId: string | undefined,
+      grant: { by: string } | undefined
+    ): Promise<RetryRefusedStartResult>;
     /** `retryHandOff`, followed by the surface's start of what it wrote. */
     retryHandOff(runId: string): Promise<RetryHandOffResult>;
     getStartReceipt: IWorkflowStore['getStartReceipt'];
@@ -32,8 +36,8 @@ export function triggerRetryDeps(
 ): TriggerRetryDeps {
   return {
     triggerRetry: {
-      retry: async (receiptId, bindingId) => {
-        const result = await retryRefusedStart(host, receiptId, bindingId);
+      retry: async (receiptId, bindingId, grant) => {
+        const result = await retryRefusedStart(host, receiptId, bindingId, grant);
         if (result.kind === 'retried' && !result.replay) await started?.([result.acceptance]);
         return result;
       },

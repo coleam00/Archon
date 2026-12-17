@@ -31,11 +31,10 @@ import {
   type AsksCheckout,
   type SourceReceiptAcceptance,
 } from '../schemas/resource-start';
-import { refusedStartRetryable } from '../schemas/binding-refusal';
+import { refusedStartRetryable, retryLine } from '../schemas/binding-refusal';
 import { offBranchPhrase } from '../schemas/start-checkout';
 import type { RunExitReason } from '../schemas/run-terminal-reason';
 import { keepHandedOff } from './handed-off-worktree';
-import { retryLine } from '../attention-text';
 import { readRunStatusAtBoundary } from './run-control';
 import { packWakeTakesCheckout } from '../pack-graph';
 import { logWorkflowComplete, logWorkflowError, type WorkflowUsage } from '../logger';
@@ -246,7 +245,7 @@ async function reportUnstartedStages(
         binding =>
           binding.status === 'rejected' && refusedStartRetryable(binding.intent, binding.refused)
       )
-      .map(binding => `; ${retryLine(accepted.receipt.id, binding.bindingId)}`);
+      .map(binding => `; ${retryLine(accepted.receipt.id, binding.bindingId, binding.refused)}`);
     await safeSendMessage(
       ctx.platform,
       ctx.conversationId,

@@ -628,11 +628,11 @@ function addReceiptBindingColumns(db: Database): void {
   );
 }
 
-// A binding's start limit and the limit it grants, beside the intent for the same reason,
-// and what each start request counted under or granted; see migrations/000_combined.sql.
+// A binding's start limit, the limit it grants and who granted it, beside the intent for the
+// same reason, and what each start request counted under or granted; see 000_combined.sql.
 function addStartLimitColumns(db: Database): void {
   const bindings = columnNames(db, 'remote_agent_start_receipt_bindings');
-  for (const column of ['start_limit', 'grants_limit'])
+  for (const column of ['start_limit', 'grants_limit', 'granted_by'])
     if (!bindings.has(column))
       db.run(`ALTER TABLE remote_agent_start_receipt_bindings ADD COLUMN ${column} TEXT`);
   const requests = columnNames(db, 'remote_agent_resource_start_requests');

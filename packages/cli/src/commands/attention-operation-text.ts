@@ -16,7 +16,7 @@ import type { AttentionQueueItem } from '@archon/workflows/attention-queue';
 import { existsSync } from 'node:fs';
 import { readAsksCheckout } from '@archon/workflows/schemas/resource-start';
 import { drainedHosts } from '@archon/core/workflows/trigger-host';
-import { retryLine } from '@archon/workflows/attention-text';
+import { retryLine } from '@archon/workflows/schemas/binding-refusal';
 import { attentionItemLines } from './workflow-attention-text';
 import { admittedByText } from './workflow-item-text';
 import { WAIT_DEADLINE_EXIT } from '../utils/workflow-exit-code';
@@ -156,7 +156,15 @@ async function describeStarts(
   // retry when it recorded its start (`retryable`). A failed preparation is prepared again by
   // its host's next drain, so it is not here.
   const notStarted = starts.flatMap(
-    (start): { receiptId: string; bindingId?: string; reason: string; retryable: boolean }[] => {
+    (
+      start
+    ): {
+      receiptId: string;
+      bindingId?: string;
+      reason: string;
+      retryable: boolean;
+      refusal?: AttentionStart['bindings'][number]['refusal'];
+    }[] => {
       const refused = start.bindings.filter(binding => binding.status === 'rejected');
       if (refused.length === 0)
         return start.outcome === 'matched'
@@ -175,6 +183,7 @@ async function describeStarts(
           (start.outcome === 'matched' ? binding.error : (start.reason ?? binding.error)) ??
           'its binding was refused',
         retryable: binding.retryable,
+        refusal: binding.refusal,
       }));
     }
   );
@@ -194,8 +203,8 @@ async function describeStarts(
         : `\nA bound stage waits on host '${hostId}': ${admittedByText(hostId, served)}. Receipt ${receiptId} records it.`
     ),
     ...notStarted.map(
-      ({ receiptId, bindingId, reason, retryable }) =>
-        `\n\u26a0\ufe0f The next stage was not started: ${reason}. Receipt ${receiptId} records it (archon trigger inspect ${receiptId})${retryable ? `; ${retryLine(receiptId, bindingId)}` : ''}. To start it by hand, as after a fix to the trigger file, pass the inputs the binding should have passed: the answers as archon workflow runs --item ${itemKey} --json lists them, and the asking run's inputs and result. For a binding without checkout, put them in a file and run archon trigger fire --binding <trigger file> --item ${itemKey} --inputs <file>. For one that takes the asking run's checkout (on.asksSettled.checkout), which a fire refuses: ${recovery}`
+      ({ receiptId, bindingId, reason, retryable, refusal }) =>
+        `\n\u26a0\ufe0f The next stage was not started: ${reason}. Receipt ${receiptId} records it (archon trigger inspect ${receiptId})${retryable ? `; ${retryLine(receiptId, bindingId, refusal)}` : ''}. To start it by hand, as after a fix to the trigger file, pass the inputs the binding should have passed: the answers as archon workflow runs --item ${itemKey} --json lists them, and the asking run's inputs and result. For a binding without checkout, put them in a file and run archon trigger fire --binding <trigger file> --item ${itemKey} --inputs <file>. For one that takes the asking run's checkout (on.asksSettled.checkout), which a fire refuses: ${recovery}`
     ),
     ...failed.map(
       ({ receiptId, error }) =>

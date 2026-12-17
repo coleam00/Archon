@@ -10,7 +10,7 @@ import type {
   triggerOperationEntries,
 } from '@archon/core/operations/trigger-operations';
 import { snapshotNote } from '@archon/core/operations/trigger-retry';
-import { retryCommand } from '@archon/workflows/trigger-commands';
+import { retryLine } from '@archon/workflows/schemas/binding-refusal';
 import type { OperationText } from './operator-operations';
 
 type TriggerEntries = typeof triggerOperationEntries;
@@ -50,6 +50,11 @@ function receiptText(result: Extract<TriggerRetryResult, { receiptId: string }>)
     result.replay
       ? `Receipt ${result.retries} was already retried as ${result.receiptId}; nothing was started again.`
       : `Retried receipt ${result.retries} as ${result.receiptId}.`,
+    ...(result.granted === null || result.replay
+      ? []
+      : [
+          `Granted one more start of start limit '${result.granted.limit}', recorded as granted by ${result.granted.by}.`,
+        ]),
     ...startLines(result.start),
     ...(result.snapshot ? [snapshotNote(result.bindingRevision)] : []),
     `See it: archon trigger inspect ${result.receiptId}`,
@@ -115,7 +120,7 @@ function bindingLine(receiptId: string, binding: AttentionStart['bindings'][numb
     case 'failed':
       return `${subject} failed in preparation: ${binding.error ?? 'no reason was recorded'}. Its host's next drain prepares it again.`;
     case 'rejected':
-      return `${subject} was refused${binding.error === null ? '' : `: ${binding.error}`}${binding.retryable ? `; once its cause is fixed: ${retryCommand({ receipt: receiptId, binding: binding.bindingId })}` : ''}.`;
+      return `${subject} was refused${binding.error === null ? '' : `: ${binding.error}`}${binding.retryable ? `; ${retryLine(receiptId, binding.bindingId, binding.refusal)}` : ''}.`;
     case 'unmatched':
       return `${subject} was not started: no binding matched.`;
   }

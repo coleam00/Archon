@@ -10,6 +10,7 @@ import { openWaitingRuns, resolveWakes, type PreparedWake, type WakeMapping } fr
 import { ensureItemInProject } from './items';
 import { dropRetriedRefusal, recordRefusedHandoffStops } from './item-stops';
 import type { TransactionQuery as Query } from './resource-slots';
+import { limitColumns } from './start-limits';
 
 /**
  * Record a receipt. A binding that wakes a wait is resolved against the open waits in the
@@ -177,8 +178,8 @@ async function insertReceiptBindings(
   for (const binding of recorded.bindings) {
     await query(
       `INSERT INTO remote_agent_start_receipt_bindings
-       (receipt_id,binding_id,binding_revision,host_id,intent,event_input_names,checkout_from,checkout_pr,item_key,start_limit,grants_limit,start_overrides,preparation_status)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,'pending')`,
+       (receipt_id,binding_id,binding_revision,host_id,intent,event_input_names,checkout_from,checkout_pr,item_key,start_limit,grants_limit,granted_by,start_overrides,preparation_status)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,'pending')`,
       [
         recorded.receipt.id,
         binding.bindingId,
@@ -186,8 +187,7 @@ async function insertReceiptBindings(
         binding.hostId,
         ...storableIntent(binding),
         binding.itemKey ?? null,
-        binding.limit ? JSON.stringify(binding.limit) : null,
-        binding.grants ?? null,
+        ...limitColumns(binding),
         binding.startOverrides ? JSON.stringify(binding.startOverrides) : null,
       ]
     );
@@ -195,8 +195,8 @@ async function insertReceiptBindings(
   for (const evaluated of recorded.evaluatedBindings ?? []) {
     await query(
       `INSERT INTO remote_agent_start_receipt_bindings
-       (receipt_id,binding_id,binding_revision,host_id,intent,preparation_status,preparation_error,refusal,item_key,event_input_names,start_limit,grants_limit)
-       VALUES ($1,$2,$3,NULL,$8,$4,$5,$6,$7,$9,$10,$11)`,
+       (receipt_id,binding_id,binding_revision,host_id,intent,preparation_status,preparation_error,refusal,item_key,event_input_names,start_limit,grants_limit,granted_by)
+       VALUES ($1,$2,$3,NULL,$8,$4,$5,$6,$7,$9,$10,$11,$12)`,
       [
         recorded.receipt.id,
         evaluated.bindingId,
@@ -208,8 +208,7 @@ async function insertReceiptBindings(
         evaluated.intent === undefined ? null : storableIntent(evaluated.intent)[0],
         recordedInputNames(evaluated.intent),
         // Kept as a start's are, so a retry admits it under its binding's limit and grant.
-        evaluated.intent?.limit ? JSON.stringify(evaluated.intent.limit) : null,
-        evaluated.intent?.grants ?? null,
+        ...limitColumns(evaluated.intent),
       ]
     );
   }
@@ -254,9 +253,9 @@ function evaluatedRefusal(
  * the stage on that branch without the commit pin or a read-only copy. The pull request a
  * `checkout: pr-head` binding starts on goes to `checkout_pr`; an older binary that prepares
  * such a receipt starts the stage from the base branch instead. The binding's item
- * key goes to its own `item_key` column, and a start limit and the limit it grants to
- * `start_limit` and `grants_limit`; an older binary admits such a start without counting
- * it. A fire's or a restart's `startOverrides` go to `start_overrides`, so an older binary runs the start
+ * key goes to its own `item_key` column, and a start limit, the limit it grants and who
+ * granted it to `start_limit`, `grants_limit` and `granted_by`; an older binary admits such a
+ * start without counting it. A fire's or a restart's `startOverrides` go to `start_overrides`, so an older binary runs the start
  * on the config it would have chosen; `readStoredIntent` reverses them.
  */
 export function storableIntent(
@@ -271,6 +270,7 @@ export function storableIntent(
     wake: _wake,
     limit: _limit,
     grants: _grants,
+    grantedBy: _grantedBy,
     startOverrides: _startOverrides,
     ...intent
   } = binding;

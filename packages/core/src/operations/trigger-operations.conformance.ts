@@ -131,6 +131,7 @@ export function triggerConformance(host: ConformanceHost): void {
           replay: false,
           bindingRevision: 'r1',
           snapshot: true,
+          granted: null,
           start,
         },
       });
@@ -161,8 +162,8 @@ export function triggerConformance(host: ConformanceHost): void {
     test('two retries of one start at once write one receipt, and the other is its replay', async () => {
       const refusedId = await refusedDelivery();
       const both = await Promise.all([
-        host.deps.triggerRetry.retry(refusedId, undefined),
-        host.deps.triggerRetry.retry(refusedId, undefined),
+        host.deps.triggerRetry.retry(refusedId, undefined, undefined),
+        host.deps.triggerRetry.retry(refusedId, undefined, undefined),
       ]);
       const written = both.map(result => (result.kind === 'retried' ? result : undefined));
       expect(new Set(written.map(result => result?.receiptId)).size).toBe(1);
@@ -190,6 +191,14 @@ export function triggerConformance(host: ConformanceHost): void {
         refused('binding_required', { refused: ['a', 'b'] })
       );
       expect(await call('triggerRetry', { receipt: refusedId, extra: true })).toEqual(
+        refused('input_invalid')
+      );
+      // A grant raises only the start limit a start was refused at; this one has a cause to fix.
+      expect(await call('triggerRetry', { receipt: refusedId, grant: true })).toEqual(
+        refused('not_grantable')
+      );
+      // A hand-off retry takes no grant.
+      expect(await call('triggerRetry', { ref: 'stopped:x', grant: true })).toEqual(
         refused('input_invalid')
       );
       // By a stopped item's ref: a ref of another kind, or a run that does not exist, names none.
