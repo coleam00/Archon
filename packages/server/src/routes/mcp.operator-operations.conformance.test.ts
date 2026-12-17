@@ -222,8 +222,13 @@ function mcpCatalog(host: ConformanceHost): void {
       result: { outcome: 'timeout', cursor },
     }));
     try {
+      // A timeout says nothing changed, not to work changed items it did not return.
       expect((await call('attention_wait', { after: cursor })).result).toMatchObject({
-        structuredContent: { ok: true, outcome: 'timeout' },
+        structuredContent: {
+          ok: true,
+          outcome: 'timeout',
+          next: 'Nothing changed before the wait ended. Call attention_wait again with after set to this cursor.',
+        },
       });
       expect(feed.mock.calls.map(([, input]) => input)).toEqual([
         { after: cursor, timeout: MCP_WAIT_SECONDS },

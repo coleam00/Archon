@@ -699,7 +699,8 @@ Commands:
                              Revoke an operator token; its next request is refused
   operator whoami [--data-file <path|->] [--as <name>] [--json]
                              Print who the call acts as: the name its writes record and its role
-  project list               List registered projects (id, kind, name, key, path)
+  project list [--data-file <path|->] [--json]
+                             List registered projects (id, kind, name, key, path)
   project config <id|name>   Show a project's merged config with secrets removed (env key names only)
   project add [--url <url>] [--path <path>] [--folder] [--base-branch <name>] [--name <name>] [--data-file <path|->] [--json]
                              Register a project before its first run: clone --url, or register --path in place
@@ -714,14 +715,14 @@ Commands:
                              Remove a project and its worktrees; refused (exit 2) while work holds its checkouts
   trigger <fire|retry|drain|list|inspect|withdraw|recover-preparation|schedule>
                              Start configured workflows and inspect durable resource admission
-  hold set [--project <id|name|key>] [--item <key>] [--reason <text>] [--data-file <path|->] [--as <name>] [--json]
-                             Hold new runs on a --project, an --item in it, or with neither the whole install;
+  hold set [--project <id|name|key>] [--item <key>] [--install] [--reason <text>] [--data-file <path|->] [--as <name>] [--json]
+                             Hold new runs on a --project, an --item in it, or the whole --install;
                              running runs continue
   hold allow --project <id|name|key> [--item <key>] [--reason <text>] [--data-file <path|->] [--as <name>] [--json]
                              Allow a project, or an --item in it, through every broader hold that keeps it,
                              then drain, so what that opens starts
-  hold withdraw [--project <id|name|key>] [--item <key>] [--set-id <id>] [--data-file <path|->] [--json]
-                             Withdraw the hold, or the allows, on the install, a --project or an --item in it,
+  hold withdraw [--project <id|name|key>] [--item <key>] [--install] [--set-id <id>] [--data-file <path|->] [--json]
+                             Withdraw the hold, or the allows, on the --install, a --project or an --item in it,
                              then drain, so what it kept starts
   hold list [--data-file <path|->] [--json]
                              List every hold and every allow through one

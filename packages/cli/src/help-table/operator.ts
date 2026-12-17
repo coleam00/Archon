@@ -19,12 +19,7 @@ export const operatorHelp: HelpGroup = {
       'operatorWhoami',
       'Print who the call acts as: the name its writes record and its role'
     ),
-    {
-      command: 'project',
-      subcommand: 'list',
-      spec: 'project list',
-      description: 'List registered projects (id, kind, name, key, path)',
-    },
+    operationEntry('projectList', 'List registered projects (id, kind, name, key, path)'),
     {
       command: 'project',
       subcommand: 'config',
@@ -55,7 +50,7 @@ export const operatorHelp: HelpGroup = {
     },
     operationEntry(
       'holdSet',
-      'Hold new runs on a --project, an --item in it, or with neither the whole install;\nrunning runs continue'
+      'Hold new runs on a --project, an --item in it, or the whole --install;\nrunning runs continue'
     ),
     operationEntry(
       'holdAllow',
@@ -63,7 +58,7 @@ export const operatorHelp: HelpGroup = {
     ),
     operationEntry(
       'holdWithdraw',
-      'Withdraw the hold, or the allows, on the install, a --project or an --item in it,\nthen drain, so what it kept starts'
+      'Withdraw the hold, or the allows, on the --install, a --project or an --item in it,\nthen drain, so what it kept starts'
     ),
     operationEntry('holdList', 'List every hold and every allow through one'),
     operationEntry(

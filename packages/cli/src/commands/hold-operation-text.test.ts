@@ -16,6 +16,7 @@ test('a withdrawal says drained only of the hosts whose drain ran, and names the
     {
       withdrawn: 'hold',
       hold,
+      setByOther: true,
       allows: [],
       stillHeld: [],
       waitingHosts: ['ran', 'failed', 'other'],
@@ -27,6 +28,7 @@ test('a withdrawal says drained only of the hosts whose drain ran, and names the
   );
   const lines = text.split('\n');
   expect(lines[0]).toStartWith('Withdrew ');
+  expect(lines[1]).toBe('It was set by operator, not by you.');
   expect(lines).toContain('Drained host(s) ran.');
   expect(lines.filter(line => line.includes('Drained'))).toHaveLength(1);
   expect(text).toContain('archon trigger drain --host failed');

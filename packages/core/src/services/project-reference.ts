@@ -2,6 +2,7 @@
  * The one rule for what a user-supplied project reference names, shared by every
  * chat command, chat tool and CLI flag that takes one.
  */
+import { operatorDeclarations } from '../operations/operator-declarations';
 
 export type ProjectReference<T> =
   | { kind: 'found'; project: T }
@@ -30,12 +31,15 @@ export function resolveProjectReference<T extends { id: string; name: string }>(
  * refusal (on every operation and HTTP route that takes a project) and the attention-feed
  * project lookup the CLI throws. `byKey` says whether the selector also accepts a project key:
  * the project operations resolve only an id or a name, so offering a key there would be false.
+ * It names the read that lists the projects, as an operation every surface has (an MCP client
+ * has no CLI) and as its CLI command.
  */
 export function unknownProjectMessage(spec: string, { byKey }: { byKey: boolean }): string {
   const selectors = byKey
     ? 'project id, project name or project key'
     : 'project id or project name';
-  return `No project matches '${spec}'. Name a project by its ${selectors} (on the CLI: \`archon project list\` shows them).`;
+  const list = operatorDeclarations.projectList;
+  return `No project matches '${spec}'. Name a project by its ${selectors}; ${list.name} (on the CLI: \`archon ${list.cli.command.join(' ')}\`) shows them.`;
 }
 
 /**

@@ -88,7 +88,7 @@ For reusable alternate setups, prefer a config layer instead of long flag lists
 | Set what an item is called | `archon item title-set --project <p> --item <key> --title "<title>"` |
 | Record the change (pull request) proposed for an item, so a run's end reads its merge from the forge | `archon item change-record --project <p> --item <key> --change <ref>` |
 | Record a merge of an item's change that Archon did not see | `archon item merge-record --project <p> --item <key> --change <ref> --at <ISO>` |
-| Stop new runs starting on the install, a project or an item | `archon hold set [--project <p>] [--item <key>] --reason "<why>"`; `archon hold withdraw` starts what it kept |
+| Stop new runs starting on the install, a project or an item | `archon hold set --install \| --project <p> [--item <key>] --reason "<why>"`; `archon hold withdraw` with the same scope (and the `--set-id` `hold set` printed) starts what it kept |
 
 `--item <key>` on `wait`, and `--project <p> --item <key>` on `cancel`, `abandon`, `pause`,
 `resume` and `restart`, refuse when several runs match; `--all` acts on all of them

@@ -84,6 +84,7 @@ import { RUN_CLEANUP_OPERATION_TEXT } from './run-cleanup-operation-text';
 import { CAPACITY_OPERATION_TEXT } from './capacity-operation-text';
 import { TRACKER_OPERATION_TEXT } from './tracker-operation-text';
 import { HOLD_OPERATION_TEXT } from './hold-operation-text';
+import { PROJECT_OPERATION_TEXT } from './project-operation-text';
 import { CREDENTIAL_OPERATION_TEXT } from './credential-operation-text';
 import { ISOLATION_OPERATION_TEXT } from './isolation-operation-text';
 import { ITEM_CONFIG_OPERATION_TEXT } from './item-config-operation-text';
@@ -155,6 +156,7 @@ export const OPERATOR_TEXT: OperationTexts<OperatorOperations> = {
   ...CAPACITY_OPERATION_TEXT,
   ...TRACKER_OPERATION_TEXT,
   ...HOLD_OPERATION_TEXT,
+  ...PROJECT_OPERATION_TEXT,
   ...CREDENTIAL_OPERATION_TEXT,
   ...ISOLATION_OPERATION_TEXT,
   ...ITEM_CONFIG_OPERATION_TEXT,

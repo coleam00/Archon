@@ -107,10 +107,21 @@ const ITEM_NEEDS_PROJECT = {
   message: 'item names an item in one project: name project too',
   path: ['item'],
 };
+const PROJECT_OR_INSTALL = {
+  message: 'Name project (and item), or install: true for the whole install',
+};
 
 /** An item is named in its project; a target with an item and no project is refused. */
-const itemHasProject = (input: { project?: string; item?: string }): boolean =>
+const itemHasProject = (input: HoldScopeInput): boolean =>
   input.item === undefined || input.project !== undefined;
+/** A set or withdrawal names exactly one of a project and the whole install. */
+const projectOrInstall = (input: HoldScopeInput): boolean =>
+  (input.project === undefined) !== (input.install === undefined);
+/** The whole install, named: a set or withdrawal gives it instead of project. */
+const installField = z
+  .literal(true)
+  .optional()
+  .describe('The whole install, every new run on it, instead of project');
 
 /** A target that only resolves by its project: a refusal, or the target. */
 type Resolved<T> =
@@ -143,13 +154,15 @@ async function projectTarget(
   };
 }
 
-async function holdTarget(
-  deps: HoldDeps,
-  input: { project?: string; item?: string }
-): Promise<Resolved<HoldTarget>> {
-  return input.project === undefined
-    ? { ok: true, target: { scope: 'install' } }
-    : projectTarget(deps, input.project, input.item);
+/** A set's or withdrawal's scope as the operator stated it: a project (and item), or the install. */
+type HoldScopeInput = { project?: string; item?: string; install?: true };
+
+/** The whole install only when `install` says so; nothing is install-wide by a missing project. */
+async function holdTarget(deps: HoldDeps, input: HoldScopeInput): Promise<Resolved<HoldTarget>> {
+  if (input.install === true) return { ok: true, target: { scope: 'install' } };
+  // The input schema refuses neither; this keeps the type honest.
+  if (input.project === undefined) throw new Error('A hold names project or install');
+  return projectTarget(deps, input.project, input.item);
 }
 
 /** A waiting start's key, to find it again after a write. */
@@ -224,8 +237,10 @@ export const setHoldInputSchema = z
   .strictObject({
     project: projectField.optional(),
     item: holdItemField,
+    install: installField,
     reason: z.string().optional(),
   })
+  .refine(projectOrInstall, PROJECT_OR_INSTALL)
   .refine(itemHasProject, ITEM_NEEDS_PROJECT);
 export const setHoldResultSchema = z.object({ hold: holdSchema, alreadySet: z.boolean() });
 
@@ -305,22 +320,26 @@ export const withdrawHoldInputSchema = z
   .strictObject({
     project: projectField.optional(),
     item: holdItemField,
+    install: installField,
     setId: z
       .string()
       .min(1)
       .optional()
       .describe("Withdraw only the scope's hold, and only while its setId is this one"),
   })
+  .refine(projectOrInstall, PROJECT_OR_INSTALL)
   .refine(itemHasProject, ITEM_NEEDS_PROJECT);
 
 /**
  * What a withdrawal removed: the scope's hold with the allows that excepted it (`hold`), or the
- * scope's allows (`allow`), and what that left.
+ * scope's allows (`allow`), and what that left. `setByOther` says the hold was set under another
+ * recorded name than the caller's, so whoever set it can be told.
  */
 export const withdrawHoldResultSchema = z.discriminatedUnion('withdrawn', [
   z.object({
     withdrawn: z.literal('hold'),
     hold: holdSchema,
+    setByOther: z.boolean(),
     allows: z.array(holdAllowSchema),
     ...opened,
   }),
@@ -339,7 +358,7 @@ const holdWithdraw = operation(operatorDeclarations.holdWithdraw, {
     set: holdRefusals,
     codes: ['unknown_project', 'project_ambiguous', 'nothing_to_withdraw'],
   },
-  run: async (deps, input) => {
+  run: async (deps, input, actor, via) => {
     const resolved = await holdTarget(deps, input);
     if (!resolved.ok) return resolved;
     const before = await deps.holds.store.listHeldStarts();
@@ -355,7 +374,18 @@ const holdWithdraw = operation(operatorDeclarations.holdWithdraw, {
             ? `Nothing is held or allowed on ${describeHoldTarget(resolved.target)}.`
             : `No hold on ${describeHoldTarget(resolved.target)} is the set ${input.setId}; nothing was withdrawn.`,
       });
-    return { ok: true, result: { ...withdrawn, ...(await startOpened(deps, before)) } };
+    const after = await startOpened(deps, before);
+    return {
+      ok: true,
+      result:
+        withdrawn.withdrawn === 'hold'
+          ? {
+              ...withdrawn,
+              setByOther: withdrawn.hold.setBy !== recordedActorName(actor, via),
+              ...after,
+            }
+          : { ...withdrawn, ...after },
+    };
   },
 });
 

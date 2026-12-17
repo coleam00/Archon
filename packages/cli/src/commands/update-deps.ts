@@ -139,7 +139,7 @@ export async function connectUpdateDeps(
         const outcome = await invokeOperation(
           operatorOperations.holdSet,
           deps,
-          { reason: 'archon update' },
+          { install: true, reason: 'archon update' },
           actor,
           'cli'
         );
@@ -155,7 +155,7 @@ export async function connectUpdateDeps(
         const outcome = await invokeOperation(
           operatorOperations.holdWithdraw,
           deps,
-          { setId },
+          { install: true, setId },
           actor,
           'cli'
         );

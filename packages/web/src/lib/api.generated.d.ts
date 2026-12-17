@@ -2578,6 +2578,60 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/api/project/list': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Every registered project: its id and name, which every operation that names a project takes, its kind, its project key, which the hold, attention and state operations also take, its checkout path and its base branch */
+    get: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody?: never;
+      responses: {
+        /** @description Done, or nothing changed because it already was */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ProjectListResult'];
+          };
+        };
+        /** @description The request does not fit: the project name is shared by several projects, the path is in no git repository and folder was not set (or the project to move is a repository project), the path to move to does not exist, registration refused the URL, path or checkout, or the base branch is refused */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ProjectRefusalError'];
+          };
+        };
+        /** @description Server error */
+        500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+      };
+    };
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/api/project/add': {
     parameters: {
       query?: never;
@@ -6704,7 +6758,7 @@ export interface paths {
     };
     get?: never;
     put?: never;
-    /** Hold new runs on a project, an item, or with no project the whole install: every new run on it waits */
+    /** Hold new runs on a project, an item in it, or with install the whole install: every new run on it waits */
     post: {
       parameters: {
         query?: never;
@@ -6910,7 +6964,7 @@ export interface paths {
     };
     get?: never;
     put?: never;
-    /** Withdraw the hold, or the allows, set on a project, an item, or with no project the whole install, then drain the queued starts it lets through on the hosts it can, which can start runs (drainedHosts) */
+    /** Withdraw the hold, or the allows, set on a project, an item in it, or with install the whole install, then drain the queued starts it lets through on the hosts it can, which can start runs (drainedHosts) */
     post: {
       parameters: {
         query?: never;
@@ -12682,16 +12736,16 @@ export interface components {
       /** @description The event data the wait's node reads as its payload */
       data?: unknown;
     };
-    ProjectAddResult: {
-      project: {
+    ProjectListResult: {
+      projects: {
         id: string;
         name: string;
         /** @enum {string} */
         kind: 'repo' | 'folder';
         key: string;
         path: string;
-      };
-      registered: boolean;
+        baseBranch: string | null;
+      }[];
     };
     ProjectRefusalError: {
       error: string;
@@ -12780,6 +12834,18 @@ export interface components {
           code: 'input_invalid';
           message: string;
         };
+    ProjectAddResult: {
+      project: {
+        id: string;
+        name: string;
+        /** @enum {string} */
+        kind: 'repo' | 'folder';
+        key: string;
+        path: string;
+        baseBranch: string | null;
+      };
+      registered: boolean;
+    };
     ProjectAddInput: {
       url?: string;
       path?: string;
@@ -16817,6 +16883,11 @@ export interface components {
       project?: string;
       /** @description With project: the item in it, and the items part_of it */
       item?: string;
+      /**
+       * @description The whole install, every new run on it, instead of project
+       * @enum {boolean}
+       */
+      install?: true;
       reason?: string;
     };
     HoldAllowResult: {
@@ -16995,6 +17066,7 @@ export interface components {
             reason: string | null;
             setId: string | null;
           };
+          setByOther: boolean;
           allows: {
             target:
               | {
@@ -17274,6 +17346,11 @@ export interface components {
       project?: string;
       /** @description With project: the item in it, and the items part_of it */
       item?: string;
+      /**
+       * @description The whole install, every new run on it, instead of project
+       * @enum {boolean}
+       */
+      install?: true;
       /** @description Withdraw only the scope's hold, and only while its setId is this one */
       setId?: string;
     };
