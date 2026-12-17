@@ -22,7 +22,11 @@ mock.module('better-auth', () => ({
   betterAuth: (options: Parameters<typeof realBetterAuth>[0]) =>
     realBetterAuth({
       ...options,
-      database: memoryAdapter({ remote_agent_auth_oauth_resource: [] }),
+      database: memoryAdapter({
+        remote_agent_auth_oauth_resource: [],
+        // Read by the DCR expiry sweep before every /oauth2/* request.
+        remote_agent_auth_oauth_client: [],
+      }),
     }),
 }));
 const { registerApiGate } = await import('../routes/api-gate');
@@ -102,17 +106,22 @@ describe('MCP OAuth discovery on an install with web login and a public URL', ()
     expect(body.token_endpoint_auth_methods_supported).toEqual(['none', 'private_key_jwt']);
     expect(body.grant_types_supported).toEqual(['authorization_code', 'refresh_token']);
     expect(body.scopes_supported).toEqual(['operator:read', 'operator:write', 'offline_access']);
-    // Exactly the fields the coverage record in mcp-oauth.ts lists: no registration (closed
-    // until issue 7943), no DPoP, no back-channel logout, no JWKS (tokens are opaque).
+    // A client registers by metadata document (preferred) or by DCR.
+    expect(body.client_id_metadata_document_supported).toBe(true);
+    expect(body.registration_endpoint).toBe(`${ISSUER}/oauth2/register`);
+    // Exactly the fields the coverage record in mcp-oauth.ts lists: no DPoP, no back-channel
+    // logout, no JWKS (tokens are opaque).
     expect(Object.keys(body).sort()).toEqual([
       'authorization_endpoint',
       'authorization_response_iss_parameter_supported',
+      'client_id_metadata_document_supported',
       'code_challenge_methods_supported',
       'grant_types_supported',
       'introspection_endpoint',
       'introspection_endpoint_auth_methods_supported',
       'introspection_endpoint_auth_signing_alg_values_supported',
       'issuer',
+      'registration_endpoint',
       'response_modes_supported',
       'response_types_supported',
       'revocation_endpoint',
@@ -159,6 +168,7 @@ describe('MCP OAuth addresses come from the public URL, whatever the request nam
         const body = (await res.json()) as Record<string, unknown>;
         expect({ path, origin, issuer: body.issuer }).toEqual({ path, origin, issuer: ISSUER });
         expect(body).not.toHaveProperty('dpop_signing_alg_values_supported');
+        expect(body.client_id_metadata_document_supported).toBe(true);
         for (const key of Object.keys(body).filter(k => k.endsWith('_endpoint'))) {
           expect({ origin, key, url: body[key] }).toEqual({
             origin,
@@ -210,7 +220,7 @@ describe('MCP OAuth discovery is absent where OAuth cannot be honoured', () => {
     },
   ];
   for (const { name, env, hint } of cases) {
-    test(`${name}: no metadata, and /mcp keeps the bare operator-token challenge`, async () => {
+    test(`${name}: no metadata, no registration, and /mcp keeps the bare operator-token challenge`, async () => {
       const app = serve(env);
       for (const path of ['/.well-known/oauth-protected-resource/mcp', AS_METADATA]) {
         expect((await app.request(path)).status).toBe(404);
@@ -221,6 +231,13 @@ describe('MCP OAuth discovery is absent where OAuth cannot be honoured', () => {
       const { error } = (await res.json()) as { error: string };
       expect(error).toContain('archon_op_');
       expect(error).toMatch(hint);
+      const register = await app.request('/api/auth/oauth2/register', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ redirect_uris: ['https://client.example/callback'] }),
+      });
+      expect(register.status).toBe(404);
+      expect(((await register.json()) as { error: string }).error).toMatch(hint);
     });
   }
 });

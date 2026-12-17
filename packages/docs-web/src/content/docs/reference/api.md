@@ -1090,7 +1090,7 @@ conversations, messages and credentials, answers 401 to a token: sign in for tho
 
 `/mcp` and the archive take an operator token, on every install, or an OAuth access token
 (`Authorization: Bearer archon_at_…`) on an install that offers
-[OAuth sign-in](/guides/mcp-connector/#oauth-sign-in-for-hosted-clients-in-progress). An OAuth
+[OAuth sign-in](/guides/mcp-connector/#oauth-sign-in-for-hosted-clients). An OAuth
 token acts as the person who signed in and granted it, with their role; it must be for
 `<ARCHON_PUBLIC_URL>/mcp` and carry both `operator:read` and `operator:write`. A request without
 a token, including a signed-in or proxy-identified user's, is refused with **401**: with OAuth

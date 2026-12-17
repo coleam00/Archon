@@ -65,7 +65,7 @@ afterEach(async () => {
   assigned.length = 0;
 });
 
-async function visit(): Promise<void> {
+async function visit(query = SIGNED): Promise<void> {
   const { createRoot } = await import('react-dom/client');
   container = dom.document.createElement('div');
   const root = createRoot(container as unknown as HTMLElement);
@@ -74,7 +74,7 @@ async function visit(): Promise<void> {
   };
   await act(async () => {
     root.render(
-      <MemoryRouter initialEntries={[`/oauth/consent?${SIGNED}`]}>
+      <MemoryRouter initialEntries={[`/oauth/consent?${query}`]}>
         <OAuthConsentPage />
       </MemoryRouter>
     );
@@ -100,6 +100,18 @@ describe('the OAuth consent page', () => {
     clientName = undefined;
     await visit();
     expect(container.textContent).toContain('Allow hosted-client?');
+  });
+
+  test('names a client with a metadata-document id by its declared name and its host', async () => {
+    const query = new URLSearchParams(SIGNED);
+    query.set('client_id', 'https://chatgpt.com/oauth/client.json');
+    clientName = 'ChatGPT';
+    await visit(query.toString());
+    expect(container.textContent).toContain('Allow ChatGPT (chatgpt.com)?');
+    await unmount();
+    clientName = undefined;
+    await visit(query.toString());
+    expect(container.textContent).toContain('Allow chatgpt.com?');
   });
 
   for (const [label, accept] of [

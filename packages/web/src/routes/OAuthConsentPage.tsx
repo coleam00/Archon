@@ -62,8 +62,12 @@ export function OAuthConsentPage(): React.ReactElement {
     }
   }
 
-  // The name the client registered, else its id: never a blank where the client should be.
-  const client = clientName ?? clientId;
+  // A client whose id is an https URL (CIMD) is named by its document's name and that URL's
+  // host: the server fetched the document from that host and checked that it names this id, so
+  // the host is what the name is vouched by. Any other client by its registered name, else its
+  // id: never a blank where the client should be.
+  const host = metadataDocumentHost(clientId);
+  const client = host ? (clientName ? `${clientName} (${host})` : host) : (clientName ?? clientId);
 
   return (
     <div className="flex h-screen items-center justify-center bg-background p-8">
@@ -105,4 +109,11 @@ export function OAuthConsentPage(): React.ReactElement {
       </div>
     </div>
   );
+}
+
+/** The host of a client id that is a metadata-document URL, else null. */
+function metadataDocumentHost(clientId: string): string | null {
+  if (!URL.canParse(clientId)) return null;
+  const url = new URL(clientId);
+  return url.protocol === 'https:' ? url.host : null;
 }
