@@ -15,7 +15,7 @@ export interface OAuthGrantDeps {
 }
 
 export const oauthGrantRefusals = refusalSet({
-  name: 'OAuthGrantRefusal',
+  name: 'OauthGrantRefusal',
   schema: z.discriminatedUnion('code', [
     /** Only the operator or an admin may manage OAuth grants. */
     notPermittedRefusalSchema,

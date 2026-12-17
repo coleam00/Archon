@@ -7597,7 +7597,7 @@ export interface paths {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['OAuthGrantRefusalError'];
+            'application/json': components['schemas']['OauthGrantRefusalError'];
           };
         };
         /** @description Only the operator or an admin may manage OAuth grants */
@@ -7606,7 +7606,7 @@ export interface paths {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['OAuthGrantRefusalError'];
+            'application/json': components['schemas']['OauthGrantRefusalError'];
           };
         };
         /** @description Server error */
@@ -7675,7 +7675,7 @@ export interface paths {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['OAuthGrantRefusalError'];
+            'application/json': components['schemas']['OauthGrantRefusalError'];
           };
         };
         /** @description Only the operator or an admin may manage OAuth grants */
@@ -7684,7 +7684,7 @@ export interface paths {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['OAuthGrantRefusalError'];
+            'application/json': components['schemas']['OauthGrantRefusalError'];
           };
         };
         /** @description No OAuth grant is held by the client for the user */
@@ -7693,7 +7693,7 @@ export interface paths {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['OAuthGrantRefusalError'];
+            'application/json': components['schemas']['OauthGrantRefusalError'];
           };
         };
         /** @description The body is not a JSON document */
@@ -17763,11 +17763,11 @@ export interface components {
         lastIssuedAt: string | null;
       }[];
     };
-    OAuthGrantRefusalError: {
+    OauthGrantRefusalError: {
       error: string;
-      refusal: components['schemas']['OAuthGrantRefusal'];
+      refusal: components['schemas']['OauthGrantRefusal'];
     };
-    OAuthGrantRefusal:
+    OauthGrantRefusal:
       | {
           /** @enum {string} */
           code: 'not_permitted';
