@@ -46,6 +46,7 @@ mock.module('./engine-fingerprint', () => ({
 const { loadEngine } = realEngineFingerprint;
 const { createCliWorkflowHost } = await import('./workflow-host');
 const { cliProgramArguments } = await import('./cli-program-arguments');
+const { drainFailedItems } = await import('@archon/workflows/drain-failed-items');
 
 const track = trackTempRoots();
 const testOnPosixHost = test.skipIf(process.platform === 'win32');
@@ -149,21 +150,56 @@ describe('a run end on a replaced engine', () => {
   });
 
   testOnPosixHost(
-    'a drain that cannot start is logged and recorded as the host failing to drain',
+    'a drain that cannot start is logged, and attention lists the host while a start waits on it',
     async () => {
       const file = await stub(join(await scratch(), '.archon', 'bin', 'archon'));
       const engine = loadEngine(file, true);
       await replace(file);
       launchFails = true;
+      // A start the ended run's binding wrote: a replaced engine leaves it unprepared.
+      const { store } = (await createCliWorkflowHost(undefined, 'host')).deps;
+      const receiptId = crypto.randomUUID();
+      await store.acceptStartReceipt({
+        receipt: {
+          id: receiptId,
+          sourceInstanceId: 'source',
+          deliveryId: 'delivery',
+          contentDigest: 'digest',
+          receivedAt: new Date().toISOString(),
+          occurredAt: null,
+          sourceActor: null,
+        },
+        outcome: 'matched',
+        bindings: [
+          {
+            bindingId: 'next-stage',
+            bindingRevision: 'v1',
+            hostId: 'host',
+            runAsUserId: 'operator',
+            resource: 'resource',
+            overlap: 'queue',
+            launch: {
+              cwd: '/project',
+              workflowName: 'next',
+              inputs: {},
+              isolation: { kind: 'in-place' },
+            },
+          },
+        ],
+      });
       await endRun(engine);
       expect(launched).toHaveLength(1);
       expect(logged).toEqual([
         { level: 'error', fields: expect.objectContaining({ hostId: 'host' }) },
       ]);
-      // Attention lists it while starts are queued on the host (`drainFailedItems`).
-      const { store } = (await createCliWorkflowHost(undefined, 'host')).deps;
-      expect(await store.listFailedHostDrains()).toEqual([
-        { hostId: 'host', cause: 'spawn failed', failedAt: expect.any(String) },
+      expect(await drainFailedItems(store)).toEqual([
+        expect.objectContaining({
+          host: { hostId: 'host', cause: 'spawn failed', failedAt: expect.any(String) },
+          starts: [
+            expect.objectContaining({ kind: 'trigger', receiptId, bindingId: 'next-stage' }),
+          ],
+          drainWith: 'archon trigger drain --host host',
+        }),
       ]);
     }
   );

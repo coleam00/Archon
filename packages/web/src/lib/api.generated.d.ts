@@ -11835,7 +11835,7 @@ export interface components {
         blockerRunId: string | null;
       };
     };
-    /** @description A host whose last drain failed while starts no hold keeps wait on it, shown in every scope. Unlike `undrained_start`, this host is drained: its starts wait for the next drain, or for the operator to drain the host now (on the CLI: `archon trigger drain --host`). It takes no answer and closes once a drain of the host succeeds or nothing waits there. Nothing marks a start failed for it. */
+    /** @description A host whose last drain failed while starts wait on it, shown in every scope. Unlike `undrained_start`, this host is drained: its starts wait for the next drain, or for the operator to drain the host now (on the CLI: `archon trigger drain --host`). It takes no answer and closes once a drain of the host does not fail or nothing waits there. Nothing marks a start failed for it. */
     AttentionQueueDrainFailedItem: {
       /**
        * @description discriminator enum property added by openapi-typescript
@@ -11873,20 +11873,13 @@ export interface components {
             kind: 'trigger';
             receiptId: string;
             bindingId: string;
-            hostId: string | null;
             workflow: string | null;
-            cwd: string | null;
-            itemKey: string | null;
-            receivedAt: string;
           }
         | {
             /** @enum {string} */
             kind: 'queued';
             requestId: string;
-            hostId: string;
             resource: string;
-            workflow: string | null;
-            queuedAt: string;
           }
       )[];
       drainWith: string;

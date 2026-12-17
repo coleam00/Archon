@@ -678,17 +678,16 @@ export async function startReceiptBindings(
  * store claims preparation and admission atomically.
  *
  * Every drain of a host runs here, so here its outcome is recorded (`recordHostDrain`) for
- * attention: a failed pass is listed while starts stay queued on the host, and the next pass
- * that succeeds clears it. A pass the install hold keeps drains nothing and records nothing.
- * A pass that failed throws its own error; one that succeeded but could not record throws
- * that, so its caller reports a drain whose failure attention cannot show.
+ * attention: a failed pass is listed while starts wait on the host, and the next pass that
+ * does not fail clears it, one the install hold keeps included: the hold then explains the
+ * wait. A pass that failed throws its own error; one that succeeded but could not record
+ * throws that, so its caller reports a drain whose failure attention cannot show.
  */
 export async function drainResourceStartHost(host: ResourceStartHost): Promise<void> {
   let failure: { error: unknown } | null = null;
   try {
     const holds = await passHolds(host);
-    if (holds === null) return;
-    await drainHostPass(host, holds);
+    if (holds !== null) await drainHostPass(host, holds);
   } catch (error) {
     failure = { error };
   }

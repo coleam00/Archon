@@ -187,7 +187,7 @@ async function afterRunEnded(
  * upgrade replaces in place. A drain that cannot be started leaves the starts pending for
  * the next drain of their host (a run end, a wake pass, `trigger drain`), and is logged and
  * recorded as the host's failed drain (`recordHostDrain`), which attention lists while
- * starts stay queued on that host.
+ * starts wait on that host.
  */
 async function handOffToInstalledEngine(
   host: WorkflowHost,

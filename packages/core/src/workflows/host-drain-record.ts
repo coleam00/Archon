@@ -1,6 +1,6 @@
 /**
  * The one writer of a host's drain outcome (`IResourceStartStore.recordHostDrain`), which
- * attention reads to list a `drain_failed` item while starts stay queued on a host whose
+ * attention reads to list a `drain_failed` item while starts wait on a host whose
  * last drain failed. Every drain of a host records through `drainResourceStartHost`; the
  * run-end hand-off to an installed engine records here too when it cannot start that drain.
  */

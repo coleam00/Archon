@@ -17,20 +17,22 @@ import {
   type Fixture,
   HOST,
   makeFixture,
+  PROJECT,
   RUN_ENDED,
   runOf,
 } from '../test-support/run-ended-fixture';
 
 const track = trackTempRoots();
 
-/** The items of `kind` `workflow attention` lists. */
+/** The items of `kind` `workflow attention` lists, across the install or in `scope`'s flags. */
 async function listed(
   fixture: Fixture,
   kind: string,
-  env: Record<string, string> = {}
+  env: Record<string, string> = {},
+  scope: string[] = ['--all']
 ): Promise<Record<string, unknown>[]> {
   const { items } = JSON.parse(
-    await fixture.cli(route.attention, ['workflow', 'attention', '--all', '--json'], env)
+    await fixture.cli(route.attention, ['workflow', 'attention', ...scope, '--json'], env)
   ) as { items: { kind: string }[] };
   return items.filter(item => item.kind === kind);
 }
@@ -148,20 +150,23 @@ describe('a run end on a trigger host', () => {
     // The failed drain marks nothing: the start waits, queued, for the next drain.
     expect(requests()).toEqual([expect.objectContaining({ id: queued.id, status: 'queued' })]);
     const drainWith = `archon trigger drain --host ${HOST}`;
-    expect(await listed(fixture, 'drain_failed')).toEqual([
+    const failed = [
       expect.objectContaining({
         host: {
           hostId: HOST,
           cause: expect.stringContaining(`Queued request '${queued.id}' is invalid`),
           failedAt: expect.any(String),
         },
-        queued: [{ requestId: queued.id, resource: 'pool' }],
+        starts: [{ kind: 'queued', requestId: queued.id, resource: 'pool' }],
         drainWith,
       }),
-    ]);
-    expect(await fixture.cli(route.attention, ['workflow', 'attention', '--all'])).toContain(
-      drainWith
-    );
+    ];
+    expect(await listed(fixture, 'drain_failed')).toEqual(failed);
+    // A host is the install's, so a project's own list shows it too.
+    expect(await listed(fixture, 'drain_failed', {}, ['--project', PROJECT])).toEqual(failed);
+    expect(
+      await fixture.cli(route.attention, ['workflow', 'attention', '--project', PROJECT])
+    ).toContain(drainWith);
 
     // Once its launch reads again, the drain attention names admits it and the item closes.
     setLaunch(queued.id, queued.launch);

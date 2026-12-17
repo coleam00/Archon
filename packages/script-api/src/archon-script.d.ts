@@ -3309,18 +3309,11 @@ declare module 'archon:script' {
         readonly kind: 'trigger';
         readonly receiptId: string;
         readonly bindingId: string;
-        readonly hostId: string | null;
         readonly workflow: string | null;
-        readonly cwd: string | null;
-        readonly itemKey: string | null;
-        readonly receivedAt: string;
       } | {
         readonly kind: 'queued';
         readonly requestId: string;
-        readonly hostId: string;
         readonly resource: string;
-        readonly workflow: string | null;
-        readonly queuedAt: string;
       }>;
       readonly drainWith: string;
     } | {
@@ -4523,18 +4516,11 @@ declare module 'archon:script' {
           readonly kind: 'trigger';
           readonly receiptId: string;
           readonly bindingId: string;
-          readonly hostId: string | null;
           readonly workflow: string | null;
-          readonly cwd: string | null;
-          readonly itemKey: string | null;
-          readonly receivedAt: string;
         } | {
           readonly kind: 'queued';
           readonly requestId: string;
-          readonly hostId: string;
           readonly resource: string;
-          readonly workflow: string | null;
-          readonly queuedAt: string;
         }>;
         readonly drainWith: string;
       } | {

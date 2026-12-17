@@ -465,14 +465,12 @@ describe('install hold', () => {
             return null;
           },
         });
-      // A held pass drains nothing, so it neither clears nor records the host's last drain.
+      // A held pass does not fail: it clears the host's failed drain, and the hold explains the wait.
       await store.recordHostDrain({ hostId: 'host', failure: { cause: 'earlier' } });
       await pass();
       expect(started).toEqual([]);
       expect(await bindingStatus(receiptId)).toEqual({ status: 'pending', owner: null });
-      expect(await store.listFailedHostDrains()).toEqual([
-        expect.objectContaining({ hostId: 'host', cause: 'earlier' }),
-      ]);
+      expect(await store.listFailedHostDrains()).toEqual([]);
       const codebase = await host.records.codebases.findCodebaseByDefaultCwd(project);
       await getDatabase().withTransaction(query => ensureItem(query, codebase?.id, 'issue-1'));
       const item = async () => {
@@ -498,7 +496,6 @@ describe('install hold', () => {
 
       await store.withdrawHold({ scope: 'install' });
       await pass();
-      expect(await store.listFailedHostDrains()).toEqual([]);
       await pass();
       const disposition = (await store.getStartReceipt(receiptId))?.bindings[0]?.disposition;
       expect(disposition?.status).toBe(outcome);

@@ -33,7 +33,7 @@ export type TerminalWriters = Pick<
  * settlement wrote starts followed by it, given those starts. The end is already durable when it
  * is called, so a failure there is logged with the run and never thrown: the caller's run
  * did end. A host whose drain failed is also recorded by the drain itself
- * (`drainResourceStartHost`), so attention lists it while starts stay queued there.
+ * (`drainResourceStartHost`), so attention lists it while starts wait there.
  */
 export function drainAfterRunEnds<S extends TerminalWriters>(
   store: S,

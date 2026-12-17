@@ -52,6 +52,7 @@ export type WorkflowStoreReadMethod =
   | 'listMetricRecords'
   | 'listOpenItemAsks'
   | 'listOpenItemWaits'
+  | 'listPendingStartBindings'
   | 'listPreparingStarts'
   | 'listProviderEvents'
   | 'listQueuedItemStarts'
