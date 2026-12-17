@@ -1094,7 +1094,7 @@ token acts as the person who signed in and granted it, with their role; it must 
 `<ARCHON_PUBLIC_URL>/mcp` and carry both `operator:read` and `operator:write`. A request without
 a token, including a signed-in or proxy-identified user's, is refused with **401**: with OAuth
 sign-in on, its `WWW-Authenticate` names the protected-resource metadata
-(`resource_metadata`) and the `operator:read` scope; otherwise it is `Bearer`. An unknown,
+(`resource_metadata`) and the `operator:read operator:write` scopes; otherwise it is `Bearer`. An unknown,
 revoked or expired token, or an OAuth token for another resource or with fewer scopes, gets
 `WWW-Authenticate: Bearer error="invalid_token"`.
 `operate_read` runs every operator operation that changes nothing, and `operate_write` every

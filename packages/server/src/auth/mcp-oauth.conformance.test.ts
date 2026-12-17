@@ -62,13 +62,13 @@ afterEach(() => {
 });
 
 describe('MCP OAuth discovery on an install with web login and a public URL', () => {
-  test('/mcp without credentials is challenged with the protected-resource metadata and baseline scope', async () => {
+  test('/mcp without credentials is challenged with the protected-resource metadata and every scope a token needs', async () => {
     const res = await serve({ ...WEB_LOGIN, ARCHON_PUBLIC_URL: PUBLIC }).request('/mcp', {
       method: 'POST',
     });
     expect(res.status).toBe(401);
     expect(res.headers.get('WWW-Authenticate')).toBe(
-      `Bearer resource_metadata="${PUBLIC}/.well-known/oauth-protected-resource/mcp", scope="operator:read"`
+      `Bearer resource_metadata="${PUBLIC}/.well-known/oauth-protected-resource/mcp", scope="operator:read operator:write"`
     );
     const { error } = (await res.json()) as { error: string };
     expect(error).toContain('archon_op_');

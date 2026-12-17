@@ -11,6 +11,7 @@ import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { OpenAPIHono } from '@hono/zod-openapi';
+import { extractWWWAuthenticateParams } from '@modelcontextprotocol/client';
 import { removeTempTree } from '@archon/paths/test-utils';
 
 // Taken before the mock below replaces the module.
@@ -44,7 +45,6 @@ const ISSUER = `${PUBLIC}/api/auth`;
 const RESOURCE = `${PUBLIC}/mcp`;
 const CLIENT_ID = 'hosted-client';
 const REDIRECT_URI = 'https://client.example/callback';
-const ALL_SCOPES = 'operator:read operator:write offline_access';
 const ENV_KEYS = [
   'ARCHON_HOME',
   'DATABASE_URL',
@@ -164,19 +164,30 @@ async function pkce(): Promise<{ verifier: string; challenge: string }> {
 }
 
 /**
+ * The scope a client that follows the MCP spec asks for: the one /mcp's 401 challenge names,
+ * read with the official SDK client, plus `offline_access` for a refresh token, as it adds it.
+ */
+async function challengedScope(): Promise<string> {
+  const challenge = await fetch_(RESOURCE, { method: 'POST' });
+  const { scope } = extractWWWAuthenticateParams(challenge);
+  if (!scope) throw new Error('the /mcp challenge named no scope');
+  return `${scope} offline_access`;
+}
+
+/**
  * Authorize as `cookie`'s person, consenting when asked, and answer the code and its verifier.
  * A person who already consented to these scopes goes straight back to the client.
  */
 async function authorize(
   cookie: string,
-  { scope = ALL_SCOPES, resource = RESOURCE }: { scope?: string; resource?: string } = {}
+  { scope, resource = RESOURCE }: { scope?: string; resource?: string } = {}
 ): Promise<{ code: string; verifier: string; redirect: URL }> {
   const { verifier, challenge } = await pkce();
   const query = new URLSearchParams({
     response_type: 'code',
     client_id: CLIENT_ID,
     redirect_uri: REDIRECT_URI,
-    scope,
+    scope: scope ?? (await challengedScope()),
     state: 'state-1',
     code_challenge: challenge,
     code_challenge_method: 'S256',

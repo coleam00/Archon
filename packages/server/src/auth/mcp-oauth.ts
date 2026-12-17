@@ -55,8 +55,6 @@ import { isWebAuthEnabled } from './config';
 
 /** The scopes the token issuer uses for `/mcp`; names fixed with issue 7944 (scope step-up). */
 export const MCP_OAUTH_SCOPES = ['operator:read', 'operator:write'] as const;
-/** The scope an unauthenticated `/mcp` call is challenged for. */
-export const MCP_BASELINE_SCOPE = 'operator:read';
 /**
  * What the issued tokens start with, so an OAuth token reads differently from an operator token
  * (`archon_op_`) and the bearer lookup knows which store to ask. The prefix is not stored.
@@ -117,13 +115,15 @@ export function forMcpOAuth(request: Request, oauth: McpOAuth, path: string): Re
 
 /**
  * The `WWW-Authenticate` value for an unauthenticated `/mcp` call: RFC 9728's
- * `resource_metadata` pointer plus the baseline scope. The plugin owns the format.
+ * `resource_metadata` pointer plus the scopes to ask for. The plugin owns the format. Until
+ * per-operation scopes and step-up (issue 7944), that is every operator scope: the bearer lookup
+ * refuses a token without all of them, and a client takes its scope request from this challenge.
  */
 export function mcpOAuthChallenge(request: Request, oauth: McpOAuthOn): string {
   const challenge = createResourceServerChallenge(
     new APIError('UNAUTHORIZED', { message: 'MCP sign-in required' }),
     oauth.resource,
-    { challengeScopes: [MCP_BASELINE_SCOPE], request }
+    { challengeScopes: MCP_OAUTH_SCOPES, request }
   );
   const value = challenge && new Headers(challenge.headers).get('WWW-Authenticate');
   // A 401 always yields a challenge; a missing one is a plugin contract break, not a state.

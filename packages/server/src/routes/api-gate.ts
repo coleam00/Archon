@@ -23,7 +23,7 @@
  * take a live operator token or, when the install offers OAuth sign-in (`getMcpOAuth`), an
  * OAuth access token for `<public URL>/mcp` (`Bearer archon_at_…`), on every install: MCP has
  * no session and no unnamed operator, so a request without one gets 401. With OAuth on, the
- * challenge carries RFC 9728's `resource_metadata` and the baseline scope, which a hosted MCP
+ * challenge carries RFC 9728's `resource_metadata` and the operator scopes, which a hosted MCP
  * client follows to sign in; otherwise it is a bare `WWW-Authenticate: Bearer` and the message
  * says why OAuth is off.
  *
