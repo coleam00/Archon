@@ -4363,12 +4363,13 @@ exits `2` and writes nothing; `unknown_token` means no live token has the id, an
 
 `archon operator whoami` prints who the call acts as: the name every write it makes records.
 Here that is the install operator's name, or the name `--as` gives; over HTTP and MCP it is the
-token's name, or a signed-in user's id. It is the operator operation `operatorWhoami`
+token's name, or a signed-in user's id. `byProof` says how the name was established, as the
+writes record it: `declared` here, `token` for an operator token. It is the operator operation `operatorWhoami`
 (`GET /api/operator/whoami`, and MCP's `whoami`), and anyone may use it.
 
 ```bash
-archon operator whoami                 # by: the install operator's name
-archon operator whoami --as reviewer   # by: reviewer
+archon operator whoami                 # by: the install operator's name, byProof: declared
+archon operator whoami --as reviewer   # by: reviewer, byProof: declared
 ```
 
 ## Projects, state and integrations

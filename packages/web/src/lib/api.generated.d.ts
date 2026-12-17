@@ -17431,7 +17431,7 @@ export interface components {
     OperatorWhoamiResult: {
       by:
         | {
-            /** @description The operator's name: the name of the operator token the request was made with, which the token proves; else the name given with `--as`; else the install operator (`ARCHON_USER_ID`, else `$USER`, else `operator`). The last two are self-declared and unchecked. It is attribution: authorization never reads it. */
+            /** @description The operator's name: the name of the operator token the request was made with; else the name given with `--as`; else the install operator (`ARCHON_USER_ID`, else `$USER`, else `operator`). Whether a token proved it is recorded beside the answerer (`attentionAnswererProofSchema`). It is attribution: authorization never reads it. */
             declared: string;
           }
         | {
@@ -17439,6 +17439,11 @@ export interface components {
             userId: string;
           }
         | unknown;
+      /**
+       * @description `token`: the request carried an operator token and the name is that token's name. `declared`: the name came from `--as`, or it is the install operator, and nothing checked it. Null or absent: the record does not say, as for an older record or a `userId` answerer, whom Archon resolved itself. Attribution: authorization never reads it.
+       * @enum {string|null}
+       */
+      byProof: 'token' | 'declared' | null;
     };
     OperatorWhoamiRefusalError: {
       error: string;
