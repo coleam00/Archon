@@ -266,13 +266,20 @@ async function bindingProject(cwd: string | null): Promise<Codebase | null> {
 }
 
 /**
- * The refused starts no run caused, each placed in its project and on its item when those
- * resolve, less those whose item has had a step since: the item moved on.
+ * The refused starts listed on their own item, each placed in its project and on its item
+ * when those resolve, less those whose item has had a step since: the item moved on. The
+ * project is the binding's checkout's, or, when that gives none, its causing run's.
  */
 async function listRefusedStarts(): Promise<RefusedStart[]> {
   const starts: RefusedStart[] = [];
-  for (const { cwd, ...start } of await refusedStartsDb.listStoredRefusedStarts()) {
-    const codebase = await bindingProject(cwd);
+  for (const {
+    cwd,
+    causeCodebaseId,
+    ...start
+  } of await refusedStartsDb.listStoredRefusedStarts()) {
+    const codebase =
+      (await bindingProject(cwd)) ??
+      (causeCodebaseId === null ? null : await codebaseDb.getCodebase(causeCodebaseId));
     const item =
       codebase === null
         ? null
