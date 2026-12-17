@@ -1,8 +1,8 @@
 /**
  * One conformance suite for every surface of the operator operations. Each surface (core
- * called directly, the CLI, HTTP) carries the same fixtures through its own transport and
- * must return the same result, or the same refusal, for the same input. Each operation
- * family registers its fixtures in `FIXTURES`.
+ * called directly, the CLI, HTTP, the chat tools, MCP) carries the same fixtures through its
+ * own transport and must return the same result, or the same refusal, for the same input. Each
+ * operation family registers its fixtures in `FIXTURES`.
  *
  * The suite writes its fixtures to the SQL store of `ARCHON_HOME`, which it points at a
  * scratch home before anything opens the database; a test file that runs it must be
@@ -18,15 +18,18 @@ import type { IWorkflowHostStore } from '../workflows/host-store';
 import type { RunActor } from './run-authorization';
 import { attentionConformance } from './attention-operations.conformance';
 import { attentionFeedConformance } from './attention-feed.conformance';
+import { attentionClaimConformance } from './attention-claim-operations.conformance';
 import { eventWaitConformance } from './event-wait-operations.conformance';
 import { triggerConformance } from './trigger-operations.conformance';
 import { capacityConformance } from './capacity-operations.conformance';
+import { trackerConformance } from './tracker-operations.conformance';
 import { isolationConformance } from './isolation-operations.conformance';
 import { homeBackupConformance } from './home-backup.conformance';
 import { itemConfigConformance } from './item-config-operations.conformance';
 import { itemConformance } from './item-operations.conformance';
 import { itemRecordConformance } from './item-record-operations.conformance';
 import { holdConformance } from './hold-operations.conformance';
+import { credentialConformance } from './credential-operations.conformance';
 import { itemEndConformance } from './item-end-operations.conformance';
 import { rulingConformance } from './ruling-operations.conformance';
 import { landingConformance } from './landing-operations.conformance';
@@ -39,11 +42,16 @@ import {
   type TableDeps,
 } from './operation';
 import { projectConformance } from './project-operations.conformance';
+import { operatorTokenConformance } from './operator-token-operations.conformance';
 import { permissionConformance } from './operator-permissions.conformance';
 import type { OperatorDeps, OperatorOperationName } from './operator-operations';
 import { runOperationsConformance } from './run-operations.conformance';
 import { runResumeConformance } from './run-resume.conformance';
 import { runRestartConformance } from './run-restart.conformance';
+import { runStartConformance } from './run-start.conformance';
+import { runCleanupConformance } from './run-cleanup.conformance';
+import { runEndTurnConformance } from './end-turn.conformance';
+import { nodeSessionConformance } from './node-session-operations.conformance';
 
 /** What a surface answered: the operation's result, or its refusal. */
 export type SurfaceOutcome = { ok: true; result: unknown } | { ok: false; refusal: Refusal };
@@ -52,9 +60,8 @@ export type SurfaceOutcome = { ok: true; result: unknown } | { ok: false; refusa
  * A surface under test: it carries `input` to operation `name` through its own transport,
  * as the operator. A surface that can also carry a signed-in user (`callAs`, named by the
  * user's `web` platform identity) runs the fixtures that judge who asks; the CLI cannot, as
- * it always acts as the operator. A surface whose operator can declare a name (`callNamed`,
- * the CLI's `--as`) runs the fixtures that need one; HTTP cannot, as its operator names
- * nobody.
+ * it always acts as the operator. A surface whose operator can declare a name (`callNamed`:
+ * the CLI's `--as`, an operator token over HTTP or MCP) runs the fixtures that need one.
  */
 export interface OperationSurface<Name extends string> {
   call(name: Name, input: Record<string, unknown>): Promise<SurfaceOutcome>;
@@ -92,21 +99,34 @@ export interface ConformanceHost extends ConformanceInstall {
   namesOperator: boolean;
   /** The surface's `callNamed`; it throws on a surface whose operator cannot name itself. */
   callNamed: NonNullable<OperationSurface<OperatorOperationName>['callNamed']>;
+  /**
+   * Whether what the surface answers goes into a model's transcript, as a chat's tool results
+   * do, so it offers no operation that answers with a secret (`modelMayCall`).
+   */
+  transcribed: boolean;
 }
 
 const CONFORMANCE_HOST_ID = 'conformance-host';
+/** The `cli` identity an operator's start runs as on the conformance install (`runAs`). */
+export const CONFORMANCE_OPERATOR = 'conformance-operator';
 
 /** Every operation family's fixtures. */
 const FIXTURES: readonly ((host: ConformanceHost) => void)[] = [
   attentionConformance,
   attentionFeedConformance,
+  attentionClaimConformance,
   eventWaitConformance,
   projectConformance,
   triggerConformance,
   runOperationsConformance,
   runResumeConformance,
   runRestartConformance,
+  runStartConformance,
+  runCleanupConformance,
+  runEndTurnConformance,
+  nodeSessionConformance,
   capacityConformance,
+  trackerConformance,
   isolationConformance,
   itemConfigConformance,
   itemConformance,
@@ -117,6 +137,8 @@ const FIXTURES: readonly ((host: ConformanceHost) => void)[] = [
   linkConformance,
   homeBackupConformance,
   holdConformance,
+  credentialConformance,
+  operatorTokenConformance,
   permissionConformance,
 ];
 
@@ -144,7 +166,8 @@ export function coreSurface<T extends OperationTable>(
  * `surface` names it in the test titles. `ownFixtures` are cases only this surface's transport
  * can carry, such as a caller named on an HTTP request; they run over the same install.
  * `signsIn` says whether the surface has `callAs`, and `namesOperator` whether it has
- * `callNamed`; the install refuses to open when either disagrees.
+ * `callNamed`; the install refuses to open when either disagrees. `transcribed` says whether
+ * its answers go into a model's transcript.
  */
 export function runOperatorConformance(
   surface: string,
@@ -152,7 +175,11 @@ export function runOperatorConformance(
     install: ConformanceInstall
   ) => OperationSurface<OperatorOperationName> | Promise<OperationSurface<OperatorOperationName>>,
   ownFixtures: readonly ((host: ConformanceHost) => void)[] = [],
-  { signsIn = false, namesOperator = false }: { signsIn?: boolean; namesOperator?: boolean } = {}
+  {
+    signsIn = false,
+    namesOperator = false,
+    transcribed = false,
+  }: { signsIn?: boolean; namesOperator?: boolean; transcribed?: boolean } = {}
 ): void {
   describe(`operator operations through ${surface}`, () => {
     let open: ConformanceHost | undefined;
@@ -181,6 +208,7 @@ export function runOperatorConformance(
       callAs: (webIdentity, name, input) => live().callAs(webIdentity, name, input),
       namesOperator,
       callNamed: (declared, name, input) => live().callNamed(declared, name, input),
+      transcribed,
       call: (name, input) => live().call(name, input),
     };
 
@@ -226,14 +254,17 @@ export function runOperatorConformance(
       const { createWorkflowDeps, createWorkflowStore } = await import(
         '../workflows/store-adapter'
       );
-      const { triggerRetryDeps } = await import('./trigger-operations');
-      const { createCodebase } = await import('../db/codebases');
+      const { triggerRetryDeps } = await import('./trigger-retry');
+      const { createCodebase, moveCodebase, renameCodebase } = await import('../db/codebases');
       const { deleteProject } = await import('./project-delete');
+      const namedCredentials = await import('../db/named-credentials');
       const { createSqlWorkflowHost } = await import('../workflows/sql-host');
       const { drainResourceStartHost, startReceiptBindings } = await import(
         '../workflows/resource-start-host'
       );
       const { runRestartDeps } = await import('./run-restart-operation');
+      const { runStartDeps } = await import('./run-start-operation');
+      const operatorTokens = await import('../db/operator-tokens');
       const store = createWorkflowStore();
       const records = createWorkflowHostStore();
       const workflowHost = createSqlWorkflowHost();
@@ -244,10 +275,23 @@ export function runOperatorConformance(
         queue: operatorAttentionQueue(store, records.isolation),
         operations: createSqlWorkflowOperations(store, records),
         roleOf: async userId => (await records.users.getUserById(userId))?.role,
-        projects: { codebases: records.codebases, deleteProject },
+        projects: {
+          codebases: records.codebases,
+          renameProject: renameCodebase,
+          moveProject: moveCodebase,
+          deleteProject,
+        },
         // No surface starts what a retry writes here; its host's drain would.
         ...triggerRetryDeps({ deps: { ...createWorkflowDeps(), store }, records }),
         runTargets: { store, codebases: records.codebases },
+        endTurns: { store },
+        // Conversations are private here, so a surface that signs a user in shows who may
+        // reach which; the operator reaches every one whatever this says.
+        nodeSessions: {
+          store,
+          getConversation: id => records.conversations.getConversationById(id),
+          distinctUsers: () => true,
+        },
         // A restart's start is prepared and admitted on the conformance host before the
         // operation reads it back, as the CLI does; an admitted run is left pending, as nothing
         // executes it. A refused preparation is on its receipt, which the operation reports.
@@ -261,6 +305,28 @@ export function runOperatorConformance(
                 new Set(written.map(({ receipt }) => receipt.id))
                 // Thrown as well as recorded; the operation reports it from the receipt.
               ).catch(() => undefined),
+          }
+        ),
+        // A start is prepared and admitted on the conformance host, as a restart is; an
+        // operator's start runs as the user the conformance host names.
+        ...runStartDeps(
+          { deps: { ...createWorkflowDeps(), store }, records },
+          {
+            hostId: CONFORMANCE_HOST_ID,
+            started: async written =>
+              startReceiptBindings(
+                { ...workflowHost, hostId: CONFORMANCE_HOST_ID, startAdmitted: async () => null },
+                new Set(written.map(({ receipt }) => receipt.id))
+              ).catch(() => undefined),
+            runAs: async () => {
+              const user = await records.users.findOrCreateUserByPlatformIdentity(
+                'cli',
+                CONFORMANCE_OPERATOR
+              );
+              if (user === null) throw new Error('The conformance operator was not created.');
+              return user.id;
+            },
+            distinctUsers: () => true,
           }
         ),
         // The store's real claim of the run, so a lost claim is a real conflict; nothing
@@ -282,6 +348,8 @@ export function runOperatorConformance(
           return { hostIds: [CONFORMANCE_HOST_ID], failures: [] };
         },
         capacity: { store },
+        runCleanup: { store },
+        triggerRepairs: { store },
         itemConfig: { store },
         items: { store },
         itemEnds: { store },
@@ -290,11 +358,13 @@ export function runOperatorConformance(
         landings: { store },
         links: { store },
         holds: { store, codebases: records.codebases },
+        credentials: { store: namedCredentials, codebases: records.codebases },
         install: {
           engineVersion: 'conformance',
           storeKind: async () => 'sqlite',
           now: () => new Date(Date.UTC(2026, 0, 1) + 1000 * tick++),
         },
+        operatorTokens,
       };
       const connected = await connect({ home, deps, store, users: records.users });
       // Through JSON, so every surface is compared as it would be read on the wire.
@@ -325,6 +395,7 @@ export function runOperatorConformance(
           if (callNamed === undefined) throw new Error(`${surface}'s operator cannot name itself.`);
           return wire(callNamed.call(connected, declared, name, input));
         },
+        transcribed,
       };
     });
 

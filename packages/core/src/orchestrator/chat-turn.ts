@@ -11,7 +11,6 @@ import {
   type MessageChunk,
   type ResultUsageTotal,
 } from '@archon/provider-contract';
-import * as sessionDb from '../db/sessions';
 import { formatToolCall } from '@archon/workflows/utils/tool-formatter';
 import { withStaleResumeRetry } from '@archon/workflows/stale-resume';
 import { classifyAndFormatError, formatProviderFailure } from '../utils/error-formatter';
@@ -19,8 +18,8 @@ import { toError } from '../utils/error';
 import type { getAgentProvider } from '../services/provider-admission';
 import type { WorkflowCommandSurface } from '@archon/workflows/deps';
 import { getLog } from './agent-log';
-import * as messageDb from '../db/messages';
 import { joinReplyBlocks, shiftReplyChunk, type ReplyChunk } from './batch-reply';
+import { chatWriters } from './chat-writers';
 
 // ─── Constants ───────────────────────────────────────────────────────────────
 
@@ -36,7 +35,7 @@ async function tryPersistSessionId(
   assistantSessionId: string | null
 ): Promise<void> {
   try {
-    await sessionDb.updateSession(sessionId, assistantSessionId);
+    await chatWriters.updateSession(sessionId, assistantSessionId);
   } catch (error) {
     getLog().error(
       {
@@ -265,7 +264,7 @@ function persistReply(input: ChatTurnInput, text: string): void {
   const { platform, conversationId, conversation } = input;
   // Adapter-owned storage must not get a second copy of the assistant reply (#1182).
   if (platform.capabilities.messagePersistence === 'core' && text) {
-    messageDb.addMessage(conversation.id, 'assistant', text).catch((e: unknown) => {
+    chatWriters.addMessage(conversation.id, 'assistant', text).catch((e: unknown) => {
       const err = e instanceof Error ? e : new Error(String(e));
       getLog().warn(
         { err, errorType: err.constructor.name, conversationId },

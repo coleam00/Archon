@@ -9,9 +9,29 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { removeTempTree } from '@archon/paths/test-utils';
 import { makeTestWorkflowWithSource } from '@archon/workflows/test-utils';
-import { workflowRunCommand } from './workflow-run-owned';
+import type { WorkflowHost } from '@archon/core/workflows/host-store';
+import * as workflowHost from '../utils/workflow-host';
+import { workflowDryRunCommand } from './workflow-run-owned';
+import { readSuppliedInputs } from './workflow-dry-run';
+import type { WorkflowRunOptions } from './workflow-shared';
 
-describe('workflowRunCommand — dry-run', () => {
+/** `workflow dry-run` on `host`: the command builds its own host, so the test hands it this one. */
+async function dryRunOn(
+  host: WorkflowHost,
+  cwd: string,
+  workflowName: string,
+  message: string,
+  options: WorkflowRunOptions
+): Promise<void> {
+  const created = spyOn(workflowHost, 'createCliWorkflowHost').mockResolvedValue(host);
+  try {
+    await workflowDryRunCommand(cwd, workflowName, message, options);
+  } finally {
+    created.mockRestore();
+  }
+}
+
+describe('workflowDryRunCommand', () => {
   let stdoutSpy: ReturnType<typeof spyOn>;
   let consoleSpy: ReturnType<typeof spyOn>;
 
@@ -54,8 +74,7 @@ describe('workflowRunCommand — dry-run', () => {
     const stubs = { plan: { approved: false }, implement: 'scaffold output' };
     (dryRun.loadDryRunStubs as ReturnType<typeof mock>).mockResolvedValueOnce(stubs);
 
-    await workflowRunCommand(createTestWorkflowHost(), '/test/path', 'plan', 'hello', {
-      dryRun: true,
+    await dryRunOn(createTestWorkflowHost(), '/test/path', 'plan', 'hello', {
       stubsPath: 'fixtures.yaml',
       defaultStubs: true,
       execCode: true,
@@ -112,8 +131,7 @@ describe('workflowRunCommand — dry-run', () => {
         envVars: { ARCHON_DB_DIAGNOSTIC: 'file-value', FILE_ONLY: 'kept' },
       });
       const dryRun = await import('@archon/workflows/dry-run');
-      await workflowRunCommand(host, '/test/path', 'plan', '', {
-        dryRun: true,
+      await dryRunOn(host, '/test/path', 'plan', '', {
         execCode: true,
         json: true,
         configPath,
@@ -157,7 +175,7 @@ describe('workflowRunCommand — dry-run', () => {
     );
     try {
       const dryRun = await import('@archon/workflows/dry-run');
-      await workflowRunCommand(host, '/test/path', 'plan', '', { dryRun: true, json: true });
+      await dryRunOn(host, '/test/path', 'plan', '', { json: true });
       expect(env).not.toHaveBeenCalled();
       expect(dryRun.dryRunWorkflow).toHaveBeenCalled();
       expect(JSON.parse(firstJsonPayload(stdoutSpy))).toMatchObject({ outcome: 'completed' });
@@ -180,8 +198,7 @@ describe('workflowRunCommand — dry-run', () => {
     });
 
     await expect(
-      workflowRunCommand(createTestWorkflowHost(), '/test/path', 'plan', '', {
-        dryRun: true,
+      dryRunOn(createTestWorkflowHost(), '/test/path', 'plan', '', {
         json: true,
       })
     ).resolves.toBeUndefined();
@@ -211,8 +228,7 @@ describe('workflowRunCommand — dry-run', () => {
         },
       });
 
-      await workflowRunCommand(createTestWorkflowHost(), '/test/path', 'plan', 'hello', {
-        dryRun: true,
+      await dryRunOn(createTestWorkflowHost(), '/test/path', 'plan', 'hello', {
         modelAssignments: ['large=@personal', '@planner=openai/next-model'],
       });
 
@@ -257,8 +273,7 @@ describe('workflowRunCommand — dry-run', () => {
         commands: {},
       });
 
-      await workflowRunCommand(createTestWorkflowHost(), '/test/path', 'plan', 'hello', {
-        dryRun: true,
+      await dryRunOn(createTestWorkflowHost(), '/test/path', 'plan', 'hello', {
         configPath,
         modelAssignments: ['large=openai/gpt-5.6'],
       });
@@ -291,8 +306,7 @@ describe('workflowRunCommand — dry-run', () => {
     const { executeWorkflow } = await import('@archon/workflows/executor');
     const dryRun = await import('@archon/workflows/dry-run');
 
-    await workflowRunCommand(createTestWorkflowHost(), '/test/path', 'plan', '', {
-      dryRun: true,
+    await dryRunOn(createTestWorkflowHost(), '/test/path', 'plan', '', {
       stubsInitPath: 'fixtures/generated.yaml',
       json: true,
     });
@@ -314,7 +328,7 @@ describe('workflowRunCommand — dry-run', () => {
   it('writes the human trace through guaranteed stdout delivery', async () => {
     const dryRun = await import('@archon/workflows/dry-run');
 
-    await workflowRunCommand(createTestWorkflowHost(), '/test/path', 'plan', '', { dryRun: true });
+    await dryRunOn(createTestWorkflowHost(), '/test/path', 'plan', '', {});
 
     expect(dryRun.formatDryRunTrace).toHaveBeenCalled();
     expect(firstJsonPayload(stdoutSpy)).toBe('DRY RUN TRACE');
@@ -332,54 +346,15 @@ describe('workflowRunCommand — dry-run', () => {
     );
 
     await expect(
-      workflowRunCommand(createTestWorkflowHost(), '/test/path', 'plan', 'go', { dryRun: true })
+      dryRunOn(createTestWorkflowHost(), '/test/path', 'plan', 'go', {})
     ).rejects.toThrow(/bad yaml/);
 
     expect(dryRun.dryRunWorkflow).not.toHaveBeenCalled();
   });
 
-  it('rejects dry-run-only and incompatible lifecycle flags', async () => {
-    await expect(
-      workflowRunCommand(createTestWorkflowHost(), '/test/path', 'plan', '', {
-        stubsPath: 'fixtures.yaml',
-      })
-    ).rejects.toThrow('--stubs requires --dry-run');
-
-    const { discoverWorkflowsWithConfig } = await import('@archon/workflows/workflow-discovery');
-    (discoverWorkflowsWithConfig as ReturnType<typeof mock>).mockResolvedValueOnce({
-      workflows: [makeTestWorkflowWithSource({ name: 'plan' }, 'project')],
-      errors: [],
-    });
-    await expect(
-      workflowRunCommand(createTestWorkflowHost(), '/test/path', 'plan', '', {
-        stubsInitPath: 'fixtures.yaml',
-      })
-    ).rejects.toThrow('--stubs-init requires --dry-run');
-
-    (discoverWorkflowsWithConfig as ReturnType<typeof mock>).mockResolvedValueOnce({
-      workflows: [makeTestWorkflowWithSource({ name: 'plan' }, 'project')],
-      errors: [],
-    });
-    await expect(
-      workflowRunCommand(createTestWorkflowHost(), '/test/path', 'plan', '', { defaultStubs: true })
-    ).rejects.toThrow('--default-stubs requires --dry-run');
-
-    (discoverWorkflowsWithConfig as ReturnType<typeof mock>).mockResolvedValueOnce({
-      workflows: [makeTestWorkflowWithSource({ name: 'plan' }, 'project')],
-      errors: [],
-    });
-    await expect(
-      workflowRunCommand(createTestWorkflowHost(), '/test/path', 'plan', '', {
-        dryRun: true,
-        detach: true,
-      })
-    ).rejects.toThrow('--dry-run cannot be combined with --detach');
-  });
-
   it('rejects scaffold mode combined with simulation stub options', async () => {
     await expect(
-      workflowRunCommand(createTestWorkflowHost(), '/test/path', 'plan', '', {
-        dryRun: true,
+      dryRunOn(createTestWorkflowHost(), '/test/path', 'plan', '', {
         stubsInitPath: 'generated.yaml',
         stubsPath: 'overrides.yaml',
       })
@@ -391,8 +366,7 @@ describe('workflowRunCommand — dry-run', () => {
       errors: [],
     });
     await expect(
-      workflowRunCommand(createTestWorkflowHost(), '/test/path', 'plan', '', {
-        dryRun: true,
+      dryRunOn(createTestWorkflowHost(), '/test/path', 'plan', '', {
         stubsInitPath: 'generated.yaml',
         defaultStubs: true,
       })
@@ -412,8 +386,7 @@ describe('workflowRunCommand — dry-run', () => {
     });
 
     await expect(
-      workflowRunCommand(createTestWorkflowHost(), '/test/path', 'plan', '', {
-        dryRun: true,
+      dryRunOn(createTestWorkflowHost(), '/test/path', 'plan', '', {
         json: true,
       })
     ).rejects.toThrow('missing stubs: node');
@@ -437,8 +410,7 @@ describe('workflowRunCommand — dry-run', () => {
     // The join never blocked anything, so pointing the reader at it alongside the
     // real cause sends them to the wrong node (#2869). One call, one mocked result:
     // asserting the absence in a second call would read the default mock instead.
-    const error = await workflowRunCommand(createTestWorkflowHost(), '/test/path', 'plan', '', {
-      dryRun: true,
+    const error = await dryRunOn(createTestWorkflowHost(), '/test/path', 'plan', '', {
       json: true,
     }).then(
       () => undefined,
@@ -459,10 +431,306 @@ describe('workflowRunCommand — dry-run', () => {
     });
 
     await expect(
-      workflowRunCommand(createTestWorkflowHost(), '/test/path', 'plan', '', {
-        dryRun: true,
+      dryRunOn(createTestWorkflowHost(), '/test/path', 'plan', '', {
         json: true,
       })
     ).rejects.toThrow('See the trace for details');
+  });
+});
+
+describe('workflowDryRunCommand — --input declared inputs (#2610)', () => {
+  let stdoutSpy: ReturnType<typeof spyOn>;
+  let consoleSpy: ReturnType<typeof spyOn>;
+
+  beforeEach(async () => {
+    stdoutSpy = spyOnJsonStdout();
+    consoleSpy = spyOn(console, 'log').mockImplementation(() => {});
+    const dryRun = await import('@archon/workflows/dry-run');
+    (dryRun.dryRunWorkflow as ReturnType<typeof mock>).mockClear();
+    const { discoverWorkflowsWithConfig } = await import('@archon/workflows/workflow-discovery');
+    (discoverWorkflowsWithConfig as ReturnType<typeof mock>).mockResolvedValueOnce({
+      workflows: [
+        makeTestWorkflowWithSource(
+          {
+            name: 'review-block',
+            inputs: { diff: { required: true }, style: { default: 'strict' } },
+          },
+          'project'
+        ),
+      ],
+      errors: [],
+    });
+  });
+
+  afterEach(() => {
+    stdoutSpy.mockRestore();
+    consoleSpy.mockRestore();
+  });
+
+  it('passes only the supplied inputs to the simulator', async () => {
+    // The simulator derives declared defaults itself, mirroring the executor's
+    // `defaultRunInputs` merge at run start.
+    const dryRun = await import('@archon/workflows/dry-run');
+
+    await dryRunOn(createTestWorkflowHost(), '/repo/root', 'review-block', 'go', {
+      inputs: ['diff=D1'],
+    });
+
+    expect(dryRun.dryRunWorkflow).toHaveBeenCalledTimes(1);
+    const opts = (dryRun.dryRunWorkflow as ReturnType<typeof mock>).mock.calls[0][0] as {
+      inputs?: Record<string, string>;
+    };
+    expect(opts.inputs).toEqual({ diff: 'D1' });
+  });
+
+  it('refuses a required input nothing supplies, like a real run', async () => {
+    const dryRun = await import('@archon/workflows/dry-run');
+
+    await expect(
+      dryRunOn(createTestWorkflowHost(), '/repo/root', 'review-block', 'go', {})
+    ).rejects.toThrow(/requires input 'diff'/);
+
+    expect(dryRun.dryRunWorkflow).not.toHaveBeenCalled();
+  });
+
+  it('refuses an undeclared --input name', async () => {
+    const dryRun = await import('@archon/workflows/dry-run');
+
+    await expect(
+      dryRunOn(createTestWorkflowHost(), '/repo/root', 'review-block', 'go', {
+        inputs: ['diff=D1', 'stlye=terse'],
+      })
+    ).rejects.toThrow(/does not declare input 'stlye'/);
+
+    expect(dryRun.dryRunWorkflow).not.toHaveBeenCalled();
+  });
+});
+
+describe('readSuppliedInputs (#5678)', () => {
+  it('keeps an --input value that names an existing file as that string', async () => {
+    const path = import.meta.path; // this test file: it exists
+    expect(await readSuppliedInputs({ inputs: [`big=${path}`] })).toEqual({ big: path });
+  });
+
+  it('reads --input-file as the file contents beside --input', async () => {
+    const path = import.meta.path;
+    expect(await readSuppliedInputs({ inputs: ['a=typed'], inputFiles: { b: path } })).toEqual({
+      a: 'typed',
+      b: await Bun.file(path).text(),
+    });
+  });
+
+  it('refuses an input both flags name', async () => {
+    await expect(
+      readSuppliedInputs({ inputs: ['a=typed'], inputFiles: { a: import.meta.path } })
+    ).rejects.toThrow("Input 'a' is given by both --input and --input-file");
+  });
+});
+
+// Selection is shared with the resume executor (`selectRunWorkflow`); only a dry run resolves
+// the workflow by name, so the name and diagnostic cases run through it.
+describe('workflowDryRunCommand — workflow selection', () => {
+  let stdoutSpy: ReturnType<typeof spyOn>;
+  let consoleSpy: ReturnType<typeof spyOn>;
+
+  beforeEach(() => {
+    stdoutSpy = spyOnJsonStdout();
+    consoleSpy = spyOn(console, 'log').mockImplementation(() => {});
+  });
+
+  afterEach(() => {
+    stdoutSpy.mockRestore();
+    consoleSpy.mockRestore();
+  });
+
+  it('should throw error when no workflows found', async () => {
+    const { discoverWorkflowsWithConfig } = await import('@archon/workflows/workflow-discovery');
+    (discoverWorkflowsWithConfig as ReturnType<typeof mock>).mockResolvedValueOnce({
+      workflows: [],
+      errors: [],
+    });
+
+    await expect(
+      dryRunOn(createTestWorkflowHost(), '/test/path', 'assist', 'hello', {})
+    ).rejects.toThrow('No workflows found in .archon/workflows/');
+  });
+
+  it('does not print discovery diagnostic in json mode', async () => {
+    const { discoverWorkflowsWithConfig } = await import('@archon/workflows/workflow-discovery');
+    (discoverWorkflowsWithConfig as ReturnType<typeof mock>).mockResolvedValueOnce({
+      workflows: [makeTestWorkflowWithSource({ name: 'assist' }, 'project')],
+      errors: [],
+    });
+
+    try {
+      await dryRunOn(createTestWorkflowHost(), '/repo/root', 'assist', 'hello', {
+        json: true,
+      });
+    } catch {
+      // Downstream failure is acceptable; this test only verifies diagnostic suppression.
+    }
+
+    expect(consoleSpy).not.toHaveBeenCalledWith(expect.stringContaining('Discovery: root='));
+  });
+
+  // #2213 — `--json` silences Pino entirely (cli.ts sets the level to 'silent'),
+  // so stderr is the only channel left. This asserts only the CHANNEL
+  // (console.warn, not console.log).
+  it('warns on stderr about keys the engine drops, even in json mode', async () => {
+    const warnSpy = spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const { discoverWorkflowsWithConfig } = await import('@archon/workflows/workflow-discovery');
+      (discoverWorkflowsWithConfig as ReturnType<typeof mock>).mockResolvedValueOnce({
+        workflows: [
+          makeTestWorkflowWithSource({ name: 'assist' }, 'project', [
+            "Node 'plan': unknown key 'interactive' will be ignored.",
+          ]),
+        ],
+        errors: [],
+      });
+
+      try {
+        await dryRunOn(createTestWorkflowHost(), '/repo/root', 'assist', 'hello', {
+          json: true,
+        });
+      } catch {
+        // Downstream failure is acceptable; this test only checks the warning.
+      }
+
+      expect(warnSpy).toHaveBeenCalledWith("Warning: 'assist' declares keys the engine ignores:");
+      expect(warnSpy).toHaveBeenCalledWith(
+        "  - Node 'plan': unknown key 'interactive' will be ignored."
+      );
+      // Never on stdout — a --json caller must still get a parseable payload.
+      expect(consoleSpy).not.toHaveBeenCalledWith(expect.stringContaining('unknown key'));
+    } finally {
+      warnSpy.mockRestore();
+    }
+  });
+
+  it('stays silent when the resolved workflow has no parse warnings', async () => {
+    const warnSpy = spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const { discoverWorkflowsWithConfig } = await import('@archon/workflows/workflow-discovery');
+      (discoverWorkflowsWithConfig as ReturnType<typeof mock>).mockResolvedValueOnce({
+        workflows: [
+          makeTestWorkflowWithSource({ name: 'assist' }, 'project'),
+          // A DIFFERENT workflow's warnings must not leak into this run.
+          makeTestWorkflowWithSource({ name: 'other' }, 'project', ["dropped 'interactive'"]),
+        ],
+        errors: [],
+      });
+
+      await dryRunOn(createTestWorkflowHost(), '/repo/root', 'assist', 'hello', {});
+
+      expect(warnSpy).not.toHaveBeenCalledWith(expect.stringContaining('the engine ignores'));
+    } finally {
+      warnSpy.mockRestore();
+    }
+  });
+
+  // #2781 — the deprecation notice rides the same stderr channel as the parse
+  // warnings above, with the same --json-purity rationale.
+  it('warns on stderr about a deprecated workflow', async () => {
+    const warnSpy = spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const { discoverWorkflowsWithConfig } = await import('@archon/workflows/workflow-discovery');
+      (discoverWorkflowsWithConfig as ReturnType<typeof mock>).mockResolvedValueOnce({
+        workflows: [
+          makeTestWorkflowWithSource({
+            name: 'assist',
+            deprecated: { message: 'Switch to the sdlc pack instead.' },
+          }),
+        ],
+        errors: [],
+      });
+
+      try {
+        await dryRunOn(createTestWorkflowHost(), '/repo/root', 'assist', 'hello', {});
+      } catch {
+        // Downstream failure is acceptable; this test only checks the notice.
+      }
+
+      expect(warnSpy).toHaveBeenCalledWith(
+        '⚠️ `assist` is deprecated and will be removed in an upcoming release. ' +
+          'Switch to the sdlc pack instead. ' +
+          'To keep using this workflow after removal, copy the workflow file into your project ' +
+          '`.archon/workflows/` or your global `~/.archon/workflows/`.'
+      );
+    } finally {
+      warnSpy.mockRestore();
+    }
+  });
+
+  it('stays silent when the resolved workflow is not deprecated', async () => {
+    const warnSpy = spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const { discoverWorkflowsWithConfig } = await import('@archon/workflows/workflow-discovery');
+      (discoverWorkflowsWithConfig as ReturnType<typeof mock>).mockResolvedValueOnce({
+        workflows: [makeTestWorkflowWithSource({ name: 'assist' }, 'project')],
+        errors: [],
+      });
+
+      try {
+        await dryRunOn(createTestWorkflowHost(), '/repo/root', 'assist', 'hello', {});
+      } catch {
+        // Downstream failure is acceptable; this test only checks silence.
+      }
+
+      expect(warnSpy).not.toHaveBeenCalledWith(
+        expect.stringContaining('will be removed in an upcoming release')
+      );
+    } finally {
+      warnSpy.mockRestore();
+    }
+  });
+
+  it('does not print discovery diagnostic in quiet mode', async () => {
+    const { discoverWorkflowsWithConfig } = await import('@archon/workflows/workflow-discovery');
+    (discoverWorkflowsWithConfig as ReturnType<typeof mock>).mockResolvedValueOnce({
+      workflows: [makeTestWorkflowWithSource({ name: 'assist' }, 'project')],
+      errors: [],
+    });
+
+    try {
+      await dryRunOn(createTestWorkflowHost(), '/repo/root', 'assist', 'hello', {
+        quiet: true,
+      });
+    } catch {
+      // Downstream failure is acceptable; this test only verifies diagnostic suppression.
+    }
+
+    expect(consoleSpy).not.toHaveBeenCalledWith(expect.stringContaining('Discovery: root='));
+  });
+
+  it('rejects a non-exact name with suggestions', async () => {
+    const { discoverWorkflowsWithConfig } = await import('@archon/workflows/workflow-discovery');
+    (discoverWorkflowsWithConfig as ReturnType<typeof mock>).mockResolvedValueOnce({
+      workflows: [makeTestWorkflowWithSource({ name: 'archon-review' })],
+      errors: [],
+    });
+
+    const run = dryRunOn(createTestWorkflowHost(), '/test/path', 'review', 'hello', {});
+    await expect(run).rejects.toThrow("Workflow 'review' not found");
+    await expect(run).rejects.toThrow('Did you mean:\n  - archon-review');
+  });
+
+  it('suggests names on an exact miss despite a differently cased load error', async () => {
+    const { discoverWorkflowsWithConfig } = await import('@archon/workflows/workflow-discovery');
+    (discoverWorkflowsWithConfig as ReturnType<typeof mock>).mockResolvedValueOnce({
+      workflows: [makeTestWorkflowWithSource({ name: 'archon-review' })],
+      errors: [
+        {
+          filename: '/workflows/duplicate.yaml',
+          workflowName: 'ARCHON-REVIEW',
+          error: "Duplicate workflow name 'ARCHON-REVIEW'",
+          errorType: 'validation_error',
+        },
+      ],
+    });
+
+    const run = dryRunOn(createTestWorkflowHost(), '/test/path', 'Archon-review', 'hello', {});
+    await expect(run).rejects.toThrow("Workflow 'Archon-review' not found");
+    await expect(run).rejects.toThrow('Did you mean:\n  - archon-review');
   });
 });

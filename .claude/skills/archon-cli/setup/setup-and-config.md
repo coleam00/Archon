@@ -19,8 +19,9 @@ If `doctor` is green, the install works: skip to the skills and the forge plugin
 person needs them, else to Config files. Only set up what is actually broken. To
 move a working install to a newer release, read "Update Archon" below.
 
-The first run in a checkout Archon has not seen registers the project before it
-starts; `archon project add` registers it ahead of time.
+A run starts only in a registered project. Register a checkout once with
+`archon project add --path <dir>` (add `--folder` for a non-git folder), then pass the
+name, id or key `archon project list` shows as `--project`.
 To set up the SDLC pack on a project, read `../operate/queues.md` ("Setting up the
 pack"): it points at the pack README's setup guide, which is the source of truth.
 
@@ -127,16 +128,22 @@ in the repository starts work on this machine, with its accounts.
 
 ## Shared installs
 
-On a multi-user install each person connects their own credentials, and runs
-execute on the starter's keys:
+AI credentials belong to the install, stored by name, several per vendor. A run
+spends its project's default for the vendor, else the install's; whoever starts the
+run does not choose. With stored credentials and no default, runs refuse until one
+is set. With nothing stored for a vendor, the provider's own login is used.
 
 ```bash
-archon ai list                      # which providers are connected
-archon ai key set anthropic         # API key (prompt/stdin): anthropic, openai, ...
-archon ai login anthropic           # Claude Pro/Max subscription
-archon ai login openai              # ChatGPT/Codex subscription
-archon ai login github-copilot      # GitHub Copilot subscription
-archon auth github                  # GitHub identity via device flow
+archon ai key set anthropic --name work           # API key (prompt/stdin): anthropic, openai, ...
+archon ai login anthropic --name personal         # Claude Pro/Max subscription
+archon ai login anthropic --token --name client   # import a `claude setup-token` token
+archon ai login openai --name work                # ChatGPT/Codex subscription
+archon ai login github-copilot --name work        # GitHub Copilot subscription
+archon ai logout anthropic --name client          # remove one
+archon credential use --vendor anthropic --name work                    # install default
+archon credential use --vendor anthropic --name client --project <p>    # a project's default
+archon credential list                            # credentials and every default
+archon auth github                                # GitHub identity via device flow
 ```
 
 ## The forge plugin
@@ -296,7 +303,7 @@ model is Pi's inner `<vendor>/<model>` reference, such as
 binding such as `--model large=pi/minimax/MiniMax-M3`.
 
 ```bash
-archon workflow run archon-ship --branch fix/x "..." --config .archon/config.free.yaml
+archon workflow run --workflow archon-ship --project <project> --branch fix/x --message "..." --config .archon/config.free.yaml
 ```
 
 Notes:

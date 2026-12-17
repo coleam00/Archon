@@ -25,17 +25,16 @@ function run(fields: Partial<WorkflowRun>): WorkflowRun {
   } as WorkflowRun;
 }
 
-function store(found: WorkflowRun | null, written = true) {
+function store(written = true) {
   const updates: unknown[] = [];
   return {
     updates,
     store: {
-      getWorkflowRun: async () => found,
       updateWorkflowRunMetadataIfRunning: async (_id: string, metadata: unknown) => {
         updates.push(metadata);
         return written;
       },
-    } as Pick<IWorkflowStore, 'getWorkflowRun' | 'updateWorkflowRunMetadataIfRunning'>,
+    } as Pick<IWorkflowStore, 'updateWorkflowRunMetadataIfRunning'>,
   };
 }
 
@@ -46,15 +45,11 @@ describe('requestEndTurn', () => {
       { ...stalled, toolCallId: 'tool-2' },
       { ...stalled, nodeId: 'build', toolCallId: 'tool-3' },
     ];
-    const h = store(
-      run({
-        metadata: { tool_call_attention: observed },
-      })
-    );
+    const h = store();
     expect(
       await requestEndTurn(
         h.store,
-        'run',
+        run({ metadata: { tool_call_attention: observed } }),
         observed.map(({ streamId, toolCallId, raisedAt }) => ({ streamId, toolCallId, raisedAt }))
       )
     ).toEqual({ kind: 'recorded', nodes: ['review', 'build'] });
@@ -72,20 +67,21 @@ describe('requestEndTurn', () => {
   });
 
   test('refuses a confirmation that no longer matches the recorded stalls', async () => {
-    const h = store(run({ metadata: { tool_call_attention: [stalled] } }));
+    const h = store();
     expect(
-      await requestEndTurn(h.store, 'run', [{ ...stalled, raisedAt: '2026-12-03T00:31:00.000Z' }])
+      await requestEndTurn(h.store, run({ metadata: { tool_call_attention: [stalled] } }), [
+        { ...stalled, raisedAt: '2026-12-03T00:31:00.000Z' },
+      ])
     ).toEqual({ kind: 'refused', reason: 'stalls_changed' });
     expect(h.updates).toHaveLength(0);
   });
 
   test('refuses a confirmation that omits a stall the run now records', async () => {
-    const h = store(
-      run({
-        metadata: { tool_call_attention: [stalled, { ...stalled, toolCallId: 'tool-2' }] },
-      })
-    );
-    expect(await requestEndTurn(h.store, 'run', [stalled])).toEqual({
+    const h = store();
+    const twoStalls = run({
+      metadata: { tool_call_attention: [stalled, { ...stalled, toolCallId: 'tool-2' }] },
+    });
+    expect(await requestEndTurn(h.store, twoStalls, [stalled])).toEqual({
       kind: 'refused',
       reason: 'stalls_changed',
     });
@@ -93,19 +89,20 @@ describe('requestEndTurn', () => {
   });
 
   test.each([
-    [null, 'not_found'],
     [run({ status: 'paused', metadata: { tool_call_attention: [stalled] } }), 'not_running'],
     [run({ metadata: {} }), 'nothing_stalled'],
     [run({ metadata: { tool_call_attention: [{ bad: true }] } }), 'unreadable_attention'],
   ] as const)('refuses %#', async (found, reason) => {
-    const h = store(found);
-    expect(await requestEndTurn(h.store, 'run')).toEqual({ kind: 'refused', reason });
+    const h = store();
+    expect(await requestEndTurn(h.store, found)).toEqual({ kind: 'refused', reason });
     expect(h.updates).toHaveLength(0);
   });
 
   test('reports a lost running-status race without claiming a request', async () => {
-    const h = store(run({ metadata: { tool_call_attention: [stalled] } }), false);
-    expect(await requestEndTurn(h.store, 'run')).toEqual({
+    const h = store(false);
+    expect(
+      await requestEndTurn(h.store, run({ metadata: { tool_call_attention: [stalled] } }))
+    ).toEqual({
       kind: 'refused',
       reason: 'not_running',
     });

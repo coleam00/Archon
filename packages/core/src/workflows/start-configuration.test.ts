@@ -5,7 +5,17 @@ import type {
 } from '@archon/workflows/schemas/item-run-config';
 import type { WorkflowRunConfigInput } from '@archon/workflows/schemas/run-config';
 import { sealWorkflowRunConfig, unsealWorkflowRunConfig } from '../config/run-config';
-import { itemStartConfig, type ItemConfigStore, type StartItemPlace } from './start-configuration';
+import {
+  OPERATOR_START_BINDING_ID,
+  type ResourceStartBindingIntent,
+} from '@archon/workflows/schemas/resource-start';
+import {
+  itemStartConfig,
+  startConfiguration,
+  startLaunchFields,
+  type ItemConfigStore,
+  type StartItemPlace,
+} from './start-configuration';
 
 let previousKey: string | undefined;
 beforeEach(() => {
@@ -102,5 +112,69 @@ describe('itemStartConfig', () => {
         async () => act
       )
     ).rejects.toThrow("The run config recorded on item 'issue-1' cannot be read");
+  });
+});
+
+describe("a start's own choices at preparation", () => {
+  const intent = (
+    startOverrides: ResourceStartBindingIntent['startOverrides'],
+    bindingId = OPERATOR_START_BINDING_ID
+  ): ResourceStartBindingIntent => ({
+    bindingId,
+    bindingRevision: null,
+    hostId: 'host-1',
+    runAsUserId: 'user-1',
+    resource: 'build',
+    overlap: 'queue',
+    launch: { cwd: '/repo', workflowName: 'build', inputs: {}, isolation: { kind: 'default' } },
+    ...(startOverrides === undefined ? {} : { startOverrides }),
+  });
+
+  test("an operator start's message, continuation and conversation become the run's", () => {
+    const fields = startLaunchFields(
+      intent({
+        message: 'fix it',
+        continuation: { runId: 'run-0', mode: 'adopt' },
+        conversation: 'caller-1',
+      }),
+      'run-1'
+    );
+    expect(fields).toEqual({
+      run: { user_message: 'fix it', adopted_from_run_id: 'run-0' },
+      metadata: { continuation: { mode: 'adopt' } },
+      lane: 'continue',
+      conversationId: 'caller-1',
+      origin: { conversationId: 'caller-1' },
+    });
+  });
+
+  test('a start without them is named by its cause, with no message', () => {
+    expect(startLaunchFields(intent({}), 'run-1')).toMatchObject({
+      run: { user_message: '' },
+      conversationId: 'start-run-1',
+      origin: {},
+    });
+    expect(startLaunchFields(intent(undefined, 'nightly'), 'run-1').conversationId).toBe(
+      'trigger-run-1'
+    );
+    expect(
+      startLaunchFields(intent({ restart: { runId: 'run-0' } }, 'restart'), 'run-1').conversationId
+    ).toBe('restart-run-1');
+  });
+
+  test('an inline config layer is the config the start names, recorded on its item, beside its models', async () => {
+    const { store, written } = storeWith(null);
+    const models = { tiers: { large: 'claude/opus' } };
+    const configured = await startConfiguration(
+      { ...store, getWorkflowRun: async () => null },
+      intent({ configLayer: { docs: { path: 'handbook' } }, models }),
+      place
+    );
+    expect(configured.runConfig).toMatchObject({
+      layer: { docsPath: 'handbook' },
+      source: { kind: 'http', label: 'inline' },
+    });
+    expect(configured.models).toEqual(models);
+    expect(written).toEqual([{ docsPath: 'handbook' }]);
   });
 });

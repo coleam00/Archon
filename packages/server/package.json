@@ -23,6 +23,7 @@
     "@archon/providers": "workspace:*",
     "@archon/workflows": "workspace:*",
     "@hono/zod-openapi": "^1.4.0",
+    "@modelcontextprotocol/server": "2.5.0",
     "better-auth": "~1.6.22",
     "hono": "^4.12.16",
     "pg": "^8.11.0",
@@ -75,12 +76,6 @@
       "src/routes/api.forge.test.ts"
     ],
     [
-      "src/routes/api.workflow-run-launch.test.ts"
-    ],
-    [
-      "src/routes/api.workflow-run-launch.schema-field.test.ts"
-    ],
-    [
       "src/routes/api.run-attention.test.ts"
     ],
     [
@@ -88,9 +83,6 @@
     ],
     [
       "src/routes/api.artifacts.test.ts"
-    ],
-    [
-      "src/routes/api.run-control.test.ts"
     ],
     [
       "src/routes/api.providers.test.ts"

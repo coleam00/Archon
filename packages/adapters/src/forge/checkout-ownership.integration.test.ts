@@ -95,7 +95,7 @@ for (const forge of forges) {
           expect(result.repoPath).toBe(path);
           expect(result.codebase).toBe(existing);
         } else {
-          await expect(forge.route()).rejects.toThrow('/update-project');
+          await expect(forge.route()).rejects.toThrow('projectMove');
         }
         expect(existing.default_cwd).toBe(path);
         expect(updateCodebase).not.toHaveBeenCalled();
@@ -154,7 +154,7 @@ for (const forge of forges) {
         });
         findCodebase.mockResolvedValue(existing);
         if (state === 'foreign' || state === 'nonrepository') {
-          await expect(forge.route()).rejects.toThrow('/update-project');
+          await expect(forge.route()).rejects.toThrow('projectMove');
           expect(existing.default_cwd).toBe(stale);
           expect(updateCodebase).not.toHaveBeenCalled();
         } else {

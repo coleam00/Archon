@@ -1,12 +1,7 @@
-import { describe, test, expect, mock } from 'bun:test';
+import { describe, test, expect } from 'bun:test';
 import { makeTestWorkflowWithSource } from '@archon/workflows/test-utils';
 import type { Codebase } from '../types';
-import {
-  buildInvokeWorkflowTool,
-  buildRegisterProjectTool,
-  type ChatLaunch,
-  type ProjectRegistration,
-} from './chat-tools';
+import { buildInvokeWorkflowTool, type ChatLaunch } from './chat-tools';
 
 function makeCodebase(name: string): Codebase {
   return {
@@ -221,26 +216,4 @@ test('invoke_workflow resolves a project registered after the tool was built', a
   const out = await tool.handler({ workflow: 'archon-ship', project: 'fresh-app', prompt: 'x' });
   expect(out).toContain('Queued archon-ship on fresh-app');
   expect(launches[0]?.codebase.name).toBe('fresh-app');
-});
-
-describe('register_project', () => {
-  function build(impl: (r: ProjectRegistration) => Promise<string>) {
-    const registerProject = mock(impl);
-    return { tool: buildRegisterProjectTool({ registerProject }), registerProject };
-  }
-
-  test('passes folder: true through and omits it when absent', async () => {
-    const { tool, registerProject } = build(() => Promise.resolve('ok'));
-    await tool.handler({ name: 'app', path: '/srv/app', folder: true });
-    await tool.handler({ name: 'app', path: '/srv/app' });
-    expect(registerProject.mock.calls).toEqual([
-      [{ projectName: 'app', projectPath: '/srv/app', folder: true }],
-      [{ projectName: 'app', projectPath: '/srv/app' }],
-    ]);
-  });
-
-  test('an unexpected registration failure reaches the provider failure channel', async () => {
-    const { tool } = build(() => Promise.reject(new Error('disk full')));
-    await expect(tool.handler({ name: 'app', path: '/srv/app' })).rejects.toThrow('disk full');
-  });
 });

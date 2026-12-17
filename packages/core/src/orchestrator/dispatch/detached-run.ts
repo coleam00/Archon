@@ -1,4 +1,4 @@
-// The detached half of a run a conversation started or continued: wait for it to settle,
+// The detached half of a run a conversation started: wait for it to settle,
 // release its live owner, then tell the conversation what it still lacks. Nothing here
 // throws to the dispatcher.
 import { spellWorkflowCommand } from '@archon/workflows/deps';
@@ -13,7 +13,7 @@ import type { RunEstate } from './launch';
 
 export interface DetachedRun {
   platform: IPlatformAdapter;
-  /** The conversation that started or continued the run. */
+  /** The conversation that started the run. */
   conversationId: string;
   estate: RunEstate;
   workflowName: string;
@@ -51,7 +51,7 @@ export async function runDetached(detached: DetachedRun): Promise<void> {
   }
 }
 
-/** Post the run's result card to the conversation that started or continued it. */
+/** Post the run's result card to the conversation that started it. */
 async function surfaceResult(run: DetachedRun, result: WorkflowExecutionResult): Promise<void> {
   try {
     const message = await runResultMessage(

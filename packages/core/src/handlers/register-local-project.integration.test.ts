@@ -13,6 +13,7 @@ import { trackTempRoots } from '@archon/paths/test-utils';
 import { createFileWorkflowHost } from '../workflows/file-host';
 import { cloneRepository, ProjectRegistrationError } from './clone';
 import { inspectLocalProject, registerLocalProject } from './register-local-project';
+import { moveProjectRemedy } from '../utils/codebase-path';
 import { parseSlashCommand } from '../utils/command-args';
 
 const trackTempRoot = trackTempRoots();
@@ -417,16 +418,15 @@ async function expectRemovedRowRefusal(
   );
   expect(error).toBeInstanceOf(ProjectRegistrationError);
   const message = (error as Error).message;
-  // Each suggested command, pasted as shown, parses to the arguments that repair the row.
+  // The move names the checkout that repairs the row; the removal command, pasted as shown,
+  // parses to the project it removes.
+  expect(message).toContain(moveProjectRemedy(name, primary));
   const commands = message
     .split('\n')
     .map(line => line.trim())
     .filter(line => line.startsWith('/'))
     .map(parseSlashCommand);
-  expect(commands).toEqual([
-    { command: 'update-project', args: [name, primary] },
-    { command: 'remove-project', args: [name] },
-  ]);
+  expect(commands).toEqual([{ command: 'remove-project', args: [name] }]);
   expect(message).toContain('restore a checkout of that project');
   expect(message).toContain('cannot be found');
   expect(message).toContain('mount it and retry');

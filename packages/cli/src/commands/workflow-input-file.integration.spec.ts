@@ -1,7 +1,7 @@
 // @archon-test-isolated
 /**
  * `workflow run --input-file name=path` supplies a declared input from a file's exact
- * contents, read once by the launching command: real git, real SQLite, the CLI in its
+ * contents, read by the CLI into the start's inputs: real git, real SQLite, the CLI in its
  * own process.
  */
 import { afterEach, describe, expect, test } from 'bun:test';
@@ -93,49 +93,33 @@ async function fixture() {
       database.close();
     }
   };
+  const added = await cli(['project', 'add', '--path', repo, '--name', 'take']);
+  if (added.exitCode !== 0) throw new Error(`project add: ${added.stderr}`);
   return { root, repo, bigPath, cli, runs };
 }
 
 const recordedBig = (metadata: string): unknown =>
   (JSON.parse(metadata) as { inputs?: { big?: unknown } }).inputs?.big;
 
+const start = ['workflow', 'run', '--workflow', 'take', '--project', 'take', '--no-worktree'];
+
 describe('workflow run --input-file', () => {
-  test('a run records a 500 KiB file whole as its input', async () => {
+  test('a run records a 500 KiB file whole, and does not need it once the command returns', async () => {
     const fx = await fixture();
     // Relative to --cwd, which defaults to the shell's directory: the repo.
     const result = await fx.cli([
-      'workflow',
-      'run',
-      'take',
-      '--no-worktree',
+      ...start,
+      '--no-follow',
+      '--json',
       '--input-file',
       'big=../big.txt',
     ]);
     expect(result.exitCode, result.stderr).toBe(0);
-
-    const [row] = fx.runs();
-    expect(row?.status).toBe('paused');
-    expect(recordedBig(row?.metadata ?? '{}')).toBe(CONTENT);
-  }, 90_000);
-
-  test('a detached run does not need the file once the command returns', async () => {
-    const fx = await fixture();
-    const result = await fx.cli([
-      'workflow',
-      'run',
-      'take',
-      '--no-worktree',
-      '--detach',
-      '--json',
-      '--input-file',
-      `big=${fx.bigPath}`,
-    ]);
-    expect(result.exitCode, result.stderr).toBe(0);
-    const { runId } = JSON.parse(result.stdout) as { runId: string };
-    expect(runId).toBeString();
+    const { runId } = JSON.parse(result.stdout) as { runId: string | null };
+    if (runId === null) throw new Error(`Start admitted no run: ${result.stdout}`);
     rmSync(fx.bigPath);
 
-    // Read the live run through the CLI, as an operator does: the detached child is
+    // Read the live run through the CLI, as an operator does: the detached executor is
     // still writing archon.db, and a second raw connection races its lock.
     const waited = await fx.cli(['workflow', 'wait', runId, '--json', '--timeout', '60']);
     expect(waited.exitCode, waited.stdout + waited.stderr).toBe(0);
@@ -149,53 +133,38 @@ describe('workflow run --input-file', () => {
     expect(detail.metadata.inputs?.big).toBe(CONTENT);
   }, 90_000);
 
-  // The run's cwd is normalized to the repository root; the path must not follow it.
   test('a relative path resolves from a subdirectory --cwd, on a dry run and a real run', async () => {
     const fx = await fixture();
     const briefs = join(fx.repo, 'briefs');
     mkdirSync(briefs);
     writeFileSync(join(briefs, 'item.txt'), 'the brief\n');
-    const launch = ['workflow', 'run', 'take', '--cwd', briefs, '--input-file', 'big=item.txt'];
+    const file = ['--cwd', briefs, '--input-file', 'big=item.txt'];
 
     // Only briefs/item.txt exists: reading <root>/item.txt would refuse the run.
-    // No remote to read a base from: a dry run takes the offline path, an explicit source.
-    const dry = await fx.cli([...launch, '--dry-run', '--workflow-source', fx.repo]);
+    const dry = await fx.cli(['workflow', 'dry-run', 'take', ...file]);
     expect(dry.exitCode, dry.stderr).toBe(0);
 
-    // A same-named root file must not win.
+    // A same-named root file must not win. Followed until the run pauses at its wait.
     writeFileSync(join(fx.repo, 'item.txt'), 'the root file\n');
-    const real = await fx.cli([...launch, '--no-worktree']);
+    const real = await fx.cli([...start, ...file]);
     expect(real.exitCode, real.stderr).toBe(0);
     expect(recordedBig(fx.runs()[0]?.metadata ?? '{}')).toBe('the brief\n');
   }, 90_000);
 
   test('refuses a missing file or a name given twice before any run exists', async () => {
     const fx = await fixture();
-    const missing = await fx.cli([
-      'workflow',
-      'run',
-      'take',
-      '--no-worktree',
-      '--input-file',
-      'big=nope.txt',
-    ]);
+    const missing = await fx.cli([...start, '--input-file', 'big=nope.txt']);
     expect(missing.exitCode).not.toBe(0);
     expect(missing.stderr).toContain(
-      `Cannot read --input-file for input 'big' at '${join(fx.root, 'repo', 'nope.txt')}'`
+      `--input-file big cannot read '${join(fx.root, 'repo', 'nope.txt')}'`
     );
 
     const twice = await fx.cli([
-      'workflow',
-      'run',
-      'take',
-      '--no-worktree',
-      '--input',
-      'big=typed',
-      '--input-file',
-      `big=${fx.bigPath}`,
+      ...start,
+      ...['--input', 'big=typed', '--input-file', `big=${fx.bigPath}`],
     ]);
     expect(twice.exitCode).not.toBe(0);
-    expect(twice.stderr).toContain("Input 'big' is given by both --input and --input-file");
+    expect(twice.stderr).toContain("'big' is given by both --input and --input-file");
     expect(fx.runs()).toEqual([]);
   }, 90_000);
 });

@@ -520,60 +520,6 @@ describe('IsolationResolver', () => {
     }
   );
 
-  test('passes exact existing-branch selection when adopting a task estate', async () => {
-    let capturedRequest: unknown;
-    const store = makeMockStore();
-    const create = mock(store.create);
-    const resolver = createResolver({
-      store: { ...store, create },
-      provider: {
-        ...makeMockProvider(),
-        create: async request => {
-          capturedRequest = request;
-          return {
-            id: '/worktrees/existing',
-            provider: 'worktree',
-            workingPath: '/worktrees/existing',
-            branchName: git.toBranchName('feature/live-pr'),
-            status: 'active',
-            createdAt: new Date(),
-            metadata: { provenance: 'adopted', adopted: true },
-          };
-        },
-      },
-    });
-
-    const result = await resolver.resolve({
-      existingEnvId: null,
-      codebase: defaultCodebase,
-      hints: {
-        workflowType: 'task',
-        workflowId: 'adopt-run-1',
-        taskBranch: {
-          kind: 'existing',
-          branch: git.toBranchName('feature/live-pr'),
-        },
-      },
-      platformType: 'web',
-    });
-
-    expect(create.mock.calls[0][0].metadata).toMatchObject({
-      adopted: true,
-      worktree_creation_id: null,
-      worktree_branch_created: false,
-    });
-    expect(result.status).toBe('resolved');
-    if (result.status !== 'resolved') throw new Error('expected resolved adoption');
-    expect(result.method).toEqual({ type: 'provider_adoption' });
-    expect(capturedRequest).toEqual(
-      expect.objectContaining({
-        workflowType: 'task',
-        identifier: 'adopt-run-1',
-        taskBranch: { kind: 'existing', branch: 'feature/live-pr' },
-      })
-    );
-  });
-
   // Text-insensitivity of the classifier itself is covered in errors.test.ts.
   test.each(['create', 'canonical'] as const)(
     'unclassified git, Docker and programming failures at the %s gate crash with original evidence',

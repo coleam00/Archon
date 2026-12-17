@@ -1,17 +1,10 @@
 // @archon-test-isolated
 // @archon-test-scheduled
-// Scheduled: every case is a real detached CLI owner process, its subject, past the 10 s budget.
+// Scheduled: every case is a real detached executor process, its subject, past the 10 s budget.
 import { terminalRecordSchema } from '@archon/workflows/schemas/terminal-record';
 import { afterEach, describe, expect, test } from 'bun:test';
 import { Database } from 'bun:sqlite';
-import {
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  realpathSync,
-  readFileSync,
-  writeFileSync,
-} from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { canonicalPath } from '@archon/paths/canonical-path';
@@ -143,6 +136,22 @@ function readTerminalEvents(
   }
 }
 
+/** One CLI process run from `cwd` against the scratch home, to its exit. */
+async function runCli(cliPath: string, cwd: string, archonHome: string, args: string[]) {
+  const child = Bun.spawn([process.execPath, cliPath, ...args], {
+    cwd,
+    env: { ...process.env, ARCHON_HOME: archonHome },
+    stdout: 'pipe',
+    stderr: 'pipe',
+  });
+  const [exitCode, stdout, stderr] = await Promise.all([
+    child.exited,
+    new Response(child.stdout).text(),
+    new Response(child.stderr).text(),
+  ]);
+  return { exitCode, stdout, stderr };
+}
+
 describe('detached workflow terminal database events', () => {
   test('persists one matching event before successful and failed owners exit', async () => {
     const fixtureRoot = realpathSync(mkdtempSync(join(tmpdir(), 'archon-terminal-event-')));
@@ -187,47 +196,36 @@ nodes:
       { workflow: 'terminal-failure', status: 'failed', event: 'workflow_failed' },
     ] as const;
 
+    const cli = (args: string[]) => runCli(cliPath, projectRoot, archonHome, args);
+    const added = await cli([
+      'project',
+      'add',
+      '--path',
+      projectRoot,
+      '--folder',
+      '--name',
+      'terminal',
+    ]);
+    expect(added.exitCode, added.stderr || added.stdout).toBe(0);
+
     for (const fixture of cases) {
-      const conversationId = `terminal-event-${fixture.workflow}-${crypto.randomUUID()}`;
-      const launcher = Bun.spawn(
-        [
-          process.execPath,
-          cliPath,
-          'workflow',
-          'run',
-          fixture.workflow,
-          'terminal event integration',
-          '--folder',
-          '--detach',
-          '--json',
-          '--conversation-id',
-          conversationId,
-        ],
-        {
-          cwd: projectRoot,
-          env: { ...process.env, ARCHON_HOME: archonHome },
-          stdout: 'pipe',
-          stderr: 'pipe',
-        }
-      );
-      const [exitCode, stdout, stderr] = await Promise.all([
-        launcher.exited,
-        new Response(launcher.stdout).text(),
-        new Response(launcher.stderr).text(),
+      const { exitCode, stdout, stderr } = await cli([
+        ...['workflow', 'run', '--workflow', fixture.workflow, '--project', 'terminal'],
+        ...['--message', 'terminal event integration', '--no-follow', '--json'],
       ]);
-      if (exitCode !== 0) throw new Error(`Detached launcher failed: ${stderr || stdout}`);
-      const ack = JSON.parse(stdout.trim()) as { runId?: unknown };
-      expect(ack).toMatchObject({ ok: true, detached: true });
-      // #2872: `Started` means a queryable run. The launcher wrote the row before it
-      // forked, so the id it acked names a row NOW — no waiting, no discovery query.
+      expect(exitCode, stderr || stdout).toBe(0);
+      const ack = JSON.parse(stdout.trim()) as { runId: string };
+      expect(ack).toMatchObject({ ok: true, status: 'admitted' });
+      expect(typeof ack.runId).toBe('string');
+      // #2872: an admitted start means a queryable run. Admission wrote the row before the
+      // executor was spawned, so the id it returned names a row NOW — no waiting.
       const ackRunId = ack.runId;
-      if (typeof ackRunId !== 'string') throw new Error(`ack carried no run id: ${stdout}`);
       expect(readRunById(databasePath, ackRunId)?.id).toBe(ackRunId);
 
       const created = await waitForDetachedRun(() => readRun(databasePath, fixture.workflow));
       activeRunIds.add(created.id);
       expect(created.id).toBe(ackRunId);
-      // The child fills in the checkout the parent could not know at fork time.
+      // The executor fills in the checkout the start could not know at admission.
       // Canonicalize with the same function the CLI does (macOS's tmpdir is a
       // symlink; Windows CI's is an 8.3 short path), because the recorded
       // `working_path` is whatever that function returned — a different realpath
@@ -365,18 +363,8 @@ async function completeDetachedWorktreeRun(
   name: string,
   branch?: string
 ) {
-  const launcher = Bun.spawn(
-    [
-      process.execPath,
-      resolve(import.meta.dir, '..', 'cli.ts'),
-      'workflow',
-      'run',
-      name,
-      '--detach',
-      '--json',
-      ...(branch ? ['--branch', branch] : []),
-    ],
-    {
+  const cli = async (args: string[]) => {
+    const child = Bun.spawn([process.execPath, resolve(import.meta.dir, '..', 'cli.ts'), ...args], {
       cwd: fixture.repo,
       env: {
         ...process.env,
@@ -386,36 +374,37 @@ async function completeDetachedWorktreeRun(
       },
       stdout: 'pipe',
       stderr: 'pipe',
-    }
-  );
-  const [code, stdout, stderr] = await Promise.all([
-    launcher.exited,
-    new Response(launcher.stdout).text(),
-    new Response(launcher.stderr).text(),
-  ]);
-  expect(code, stderr + stdout).toBe(0);
-  const ack: {
-    ok: boolean;
-    detached: boolean;
-    runId: string;
-    branch: string;
-    logPath: string;
-  } = JSON.parse(stdout);
-  expect(ack.ok).toBe(true);
-  expect(ack.detached).toBe(true);
-  expect(typeof ack.runId).toBe('string');
-  activeRunIds.add(ack.runId);
+    });
+    const [code, stdout, stderr] = await Promise.all([
+      child.exited,
+      new Response(child.stdout).text(),
+      new Response(child.stderr).text(),
+    ]);
+    expect(code, stderr + stdout).toBe(0);
+    return stdout;
+  };
+  await cli(['project', 'add', '--path', fixture.repo, '--name', 'worktree']);
+  const ack = JSON.parse(
+    await cli([
+      ...['workflow', 'run', '--workflow', name, '--project', 'worktree', '--no-follow', '--json'],
+      ...(branch ? ['--branch', branch] : []),
+    ])
+  ) as { ok: boolean; status: string; runId: string | null };
+  expect(ack).toMatchObject({ ok: true, status: 'admitted' });
+  const runId = ack.runId;
+  if (runId === null) throw new Error('Start admitted no run');
+  activeRunIds.add(runId);
   const databasePath = join(fixture.home, 'archon.db');
   const run = await waitForDetachedRun(() => {
-    const row = readRunById(databasePath, ack.runId);
-    if (row?.status === 'failed') throw new Error(readFileSync(ack.logPath, 'utf8'));
+    const row = readRunById(databasePath, runId);
+    if (row?.status === 'failed') throw new Error(`run ${runId} failed`);
     return row?.status === 'completed' ? row : undefined;
   });
   await waitForDetachedRun(async () =>
     (await probeRunOwner(run.id)) === 'answers' ? undefined : true
   );
   activeRunIds.delete(run.id);
-  return { ack, run, databasePath };
+  return { run, databasePath };
 }
 
 function readWorktreeEnvironments(databasePath: string) {
@@ -436,24 +425,19 @@ describe('detached run worktree ownership', () => {
     'completes a clean pushed isolated run with branch %s',
     async branch => {
       const fixture = createWorktreeFixture([{ name: 'release', bash: 'git push origin HEAD' }]);
-      const { ack, run, databasePath } = await completeDetachedWorktreeRun(
-        fixture,
-        'release',
-        branch
-      );
+      const { run, databasePath } = await completeDetachedWorktreeRun(fixture, 'release', branch);
       const environments = readWorktreeEnvironments(databasePath);
       expect(environments).toHaveLength(1);
       const env = environments[0];
       expect(run.working_path).toBe(env.working_path);
-      expect(ack.branch).toBe(env.branch_name);
-      expect(fixture.git('ls-remote', 'origin', `refs/heads/${ack.branch}`)).not.toBe('');
+      expect(fixture.git('ls-remote', 'origin', `refs/heads/${env.branch_name}`)).not.toBe('');
       expect(env.status).toBe(branch ? 'active' : 'destroyed');
       expect(existsSync(env.working_path)).toBe(branch !== undefined);
       expect(fixture.git('worktree', 'list', '--porcelain').split('worktree ')).toHaveLength(
         branch ? 3 : 2
       );
-      // The branch the launcher acknowledged is the one the child's worktree is on.
-      expect(env.branch_name).toBe(branch ?? ack.branch);
+      // A named branch is the one the executor's worktree is on.
+      if (branch) expect(env.branch_name).toBe(branch);
     },
     30_000
   );

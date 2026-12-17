@@ -4,7 +4,7 @@
  * (`@archon/core/operations/run-target`); `workflow cancel` and `workflow abandon` reach the
  * run target through the operator table.
  */
-import type { WorkflowHost } from '@archon/core/workflows/host-store';
+import type { CliReaders } from '../utils/command-host';
 import { projectRefForCodebase } from '@archon/core/operations/attention-queue';
 import { findCodebaseForCheckoutPath } from '@archon/core/services/codebase-checkout-resolver';
 import {
@@ -30,7 +30,7 @@ export type RunsCodebase = Awaited<ReturnType<typeof findCodebaseForCheckoutPath
  * the registered project of `cwd` (null when `cwd` is in none).
  */
 export async function findRunsCodebase(
-  host: WorkflowHost,
+  host: CliReaders,
   cwd: string,
   opts: { all?: boolean }
 ): Promise<RunsCodebase | Error> {
@@ -84,7 +84,7 @@ function itemRefusal(
  * runs, as the run target reads them (`readTargetItem`).
  */
 export async function resolveItemRuns(
-  host: WorkflowHost,
+  host: CliReaders,
   cwd: string,
   key: string
 ): Promise<ItemRuns> {
@@ -136,7 +136,7 @@ export async function writeItemRefusal(
  * reported by id, so nothing is chosen between. Exit codes as `workflowWaitCommand`.
  */
 export async function workflowWaitItemCommand(
-  host: WorkflowHost,
+  host: CliReaders,
   key: string,
   cwd: string,
   { json, timeoutSeconds }: { json?: boolean; timeoutSeconds?: number } = {}

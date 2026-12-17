@@ -2573,6 +2573,8 @@ declare module 'archon:script' {
         readonly kind: 'restart';
         readonly runId: string;
       } | {
+        readonly kind: 'operator_start';
+      } | {
         readonly kind: 'receipt';
         readonly receiptId: string;
         readonly sourceInstanceId: string;
@@ -2723,6 +2725,7 @@ declare module 'archon:script' {
       readonly setBy: string;
       readonly setAt: string;
       readonly reason: string | null;
+      readonly setId: string | null;
     }>;
     readonly held: ReadonlyArray<{
       readonly receiptId: string;
@@ -2837,6 +2840,14 @@ declare module 'archon:script' {
         readonly runId: string;
         readonly workflow: string;
       };
+      readonly claim?: {
+        readonly by: {
+          readonly declared: string;
+        } | {
+          readonly userId: string;
+        } | null;
+        readonly leaseEnds: string;
+      };
     } | {
       readonly kind: 'usage_limit';
       readonly ref: string;
@@ -2874,6 +2885,18 @@ declare module 'archon:script' {
       };
       readonly resetAt: string;
       readonly provider?: string;
+      readonly credential?: {
+        readonly vendor: string;
+        readonly source: 'archon';
+        readonly name: string;
+      } | {
+        readonly vendor: string;
+        readonly source: 'native';
+      };
+      readonly switchWith?: {
+        readonly operation: 'credentialUse';
+        readonly vendor: string;
+      };
     } | {
       readonly kind: 'stalled';
       readonly ref: string;
@@ -3059,7 +3082,7 @@ declare module 'archon:script' {
         readonly receiptId: string;
         readonly bindingId: string;
         readonly workflow: string;
-        readonly reason: 'checkout_refused' | 'inputs_unmapped' | 'link_refused' | 'no_default_provider' | 'file_setting_missing' | 'run_as_user_failed' | 'run_configuration_failed' | 'launch_preparation_failed';
+        readonly reason: 'checkout_refused' | 'inputs_unmapped' | 'link_refused' | 'no_default_provider' | 'file_setting_missing' | 'workflow_unknown' | 'inputs_missing' | 'container_unavailable' | 'run_as_user_failed' | 'run_configuration_failed' | 'launch_preparation_failed';
         readonly refusedAt: string;
         readonly fileSetting?: {
           readonly setting: string;
@@ -3176,6 +3199,7 @@ declare module 'archon:script' {
           readonly label: string;
         };
         readonly problem?: string;
+        readonly inputs?: ReadonlyArray<string>;
         readonly reasonText: string;
         readonly causedBy?: {
           readonly runId: string;
@@ -3259,6 +3283,18 @@ declare module 'archon:script' {
         readonly workflow: string;
       };
       readonly provider: string;
+      readonly credential?: {
+        readonly vendor: string;
+        readonly source: 'archon';
+        readonly name: string;
+      } | {
+        readonly vendor: string;
+        readonly source: 'native';
+      };
+      readonly switchWith?: {
+        readonly operation: 'credentialUse';
+        readonly vendor: string;
+      };
       readonly resetAt: string;
       readonly heldBy: string;
     } | {
@@ -3691,6 +3727,8 @@ declare module 'archon:script' {
           readonly kind: 'restart';
           readonly runId: string;
         } | {
+          readonly kind: 'operator_start';
+        } | {
           readonly kind: 'receipt';
           readonly receiptId: string;
           readonly sourceInstanceId: string;
@@ -3809,6 +3847,7 @@ declare module 'archon:script' {
         readonly setBy: string;
         readonly setAt: string;
         readonly reason: string | null;
+        readonly setId: string | null;
       }>;
       readonly held: ReadonlyArray<{
         readonly receiptId: string;
@@ -3923,6 +3962,14 @@ declare module 'archon:script' {
           readonly runId: string;
           readonly workflow: string;
         };
+        readonly claim?: {
+          readonly by: {
+            readonly declared: string;
+          } | {
+            readonly userId: string;
+          } | null;
+          readonly leaseEnds: string;
+        };
       } | {
         readonly kind: 'usage_limit';
         readonly ref: string;
@@ -3960,6 +4007,18 @@ declare module 'archon:script' {
         };
         readonly resetAt: string;
         readonly provider?: string;
+        readonly credential?: {
+          readonly vendor: string;
+          readonly source: 'archon';
+          readonly name: string;
+        } | {
+          readonly vendor: string;
+          readonly source: 'native';
+        };
+        readonly switchWith?: {
+          readonly operation: 'credentialUse';
+          readonly vendor: string;
+        };
       } | {
         readonly kind: 'stalled';
         readonly ref: string;
@@ -4145,7 +4204,7 @@ declare module 'archon:script' {
           readonly receiptId: string;
           readonly bindingId: string;
           readonly workflow: string;
-          readonly reason: 'checkout_refused' | 'inputs_unmapped' | 'link_refused' | 'no_default_provider' | 'file_setting_missing' | 'run_as_user_failed' | 'run_configuration_failed' | 'launch_preparation_failed';
+          readonly reason: 'checkout_refused' | 'inputs_unmapped' | 'link_refused' | 'no_default_provider' | 'file_setting_missing' | 'workflow_unknown' | 'inputs_missing' | 'container_unavailable' | 'run_as_user_failed' | 'run_configuration_failed' | 'launch_preparation_failed';
           readonly refusedAt: string;
           readonly fileSetting?: {
             readonly setting: string;
@@ -4262,6 +4321,7 @@ declare module 'archon:script' {
             readonly label: string;
           };
           readonly problem?: string;
+          readonly inputs?: ReadonlyArray<string>;
           readonly reasonText: string;
           readonly causedBy?: {
             readonly runId: string;
@@ -4345,6 +4405,18 @@ declare module 'archon:script' {
           readonly workflow: string;
         };
         readonly provider: string;
+        readonly credential?: {
+          readonly vendor: string;
+          readonly source: 'archon';
+          readonly name: string;
+        } | {
+          readonly vendor: string;
+          readonly source: 'native';
+        };
+        readonly switchWith?: {
+          readonly operation: 'credentialUse';
+          readonly vendor: string;
+        };
         readonly resetAt: string;
         readonly heldBy: string;
       } | {

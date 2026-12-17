@@ -25,8 +25,6 @@ import { cliArgOptions } from '../args';
 import { runPack } from '../routes/commands';
 import { packCommand, type PackBindingsOptions } from './pack';
 import { fileText } from './pack-apply';
-import { packCopyLines } from './pack-copies';
-import { loadWorkflows } from './workflow-list';
 import { packTreePath, receiptPath } from '@archon/plugin-manifest/store';
 import { triggerConfigSchema } from '@archon/workflows/schemas/resource-start';
 import {
@@ -1380,7 +1378,6 @@ describe('archon pack bindings --apply: --out, timers and event bindings', () =>
           cwd,
           effectiveCwd: cwd,
           json: false,
-          detachedRunConfig: undefined,
           inheritedEnv: process.env,
           forgeTrustedEnv: process.env,
         },
@@ -1745,7 +1742,6 @@ describe('archon pack bindings: --labellers', () => {
       cwd,
       effectiveCwd: cwd,
       json: values.json === true,
-      detachedRunConfig: undefined,
       inheritedEnv: process.env,
       forgeTrustedEnv: process.env,
     });
@@ -2075,53 +2071,5 @@ describe('archon pack: a pack folder as the workflow source', () => {
     expect(refused).toContain("Binding 'build'");
     expect(refused).toContain('is not in the workflow source');
     expect(refused).not.toContain('is the folder of pack');
-  });
-});
-
-describe('run-start pack copy lines', () => {
-  /** One installed copy of review-kit, the way `archon plugin add` leaves it. */
-  async function install(owner: string): Promise<void> {
-    const pluginsDir = join(root, 'home', 'plugins');
-    const id = `${owner}/review-kit`;
-    const commit = 'a'.repeat(40);
-    const manifest = {
-      schemaVersion: 1,
-      kind: 'workflow-pack',
-      name: 'review-kit',
-      description: 'd',
-      entrypoints: { review: 'review/review.yaml' },
-    };
-    const tree = packTreePath(pluginsDir, id, commit);
-    await mkdir(join(tree, 'review'), { recursive: true });
-    await writeFile(join(tree, 'archon-plugin.json'), JSON.stringify(manifest));
-    await writeFile(
-      join(tree, 'review', 'review.yaml'),
-      'name: review\ndescription: d\nnodes:\n  - id: a\n    bash: echo hi\n'
-    );
-    const receipt = receiptPath(pluginsDir, id);
-    await mkdir(dirname(receipt), { recursive: true });
-    await writeFile(
-      receipt,
-      JSON.stringify({
-        schemaVersion: 1,
-        id,
-        manifest,
-        commit,
-        installedAt: new Date(0).toISOString(),
-      })
-    );
-  }
-
-  it("names another owner's installed copy by its own qualified workflow name", async () => {
-    await install('acme');
-    await install('beta');
-    await mkdir(cwd, { recursive: true });
-    const { workflows } = await loadWorkflows(cwd);
-    const selected = workflows.find(entry => entry.workflow.name === 'acme/review-kit:review');
-    if (selected === undefined) throw new Error('acme/review-kit:review was not discovered');
-
-    const lines = await packCopyLines(selected.workflow, workflows, cwd, false);
-
-    expect(lines.join('\n')).toContain("To run it, name 'beta/review-kit:review'.");
   });
 });

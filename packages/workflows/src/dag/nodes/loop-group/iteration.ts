@@ -310,15 +310,15 @@ async function failedBody(
     Date.now(),
     ctx.providerLimitDeadline
   );
-  // The provider of the failure the group forwards: a body node's binding, or what a nested
+  // The provider and credential of the failure the group forwards: a body node's binding, or what a nested
   // group recorded. The aggregate is one of the roots' own failures, so it is found by identity.
   const execution = roots.find(
     ({ output }) => providerFailure !== undefined && output.providerFailure === providerFailure
   )?.output.execution;
   const lifecycle = execution?.lifecycle;
-  const failureProvider =
-    (lifecycle?.status === 'failed' ? lifecycle.failureProvider : undefined) ??
-    execution?.binding.provider;
+  const forwarded = lifecycle?.status === 'failed' ? lifecycle : undefined;
+  const failureProvider = forwarded?.failureProvider ?? execution?.binding.provider;
+  const failureCredential = forwarded?.failureCredential ?? execution?.binding.credential;
   const errorMsg = `Loop-group node '${node.id}' failed at iteration ${String(i)}: ${failedBodyNodes.join('; ')}`;
   getLog().warn(
     { nodeId: node.id, iteration: i, failedCount: failedBodyNodes.length },
@@ -332,6 +332,7 @@ async function failedBody(
     failureKind: 'child_failed',
     ...(providerFailure !== undefined ? { providerFailure } : {}),
     ...(failureProvider !== undefined ? { failureProvider } : {}),
+    ...(failureCredential !== undefined ? { failureCredential } : {}),
     ...run.progress.usage,
     loopIterations: i,
   };

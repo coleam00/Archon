@@ -4,7 +4,6 @@
  * public entry and calls in here; the dispatch phases live under `./dispatch/`.
  */
 import { withCapturedSource } from '@archon/workflows/run-source';
-import { refuseStart } from '../operations/workflow/launch-outcome';
 import type { WorkflowSource } from '@archon/workflows/schemas/workflow';
 import { spellWorkflowChatCommand } from '@archon/workflows/deps';
 import type { StartActor } from '../operations/run-authorization';
@@ -36,9 +35,9 @@ export async function dispatchOrchestratorWorkflow(
   codebase: Codebase,
   request: WorkflowRequest,
   actor: StartActor,
-  isolationHints?: HandleMessageContext['isolationHints'],
-  source?: WorkflowSource,
-  options?: WorkflowDispatchOptions
+  isolationHints: HandleMessageContext['isolationHints'],
+  source: WorkflowSource | undefined,
+  options: WorkflowDispatchOptions
 ): Promise<void> {
   await withCapturedSource(owner =>
     dispatchOrchestratorWorkflowOwned({
@@ -66,14 +65,14 @@ export async function handleWorkflowRunCommand(
   conversation: Conversation,
   request: WorkflowRequest,
   actor: StartActor,
-  isolationHints?: HandleMessageContext['isolationHints'],
-  options?: WorkflowDispatchOptions
+  isolationHints: HandleMessageContext['isolationHints'],
+  options: WorkflowDispatchOptions
 ): Promise<void> {
   // Check if conversation has a project
   if (conversation.codebase_id) {
     const codebase = await codebaseDb.getCodebase(conversation.codebase_id);
     if (!codebase) {
-      await refuseStart({ platform, conversationId, options }, 'no_project', 'Codebase not found.');
+      await platform.sendMessage(conversationId, 'Codebase not found.');
       return;
     }
 
@@ -97,9 +96,8 @@ export async function handleWorkflowRunCommand(
   const codebases = await codebaseDb.listCodebases();
 
   if (codebases.length === 0) {
-    await refuseStart(
-      { platform, conversationId, options },
-      'no_project',
+    await platform.sendMessage(
+      conversationId,
       'No projects registered. Ask me to set up a project first.'
     );
     return;
@@ -107,9 +105,8 @@ export async function handleWorkflowRunCommand(
 
   // Never pick a project for the user, even when only one is registered.
   const projectList = codebases.map(c => `- ${c.name}`).join('\n');
-  await refuseStart(
-    { platform, conversationId, options },
-    'no_project',
+  await platform.sendMessage(
+    conversationId,
     `Which project should this workflow run on?\n\n${projectList}\n\nReply with the project name, or choose one with \`/setproject <name>\` and then use: ${spellWorkflowChatCommand(platform, `run ${request.definition.name} "${request.args}"`)}`
   );
 }

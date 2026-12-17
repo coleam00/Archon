@@ -121,7 +121,7 @@ const ownerObservationSchema = runOwnerObservationSchema.nullable().openapi({
 
 const suppliedInputsFieldSchema = z.record(z.string(), z.string()).openapi({
   description:
-    "The inputs the run was invoked with (`--input`, the run route's `inputs`, a parent's `with:`), as text by name: not the pack settings and declared defaults `metadata.inputs` also holds. What re-running the run supplies again. Empty for a run started before runs recorded it.",
+    "The inputs the run was invoked with (`--input`, `runStart`'s `inputs`, a parent's `with:`), as text by name: not the pack settings and declared defaults `metadata.inputs` also holds. What re-running the run supplies again. Empty for a run started before runs recorded it.",
 });
 
 const eventWaitRefFieldSchema = z.string().nullable().openapi({
@@ -305,39 +305,6 @@ export const providerEventsQuerySchema = z
 export const providerEventsResponseSchema = z
   .object({ events: z.array(providerEventRecordSchema) })
   .openapi('ProviderEventsResponse');
-
-/** Generic workflow run action response (resume, signal, end-turn). */
-export const workflowRunActionResponseSchema = z
-  .object({ success: z.boolean(), message: z.string() })
-  .openapi('WorkflowRunActionResponse');
-
-/** DELETE /api/workflows/:name/node-sessions path params. */
-export const resetWorkflowNodeSessionsParamsSchema = z
-  .object({ name: z.string().min(1) })
-  .openapi('ResetWorkflowNodeSessionsParams');
-
-/**
- * DELETE /api/workflows/:name/node-sessions query params.
- *
- * `scope` and `node` narrow the deletion. Omitting `scope` wipes every scope for the
- * workflow — a destructive cross-scope reset that requires `confirm=all-scopes`
- * (mirrors the CLI's `--yes` guard) so it can't happen by an accidentally-dropped param.
- */
-export const resetWorkflowNodeSessionsQuerySchema = z
-  .object({
-    scope: z.string().optional(),
-    node: z.string().optional(),
-    confirm: z.enum(['all-scopes']).optional(),
-  })
-  .openapi('ResetWorkflowNodeSessionsQuery');
-
-/** DELETE /api/workflows/:name/node-sessions response. */
-export const resetWorkflowNodeSessionsResponseSchema = z
-  .object({
-    success: z.boolean(),
-    deleted: z.number().int().nonnegative(),
-  })
-  .openapi('ResetWorkflowNodeSessionsResponse');
 
 export const runProgressSchema = engineRunProgressSchema.meta({
   id: 'RunProgress',

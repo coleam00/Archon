@@ -9,7 +9,6 @@ import { getRegistration, providerRegistry } from '@archon/providers';
 import type { IAgentProvider } from '@archon/providers';
 import { doctorLog, loadMergedConfig, type CheckResult } from './doctor-check';
 import { loadProviderDeps } from './doctor-connected-providers';
-import { resolveCliUserId } from '../utils/cli-user';
 import {
   diagnosisFor,
   modelDecidesCredential,
@@ -24,7 +23,7 @@ export interface AssistantLoginTarget {
    * provider has no credential vendor (a Pi models.json provider).
    */
   vendor?: string;
-  /** Why the connected credential for `vendor` cannot be used by this assistant, when one is connected. */
+  /** Why the install's stored credential for `vendor` cannot be used by this assistant, when it spends one. */
   unconsumedConnectionReason?: string;
 }
 
@@ -36,7 +35,7 @@ export interface AssistantLoginDeps {
    * otherwise, or when none is selected, a single model-less one.
    */
   targets: readonly AssistantLoginTarget[];
-  /** Vendors of the user's connected credentials that this assistant can use, as delivery names them. */
+  /** Vendors whose stored credential the install spends and this assistant can use, as delivery names them. */
   connectedVendors: readonly string[];
   provider: Pick<IAgentProvider, 'checkCredential'>;
 }
@@ -96,7 +95,7 @@ async function checkTarget(
     return {
       label,
       status: 'pass',
-      message: `${subject}: uses the credential connected in Archon`,
+      message: `${subject}: uses the install's stored credential`,
     };
   }
   const status = await deps.provider.checkCredential({
@@ -107,12 +106,12 @@ async function checkTarget(
     ),
     signal: AbortSignal.timeout(20_000),
   });
-  // A run receives every connected credential, and the model picks the one it uses. With
-  // no model resolved (Pi falls back to its own default), doctor cannot tell whether a
-  // connected credential covers a missing native login, so it warns instead.
+  // A run receives every stored credential its install spends, and the model picks the one
+  // it uses. With no model resolved (Pi falls back to its own default), doctor cannot tell
+  // whether a stored credential covers a missing native login, so it warns instead.
   const connectedHint =
     target.model === undefined && deps.connectedVendors.length > 0
-      ? ` A run also receives your connected ${deps.connectedVendors.join(', ')} credential and uses it if its model is from that vendor; set a model in assistants.${deps.assistant} so doctor can tell.`
+      ? ` A run also receives the install's stored ${deps.connectedVendors.join(', ')} credential and uses it if its model is from that vendor; set a model in assistants.${deps.assistant} so doctor can tell.`
       : undefined;
   switch (status.state) {
     case 'usable':
@@ -161,7 +160,7 @@ async function checkTarget(
 }
 
 async function loadAssistantLoginDeps(
-  env: NodeJS.ProcessEnv,
+  _env: NodeJS.ProcessEnv,
   selection: ProviderSelectionResult
 ): Promise<AssistantLoginDeps> {
   const config = await loadMergedConfig(process.cwd());
@@ -169,7 +168,7 @@ async function loadAssistantLoginDeps(
   if (assistant === undefined) throw new Error(noDefaultProviderMessage(providerRegistry));
   const registration = getRegistration(assistant);
   const { credentials } = registration;
-  const rows = await storedCredentialRows(env, credentials);
+  const rows = await storedCredentialRows(credentials);
   const connectedVendors = [
     ...new Set(
       rows
@@ -207,29 +206,33 @@ async function loadAssistantLoginDeps(
 }
 
 /**
- * The CLI user's stored credentials, by vendor and kind; none when the assistant consumes no
- * stored vendor, there is no CLI identity, or the lookup fails.
+ * The stored credentials the install spends outside any project (`selectCredential`), by
+ * vendor and kind; none when the assistant consumes no stored vendor or the lookup fails.
  */
 async function storedCredentialRows(
-  env: NodeJS.ProcessEnv,
   credentials: ProviderCredentialCatalog
 ): Promise<{ vendor: string; kind: StoredCredentialKind }[]> {
-  const cliId = resolveCliUserId(env);
-  if (credentials.kind !== 'static' || credentials.specs.length === 0 || !cliId) return [];
+  if (credentials.kind !== 'static' || credentials.specs.length === 0) return [];
   try {
-    const { normalizeCredentialVendor } = await import('@archon/providers');
     const deps = await loadProviderDeps();
-    const user = await deps.findUserByPlatformIdentity('cli', cliId);
-    // Delivery normalizes legacy agent-keyed rows to their vendor; so does this lookup.
-    return (user ? await deps.listUserProviderKeys(user.id) : []).map(row => ({
-      vendor: normalizeCredentialVendor(row.provider),
-      kind: row.kind,
-    }));
+    const vendors = [...new Set(credentials.specs.map(spec => spec.vendor))];
+    const rows = await deps.listCredentials();
+    const selected = await Promise.all(
+      vendors.map(async vendor => ({
+        vendor,
+        selection: await deps.selectCredential(vendor, null),
+      }))
+    );
+    return selected.flatMap(({ vendor, selection }) => {
+      if (selection.state !== 'named') return [];
+      const row = rows.find(entry => entry.vendor === vendor && entry.name === selection.name);
+      return row ? [{ vendor, kind: row.kind }] : [];
+    });
   } catch (err) {
     // Best-effort, as in the Codex credential lookup: a failed lookup must not hide the
-    // native login check, which runs as if nothing were connected. The AI credentials
-    // check runs the same lookup and shows its error. The lookup reads only credential
-    // metadata, never key material, so its error is safe to log.
+    // native login check, which runs as if nothing were stored. The AI credentials check
+    // runs the same lookup and shows its error. The lookup reads only credential metadata,
+    // never key material, so its error is safe to log.
     doctorLog().debug({ err }, 'doctor.assistant_login_credential_lookup_failed');
     return [];
   }

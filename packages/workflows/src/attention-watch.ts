@@ -13,6 +13,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { createLogger } from '@archon/paths';
 import {
   attentionQueueItemsForRun,
+  withAttentionClaims,
   isHeldByRun,
   listAttentionQueue,
   runProject,
@@ -107,6 +108,7 @@ export type AttentionWatchStore = Pick<
   | 'getItemAsk'
   | 'listWorkflowRuns'
   | 'listEventsForRuns'
+  | 'listAttentionClaims'
 >;
 
 /** What the queue reports for one run now: its row, its own items, its project. */
@@ -387,7 +389,10 @@ export async function watchAttentionQueue(
   ): Promise<RunView | null> => {
     const run = await store.getWorkflowRun(runId);
     if (run === null) return null;
-    const items = await attentionQueueItemsForRun(source, run, cache, isOwnerLost);
+    const items = await withAttentionClaims(
+      source,
+      await attentionQueueItemsForRun(source, run, cache, isOwnerLost)
+    );
     return { run, items, project: await runProject(source, run, cache) };
   };
   const viewOf = (runId: string): Promise<RunView | null> => {

@@ -29,16 +29,13 @@ import type { IPlatformAdapter, Conversation, Codebase } from '../types';
 import { consumesStoredCredential, withUserCredentials } from '@archon/provider-contract';
 import { deliverUserCredentials, type CredentialDelivery } from '../credentials/delivery';
 import { ConnectedCredentialUnavailableError } from '../credentials/unavailable-error';
-import {
-  resolveUserProviderCredentials,
-  type UserProviderCredential,
-} from '../credentials/user-provider-resolution';
-import { storedCredentialReader } from '../db/user-provider-key-store';
+import { projectKeyOfCodebase, selectCredential } from '../credentials/selection';
+import { readCredential, storedCredentialReader } from '../db/named-credentials';
 import { requireUserAiPrefs, type UserAiPrefs } from '../db/user-ai-prefs-store';
 import { loadConfig } from '../config/config-loader';
 import type { MergedConfig } from '../config/config-types';
 import { getCodebaseEnvVars } from '../db/env-vars';
-import { generateTitleForUser } from '../services/user-title-generator';
+import { generateTitle } from '../services/title-credential';
 import { buildOrchestratorSystemAppend } from './prompt-builder';
 import { getLog } from './agent-log';
 
@@ -266,22 +263,22 @@ export async function resolveTitleRequest(
 const NO_CREDENTIAL: CredentialDelivery = { providers: {}, protectedValues: [] };
 
 /**
- * Deliver the user's credential for the turn's own vendor, by the rule workflow preflight
- * uses: the vendor is the provider's `vendorFor(model)`, and a stored credential the
- * provider does not consume is not delivered. With nothing delivered the turn runs on
- * the host's login, as a workflow node does. Other vendors' credentials are never
- * delivered, so one of them being broken cannot stop the turn.
+ * Deliver the credential the conversation's project (else the install) chose for the turn's
+ * own vendor (`selectCredential`), by the rule workflow preflight uses: the vendor is the
+ * provider's `vendorFor(model)`, and a stored credential the provider does not consume is
+ * not delivered. With nothing delivered the turn runs on the host's login, as a workflow
+ * node does. Other vendors' credentials are never delivered, so one of them being broken
+ * cannot stop the turn.
  *
- * Throws `ConnectedCredentialUnavailableError` when the turn's vendor has a connected
- * credential that cannot be used: running it would authenticate with the host's login
- * instead of the user's.
+ * Throws `ConnectedCredentialUnavailableError` when the selection refuses (the chosen
+ * credential was removed, or none is chosen among stored ones) or the chosen credential
+ * cannot be used: running the turn would authenticate with another account.
  */
-function deliverChatCredential(
-  userId: string,
-  credentials: readonly UserProviderCredential[],
+async function deliverChatCredential(
+  codebaseId: string | null,
   provider: string,
   model: string | undefined
-): CredentialDelivery {
+): Promise<CredentialDelivery> {
   // An unregistered provider fails where it is used; the credential check must not mask it.
   if (!isRegisteredProvider(provider)) return NO_CREDENTIAL;
   const spec = getRegistration(provider).credentials;
@@ -289,23 +286,32 @@ function deliverChatCredential(
   // stored credential, as in workflow preflight.
   const vendor = spec.vendorFor(model);
   if (vendor === undefined) return NO_CREDENTIAL;
-  const record = credentials.find(entry => entry.vendor === vendor);
-  // `not_connected` here means the row was deleted after the listing.
-  if (!record || record.stored.state === 'not_connected') return NO_CREDENTIAL;
-  const { stored } = record;
+  const selection = await selectCredential(vendor, await projectKeyOfCodebase(codebaseId));
+  if (selection.state === 'refused') {
+    throw new ConnectedCredentialUnavailableError(vendor, {
+      reason: selection.message,
+      retryable: false,
+      fix: '',
+    });
+  }
+  if (selection.state === 'native') return NO_CREDENTIAL;
+  if (!consumesStoredCredential(spec, vendor, selection.kind)) return NO_CREDENTIAL;
+  const stored = await readCredential(selection.id);
   if (stored.state !== 'usable') {
     throw new ConnectedCredentialUnavailableError(vendor, {
-      reason: stored.evidence,
+      reason:
+        stored.state === 'not_connected' ? `'${selection.name}' was removed.` : stored.evidence,
       retryable: stored.state === 'check_failed',
     });
   }
-  if (!consumesStoredCredential(spec, vendor, stored.credential.kind)) return NO_CREDENTIAL;
   try {
-    const delivered = [{ provider: record.provider, cred: stored.credential }];
-    return deliverUserCredentials(delivered, [provider], storedCredentialReader(userId, delivered));
+    const delivered = [
+      { id: selection.id, name: selection.name, provider: vendor, cred: stored.credential },
+    ];
+    return deliverUserCredentials(delivered, [provider], storedCredentialReader(delivered));
   } catch (err) {
     getLog().error(
-      { err: err as Error, userId, provider: record.provider },
+      { err: err as Error, vendor, name: selection.name },
       'orchestrator.provider_creds_deliver_failed'
     );
     throw new ConnectedCredentialUnavailableError(vendor, {
@@ -350,7 +356,7 @@ export interface ChatTurnRequest {
 /**
  * Resolve the provider, model, env and system prompt for one direct-chat turn, and start
  * title generation for an untitled conversation. Throws `ConnectedCredentialUnavailableError`
- * when the turn's vendor has a connected credential that cannot be used, and
+ * when the credential chosen for the turn's vendor cannot be used or none is chosen, and
  * `UserAiPrefsError` when the user's stored AI preferences cannot be used.
  */
 export async function prepareChatTurnRequest(
@@ -384,18 +390,14 @@ export async function prepareChatTurnRequest(
   await reportTierFallback(platform, conversationId, conversation.id, chatRequest);
   const providerKey = chatRequest.provider;
   const dbEnvVars = await loadChatCodebaseEnv(conversation.codebase_id);
-  // Per-user AI-provider credentials (Phase 2): env for Claude and Codex, merged LAST so
-  // a connected user's keys win over file/db env, and request data for Pi. No-op when no execution
-  // identity resolved (sender, else creator). The full list also feeds the
-  // title call, which selects its own vendor. Throws when the list cannot be read:
-  // without it the turn cannot tell whether the user has a credential of their own.
-  const credentials = executionUserId
-    ? await resolveUserProviderCredentials(executionUserId)
-    : undefined;
-  const delivery =
-    credentials && executionUserId
-      ? deliverChatCredential(executionUserId, credentials, providerKey, chatRequest.model)
-      : NO_CREDENTIAL;
+  // The credential the conversation's project (else the install) chose: env for Claude and
+  // Codex, merged LAST so it wins over file/db env, and request data for Pi. The user who
+  // sent the turn does not choose it.
+  const delivery = await deliverChatCredential(
+    conversation.codebase_id,
+    providerKey,
+    chatRequest.model
+  );
   const baseEnv = { ...(config.envVars ?? {}), ...dbEnvVars };
   const caps = getProviderCapabilities(providerKey);
   const systemAppend = await buildOrchestratorSystemAppend(
@@ -431,15 +433,7 @@ export async function prepareChatTurnRequest(
         })
       : undefined;
   if (titleRequest) {
-    void generateTitleForUser(
-      conversation.id,
-      message,
-      titleRequest,
-      cwd,
-      executionUserId,
-      undefined,
-      credentials
-    );
+    void generateTitle(conversation.id, message, titleRequest, cwd, conversation.codebase_id);
   }
   return { providerKey, requestOptions, caps };
 }
@@ -450,14 +444,12 @@ function resolveChatExecutionUser(
   conversationId: string
 ): string | undefined {
   if (senderUserId) return senderUserId;
-  // Execution identity: the message sender when the adapter resolved one,
-  // else the conversation creator (solo installs / legacy rows / surfaces
-  // without auth). Sender-first mirrors the workflow executor, which
-  // resolves prefs from the run starter — without it, a multi-user thread
-  // would execute every turn on the creator's credentials (#1976).
+  // Execution identity, whose AI preferences the turn uses: the message sender when the
+  // adapter resolved one, else the conversation creator (solo installs / legacy rows /
+  // surfaces without auth). Sender-first mirrors the workflow executor, which resolves
+  // prefs from the run starter (#1976). It never chooses the turn's credential.
   if (conversation.user_id) {
-    // No sender identity arrived with this turn — it executes (and bills)
-    // with the conversation CREATOR's credentials.
+    // No sender identity arrived with this turn: it uses the conversation CREATOR's prefs.
     getLog().warn(
       { conversationId, fallbackUserId: conversation.user_id },
       'orchestrator.execution_identity_creator_fallback'

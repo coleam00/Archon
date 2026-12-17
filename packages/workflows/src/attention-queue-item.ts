@@ -24,6 +24,9 @@ import {
 } from './schemas/run-metadata';
 import { bindingRefusalSchema, refusalCauseSchema } from './schemas/binding-refusal';
 import { projectRefSchema } from './project-ref';
+import { attentionClaimSchema } from './schemas/attention-claim';
+import { nodeCredentialSchema, type NodeCredential } from './schemas/node-execution';
+import { CREDENTIAL_SWITCH_OPERATION } from './credential-switch';
 
 /** Where a fan-out child sits in its parent: the parent run, the fan-out node, the item index. */
 export const fanOutPositionSchema = z.object({
@@ -113,8 +116,47 @@ const attentionItemSchema = z
     artifacts: z.array(artifactPointerSchema).optional(),
     /** Set on an ask a completed run left: the run, which no longer holds anything. */
     askedIn: z.object({ runId: z.string(), workflow: z.string() }).optional(),
+    /** Set while an operator holds the item; it lapses at `leaseEnds` with nothing acting. */
+    claim: attentionClaimSchema.optional(),
   })
   .meta({ id: 'AttentionQueueAttentionItem' });
+
+/**
+ * Which credential ran out, by name and never by value, and the operation that switches its
+ * vendor's default. Both are absent when the limit's failure recorded no credential. After a
+ * switch, the paused run or held start goes again on the next wake pass or drain.
+ */
+const limitCredentialFields = {
+  credential: nodeCredentialSchema.optional(),
+  switchWith: z
+    .object({ operation: z.literal(CREDENTIAL_SWITCH_OPERATION), vendor: z.string() })
+    .optional(),
+};
+
+/**
+ * What an item on a usage limit carries for it: the provider, and the credential that ran out
+ * with the operation that switches its default when the limit recorded one.
+ */
+export function limitFields(limit: {
+  provider: string;
+  credential?: NodeCredential;
+}): { provider: string } & z.infer<z.ZodObject<typeof limitCredentialFields>> {
+  const { provider, credential } = limit;
+  return credential === undefined
+    ? { provider }
+    : {
+        provider,
+        credential,
+        switchWith: { operation: CREDENTIAL_SWITCH_OPERATION, vendor: credential.vendor },
+      };
+}
+
+/** The credential a usage limit ran out on, as a line names it: by name, never by value. */
+export function limitCredentialLabel(credential: NodeCredential): string {
+  return credential.source === 'archon'
+    ? `${credential.vendor} credential '${credential.name}'`
+    : `the provider's own ${credential.vendor} login`;
+}
 
 const usageLimitItemSchema = z
   .object({
@@ -123,6 +165,7 @@ const usageLimitItemSchema = z
     run: z.object({ ...heldRunFields, node: z.string() }),
     resetAt: z.string().datetime(),
     provider: z.string().optional(),
+    ...limitCredentialFields,
   })
   .meta({ id: 'AttentionQueueUsageLimitItem' });
 
@@ -312,7 +355,7 @@ const unreadableStartItemSchema = z
     /**
      * A queued request whose stored launch does not read. Admission keeps queue order, so
      * the `behind` requests queued after it on its resource and host wait until it is
-     * withdrawn (`archon trigger withdraw <requestId>`). `pausedAt` is when it was queued.
+     * withdrawn (`archon trigger withdraw --request <requestId>`). `pausedAt` is when it was queued.
      */
     start: z.object({
       requestId: z.string(),
@@ -335,6 +378,7 @@ const usageLimitedStartItemSchema = z
       workflow: z.string(),
     }),
     provider: z.string(),
+    ...limitCredentialFields,
     resetAt: z.string().datetime(),
     heldBy: z.string(),
   })

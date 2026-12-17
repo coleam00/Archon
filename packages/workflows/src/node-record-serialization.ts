@@ -12,6 +12,7 @@ import { nodeSkipReasonSchema, skipCauseSchema } from './schemas/node-state';
 import {
   childUsageSchema,
   executionBindingSchema,
+  nodeCredentialSchema,
   executionSpendSchema,
   nodeExecutionMetadataSchema,
   nodeExecutionMetadataPayloadSchema,
@@ -61,6 +62,7 @@ export const serializedNodeDataSchema = z.object({
   failure_kind: nodeFailureKindSchema.optional(),
   provider_failure: providerFailureSchema.optional(),
   failure_provider: z.string().optional(),
+  failure_credential: nodeCredentialSchema.optional(),
   reason: z.union([nodeSkipReasonSchema, z.literal('stale_dependency')]).optional(),
   cause: skipCauseSchema.optional(),
   expr: z.string().optional(),
@@ -394,6 +396,9 @@ function lifecycleFields(lifecycle: NodeExecutionRecord['lifecycle']): Serialize
           : {}),
         ...(lifecycle.failureProvider !== undefined
           ? { failure_provider: lifecycle.failureProvider }
+          : {}),
+        ...(lifecycle.failureCredential !== undefined
+          ? { failure_credential: lifecycle.failureCredential }
           : {}),
       };
     case 'skipped':

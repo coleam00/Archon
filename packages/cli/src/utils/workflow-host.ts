@@ -18,9 +18,15 @@ import {
   recordLoadedEngine,
 } from './engine-fingerprint';
 
-/** A host that executes workflows: it can start, resume or pause runs. */
+/**
+ * A host that executes workflows: it can start, resume or pause runs, so this process owes
+ * the item tracker's exit pass. `preparesOnly` is a host that prepares starts with the forge
+ * credential and hands each admitted run to a detached executor (`startWrittenStarts`). That
+ * executor activates the tracker and makes the pass, so this process makes none.
+ */
 export interface CliWorkflowExecution {
   forgeTrustedEnv: NodeJS.ProcessEnv;
+  preparesOnly?: true;
 }
 
 /**
@@ -34,7 +40,7 @@ export async function createCliWorkflowHost(
 ): Promise<WorkflowHost> {
   const executesWorkflow = execution !== undefined;
   recordLoadedEngine();
-  if (execution) await trackerExit.prepare(execution.forgeTrustedEnv);
+  if (execution && !execution.preparesOnly) await trackerExit.prepare(execution.forgeTrustedEnv);
   // Set once the host exists: what a run's end starts runs through the whole host.
   let host: WorkflowHost | undefined;
   const wrapStore = async <S extends IWorkflowStore>(store: S): Promise<S> => {

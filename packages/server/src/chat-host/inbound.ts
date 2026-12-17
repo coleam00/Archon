@@ -102,8 +102,8 @@ export function registerChatInbound(
           operatorDeps,
           // A run this message starts, by a typed command or through the assistant, names it,
           // so the plugin marks this message. A message that continues a run is not its trigger.
-          onRunDetached: ({ kind, runId }) => {
-            if (kind === 'started' && message.messageId) triggers.record(runId, message.messageId);
+          onRunDetached: ({ runId }) => {
+            if (message.messageId) triggers.record(runId, message.messageId);
           },
         }).catch(createMessageErrorHandler(descriptor.id, platform, message.conversationId))
       )

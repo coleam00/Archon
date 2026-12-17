@@ -1,0 +1,60 @@
+/**
+ * What a CLI command holds of the workflow host: its read methods, and the named writes it may
+ * still make (`cli-host-writers.ts`). A command that calls a store or records write fails
+ * type-check; an operator operation goes through the operator table, and the engine running
+ * in-process keeps the full host (the cli surface's engine-host modules in
+ * `scripts/check-operator-surface.ts`).
+ *
+ * An engine-host module never returns a `WorkflowHost`, a store or `WorkflowDeps` to a
+ * command module: only this module hands a command what it holds.
+ */
+import type { WorkflowHost, WorkflowHostRecordsReader } from '@archon/core/workflows/host-store';
+import type { WorkflowStoreReader } from '@archon/workflows/store-reader';
+import { cliHostWriters, type CliHostWriters } from './cli-host-writers';
+
+/** The deps only the engine's own run ends call: each writes. */
+type EngineCallback =
+  | 'releaseRunResources'
+  | 'runEndedStarts'
+  | 'runFailedStarts'
+  | 'asksCheckout'
+  | 'endedOffBranch'
+  | 'completedRunWorktree';
+
+/**
+ * What query and operator commands read: the host with only its read methods. A full
+ * `WorkflowHost` is assignable to it, so a helper shared with the engine takes this and the
+ * engine passes its host unchanged.
+ */
+export interface CliReaders {
+  deps: Omit<WorkflowHost['deps'], 'store' | EngineCallback> & { store: WorkflowStoreReader };
+  records: WorkflowHostRecordsReader;
+  operations: Pick<WorkflowHost['operations'], 'getWorkflowStatus'>;
+  engine: Pick<WorkflowHost['engine'], 'watchAttention'>;
+  /** Rings when a run's row changes, so a waiting read wakes instead of polling. */
+  doorbell?: WorkflowHost['doorbell'];
+}
+
+/** A command's host: the readers, and the writes a command makes outside the table. */
+export type CliCommandHost = CliReaders & { writers: CliHostWriters };
+
+/** The CLI's workflow host as a command holds it. */
+export async function createCliCommandHost(): Promise<CliCommandHost> {
+  // Loaded here, as every route loads it: the CLI's startup imports no core module.
+  const { createCliWorkflowHost } = await import('./workflow-host');
+  return commandHostOf(await createCliWorkflowHost());
+}
+
+/**
+ * The store as a reader, reading through whichever connection is open: `archon update` reads
+ * it over a read-only connection before it opens the install for writes.
+ */
+export async function createCliStoreReader(): Promise<WorkflowStoreReader> {
+  const { createWorkflowStore } = await import('@archon/core/workflows/store-adapter');
+  return createWorkflowStore();
+}
+
+/** `host` as a command holds it: an engine flow that hands a command its own host. */
+export function commandHostOf(host: WorkflowHost): CliCommandHost {
+  return { ...host, writers: cliHostWriters(host) };
+}

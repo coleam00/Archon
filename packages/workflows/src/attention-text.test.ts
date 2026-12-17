@@ -1,11 +1,27 @@
 import { describe, expect, test } from 'bun:test';
+import { parseArgs } from 'node:util';
 import type { AttentionQueueItem } from './attention-queue-item';
-import { attentionItemWithoutRunLines, runAttentionLines, stopCause } from './attention-text';
+import {
+  attentionItemWithoutRunLines,
+  endItemCommand,
+  runAttentionLines,
+  stopCause,
+} from './attention-text';
+import { limitFields } from './attention-queue-item';
 import { CLI_WORKFLOW_SURFACE } from './deps';
 import type { RunAttentionInput } from './schemas/run-attention';
 
 const CHAT = {};
 const ID = 'run-1';
+
+test('the end command passes a leading-hyphen item key to the CLI parser', () => {
+  const command = endItemCommand({ projectKey: 'acme/web', key: '-foo' });
+  const itemArg = command.split(' ').find(word => word.startsWith('--item'));
+  expect(itemArg).toBe('--item=-foo');
+  expect(parseArgs({ args: [itemArg!], options: { item: { type: 'string' } } }).values.item).toBe(
+    '-foo'
+  );
+});
 
 const operatorPause = { requested: { by: null, via: 'cli', at: '2026-12-01T10:00:00.000Z' } };
 
@@ -36,7 +52,7 @@ describe('runAttentionLines', () => {
     expect(chat[1]).toMatch(/^build · claude · Bash: bun test \(running \d+s; no progress \d+s\)$/);
     expect(chat.slice(2)).toEqual([
       'Inspect: `archon workflow logs run-1`',
-      "End the run's stalled turns, which discards their unfinished work: archon workflow end-turn run-1; or keep waiting: the run is still running",
+      "End the run's stalled turns, which discards their unfinished work: archon workflow end-turn --run run-1; or keep waiting: the run is still running",
     ]);
     expect(runAttentionLines(CLI_WORKFLOW_SURFACE, run).slice(2)).toEqual(chat.slice(2));
   });
@@ -252,7 +268,7 @@ describe('a failed run whose stop reason asks for a fix and a resume', () => {
     expect(attentionItemWithoutRunLines(stopped({ error: 'boom' }))).toEqual([
       'build failed: boom',
       'start it again from its record, which closes this: archon workflow restart --run run-9',
-      'or with other inputs: archon workflow run build --supersedes run-9 --input <name>=<value>',
+      'or with other inputs: archon workflow run --workflow build --project <project> --supersedes run-9 --input <name>=<value>',
       'or end the item, which closes this: archon item end --project acme/web --item pr-7 --reason <why> --as <name>',
       'show the run: archon workflow get run-9',
       'read the item: archon workflow runs --item-of run-9',
@@ -266,4 +282,49 @@ describe('a failed run whose stop reason asks for a fix and a resume', () => {
       'read the item: archon workflow runs --item-of run-9',
     ]);
   });
+});
+
+test('a start a usage limit holds names the credential and the command that switches it', () => {
+  const lines = attentionItemWithoutRunLines({
+    project: null,
+    priority: false,
+    revision: 1,
+    labels: {},
+    pausedAt: null,
+    kind: 'usage_limited_start',
+    ref: 'usage-limited:req-1',
+    start: { requestId: 'req-1', resource: 'repo', hostId: 'h1', workflow: 'deliver' },
+    ...limitFields({
+      provider: 'claude',
+      credential: { vendor: 'anthropic', source: 'archon', name: 'work' },
+    }),
+    resetAt: '2026-12-16T18:00:00.000Z',
+    heldBy: 'run-1',
+  });
+  expect(lines[0]).toContain("claude's usage limit on anthropic credential 'work'");
+  // The holding run can be in another project: the line itself gives the command to type.
+  expect(lines[1]).toBe(
+    'credentialUse (on the CLI: `archon credential use --vendor anthropic --name <name>`) sets another anthropic default; the next drain retries it'
+  );
+});
+
+test("a start held by a limit on the provider's own login says to store a credential first", () => {
+  const lines = attentionItemWithoutRunLines({
+    project: null,
+    priority: false,
+    revision: 1,
+    labels: {},
+    pausedAt: null,
+    kind: 'usage_limited_start',
+    ref: 'usage-limited:req-1',
+    start: { requestId: 'req-1', resource: 'repo', hostId: 'h1', workflow: 'deliver' },
+    ...limitFields({ provider: 'claude', credential: { vendor: 'anthropic', source: 'native' } }),
+    resetAt: '2026-12-16T18:00:00.000Z',
+    heldBy: 'run-1',
+  });
+  expect(lines[0]).toContain("on the provider's own anthropic login");
+  // credentialUse only names a stored credential, so the store step comes before the switch.
+  expect(lines[1]).toContain('archon ai key set anthropic --name <name>');
+  expect(lines[1]).toContain('archon ai login anthropic --name <name>');
+  expect(lines[2]).toContain('archon credential use --vendor anthropic --name <name>');
 });

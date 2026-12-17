@@ -12,10 +12,10 @@ import { createLogger } from '@archon/paths';
 import { toBranchName } from '@archon/git';
 import type { OwnedWorktree } from '@archon/workflows/schemas/workflow-run';
 import { IPlatformAdapter, Conversation, Codebase } from '../../types';
-import * as db from '../../db/conversations';
 import { createIsolationStore } from '../../db/isolation-environments';
 import { toError } from '../../utils/error';
 import { configureWorktreeIsolation } from '../../workflows/worktree-setup';
+import { chatWriters } from '../chat-writers';
 
 /** Lazy-initialized logger (deferred so test mocks can intercept createLogger) */
 let cachedLog: ReturnType<typeof createLogger> | undefined;
@@ -139,7 +139,7 @@ async function linkResolvedEnvironment(
   try {
     // A conversation switched to another project while this checkout was prepared keeps the
     // binding the switch gave it; the run keeps its checkout.
-    await db.bindConversationCheckout(conversation.id, codebase.id, {
+    await chatWriters.bindConversationCheckout(conversation.id, codebase.id, {
       isolation_env_id: result.env.id,
       cwd: result.cwd,
     });
@@ -205,7 +205,7 @@ async function clearStaleReference(
 ): Promise<void> {
   // Skipped when the conversation was switched to another project meanwhile: the reference
   // stays as the switch left it, and the notice does not claim it was cleared.
-  const cleared = await db
+  const cleared = await chatWriters
     .bindConversationCheckout(conversation.id, codebase.id, { isolation_env_id: null })
     .catch((e: unknown) => {
       getLog().error(

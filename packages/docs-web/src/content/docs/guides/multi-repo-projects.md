@@ -13,16 +13,15 @@ Many platforms are not a single repository — they're a **root directory holdin
 
 ## Register the root
 
-From the multi-repo root, run any workflow with `--folder`. The first run registers the folder project; later runs from the root or ordinary subdirectories need no flag. For cross-service runs, start at the registered folder root or pass `--cwd ~/platform`. Running from inside a nested Git service repository resolves that service as its own repository project and registers it on first use.
+Register the multi-repo root as a folder project once, then start runs in it by name:
 
 ```bash
-cd ~/platform          # contains auth-service/, billing-service/, ... — with or without git at the root
-archon workflow run archon-investigate --folder "How do these services call each other?"
-# → Registered folder project "platform" (~/platform)
-# → Folder project — running in place (no worktree isolation).
+# ~/platform contains auth-service/, billing-service/, ... — with or without git at the root
+archon project add --path ~/platform --folder --name platform     # a folder project
+archon workflow run --workflow archon-investigate --project platform --message "How do these services call each other?"
 ```
 
-You can also register before the first run from the CLI (`archon project add ~/platform --folder`), from chat (`/register-project --folder platform ~/platform`) or the web console's **Add Project** (choose **Local path**, paste the path and select **Register as a folder project**). These choices work for git roots too. Without the folder choice, a path registers its git repository's root, and a path in no git repository is refused; every surface tells you to choose folder. An existing repo registration is not converted.
+You can also register from chat (the `projectAdd` tool with `folder: true`) or the web console's **Add Project** (choose **Local path**, paste the path and select **Register as a folder project**). These choices work for git roots too. Without the folder choice, a path registers its git repository's root, and a path in no git repository is refused; every surface tells you to choose folder. An existing repo registration is not converted.
 
 ## How work happens across repos
 
@@ -41,9 +40,9 @@ You can also register before the first run from the CLI (`archon project add ~/p
 Folder projects intentionally run in the live checkout — `--branch` and `--from` are rejected. If you want Archon-managed **worktree isolation** for a single service (an isolated branch per run, auto PR flow), register that service repo as its **own** project:
 
 ```bash
-cd ~/platform/auth-service       # a real git repo
-archon workflow run archon-implement --branch fix-auth "Fix the token refresh bug"
-# → normal repo project: isolated worktree + branch, no --folder
+archon project add --path ~/platform/auth-service --name auth-service      # a real git repo: a normal repo project
+archon workflow run --workflow archon-implement --project auth-service --branch fix-auth --message "Fix the token refresh bug"
+# → isolated worktree + branch
 ```
 
 The two models compose: keep the root registered as a folder project for cross-service work, and register individual services as repo projects when you want per-run isolation for just that service.

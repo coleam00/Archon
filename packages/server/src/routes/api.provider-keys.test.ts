@@ -7,8 +7,9 @@ import { makeIdleLockStats } from '../test/conversation-lock-fixtures';
 import { makeListDashboardRunsMock, mockAllWorkflowModules } from '../test/workflow-mock-factories';
 
 // ---------------------------------------------------------------------------
-// Mock setup — must precede the dynamic import of ./api below. Exercises the
-// per-user AI-provider key routes (GET/PUT/DELETE /api/auth/providers).
+// Mock setup — must precede the dynamic import of ./api below. Exercises the install's
+// named AI credential routes (GET /api/auth/providers, PUT|DELETE
+// /api/auth/providers/{provider}/{name}, OAuth start/poll): install-scoped and admin-only.
 // Filename uses `provider-keys` (not `credentials`) to clear the secret-guard.
 // ---------------------------------------------------------------------------
 
@@ -38,21 +39,26 @@ mock.module('../auth', () => ({
   installHasDistinctUsers: () => distinctUsers,
 }));
 
-// --- Identity resolution (X-Archon-User → user) ---
+// --- Identity resolution (X-Archon-User → user); alice is an admin, bob a member ---
+const ROLES: Record<string, 'admin' | 'member'> = {
+  'user-from-alice': 'admin',
+  'user-from-bob': 'member',
+};
 const mockFindOrCreateUser = mock(async (_platform: string, platformUserId: string) => ({
   id: `user-from-${platformUserId}`,
   display_name: null,
   email: null,
-  role: 'admin' as const,
+  role: ROLES[`user-from-${platformUserId}`] ?? ('member' as const),
   created_at: new Date(),
   updated_at: new Date(),
 }));
 mock.module('@archon/core/db/users', () => ({
   findUserByPlatformIdentity: mock(async () => null),
   findOrCreateUserByPlatformIdentity: mockFindOrCreateUser,
+  getUserById: mock(async (id: string) => (ROLES[id] ? { id, role: ROLES[id] } : null)),
 }));
 
-// --- Provider-key store/connect surface (the unit under test, via mocked core) ---
+// --- Credential store/connect surface (the unit under test, via mocked core) ---
 // Vendor-canonical ids (#1955) — legacy claude/codex/copilot are aliases.
 const KNOWN = new Set<string>([
   'anthropic',
@@ -82,35 +88,34 @@ class InvalidProviderKeyError extends Error {
   }
 }
 
-let savedKeys: { userId: string; provider: string; apiKey: string; label: string | null }[] = [];
+let savedCreds: { vendor: string; name: string; apiKey: string }[] = [];
 
-const mockPersist = mock(
-  async (userId: string, provider: string, apiKey: string, label?: string | null) => {
-    const trimmed = apiKey.trim();
-    if (!trimmed) throw new InvalidProviderKeyError('API key must not be empty.');
-    if (!KNOWN.has(provider)) {
-      throw new InvalidProviderKeyError(
-        `Unknown provider '${provider}'. Known: ${[...KNOWN].sort().join(', ')}.`
-      );
-    }
-    const normalizedLabel = label?.trim() ? label.trim() : null;
-    savedKeys = savedKeys.filter(k => !(k.userId === userId && k.provider === provider));
-    savedKeys.push({ userId, provider, apiKey: trimmed, label: normalizedLabel });
-    return { provider, kind: 'api_key' as const, label: normalizedLabel };
+const mockPersist = mock(async (provider: string, name: string, apiKey: string) => {
+  const trimmed = apiKey.trim();
+  if (!trimmed) throw new InvalidProviderKeyError('API key must not be empty.');
+  const vendor = normalizeVendor(provider);
+  if (!KNOWN.has(vendor)) {
+    throw new InvalidProviderKeyError(
+      `Unknown provider '${provider}'. Known: ${[...KNOWN].sort().join(', ')}.`
+    );
   }
-);
-const mockList = mock(async (userId: string) =>
-  savedKeys
-    .filter(k => k.userId === userId)
-    .map(k => ({ provider: k.provider, kind: 'api_key' as const, label: k.label }))
-);
-const mockDelete = mock(async (userId: string, provider: string) => {
-  savedKeys = savedKeys.filter(k => !(k.userId === userId && k.provider === provider));
+  savedCreds = savedCreds.filter(k => !(k.vendor === vendor && k.name === name));
+  savedCreds.push({ vendor, name, apiKey: trimmed });
+  return { vendor, name, kind: 'api_key' as const };
 });
+const mockRemove = mock(async (vendor: string, name: string) => {
+  const before = savedCreds.length;
+  savedCreds = savedCreds.filter(k => !(k.vendor === vendor && k.name === name));
+  return savedCreds.length < before;
+});
+// The install's selected credentials: here, every stored one is its vendor's default.
+const mockInstallKinds = mock(async () =>
+  savedCreds.map(k => ({ provider: k.vendor, kind: 'api_key' as const }))
+);
 
 // Vendor-keyed like production (#1955); all three subscription vendors (#1924 lifted).
 const SUBSCRIPTION = new Set<string>(['anthropic', 'openai', 'github-copilot']);
-const mockStartOAuth = mock(async (_userId: string, provider: string) => ({
+const mockStartOAuth = mock(async (_owner: string, provider: string, _name: string) => ({
   sessionId: 'sess-1',
   mode: 'manual' as const,
   url: `https://auth/${provider}`,
@@ -133,7 +138,7 @@ mock.module('@archon/core', () => ({
   cloneRepository: mock(async () => ({ codebaseId: 'x', alreadyExisted: false })),
   registerRepository: mock(async () => ({ codebaseId: 'x', alreadyExisted: false })),
   ConversationNotFoundError: class ConversationNotFoundError extends Error {},
-  generateTitleForUser: mock(async () => {}),
+  generateTitle: mock(async () => {}),
   resolveTitleRequest: mock(async () => ({ provider: 'claude', options: {} })),
   isPerUserGitHubEnabled: () => false,
   getArchonWorkspacesPath: () => '/tmp/.archon/workspaces',
@@ -141,10 +146,10 @@ mock.module('@archon/core', () => ({
   // Provider-key surface under test:
   persistProviderApiKey: mockPersist,
   InvalidProviderKeyError,
-  listUserProviderKeys: mockList,
-  deleteUserProviderKey: mockDelete,
+  removeCredential: mockRemove,
+  installCredentialKinds: mockInstallKinds,
   listConnectableVendors: () => [...KNOWN].sort(),
-  // Ready from a stored anthropic connection or from CLAUDE_API_KEY in the env the
+  // Ready from a selected anthropic credential or from CLAUDE_API_KEY in the env the
   // route passes, as the real matrix reads them; it reports presence, never the value.
   buildAgentCredentialMatrix: (
     connections: { provider: string; kind: string }[],
@@ -275,160 +280,137 @@ function makeApp(): OpenAPIHono {
 }
 
 const ALICE = { 'X-Archon-User': 'alice' };
+const BOB = { 'X-Archon-User': 'bob' };
+const JSON_HEADERS = { 'Content-Type': 'application/json' };
+
+function resetState(): void {
+  authInstance = null;
+  distinctUsers = false;
+  savedCreds = [];
+  mockFindOrCreateUser.mockClear();
+  mockPersist.mockClear();
+  mockRemove.mockClear();
+  mockStartOAuth.mockClear();
+  mockPollOAuth.mockClear();
+  mockGetAgentProvider.mockClear();
+}
 
 describe('GET /api/auth/providers', () => {
-  beforeEach(() => {
-    authInstance = null;
-    distinctUsers = false;
-    savedKeys = [];
-    mockFindOrCreateUser.mockClear();
-    mockList.mockClear();
-    mockGetAgentProvider.mockClear();
-  });
+  beforeEach(resetState);
 
-  test('401 when distinct users reach the install and no web identity resolves', async () => {
-    distinctUsers = true;
-    const res = await makeApp().request('/api/auth/providers');
-    expect(res.status).toBe(401);
-  });
-
-  test('a solo install answers a caller without an identity with install-level status', async () => {
-    const res = await makeApp().request('/api/auth/providers');
-    expect(res.status).toBe(200);
-    const body = (await res.json()) as {
-      enabled: boolean;
-      connections: unknown[];
-      agents: { id: string; readiness: string }[];
-    };
-    expect(body.enabled).toBe(false);
-    expect(body.connections).toEqual([]);
-    expect(body.agents.find(a => a.id === 'claude')?.readiness).toBe('not_checked');
-    expect(mockList).not.toHaveBeenCalled();
-  });
+  type ListBody = {
+    manage: boolean;
+    available: string[];
+    subscriptionAvailable: string[];
+    agents: { id: string; readiness: string }[];
+  };
 
   test.each([
-    ['identified', ALICE],
-    ['solo, no identity', {}],
-  ])(
-    // The matrix is stubbed here, so this guards what the handler itself returns; that the
-    // matrix rows never carry a value is proven on the real matrix in core's catalog.test.
-    'an env credential reads ready, the handler returns no value, and no native check runs (%s)',
-    async (_name, headers) => {
-      const secret = 'sk-synthetic-install-key';
-      const saved = process.env.CLAUDE_API_KEY;
-      process.env.CLAUDE_API_KEY = secret;
-      try {
-        const res = await makeApp().request('/api/auth/providers', { headers });
-        expect(res.status).toBe(200);
-        const text = await res.text();
-        expect(text).not.toContain(secret);
-        const body = JSON.parse(text) as { agents: { id: string; readiness: string }[] };
-        expect(body.agents.find(a => a.id === 'claude')?.readiness).toBe('ready');
-      } finally {
-        if (saved === undefined) delete process.env.CLAUDE_API_KEY;
-        else process.env.CLAUDE_API_KEY = saved;
-      }
-      expect(mockGetAgentProvider).not.toHaveBeenCalled();
-    }
-  );
-
-  test('enabled + no connections → { enabled:true, connections:[], available:[...sorted] }', async () => {
-    const res = await makeApp().request('/api/auth/providers', { headers: ALICE });
+    ['an admin', ALICE, true],
+    ['a member', BOB, false],
+    ['the operator of a solo install', {}, true],
+  ] as const)('%s reads manage=%s', async (_who, headers, manage) => {
+    const res = await makeApp().request('/api/auth/providers', { headers });
     expect(res.status).toBe(200);
-    const body = (await res.json()) as {
-      enabled: boolean;
-      connections: unknown[];
-      available: string[];
-    };
-    expect(body.enabled).toBe(true);
-    expect(body.connections).toEqual([]);
-    expect(body.available).toContain('openrouter');
-    expect(body.available).toContain('anthropic'); // vendor-canonical since #1955
-    // available is sorted
+    const body = (await res.json()) as ListBody;
+    expect(body.manage).toBe(manage);
     expect([...body.available]).toEqual([...body.available].sort());
+    expect(body.available).toContain('anthropic');
+    expect(body.subscriptionAvailable).toEqual(['anthropic', 'github-copilot', 'openai']);
   });
 
-  test('agents matrix reflects the connected set (readiness flips with a connection)', async () => {
-    savedKeys.push({
-      userId: 'user-from-alice',
-      provider: 'anthropic',
-      apiKey: 'sk-x',
-      label: null,
-    });
-    const res = await makeApp().request('/api/auth/providers', { headers: ALICE });
-    const body = (await res.json()) as { agents: { id: string; readiness: string }[] };
-    expect(body.agents.find(a => a.id === 'claude')?.readiness).toBe('ready');
+  test('an unidentified caller on an install with distinct users reads manage=false', async () => {
+    distinctUsers = true;
+    const res = await makeApp().request('/api/auth/providers');
+    expect(res.status).toBe(200);
+    expect(((await res.json()) as ListBody).manage).toBe(false);
   });
 
-  test('lists connected providers as metadata only (no secret fields)', async () => {
-    savedKeys.push({
-      userId: 'user-from-alice',
-      provider: 'openrouter',
-      apiKey: 'sk-x',
-      label: 'mine',
-    });
-    const res = await makeApp().request('/api/auth/providers', { headers: ALICE });
-    const body = (await res.json()) as { connections: Record<string, unknown>[] };
-    expect(body.connections).toEqual([{ provider: 'openrouter', kind: 'api_key', label: 'mine' }]);
-    expect(JSON.stringify(body)).not.toContain('sk-x');
+  test("the agent matrix reflects the install's selected credentials", async () => {
+    const app = makeApp();
+    const before = (await (await app.request('/api/auth/providers')).json()) as ListBody;
+    expect(before.agents.find(a => a.id === 'claude')?.readiness).toBe('not_checked');
+
+    savedCreds.push({ vendor: 'anthropic', name: 'work', apiKey: 'sk-x' });
+    const res = await app.request('/api/auth/providers');
+    const text = await res.text();
+    expect(text).not.toContain('sk-x');
+    const after = JSON.parse(text) as ListBody;
+    expect(after.agents.find(a => a.id === 'claude')?.readiness).toBe('ready');
+    expect(mockInstallKinds).toHaveBeenCalled();
+  });
+
+  // The matrix is stubbed here, so this guards what the handler itself returns; that the
+  // matrix rows never carry a value is proven on the real matrix in core's catalog.test.
+  test('an env credential reads ready, the handler returns no value, and no native check runs', async () => {
+    const secret = 'sk-synthetic-install-key';
+    const saved = process.env.CLAUDE_API_KEY;
+    process.env.CLAUDE_API_KEY = secret;
+    try {
+      const res = await makeApp().request('/api/auth/providers', { headers: ALICE });
+      expect(res.status).toBe(200);
+      const text = await res.text();
+      expect(text).not.toContain(secret);
+      const body = JSON.parse(text) as ListBody;
+      expect(body.agents.find(a => a.id === 'claude')?.readiness).toBe('ready');
+    } finally {
+      if (saved === undefined) delete process.env.CLAUDE_API_KEY;
+      else process.env.CLAUDE_API_KEY = saved;
+    }
+    expect(mockGetAgentProvider).not.toHaveBeenCalled();
   });
 });
 
-describe('PUT /api/auth/providers/:provider', () => {
-  beforeEach(() => {
-    authInstance = null;
-    savedKeys = [];
-    mockPersist.mockClear();
-  });
+describe('PUT /api/auth/providers/:provider/:name', () => {
+  beforeEach(resetState);
 
-  test('stores the key and returns NO secret value', async () => {
-    const res = await makeApp().request('/api/auth/providers/openrouter', {
+  test('stores the key under the path name and returns no secret value', async () => {
+    const res = await makeApp().request('/api/auth/providers/openrouter/work', {
       method: 'PUT',
-      headers: { ...ALICE, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ apiKey: 'sk-super-secret-123', label: 'mine' }),
+      headers: { ...ALICE, ...JSON_HEADERS },
+      body: JSON.stringify({ apiKey: 'sk-super-secret-123' }),
     });
     expect(res.status).toBe(200);
     const raw = await res.text();
     expect(raw).not.toContain('sk-super-secret-123');
     expect(JSON.parse(raw)).toEqual({
       success: true,
-      provider: 'openrouter',
+      vendor: 'openrouter',
+      name: 'work',
       kind: 'api_key',
-      label: 'mine',
     });
-    expect(mockPersist).toHaveBeenCalledWith(
-      'user-from-alice',
-      'openrouter',
-      'sk-super-secret-123',
-      'mine'
-    );
+    expect(mockPersist).toHaveBeenCalledWith('openrouter', 'work', 'sk-super-secret-123');
+    expect(savedCreds).toEqual([
+      { vendor: 'openrouter', name: 'work', apiKey: 'sk-super-secret-123' },
+    ]);
   });
 
   test('unknown provider → 400', async () => {
-    const res = await makeApp().request('/api/auth/providers/bogus', {
+    const res = await makeApp().request('/api/auth/providers/bogus/work', {
       method: 'PUT',
-      headers: { ...ALICE, 'Content-Type': 'application/json' },
+      headers: { ...ALICE, ...JSON_HEADERS },
       body: JSON.stringify({ apiKey: 'sk-x' }),
     });
     expect(res.status).toBe(400);
   });
 
   test('empty apiKey → 400 (body validation)', async () => {
-    const res = await makeApp().request('/api/auth/providers/openrouter', {
+    const res = await makeApp().request('/api/auth/providers/openrouter/work', {
       method: 'PUT',
-      headers: { ...ALICE, 'Content-Type': 'application/json' },
+      headers: { ...ALICE, ...JSON_HEADERS },
       body: JSON.stringify({ apiKey: '' }),
     });
     expect(res.status).toBe(400);
+    expect(mockPersist).not.toHaveBeenCalled();
   });
 
   test('storage failure → opaque 500, internal message never leaks (C1)', async () => {
     // A DB/encryption error is NOT an InvalidProviderKeyError → must be 500, and
     // the internal error string must not reach the client body.
     mockPersist.mockRejectedValueOnce(new Error('PG connection refused at 10.0.0.5'));
-    const res = await makeApp().request('/api/auth/providers/openrouter', {
+    const res = await makeApp().request('/api/auth/providers/openrouter/work', {
       method: 'PUT',
-      headers: { ...ALICE, 'Content-Type': 'application/json' },
+      headers: { ...ALICE, ...JSON_HEADERS },
       body: JSON.stringify({ apiKey: 'sk-x' }),
     });
     expect(res.status).toBe(500);
@@ -438,127 +420,94 @@ describe('PUT /api/auth/providers/:provider', () => {
   });
 });
 
-describe('DELETE /api/auth/providers/:provider', () => {
+describe('DELETE /api/auth/providers/:provider/:name', () => {
   beforeEach(() => {
-    authInstance = null;
-    savedKeys = [
-      { userId: 'user-from-alice', provider: 'openrouter', apiKey: 'sk-x', label: null },
+    resetState();
+    savedCreds = [
+      { vendor: 'openrouter', name: 'work', apiKey: 'sk-x' },
+      { vendor: 'openrouter', name: 'home', apiKey: 'sk-y' },
     ];
-    mockDelete.mockClear();
   });
 
-  test('disconnects and is idempotent', async () => {
+  test('removes only the named credential and reports whether one was removed', async () => {
     const app = makeApp();
-    const res = await app.request('/api/auth/providers/openrouter', {
+    const res = await app.request('/api/auth/providers/openrouter/work', {
       method: 'DELETE',
       headers: ALICE,
     });
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ success: true });
-    expect(mockDelete).toHaveBeenCalledWith('user-from-alice', 'openrouter');
-    // Idempotent: deleting again still 200.
-    const res2 = await app.request('/api/auth/providers/openrouter', {
+    expect(savedCreds).toEqual([{ vendor: 'openrouter', name: 'home', apiKey: 'sk-y' }]);
+
+    const again = await app.request('/api/auth/providers/openrouter/work', {
       method: 'DELETE',
       headers: ALICE,
     });
-    expect(res2.status).toBe(200);
+    expect(again.status).toBe(200);
+    expect(await again.json()).toEqual({ success: false });
   });
 
-  test('unauthenticated request cannot disconnect another user by supplying their ID', async () => {
-    const originalKeys = [...savedKeys];
-    const res = await makeApp().request('/api/auth/providers/openrouter?userId=user-from-alice', {
-      method: 'DELETE',
-    });
-    expect(res.status).toBe(401);
-    expect(mockDelete).not.toHaveBeenCalled();
-    expect(savedKeys).toEqual(originalKeys);
-  });
-
-  test('session user cannot disconnect another user through a conflicting header', async () => {
-    savedKeys.push({
-      userId: 'user-from-bob',
-      provider: 'openrouter',
-      apiKey: 'bob-key',
-      label: null,
-    });
-    authInstance = { api: { getSession: async () => ({ user: { id: 'alice', name: 'Alice' } }) } };
-    const res = await makeApp().request('/api/auth/providers/openrouter?userId=user-from-bob', {
-      method: 'DELETE',
-      headers: { 'X-Archon-User': 'bob' },
-    });
-    expect(res.status).toBe(200);
-    expect(mockDelete).toHaveBeenCalledWith('user-from-alice', 'openrouter');
-    expect(savedKeys).toEqual([
-      { userId: 'user-from-bob', provider: 'openrouter', apiKey: 'bob-key', label: null },
-    ]);
-  });
-
-  test("legacy 'claude' id deletes the migrated 'anthropic' row", async () => {
-    const res = await makeApp().request('/api/auth/providers/claude', {
+  test("legacy 'claude' id removes the 'anthropic' credential", async () => {
+    const res = await makeApp().request('/api/auth/providers/claude/work', {
       method: 'DELETE',
       headers: ALICE,
     });
     expect(res.status).toBe(200);
-    expect(mockDelete).toHaveBeenCalledWith('user-from-alice', 'anthropic');
+    expect(mockRemove).toHaveBeenCalledWith('anthropic', 'work');
   });
 });
 
 describe('POST /api/auth/providers/:provider/oauth/start', () => {
-  beforeEach(() => {
-    authInstance = null;
-    mockStartOAuth.mockClear();
-  });
+  beforeEach(resetState);
 
-  test('starts a session for a subscription vendor', async () => {
-    const res = await makeApp().request('/api/auth/providers/anthropic/oauth/start', {
+  const start = (provider: string, headers: Record<string, string> = ALICE) =>
+    makeApp().request(`/api/auth/providers/${provider}/oauth/start`, {
       method: 'POST',
-      headers: ALICE,
+      headers: { ...headers, ...JSON_HEADERS },
+      body: JSON.stringify({ name: 'work' }),
     });
+
+  test('starts a session owned by the admin for the named credential', async () => {
+    const res = await start('anthropic');
     expect(res.status).toBe(200);
     expect(await res.json()).toMatchObject({ sessionId: 'sess-1', mode: 'manual' });
-    expect(mockStartOAuth).toHaveBeenCalledWith('user-from-alice', 'anthropic');
+    expect(mockStartOAuth).toHaveBeenCalledWith('user-from-alice', 'anthropic', 'work');
+  });
+
+  test("the operator of a solo install owns the session as 'operator'", async () => {
+    const res = await start('anthropic', {});
+    expect(res.status).toBe(200);
+    expect(mockStartOAuth).toHaveBeenCalledWith('operator', 'anthropic', 'work');
   });
 
   test("legacy 'claude' id normalizes to 'anthropic' (regression: raw-param 400)", async () => {
-    const res = await makeApp().request('/api/auth/providers/claude/oauth/start', {
-      method: 'POST',
-      headers: ALICE,
-    });
+    const res = await start('claude');
     expect(res.status).toBe(200);
-    expect(mockStartOAuth).toHaveBeenCalledWith('user-from-alice', 'anthropic');
+    expect(mockStartOAuth).toHaveBeenCalledWith('user-from-alice', 'anthropic', 'work');
   });
 
   test('non-subscription provider → 400, bridge not started', async () => {
-    const res = await makeApp().request('/api/auth/providers/openrouter/oauth/start', {
-      method: 'POST',
-      headers: ALICE,
-    });
+    const res = await start('openrouter');
     expect(res.status).toBe(400);
     expect(mockStartOAuth).not.toHaveBeenCalled();
   });
 
   test('bridge throws → opaque 500 (no internal message leak)', async () => {
     mockStartOAuth.mockRejectedValueOnce(new Error('callback server at 127.0.0.1:53999 failed'));
-    const res = await makeApp().request('/api/auth/providers/claude/oauth/start', {
-      method: 'POST',
-      headers: ALICE,
-    });
+    const res = await start('claude');
     expect(res.status).toBe(500);
     expect(await res.text()).not.toContain('53999');
   });
 });
 
 describe('POST /api/auth/providers/:provider/oauth/poll', () => {
-  beforeEach(() => {
-    authInstance = null;
-    mockPollOAuth.mockClear();
-  });
+  beforeEach(resetState);
 
-  test('relays the bridge poll status (bound to the caller userId)', async () => {
+  test("relays the bridge poll status, bound to the caller as the session's owner", async () => {
     mockPollOAuth.mockReturnValueOnce({ status: 'connected' });
     const res = await makeApp().request('/api/auth/providers/claude/oauth/poll', {
       method: 'POST',
-      headers: { ...ALICE, 'Content-Type': 'application/json' },
+      headers: { ...ALICE, ...JSON_HEADERS },
       body: JSON.stringify({ sessionId: 'sess-1', code: 'CODE' }),
     });
     expect(res.status).toBe(200);
@@ -567,24 +516,42 @@ describe('POST /api/auth/providers/:provider/oauth/poll', () => {
   });
 });
 
-describe('every key-changing route', () => {
-  beforeEach(() => {
-    authInstance = null;
+describe('every credential-changing route', () => {
+  beforeEach(resetState);
+
+  const json = (value: object) => JSON.stringify(value);
+  const routes = [
+    ['PUT', '/api/auth/providers/openrouter/work', json({ apiKey: 'sk-x' })],
+    ['DELETE', '/api/auth/providers/openrouter/work', undefined],
+    ['POST', '/api/auth/providers/anthropic/oauth/start', json({ name: 'work' })],
+    ['POST', '/api/auth/providers/anthropic/oauth/poll', json({ sessionId: 's' })],
+  ] as const;
+
+  test.each(routes)('%s %s is 403 for a non-admin user', async (method, path, body) => {
+    const res = await makeApp().request(path, {
+      method,
+      headers: { ...BOB, ...JSON_HEADERS },
+      body,
+    });
+    expect(res.status).toBe(403);
+    expect(mockPersist).not.toHaveBeenCalled();
+    expect(mockRemove).not.toHaveBeenCalled();
+    expect(mockStartOAuth).not.toHaveBeenCalled();
+    expect(mockPollOAuth).not.toHaveBeenCalled();
   });
-  const body = (value: object) => ({
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(value),
-  });
-  test.each([
-    ['PUT', '/api/auth/providers/openrouter', body({ apiKey: 'sk-x' })],
-    ['DELETE', '/api/auth/providers/openrouter', {}],
-    ['POST', '/api/auth/providers/claude/oauth/start', {}],
-    ['POST', '/api/auth/providers/claude/oauth/poll', body({ sessionId: 's' })],
-  ] as const)('%s %s is 401 without an identity', async (method, path, init) => {
-    const headers: Record<string, string> = 'headers' in init ? init.headers : {};
-    const res = await makeApp().request(path, { ...init, method, headers });
-    expect(res.status).toBe(401);
-  });
+
+  test.each(routes)(
+    '%s %s is 401 for an unidentified caller on an install with distinct users',
+    async (method, path, body) => {
+      distinctUsers = true;
+      const res = await makeApp().request(path, { method, headers: JSON_HEADERS, body });
+      expect(res.status).toBe(401);
+      expect(mockPersist).not.toHaveBeenCalled();
+      expect(mockRemove).not.toHaveBeenCalled();
+      expect(mockStartOAuth).not.toHaveBeenCalled();
+      expect(mockPollOAuth).not.toHaveBeenCalled();
+    }
+  );
 });
 
 // Airtight guard for the Better Auth catch-all shadowing bug: when web auth is

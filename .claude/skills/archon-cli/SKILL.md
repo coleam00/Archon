@@ -50,12 +50,13 @@ Route by intent:
    solving, why now, the desired outcome, the invariants and the acceptance. If any
    is missing, say which, propose wording, and get the user's agreement before
    launching. `operate/running.md` has the full check.
-3. **Launch detached.** Pass the work as a message, the workflow's declared inputs
-   with `--input`, or both:
+3. **Launch without following.** Name the workflow and the project, and pass the work
+   as a message, the workflow's declared inputs with `--input`, or both. `--no-follow`
+   returns once the start is admitted or queued, with the run's id:
 
    ```bash
-   archon workflow run <workflow> --branch <branch-name> "<the work>" --detach
-   archon workflow run <workflow> --input <name>=<value> --input <name>=<value> --detach
+   archon workflow run --workflow <workflow> --project <project> --branch <branch-name> --message "<the work>" --no-follow
+   archon workflow run --workflow <workflow> --project <project> --input <name>=<value> --input <name>=<value> --no-follow
    ```
 
 4. **Watch once.** Run one stream as a background task of your harness, however many
@@ -89,12 +90,15 @@ Route by intent:
 
 - **Never launch on a thin brief.** A weak input does not produce a weak result. It
   produces a confident, well-formed answer to the wrong question, at full price.
-- **Launch with `--detach`.** A detached run starts its own session and survives
-  your shell. A foreground `run` continues the run inside your shell, and closing the
-  shell stops it. `resume` always hands the run to a background process and returns
-  once that process has claimed it; follow it with `archon workflow logs <run-id>
-  --follow` or `archon workflow wait <run-id>`.
-- **Never put a shell `timeout` on a run.** A full pipeline outlasts any wrapper you would pick, and the wrapper kills it mid-node. The task's exit status is then the wrapper's, not the run's, so a killed run can read as success. Launch with `--detach` or as a background task with no timeout, and read `archon workflow get <run-id>` for the real status. A `failed` or `paused` run is resumable: `archon workflow resume --run <run-id>` skips completed nodes, so resume it instead of relaunching. A killed run can still show `running`; `archon workflow resume --run <run-id>` continues it too. Resume checks for a live owner first: if one still answers it refuses as `live_owner` and names its host and pid, and if the recorded owner is on another host or user it refuses as `owner_unreachable` because it cannot ask. A refusal exits `2`; under `--json` its `refusal.final` says whether resuming again can work without something else changing the run first. To keep a run with a live owner resumable, wait for that process to exit or stop that process yourself, then resume. Do not `archon workflow cancel` it first: cancel ends the run as `cancelled`, and resume refuses a cancelled run. Resume never picks between runs for you: give the full id with `--run` (find it with `archon workflow runs --json`), or `--project <project> --item <key>` for an item's one failed or paused run.
+- **Launch with `--no-follow`.** Every run executes in its own background process,
+  never in your shell. Without `--no-follow` (or `--json`), `workflow run` follows the
+  run's output to its end and exits 0 when it completed or waits for an operator, 1
+  when it failed or was cancelled, and 2 when the start was refused. Ctrl-C stops
+  following and leaves the run running. With `--no-follow`, follow it later with
+  `archon workflow logs <run-id> --follow` or `archon workflow wait <run-id>`;
+  `resume` returns the same way, once a background process has claimed the run. A
+  start needs a CLI identity: `ARCHON_USER_ID`, or `USER`.
+- **Never put a shell `timeout` on a run.** A full pipeline outlasts any wrapper you would pick, and the wrapper kills it mid-node. The wrapper kills the follower, not the run, and the task's exit status is then the wrapper's, not the run's. Launch with `--no-follow`, or follow as a background task with no timeout, and read `archon workflow get <run-id>` for the real status. A `failed` or `paused` run is resumable: `archon workflow resume --run <run-id>` skips completed nodes, so resume it instead of relaunching. A killed run can still show `running`; `archon workflow resume --run <run-id>` continues it too. Resume checks for a live owner first: if one still answers it refuses as `live_owner` and names its host and pid, and if the recorded owner is on another host or user it refuses as `owner_unreachable` because it cannot ask. A refusal exits `2`; under `--json` its `refusal.final` says whether resuming again can work without something else changing the run first. To keep a run with a live owner resumable, wait for that process to exit or stop that process yourself, then resume. Do not `archon workflow cancel` it first: cancel ends the run as `cancelled`, and resume refuses a cancelled run. Resume never picks between runs for you: give the full id with `--run` (find it with `archon workflow runs --json`), or `--project <project> --item <key>` for an item's one failed or paused run.
 - **One watcher, not one per run.** One `workflow attention --watch` stream covers
   every run in scope, including runs that triggers or other sessions start. A
   `workflow wait <run-id>` per run is fine for one or two runs; with dozens it
@@ -103,7 +107,7 @@ Route by intent:
   mid-node, and that node's provider session and unsaved work are lost. Let a run reach
   its next pause or end when you only want to stop launching more. When one turn is
   stuck on a tool or background command that never finishes, `archon workflow
-  end-turn <run-id>` ends that turn and keeps the run (`operate/managing-runs.md`,
+  end-turn --run <run-id>` ends that turn and keeps the run (`operate/managing-runs.md`,
   "A stalled turn").
 - **Merge only what was reviewed.** When you merge a pull request by hand, pin the
   merge to the reviewed head (`gh pr merge <n> --match-head-commit <sha>`), read the
@@ -114,10 +118,10 @@ Route by intent:
 
 ## Gotchas
 
-- The current directory selects the project for discovery, launches and project
-  listings. `workflow status`, `workflow runs` and `workflow attention` default to
+- The current directory selects the project for discovery and project listings;
+  `workflow run` takes its project from `--project`. `workflow status`, `workflow runs` and `workflow attention` default to
   that project; add `--all` for the whole install. For a git project, run from the
-  repo root. Register a non-git folder with `workflow run --folder`. A full run ID
+  repo root. Register a non-git folder with `archon project add --path <dir> --folder`. A full run ID
   works from any directory.
 - Attention items are more than paused runs. A run waiting for an answer is an
   item with `needs: "answer"`; a failed, stopped or ownerless run, a stalled turn, a

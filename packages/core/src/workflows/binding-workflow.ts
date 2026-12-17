@@ -50,7 +50,7 @@ export function selectStartedWorkflow(
       (failedToLoad ? `; ${failedToLoad}` : '') +
       (checkout === undefined
         ? ''
-        : `; launch.discoveryCwd takes the checkout root, did you mean ${checkout}?`),
+        : `; a workflow source is a checkout root, did you mean ${checkout}?`),
   };
 }
 

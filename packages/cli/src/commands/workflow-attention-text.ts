@@ -9,6 +9,7 @@
  */
 import {
   isHeldByRun,
+  limitCredentialLabel,
   type AttentionQueueItem,
   type AttentionQueueItemWithoutRun,
   type RunAttentionQueueItem,
@@ -19,6 +20,7 @@ import {
   stalledLines,
   unreadableRunLines,
 } from '@archon/workflows/attention-text';
+import { credentialUseCommand, storeCredentialLine } from '@archon/workflows/credential-switch';
 import type { AttentionStreamLine } from '@archon/workflows/attention-watch';
 import { formatAge } from '@archon/paths/duration';
 import {
@@ -28,6 +30,7 @@ import {
 } from '@archon/workflows/deps';
 import { pauseAnswerLines, queueItemPause } from '@archon/workflows/pause-answer';
 import type { AttentionAnswerer } from '@archon/workflows/schemas/workflow-run';
+import { claimText } from '@archon/workflows/schemas/attention-claim';
 import type { WorkflowNotice } from '@archon/workflows/workflow-notice';
 
 /**
@@ -78,6 +81,7 @@ function itemBody(item: RunAttentionQueueItem, detail: AttentionItemDetail): str
     case 'usage_limit':
       return [
         `${item.run.node}: ${limitName(item)} reached; tries again by itself at ${item.resetAt}`,
+        ...limitSwitchLines(item),
         `retry sooner: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'resume', run.id)}, or stop it: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'abandon', run.id)}`,
       ];
     case 'stalled':
@@ -156,7 +160,7 @@ const withoutRunHeading: Record<AttentionQueueItemWithoutRun['kind'], [string, s
   unread_trigger_files: ['unread trigger files', 'opened'],
 };
 
-/** An item's heading line, then what its run is part of and its labels. */
+/** An item's heading line, then what its run is part of, its labels, and who holds it. */
 function headLines(item: AttentionQueueItem): string[] {
   const run = isHeldByRun(item) ? item.run : undefined;
   const lines = [headingLine(item)];
@@ -167,6 +171,8 @@ function headLines(item: AttentionQueueItem): string[] {
   const labels = Object.entries(item.labels);
   if (labels.length > 0)
     lines.push(`    labels: ${labels.map(([key, value]) => `${key}=${value}`).join(', ')}`);
+  if (item.kind === 'attention' && item.claim !== undefined)
+    lines.push(`    ${claimText(item.claim)}`);
   return lines;
 }
 
@@ -182,22 +188,48 @@ export function attentionItemLines(
 
 type UsageLimitItem = Extract<AttentionQueueItem, { kind: 'usage_limit' }>;
 
-/** The limit a usage-limit item waits on, by its provider when the wait recorded one. */
+/**
+ * The limit a usage-limit item waits on, by its provider when the wait recorded one, and the
+ * credential that ran out when its failure recorded it.
+ */
 const limitName = (item: UsageLimitItem): string =>
   item.provider === undefined
     ? 'usage or rate limit (provider not recorded)'
-    : `${item.provider} usage or rate limit`;
+    : `${item.provider} usage or rate limit${item.credential === undefined ? '' : ` on ${limitCredentialLabel(item.credential)}`}`;
+
+/**
+ * How to switch the limited credential's default, spelled for the CLI (`switchWith`), after
+ * storing a credential first when the limit ran out on the provider's own login.
+ */
+const limitSwitchLines = (item: UsageLimitItem): string[] =>
+  item.switchWith === undefined
+    ? []
+    : [
+        ...(item.credential?.source === 'native'
+          ? [storeCredentialLine(item.credential.vendor)]
+          : []),
+        `switch to a credential with usage left: ${credentialUseCommand(item.switchWith.vendor)} (a project's default: add --project); it goes again on the next wake pass`,
+      ];
+
+/** The key of the one limit an item waits on: its provider and the credential that ran out. */
+const limitKey = (item: UsageLimitItem): string | undefined =>
+  item.provider === undefined
+    ? undefined
+    : JSON.stringify([
+        item.provider,
+        item.credential?.source,
+        item.credential?.source === 'archon' ? item.credential.name : undefined,
+      ]);
 
 /** The usage-limit items one entry of the list holds, from the first of them. */
 type LimitGroup = [UsageLimitItem, ...UsageLimitItem[]];
 
 /**
- * The list as text blocks, one per entry. The usage-limit items of one provider are one
- * entry, at the place of the first of them, naming each run it holds: one limit is one
- * thing to act on. Every other item is its own entry, and so is a usage-limit item whose
- * wait recorded no provider, since nothing says which limit holds it. The provider is the
- * whole key: the engine cannot tell two credentials of one provider apart, and each run
- * keeps its own retry time.
+ * The list as text blocks, one per entry. The usage-limit items of one limit (a provider and
+ * the credential that ran out) are one entry, at the place of the first of them, naming each
+ * run it holds: one limit is one thing to act on. Every other item is its own entry, and so is
+ * a usage-limit item whose wait recorded no provider, since nothing says which limit holds it.
+ * Each run keeps its own retry time.
  */
 export function attentionListBlocks(items: readonly AttentionQueueItem[]): string[][] {
   const limits = new Map<string, LimitGroup>();
@@ -207,13 +239,14 @@ export function attentionListBlocks(items: readonly AttentionQueueItem[]): strin
       entries.push(item);
       continue;
     }
-    const held = item.provider === undefined ? undefined : limits.get(item.provider);
+    const key = limitKey(item);
+    const held = key === undefined ? undefined : limits.get(key);
     if (held !== undefined) {
       held.push(item);
       continue;
     }
     const group: LimitGroup = [item];
-    if (item.provider !== undefined) limits.set(item.provider, group);
+    if (key !== undefined) limits.set(key, group);
     entries.push(group);
   }
   return entries.map(entry =>
@@ -224,7 +257,10 @@ export function attentionListBlocks(items: readonly AttentionQueueItem[]): strin
 /** One limit and the runs it holds, each with its node, retry time and commands. */
 function usageLimitLines(group: LimitGroup): string[] {
   const runs = group.length === 1 ? '1 run' : `${String(group.length)} runs`;
-  const lines = [`  ${limitName(group[0])}, holding ${runs}`];
+  const lines = [
+    `  ${limitName(group[0])}, holding ${runs}`,
+    ...limitSwitchLines(group[0]).map(line => `    ${line}`),
+  ];
   for (const item of group)
     lines.push(
       ...headLines(item).map(line => `  ${line}`),

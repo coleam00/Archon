@@ -87,8 +87,8 @@ provider and chat contract schemas, API types, and the SDLC pack's generated
 workflow output types. Tests default to 20 seconds on every
 platform. Lint runs Biome (`biome.jsonc`) after TypeScript-API checks for test-cleanup
 drift, incomplete `mock.module()` factories (see "`mock.module()` merges over the real module"
-in the DX quirks guide), pack portability, the workflow persistence boundary, and SDK type
-restatements. Install the Biome
+in the DX quirks guide), pack portability, the workflow persistence boundary, SDK type
+restatements, and the operator surface check. Install the Biome
 extension for in-editor lint and formatting; disable Prettier for this repository.
 Formatting uses two spaces, single quotes, semicolons, a 100-column width, and LF line
 endings on every OS. On Windows, `bun run format` converts CRLF working files to LF;
@@ -298,6 +298,83 @@ lists the flags.
 that change `.archon/workflows/sdlc/`. Open an issue instead and describe the
 problem or change you want the maintainers to consider. Maintainers change the
 pack through pull requests that deliver an accepted issue.
+
+#### Operator surface check
+
+Operator operations (what an operator does to runs, items, triggers, holds, projects and
+isolation) are reached only through the operator table, `operatorOperations` in
+`packages/core/src/operations/operator-operations.ts`. Two guards hold that.
+
+`scripts/check-operator-surface.ts`, in `bun run lint`, fails when:
+
+- a CLI command, server route, the chat host or a chat tool (`packages/cli/src`,
+  `packages/server/src`, `packages/core/src/orchestrator`) imports at runtime a module the
+  table takes its entries from. The protected modules are the table's own imports, so a new
+  entry module is protected the moment the table imports it. Type-only imports are allowed. A
+  helper a surface needs from such a module (deps it builds, text it shows) moves to a sibling
+  module the table does not import, as `trigger-retry.ts` and `home-backup-install.ts` did;
+- a reader module imports what builds its surface's full store, or reaches a function one of
+  its surface's named writers wraps other than through that writer. Each surface's reader
+  modules, engine host, writers and full-store builders are one table in the check,
+  `READER_SURFACES`:
+  - server: routes and Web hosting (`routes/`, `adapters/web`) may not import the SQL
+    composition (`SQL_COMPOSITION` in `scripts/check-workflow-persistence.ts`), directly or
+    through a barrel, nor the server's operator deps (`services/operator-deps.ts`); their writes
+    are `routeWriters` (`services/route-writers.ts`);
+  - CLI: every module under `packages/cli/src` but its engine host may not import the SQL
+    composition, the file store's host (`workflows/file-host.ts`) nor the CLI's host builder
+    (`utils/workflow-host.ts`); their writes are `cliWriters` (`utils/cli-writers.ts`) and
+    `cliHostWriters` (`utils/cli-host-writers.ts`);
+  - chat: the orchestrator (`packages/core/src/orchestrator`) may not import the SQL
+    composition or the file store's host; its writes are `chatWriters`
+    (`orchestrator/chat-writers.ts`);
+- the Web client calls a non-GET route, through `requestJson` or `buildApiUrl`, that no
+  operator declaration generates, or spells its route or method as anything but a literal.
+
+The reader types guard the store on the server and the CLI. Routes and Web hosting get the
+workflow store and host records from `services/route-stores.ts` as `WorkflowStoreReader` and
+`WorkflowHostRecordsReader`: picks of the read methods of `IWorkflowStore` and
+`IWorkflowHostStore`, declared beside them. Calling a write on them fails type-check. A write a
+route still makes is a named writer in `services/route-writers.ts`, called by its name. The
+table's handlers keep the full store through `services/operator-deps.ts`; routes hold the table
+as `OperatorRoutes` (`services/operator-routes.ts`): its HTTP routes, the Web chat dispatch and
+the attention list's reads, with no store in reach. A read a route needs joins
+`WorkflowStoreReadMethod` once its implementation is read and found to write nothing.
+`services/route-stores.type-test.ts` fails type-check if a write becomes reachable through
+either.
+
+A CLI command holds the same readers: `createCliCommandHost` (`utils/command-host.ts`) gives it
+a `CliCommandHost`, the CLI's workflow host as `CliReaders` (derived from `WorkflowHost`, with
+the reader store and records) and `writers`, the host-bound `cliHostWriters`. A write it makes
+without a host, such as `archon user role` or `archon ai tier set`, is one of `cliWriters`.
+`utils/command-host.type-test.ts` fails type-check if a write becomes reachable through the
+command host. The CLI also runs the engine in-process, and the engine needs the full store, so
+the modules that run it (run start and execution, run ownership, detached runs, continuations,
+waits, triggers, wake passes) and the table's own CLI path (`commands/operator-operations.ts`)
+are the CLI surface's engine host in `READER_SURFACES`. They keep the full `WorkflowHost`, are
+exempt from the store and writer rules, and never hand a `WorkflowHost`, a store or
+`WorkflowDeps` to a command module. A route whose command runs on the engine calls an
+engine-host function that builds its own host (`cliTriggerCommand`, `cliOperatorOperation`)
+rather than build one itself. A module joins the engine host only when it holds the full host
+because it runs the engine or is the table's path, or when it is an engine job the OS runs on a
+schedule the operator set up once: the scheduled home backup (`commands/home-backup-job.ts`), which
+holds no host and reaches the backup operation's code directly. That is a change to the check,
+read in review. An engine-host entry whose file is gone fails the check.
+
+The chat host holds no workflow host: it reads the database modules and writes through
+`chatWriters`. Its run start (`orchestrator/dispatch`), which builds the full store, is on the
+closed list under #7877, which moves it onto `runStart` and `runResume`.
+
+What still goes around the table is on one closed list, `scripts/operator-surface-paths.ts`:
+each import, writer and Web route with its reason. A writer's entry names its surface and key
+(`writer cli putStateDocument`), so the same key on two surfaces is two entries. The reason is typed, so an entry without one
+does not compile. It is out of scope under the operator-operations lane rule (#7511), or a
+leftover that names the open issue moving it onto the table. To add a path, add its entry with
+the reason that is true of it; a new leftover needs an open issue first. To remove one, delete
+the site and its entry in the same change: an entry whose site is gone fails the check, and so
+does a site with no entry. CI's `static` job also runs the check with `--tracker`, which fails
+when a leftover's issue is closed, and fails when it cannot read the tracker. Local lint runs
+only the offline rules.
 
 ### Publishing the container image
 

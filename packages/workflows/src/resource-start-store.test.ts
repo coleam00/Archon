@@ -1,10 +1,13 @@
 import { setLogSink } from '@archon/paths';
+import { NO_STORED_CREDENTIALS, type UsageLimits } from './provider-usage-limits';
 import { expect, test } from 'bun:test';
 import { heldCheckouts, type ResourceSlotOccupancy } from './resource-start-store';
 import { drainableStarts } from './host-start-decision';
 import { decideStart, storedBlocker, type ResumeFacts } from './start-admission';
 import type { PreparedWorkflowLaunch } from './schemas/resource-start';
 import { itemHoldKey } from './item-hold';
+
+const NO_USAGE_LIMITS: UsageLimits = { limits: [], choices: NO_STORED_CREDENTIALS };
 
 function launch(guard = true, branch?: string): PreparedWorkflowLaunch {
   return {
@@ -43,7 +46,7 @@ const slot = (): ResourceSlotOccupancy => ({
   foreignHeldCheckouts: new Map(),
   heldItems: new Map(),
   priorityItems: new Set(),
-  usageLimits: new Map(),
+  usageLimits: NO_USAGE_LIMITS,
 });
 test('local checkout occupancy takes precedence, including for read-only starts', () => {
   const guarded = launch(),

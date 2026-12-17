@@ -11,7 +11,7 @@ import { workflowEventRowSchema } from '@archon/workflows/schemas/workflow-event
 import { expect, test, setSystemTime } from 'bun:test';
 import { createFileWorkflowStore } from '@archon/workflows/file-store';
 import { readdir } from 'node:fs/promises';
-import { existsSync, mkdirSync, writeFileSync, readFileSync, unlinkSync } from 'node:fs';
+import { existsSync, mkdirSync, writeFileSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { type StateCommandOptions, stateCommand } from './state';
@@ -19,215 +19,28 @@ import { triggerCommand } from './trigger';
 import { operatorOperationCommand } from './operator-operations';
 import { workflowAttentionCommand } from './workflow-attention';
 import {
-  type Fixture,
   type Result,
   fixture,
-  inPlace,
   inProcess,
-  isolatedCheckout,
-  listRuns,
   registerFileStoreScratch,
-  routeWorkflow,
+  registerProject,
+  startRun,
   workflow,
-  withoutClaudeLogin,
 } from '../test-support/file-store-scratch';
+import { commandHostOf } from '../utils/command-host';
 
 // The file-backed store, proven in this process against the real file host the CLI builds
 // from `store: files`, with every SQL open trapped. Where the CLI process is the subject
-// (cli.ts routing and startup refusals, foreground progress, admission and exit codes across
-// processes, SIGINT, a detached launch, nested CLIs), the case is in
-// workflow-file-store-process.integration.spec.ts; whether a hand start waits for, takes or is
-// refused a resource slot is in workflow-file-store-admission.integration.spec.ts.
+// (cli.ts routing and startup refusals, a followed run, a detached executor, nested CLIs), the
+// case is in workflow-file-store-process.integration.spec.ts; how a sub-run or include takes a
+// resource slot is in workflow-file-store-admission.integration.spec.ts.
 registerFileStoreScratch();
-test('a CLI user can launch a Claude workflow with files and native authentication', async () => {
-  const f = fixture('store: files\ndefaultAssistant: claude\n');
-  writeFileSync(
-    join(f.project, '.archon/workflows/native.yaml'),
-    `name: native
-description: native credential preflight
-provider: claude
-worktree:
-  enabled: false
-nodes:
-  - id: review
-    wait:
-      attention: Ready to call Claude?
-      form: approval
-  - id: ai
-    depends_on: [review]
-    prompt: Say hello
-`
-  );
-  const started = await inProcess(
-    host => routeWorkflow(host, ['run', 'native'], inPlace, f.project),
-    { status: 'usable' }
-  );
-  expect(started, started.output + started.error).toMatchObject({ code: 0 });
-  const listed = await workflow(f, ['runs'], { json: true });
-  expect(listed.code).toBe(0);
-  expect(JSON.parse(listed.output).runs).toMatchObject([
-    { workflow_name: 'native', status: 'paused', user_id: expect.any(String) },
-  ]);
-  expect(existsSync(join(f.home, 'archon.db'))).toBe(false);
-}, 30000);
-for (const nodeOverride of [false, true]) {
-  test(`Claude native CLI preflight uses --cwd and node settings (override=${nodeOverride})`, async () => {
-    const f = fixture(
-      `store: files\ndefaultAssistant: claude\nassistants:\n  claude:\n    settingSources: ${nodeOverride ? '[]' : '[project]'}\n`
-    );
-    mkdirSync(join(f.project, '.claude'));
-    writeFileSync(
-      join(f.project, '.claude/settings.json'),
-      JSON.stringify({ apiKeyHelper: 'printf project-key' })
-    );
-    const claudeConfig = join(f.root, 'claude-config');
-    mkdirSync(claudeConfig);
-    writeFileSync(
-      join(f.project, '.archon/workflows/native.yaml'),
-      `name: native
-description: scoped native credentials
-provider: claude
-worktree:
-  enabled: false
-nodes:
-  - id: review
-    wait:
-      attention: Ready?
-      form: approval
-  - id: ai
-    depends_on: [review]
-    ${nodeOverride ? 'settingSources: [project]' : ''}
-    prompt: Say hello
-`
-    );
-    // `--cwd` is the route's directory; this process's working directory is not the project.
-    expect(process.cwd()).not.toBe(f.project);
-    const started = await inProcess(
-      host => routeWorkflow(host, ['run', 'native'], { ...inPlace, cwd: f.project }, f.project),
-      { status: 'real', env: withoutClaudeLogin(claudeConfig) }
-    );
-    expect(started, started.output + started.error).toMatchObject({ code: 0 });
-    const listed = await workflow(f, ['runs'], { json: true });
-    expect(listed.code).toBe(0);
-    expect(JSON.parse(listed.output).runs).toMatchObject([
-      { workflow_name: 'native', status: 'paused' },
-    ]);
-  }, 30000);
-}
-/** A git project whose Claude login is in `.claude/settings.json`, committed or ignored. */
-function isolatedClaudeFixture(launchOnly: boolean): { f: Fixture; env: NodeJS.ProcessEnv } {
-  const f = fixture(
-    'store: files\ndefaultAssistant: claude\nassistants:\n  claude:\n    settingSources: [project]\n'
-  );
-  const git = (...args: string[]): void => {
-    const result = Bun.spawnSync(['git', ...args], {
-      cwd: f.project,
-      stdout: 'pipe',
-      stderr: 'pipe',
-    });
-    expect(result.exitCode, result.stderr.toString()).toBe(0);
-  };
-  git('init', '-b', 'main');
-  git('remote', 'add', 'origin', f.project);
-  git('config', 'user.email', 'fixture@example.invalid');
-  git('config', 'user.name', 'Fixture');
-  writeFileSync(join(f.project, '.gitignore'), launchOnly ? '.claude/\n' : '');
-  mkdirSync(join(f.project, '.claude'));
-  const settings = join(f.project, '.claude/settings.json');
-  writeFileSync(settings, JSON.stringify({ apiKeyHelper: 'printf worktree-key' }));
-  writeFileSync(
-    join(f.project, '.archon/workflows/native.yaml'),
-    `name: native
-description: isolated credentials
-provider: claude
-nodes:
-  - id: before
-    bash: echo executed > before-count
-  - id: review
-    depends_on: [before]
-    wait:
-      attention: Ready?
-      form: approval
-  - id: ai
-    depends_on: [review]
-    prompt: Say hello
-`
-  );
-  git('add', '.gitignore', '.archon');
-  if (!launchOnly) git('add', '.claude');
-  git('commit', '-m', 'Fixture');
-  if (!launchOnly) unlinkSync(settings);
-  const claudeConfig = join(f.root, 'claude-config');
-  mkdirSync(claudeConfig);
-  return { f, env: withoutClaudeLogin(claudeConfig) };
-}
-const isolatedRun = { branch: 'credential-test', base: 'main' };
-for (const detached of [false, true]) {
-  test(`isolated Claude CLI refuses a login missing from the launch checkout before isolation (detached=${detached})`, async () => {
-    const { f, env } = isolatedClaudeFixture(false);
-    const started = await inProcess(
-      host =>
-        routeWorkflow(host, ['run', 'native'], { ...isolatedRun, detach: detached }, f.project),
-      { status: 'real', env }
-    );
-    // The login is committed but missing from the launch checkout, so the host check
-    // before isolation refuses: no run row, no worktree, so nothing was handed to a child.
-    expect(started, started.output + started.error).toMatchObject({ code: 1 });
-    expect(started.error).toContain('no usable login');
-    expect(await listRuns(f, false)).toEqual([]);
-    expect(() => isolatedCheckout(f.project)).toThrow('Missing isolated checkout');
-  }, 30000);
-}
-test('isolated Claude CLI checks the worktree after the launch checkout (foreground)', async () => {
-  const { f, env } = isolatedClaudeFixture(true);
-  const started = await inProcess(
-    host => routeWorkflow(host, ['run', 'native'], isolatedRun, f.project),
-    { status: 'real', env }
-  );
-  // The launch checkout's login is gitignored, so the worktree has none: the check in
-  // the worktree refuses before any node runs.
-  expect(started, started.output + started.error).toMatchObject({ code: 1 });
-  expect(started.error).toContain('no usable login');
-  expect(await listRuns(f, false)).toMatchObject([{ workflow_name: 'native', status: 'failed' }]);
-  expect(existsSync(join(f.project, 'before-count'))).toBe(false);
-  expect(existsSync(join(isolatedCheckout(f.project), 'before-count'))).toBe(false);
-}, 30000);
-for (const detach of [false, true]) {
-  test(`file-store CLI refuses missing native login before launch (${detach ? '--detach' : 'foreground'})`, async () => {
-    const f = fixture('store: files\ndefaultAssistant: claude\n');
-    writeFileSync(
-      join(f.project, '.archon/workflows/native.yaml'),
-      `name: native
-description: refuse before launch
-provider: claude
-worktree:
-  enabled: false
-nodes:
-  - id: before
-    bash: echo executed > before-count
-  - id: ai
-    depends_on: [before]
-    prompt: Say hello
-`
-    );
-    const refused = await inProcess(
-      host => routeWorkflow(host, ['run', 'native'], { ...inPlace, detach }, f.project),
-      { status: 'not_connected' }
-    );
-    expect(refused.code).toBe(1);
-    expect(refused.output + refused.error).toContain('no usable login');
-    expect(existsSync(join(f.project, 'before-count'))).toBe(false);
-    const listed = await workflow(f, ['runs'], { json: true });
-    expect(listed.code).toBe(0);
-    expect(JSON.parse(listed.output).runs).toEqual([]);
-    expect(existsSync(join(f.home, 'archon.db'))).toBe(false);
-  }, 30000);
-}
 test('a run paused at its attention wait is answered and resumed by later hosts over the store', async () => {
   const f = fixture();
   // The pause, the approval and the resume each build their own file host, so each reads only
   // what the store persisted.
-  const started = await workflow(f, ['run', 'portable'], inPlace);
+  await registerProject(f);
+  const started = await startRun(f, 'portable');
   expect(started, started.output + started.error).toMatchObject({ code: 0 });
   const listed = await workflow(f, ['runs'], { json: true });
   expect(listed.code).toBe(0);
@@ -313,8 +126,7 @@ test('trigger check refuses a run-ended binding on the file store', async () => 
 }, 60000);
 test('JSON resume returns a refusal status to the process', async () => {
   const f = fixture();
-  const started = await workflow(f, ['run', 'portable'], inPlace);
-  expect(started, started.output + started.error).toMatchObject({ code: 0 });
+  await registerProject(f);
   const id = randomUUID();
   const result = await inProcess(host =>
     operatorOperationCommand(host, 'runResume', { run: id }, true, process.env, f.project)
@@ -327,17 +139,6 @@ test('JSON resume returns a refusal status to the process', async () => {
 }, 30000);
 test('timer fire admits, queues, skips and drains through files without SQL', async () => {
   const f = fixture();
-  writeFileSync(
-    join(f.project, '.archon/workflows/register.yaml'),
-    `name: register
-description: register project
-worktree:
-  enabled: false
-nodes:
-  - id: ready
-    bash: echo ready
-`
-  );
   writeFileSync(
     join(f.project, '.archon/workflows/timer.yaml'),
     `name: timer
@@ -353,8 +154,8 @@ nodes:
       duration_ms: 600000
 `
   );
-  const registered = await workflow(f, ['run', 'register'], { ...inPlace, quiet: true });
-  expect(registered, registered.output + registered.error).toMatchObject({ code: 0 });
+  // A trigger starts only in a registered project.
+  await registerProject(f);
   const identity = await inProcess(host => triggerCommand(host, 'whoami', [], {}));
   expect(identity, identity.output + identity.error).toMatchObject({ code: 0 });
   const runAsUserId = JSON.parse(identity.output).runAsUserId;
@@ -451,7 +252,7 @@ test('state commands use files, retain scope and CAS, and cleanup preserves late
   ) {
     return inProcess(host =>
       stateCommand(
-        host,
+        commandHostOf(host),
         subcommand,
         name,
         { cwd: f.project, ...options },
@@ -520,7 +321,7 @@ test('state commands use files, retain scope and CAS, and cleanup preserves late
     setSystemTime();
   }
   const before = await readdir(join(root, 'state'), { recursive: true });
-  const cleanup = await workflow(f, ['cleanup', '7']);
+  const cleanup = await workflow(f, ['cleanup'], { days: '7', yes: true });
   expect(cleanup, cleanup.output + cleanup.error).toMatchObject({ code: 0 });
   expect(cleanup.output).toContain('2 state revision');
   for (const name of ['old-live', 'old-deleted'])
@@ -539,7 +340,8 @@ test('independent questions survive separate hosts over the store and apply seco
     writeFileSync(join(f.project, '.archon/workflows', `${name}.yaml`), yaml);
   // The questions outlive the host that opened them: each queue read and each answer builds
   // its own file host over the store, so it reads only what the store persisted.
-  const started = await workflow(f, ['run', 'questions'], inPlace);
+  await registerProject(f);
+  const started = await startRun(f, 'questions');
   expect(started, started.output + started.error).toMatchObject({ code: 0 });
   const attention = (runId?: string) =>
     inProcess(host => workflowAttentionCommand(host, f.project, runId, { json: true, labels: [] }));

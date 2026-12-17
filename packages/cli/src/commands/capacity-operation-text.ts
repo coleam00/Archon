@@ -1,5 +1,5 @@
 /**
- * How the capacity operations (`capacity list`, `capacity set`) read as CLI text. The
+ * How the capacity operations (`capacity list`, `capacity set`, `capacity release`) read as CLI text. The
  * command itself is the operator table's (`./operator-operations`).
  */
 import type { capacityOperationEntries } from '@archon/core/operations/capacity-operations';
@@ -49,5 +49,8 @@ export const CAPACITY_OPERATION_TEXT: {
         lines.push(drainFailureAdvice(failure, `${resource} is set to ${String(limit)}`));
       return lines.join('\n');
     },
+  },
+  capacityRelease: {
+    text: async ({ attempt }) => `Released provider attempt ${attempt}.`,
   },
 };

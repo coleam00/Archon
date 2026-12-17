@@ -42,6 +42,10 @@ describe('CommandHandler', () => {
         }
         expect(message).toContain('`archon workflow cancel --run <run-id>`');
         expect(message).toContain('`archon isolation list`');
+        // A command that takes the conversation's id names this conversation's.
+        expect(message).toContain(
+          '`archon workflow reset-sessions --workflow <name> --scope conv-123`'
+        );
         expect(message).toContain('Web UI');
       });
 
@@ -66,7 +70,7 @@ describe('CommandHandler', () => {
           '`/workflow list` or `/workflow ls`',
           '`/workflow reload`',
           '`/workflow run <name> [message]`',
-          '`/register-project <name> <path>`',
+          '`/remove-project <id|name>`',
           '`/init`',
           '`/commands`',
         ]) {
@@ -82,7 +86,6 @@ describe('CommandHandler', () => {
           CLI_WORKFLOW_SURFACE
         );
 
-        expect(message).toContain('`/workflow reset-sessions <workflow-name> [<node-id>]`');
         expect(message).toContain('`/workflow reload`');
         expect(message).toContain('`/workflow list` or `/workflow ls`');
       });
@@ -90,7 +93,8 @@ describe('CommandHandler', () => {
       test('shows a command in the workflows group under its own name', () => {
         const { message } = helpCommand(
           { formatWorkflowChatCommand: c => `/archon-workflow ${c}` },
-          [{ name: 'workflow-catalog', args: '<name>', summary: 'Browse', group: 'workflows' }]
+          [{ name: 'workflow-catalog', args: '<name>', summary: 'Browse', group: 'workflows' }],
+          'conv-123'
         );
 
         expect(message).toContain('`/workflow-catalog <name>` — Browse');

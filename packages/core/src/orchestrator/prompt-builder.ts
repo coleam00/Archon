@@ -5,7 +5,9 @@
  */
 import { CHAT_PROJECT_ID_ARG } from '@archon/paths/workflow-scope';
 
-import { INVOKE_WORKFLOW_SCHEMA, REGISTER_PROJECT_SCHEMA } from './chat-tools';
+import { INVOKE_WORKFLOW_SCHEMA } from './chat-tools';
+import { operatorDeclarations } from '../operations/operator-declarations';
+import type { addProjectInputSchema } from '../operations/project-operations';
 import { resolveProjectAssistant } from '../config/project-assistant';
 import type { Codebase, Conversation } from '../types';
 import type { WorkflowDefinition } from '@archon/workflows/schemas/workflow';
@@ -162,7 +164,9 @@ export function formatPausedGateSection(gate: PausedGateContext): string {
         PAUSED_RUN_HEADER +
         `Run \`${runId}\` (**${workflowName}**) is paused on a provider usage or rate limit and ` +
         `tries again on its own at ${attention.resumeAt}; if the limit persists, it pauses ` +
-        `again. It has nothing you can answer. Resume it only if the user wants to try sooner: \`${spellRunCommand(surface, 'resume', runId)}\`. ` +
+        `again. It has nothing you can answer. If the user wants it to go on another account, ` +
+        `set the credential default with credentialUse: it goes again on the next pass, on the new one. ` +
+        `Resume it only if the user wants to try sooner: \`${spellRunCommand(surface, 'resume', runId)}\`. ` +
         `Abandon it only if the user wants it stopped: \`${spellRunCommand(surface, 'abandon', runId)}\`.`
       );
     case 'attention':
@@ -210,11 +214,7 @@ In the examples below, {workflow-name} is an illustrative placeholder: replace i
   const exampleTask =
     'Fix GitHub issue #42: the login form rejects valid email addresses. Check the issue against the current code, fix the root cause, and open a reviewed pull request.';
 
-  const projectMaintenance = `Ask the user to submit these project-maintenance commands in this conversation.
-To update a project's path:
-   /update-project {project-name} {new-path}
-
-To remove a registered project:
+  const projectMaintenance = `To remove a registered project, ask the user to submit this command in this conversation:
    /remove-project {project-name}
 
 Before cloning, choose an unoccupied source path. Prefer ${workspaces}/{owner}/{repo}/source; if occupied, choose a readable suffix such as ${workspaces}/{owner}/{repo}-2/source. Honor a user-specified location, but never overwrite an occupied checkout.
@@ -232,11 +232,12 @@ ${!projectName && channel === 'cli' ? 'Before launching or managing runs, ask th
       prompt: exampleTask,
       inputs: '{"base_branch":"dev"}',
     } satisfies Record<keyof typeof INVOKE_WORKFLOW_SCHEMA.properties, string>;
+    const register = operatorDeclarations.projectAdd.name;
+    const move = operatorDeclarations.projectMove.name;
     const registerExample = {
-      name: 'my-new-app',
       path: `${workspaces}/user/my-new-app/source`,
-      folder: false,
-    } satisfies Record<keyof typeof REGISTER_PROJECT_SCHEMA.properties, string | boolean>;
+      name: 'my-new-app',
+    } satisfies Partial<Record<keyof typeof addProjectInputSchema.shape, string>>;
     return `${routingRules}
 
 ${projectSelection}
@@ -268,16 +269,20 @@ Response: "Adding dark mode would involve... [answer the question]. If you'd lik
 
 ## Project Setup
 
-When a user asks to register an existing local directory, call the \`register_project\` tool with ${REGISTER_PROJECT_SCHEMA.required.map(name => `\`${name}\``).join(' and ')}.
+When a user asks to register an existing local directory, call the \`${register}\` tool with \`path\`, the directory's absolute path, and \`name\` when the user names the project.
 Pass \`folder: true\` when the user wants Archon to run in place without managing git.
 A folder project may itself be a git repository. Git belongs to the user and agent.
 Without \`folder\`, a path registers its git repository's root, and a path in no git repository is refused; pass \`folder: true\` for it.
 
+When a user asks to move a registered project to another directory, call the \`${move}\` tool with \`project\`, its name or ID, and \`path\`, the new directory's absolute path.
+
 When a user asks to clone a new repository:
 1. Following the path guidance below, choose an unoccupied source path under ${workspaces}/:
    git clone https://github.com/{owner}/{repo} "{unoccupied-source-path}"
-2. Register it by calling \`register_project\` with the project name and the path to \`source\`, e.g.
-   register_project(${REGISTER_PROJECT_SCHEMA.required.map(name => `${name}: "${registerExample[name]}"`).join(', ')})
+2. Register it by calling \`${register}\` with the path to \`source\` and the project name, e.g.
+   ${register}(${Object.entries(registerExample)
+     .map(([key, value]) => `${key}: "${value}"`)
+     .join(', ')})
 
 ${projectMaintenance}`;
   }
@@ -289,8 +294,8 @@ ${projectSelection}
 ## Workflow Launch via CLI
 
 ${projectName ? 'Launch only when the user clearly requests work and a listed workflow fits. Use the existing CLI in the registered project directory.' : 'Once the user selects a project, use the existing CLI in its registered directory. Do not launch from the projectless workspace.'}
-- Use \`archon workflow run <workflow> "<message>" --detach\`.
-${promptRules('message argument')}
+- Use \`archon workflow run --workflow <workflow> --project ${projectName ? JSON.stringify(projectName) : '<project>'} --message "<message>" --no-follow\`.
+${promptRules('message')}
 - Pass declared workflow inputs with \`--input name=value\` for each value. Ask for missing required inputs before launching.
 - Quote every shell argument safely, including paths, task text and inputs. Preserve embedded quotes and apostrophes; never interpolate user text as shell code.
 - Use the selected project's listed directory. To change projects, ask the user to submit /setproject <name> first.
@@ -299,19 +304,19 @@ ${promptRules('message argument')}
 
 ## Project Setup
 
-Ask the user to submit an explicit command:
-   /register-project {project-name} "{path}"
+Registering a project needs an admin. Ask the user to register it, with Add Project in the Web UI or on the CLI:
+   archon project add --path "{absolute-path}" --name "{project-name}"
 For in-place execution without Archon-managed git:
-   /register-project --folder {project-name} "{path}"
+   archon project add --path "{absolute-path}" --name "{project-name}" --folder
 A folder project may itself be a git repository. Without --folder, a path registers its git repository's root, and a path in no git repository is refused; it needs --folder.
 Displaying a command does not execute it. After registration, ask the user to submit /setproject <name> in this conversation.
+To move a registered project to another directory, ask the user to run:
+   archon ${operatorDeclarations.projectMove.cli.command.join(' ')} --project "{project-name}" --path "{absolute-path}"
 
 When asked to clone a repository, choose an unoccupied source path following the guidance below:
    git clone https://github.com/{owner}/{repo} "{unoccupied-source-path}"
-Then ask the user to submit:
-   /register-project {project-name} {path-to-source}
-For example:
-   /register-project my-new-app ${workspaces}/user/my-new-app/source
+Then ask the user to register it, for example:
+   archon project add --path "${workspaces}/user/my-new-app/source" --name "my-new-app"
 
 ${projectMaintenance}`;
 }
@@ -406,13 +411,23 @@ ${codebaseId ? `Add \`--${CHAT_PROJECT_ID_ARG} ${JSON.stringify(codebaseId)}\` t
 - \`archon workflow runs [--json]\` — recent runs of ALL statuses for this project
 - \`archon workflow get <run-id> [--json]\` — one run's status/error (add \`--verbose\` for per-node detail)
 - \`archon workflow status [--json]\` — active runs only (running/paused) for this project
-- \`archon workflow run <workflow> "<message>" --detach\` — start a run in the background (returns immediately)
+- \`archon workflow run --workflow <workflow> --project <project> --message "<message>" --no-follow\` — start a run in the background (returns once it is admitted or queued). It takes \`--project\`, never \`--${CHAT_PROJECT_ID_ARG}\`: name this project
 - \`archon workflow answer --ref <ref> --choose <decision> [--text <text>]\` — answer a paused run's question. The paused-run section of this prompt, or \`archon workflow attention <run-id>\`, gives the exact ref and the choices it accepts; use one of those commands as given. Pass the user's own words as the text, never a summary: the next node reads the text as the wait's output. The command says whether the run continues on its own; when it says to resume, run \`archon workflow resume --run <run-id>\` or the run stays stranded.
 - \`archon workflow resume --run <run-id> [--json]\` — continue a failed or paused run, skipping completed nodes: it hands the run to a background process and returns once that process has claimed it; follow it with \`archon workflow logs <run-id> --follow\` or \`archon workflow wait <run-id>\`. A refusal carries a \`code\`, and \`final: true\` means resuming again cannot work until something else changes the run. It takes the run's full id and no \`--${CHAT_PROJECT_ID_ARG}\`: it acts on the run it names, so name only a run of this project
 - \`archon workflow cancel --run <run-id> [--json]\` — stop a pending or running run: a run another process owns has that process stopped first; a sub-run with no owner of its own stops at its root's next status check when the root's owner answers; it refuses (pointing at abandon) when no owner answers. It takes the run's full id and no \`--${CHAT_PROJECT_ID_ARG}\`: it acts on the run it names, so name only a run of this project
 - \`archon workflow abandon --run <run-id> [--json]\` — discard a run whose owner is gone: it stops a live detached owner first, and when no owner answers it records \`cancelled\` and prints the host and pid the run recorded. Like cancel, it takes the run's full id and no \`--${CHAT_PROJECT_ID_ARG}\`
 
 When the user asks what's running, whether a run passed/failed, or to answer / resume / cancel a run, use these commands directly instead of invoking a workflow. The \`archon-cli\` skill has the full reference if it is loaded.`;
+}
+
+/**
+ * This conversation's id, which operations that act on a conversation take: the `scope` of
+ * the workflow sessions saved for it. Without it the assistant could reset only every scope.
+ */
+function formatConversationSection(conversationId: string): string {
+  return `## This Conversation
+
+This conversation's id is \`${conversationId}\`. It is the \`scope\` of the workflow sessions saved for this conversation: to make a workflow forget its earlier sessions here, reset them with this scope (the \`nodeSessionReset\` operation, or \`archon workflow reset-sessions --workflow <name> --scope ${conversationId}\`). Reset every scope only when the user asks for every conversation.`;
 }
 
 /** Build cacheable chat context with the selected launch and run-management transport. */
@@ -429,7 +444,8 @@ export async function buildOrchestratorSystemAppend(
   const prompt = await (scopedCodebase
     ? buildProjectScopedPrompt(scopedCodebase, codebases, workflows, channel)
     : buildOrchestratorPrompt(codebases, workflows, channel));
+  const conversationSection = formatConversationSection(conversation.id);
   return scopedCodebase && channel === 'cli'
-    ? `${prompt}\n\n${buildRunManagementSection(scopedCodebase.id)}`
-    : prompt;
+    ? `${prompt}\n\n${buildRunManagementSection(scopedCodebase.id)}\n\n${conversationSection}`
+    : `${prompt}\n\n${conversationSection}`;
 }

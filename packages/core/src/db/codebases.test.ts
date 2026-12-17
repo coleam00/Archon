@@ -6,7 +6,7 @@ import { join, sep, resolve } from 'node:path';
 import { trackTempRoots } from '@archon/paths/test-utils';
 import { createMockQuery, createQueryResult, mockPostgresDialect } from '../test/mocks/database';
 import { Codebase } from '../types';
-import { quoteCommandArg } from '../utils/command-args';
+import { moveProjectRemedy } from '../utils/codebase-path';
 import { getArchonWorkspacesPath } from '@archon/paths';
 
 const mockQuery = createMockQuery();
@@ -89,7 +89,7 @@ describe('codebases', () => {
         ).rejects.toBeInstanceOf(InvalidCodebaseDefaultCwdError);
         await expect(
           updateCodebase({ id: 'id', name: 'project' }, { default_cwd: path })
-        ).rejects.toThrow('/register-project ' + quoteCommandArg('project') + ' <absolute-path>');
+        ).rejects.toThrow(moveProjectRemedy('project'));
         expect(mockQuery).not.toHaveBeenCalled();
       });
     }
@@ -107,9 +107,7 @@ describe('codebases', () => {
             { ...mockCodebase, name: 'Client "Ops"', default_cwd: 'projects/repo' },
           ])
         );
-        await expect(read()).rejects.toThrow(
-          '/register-project ' + quoteCommandArg('Client "Ops"') + ' <absolute-path>'
-        );
+        await expect(read()).rejects.toThrow(moveProjectRemedy('Client "Ops"'));
       });
     }
 

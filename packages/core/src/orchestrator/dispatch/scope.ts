@@ -1,17 +1,10 @@
 import type { JsonValue } from '@archon/workflows/output-ref';
-import type { ResolvedRunContinuation } from '../../operations/workflow-continuation';
-import type { LaunchReporter } from '../../operations/workflow/launch-outcome';
 import * as sqlIsolation from '@archon/core/db/isolation-environments';
-import type { RunModelOverrides } from '@archon/workflows/model-validation';
 import type { prepareRunAiConfiguration } from '@archon/workflows/run-preflight';
 import type { CapturedSourceOwner, PreparedWorkflowSource } from '@archon/workflows/run-source';
-import type { WorkflowRunConfigInput } from '@archon/workflows/schemas/run-config';
 import type { ResolvedWorkflow, WorkflowSource } from '@archon/workflows/schemas/workflow';
+import type { OperatorDeps } from '../../operations/operator-operations';
 import { executionUserIdOf, type StartActor } from '../../operations/run-authorization';
-import type {
-  resolveRegisteredWorktree,
-  resolveWorkflowAdoption,
-} from '../../operations/workflow-adoption';
 import type {
   Codebase,
   Conversation,
@@ -24,27 +17,18 @@ import { createWorkflowDeps } from '../../workflows/store-adapter';
 
 export interface WorkflowDispatchOptions {
   /**
-   * Declared inputs supplied by the caller (#2554): the run route's
-   * `HandleMessageContext.workflowInputs`, or the chat agent's `invoke_workflow` launch.
-   * Validated at the dispatch gate before any worktree/clone/AI cost.
+   * Declared inputs supplied by the caller (#2554): the chat agent's `invoke_workflow`
+   * launch. Validated at the dispatch gate before any worktree/clone/AI cost.
    */
   inputs?: Readonly<Record<string, JsonValue>>;
-  /** Sparse tier/@alias rebindings supplied by this run invocation (#2481). */
-  modelOverrides?: RunModelOverrides;
-  /** Validated sparse config content supplied by a fresh HTTP invocation. */
-  runConfig?: WorkflowRunConfigInput;
-  /** Between-run continuation (#2747): adopt/supersede target, if declared. */
-  adoptRunId?: string;
-  supersedesRunId?: string;
-  /** The run route's `HandleMessageContext.onLaunchOutcome`. */
-  reportLaunch?: LaunchReporter;
+  /** `HandleMessageContext.operatorDeps`: the dispatch continues a run through `runResume` over them. */
+  operatorDeps: OperatorDeps;
   /** `HandleMessageContext.onRunDetached`. */
   onRunDetached?: HandleMessageContext['onRunDetached'];
 }
 
 /** The values one dispatch reads everywhere and nothing reassigns. */
 export interface DispatchScope {
-  readonly declaredContinuation?: ResolvedRunContinuation;
   readonly owner: CapturedSourceOwner;
   readonly platform: IPlatformAdapter;
   readonly conversationId: string;
@@ -54,7 +38,7 @@ export interface DispatchScope {
   readonly userId: string | undefined;
   readonly isolationHints: HandleMessageContext['isolationHints'] | undefined;
   readonly source: WorkflowSource | undefined;
-  readonly options: WorkflowDispatchOptions | undefined;
+  readonly options: WorkflowDispatchOptions;
   readonly userMessage: string;
   readonly parseWarnings: readonly string[] | undefined;
   readonly runCwd: string;
@@ -66,9 +50,6 @@ export type CapturedSource = {
   preparedSource: PreparedWorkflowSource;
   workflow: ResolvedWorkflow;
 };
-export type DispatchAdoption = Awaited<ReturnType<typeof resolveWorkflowAdoption>>;
-export type AdoptionLane = NonNullable<DispatchAdoption>['lane'];
-export type AdoptedEnvironment = NonNullable<Awaited<ReturnType<typeof resolveRegisteredWorktree>>>;
 export type PreparedAiConfiguration = Awaited<ReturnType<typeof prepareRunAiConfiguration>>;
 
 export interface DispatchTarget {
@@ -86,7 +67,7 @@ export interface DispatchTarget {
    * that don't have it readily in scope omit it and the run reports "custom".
    */
   source?: WorkflowSource;
-  options?: WorkflowDispatchOptions;
+  options: WorkflowDispatchOptions;
 }
 
 export function createDispatchScope(target: DispatchTarget): DispatchScope {

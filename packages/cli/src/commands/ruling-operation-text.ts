@@ -10,6 +10,7 @@ import type {
   UnreachedStart,
 } from '@archon/core/operations/ruling-operations';
 import type { OperationText } from './operator-operations';
+import { withdrawCommand } from '@archon/workflows/trigger-commands';
 
 type RulingEntries = typeof rulingOperationEntries;
 type RulingResult = Parameters<OperationText<RulingEntries['rulingRecord']>['text']>[0];
@@ -17,7 +18,7 @@ type RulingResult = Parameters<OperationText<RulingEntries['rulingRecord']>['tex
 function unreachedLine(start: UnreachedStart, item: RulingResult['item']): string {
   const workflow = start.workflow ?? 'unreadable launch';
   return start.phase === 'queued'
-    ? `  ${workflow}, queued (received ${start.receivedAt}): \`archon trigger withdraw ${start.requestId}\` stops it`
+    ? `  ${workflow}, queued (received ${start.receivedAt}): \`${withdrawCommand(start.requestId)}\` stops it`
     : `  ${workflow}, not yet prepared (receipt ${start.receiptId}, received ${start.receivedAt}): nothing withdraws it before it queues; \`archon hold set --project ${item.projectKey} --item ${item.key}\` keeps it from starting`;
 }
 

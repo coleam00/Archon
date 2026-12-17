@@ -1,0 +1,60 @@
+/**
+ * What `trigger retry` (`./trigger-operations`) reads and writes, how a surface builds that
+ * from its workflow host, and how a retry run as recorded reads. It lives apart from the
+ * operation so a surface builds its deps and text without importing an operation's module:
+ * surfaces reach the operations only through the operator table.
+ */
+import type { SourceReceiptAcceptance } from '@archon/workflows/schemas/resource-start';
+import type { IWorkflowStore } from '@archon/workflows/store';
+import type { WorkflowHost } from '../workflows/host-store';
+import { retryRefusedStart, type RetryRefusedStartResult } from '../workflows/retry-start';
+import { retryHandOff, type RetryHandOffResult } from '../workflows/retry-handoff';
+
+/** What `trigger retry` reads and writes. */
+export interface TriggerRetryDeps {
+  triggerRetry: {
+    /** `retryRefusedStart`, followed by the surface's start of what it wrote. */
+    retry(receiptId: string, bindingId: string | undefined): Promise<RetryRefusedStartResult>;
+    /** `retryHandOff`, followed by the surface's start of what it wrote. */
+    retryHandOff(runId: string): Promise<RetryHandOffResult>;
+    getStartReceipt: IWorkflowStore['getStartReceipt'];
+  };
+}
+
+/**
+ * The deps over `host`. `started` is how the surface starts what a retry wrote, before the
+ * operation reads it back; a replay wrote nothing, so it starts nothing. Without it the starts
+ * wait, pending, for their host's next drain, as a server's do.
+ */
+export function triggerRetryDeps(
+  host: Pick<WorkflowHost, 'deps' | 'records'>,
+  started?: (written: readonly SourceReceiptAcceptance[]) => Promise<void>
+): TriggerRetryDeps {
+  return {
+    triggerRetry: {
+      retry: async (receiptId, bindingId) => {
+        const result = await retryRefusedStart(host, receiptId, bindingId);
+        if (result.kind === 'retried' && !result.replay) await started?.([result.acceptance]);
+        return result;
+      },
+      retryHandOff: async runId => {
+        const result = await retryHandOff(host, runId);
+        const written =
+          result.kind === 'retried'
+            ? result.files.flatMap(file => (file.status === 'handed_on' ? file.written : []))
+            : [];
+        if (written.length > 0) await started?.(written);
+        return result;
+      },
+      getStartReceipt: id => host.deps.store.getStartReceipt(id),
+    },
+  };
+}
+
+/**
+ * What a retry run as recorded says about its binding: it ran the revision recorded at the
+ * refusal, so a fix to the binding since then needs a fire.
+ */
+export function snapshotNote(bindingRevision: string | null): string {
+  return `It runs the start as recorded${bindingRevision === null ? '' : ` at binding revision ${bindingRevision}`}; to run the binding's current definition, fire the binding again or let its source deliver the event again.`;
+}

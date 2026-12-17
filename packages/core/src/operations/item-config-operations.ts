@@ -30,7 +30,7 @@ import {
   itemTargetRefusalKinds,
   projectAmbiguousRefusalSchema,
   projectTargetRefusalKinds,
-  resolveItemProject,
+  resolveTargetProject,
   targetRun,
   targetRunSchema,
   unknownItemRefusal,
@@ -97,7 +97,10 @@ export const setItemConfigInputSchema = z.strictObject({
 const keepsSchema = z.object({
   /** Pending, running or paused: each resumes on the config it started with. */
   runs: z.array(targetRunSchema),
-  /** Queued with a sealed launch; `archon trigger withdraw <requestId>` and a new start replace it. */
+  /**
+   * Queued with a sealed launch; `archon trigger withdraw --request <requestId>` and a new start
+   * replace it.
+   */
   queued: z.array(queuedItemStartSchema.pick({ requestId: true, workflow: true })),
   /** Being prepared now, so it may have read the config before the set. */
   preparing: z.array(
@@ -180,7 +183,7 @@ const itemConfigSet = operation(operatorDeclarations.itemConfigSet, {
       // The loader names the file and the keys it refuses, never their values.
       return refuse({ code: 'config_invalid', message: (error as Error).message });
     }
-    const project = await resolveItemProject(deps.runTargets.codebases, input.project);
+    const project = await resolveTargetProject(deps.runTargets.codebases, input.project);
     if (!project.ok) return refuse(project.refusal);
     let targets: { open: WorkflowItem[]; unread: WorkflowItem[] };
     if (input.item === undefined) targets = await openItems(store, project.project);
