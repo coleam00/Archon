@@ -3,18 +3,19 @@ import { chmod, mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { trackTempRoots } from '@archon/paths/test-utils';
+import type { TriggerExecutorCommand } from './run-job-escape';
 
 // The launcher is faked: what the hand-off passes it is the subject, not the spawn itself.
-const launched: { program: readonly string[]; args: readonly string[] }[] = [];
+const launched: { program: readonly string[]; command: TriggerExecutorCommand }[] = [];
 let launchFails = false;
 const realRunJobEscape = await import('./run-job-escape');
 mock.module('./run-job-escape', () => ({
   ...realRunJobEscape,
   startTriggerExecutor: async (
-    launch: { args: readonly string[] },
+    launch: { command: TriggerExecutorCommand },
     program: readonly [string, ...string[]]
   ) => {
-    launched.push({ program, args: launch.args });
+    launched.push({ program, command: launch.command });
     if (launchFails) throw new Error('spawn failed');
     return 1;
   },
@@ -124,7 +125,7 @@ describe('a run end on a replaced engine', () => {
 
       await endRun(engine);
 
-      expect(launched).toEqual([{ program: [link], args: ['trigger', 'drain', '--host', 'host'] }]);
+      expect(launched).toEqual([{ program: [link], command: { kind: 'drain', hostId: 'host' } }]);
       expect(await realpath(link)).toBe(installedFile);
     }
   );
@@ -142,7 +143,7 @@ describe('a run end on a replaced engine', () => {
     const { programArguments } = loadEngine(process.execPath, false);
     await endRun({ programArguments, changed: () => true });
     expect(launched).toEqual([
-      { program: cliProgramArguments(), args: ['trigger', 'drain', '--host', 'host'] },
+      { program: cliProgramArguments(), command: { kind: 'drain', hostId: 'host' } },
     ]);
     expect(launched[0]?.program[0]).toBe(process.execPath);
   });
