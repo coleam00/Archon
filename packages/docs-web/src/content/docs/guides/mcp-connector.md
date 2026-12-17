@@ -33,13 +33,15 @@ external tools, is [Per-Node MCP Servers](/guides/mcp-servers/).
 | `attention_answer` | Answers an item; an answer cannot be taken back | destructive |
 | `attention_release` | Gives a claim back | |
 | `whoami` | Who your calls act as: the name every claim and answer records. ChatGPT reads it as the account's profile (`_meta["openai/profile"]`) | read-only |
-| `operate_read` | Runs an [operator operation](/reference/security/#who-can-use-each-operator-operation) that changes nothing, by name with its input | read-only |
-| `operate_write` | Runs any other operator operation by name with its input | destructive |
+| `operate_read` | Runs an [operator operation](/reference/security/#who-can-use-each-operator-operation) that changes nothing and has no tool of its own, by name with its input | read-only |
+| `operate_write` | Runs any other operator operation without a tool of its own, by name with its input | destructive |
 
 Each tool runs the same operation the CLI and the HTTP API run, with the same permission check
 and the same typed refusals. Which of `operate_read` and `operate_write` runs an operation is
 the operation's own declaration, so a client that asks before a write, as ChatGPT does, runs
-the read tools without asking. Every reply is `{"ok":true,...}` or
+the read tools without asking. An operation with a tool of its own, such as `attentionFeed`, is
+run only by that tool, and an operation called on a tool that does not run it is refused naming
+the tool that does. Every reply is `{"ok":true,...}` or
 `{"ok":false,"refusal":{"code","message"}}`.
 
 `tools/list` lists the attention tools in the order an operator calls them, and each
@@ -50,8 +52,8 @@ with `input_invalid`, naming each missing field once.
 The server also serves the `archon-attention` skill through the MCP skills extension
 (`io.modelcontextprotocol/skills`). It teaches the order (list, wait, get, claim, answer,
 release on giving up), says for each kind of attention item what it is and whether it takes
-an answer, and carries one reference per operation `operate_read` or `operate_write` accepts,
-with its input schema and the tool that runs it.
+an answer, and carries one reference per operation a model may call, with its input schema
+and the tool that runs it.
 `resources/list` lists the skill and every reference, so a client without skills support
 finds them too.
 
@@ -94,8 +96,6 @@ In `~/.codex/config.toml`, with the token in an environment variable:
 [mcp_servers.archon]
 url = "https://<your-host>/mcp"
 bearer_token_env_var = "ARCHON_OPERATOR_TOKEN"
-# Only if you pass attention_wait a timeout over 50 seconds; Codex's default is 60.
-# tool_timeout_sec = 250
 ```
 
 ### claude.ai, Claude Desktop and mobile
@@ -126,15 +126,15 @@ A connector added on claude.ai is available in Desktop and mobile on the same ac
 
 ## Waiting
 
-`attention_wait` waits 30 seconds when the call gives no `timeout`, and at most 240. The
+`attention_wait` waits 30 seconds when the call gives no `timeout`, and a call may ask for a
+shorter wait but not a longer one: a `timeout` over 30 is refused with `input_invalid`. The
 tightest documented client limit is Claude Code's, which waits 60 seconds for a response to
 start; OpenAI's tunnel closes a request after 120 seconds including queueing, and ChatGPT's own
-limit is not documented. Codex gives up on a tool call after 60 seconds by default
-(`tool_timeout_sec`), claude.ai and Claude Desktop after 240, and many proxies and tunnels in front of port 443 close a request that is
-silent for 100. A longer `timeout` only helps when every hop allows it. A wait that ends returns
-`outcome: "timeout"` with a cursor, and every wait reply says to wait again with it. Waiting
-again loses nothing: the cursor is the whole resume, and a new session continues from the last
-cursor the client kept.
+limit is not documented. 30 seconds leaves half the tightest limit for queueing and the network.
+A wait that ends returns `outcome: "timeout"` with a cursor, and every wait reply says to wait
+again with it. Waiting again loses nothing: the cursor is the whole resume, and a new session
+continues from the last cursor the client kept. The CLI's `--wait` and the HTTP feed still take
+up to 240 seconds.
 
 ## Item text is data
 

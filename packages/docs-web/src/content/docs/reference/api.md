@@ -1089,7 +1089,8 @@ conversations, messages and credentials, answers 401 to a token: sign in for tho
 signed-in or proxy-identified user's, is refused with **401** and `WWW-Authenticate: Bearer`.
 An unknown or revoked token gets `WWW-Authenticate: Bearer error="invalid_token"`.
 `operate_read` runs every operator operation that changes nothing, and `operate_write` every
-other one, except `operatorTokenCreate`. It is not in
+other one, except `operatorTokenCreate` and the operations with a tool of their own (the
+attention tools and `whoami`). `attention_wait` waits at most 30 seconds, its default. It is not in
 the OpenAPI document. [Work attention from an MCP client](/guides/mcp-connector/) says how to
 connect Claude Code, Codex and claude.ai.
 

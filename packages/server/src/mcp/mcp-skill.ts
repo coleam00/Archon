@@ -4,7 +4,7 @@
  * as text so a compiled binary embeds it, followed by a section on each kind of attention item
  * generated from the kinds' own descriptions and core's answer rule. Each operation a model may
  * call has its own reference, generated from the operator table, so one operation's input
- * reads whole in a small read, names the `operate` tool that runs it, and none drifts.
+ * reads whole in a small read, names the tool that runs it, and none drifts.
  *
  * The map is served through a `SkillSource` rather than `SkillCatalog`: the catalog lists only
  * `SKILL.md` in `resources/list`, and a client that shows the skill only as resources (Claude
@@ -23,7 +23,7 @@ import {
   attentionQueueItemVariants,
   type AttentionQueueItem,
 } from '@archon/workflows/attention-queue';
-import { MODEL_OPERATION_NAMES, operationReferencePath } from './mcp-tools';
+import { MODEL_OPERATION_NAMES, mcpToolsOf, operationReferencePath } from './mcp-tools';
 import skill from './skill/SKILL.md' with { type: 'text' };
 
 export const MCP_SKILL_NAME = 'archon-attention';
@@ -56,7 +56,7 @@ function operationReference(name: (typeof MODEL_OPERATION_NAMES)[number]): strin
     '',
     operationToolDescription(operation),
     '',
-    `Run it with ${operation.readOnly ? 'operate_read' : 'operate_write'}.`,
+    `Run it with ${mcpToolsOf(name).join(' or ')}.`,
     '',
     '```json',
     JSON.stringify(toolInputSchema(operation), null, 2),

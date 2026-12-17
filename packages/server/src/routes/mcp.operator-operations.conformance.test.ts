@@ -26,6 +26,7 @@ import {
 import { kindTakesAnswer } from '@archon/core/operations/attention-items';
 import { offSurfaceCliText } from '@archon/core/orchestrator/operation-tools.test-fixture';
 import { MCP_SKILL_NAME } from '../mcp/mcp-skill';
+import { MCP_OPERATION_TOOLS } from '../mcp/mcp-tools';
 import { mcpAnswer, mcpRequest, mcpSurface, operatorApp } from '../test-support/operation-surface';
 
 /** Who may call `/mcp`: only a live named token. */
@@ -111,10 +112,7 @@ function mcpCatalog(host: ConformanceHost): void {
     expect(tools.find(tool => tool.name === 'whoami')?._meta).toEqual({ 'openai/profile': true });
     const wait = tools.find(tool => tool.name === 'attention_wait');
     expect(wait?.inputSchema).toMatchObject({
-      properties: {
-        after: expect.any(Object),
-        timeout: { description: expect.stringContaining('30 when left out') },
-      },
+      properties: { after: expect.any(Object), timeout: { maximum: 30, default: 30 } },
       required: ['after'],
     });
     // A model on MCP may have no shell: no description or input schema carries CLI text.
@@ -122,8 +120,9 @@ function mcpCatalog(host: ConformanceHost): void {
       []
     );
 
-    // Every operation a model may call is in exactly one operate tool's name enum, the one its
-    // readOnly picks, and that tool's description lists it; no other operation is in either.
+    // Every operation a model may call without a tool of its own is in exactly one operate
+    // tool's name enum, the one its readOnly picks, and that tool's description lists it; no
+    // other operation is in either, so an operation with its own tool has its tool's bound only.
     const operate = (name: string) => {
       const tool = tools.find(candidate => candidate.name === name);
       const schema = tool?.inputSchema as { properties: { name: { enum: string[] } } };
@@ -131,9 +130,10 @@ function mcpCatalog(host: ConformanceHost): void {
     };
     const read = operate('operate_read');
     const write = operate('operate_write');
-    const callable = modelOperationNames(operatorOperations);
-    expect([...read.names, ...write.names].sort()).toEqual([...callable].sort());
-    for (const name of callable)
+    const ownTool = new Set<string>(Object.values(MCP_OPERATION_TOOLS).map(t => t.operation));
+    const operated = modelOperationNames(operatorOperations).filter(name => !ownTool.has(name));
+    expect([...read.names, ...write.names].sort()).toEqual([...operated].sort());
+    for (const name of operated)
       expect({ name, read: read.names.includes(name), write: write.names.includes(name) }).toEqual({
         name,
         read: operatorOperations[name].readOnly,
@@ -169,26 +169,67 @@ function mcpCatalog(host: ConformanceHost): void {
     expect(listed.map(({ name }) => name)).not.toContain('leak');
   });
 
-  test('operate_read does not run a write: its name is not one it accepts', async () => {
+  test('an operation called on a tool that does not run it is refused naming the tool that does, and nothing runs', async () => {
     const before = await host.deps.projects.codebases.getCodebase(host.codebaseId);
+    const call = async (tool: string, name: string, input: Record<string, unknown>) =>
+      (
+        (
+          await mcpAnswer(
+            await mcpRequest(
+              operatorApp(host.deps),
+              'tools/call',
+              { name: tool, arguments: { name, input } },
+              await bearer()
+            )
+          )
+        ).result as { structuredContent: unknown }
+      ).structuredContent;
+    // A read tool never runs a write.
+    expect(
+      await call('operate_read', 'projectRename', { project: 'conformance', name: 'renamed' })
+    ).toEqual({
+      ok: false,
+      refusal: {
+        code: 'input_invalid',
+        message: 'name: projectRename is not run by this tool; call it with operate_write',
+      },
+    });
+    expect((await host.deps.projects.codebases.getCodebase(host.codebaseId))?.name).toBe(
+      before?.name
+    );
+    expect(await call('operate_write', 'holdList', {})).toMatchObject({
+      refusal: { message: 'name: holdList is not run by this tool; call it with operate_read' },
+    });
+    expect(await call('operate_read', 'attentionFeed', {})).toMatchObject({
+      refusal: {
+        message:
+          'name: attentionFeed is not run by this tool; call it with attention_list or attention_wait',
+      },
+    });
+  });
+
+  test('attention_wait waits at most its bound, which is also its default', async () => {
+    // The bound fills the default the caller leaves out.
+    expect(MCP_OPERATION_TOOLS.attention_wait.bound.parse({ after: 'cursor' })).toEqual({
+      after: 'cursor',
+      timeout: 30,
+    });
+    // A longer wait than the bound is refused before anything waits, though core takes 240.
     const answer = await mcpAnswer(
       await mcpRequest(
         operatorApp(host.deps),
         'tools/call',
-        {
-          name: 'operate_read',
-          arguments: { name: 'projectRename', input: { project: 'conformance', name: 'renamed' } },
-        },
+        { name: 'attention_wait', arguments: { after: 'cursor', timeout: 31 } },
         await bearer()
       )
     );
     expect(answer.result).toMatchObject({
       isError: true,
-      structuredContent: { ok: false, refusal: { code: 'input_invalid' } },
+      structuredContent: {
+        ok: false,
+        refusal: { code: 'input_invalid', message: expect.stringMatching(/^timeout: /) },
+      },
     });
-    expect((await host.deps.projects.codebases.getCodebase(host.codebaseId))?.name).toBe(
-      before?.name
-    );
   });
 
   test('initialize and server/discover carry the same instructions, whose first paragraph stands alone in 512 characters', async () => {
@@ -276,6 +317,9 @@ function mcpCatalog(host: ConformanceHost): void {
     // Each reference names the operate tool that runs it.
     expect(rename).toContain('Run it with operate_write.');
     expect(await read('references/operations/holdList.md')).toContain('Run it with operate_read.');
+    expect(await read('references/operations/attentionGet.md')).toContain(
+      'Run it with attention_get.'
+    );
 
     // No skill file carries CLI text a model with no shell could not act on.
     const texts = await Promise.all(
