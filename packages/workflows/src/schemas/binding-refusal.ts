@@ -4,6 +4,7 @@ import { withdrawCommand } from '../trigger-commands';
 import { fileSettingRefusalSchema } from './pack-settings';
 import {
   stoppedLimitSchema,
+  storedRefusalReasonSchema,
   triggerFileReportSchema,
   type StartRefusalReason,
 } from './run-metadata';
@@ -74,11 +75,11 @@ export type SourceRefusalRoute = z.infer<typeof sourceRefusalRouteSchema>;
  * `PROBLEM_MAX_LENGTH` (core's `preparation-refusal.ts`) characters with a note saying so. The
  * reader takes any length, since an older binary wrote it whole. An older binary drops it and
  * reads the stage alone. An item's stop records the limit
- * and the setting on its refused entry too. `reason` reads as any text, so a code a newer binary writes still
- * reads here.
+ * and the setting on its refused entry too. `reason` reads through `storedRefusalReasonSchema`,
+ * so a code a newer binary writes still reads here.
  */
 export const bindingRefusalSchema = z.object({
-  reason: z.string().min(1),
+  reason: storedRefusalReasonSchema,
   limit: stoppedLimitSchema.optional(),
   fileSetting: fileSettingRefusalSchema.optional(),
   checkoutHeld: checkoutHeldSchema.optional(),

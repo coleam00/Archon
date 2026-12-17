@@ -1,7 +1,12 @@
 import { describe, expect, test } from 'bun:test';
 import type { AttentionQueueItem } from './attention-queue-item';
-import { attentionItemWithoutRunLines, runAttentionLines, stopCause } from './attention-text';
-import { limitFields } from './attention-queue-item';
+import {
+  attentionItemWithoutRunLines,
+  refusedStartLines,
+  runAttentionLines,
+  stopCause,
+} from './attention-text';
+import { attentionQueueItemSchema, limitFields } from './attention-queue-item';
 import { CLI_WORKFLOW_SURFACE } from './deps';
 import type { RunAttentionInput } from './schemas/run-attention';
 
@@ -186,6 +191,43 @@ describe('stopCause', () => {
 
   test('is undefined for a stop that records no cause', () => {
     expect(stopCause({})).toBeUndefined();
+  });
+});
+
+describe('a stopped refusal with a reason a newer binary wrote', () => {
+  const refused = {
+    receiptId: 'r-1',
+    bindingId: 'b-1',
+    workflow: 'review',
+    reason: 'reason_from_a_newer_archon',
+    refusedAt: '2026-12-01T10:00:00.000Z',
+  };
+
+  test('says the start was refused for an unknown reason, quoting the code, with its commands', () => {
+    const lines = refusedStartLines([refused]);
+    expect(lines[0]).toBe(
+      "the start of review (binding b-1) was refused before launch at 2026-12-01T10:00:00.000Z: a reason this version of Archon does not know ('reason_from_a_newer_archon')"
+    );
+    expect(lines.some(line => line.includes('archon trigger retry'))).toBe(true);
+    expect(lines.at(-1)).toBe('see the refusal: archon trigger inspect r-1');
+  });
+
+  test('reads as a stopped attention item, as the attention feed parses it', () => {
+    const item = {
+      kind: 'stopped',
+      project: null,
+      priority: false,
+      revision: 1,
+      labels: {},
+      pausedAt: '2026-12-01T10:00:00.000Z',
+      ref: 'stopped:run-9',
+      item: { id: 'i-1', projectKey: 'acme/web', key: 'pr-7' },
+      stoppedIn: { runId: 'run-9', workflow: 'build', outcome: null },
+      summary: null,
+      checkout: null,
+      refused: [refused],
+    };
+    expect(attentionQueueItemSchema.parse(item)).toMatchObject({ refused: [refused] });
   });
 });
 
