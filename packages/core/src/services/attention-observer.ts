@@ -10,17 +10,21 @@
  * contends while it has an attention waiter: the process's attention watcher holds the
  * observer while it has a subscriber (`workflows/store-adapter.ts`). So a host where anyone
  * waits has an observer, and an idle install probes nothing. With no server, a blocked CLI
- * waiter holds it itself. A holder that dies leaves its lease to lapse
- * ({@link ATTENTION_OBSERVER_LEASE_MS}); until another takes it, an observed item waits, and a
- * waiter's timeout still returns the current list, so a missed observation delays an item and
- * never loses it.
+ * waiter holds it itself. A holder releases the lease when its last waiter leaves; one whose
+ * process exits before the release commits, or is killed, is taken over by the next contender
+ * on its machine, which can prove its pid gone. Only a holder no contender can judge (another
+ * machine sharing the host id) waits for its lease to lapse ({@link ATTENTION_OBSERVER_LEASE_MS});
+ * until then an observed item waits, and a waiter's timeout still returns the current list, so
+ * a missed observation delays an item and never loses it.
  *
  * It probes only its own host: an owner on another host or user reads as `unknown`
  * (`observeRunOwner`), and the waker and trigger files are this home's. It never changes a
  * run: its only writes are its own lease row and the sequence advance.
  */
 import { createHash, randomUUID } from 'node:crypto';
+import { hostname } from 'node:os';
 import { createLogger } from '@archon/paths';
+import { isPidProvablyGone } from '@archon/paths/process-owner';
 import { splitAttentionRead } from '@archon/workflows/schemas/attention-degraded';
 import { observeLostOwners } from '@archon/workflows/owner-observation';
 import { executionClaim } from '@archon/workflows/store';
@@ -76,9 +80,16 @@ export async function observeHostAttention(store: ObservedStore): Promise<string
 
 /**
  * This process's name on a lease: one per process, so a watcher that stops and starts again
- * renews the lease it held rather than waiting for it to lapse.
+ * renews the lease it held. It leads with the machine and the pid, so a contender on the same
+ * machine can prove a holder's process gone (`holderGone`).
  */
-const PROCESS_HOLDER = `${String(process.pid)}:${randomUUID()}`;
+const PROCESS_HOLDER = `${hostname()}:${String(process.pid)}:${randomUUID()}`;
+
+/** True only when `holder` names a process on this machine that no longer exists. */
+function holderGone(holder: string): boolean {
+  const [machine, pid] = holder.split(':');
+  return machine === hostname() && /^\d+$/.test(pid ?? '') && isPidProvablyGone(Number(pid));
+}
 
 export interface AttentionObserverOptions {
   store: ObservedStore;
@@ -120,7 +131,11 @@ export function holdAttentionObserver(options: AttentionObserverOptions): () => 
   };
 
   const tick = async (held: { hostId: string; holder: string }): Promise<void> => {
-    const taken = await takeAttentionObserverLease({ ...held, leaseMs });
+    let current = await takeAttentionObserverLease({ ...held, leaseMs });
+    // A holder that exited before its release committed, or was killed, holds nothing.
+    if (current !== held.holder && holderGone(current))
+      current = await takeAttentionObserverLease({ ...held, leaseMs, takeOverFrom: current });
+    const taken = current === held.holder;
     if (taken !== holding) {
       holding = taken;
       getLog().info(

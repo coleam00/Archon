@@ -17,25 +17,44 @@ export interface AttentionObserverLease {
 }
 
 /**
- * Take, take over or renew the host's lease for `leaseMs` from now, in one conditional write.
- * True when `holder` holds it afterwards; false while another holder's lease runs.
+ * Take, take over or renew the host's lease for `leaseMs` from now, in one conditional write:
+ * a lapsed lease is taken over, the holder renews its own, and with `takeOverFrom`, that
+ * exact holder's lease is taken even while it runs (its process is gone). Returns the holder
+ * afterwards: `holder` when it holds the lease, otherwise the one whose lease stands.
  */
 export async function takeAttentionObserverLease({
   hostId,
   holder,
   leaseMs,
-}: AttentionObserverLease & { leaseMs: number }): Promise<boolean> {
+  takeOverFrom = null,
+}: AttentionObserverLease & { leaseMs: number; takeOverFrom?: string | null }): Promise<string> {
+  const db = getDatabase();
   const now = new Date();
-  const taken = await getDatabase().query(
+  const taken = await db.query(
     `INSERT INTO remote_agent_attention_observers (host_id, holder, lease_ends_at, observed)
      VALUES ($1, $2, $3, NULL)
      ON CONFLICT (host_id) DO UPDATE SET holder = excluded.holder, lease_ends_at = excluded.lease_ends_at
      WHERE remote_agent_attention_observers.lease_ends_at <= $4
         OR remote_agent_attention_observers.holder = excluded.holder
+        OR remote_agent_attention_observers.holder = $5
      RETURNING host_id`,
-    [hostId, holder, new Date(now.getTime() + leaseMs).toISOString(), now.toISOString()]
+    [
+      hostId,
+      holder,
+      new Date(now.getTime() + leaseMs).toISOString(),
+      now.toISOString(),
+      takeOverFrom,
+    ]
   );
-  return taken.rows.length > 0;
+  if (taken.rows.length > 0) return holder;
+  const standing = await db.query<{ holder: string }>(
+    'SELECT holder FROM remote_agent_attention_observers WHERE host_id = $1',
+    [hostId]
+  );
+  const current = standing.rows[0]?.holder;
+  // Rows are never deleted, so the write that kept the row leaves it to read.
+  if (current === undefined) throw new Error(`No attention observer lease for host ${hostId}`);
+  return current;
 }
 
 /** End `holder`'s lease now, so the next contender takes it at once; nothing when it holds none. */

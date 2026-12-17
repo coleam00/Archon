@@ -1897,9 +1897,10 @@ claim's lease ending, a usage limit resetting) wakes the wait at that moment. Th
 a probe finds (an owner gone on this host, `no_waker`, a trigger file that does not read) wake
 it within about two seconds: while any process on a host waits on attention, one of them
 probes these every two seconds and wakes every waiter when the result changes. A waiting
-process takes that turn itself, so no server is needed. If the prober dies, another waiting
-process on the host takes over within 30 seconds; until then those kinds show at the next
-wake or at the timeout. A wait reads the list only when woken or at its timeout:
+process takes that turn itself, so no server is needed. When the prober exits or is killed,
+the next waiting process on the machine takes over at its next probe. Only a prober on another
+machine with the same host id is waited out, for up to 30 seconds; until then those kinds show
+at the next wake or at the timeout. A wait reads the list only when woken or at its timeout:
 
 ```json
 { "ok": true, "outcome": "changed", "cursor": "af1.…", "items": [ … ], "open": ["<ref>", …] }
