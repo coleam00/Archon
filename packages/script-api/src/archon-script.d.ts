@@ -2779,7 +2779,7 @@ declare module 'archon:script' {
       readonly overdue: boolean;
     }>;
     readonly questions: ReadonlyArray<{
-      readonly kind: 'attention';
+      readonly kind: 'ask';
       readonly ref: string;
       readonly project: {
         readonly key: string;
@@ -3952,7 +3952,7 @@ declare module 'archon:script' {
         readonly overdue: boolean;
       }>;
       readonly questions: ReadonlyArray<{
-        readonly kind: 'attention';
+        readonly kind: 'ask';
         readonly ref: string;
         readonly project: {
           readonly key: string;

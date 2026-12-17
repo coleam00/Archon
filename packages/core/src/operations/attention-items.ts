@@ -81,13 +81,13 @@ export interface AnswerPermissionDeps {
   operations: Pick<AttentionItemDeps['operations'], 'assertRunActionAllowed'>;
 }
 
-type Answerable = Extract<RunAttentionQueueItem, { kind: 'attention' }>;
+type Answerable = Extract<RunAttentionQueueItem, { kind: 'ask' }>;
 
 // The kind an answer moves; every other variant takes no answer.
-const { attention: _ask, ...takesNoAnswerVariants } = attentionQueueItemVariants;
+const { ask: _ask, ...takesNoAnswerVariants } = attentionQueueItemVariants;
 
 /**
- * An item that is open but takes no answer: every kind but a question. Each closes
+ * An item that is open but takes no answer: every kind but an ask. Each closes
  * by what its own kind names (its event, a new run, a waker, a drain, a resume or abandon),
  * never by an answer, and nothing withdraws it but an overdue wait's own `wait:` ref.
  */
@@ -214,7 +214,7 @@ export async function mayAnswer(
 ): Promise<AnswerVerdict> {
   if (takesNoAnswer(item)) return { kind: 'takes_no_answer', item };
   const permission = await answerPermission(deps, item, actor);
-  if (permission.kind !== 'allowed' || item.kind !== 'attention') return permission;
+  if (permission.kind !== 'allowed' || item.kind !== 'ask') return permission;
   return claimBlocks(item.claim, answererOf(actor) ?? null)
     ? { kind: 'claim_held', claim: item.claim }
     : permission;
@@ -289,7 +289,7 @@ export async function answerAttentionItem(
   if (verdict.kind === 'takes_no_answer') return verdict;
   // An ask is answered by its id above, and every other kind that takes an answer is a pause
   // its run holds.
-  if (!isHeldByRun(item) || item.kind !== 'attention')
+  if (!isHeldByRun(item) || item.kind !== 'ask')
     throw new Error(`Attention item ${item.ref} takes an answer but no run holds it`);
   if (verdict.kind === 'claim_held') return verdict;
   if (verdict.kind !== 'allowed') return refusedBy(verdict);

@@ -185,7 +185,7 @@ async function listedAll(fixture: Fixture): Promise<ListedItem[]> {
 
 /** The asks attention lists. */
 async function listed(fixture: Fixture): Promise<ListedItem[]> {
-  return (await listedAll(fixture)).filter(item => item.kind === 'attention');
+  return (await listedAll(fixture)).filter(item => item.kind === 'ask');
 }
 
 /**

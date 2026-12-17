@@ -96,9 +96,9 @@ const failedRunSchema = z.object({
 /** The project's checkout a start on the item runs from (`--cwd`), or null with no project. */
 const startCheckoutSchema = z.string().nullable();
 
-const attentionItemSchema = z
+const askItemSchema = z
   .object({
-    kind: z.literal('attention'),
+    kind: z.literal('ask'),
     ...itemBase,
     run: answerableRunSchema.optional(),
     message: z.string(),
@@ -120,9 +120,9 @@ const attentionItemSchema = z
     claim: attentionClaimSchema.optional(),
   })
   .meta({
-    id: 'AttentionQueueAttentionItem',
+    id: 'AttentionQueueAskItem',
     description:
-      "A question a run or a completed run's stage asks an operator, with its options and context. An answer closes it.",
+      'A question or approval a run holds, or an ask a completed run left, with its options and context. An answer closes it.',
   });
 
 /**
@@ -521,11 +521,11 @@ const containerLeakedItemSchema = z
  * variant's `description`. Whether a kind takes an answer is core's rule (`kindTakesAnswer`).
  *
  * `run` is the run that holds the item. A usage-limit wait, a stall and an
- * unreadable pause are always a run. A question may have none: then nothing is paused on
+ * unreadable pause are always a run. An ask may have none: then nothing is paused on
  * it, and its `ref` is all that names it.
  */
 const attentionQueueItemKinds = z.discriminatedUnion('kind', [
-  attentionItemSchema,
+  askItemSchema,
   usageLimitItemSchema,
   stalledItemSchema,
   unreadableItemSchema,
@@ -552,7 +552,7 @@ export type AttentionQueueItem = z.infer<typeof attentionQueueItemSchema>;
  * wrong kind fails the type-check.
  */
 export const attentionQueueItemVariants = {
-  attention: attentionItemSchema,
+  ask: askItemSchema,
   usage_limit: usageLimitItemSchema,
   stalled: stalledItemSchema,
   unreadable: unreadableItemSchema,

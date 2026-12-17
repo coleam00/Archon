@@ -11146,7 +11146,7 @@ export interface components {
       base_branch: string | null;
     } | null;
     AttentionQueueItem:
-      | components['schemas']['AttentionQueueAttentionItem']
+      | components['schemas']['AttentionQueueAskItem']
       | components['schemas']['AttentionQueueUsageLimitItem']
       | components['schemas']['AttentionQueueStalledItem']
       | components['schemas']['AttentionQueueUnreadableItem']
@@ -11162,13 +11162,13 @@ export interface components {
       | components['schemas']['AttentionQueueNoWakerItem']
       | components['schemas']['AttentionQueueUnreadTriggerFilesItem']
       | components['schemas']['AttentionQueueContainerLeakedItem'];
-    /** @description A question a run or a completed run's stage asks an operator, with its options and context. An answer closes it. */
-    AttentionQueueAttentionItem: {
+    /** @description A question or approval a run holds, or an ask a completed run left, with its options and context. An answer closes it. */
+    AttentionQueueAskItem: {
       /**
        * @description discriminator enum property added by openapi-typescript
        * @enum {string}
        */
-      kind: 'attention';
+      kind: 'ask';
       ref: string;
       project: {
         key: string;
@@ -12204,7 +12204,7 @@ export interface components {
           answered: 'ask';
           /** @enum {string} */
           action: 'answer';
-          item: components['schemas']['AttentionQueueAttentionItem'];
+          item: components['schemas']['AttentionQueueAskItem'];
         }
       | {
           ref: string;
@@ -12212,7 +12212,7 @@ export interface components {
           answered: 'run';
           /** @enum {string} */
           action: 'answer';
-          item: components['schemas']['AttentionQueueAttentionItem'];
+          item: components['schemas']['AttentionQueueAskItem'];
           runId: string;
           continues: boolean;
           resumeCommand?: string;

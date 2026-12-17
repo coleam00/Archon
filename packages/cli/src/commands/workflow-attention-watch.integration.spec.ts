@@ -564,7 +564,7 @@ test('fan-out questions have independent stream identities and resolve second fi
       const [first, second] = opened;
       expect(first.run.id).not.toBe(second.run.id);
       const answer = async (item: typeof first, choose: string) => {
-        if (item.kind !== 'attention') throw new Error('Expected attention');
+        if (item.kind !== 'ask') throw new Error('Expected attention');
         expect(
           await operatorOperationCommand(
             host,

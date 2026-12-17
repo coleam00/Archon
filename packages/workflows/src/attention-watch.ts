@@ -595,7 +595,7 @@ export async function watchAttentionQueue(
       if (!isHeldByRun(prev) && !now.has(prev.ref)) {
         // A degraded row names only its run, so any open ask of that run may be the one
         // that cannot be read: the watch cannot say it closed.
-        if (prev.kind === 'attention' && unreadable.has(prev.askedIn?.runId ?? '')) continue;
+        if (prev.kind === 'ask' && unreadable.has(prev.askedIn?.runId ?? '')) continue;
         await emit({
           type: 'resolved',
           cursor,

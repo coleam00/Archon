@@ -58,7 +58,7 @@ export function attentionWatchReader(
     switch (line.type) {
       case 'attention':
         switch (line.item.kind) {
-          case 'attention':
+          case 'ask':
             shown.add(line.item.ref);
             return { needs: 'answer' };
           case 'unreadable':

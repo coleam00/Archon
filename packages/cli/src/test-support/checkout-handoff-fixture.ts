@@ -362,7 +362,7 @@ export async function boundReceipts(fixture: Fixture): Promise<Receipt[]> {
 export async function answerTheAsk(fixture: Fixture): Promise<string> {
   const listed = await fixture.cli(route.attention, ['workflow', 'attention', '--all', '--json']);
   const ask = (JSON.parse(listed.stdout) as { items: { kind: string; ref: string }[] }).items.find(
-    item => item.kind === 'attention'
+    item => item.kind === 'ask'
   );
   if (ask === undefined) throw new Error(`No open ask: ${listed.stdout}`);
   const answered = await fixture.cli(route.answer, [

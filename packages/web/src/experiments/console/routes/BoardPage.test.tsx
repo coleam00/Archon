@@ -139,7 +139,7 @@ const graph: PackGraph = {
 };
 
 const ask: ItemAsk = {
-  kind: 'attention',
+  kind: 'ask',
   ref: 'ask:a1',
   project: { key: 'acme/web', codebaseId: 'web', name: 'web' },
   item: { id: 'id-issue-2', projectKey: 'acme/web', key: 'issue-2' },

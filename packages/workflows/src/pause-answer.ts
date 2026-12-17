@@ -23,10 +23,10 @@ export type AnswerablePause = Pick<
 
 /** The pause a paused run's queue item holds, for a surface that reads the queue. */
 export function queueItemPause(
-  item: Extract<RunAttentionQueueItem, { kind: 'attention' }>
+  item: Extract<RunAttentionQueueItem, { kind: 'ask' }>
 ): AnswerablePause {
   return {
-    kind: item.kind,
+    kind: 'attention',
     runId: item.run.id,
     occurrence: item.run.occurrence,
     ref: item.ref,

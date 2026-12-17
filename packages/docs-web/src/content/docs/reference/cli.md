@@ -1718,7 +1718,7 @@ inspect the run normally with `workflow get <run-id>`.
 List, count, stream or read the [attention queue](/getting-started/operate/): readable paused
 runs that need an answer or inspection, stalled running runs, and observable provider usage- and rate-limit waits.
 Batch reads report unreadable stored rows and affected paused parents through `degraded` warnings, described below.
-Branch on `kind`: `attention` accepts answers, `usage_limit`
+Branch on `kind`: `ask` accepts answers, `usage_limit`
 continues automatically after reset, and `unreadable` needs inspection. `stalled` is a node of
 a running run whose open `calls` made no progress since `quietSince`; it takes no answer, and
 [`workflow end-turn`](#workflow-end-turn) ends the turn and discards its unfinished work.

@@ -15,7 +15,7 @@ afterEach(() => {
 /** An open ask on `key`, recommending its first option. */
 function ask(ref: string, key: string, options: ItemAsk['options'] = OPTIONS): ItemAsk {
   return {
-    kind: 'attention',
+    kind: 'ask',
     ref,
     project: { key: 'acme/web', codebaseId: 'web', name: 'web' },
     item: { id: `id-${key}`, projectKey: 'acme/web', key },
