@@ -134,7 +134,7 @@ run (including a container write-back), it carries `resumeCommand`: run that
 
 
 
-A `wait: attention` pause (`kind: "attention"`) is answered in the `form` it reports,
+A `wait: attention` pause (an `ask` item in `workflow attention`, `attention.kind: "attention"` on the run) is answered in the `form` it reports,
 with the `options` ids it lists:
 
 ```bash

@@ -428,7 +428,7 @@ export function describeAttentionConformance(getHarness: () => WorkflowStoreHarn
 
       const byId = new Map(items.map(item => [item.run.id, item]));
       expect(byId.get(a.id)).toMatchObject({
-        kind: 'attention',
+        kind: 'ask',
         ref: `${a.id}:ask-${a.id}`,
         project: registered,
         revision: 1,
@@ -459,7 +459,7 @@ export function describeAttentionConformance(getHarness: () => WorkflowStoreHarn
         index: 2,
       });
       expect(byId.get(unlabeled.id)).toMatchObject({
-        kind: 'attention',
+        kind: 'ask',
         ref: `${unlabeled.id}:ask-${unlabeled.id}`,
         run: { node: 'ask', occurrence: `ask-${unlabeled.id}` },
         pausedAt: '2026-01-01T00:06:00.000Z',

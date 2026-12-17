@@ -42,7 +42,7 @@ Each item names the run, its workflow, its project, how long it has waited, the 
 
 | Kind | What it is | What to do |
 |---|---|---|
-| `attention` | A `wait: attention` node asked a question | `answer --ref` in its form |
+| `ask` | A `wait: attention` node or an approval asked a question, or a completed run left an ask on its item | `answer --ref` in its form |
 
 | `usage_limit` | A node hit a provider usage limit, or a rate limit that outlasted its retries; `provider` names whose, `credential` which credential ran out | Nothing: it retries at `resetAt` by itself. To end the wait sooner, set a default with usage left through the operation `switchWith` names (`credentialUse`); the run goes again at the next wake pass, on the new default, with no `resume`. When `credential` is the provider's own login (`source: 'native'`), store a named credential with usage left first (`archon ai key set` or `archon ai login`, with `--name`): a default names only a stored credential, and the item's text says so. Raising the limit and running `resume` also works. A resumed run keeps the provider it started with |
 | `stalled` | A node of a running run whose open tool calls or background work made no progress for `workflows.toolCallAttentionMs` (30 minutes by default) | It takes no answer. Stop the one process an open call names, so the node continues with its work; or end the turn with `archon workflow end-turn --run <run-id>`, which discards the turn's unfinished work; or keep waiting. Archon never ends the turn by itself |
@@ -218,7 +218,7 @@ An answer command exits non-zero when the answer is refused, including with `--j
 
 To keep two handlers from working the same item at all, each [claims](/reference/cli/#workflow-claim) an item before reading its evidence: `archon workflow claim --ref <ref> --as <handler> --json`. The item then carries `claim` in every list, read and feed batch, and another operator's answer is refused `claim_held` until the lease ends (15 minutes by default) or the holder runs `archon workflow release`. A handler skips an item whose `claim` names someone else. Claiming is optional: an item nobody holds takes anyone's answer.
 
-A handler can also classify instead of answer. A cheap classifier lists the `kind: attention` items with no `class` label, asks a small model for a typed class, urgency and whether an agent can answer, and writes the result back:
+A handler can also classify instead of answer. A cheap classifier lists the `kind: ask` items with no `class` label, asks a small model for a typed class, urgency and whether an agent can answer, and writes the result back:
 
 ```bash
 archon workflow label --ref <ref> \
@@ -231,7 +231,7 @@ The write merges: a key it sets replaces that key, a key it unsets is removed, a
 
 Everything above is also JSON, for scripts and agents. The list, the single read, the stream and `workflow wait` share the run projection for readable runs. An unreadable stored descendant is an exception: a batch can omit its blocked parent, while a single read or `workflow wait` can fail.
 
-An ask a completed run left on its item is listed as an `attention` item with no `run`: its `askedIn` names the run that left it, its options carry a `cost`, and it carries a `context` and any `artifacts`. An ask with no recommendation carries `noRecommendation` instead when its stage said why it recommends none, and the text output prints it as `no recommendation: <reason>`. Answer or withdraw it by its `ref`. A question an operator has claimed carries `claim: { by, leaseEnds }`: the holder (`{ declared }`, the install operator's name for an operator that gave none, or `{ userId }`) and when the lease ends. It lapses at `leaseEnds` with nothing acting, and the field is then absent. The web console shows these asks on its **Needs you** pages, one row per item, which opens to answer them by `ref`.
+An ask a completed run left on its item is listed as an `ask` item with no `run`: its `askedIn` names the run that left it, its options carry a `cost`, and it carries a `context` and any `artifacts`. An ask with no recommendation carries `noRecommendation` instead when its stage said why it recommends none, and the text output prints it as `no recommendation: <reason>`. Answer or withdraw it by its `ref`. A question an operator has claimed carries `claim: { by, leaseEnds }`: the holder (`{ declared }`, the install operator's name for an operator that gave none, or `{ userId }`) and when the lease ends. It lapses at `leaseEnds` with nothing acting, and the field is then absent. The web console shows these asks on its **Needs you** pages, one row per item, which opens to answer them by `ref`.
 
 Over HTTP the list also returns `answerRefusals`: each listed `ref` the caller may not answer, with the reason, by the one rule the answer route enforces: a kind that takes no answer first, then the permission of the run behind it, then another operator's claim. A `ref` absent from it is one the caller may answer.
 
@@ -273,7 +273,7 @@ With explicit chat scope (`--chat-project-id <id>`), CLI list, count and watch u
 
 ```json
 {
-  "kind": "attention",
+  "kind": "ask",
   "ref": "7c1e…:e0f4…",
   "project": { "key": "acme/web", "codebaseId": "c41f…", "name": "acme/web" },
   "priority": false,
@@ -302,7 +302,7 @@ With explicit chat scope (`--chat-project-id <id>`), CLI list, count and watch u
 
 - **`kind`** is one of the kinds above. A `usage_limit` item carries `resetAt` and `provider`, the provider whose limit was hit, read from the waiting node's failure record: the provider that node was bound to, or for a loop group the provider of the body failure it forwarded. A composed fan-out node is bound to none, and no record says which descendant's limit it forwarded, so its item has no `provider`; it is also absent when the record names none. `credential` names the credential that provider spent, `{vendor, source: 'archon', name}` for a stored one or `{vendor, source: 'native'}` for the provider's own login, never a value; `switchWith` is `{operation: 'credentialUse', vendor}`, the operation that sets that vendor's default. Both are absent when the failure record names no credential, as one written before Archon recorded it does. Its `run` has a `node` and no `occurrence`. An `unreadable` item carries `reason` and `detail`; it also covers these structural failures in a parent's sub-run tree: a sub-run with no row, or a tree that revisits a run or exceeds 500 runs.
 - **`ref`** is the item's identity: it names this item and no other, and changes when the run moves to another pause. Treat it as opaque.
-- **`run`** is the paused run that holds the item: its `id`, `workflow` and the fields below. Every item a workflow pauses for has one. The field is optional on an `attention` item, so read it as `item.run?.id`: an item that no paused run holds has no `run`, and its `ref` is all that names it.
+- **`run`** is the paused run that holds the item: its `id`, `workflow` and the fields below. Every item a workflow pauses for has one. The field is optional on an `ask` item, so read it as `item.run?.id`: an item that no paused run holds has no `run`, and its `ref` is all that names it.
 - **`item`** is `{ id, projectKey, key }` when the run was started for an item (`--item`), or for a `workflow:` sub-run, when its top-level run was; absent otherwise.
 - **`priority`** is true when that item has [priority](/reference/cli/#item), its own or from an item it is `part_of`, and false otherwise, including when there is no item. Text output marks such an item `priority` at the end of its heading. Setting or clearing priority commits no run event, so `--watch` reads it again each time it catches up and sends the item again when it changed.
 - **`run.occurrence`** identifies an answerable pause; the item's `ref` already carries it. If a refusal does not name the current ref, read the item again before retrying.
@@ -370,7 +370,7 @@ Every JSON line carries `needs`, which says what the line asks of you:
 
 | `needs` | Meaning | Lines |
 |---|---|---|
-| `answer` | Someone has to answer | `attention` for an attention wait |
+| `answer` | Someone has to answer | `attention` whose item is an `ask` |
 | `look` | Someone has to look, and the action is run control | `attention` for any other kind, such as a `stalled` run, a `stopped` item or a `run_failed` run; a failed `terminal`; `owner_lost`; `degraded`; `error` |
 | `nothing` | Nobody has to act | every other line, including `resolved` and `unmatched`: a closed ask leaves nothing to do |
 

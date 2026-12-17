@@ -62,7 +62,7 @@ const question = (message: string, detail: AttentionItemDetail): string =>
  * the occurrence the reader saw.
  */
 function pauseLines(
-  item: Extract<RunAttentionQueueItem, { kind: 'attention' }>,
+  item: Extract<RunAttentionQueueItem, { kind: 'ask' }>,
   detail: AttentionItemDetail
 ): string[] {
   return [
@@ -76,7 +76,7 @@ function pauseLines(
 function itemBody(item: RunAttentionQueueItem, detail: AttentionItemDetail): string[] {
   const { run } = item;
   switch (item.kind) {
-    case 'attention':
+    case 'ask':
       return pauseLines(item, detail);
     case 'usage_limit':
       return [
@@ -146,7 +146,7 @@ function headingLine(item: AttentionQueueItem): string {
 
 /** What the heading of an item no run holds calls it, and the event its time is of. */
 const withoutRunHeading: Record<AttentionQueueItemWithoutRun['kind'], [string, string]> = {
-  attention: ['open ask', 'opened'],
+  ask: ['open ask', 'opened'],
   overdue_wait: ['overdue wait', 'opened'],
   stopped: ['stopped', 'ended'],
   run_failed: ['run failed', 'ended'],
@@ -173,8 +173,7 @@ function headLines(item: AttentionQueueItem): string[] {
   const labels = Object.entries(item.labels);
   if (labels.length > 0)
     lines.push(`    labels: ${labels.map(([key, value]) => `${key}=${value}`).join(', ')}`);
-  if (item.kind === 'attention' && item.claim !== undefined)
-    lines.push(`    ${claimText(item.claim)}`);
+  if (item.kind === 'ask' && item.claim !== undefined) lines.push(`    ${claimText(item.claim)}`);
   return lines;
 }
 

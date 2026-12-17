@@ -106,7 +106,7 @@ export function describeSqlItemAskConformance(makeHarness: () => Promise<Harness
       const items = await openAskItems(harness.store);
       expect(items).toHaveLength(2);
       expect(items[0]).toMatchObject({
-        kind: 'attention',
+        kind: 'ask',
         form: 'select',
         other: true,
         message: 'Keep the flag?',

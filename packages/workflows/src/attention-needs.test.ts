@@ -35,7 +35,7 @@ test('every line type has a needs, and each level shows its lines and the close 
     parentRunId: null,
     item: {
       ...item,
-      kind: 'attention',
+      kind: 'ask',
       ref: 'r:o',
       run: { ...held, occurrence: 'o' },
       message: 'Go?',

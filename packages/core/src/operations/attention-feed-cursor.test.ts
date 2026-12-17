@@ -13,7 +13,7 @@ import {
 /** An ask a completed run left, as the queue lists it. */
 function ask(ref: string, runId: string, labels: Record<string, string> = {}): AttentionQueueItem {
   return {
-    kind: 'attention',
+    kind: 'ask',
     ref,
     project: null,
     priority: false,

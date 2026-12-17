@@ -362,7 +362,7 @@ test('independent questions survive separate hosts over the store and apply seco
     expect(JSON.parse(read.output).item).toEqual(item);
   }
   const answer = async (item: typeof first, choose: string) => {
-    if (item.kind !== 'attention') throw new Error('Expected attention');
+    if (item.kind !== 'ask') throw new Error('Expected attention');
     const answered = await workflow(f, ['answer'], { ref: item.ref, choose: [choose] });
     expect(answered, answered.output + answered.error).toMatchObject({ code: 0 });
     // An answer only records; the resume continues the sub-run.

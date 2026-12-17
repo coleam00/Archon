@@ -81,7 +81,7 @@ export function childBlockLines(block: {
 
 /** Text on one line, so one fact stays one line of the block. */
 
-type Ask = Extract<AttentionQueueItem, { kind: 'attention' }>;
+type Ask = Extract<AttentionQueueItem, { kind: 'ask' }>;
 /** The queue item of one kind. */
 type ItemOf<Kind extends AttentionQueueItem['kind']> = Extract<AttentionQueueItem, { kind: Kind }>;
 
@@ -637,7 +637,7 @@ export function attentionItemWithoutRunLines(item: ItemWithoutRun): string[] {
       return unreadTriggerFilesLines(item);
     case 'container_leaked':
       return containerLeakedLines(item);
-    case 'attention':
+    case 'ask':
       return refItemLines(item);
   }
 }

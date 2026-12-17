@@ -161,7 +161,7 @@ export function attentionConformance(host: ConformanceHost): void {
       expect(await call('attentionGet', { ref })).toEqual({
         ok: true,
         result: {
-          item: expect.objectContaining({ ref, kind: 'attention', message: ASK.question }),
+          item: expect.objectContaining({ ref, kind: 'ask', message: ASK.question }),
         },
       });
       expect(await call('attentionAnswer', { ref, choose: ['keep'] })).toEqual({
@@ -241,7 +241,7 @@ export function attentionConformance(host: ConformanceHost): void {
       const ref = await pauseAtWait(runId, 'first');
       expect(await call('attentionGet', { ref })).toEqual({
         ok: true,
-        result: { item: expect.objectContaining({ ref, kind: 'attention' }) },
+        result: { item: expect.objectContaining({ ref, kind: 'ask' }) },
       });
       expect(await call('attentionAnswer', { ref, recommended: true })).toEqual(
         refused('answer_invalid')
@@ -259,7 +259,7 @@ export function attentionConformance(host: ConformanceHost): void {
           ref,
           answered: 'run',
           action: 'answer',
-          item: expect.objectContaining({ ref, kind: 'attention' }),
+          item: expect.objectContaining({ ref, kind: 'ask' }),
           runId,
           continues: true,
         },
@@ -280,7 +280,7 @@ export function attentionConformance(host: ConformanceHost): void {
           ref,
           answered: 'run',
           action: 'answer',
-          item: expect.objectContaining({ ref, kind: 'attention' }),
+          item: expect.objectContaining({ ref, kind: 'ask' }),
           runId,
           continues: false,
           resumeCommand: `archon workflow resume --run ${runId}`,

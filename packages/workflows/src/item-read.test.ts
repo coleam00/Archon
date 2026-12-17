@@ -483,8 +483,8 @@ describe('reading an item', () => {
     // The children's questions are the item's, under their own run ids, oldest first; the
     // unrelated one is not.
     expect(read?.questions.map(question => [question.kind, heldRunOf(question)?.id])).toEqual([
-      ['attention', 'sibling'],
-      ['attention', 'child'],
+      ['ask', 'sibling'],
+      ['ask', 'child'],
     ]);
     expect(read?.answers).toEqual([
       {

@@ -118,7 +118,7 @@ export async function askQueueItem(
         ? projectRef(item.projectKey, null)
         : null;
   return {
-    kind: 'attention',
+    kind: 'ask',
     ref: askItemRef(ask.id),
     project,
     ...(item === null ? {} : { item }),
