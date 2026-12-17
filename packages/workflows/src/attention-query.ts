@@ -129,16 +129,22 @@ export function matchesAttentionLabels(
 }
 
 /**
- * True when an item is in the query's scope and carries its labels. An install's own items
- * (`no_waker`, `unread_trigger_files`) are in every scope: they are about no one project.
+ * The install's own kinds, in every scope: they are about no one project. A host's failed
+ * drain holds starts of any project on that host.
  */
+const INSTALL_KINDS: ReadonlySet<AttentionQueueItem['kind']> = new Set([
+  'no_waker',
+  'unread_trigger_files',
+  'drain_failed',
+]);
+
+/** True when an item is in the query's scope and carries its labels. */
 export function inQuery(
   item: Pick<AttentionQueueItem, 'project' | 'labels'> & { kind?: AttentionQueueItem['kind'] },
   query: AttentionQueueQuery
 ): boolean {
   return (
-    (item.kind === 'no_waker' ||
-      item.kind === 'unread_trigger_files' ||
+    ((item.kind !== undefined && INSTALL_KINDS.has(item.kind)) ||
       isInAttentionScope(item.project, query.scope)) &&
     matchesAttentionLabels(item, query.labels)
   );

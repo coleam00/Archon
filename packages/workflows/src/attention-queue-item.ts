@@ -433,6 +433,40 @@ const undrainedStartItemSchema = z
       'A queued start on a host no drain of this install covers. It waits until that host drains, or until the operator drains that host on the machine (on the CLI: `archon trigger drain --host`).',
   });
 
+/** A start waiting on a host: a binding start not yet prepared, or a queued request. */
+const drainFailedStartSchema = z.discriminatedUnion('kind', [
+  z.object({
+    kind: z.literal('trigger'),
+    receiptId: z.string(),
+    bindingId: z.string(),
+    workflow: z.string().nullable(),
+  }),
+  z.object({ kind: z.literal('queued'), requestId: z.string(), resource: z.string() }),
+]);
+
+const drainFailedItemSchema = z
+  .object({
+    kind: z.literal('drain_failed'),
+    ...itemBase,
+    /**
+     * A host whose last drain failed (`recordHostDrain`). `starts` are the starts waiting on
+     * it, at least one: binding starts not yet prepared (what a run end on a replaced engine
+     * leaves) and queued requests. They wait for the next drain or wake pass. `cause` is the
+     * failure as the drain reported it; one that fails every drain until a start is acted on
+     * names that action (a queued request whose launch does not read names its withdrawal).
+     * `drainWith` drains the host again once the cause is fixed. `pausedAt` is when the host
+     * started failing.
+     */
+    host: z.object({ hostId: z.string(), cause: z.string(), failedAt: z.string().datetime() }),
+    starts: z.array(drainFailedStartSchema).min(1),
+    drainWith: z.string(),
+  })
+  .meta({
+    id: 'AttentionQueueDrainFailedItem',
+    description:
+      'A host whose last drain failed while starts wait on it, shown in every scope. Unlike `undrained_start`, this host is drained: its starts wait for the next drain. Its cause names the failure and, when it fails every drain until a start is acted on, that action (such as withdrawing a queued start whose launch does not read); once that is done, the operator drains the host again (on the CLI: `archon trigger drain --host`). It takes no answer and closes once a drain of the host does not fail or nothing waits there. Nothing marks a start failed for it.',
+  });
+
 const usageLimitedStartItemSchema = z
   .object({
     kind: z.literal('usage_limited_start'),
@@ -537,6 +571,7 @@ const attentionQueueItemKinds = z.discriminatedUnion('kind', [
   preparationLostItemSchema,
   unreadableStartItemSchema,
   undrainedStartItemSchema,
+  drainFailedItemSchema,
   usageLimitedStartItemSchema,
   noWakerItemSchema,
   unreadTriggerFilesItemSchema,
@@ -564,6 +599,7 @@ export const attentionQueueItemVariants = {
   preparation_lost: preparationLostItemSchema,
   unreadable_start: unreadableStartItemSchema,
   undrained_start: undrainedStartItemSchema,
+  drain_failed: drainFailedItemSchema,
   usage_limited_start: usageLimitedStartItemSchema,
   no_waker: noWakerItemSchema,
   unread_trigger_files: unreadTriggerFilesItemSchema,

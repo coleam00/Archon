@@ -87,6 +87,13 @@ export function undrainedStartRef(requestId: string): string {
   return `${UNDRAINED_START_REF_PREFIX}${requestId}`;
 }
 
+const DRAIN_FAILED_REF_PREFIX = 'drain-failed:';
+
+/** The ref of a host's failed drain; nothing reads it back. */
+export function drainFailedRef(hostId: string): string {
+  return `${DRAIN_FAILED_REF_PREFIX}${hostId}`;
+}
+
 const USAGE_LIMITED_START_REF_PREFIX = 'usage-limited-start:';
 
 /** The ref of a queued start a provider's usage limit holds; nothing reads it back. */
@@ -122,6 +129,7 @@ export function isItemWithoutRunRef(ref: string): boolean {
       ref.length > USAGE_LIMITED_START_REF_PREFIX.length) ||
     (ref.startsWith(CONTAINER_LEAKED_REF_PREFIX) &&
       ref.length > CONTAINER_LEAKED_REF_PREFIX.length) ||
+    (ref.startsWith(DRAIN_FAILED_REF_PREFIX) && ref.length > DRAIN_FAILED_REF_PREFIX.length) ||
     ref === NO_WAKER_REF ||
     ref === UNREAD_TRIGGER_FILES_REF
   );

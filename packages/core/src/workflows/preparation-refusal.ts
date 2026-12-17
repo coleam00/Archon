@@ -84,7 +84,7 @@ export function preparationRefusal(error: unknown, stage: PreparationStage) {
 export const PROBLEM_MAX_LENGTH = 2000;
 
 /** `text` masked, then cut to its first {@link PROBLEM_MAX_LENGTH} characters, saying so. */
-function storedProblem(text: string): string {
+export function storedProblem(text: string): string {
   // Mask before the cut, so a secret the cut splits cannot survive in part.
   const masked = redactCredentialText(text);
   if (masked.length <= PROBLEM_MAX_LENGTH) return masked;

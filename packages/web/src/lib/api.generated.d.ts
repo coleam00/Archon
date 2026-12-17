@@ -11158,6 +11158,7 @@ export interface components {
       | components['schemas']['AttentionQueuePreparationLostItem']
       | components['schemas']['AttentionQueueUnreadableStartItem']
       | components['schemas']['AttentionQueueUndrainedStartItem']
+      | components['schemas']['AttentionQueueDrainFailedItem']
       | components['schemas']['AttentionQueueUsageLimitedStartItem']
       | components['schemas']['AttentionQueueNoWakerItem']
       | components['schemas']['AttentionQueueUnreadTriggerFilesItem']
@@ -11834,6 +11835,55 @@ export interface components {
         blockerRunId: string | null;
       };
     };
+    /** @description A host whose last drain failed while starts wait on it, shown in every scope. Unlike `undrained_start`, this host is drained: its starts wait for the next drain. Its cause names the failure and, when it fails every drain until a start is acted on, that action (such as withdrawing a queued start whose launch does not read); once that is done, the operator drains the host again (on the CLI: `archon trigger drain --host`). It takes no answer and closes once a drain of the host does not fail or nothing waits there. Nothing marks a start failed for it. */
+    AttentionQueueDrainFailedItem: {
+      /**
+       * @description discriminator enum property added by openapi-typescript
+       * @enum {string}
+       */
+      kind: 'drain_failed';
+      ref: string;
+      project: {
+        key: string;
+        codebaseId: string | null;
+        name: string;
+      } | null;
+      item?: {
+        id: string;
+        projectKey: string;
+        key: string;
+        title?: string | null;
+      };
+      priority: boolean;
+      revision: number;
+      labels: {
+        [key: string]: string;
+      };
+      /** Format: date-time */
+      pausedAt: string | null;
+      host: {
+        hostId: string;
+        cause: string;
+        /** Format: date-time */
+        failedAt: string;
+      };
+      starts: (
+        | {
+            /** @enum {string} */
+            kind: 'trigger';
+            receiptId: string;
+            bindingId: string;
+            workflow: string | null;
+          }
+        | {
+            /** @enum {string} */
+            kind: 'queued';
+            requestId: string;
+            resource: string;
+          }
+      )[];
+      drainWith: string;
+    };
     /** @description A queued start a provider's usage limit holds. The first drain after `resetAt` decides it again. */
     AttentionQueueUsageLimitedStartItem: {
       /**
@@ -12088,6 +12138,7 @@ export interface components {
             | components['schemas']['AttentionQueuePreparationLostItem']
             | components['schemas']['AttentionQueueUnreadableStartItem']
             | components['schemas']['AttentionQueueUndrainedStartItem']
+            | components['schemas']['AttentionQueueDrainFailedItem']
             | components['schemas']['AttentionQueueUsageLimitedStartItem']
             | components['schemas']['AttentionQueueNoWakerItem']
             | components['schemas']['AttentionQueueUnreadTriggerFilesItem']

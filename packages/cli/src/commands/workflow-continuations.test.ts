@@ -1520,7 +1520,10 @@ test('a pass drains the install hosts without waiting for a resumed run to finis
   drain.mockImplementation(realDrain);
   const drainingHost = {
     ...host,
-    deps: { store: { getWorkflowRun: getRun, listHolds: drained } },
+    // The held pass records that the host's drain did not fail.
+    deps: {
+      store: { getWorkflowRun: getRun, listHolds: drained, recordHostDrain: async () => undefined },
+    },
   } as unknown as typeof host;
   let finish: (result: { success: true; workflowRunId: string }) => void = () => undefined;
   resume.mockImplementationOnce(async () => ({
