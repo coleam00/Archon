@@ -70,6 +70,7 @@ test('a write through another handle wakes the attention feed at once, after one
   };
   const queue = attentionQueueSource(counted, {
     findLatestByCodebaseAndWorkingPath: async () => null,
+    listActive: async () => [],
   });
   const deps = { queue, runTargets: { codebases: createWorkflowHostStore().codebases } };
   const feed = (input: Record<string, unknown>) =>
