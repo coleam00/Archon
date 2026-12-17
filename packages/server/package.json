@@ -167,6 +167,9 @@
       "src/auth/config.test.ts"
     ],
     [
+      "src/bind-host.test.ts"
+    ],
+    [
       "src/auth/instance.test.ts"
     ],
     [
