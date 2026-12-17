@@ -1,7 +1,7 @@
 /**
  * The install's public base URL (`ARCHON_PUBLIC_URL`): the only owner of the address a
- * remote client uses to reach this install. `/mcp` is `<base>/mcp`, web login's origin is
- * its origin, and console links, OAuth issuers and resources, and Events callbacks derive
+ * remote client uses to reach this install. `/mcp` is `<base>/mcp`, web login trusts its
+ * origin, and console links, OAuth issuers and resources, and Events callbacks derive
  * from it. `ARCHON_BASE_PATH` is a path prefix only and owns no host.
  *
  * Unset means the install has no public address. Nothing guesses one: a

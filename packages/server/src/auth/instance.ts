@@ -69,10 +69,18 @@ function buildAuth(env: NodeJS.ProcessEnv) {
   // isWebAuthEnabled guarantees both are present; locals avoid `!` assertions.
   const connectionString = env.DATABASE_URL ?? '';
   const secret = env.BETTER_AUTH_SECRET ?? '';
-  const trustedOrigins = (env.BETTER_AUTH_TRUSTED_ORIGINS ?? '')
-    .split(',')
-    .map(s => s.trim())
-    .filter(Boolean);
+  // The public URL's origin is trusted, not made Better Auth's baseURL: a fixed https
+  // baseURL would refuse a browser on localhost or the LAN and set Secure cookies that an
+  // http page drops. baseURL stays inferred from each request, as for an install without
+  // a public URL. startServer has already refused a bad ARCHON_PUBLIC_URL.
+  const publicOrigin = publicUrl(env)?.origin;
+  const trustedOrigins = [
+    ...(publicOrigin ? [publicOrigin] : []),
+    ...(env.BETTER_AUTH_TRUSTED_ORIGINS ?? '')
+      .split(',')
+      .map(s => s.trim())
+      .filter(Boolean),
+  ];
 
   // The allowlist is static for this install — parse it once at construction
   // rather than on every signup.
@@ -80,7 +88,6 @@ function buildAuth(env: NodeJS.ProcessEnv) {
   // Safe default: with no allowlist and no explicit open-signup flag, signup is
   // OFF (login only) rather than silently open on a reachable URL.
   const signupDisabled = getSignupMode(env) === 'disabled';
-  const publicOrigin = publicUrl(env)?.origin;
 
   // Dedicated small pool; Better Auth requires a real pg.Pool. Retained at module
   // scope so closeAuth() can end it on shutdown.
@@ -89,12 +96,6 @@ function buildAuth(env: NodeJS.ProcessEnv) {
   return betterAuth({
     database: authPool,
     secret,
-    // The install's public origin when ARCHON_PUBLIC_URL is set; otherwise Better
-    // Auth infers it from the request. The origin, never the base: Better Auth
-    // takes a path in baseURL as its own route prefix, while the proxy strips
-    // ARCHON_BASE_PATH, so routes stay at /api/auth. startServer has already
-    // refused a bad value; getAuth would only turn the throw into null.
-    ...(publicOrigin ? { baseURL: publicOrigin } : {}),
     ...(trustedOrigins.length ? { trustedOrigins } : {}),
     // requireEmailVerification defaults false → simple flow, no email sender.
     // disableSignUp closes self-serve registration when the posture is

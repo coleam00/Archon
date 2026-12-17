@@ -26,8 +26,8 @@ ARCHON_PUBLIC_URL=https://archon.example.com
 ARCHON_PUBLIC_URL=https://example.com/tools/archon
 ```
 
-The MCP server is then at `<ARCHON_PUBLIC_URL>/mcp`. The same URL is web login's origin and
-the base of the console links chat messages carry. OAuth and webhook Events, when they land,
+The MCP server is then at `<ARCHON_PUBLIC_URL>/mcp`. Web login trusts the URL's origin, and
+console links in chat messages start with it. OAuth and webhook Events, when they land,
 take their issuer, resource and callback addresses from it too.
 
 `archon serve` refuses to start when the value is not an `https` URL (`http` is accepted only
@@ -35,9 +35,9 @@ on a loopback host such as `localhost`), or when it carries a username, password
 fragment. Unset means the install has no public address: local clients keep working, and
 chat messages carry no console link.
 
-Setting it fixes web login's origin. If you also log in from another origin, for example
-`http://localhost:3090` on the server itself, add that origin to
-`BETTER_AUTH_TRUSTED_ORIGINS`.
+Web login keeps working from any address it worked from before: a browser on the public URL is
+trusted through it, and one on `localhost` or a LAN address is checked against the address it
+reached, as without the variable.
 
 ## Keep the URL stable
 

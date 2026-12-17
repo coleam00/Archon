@@ -8,7 +8,6 @@ interface SignupUser {
 interface AuthOptions {
   database: unknown;
   secret: string;
-  baseURL?: string;
   trustedOrigins?: string[];
   emailAndPassword: { enabled: boolean; disableSignUp: boolean };
   user: { modelName: string };
@@ -124,19 +123,17 @@ describe('getAuth', (): void => {
     expect(poolOptions).toEqual({ connectionString: DATABASE_URL, max: 5 });
     expect(capturedOptions).toMatchObject({
       secret: SECRET,
-      baseURL: 'https://archon.example.test',
-      trustedOrigins: ['https://one.example.test', 'https://two.example.test'],
+      trustedOrigins: [
+        'https://archon.example.test',
+        'https://one.example.test',
+        'https://two.example.test',
+      ],
       emailAndPassword: { enabled: true, disableSignUp: false },
       user: { modelName: 'remote_agent_auth_user' },
       session: { modelName: 'remote_agent_auth_session' },
       account: { modelName: 'remote_agent_auth_account' },
       verification: { modelName: 'remote_agent_auth_verification' },
     });
-  });
-
-  test('without a public URL, Better Auth infers its origin from the request', (): void => {
-    getAuth(enabledEnv({}));
-    expect(capturedOptions).not.toHaveProperty('baseURL');
   });
 });
 
