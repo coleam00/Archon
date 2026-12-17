@@ -15,7 +15,7 @@ import {
 import type { WorkflowOperations } from '@archon/core/operations/workflow-operations';
 import * as workflowDb from '@archon/core/db/workflows';
 import { getAuth, getMcpOAuth, installHasDistinctUsers, verifyMcpAccessToken } from '../auth';
-import { MCP_OAUTH_SCOPES, MCP_OAUTH_TOKEN_PREFIX } from '../auth/mcp-oauth';
+import { MCP_OAUTH_TOKEN_PREFIX, mcpScopeFor, mcpScopesCover } from '../auth/mcp-oauth';
 // Imported from the pure config module rather than the barrel: route tests mock
 // '../auth', and the header name must stay the real implementation under them.
 import { webAuthHeaderName } from '../auth/config';
@@ -96,7 +96,14 @@ type BearerKind = 'operator' | 'oauth';
 type BearerLookup =
   | { kind: 'none' }
   | { kind: 'operator'; declared: string }
-  | { kind: 'oauth'; userId: User['id']; clientId: string; scopes: readonly string[] }
+  | {
+      kind: 'oauth';
+      userId: User['id'];
+      clientId: string;
+      scopes: readonly string[];
+      /** The resource the token is for: `/mcp`'s. */
+      resource: string;
+    }
   | { kind: 'refused'; token: BearerKind }
   | { kind: 'failed'; token: BearerKind; error: Error };
 
@@ -158,9 +165,8 @@ async function lookUpOperatorToken(token: string): Promise<BearerLookup> {
 /**
  * An OAuth access token acts as the person who consented, mapped to the canonical user as a web
  * session is. The provider decides whether it is active; this adds what `/mcp` requires of it:
- * its resource, and every scope the server advertises. That full-scope check is fail-closed
- * until per-operation scopes and step-up (issue 7944) replace it, so a narrower token is
- * refused rather than over-honoured.
+ * its resource, and an operator scope, so it covers at least the reads. Which tools it may call
+ * beyond that is each tool's own check (`mcp/mcp-route.ts`).
  */
 async function lookUpOAuthToken(token: string): Promise<BearerLookup> {
   const oauth = getMcpOAuth();
@@ -173,9 +179,15 @@ async function lookUpOAuthToken(token: string): Promise<BearerLookup> {
   const audience = typeof claims.aud === 'string' ? [claims.aud] : (claims.aud ?? []);
   if (!audience.includes(oauth.resource)) return refused;
   const scopes = typeof claims.scope === 'string' ? claims.scope.split(' ') : [];
-  if (!MCP_OAUTH_SCOPES.every(scope => scopes.includes(scope))) return refused;
+  if (!mcpScopesCover(scopes, mcpScopeFor(true))) return refused;
   const user = await routeWriters.findOrCreateWebUser(claims.sub);
-  return { kind: 'oauth', userId: user.id, clientId: claims.client_id, scopes };
+  return {
+    kind: 'oauth',
+    userId: user.id,
+    clientId: claims.client_id,
+    scopes,
+    resource: oauth.resource,
+  };
 }
 
 const BEARER_NAME = {
@@ -184,7 +196,8 @@ const BEARER_NAME = {
 } as const satisfies Record<BearerKind, string>;
 const BEARER_REFUSED: Record<BearerKind, string> = {
   operator: `This operator token is unknown or revoked. An admin creates one with operatorTokenCreate (on the CLI: \`archon ${operatorDeclarations.operatorTokenCreate.cli.command.join(' ')} --name <name>\`).`,
-  oauth: `This OAuth access token is expired, revoked, for another resource, or lacks the ${MCP_OAUTH_SCOPES.join(' and ')} scopes; sign in again from your MCP client.`,
+  oauth:
+    'This OAuth access token is expired, revoked, for another resource, or holds no operator scope; sign in again from your MCP client.',
 };
 
 /**

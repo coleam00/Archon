@@ -16,6 +16,8 @@ import {
   createMcpHandler,
   McpServer,
   type AuthInfo,
+  type RequestId,
+  type ScopeChallengeHandler,
   type StandardSchemaWithJSON,
 } from '@modelcontextprotocol/server';
 import type { OperatorDeps } from '@archon/core/operations/operator-operations';
@@ -25,6 +27,12 @@ import { ATTENTION_SKILL_NAME, attentionSkillTree } from '@archon/core/operation
 import { appVersion } from '../app-version';
 import { getLog } from '../server-log';
 import { bearerOf, resolveRunActor } from '../routes/api-request-auth';
+import {
+  MCP_OAUTH_SCOPES,
+  type McpOAuthScope,
+  mcpScopeFor,
+  mcpScopesCover,
+} from '../auth/mcp-oauth';
 import {
   callMcpTool,
   callOperate,
@@ -76,47 +84,108 @@ const MCP_INSTRUCTIONS = [
   'The archon-attention skill, listed in resources/list, says what each kind of item is and whether it takes an answer. Each operation the operate tools run has a reference named after it, such as references/operations/runCancel.md, with who may use it and its input schema; read it before you call the operation.',
 ].join('\n\n');
 
-/** Register one tool whose input the operation itself parses. */
+/** A call the SDK refused for scope, recorded so the route can answer it on both channels. */
+type StepUps = WeakMap<AuthInfo, { id: RequestId; description: string }>;
+
+/**
+ * The scope check for a tool whose operation needs `needed`. A refusal is recorded in `stepUps`
+ * under the request's auth info, and the SDK answers it with its 403 `insufficient_scope`.
+ */
+function scopeChallenge(needed: McpOAuthScope, stepUps: StepUps): ScopeChallengeHandler {
+  // RFC 6750's error-description grammar: printable ASCII without `"` or `\`; the SDK throws otherwise.
+  const description = `This call needs ${needed}; sign in again from your MCP client to grant it.`;
+  return ({ request, authInfo }) => {
+    // The route always hands the SDK auth info; none means no caller to challenge.
+    if (authInfo === undefined || mcpScopesCover(authInfo.scopes, needed)) return undefined;
+    stepUps.set(authInfo, { id: request.id, description });
+    return { scopes: [needed], errorDescription: description };
+  };
+}
+
+/**
+ * Register one tool whose input the operation itself parses. `readOnlyHint` is no hint here: it
+ * is the operator table's `readOnly` for the tool's operations, and it picks the scope.
+ */
 function registerTool(
   server: McpServer,
   name: string,
   { inputSchema, ...definition }: McpToolDefinition,
+  stepUps: StepUps,
   call: (input: ToolInput) => Promise<OperationToolReply>
 ): void {
   server.registerTool(
     name,
-    { ...definition, inputSchema: publishedOnly(inputSchema) },
+    {
+      ...definition,
+      inputSchema: publishedOnly(inputSchema),
+      scopeChallenge: scopeChallenge(mcpScopeFor(definition.annotations.readOnlyHint), stepUps),
+    },
     async input => toolResult(await call(input))
   );
 }
 
 /** The server one request gets: the tool set and the skill, acting as `actor`. */
-async function mcpServer(deps: OperatorDeps, actor: RunActor): Promise<McpServer> {
+async function mcpServer(
+  deps: OperatorDeps,
+  actor: RunActor,
+  stepUps: StepUps
+): Promise<McpServer> {
   const server = new McpServer(
     { name: 'archon', version: appVersion },
     { instructions: MCP_INSTRUCTIONS }
   );
   for (const [name, tool] of Object.entries(MCP_OPERATION_TOOLS))
-    registerTool(server, name, mcpToolDefinition(tool), input =>
+    registerTool(server, name, mcpToolDefinition(tool), stepUps, input =>
       callMcpTool(tool, deps, input, actor)
     );
   for (const [name, tool] of Object.entries(OPERATE_TOOLS))
-    registerTool(server, name, tool.definition, input => callOperate(tool, deps, input, actor));
+    registerTool(server, name, tool.definition, stepUps, input =>
+      callOperate(tool, deps, input, actor)
+    );
+  // Skill resources and tools/list are reads, which every honoured token covers.
   (await mcpSkill()).attach(server);
   return server;
 }
 
+/**
+ * The SDK's 403 for a refused call, with its body made the call's tool result carrying the same
+ * challenge in `_meta["mcp/www_authenticate"]`, the channel ChatGPT and Codex read. The status
+ * and the `WWW-Authenticate` header are the SDK's own, so both channels hold one string.
+ */
+function stepUpResponse(sdk: Response, stepUp: { id: RequestId; description: string }): Response {
+  const challenge = sdk.headers.get('WWW-Authenticate');
+  if (sdk.status !== 403 || challenge === null)
+    throw new Error(
+      `The MCP SDK answered a scope challenge with ${String(sdk.status)}, not a 403 challenge.`
+    );
+  const headers = new Headers(sdk.headers);
+  headers.set('Content-Type', 'application/json');
+  headers.delete('Content-Length');
+  const body = {
+    jsonrpc: '2.0',
+    id: stepUp.id,
+    result: {
+      content: [{ type: 'text', text: stepUp.description }],
+      isError: true,
+      _meta: { 'mcp/www_authenticate': [challenge] },
+    },
+  };
+  return new Response(JSON.stringify(body), { status: 403, headers });
+}
+
 /** Mount `/mcp` on `app`, after the API gate, over the operator `deps`. */
 export function registerMcpRoute(app: OpenAPIHono, deps: OperatorDeps): void {
-  // Who each request acts as, keyed by the auth info the route hands the SDK, which passes it
-  // to the factory untouched. Nothing outlives the request.
+  // Who each request acts as, and the call it was refused for scope, keyed by the auth info the
+  // route hands the SDK, which passes it to the factory and the scope check untouched. Nothing
+  // outlives the request.
   const actors = new WeakMap<AuthInfo, RunActor>();
+  const stepUps: StepUps = new WeakMap();
   const handler = createMcpHandler(
     ({ authInfo }) => {
       const actor = authInfo === undefined ? undefined : actors.get(authInfo);
       if (actor === undefined)
         throw new Error('An MCP request reached its server without an actor.');
-      return mcpServer(deps, actor);
+      return mcpServer(deps, actor, stepUps);
     },
     {
       legacy: 'stateless',
@@ -139,15 +208,24 @@ export function registerMcpRoute(app: OpenAPIHono, deps: OperatorDeps): void {
     let authInfo: AuthInfo;
     switch (bearer.kind) {
       case 'operator':
-        authInfo = { token: '', clientId: bearer.declared, scopes: [] };
+        // An operator token holds every scope, so the same per-tool check never refuses it.
+        authInfo = { token: '', clientId: bearer.declared, scopes: [...MCP_OAUTH_SCOPES] };
         break;
       case 'oauth':
-        authInfo = { token: '', clientId: bearer.clientId, scopes: [...bearer.scopes] };
+        authInfo = {
+          token: '',
+          clientId: bearer.clientId,
+          scopes: [...bearer.scopes],
+          // The SDK's step-up challenge names this resource's RFC 9728 metadata, as the 401 does.
+          resource: new URL(bearer.resource),
+        };
         break;
       default:
         throw new Error('/mcp was reached without a live bearer token; the API gate answers that.');
     }
     actors.set(authInfo, await resolveRunActor(c));
-    return handler.fetch(c.req.raw, { authInfo });
+    const response = await handler.fetch(c.req.raw, { authInfo });
+    const stepUp = stepUps.get(authInfo);
+    return stepUp === undefined ? response : stepUpResponse(response, stepUp);
   });
 }

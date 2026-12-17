@@ -228,8 +228,12 @@ A hosted MCP client that signs in through
 (`archon_at_…`) that acts on `/mcp` as the person who signed in and allowed it, with that
 person's user id and role, never as the operator:
 
-- It is valid only for `<ARCHON_PUBLIC_URL>/mcp`, and only with both `operator:read` and
-  `operator:write`; a token for another resource or with fewer scopes is refused with 401.
+- It is valid only for `<ARCHON_PUBLIC_URL>/mcp`; a token for another resource, or with neither
+  operator scope, is refused with 401.
+- Its scopes bound what it may call: `operator:read` only the operations that change nothing,
+  `operator:write` every operation. A call beyond the token's scopes never runs; it gets a 403
+  `insufficient_scope` step-up challenge, so a person can grant a client the power to watch
+  without the power to act.
 - It is no identity on `/api`: there the request is its session or proxy header, or nobody.
 - Archon stores access and refresh tokens only as hashes and never logs them. The client gets
   them once, from the token endpoint.

@@ -1092,12 +1092,17 @@ conversations, messages and credentials, answers 401 to a token: sign in for tho
 (`Authorization: Bearer archon_at_…`) on an install that offers
 [OAuth sign-in](/guides/mcp-connector/#oauth-sign-in-for-hosted-clients-in-progress). An OAuth
 token acts as the person who signed in and granted it, with their role; it must be for
-`<ARCHON_PUBLIC_URL>/mcp` and carry both `operator:read` and `operator:write`. A request without
-a token, including a signed-in or proxy-identified user's, is refused with **401**: with OAuth
-sign-in on, its `WWW-Authenticate` names the protected-resource metadata
-(`resource_metadata`) and the `operator:read operator:write` scopes; otherwise it is `Bearer`. An unknown,
-revoked or expired token, or an OAuth token for another resource or with fewer scopes, gets
-`WWW-Authenticate: Bearer error="invalid_token"`.
+`<ARCHON_PUBLIC_URL>/mcp`. Each tool needs the scope its operations call for: `operator:read`
+for one that changes nothing, `operator:write` for the rest (`operator:write` also covers reads).
+A call that needs a scope the token lacks gets **403** with
+`WWW-Authenticate: Bearer error="insufficient_scope"` naming the scope and the
+`resource_metadata`, and a JSON-RPC tool result (`isError: true`) whose
+`_meta["mcp/www_authenticate"]` holds the same challenge. An operator token may call every tool.
+A request without a token, including a signed-in or proxy-identified user's, is refused with
+**401**: with OAuth sign-in on, its `WWW-Authenticate` names the protected-resource metadata
+(`resource_metadata`) and the `operator:read` scope; otherwise it is `Bearer`. An unknown,
+revoked or expired token, or an OAuth token for another resource or with neither operator scope,
+gets `WWW-Authenticate: Bearer error="invalid_token"`.
 `operate_read` runs every operator operation that changes nothing, and `operate_write` every
 other one, except `operatorTokenCreate` and the operations with a tool of their own (the
 attention tools and `whoami`). `attention_wait` waits at most 30 seconds, its default. Neither

@@ -97,8 +97,14 @@ The client sends the person to Archon's login page, then to a consent page that 
 client and says what it may do. Once they allow it, the client gets an access token
 (`archon_at_…`) and a refresh token (`archon_rt_…`). Archon stores both only as hashes, and
 they are valid only for `<public URL>/mcp`. A call with the access token acts as that person,
-with their role, and `whoami` answers their user id. The token must carry both `operator:read`
-and `operator:write`; a token with fewer scopes is refused until per-operation scopes arrive.
+with their role, and `whoami` answers their user id. What the token may call depends on its
+scopes: `operator:read` covers every operation that changes nothing, and `operator:write` every
+other one, reads included. The consent page lists the scopes the client asks for. A call that
+needs a scope the token lacks is refused with **403** and
+`WWW-Authenticate: Bearer error="insufficient_scope", scope="operator:write", ...`; the tool
+result carries the same challenge in `_meta["mcp/www_authenticate"]`, where ChatGPT and Codex
+read it. The client then asks the person to grant the wider scope. A token with neither scope is
+refused.
 Every refresh issues a new refresh token, and the old one is refused. Signing out of the web
 console ends the access token; the client's refresh token gets it a new one. An OAuth token is
 accepted only on `/mcp`, never on `/api`.
