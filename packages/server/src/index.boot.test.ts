@@ -1456,3 +1456,24 @@ test('a chat host stop error preserves diagnostics and still stops the web adapt
     logSpy.mockRestore();
   }
 });
+
+describe('server bind address', () => {
+  test('with HOST unset and no web login, the server listens on loopback and says so', async () => {
+    delete process.env.HOST;
+    const serveSpy = stubServe();
+    const infoSpy = spyOn(logger, 'info');
+    try {
+      const { startServer } = await import('./index');
+      await startServer({ port: 12345, skipPlatformAdapters: true });
+      expect(serveSpy.mock.calls[0]?.[0]).toMatchObject({ hostname: '127.0.0.1' });
+      expect(infoSpy).toHaveBeenCalledWith(
+        { port: 12345, hostname: '127.0.0.1', reachableFrom: 'this-machine', reason: 'default' },
+        'server_listening'
+      );
+    } finally {
+      infoSpy.mockRestore();
+      serveSpy.mockRestore();
+      process.env.HOST = '127.0.0.1';
+    }
+  });
+});

@@ -15,7 +15,7 @@ You can use your own reverse proxy if it satisfies the contract below. Caddy is 
 
 Forward to Archon's **configured app port** (`PORT`), preserving the request path. Docker defaults to **3000**; local development defaults to **3090** (worktrees may allocate another port). See [Start the server](/deployment/local/#start-the-server). Serve the UI and API at the same public origin.
 
-Keep the upstream private so clients cannot bypass the proxy. For a proxy on the same host, use `HOST=127.0.0.1`. A container proxy needs a reachable container interface, but the app's host port must not be exposed publicly. The base Compose file publishes the app port on every interface; in `docker-compose.override.yml`, replace that mapping with a loopback-only one:
+Keep the upstream private so clients cannot bypass the proxy. Without Web authentication, Archon binds `127.0.0.1` unless `HOST` is set, so a proxy on the same host needs nothing. With Web authentication the default is `0.0.0.0`: set `HOST=127.0.0.1` for a proxy on the same host. A proxy on another machine, or a browser on the Windows host reaching Archon inside WSL2, needs `HOST=0.0.0.0`; keep the port reachable only from the proxy. The Docker image sets `HOST=0.0.0.0`. A container proxy needs a reachable container interface, but the app's host port must not be exposed publicly. The base Compose file publishes the app port on every interface; in `docker-compose.override.yml`, replace that mapping with a loopback-only one:
 
 ```yaml
 services:
