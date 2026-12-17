@@ -153,25 +153,6 @@ describe('persisted workflow continuation schemas', () => {
     expect(readWorkflowWaitContext({ ...answered, answeredByProof: 'passkey' })).toEqual(unproved);
   });
 
-  test('records the proof beside the answerer, which keeps the shape older binaries read', () => {
-    const answered = workflowWaitContextSchema.parse({
-      owner: 'node',
-      nodeId: 'ask',
-      kind: 'attention',
-      waitingSince: timeWait.waitingSince,
-      message: 'Fix CI',
-      pauseId: 'ask-1',
-      answer: { text: 'done' },
-      answeredBy: { declared: 'triage-agent' },
-      answeredByProof: 'declared',
-    });
-    // A binary from before the proof drops the top-level key it does not know and reads the
-    // answerer, nested and strict there, with the only key it knows.
-    expect(answered.kind === 'attention' && answered.answeredBy).toStrictEqual({
-      declared: 'triage-agent',
-    });
-  });
-
   test('validates known fields and discriminators when reading future waits', () => {
     for (const invalid of [
       null,

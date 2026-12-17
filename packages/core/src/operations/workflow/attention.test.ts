@@ -186,7 +186,23 @@ describe('answering an attention wait', () => {
     expect(await storedWait(id)).toMatchObject({
       answeredVia: 'cli',
       answeredBy: { declared: 'triage-agent' },
+      answeredByProof: 'declared',
     });
+  });
+
+  test('an answer by an operator a token named records that the token proved the name', async () => {
+    await setup();
+    const id = await paused('select');
+    const tokenActor = { kind: 'operator', declared: 'factory-agent', proof: 'token' } as const;
+    await operations.answerWorkflow(id, { choose: ['a'] }, tokenActor, cli);
+    expect(await storedWait(id)).toMatchObject({
+      answeredBy: { declared: 'factory-agent' },
+      answeredByProof: 'token',
+    });
+    const answered = (await store.listWorkflowEvents(id)).find(
+      event => event.event_type === 'wait_answered'
+    );
+    expect(answered?.data).toMatchObject({ byProof: 'token' });
   });
 
   test('an answer given from inside a run records that run and node, and only a run the store knows', async () => {
