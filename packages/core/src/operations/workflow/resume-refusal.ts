@@ -24,10 +24,12 @@ import { RunLiveOwnerAlreadyOwnedError } from '../../services/run-live-owner';
  * `not_resumable`: the run's status or record cannot continue. `restartCommand` is set when
  *   the refusal is final and the message ends with the command that starts the run again.
  * `awaiting_answer`: the run is paused at an attention wait that needs an answer.
- * `live_owner`: the process that executes the run answers on this host.
+ * `live_owner`: a process on this host holds the run's live-owner endpoint: it executes the
+ *   run, or it paused or stopped the run and has not exited yet, or it is another resume of
+ *   the run starting. Nothing tells those apart, so this resume did not continue the run.
  * `owner_unreachable`: nobody here can tell whether the owner is gone: it is recorded on
  *   another host or user, or its endpoint did not answer in time.
- * `already_continuing`: another process claimed the run first and is executing it.
+ * `already_continuing`: this resume lost the store's claim to a run that is now `running`.
  * `resource_busy`: the run's resource is full; `state` says what the run stays as.
  * `item_held`: another run of the same workflow holds the run's item.
  * `checkout_held`: another run took the run's checkout after it failed.
@@ -102,7 +104,13 @@ export function resumeRefusalOf(error: unknown): ResumeRefusal | undefined {
           lostClaim: { runId: error.runId, status: error.currentStatus },
         };
   }
-  if (error instanceof RunLiveOwnerAlreadyOwnedError) return alreadyContinuing(error.runId);
+  // The endpoint is held, but its holder may be an owner that paused the run and is exiting:
+  // only a claim lost to a `running` row proves another process is executing it.
+  if (error instanceof RunLiveOwnerAlreadyOwnedError)
+    return {
+      kind: 'live_owner',
+      message: `Run ${error.runId} was not continued: another process on this host still holds it. It may be pausing or exiting, or starting the run itself. If the run stays paused once that process has exited, resume it again.`,
+    };
   if (error instanceof WorkflowResourceBusyError)
     return {
       kind: 'resource_busy',
@@ -142,7 +150,7 @@ export function resumeRefusalOf(error: unknown): ResumeRefusal | undefined {
   return undefined;
 }
 
-/** The refusal for a run another process claimed first and is executing. */
+/** The refusal for a run whose claim another process won: the row is `running`. */
 export function alreadyContinuing(runId: string): ResumeRefusal {
   return {
     kind: 'already_continuing',

@@ -320,7 +320,8 @@ test('a stale candidate never restarts or tears down another execution', async (
   await fixture(async f => {
     const candidate = await f.paused();
     const admitted = await f.store.resumeWorkflowRun(candidate.id);
-    await f.command(candidate);
+    // A first attempt reports the lost claim, so the resume's launcher hears it.
+    await expect(f.command(candidate)).rejects.toThrow('already continuing in another process');
     expect(f.resume).not.toHaveBeenCalled();
     expect(f.destroy).not.toHaveBeenCalled();
     expect(f.suspend).not.toHaveBeenCalled();
@@ -331,14 +332,14 @@ test('a stale candidate never restarts or tears down another execution', async (
   });
 });
 
-test('a live-owner collision stops untouched and permits ordinary retry', async () => {
+test('a live-owner collision fails untouched and permits ordinary retry', async () => {
   await fixture(async f => {
     const candidate = await f.paused();
     const owner = await startRunLiveOwner(candidate.id);
     try {
       const result = await captureCommand({}, () => f.command(candidate));
-      expect(result.status).toBe(0);
-      expect(result.output).toContain('already continuing in another process');
+      expect(result.status).not.toBe(0);
+      expect(result.output).toContain(`Run ${candidate.id} was not continued`);
       const untouched = await f.store.getWorkflowRun(candidate.id);
       expect(untouched?.status).toBe('paused');
       expect(untouched?.metadata).toEqual(candidate.metadata);

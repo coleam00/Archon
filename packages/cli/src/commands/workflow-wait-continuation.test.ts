@@ -8,26 +8,22 @@ import { WorkflowNotResumableError, WorkflowResourceBusyError } from '@archon/wo
 import { supersedingRefusal, pendingDurableWait } from './workflow-wait-continuation';
 
 describe('supersedingRefusal', () => {
-  it('recognizes a lease collision, directly or as a cause', () => {
-    const collision = new RunLiveOwnerAlreadyOwnedError('run-1', '/run.sock');
-    expect(supersedingRefusal(collision)?.kind).toBe('already_continuing');
+  it("counts a collision on the loop's own run, directly or as a cause, and no other run's", () => {
+    const collision = new RunLiveOwnerAlreadyOwnedError('run-wait', '/run.sock');
+    expect(supersedingRefusal(collision, 'run-wait')?.kind).toBe('live_owner');
     expect(
-      supersedingRefusal(new Error('Cannot resume workflow', { cause: collision }))?.kind
-    ).toBe('already_continuing');
+      supersedingRefusal(new Error('Cannot resume workflow', { cause: collision }), 'run-wait')
+        ?.kind
+    ).toBe('live_owner');
+    expect(supersedingRefusal(collision, 'run-other')).toBeUndefined();
   });
 
-  it.each(['running', 'cancelled', 'failed', 'completed'] as const)(
-    'only treats refused admission as superseded when the run is running (%s)',
-    status => {
-      expect(
-        supersedingRefusal(
-          new Error('Cannot resume workflow', {
-            cause: new WorkflowNotResumableError('run', status),
-          })
-        ) !== undefined
-      ).toBe(status === 'running');
-    }
-  );
+  it('counts a claim lost to a running row', () => {
+    const lost = new Error('Cannot resume workflow', {
+      cause: new WorkflowNotResumableError('run-wait', 'running'),
+    });
+    expect(supersedingRefusal(lost, 'run-wait')?.kind).toBe('already_continuing');
+  });
 
   it.each(['cancelled', 'failed', 'completed'] as const)(
     "treats a lost claim on the loop's own wait as superseded at any status (%s)",
@@ -46,18 +42,41 @@ describe("executeResumedRun — a lost claim on the loop's own wait", () => {
   // poll seeing the signal and its own claim: the claim's compare-and-swap loses to
   // `completed`. That is the same moved row the poll stops on, so the owner must stop
   // cleanly too (#6051).
+  //
+  // A first attempt is the operator's own resume: a held endpoint there may belong to an owner
+  // that paused the run and is exiting, so it fails and the launcher hears the refusal (#7638).
   it.each([
     [
       'stops cleanly when the run was completed',
       new WorkflowNotResumableError('run-wait', 'completed'),
       true,
+      2,
+    ],
+    [
+      'stops cleanly when another process holds the run it let go',
+      new RunLiveOwnerAlreadyOwnedError('run-wait', '/run.sock'),
+      true,
+      2,
     ],
     [
       'still fails on a refusal that left the wait in place',
       new WorkflowResourceBusyError('run-wait', { kind: 'run', id: 'holder' }),
       false,
+      2,
     ],
-  ] as const)('%s', async (_name, refusal, stops) => {
+    [
+      "fails a first attempt whose run's endpoint is held",
+      new RunLiveOwnerAlreadyOwnedError('run-wait', '/run.sock'),
+      false,
+      1,
+    ],
+    [
+      'fails a first attempt that lost its claim, so its launcher hears the refusal',
+      new WorkflowNotResumableError('run-wait', 'running'),
+      false,
+      1,
+    ],
+  ] as const)('%s', async (_name, refusal, stops, attempts) => {
     const discovery = await import('@archon/workflows/workflow-discovery');
     const discover = spyOn(discovery, 'discoverWorkflowsWithConfig').mockResolvedValue({
       workflows: [makeTestWorkflowWithSource({ name: 'plan' }, 'project')],
@@ -115,22 +134,25 @@ describe("executeResumedRun — a lost claim on the loop's own wait", () => {
     };
     host.deps.store.getWorkflowRun = mock(async () => run);
     // The first resume pauses on the wait; the loop's own resume of it is refused.
-    const resume = spyOn(host.engine, 'resume')
-      .mockResolvedValueOnce({
-        runId: run.id,
-        settled: Promise.resolve({
-          success: true,
-          workflowRunId: run.id,
-          paused: true,
-          waitCursor: {
-            kind: 'wait',
-            nodeId: wait.nodeId,
-            resumeAt: wait.resumeAt,
-            pauseId: wait.pauseId,
-          },
-        }),
-      })
-      .mockRejectedValue(refusal);
+    const resume = spyOn(host.engine, 'resume');
+    if (attempts === 1) resume.mockRejectedValue(refusal);
+    else
+      resume
+        .mockResolvedValueOnce({
+          runId: run.id,
+          settled: Promise.resolve({
+            success: true,
+            workflowRunId: run.id,
+            paused: true,
+            waitCursor: {
+              kind: 'wait',
+              nodeId: wait.nodeId,
+              resumeAt: wait.resumeAt,
+              pauseId: wait.pauseId,
+            },
+          }),
+        })
+        .mockRejectedValue(refusal);
     const output = spyOn(console, 'log').mockImplementation(() => {});
     try {
       const owned = executeResumedRun(host, testHome, 'plan', 'go', {
@@ -139,7 +161,7 @@ describe("executeResumedRun — a lost claim on the loop's own wait", () => {
       });
       if (stops) await owned;
       else await expect(owned).rejects.toThrow();
-      expect(resume).toHaveBeenCalledTimes(2);
+      expect(resume).toHaveBeenCalledTimes(attempts);
     } finally {
       resume.mockRestore();
       output.mockRestore();
