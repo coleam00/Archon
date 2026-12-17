@@ -300,7 +300,7 @@ export async function closeRunFailuresBefore(query: Query, ids: readonly string[
  * start anything else caused (a fire, a schedule, a webhook), whatever its delivery id.
  * Throws on an actor that does not parse; a writer lets that fail its transaction.
  */
-function causingRun(stored: unknown): string | undefined {
+export function causingRun(stored: unknown): string | undefined {
   const source = storedActor(stored);
   return source?.source === RUN_ENDED_SOURCE_ACTOR ||
     source?.source === RUN_FAILED_SOURCE_ACTOR ||

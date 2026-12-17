@@ -1104,6 +1104,24 @@ CREATE TABLE IF NOT EXISTS remote_agent_item_end_runs (
   PRIMARY KEY (end_id, run_id)
 );
 
+-- The runs a refused start saw on the items with its key when it was refused, and below their
+-- steps, copied in the write that records the refusal, as an end's are: the refusal still
+-- stops its item until work it did not see starts there (`refusalStanding`). The marker
+-- runs_seen_recorded says the copy was made, since an empty copy is valid. NULL means an
+-- older binary recorded the refusal; it is read by that binary's rule, a step started on the
+-- item after the refusal row was written. run_id has no foreign key, so run cleanup keeps
+-- the row.
+ALTER TABLE remote_agent_start_receipt_bindings ADD COLUMN IF NOT EXISTS runs_seen_recorded BOOLEAN;
+CREATE TABLE IF NOT EXISTS remote_agent_refused_start_runs (
+  receipt_id UUID NOT NULL,
+  binding_id TEXT NOT NULL,
+  run_id TEXT NOT NULL,
+  execution_claim TEXT,
+  PRIMARY KEY (receipt_id, binding_id, run_id),
+  FOREIGN KEY (receipt_id, binding_id)
+    REFERENCES remote_agent_start_receipt_bindings(receipt_id, binding_id) ON DELETE CASCADE
+);
+
 -- The merge of an item's change, as the forge reported it to the caller that recorded it.
 -- An append-only fact beside the item, like a ruling: the primary key on item_id makes it
 -- recorded once, so a second report keeps the first. change is the forge's identity of

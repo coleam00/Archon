@@ -862,6 +862,17 @@ export class SqliteAdapter implements IDatabase {
         PRIMARY KEY (receipt_id, binding_id)
       );
 
+      -- The runs a refused start saw on its item; see migrations/000_combined.sql.
+      CREATE TABLE IF NOT EXISTS remote_agent_refused_start_runs (
+        receipt_id TEXT NOT NULL,
+        binding_id TEXT NOT NULL,
+        run_id TEXT NOT NULL,
+        execution_claim TEXT,
+        PRIMARY KEY (receipt_id, binding_id, run_id),
+        FOREIGN KEY (receipt_id, binding_id)
+          REFERENCES remote_agent_start_receipt_bindings(receipt_id, binding_id) ON DELETE CASCADE
+      );
+
       CREATE TABLE IF NOT EXISTS remote_agent_resource_slots (
         resource_key TEXT PRIMARY KEY,
         capacity INTEGER NOT NULL DEFAULT 1 CHECK (capacity >= 1),

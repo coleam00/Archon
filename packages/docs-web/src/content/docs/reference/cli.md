@@ -2090,11 +2090,13 @@ exists. The rule reads the runs that exist now: deleting runs the end saw
 the item lets the end hold again. Ending the item again records a new end.
 
 While the end holds, the [refused starts](#workflow-attention) (`refused_start`) on the item
-that were refused before it leave attention: those are the ones the end names. The end hides
-them and does not clear them: once a step, start or resume opens the item, any refused start
-that step does not itself clear shows again. A start refused after the end is listed as usual,
-since the end did not see it; ending the item again hides it too. A refused start whose key
-names no item has no end to hide it.
+leave attention, and so does a stop that names one; the end names those that stopped the item
+when it was recorded. The end hides them and does not clear them. The work that opens the item
+usually does: a step or a resume is work those refusals did not see either, and a queued start
+of a step holds them back until its run starts. A step that a sibling binding of the same
+receipt or engine event started opens the end without answering the refusal, so it shows again.
+A start refused while the end holds is hidden too, for the same reason. An end that cannot be
+read hides nothing. A refused start whose key names no item has no end to hide it.
 
 The text output says the item ended, then lists each refused start on it that leaves attention,
 with its ref, workflow and when it was refused, or says there is none. Under `--json` it prints

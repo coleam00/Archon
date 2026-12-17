@@ -428,7 +428,8 @@ async function isItemDone(store: ItemDoneStore, itemId: string | null): Promise<
 /**
  * Whether `run` stops an item whose work goes on elsewhere, so it is not listed. An item that
  * depends on an open item waits for it (`waitsOn`), whatever its stop names, as its standing
- * reads it: only a failure counts ahead of the wait. An item with parts goes on in them, and
+ * reads it: only a failure counts ahead of the wait. A refused start on the item is held by
+ * the same rule (`refusalStanding`), so a stop still naming one never waits here. An item with parts goes on in them, and
  * standing rests it, for a quiet stop (completed or cancelled, naming no refused start, limit
  * or incomplete hand-off); one that names one is still listed there.
  */
@@ -645,24 +646,18 @@ export async function usageLimitedStartItems(
 }
 
 /** The store reads a refused start's queue item needs. */
-export type RefusedStartItemStore = Pick<IWorkflowStore, 'listRefusedStarts' | 'getItemPriority'> &
-  ItemEndStore;
+export type RefusedStartItemStore = Pick<IWorkflowStore, 'listRefusedStarts' | 'getItemPriority'>;
 
 /**
- * The refused starts listed on their own item (`RefusedStart`) that no step on it has answered
- * since, as queue items, for `AttentionQueueSource.itemsWithoutRun`. The store decides which
- * those are; nothing here changes them. Those refused before the end that holds on their item,
- * which that end named (`itemEnd`'s `refusedStarts`), are left out until work opens the item;
- * one refused after it is news the end did not see.
+ * The refused starts listed on their own item (`RefusedStart`) that still stop it, as queue
+ * items, for `AttentionQueueSource.itemsWithoutRun`. The store decides which those are, an end
+ * that holds on the item included; nothing here changes them.
  */
 export async function refusedStartItems(
   store: RefusedStartItemStore
 ): Promise<RefusedStartQueueItem[]> {
-  const holding = holdingEndOn(store);
   const items: RefusedStartQueueItem[] = [];
   for (const start of await store.listRefusedStarts()) {
-    const end = start.item === null ? null : await holding(start.item.id);
-    if (end !== null && Date.parse(start.refusedAt) <= Date.parse(end.at)) continue;
     const { receiptId, bindingId, hostId, workflow, itemKey, refusal, codebase } = start;
     items.push({
       kind: 'refused_start',

@@ -96,11 +96,17 @@ const LINKS_SELECT = linksSelect();
  * (`idx_item_links_active`, `idx_item_links_active_to`), so an item's ended link history
  * costs it nothing.
  */
-export async function listItemLinks(
+export function listItemLinks(itemId: string, filter?: { active: true }): Promise<ItemLinkRead[]> {
+  return readItemLinks(pool.query, itemId, filter);
+}
+
+/** `listItemLinks` through `query`, so a caller's transaction can read it. */
+export async function readItemLinks(
+  query: TransactionQuery,
   itemId: string,
   filter?: { active: true }
 ): Promise<ItemLinkRead[]> {
-  const result = await pool.query<LinkRow>(listItemLinksSql(filter), [itemId]);
+  const result = await query<LinkRow>(listItemLinksSql(filter), [itemId]);
   return result.rows.map(linkRead);
 }
 

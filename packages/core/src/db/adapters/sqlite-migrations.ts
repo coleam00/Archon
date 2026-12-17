@@ -614,6 +614,10 @@ function addReceiptBindingColumns(db: Database): void {
   if (!columns.has('refusal')) {
     db.run('ALTER TABLE remote_agent_start_receipt_bindings ADD COLUMN refusal TEXT');
   }
+  // Set once the refusal's write copied the runs it saw; see migrations/000_combined.sql.
+  if (!columns.has('runs_seen_recorded')) {
+    db.run('ALTER TABLE remote_agent_start_receipt_bindings ADD COLUMN runs_seen_recorded INTEGER');
+  }
   // The start ledger's three reads — the bindings being prepared, the held starts and the
   // refusals — belong to the hold commands and the item readers, and each asks for one preparation
   // status (or `pending` and `failed`) and names no host, so `idx_start_binding_preparation`, which
