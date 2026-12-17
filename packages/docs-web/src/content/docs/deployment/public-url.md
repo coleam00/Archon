@@ -27,8 +27,11 @@ ARCHON_PUBLIC_URL=https://example.com/tools/archon
 ```
 
 The MCP server is then at `<ARCHON_PUBLIC_URL>/mcp`. Web login trusts the URL's origin, and
-console links in chat messages start with it. OAuth and webhook Events, when they land,
-take their issuer, resource and callback addresses from it too.
+console links in chat messages start with it. MCP OAuth sign-in takes its issuer (the URL
+itself) and resource (`<ARCHON_PUBLIC_URL>/mcp`) from it, and webhook Events, when they land,
+take their callback addresses from it too. OAuth needs the URL at the root of its host: under
+a path prefix the install serves no OAuth discovery and `/mcp` takes operator tokens only (see
+[OAuth sign-in for hosted clients](/guides/mcp-connector/#oauth-sign-in-for-hosted-clients-in-progress)).
 
 `archon serve` refuses to start when the value is not an `https` URL (`http` is accepted only
 on a loopback host such as `localhost`), or when it carries a username, password, query or
@@ -88,7 +91,8 @@ or chat console link needs the public address.
 Do not put Cloudflare Access managed OAuth, or any other login or OAuth proxy, in front of
 `/mcp`. The client would then hold the proxy's tokens, not Archon's, and Archon refuses a
 request to `/mcp` without its own [operator token](/reference/api/#operator-tokens). Archon's
-own OAuth, when it lands, answers at the same URL. Let `/mcp` reach Archon unchanged.
+own OAuth sign-in, arriving in parts, answers at the same origin. Let `/mcp` and its
+[OAuth paths](/deployment/reverse-proxy/#upstream-and-route-contract) reach Archon unchanged.
 
 ## Check it
 
