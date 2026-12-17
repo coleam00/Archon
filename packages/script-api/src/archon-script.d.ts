@@ -3373,6 +3373,33 @@ declare module 'archon:script' {
         readonly reason: string;
         readonly fix: string;
       }>;
+    } | {
+      readonly kind: 'container_leaked';
+      readonly ref: string;
+      readonly project: {
+        readonly key: string;
+        readonly codebaseId: string | null;
+        readonly name: string;
+      } | null;
+      readonly item?: {
+        readonly id: string;
+        readonly projectKey: string;
+        readonly key: string;
+        readonly title?: string | null;
+      };
+      readonly priority: boolean;
+      readonly revision: number;
+      readonly labels: Readonly<Record<string, string>>;
+      readonly pausedAt: string | null;
+      readonly leakedBy: {
+        readonly runId: string;
+        readonly workflow: string;
+      } | null;
+      readonly container: {
+        readonly envId: string;
+        readonly name: string | null;
+      };
+      readonly error: string;
     }>;
     readonly answers: ReadonlyArray<{
       readonly kind: 'attention';
@@ -4519,6 +4546,33 @@ declare module 'archon:script' {
           readonly reason: string;
           readonly fix: string;
         }>;
+      } | {
+        readonly kind: 'container_leaked';
+        readonly ref: string;
+        readonly project: {
+          readonly key: string;
+          readonly codebaseId: string | null;
+          readonly name: string;
+        } | null;
+        readonly item?: {
+          readonly id: string;
+          readonly projectKey: string;
+          readonly key: string;
+          readonly title?: string | null;
+        };
+        readonly priority: boolean;
+        readonly revision: number;
+        readonly labels: Readonly<Record<string, string>>;
+        readonly pausedAt: string | null;
+        readonly leakedBy: {
+          readonly runId: string;
+          readonly workflow: string;
+        } | null;
+        readonly container: {
+          readonly envId: string;
+          readonly name: string | null;
+        };
+        readonly error: string;
       }>;
       readonly answers: ReadonlyArray<{
         readonly kind: 'attention';

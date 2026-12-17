@@ -1749,6 +1749,11 @@ itself when it cannot be listed. Each file starts nothing and fails no run; a ru
 may bind, at its completion or when its asks settle, records it on its stop as `handOffIncomplete`, which [`trigger retry --ref`](#trigger) hands
 on once the file reads. It takes no answer and closes once each
 file is fixed or removed ([`trigger check`](#trigger-check) reports the same files).
+`container_leaked` is a managed container an ended container run left behind because its
+removal still failed after the engine's retries: `leakedBy` (the run, null when the container's
+record names none), `container` (`envId`, `name`) and the Docker `error`. The run keeps its own
+status. [`workflow release-container`](#workflow-release-container) retries the removal; it takes
+no answer and closes once the container is removed.
 Read-only.
 
 ```bash
@@ -3401,6 +3406,33 @@ message.
 | `input_invalid` | The input names neither one run nor one item, or its `stalls` are malformed. |
 
 A usage error, such as a positional run id, exits `1`.
+
+### `workflow release-container`
+
+Remove again the managed container of an ended container run whose own teardown failed, as a
+`container_leaked` item in [`workflow attention`](#workflow-attention) names it.
+
+```bash
+archon workflow release-container --run <run-id> [--json]
+```
+
+A container run's container and volume are removed before the run's terminal status is
+written, and a failed removal is retried with backoff first. One that still fails leaves the
+run with its own outcome, a `workflow_cleanup_warning` event on it, and a `container_leaked`
+attention item. This operation retries the removal through the same path abandon uses, and
+a removal that succeeds marks the container's environment destroyed, which closes the item.
+
+It is an operator operation: the CLI, the HTTP API
+([`POST /api/run/release-container`](/reference/api/)) and chat's `runReleaseContainer` tool reach
+the same entry. `--run` takes the run's full id. Only the user who started the run, or an admin,
+may release its container; the CLI acts as the operator. It is refused with `unknown_run`;
+`not_permitted`; `not_ended` while the run is pending, running or paused (its owner removes the
+container when it ends); `no_container` when the run ran in no managed container or it is
+already removed; `not_leaked` when no removal of its container has failed, so the container is
+kept on purpose, such as the overlay of a write-back that never resolved; and `not_released` when
+the removal failed again, which keeps the item open. It acts only on a container whose removal
+already failed, so it never decides on its own to discard an overlay: the engine, abandon,
+cancel or isolation cleanup made that decision when it first tried.
 
 ### `workflow wake`
 

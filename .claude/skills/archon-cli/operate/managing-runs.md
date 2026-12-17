@@ -74,6 +74,7 @@ For reusable alternate setups, prefer a config layer instead of long flag lists
 | Answer an attention wait or an ask by its ref | `archon workflow answer --ref <ref> [--choose <id>... \| --recommended] [--text <t>] [--as <name>] --json` |
 | Withdraw an ask a completed run left (it has no `run`) | `archon workflow withdraw --ref <ref>` |
 | End a stalled turn on a running run, keep the run | `archon workflow end-turn --run <run-id>` (or `--project <p> --item <key>`) |
+| Remove a container an ended run left behind (`container_leaked` in attention) | `archon workflow release-container --run <run-id>` |
 | Pause a running run before its next node (it keeps its slot and item) | `archon workflow pause --run <run-id>` (or `--project <p> --item <key>`) |
 | Stop a running run (its live owner first), or a queued one before it starts | `archon workflow cancel --run <run-id>` (or `--project <p> --item <key>`) |
 | Mark paused/failed/orphaned run cancelled | `archon workflow abandon --run <run-id>` (or `--project <p> --item <key> [--all]`) |

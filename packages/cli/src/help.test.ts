@@ -792,6 +792,10 @@ Commands:
                              Mark a run cancelled, stopping a live owner first, and release its worktrees
                              With --item: the item's pending, running or paused run; refuses when several are
                              A refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }
+  workflow release-container --run <run-id> [--data-file <path|->] [--json]
+                             Remove again an ended container run's managed container that its own teardown left behind,
+                             as a container_leaked attention item names it
+                             A refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }
   workflow cleanup [--days <n>] [--yes] [--data-file <path|->] [--json]
                              List ended runs started more than n days ago (default: 7), and state revisions older than that;
                              with --yes, delete them with their artifacts, logs and frozen sources

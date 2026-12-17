@@ -7,6 +7,8 @@
  * helpers are spelled for the CLI: the CLI prints them under the item's heading, and the server
  * serves them so the Web UI shows the same text and the same next step.
  */
+import { oneLine } from './one-line';
+import { containerLeakedLines } from './container-leaked-item';
 import { formatAge } from '@archon/paths/duration';
 import type { AttentionQueueItem, RunAttentionQueueItem } from './attention-queue';
 import { limitCredentialLabel } from './attention-queue-item';
@@ -78,7 +80,6 @@ export function childBlockLines(block: {
 }
 
 /** Text on one line, so one fact stays one line of the block. */
-const oneLine = (text: string): string => text.split(/\s+/u).join(' ').trim();
 
 type Ask = Extract<AttentionQueueItem, { kind: 'attention' }>;
 /** The queue item of one kind. */
@@ -634,6 +635,8 @@ export function attentionItemWithoutRunLines(item: ItemWithoutRun): string[] {
       return noWakerLines(item);
     case 'unread_trigger_files':
       return unreadTriggerFilesLines(item);
+    case 'container_leaked':
+      return containerLeakedLines(item);
     case 'attention':
       return refItemLines(item);
   }

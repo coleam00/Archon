@@ -92,6 +92,7 @@ test('a binding whose preparer is gone is listed with its recovery, and only the
   const store = createWorkflowStore();
   const source = attentionQueueSource(store, {
     findLatestByCodebaseAndWorkingPath: async () => null,
+    listActive: async () => [],
   });
   const lost = async () =>
     (await listAttentionQueue(source)).filter(
@@ -141,6 +142,7 @@ test('the item read lists a binding being prepared, and stands stopped once its 
   const store = createWorkflowStore();
   const source = attentionQueueSource(store, {
     findLatestByCodebaseAndWorkingPath: async () => null,
+    listActive: async () => [],
   });
   const codebaseId = crypto.randomUUID();
   await getDatabase().query(

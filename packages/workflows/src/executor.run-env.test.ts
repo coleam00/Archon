@@ -826,6 +826,7 @@ describe('credential preflight lifecycle', () => {
       deps: { ...makeDeps(store), getAgentProvider },
       cwd: '/tmp/run-checkout',
       options: {
+        preCreatedRun: makeRun({ status: 'pending' }),
         execContext,
         container: { envId: 'env-x', writeBack: 'approve', backend: containerBackend() },
       },
@@ -969,6 +970,7 @@ describe("the run's repository for its exec nodes", () => {
     const value = await delivered({
       store,
       options: {
+        preCreatedRun: makeRun({ status: 'pending' }),
         execContext: { kind: 'container', containerId: 'cid' },
         container: { envId: 'env-x', writeBack: 'approve', backend: containerBackend() },
       },

@@ -76,7 +76,7 @@ import {
 import { assertWorkflowRequirementsMet } from '@archon/workflows/utils/workflow-requirements';
 import { startConfiguration, startLaunchFields } from './start-configuration';
 import { unsealWorkflowRunConfig } from '../config/run-config';
-import { settleRunContainer } from './run-container';
+import { releaseRunContainer } from '@archon/workflows/container-gate';
 import type { Codebase } from '../schemas/codebase';
 import type { WorkflowHost } from './host-store';
 import { registerRepository } from '../handlers/clone';
@@ -808,7 +808,6 @@ export async function startAdmittedResourceStart(
   });
   let ownedExecutionClaim: string | null | undefined;
   let releaseGuard: (() => void) | undefined;
-  let container: ExecutionLane['container'];
   try {
     const { launch, run } = await loadAdmittedResourceStart(input);
     releaseGuard = input.guardOwnedRun?.({
@@ -817,6 +816,8 @@ export async function startAdmittedResourceStart(
       getExecutionClaim: () => ownedExecutionClaim,
     });
     let submission: WorkflowEngineSubmitInput;
+    // Torn down here only if preparation fails; once submitted, the engine owns teardown.
+    let container: ExecutionLane['container'];
     try {
       submission = await prepareAdmittedResourceSubmission(
         input,
@@ -829,6 +830,7 @@ export async function startAdmittedResourceStart(
         }
       );
     } catch (error) {
+      if (container) await releaseRunContainer(host.deps, run.id, container, 'ending');
       if (error instanceof TerminalStatusWriteError || liveOwner.isStopRequested()) throw error;
       const message = error instanceof Error ? error.message : String(error);
       const { failed } = await requireTerminalStatusWrite(
@@ -844,8 +846,6 @@ export async function startAdmittedResourceStart(
     }
     return await host.engine.submit(submission);
   } finally {
-    // Once the run settled or preparation failed it; a paused run keeps it for `workflow resume`.
-    if (container) await settleRunContainer(host, runId, container);
     releaseGuard?.();
     await liveOwner.close().catch((error: unknown) => {
       log.error({ err: error as Error, runId }, 'resource_start.live_owner_close_failed');

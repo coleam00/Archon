@@ -1,6 +1,7 @@
 /**
- * Container run lifecycle: the lifecycle events, suspend-on-pause, and the engine-level
- * write-back decision that runs after the last node before a container run completes.
+ * Container run lifecycle: the lifecycle events, suspend-on-pause, the engine-level
+ * write-back decision that runs after the last node before a container run completes,
+ * and the teardown of the container when the run ends.
  */
 import { randomUUID } from 'node:crypto';
 import {
@@ -25,6 +26,7 @@ import { attentionNotification } from './nodes/wait/wait';
 import { getWorkflowEventEmitter } from '../event-emitter';
 import { safeSendMessage } from '../platform-messages';
 import { getLog } from './log';
+import { isTerminalRunStatus } from '../schemas/run-status';
 import { spellRunCommand, CLI_WORKFLOW_SURFACE } from '../deps';
 
 /**
@@ -32,7 +34,7 @@ import { spellRunCommand, CLI_WORKFLOW_SURFACE } from '../deps';
  * create/stop/resume/write-back phases surface in all three logging layers.
  */
 function emitContainerLifecycleEvent(
-  deps: WorkflowDeps,
+  deps: Pick<WorkflowDeps, 'store'>,
   runId: string,
   phase: ContainerLifecyclePhase,
   eventType: ContainerLifecycleDbEvent,
@@ -539,4 +541,147 @@ export async function announceContainerRun(
     );
     getLog().warn({ workflowRunId: runId }, 'dag.container_native_mode_gate_bypassable');
   }
+}
+
+/**
+ * H2: a container run has an UNRESOLVED write-back when its overlay diff was raised for
+ * review (`pending_writeback` set) but never applied or discarded (`writeback_resolved !==
+ * true`): a failed or partial apply, or an apply whose outcome is unknown after a crash.
+ * Teardown keeps the container and volume then: the overlay may be the only copy of the
+ * changes.
+ */
+export function hasUnresolvedWriteback(metadata: Record<string, unknown> | undefined): boolean {
+  if (!metadata) return false;
+  return metadata.pending_writeback !== undefined && metadata.writeback_resolved !== true;
+}
+
+/**
+ * How long teardown waits before each retry of a failed removal: cleanup of an ended run's
+ * data, so a timer is safe. A daemon blip or a volume still in use usually clears in seconds.
+ */
+export const CONTAINER_TEARDOWN_RETRY_DELAYS_MS = [1_000, 4_000] as const;
+
+/**
+ * Tear down a container run's container and volume when the run ends. The one decider of
+ * teardown: the executor calls it before each terminal write of the run it executes
+ * (`ending`), and on exit for a run another writer ended (`if-ended`). A preparation that
+ * created a container the engine never received calls it before failing the run.
+ *
+ * It keeps the container when the run is paused (it continues in it), when its write-back
+ * never resolved, or when the run cannot be read (fail closed). `if-ended` also keeps it
+ * while the run is not terminal. A failed removal is retried with backoff; one that still
+ * fails is left recorded on the container's environment, which attention lists as
+ * `container_leaked` until `workflow release-container` or a cleanup removes it, and on the
+ * run as a `workflow_cleanup_warning`. It never throws, so the terminal write still happens
+ * and the run keeps its own outcome.
+ */
+export async function releaseRunContainer(
+  deps: Pick<WorkflowDeps, 'store'>,
+  runId: string,
+  containerCtx: Pick<ContainerRunContext, 'envId' | 'backend'>,
+  ended: 'ending' | 'if-ended'
+): Promise<void> {
+  const { envId, backend } = containerCtx;
+  const run = await deps.store.getWorkflowRun(runId).catch((err: unknown) => {
+    getLog().error({ err, envId, workflowRunId: runId }, 'workflow.teardown_run_lookup_failed');
+    return null;
+  });
+  if (!run || run.status === 'paused') return;
+  if (ended === 'if-ended' && !isTerminalRunStatus(run.status)) return;
+  if (hasUnresolvedWriteback(run.metadata)) {
+    // The write-back failure that left it unresolved already tells the operator it is kept.
+    getLog().warn(
+      { envId, workflowRunId: runId },
+      'workflow.container_preserved_unresolved_writeback'
+    );
+    return;
+  }
+  for (const delayMs of [...CONTAINER_TEARDOWN_RETRY_DELAYS_MS, undefined]) {
+    try {
+      await backend.destroy(envId);
+      emitContainerLifecycleEvent(deps, runId, 'destroyed', 'container_destroyed');
+      return;
+    } catch (err) {
+      getLog().error({ err, envId, workflowRunId: runId }, 'workflow.container_destroy_failed');
+      if (delayMs === undefined) {
+        await recordTeardownWarning(deps, runId, err);
+        return;
+      }
+      await new Promise(resolve => setTimeout(resolve, delayMs));
+    }
+  }
+}
+
+/** The run's record of a removal that failed after its retries, which attention lists too. */
+async function recordTeardownWarning(
+  deps: Pick<WorkflowDeps, 'store'>,
+  runId: string,
+  err: unknown
+): Promise<void> {
+  const warning =
+    `Could not remove the run's isolation container and volume: ${err instanceof Error ? err.message : String(err)}. ` +
+    `Attention lists it as a leaked container; retry the removal with \`${spellRunCommand(CLI_WORKFLOW_SURFACE, 'release-container', runId)}\`.`;
+  await deps.store
+    .createWorkflowEvent({
+      workflow_run_id: runId,
+      event_type: 'workflow_cleanup_warning',
+      step_name: 'container',
+      data: { warnings: [warning] },
+    })
+    .catch((persistError: unknown) => {
+      getLog().error(
+        { err: persistError, workflowRunId: runId },
+        'workflow.container_destroy_warning_persist_failed'
+      );
+    });
+}
+
+/**
+ * The executor's deps for a container run: the run releases its container before each
+ * terminal write of its own row, so a reader that sees the run ended never finds its
+ * container still there, whichever process drained it. Only the three methods that commit
+ * a run's terminal status are wrapped, and only for this run's id: a child run's writes
+ * pass straight through. The executor's exit releases for a run another writer ended (a
+ * cooperative cancel) once its status reads terminal. Both share one release per
+ * execution, so the container is destroyed once.
+ *
+ * A container run always executes a pre-created row (the start drain and resume both pass
+ * one), which is how its id is known before any write that could end it.
+ */
+export function withContainerRelease(
+  deps: WorkflowDeps,
+  container: ContainerRunContext | undefined,
+  runId: string | undefined
+): { deps: WorkflowDeps; releaseContainerIfEnded?: () => Promise<void> } {
+  if (!container) return { deps };
+  if (runId === undefined)
+    throw new Error('A container run must execute a pre-created run row; none was supplied.');
+  let released: Promise<void> | undefined;
+  const release = (ended: 'ending' | 'if-ended'): Promise<void> =>
+    (released ??= releaseRunContainer(deps, runId, container, ended));
+  const ending = async (id: string): Promise<void> => {
+    if (id === runId) await release('ending');
+  };
+  const { store } = deps;
+  return {
+    deps: {
+      ...deps,
+      store: {
+        ...store,
+        completeWorkflowRun: async (...args) => {
+          await ending(args[0]);
+          return store.completeWorkflowRun(...args);
+        },
+        failWorkflowRun: async (...args) => {
+          await ending(args[0]);
+          return store.failWorkflowRun(...args);
+        },
+        cancelWorkflowRun: async (...args) => {
+          await ending(args[0]);
+          return store.cancelWorkflowRun(...args);
+        },
+      },
+    },
+    releaseContainerIfEnded: () => release('if-ended'),
+  };
 }

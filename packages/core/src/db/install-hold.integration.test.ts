@@ -478,7 +478,10 @@ describe('install hold', () => {
           )
         ).rows[0]?.project_key;
         return readItem(
-          attentionQueueSource(store, { findLatestByCodebaseAndWorkingPath: async () => null }),
+          attentionQueueSource(store, {
+            findLatestByCodebaseAndWorkingPath: async () => null,
+            listActive: async () => [],
+          }),
           String(projectKey),
           'issue-1'
         );

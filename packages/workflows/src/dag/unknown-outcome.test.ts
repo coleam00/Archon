@@ -329,6 +329,7 @@ describe('a failure whose outcome is unknown', () => {
       finalize: mock(async () => ({ requiresApproval: false })),
       applyChanges: mock(async () => ({ filesApplied: 0, filesDeleted: 0, warnings: [] })),
       discardChanges: mock(async () => undefined),
+      destroy: mock(async () => undefined),
     };
     spy = failingWithOutcomeUnknown(['write']);
     try {
