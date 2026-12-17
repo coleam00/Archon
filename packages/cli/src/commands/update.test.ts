@@ -83,13 +83,17 @@ const CHOSEN = 'c'.repeat(40);
 // The fake checkout's paths are absolute by the host's rules, as git reports them there.
 const CHECKOUT = resolve('/repo');
 const GIT_DIR = join(CHECKOUT, '.git');
+/** The set id the fake install's hold store gives the first hold an update sets. */
+const OWN_SET_ID = 'set-1';
+/** The withdrawal of the install hold this update set, and of that set only. */
+const WITHDRAW_OWN = ['hold', 'withdraw', '--install', '--set-id', OWN_SET_ID];
 /** A command of the fake source install's CLI, run in its checkout as the update runs it. */
 const inCheckout = (...args: string[]): Command => ({
   argv: ['bun', 'cli', ...args],
   cwd: CHECKOUT,
 });
 /** What a stop that left the code as it was tells the operator to run. */
-const withdrawAndRerun = showOperation([inCheckout('hold', 'withdraw'), inCheckout('update')]);
+const withdrawAndRerun = showOperation([inCheckout(...WITHDRAW_OWN), inCheckout('update')]);
 
 interface Install {
   dirty: string;
@@ -179,6 +183,7 @@ function fakeInstall(overrides: Partial<Install> = {}) {
   const envs: Record<string, Record<string, string> | undefined> = {};
   const calls: string[] = [];
   const setIds = new WeakMap<InstallHold, string>();
+  let sets = 0;
   let clock = Date.parse('2026-12-09T10:00:00.000Z');
   let runReads = 0;
   let head = FROM;
@@ -245,7 +250,9 @@ function fakeInstall(overrides: Partial<Install> = {}) {
           calls.push('setHold');
           if (install.hold !== null) return { hold: install.hold, alreadySet: true };
           install.hold = { setBy: 'updater', setAt: new Date(clock).toISOString() };
-          const setId = crypto.randomUUID();
+          // Numbered, so a hold set again has another id and the first is OWN_SET_ID.
+          sets += 1;
+          const setId = `set-${String(sets)}`;
           setIds.set(install.hold, setId);
           return { hold: install.hold, alreadySet: false, setId };
         },
@@ -528,7 +535,7 @@ describe('archon update on a source install', () => {
       `Fix the failure, then run:\n\n${showOperation(report.recovery?.retry ?? [])}\n\n`
     );
     expect(report.message).toContain(
-      `withdraw the hold this update set:\n\n${showOperation([inCheckout('hold', 'withdraw')])}`
+      `withdraw the hold this update set:\n\n${showOperation([inCheckout(...WITHDRAW_OWN)])}`
     );
   });
 
@@ -1233,7 +1240,7 @@ describe('archon update on a quick-installer install', () => {
       showOperation(report.recovery?.retry ?? [])
     );
     expect(report.message).toContain(
-      `withdraw the hold this update set:\n\n${showOperation([cli('hold', 'withdraw')])}`
+      `withdraw the hold this update set:\n\n${showOperation([cli(...WITHDRAW_OWN)])}`
     );
     const back = printedBlock(
       report.message,
@@ -1622,7 +1629,7 @@ describe('archon update on a Homebrew install', () => {
     expect(calls).not.toContain('withdrawIfSet');
     expect(ran).toEqual([]);
     expect(report.message).toContain(
-      `the hold this update set is still set. Fix the failure, then withdraw the hold and run the update again:\n\n${showOperation([cli('hold', 'withdraw'), cli('update')])}`
+      `the hold this update set is still set. Fix the failure, then withdraw the hold and run the update again:\n\n${showOperation([cli(...WITHDRAW_OWN), cli('update')])}`
     );
   });
 
@@ -1659,7 +1666,7 @@ describe('archon update on a Homebrew install', () => {
       showOperation(report.recovery?.retry ?? [])
     );
     expect(report.message).toContain(
-      `withdraw the hold this update set:\n\n${showOperation([cli('hold', 'withdraw')])}`
+      `withdraw the hold this update set:\n\n${showOperation([cli(...WITHDRAW_OWN)])}`
     );
   });
 
@@ -1679,7 +1686,7 @@ describe('archon update on a Homebrew install', () => {
     expect(printedBlock(second.message, 'To finish it, run:')).toBe(
       showOperation(second.recovery?.retry ?? [])
     );
-    expect(second.message).toContain(showOperation([cli('hold', 'withdraw')]));
+    expect(second.message).toContain(showOperation([cli('hold', 'withdraw', '--install')]));
     expect(install.hold).toBe(held);
     expect(calls).not.toContain('withdrawIfSet');
     expect(calls.filter(call => call === UPGRADE)).toHaveLength(1);
@@ -1693,7 +1700,7 @@ describe('archon update on a Homebrew install', () => {
     expect(install.hold?.setBy).toBe('updater');
     expect(calls).not.toContain('withdrawIfSet');
     expect(ran).toEqual([]);
-    expect(report.message).toContain(showOperation([cli('hold', 'withdraw'), cli('update')]));
+    expect(report.message).toContain(showOperation([cli(...WITHDRAW_OWN), cli('update')]));
   });
 
   it('upgrades a formula revision of the release it runs', async () => {

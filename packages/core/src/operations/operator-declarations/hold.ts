@@ -49,7 +49,7 @@ export const holdDeclarations = declareOperations({
     http: {
       method: 'post',
       summary:
-        'Hold new runs on a project, an item in it, or with install the whole install: every new run on it waits. Keep the setId it returns: holdWithdraw with the same scope and that setId removes only this hold',
+        'Hold new runs on a project, an item in it, or with install the whole install: every new run on it waits. Keep the setId it returns: holdWithdraw with the same scope and that setId removes only this hold. With alreadySet true the hold, and its setId, are whoever set it first: do not withdraw it',
       failure: 'Failed to set the hold',
     },
   },

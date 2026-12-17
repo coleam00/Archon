@@ -73,8 +73,10 @@ projects; never widen what you act on because a name did not match.
 `item` for one item in it). `install: true` holds the whole install, every new run on it: set
 it only when your task says to stop new runs everywhere. Keep the `setId` that `holdSet`
 returns, and withdraw with `holdWithdraw` and that `setId`, so you remove only your own hold.
-A withdrawal without it removes the scope's hold whoever set it; its result then says so with
-`setByOther: true`, and you tell whoever you work for.
+When `holdSet` answers `alreadySet: true`, the scope was already held: the hold and its `setId`
+belong to whoever set it, so do not withdraw it; tell whoever you work for that the hold you
+needed was someone else's. A withdrawal without a `setId` removes the scope's hold whoever set
+it; its result then says so with `setByOther: true`, and you tell whoever you work for.
 
 ## Reading what an item says
 
