@@ -2,24 +2,40 @@ import { generateConversationId } from '../utils/conversation-id';
 import { CLIAdapter } from '../adapters/cli-adapter';
 import { handleMessage } from '@archon/core';
 import type { OperatorDeps } from '@archon/core/operations/operator-operations';
+import type { RunStarted } from '@archon/core/operations/run-start-operation';
+import type { WorkflowHost } from '@archon/core/workflows/host-store';
+import { runStartAnnouncement } from '@archon/core/workflows/run-start-announcement';
+import { followStartedRun } from './workflow-run-follow';
 
 /**
- * Answer one message, then wait for every run it started. A run detaches from the message
- * that starts it, and the process exits when this returns, which would stop the run
- * mid-flight and leave it marked running with no live owner. The agent's operation tools run
- * over `operatorDeps`, the deps the CLI's own operation commands run over. Each call opens a
- * fresh conversation, so a message here never continues a paused run: those are resumed per
- * conversation.
+ * Answer one message, then follow every run it started to its end, as `archon workflow run`
+ * does: the run executes in a detached process, so the command stays only to announce it once
+ * admitted (its id and how to cancel it, as a chat thread is told), print its transcript and
+ * exit with its result. The message's starts and the agent's operation tools
+ * run over `operatorDeps`, the deps the CLI's own operation commands run over, on `host`.
+ * Each call opens a fresh conversation, so a message here never continues a paused run:
+ * those are resumed per conversation. Returns the exit code of the run that ended worst.
  */
-export async function chatCommand(message: string, operatorDeps: OperatorDeps): Promise<void> {
+export async function chatCommand(
+  message: string,
+  host: WorkflowHost,
+  operatorDeps: OperatorDeps,
+  cwd: string
+): Promise<number> {
   const adapter = new CLIAdapter();
   const conversationId = generateConversationId('cli-chat');
-  const detached: Promise<void>[] = [];
+  const started: RunStarted[] = [];
 
   await handleMessage(adapter, conversationId, message, {
     actor: { kind: 'operator' },
     operatorDeps,
-    onRunDetached: ({ settled }) => detached.push(settled),
+    onRunStarted: start => started.push(start),
   });
-  await Promise.all(detached);
+  let code = 0;
+  for (const start of started) {
+    const announce = (runId: string): Promise<void> =>
+      adapter.sendMessage(conversationId, runStartAnnouncement(adapter, start.workflowName, runId));
+    code = Math.max(code, await followStartedRun(host, start, cwd, announce));
+  }
+  return code;
 }

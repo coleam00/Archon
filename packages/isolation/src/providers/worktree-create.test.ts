@@ -5,7 +5,6 @@ import {
   errno,
   execSpy,
   findWorktreeByBranchSpy,
-  getCanonicalRepoPathSpy,
   getCurrentBranchStrictSpy,
   chooseRemoteSpy,
   getGitCheckoutIdentitySpy,
@@ -15,7 +14,6 @@ import {
   issueRequest,
   listWorktreesSpy,
   mockAccess,
-  mockReadFile,
   mockRm,
   prRequest,
   forkHeadPresent,
@@ -43,9 +41,7 @@ import type {
   WorktreeCreateConfig,
   WorktreeSetupInput,
 } from '../types';
-import type { IIsolationStore } from '../store';
 import { classifyIsolationError } from '../errors';
-import { IsolationResolver } from '../resolver';
 import { WorktreeProvider } from './worktree';
 import { refuseUnappliedStartPoint } from './worktree/adopt';
 
@@ -69,22 +65,6 @@ const rejection = async (promise: Promise<unknown>): Promise<Error> => {
   if (!(thrown instanceof Error)) throw new Error('Expected create() to reject with an Error');
   return thrown;
 };
-/** An isolation store whose `create` always fails with `message`. */
-const failingStore = (message: string): IIsolationStore => ({
-  getById: async () => null,
-  findActiveByWorkflow: async () => null,
-  listActive: async () => [],
-  create: async () => {
-    throw new Error(message);
-  },
-  updateStatus: async () => undefined,
-  updateMetadata: async () => undefined,
-  readCheckoutHolder: async () => null,
-  withCheckoutRemoval: async () => {
-    throw new Error('Unexpected worktree removal');
-  },
-  countActiveByCodebase: async () => 0,
-});
 // `.gitmodules` exists; a worktree path exists only between its own add and remove.
 const gitmodulesPresent = (): void => {
   mockAccess.mockImplementation(async (path: unknown) => {
@@ -1429,8 +1409,8 @@ describe('file copying', () => {
   });
 });
 
-describe('infrastructure failures through the resolver', () => {
-  for (const path of ['canonicalization', 'config', 'ancestry']) {
+describe('infrastructure failures during creation', () => {
+  for (const path of ['config', 'ancestry']) {
     test(`${path} preserves its infrastructure cause`, async () => {
       const cause =
         path === 'ancestry'
@@ -1447,10 +1427,6 @@ describe('infrastructure failures through the resolver', () => {
         if (path === 'config') throw cause;
         return { baseBranch: git.toBranchName('main') };
       });
-      if (path === 'canonicalization') {
-        getCanonicalRepoPathSpy.mockImplementation(realGit.getCanonicalRepoPath);
-        mockReadFile.mockRejectedValue(cause);
-      }
       if (path === 'ancestry') {
         syncWorkspaceSpy.mockImplementation(realGit.syncWorkspace);
         execSpy.mockImplementation(async (_cmd: string, args: string[]) => {
@@ -1460,25 +1436,13 @@ describe('infrastructure failures through the resolver', () => {
           return { stdout: '', stderr: '' };
         });
       }
-      const resolver = new IsolationResolver({
-        store: failingStore('must not persist a failed creation'),
-        provider: failing,
-      });
-      const resolution = resolver.resolve({
-        existingEnvId: null,
-        codebase: { id: 'cb-123', defaultCwd: '/workspace/repo', name: 'owner/repo' },
-        hints: { workflowType: 'issue', workflowId: '42' },
-        platformType: 'web',
-      });
+      const error = await rejection(failing.create(issueRequest));
       if (path === 'ancestry') {
-        const error = await rejection(resolution);
         expect(error.cause).toMatchObject({ cause });
         expect(error.message).toContain('original git evidence');
       } else {
-        const result = await resolution;
-        expect(result.status).toBe('blocked');
-        if (result.status !== 'blocked') throw new Error('expected blocked result');
-        expect(result.userMessage).toContain('Permission denied');
+        expect(error.cause).toBe(cause);
+        expect(classifyIsolationError(error)).toContain('Permission denied');
       }
     });
   }

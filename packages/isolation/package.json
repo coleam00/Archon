@@ -25,9 +25,6 @@
   },
   "testGroups": [
     [
-      "src/resolver.test.ts"
-    ],
-    [
       "src/providers/worktree-create.test.ts",
       "src/providers/worktree-destroy.test.ts",
       "src/providers/worktree-naming.test.ts",

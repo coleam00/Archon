@@ -672,13 +672,18 @@ export async function cliOperatorOperation(
   return operatorOperationCommand(host, name, flags, json, forgeTrustedEnv, cwd);
 }
 
-/** The operator deps `archon chat`'s operation tools run over, on a workflow host of their own. */
+/**
+ * The workflow host `archon chat` follows its runs on, and the operator deps its starts and
+ * operation tools run over it. It prepares the starts a message writes, as `workflow run`'s
+ * host does, and hands each admitted run to a detached executor.
+ */
 export async function cliChatOperatorDeps(
   cwd: string,
   forgeTrustedEnv: NodeJS.ProcessEnv
-): Promise<OperatorDeps> {
+): Promise<{ host: WorkflowHost; operatorDeps: OperatorDeps }> {
   const { createCliWorkflowHost } = await import('../utils/workflow-host');
-  return cliOperatorDeps(await createCliWorkflowHost(), cwd, forgeTrustedEnv);
+  const host = await createCliWorkflowHost({ forgeTrustedEnv, preparesOnly: true });
+  return { host, operatorDeps: await cliOperatorDeps(host, cwd, forgeTrustedEnv) };
 }
 
 /**

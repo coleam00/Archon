@@ -550,14 +550,18 @@ export function completedRunWorktreeDeps(
 // Lazy for the same reason as the SQL host's abandon release: the run worktree cleanup
 // loads the isolation provider.
 const sqlCompletedRunWorktree = completedRunWorktreeDeps(async () => {
-  const [cleanup, isolationDb] = await Promise.all([
+  const [cleanup, isolationDb, envUsersDb] = await Promise.all([
     import('../services/cleanup/run-worktree'),
     import('../db/isolation-environments'),
+    import('../db/isolation-env-users'),
   ]);
   return {
     cleanup,
     store: isolationDb.createIsolationStore(),
-    readers: { getCodebase: codebaseDb.getCodebase },
+    readers: {
+      getCodebase: codebaseDb.getCodebase,
+      isConversationCheckout: envUsersDb.isConversationCheckout,
+    },
   };
 });
 

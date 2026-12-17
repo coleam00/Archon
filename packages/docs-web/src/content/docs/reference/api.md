@@ -315,7 +315,7 @@ Returns `{ workflows: [...], recommended: [...], errors?: [...] }`.
 
 | Method | Path | Description |
 |--------|------|-------------|
-| POST | `/api/run/start` | Start a workflow run in a project: `{ workflow, project, item?, message?, inputs?, config?, configFromRun?, model?, branch?, from?, base?, noWorktree?, container?, adopt?, supersedes?, conversation? }`. The start is written as a start receipt that the server's trigger host admits, queues or refuses like any resource start, and the response waits for that drain. 200 with `{ receiptId, workflowName, status, runId, start }`, the result `archon workflow run --workflow --json` prints: `status` is `admitted`, `queued` (behind the runs holding its slot) or `pending` (not prepared yet), and `runId` the run once admitted or queued. Returns **503** and starts nothing when the caller's user [cannot be looked up](#failed-user-lookup). A refusal answers `{ error, refusal: { code, message, ... } }`: **404** for `unknown_project`, `unknown_workflow` (with `receiptId`) or `unknown_run` (`configFromRun` names no run of the project); **403** for `not_permitted`; **409** for `continuation_refused` (the run `adopt` or `supersedes` names cannot be continued) and `refused` (the start was written and preparation or admission refused it; with `receiptId`, `reason` and `refusal?`); **400** for `missing_inputs` (with `receiptId` and `inputs`, the required inputs with no value), `project_ambiguous` and `input_invalid`. See [Start a run](#start-a-run) |
+| POST | `/api/run/start` | Start a workflow run in a project: `{ workflow, project, item?, message?, inputs?, config?, configFromRun?, model?, branch?, from?, base?, noWorktree?, container?, adopt?, supersedes?, conversation?, pullRequest? }`. The start is written as a start receipt that the server's trigger host admits, queues or refuses like any resource start, and the response waits for that drain. 200 with `{ receiptId, workflowName, status, runId, start }`, the result `archon workflow run --workflow --json` prints: `status` is `admitted`, `queued` (behind the runs holding its slot) or `pending` (not prepared yet), and `runId` the run once admitted or queued. Returns **503** and starts nothing when the caller's user [cannot be looked up](#failed-user-lookup). A refusal answers `{ error, refusal: { code, message, ... } }`: **404** for `unknown_project`, `unknown_workflow` (with `receiptId`) or `unknown_run` (`configFromRun` names no run of the project); **403** for `not_permitted`; **409** for `continuation_refused` (the run `adopt` or `supersedes` names cannot be continued) and `refused` (the start was written and preparation or admission refused it; with `receiptId`, `reason` and `refusal?`); **400** for `missing_inputs` (with `receiptId` and `inputs`, the required inputs with no value), `project_ambiguous` and `input_invalid`. See [Start a run](#start-a-run) |
 | GET | `/api/workflows/runs` | List workflow runs |
 | GET | `/api/workflows/runs/{runId}` | Get run details with events (provider events are served by the route below). `run.nodes[]` is the engine's per-node state; a `workflow:` fan-out node also carries `fan_out_outcome`, its [per-slot record and tally](/reference/workflow-language/#a-completed-fan-out-node-is-not-completed-child-work). A loop body node in `nodes[]` holds its latest round; `run.loop_rounds[]` lists every round of each `loop_group` the run entered, with its body nodes' state, timing and output, and is absent for a run with no loop. `run.known_paths[]` names the directories the run's record holds (`worktree`, `run_artifacts`, `artifact_runs`, `workflow_source`), derived per request for display only; a kind is absent when the run does not record that directory. See [node execution records](/reference/node-execution/) for event fields, reporting availability, and cost scope |
 | GET | `/api/workflows/runs/records` | The records of up to 100 runs without their events: `?runId=` repeated once per run. Each record has the run's `status`, `completed_at`, its terminal record's `returns` (absent without one), `node_outcomes` (every node invocation with a completed node's structured output, as `$NODE_OUTCOMES_FILE` lists them), `loop_iterations` (each loop iteration started, its `group`, bound and whether it completed) and `running` (the steps running now, in start order). `?outputKey=` and `?resultKey=`, each repeatable, keep only those top-level fields of each output and of the result. An unknown id is listed under `missing`, a run whose events do not fold under `unreadable`. More than 100 ids returns **400** |
@@ -379,11 +379,18 @@ as a declared input, sent as the file's content.
 `conversation` names an Archon conversation by its record id: the `id` that [creating or
 listing conversations](#create-a-conversation) returns, not the platform id in
 `/api/conversations/{id}` paths. The run is recorded on it and
-streams into it on its platform, as a run started from that chat does: a web chat sees it through
-a hidden worker conversation, with its progress and result in the chat; a chat plugin's thread
-gets it in the thread. A conversation that does not exist, or that the caller cannot reach, is
-refused `not_permitted`. On a platform this server does not host, the run fails with exit
-reason `launch_failed` and says why. Without it the run belongs to no conversation.
+streams into it on its platform, as a run started from that chat does: the chat is told it
+started, a web chat sees it through a hidden worker conversation, with its progress and result
+in the chat, and a chat plugin's thread gets it in the thread. A start that names no checkout
+works in the worktree the conversation is bound to, while it has one, and binds the worktree
+its run gets to the conversation. A conversation that does not exist, or that the caller cannot
+reach, is refused `not_permitted`. On a platform this server does not host, the run fails with
+exit reason `launch_failed` and says why. Without it the run belongs to no conversation.
+
+`pullRequest` (`{ "repo": { "host", "path" }, "number" }`) starts the run in a worktree of its
+own, detached at that pull request's head as its forge reports it when the start is prepared;
+the run records it as `pr_head`. It takes no `branch`, `from`, `base`, `noWorktree`,
+`container` or `adopt`.
 
 The answer names the run once its start was admitted or queued:
 

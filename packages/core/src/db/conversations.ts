@@ -213,21 +213,6 @@ export async function bindConversationCheckout(
   return false;
 }
 
-/**
- * The conversation as it is now, with the checkout it holds for `project`: none when it names
- * another project, so a start never takes a checkout bound for a project it was not made for.
- */
-export async function getConversationCheckoutFor(
-  id: string,
-  project: string
-): Promise<Conversation> {
-  const conversation = await getConversationById(id);
-  if (!conversation) throw new ConversationNotFoundError(id);
-  return conversation.codebase_id === project
-    ? conversation
-    : { ...conversation, cwd: null, isolation_env_id: null };
-}
-
 /** The SET clause for `updates` with `updated_at`, its values numbered from $1. */
 function assignments(
   updates: UpdateConversationInput

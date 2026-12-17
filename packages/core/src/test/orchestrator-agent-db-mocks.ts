@@ -10,12 +10,7 @@ import type * as MessageDb from '../db/messages';
 import type { StoredCredential } from '../db/named-credentials';
 import type { CredentialSelection } from '../credentials/selection';
 import type { ResolvedCredential } from '../credentials/delivery';
-import {
-  makeConversation,
-  makeIsolationEnvironment,
-  makeMessage,
-  type AgentIsolationEnvironment,
-} from './orchestrator-agent-fixtures';
+import { makeMessage } from './orchestrator-agent-fixtures';
 
 export const mockGetOrCreateConversation = mock<typeof ConversationDb.getOrCreateConversation>(() =>
   Promise.resolve({
@@ -40,10 +35,6 @@ export const mockGetCodebaseEnvVars = mock(() => Promise.resolve({}));
 export const mockUpdateConversation = mock<typeof ConversationDb.updateConversation>(() =>
   Promise.resolve()
 );
-// The fixture conversation holds no checkout, so its binding for any project is none.
-export const mockGetConversationCheckoutFor = mock<
-  typeof ConversationDb.getConversationCheckoutFor
->(async id => makeConversation({ id }));
 export const mockBindConversationCheckout = mock<typeof ConversationDb.bindConversationCheckout>(
   () => Promise.resolve(true)
 );
@@ -176,17 +167,6 @@ export const mockAddMessage = mock<typeof MessageDb.addMessage>((conversationId,
 export const mockGetRecentWorkflowResultMessages = mock<
   typeof MessageDb.getRecentWorkflowResultMessages
 >(() => Promise.resolve([]));
-export const mockAdoptionMetadata = mock<
-  typeof import('../db/isolation-environments').updateMetadata
->(async () => {});
-export const mockResumedEnvironment = mock(
-  async (): Promise<ReturnType<typeof makeIsolationEnvironment> | null> => null
-);
-export const mockAdoptedEnvironment = mock(
-  async (): Promise<AgentIsolationEnvironment | null> =>
-    makeIsolationEnvironment({ working_path: '/wt/adopted' })
-);
-
 // The credentials a turn's selection names, one per vendor: a usable credential, or the
 // status a broken one reports. A vendor without one selects `native`.
 type ChosenFixture =
@@ -231,7 +211,6 @@ export const mockRequireUserAiPrefs = mock(
 export const conversationsModuleMock = {
   getOrCreateConversation: mockGetOrCreateConversation,
   getConversationByPlatformId: mockGetConversationByPlatformId,
-  getConversationCheckoutFor: mockGetConversationCheckoutFor,
   selectConversationProject: mockSelectConversationProject,
   detachConversationProject: mockDetachConversationProject,
   updateConversation: mockUpdateConversation,

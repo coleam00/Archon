@@ -532,21 +532,22 @@ export async function findStaleEnvironments(
 }
 
 /**
- * Find an active isolation environment by branch name.
- * Returns the environment row joined with its codebase's default_cwd,
- * or null if no active environment matches.
+ * The active environment on `branchName` in `codebaseId`, whichever workflow type created it,
+ * joined with its codebase's default_cwd; null when none is. A branch is checked out in one
+ * worktree at a time, so the newest active row is the one.
  */
 export async function findActiveByBranchName(
+  codebaseId: string,
   branchName: string
 ): Promise<EnvironmentWithCodebasePath | null> {
   const result = await pool.query<EnvironmentWithCodebasePath>(
     `SELECT e.*, c.default_cwd as codebase_default_cwd, c.name as codebase_name
      FROM remote_agent_isolation_environments e
      JOIN remote_agent_codebases c ON e.codebase_id = c.id
-     WHERE e.branch_name = $1 AND e.status = 'active'
+     WHERE e.codebase_id = $1 AND e.branch_name = $2 AND e.status = 'active'
      ORDER BY e.created_at DESC
      LIMIT 1`,
-    [branchName]
+    [codebaseId, branchName]
   );
   const row = result.rows[0];
   return row ? normalizeEnvironmentWithCodebase(row) : null;
@@ -618,10 +619,7 @@ export async function listActiveContainerEnvironments(): Promise<
   return result.rows.map(normalizeEnvironmentRow);
 }
 
-/**
- * Create an IIsolationStore adapter from the DB query functions.
- * Used by IsolationResolver for dependency injection.
- */
+/** The IIsolationStore over the DB query functions. */
 export function createIsolationStore(): IIsolationStore {
   return {
     getById,

@@ -67,6 +67,11 @@ export interface IWorkflowHostStore {
   };
   isolation: IIsolationStore & {
     listByCodebase(codebaseId: string): Promise<readonly IsolationEnvironmentRow[]>;
+    /** The active environment on `branch` in the codebase, whichever workflow type created it. */
+    findActiveByBranchName(
+      codebaseId: string,
+      branch: string
+    ): Promise<IsolationEnvironmentRow | null>;
     findLatestByCodebaseAndWorkingPath(
       codebaseId: string,
       workingPath: string,
@@ -101,6 +106,7 @@ export interface WorkflowHostRecordsReader {
     | 'listByCodebase'
     | 'findLatestByCodebaseAndWorkingPath'
     | 'findActiveByWorkflow'
+    | 'findActiveByBranchName'
     | 'readCheckoutHolder'
   >;
 }

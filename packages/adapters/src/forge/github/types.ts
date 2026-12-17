@@ -7,15 +7,9 @@ type ListCommentsArgs = NonNullable<Parameters<Octokit['rest']['issues']['listCo
 type ListComment = Awaited<ReturnType<Octokit['rest']['issues']['listComments']>>['data'][number];
 type ListCommentUser = Pick<NonNullable<ListComment['user']>, 'login'>;
 type RepositoryData = Awaited<ReturnType<Octokit['rest']['repos']['get']>>['data'];
-type PullRequestData = Awaited<ReturnType<Octokit['rest']['pulls']['get']>>['data'];
-type PullRequestHead = Pick<PullRequestData['head'], 'ref' | 'sha'> & {
-  repo: Pick<NonNullable<PullRequestData['head']['repo']>, 'full_name'> | null;
-};
 
-/** The Octokit REST and GraphQL surface the conversational adapter calls. */
+/** The Octokit REST surface the conversational adapter calls. */
 export interface GitHubApi {
-  /** Octokit's GraphQL call. Its response is untyped: the caller owns the query's shape. */
-  graphql(query: string, parameters: Record<string, unknown>): Promise<unknown>;
   rest: {
     issues: {
       createComment(args: CreateCommentArgs): Promise<unknown>;
@@ -27,14 +21,6 @@ export interface GitHubApi {
       get(
         args: NonNullable<Parameters<Octokit['rest']['repos']['get']>[0]>
       ): Promise<{ data: Pick<RepositoryData, 'default_branch'> }>;
-    };
-    pulls: {
-      get(args: NonNullable<Parameters<Octokit['rest']['pulls']['get']>[0]>): Promise<{
-        data: {
-          head: PullRequestHead;
-          base: { repo: Pick<PullRequestData['base']['repo'], 'full_name'> };
-        };
-      }>;
     };
   };
 }

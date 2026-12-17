@@ -42,12 +42,12 @@ import type { ResolvedWorkflow } from '@archon/workflows/schemas/workflow';
 import type { OwnedWorktree, WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import { resolveRecordedRunSource, runProjectConfigRoot } from '@archon/workflows/workflow-source';
 import { adoptRegisteredWorktree, resolveWorkflowAdoption } from '../operations/workflow-adoption';
-import { ensureIsolationConfigured } from '../orchestrator/dispatch/isolation-resolver';
 import type { ContainerConfig } from '../config/config-types';
 import type { Codebase } from '../schemas/codebase';
 import { askingWorktreeGone } from './asks-settled';
 import type { WorkflowHost } from './host-store';
 import { createRegisteredWorktree, type RegisteredWorktreeInput } from './registered-worktree';
+import { ensureIsolationConfigured } from './worktree-setup';
 import {
   prepareRunContainer,
   resolveContainerBackendConfig,
@@ -81,10 +81,12 @@ export function handoffIsolation(
  * The lane of a binding start that names no checkout, refused before admission when it is
  * known to fail. A folder project runs in a container when the start, the workflow or the
  * config asks for it (`runsInContainer`); a git project's container settings are not read,
- * as on the CLI, and an explicit container is refused.
+ * as on the CLI, and an explicit container is refused. A start for a conversation that would
+ * cut a worktree of its own works in the conversation's checkout instead, when it has one
+ * (`conversationWorktree`).
  */
 export async function bindingIsolation(
-  host: Pick<WorkflowHost, 'deps'>,
+  host: Pick<WorkflowHost, 'deps' | 'records'>,
   intent: Pick<ResourceStartBindingIntent, 'launch' | 'startOverrides'>,
   workflow: ResolvedWorkflow,
   codebase: Codebase
@@ -98,14 +100,48 @@ export async function bindingIsolation(
   const config =
     codebase.kind === 'folder' ? await host.deps.loadConfig(codebase.default_cwd) : undefined;
   const inContainer = config !== undefined && runsInContainer(override, workflow, config);
-  const isolation = resolveBindingIsolation(
+  const resolved = resolveBindingIsolation(
     intent.launch.isolation,
     workflow,
     codebase,
     inContainer
   );
+  const conversation = intent.startOverrides?.conversation;
+  const isolation =
+    intent.launch.isolation.kind === 'default' &&
+    resolved.kind === 'worktree' &&
+    conversation !== undefined
+      ? ((await conversationWorktree(host, conversation, codebase)) ?? resolved)
+      : resolved;
   await assertLaneStartable(isolation, codebase, config);
   return isolation;
+}
+
+/**
+ * The worktree lane of the checkout conversation `conversationId` is bound to in `codebase`
+ * (the drain binds a run's checkout to its conversation once it starts), named by its branch
+ * so admission keeps two starts out of it at once and execution reuses it
+ * (`adoptBranchWorktree`). Undefined when the conversation is on another project or its
+ * checkout is not a healthy worktree on a branch: the start then cuts its own.
+ */
+async function conversationWorktree(
+  host: Pick<WorkflowHost, 'records'>,
+  conversationId: string,
+  codebase: Codebase
+): Promise<WorktreeLaneSpec | undefined> {
+  const conversation = await host.records.conversations.getConversationById(conversationId);
+  if (conversation?.codebase_id !== codebase.id || !conversation.isolation_env_id) return undefined;
+  const env = await host.records.isolation.getById(conversation.isolation_env_id);
+  if (
+    env?.status !== 'active' ||
+    env.provider !== 'worktree' ||
+    env.codebase_id !== codebase.id ||
+    !env.branch_name
+  )
+    return undefined;
+  ensureIsolationConfigured();
+  if (!(await getIsolationProvider().healthCheck(env.working_path))) return undefined;
+  return { kind: 'worktree', branch: env.branch_name };
 }
 
 /** Reconcile the requested isolation with the workflow's pin and the project kind. */
@@ -170,8 +206,8 @@ export async function assertLaneStartable(
 }
 
 /**
- * The healthy registered worktree a named branch reuses, or undefined when there is none and
- * the lane cuts one. Refuses one the checkout lease says is promised to another start (open
+ * The healthy registered worktree a named branch reuses, whichever start created it, or
+ * undefined when there is none and the lane cuts one. Refuses one the checkout lease says is promised to another start (open
  * asks or waits, or a start handed it), read on the hand-off arm alone so a run also holding
  * it does not hide it. Refuses one whose HEAD is not that branch (another branch, detached,
  * or a ref outside refs/heads), and one whose history lacks the lane's `fromBranch`: nodes
@@ -183,7 +219,7 @@ async function reusableBranchWorktree(
   fromBranch: string | undefined,
   codebase: Codebase
 ): Promise<IsolationEnvironmentRow | undefined> {
-  const existing = await host.records.isolation.findActiveByWorkflow(codebase.id, 'task', branch);
+  const existing = await host.records.isolation.findActiveByBranchName(codebase.id, branch);
   if (!existing || !(await getIsolationProvider().healthCheck(existing.working_path)))
     return undefined;
   refusePromisedCheckout(
@@ -223,7 +259,7 @@ interface WorktreeLane {
   ownedWorktree?: OwnedWorktree;
 }
 
-/** An explicit branch names one reusable checkout, so repeated starts share it. */
+/** A named branch names one reusable checkout, so repeated starts share it. */
 async function adoptBranchWorktree(
   host: WorkflowHost,
   lane: WorktreeLaneSpec,

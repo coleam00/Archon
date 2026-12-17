@@ -359,8 +359,8 @@ export async function runChat({
     () => Promise.all([import('../commands/chat'), import('../commands/operator-operations')]),
     { database: true }
   );
-  await chatCommand(chatMessage, await cliChatOperatorDeps(cwd, forgeTrustedEnv));
-  return 0;
+  const { host, operatorDeps } = await cliChatOperatorDeps(cwd, forgeTrustedEnv);
+  return chatCommand(chatMessage, host, operatorDeps, cwd);
 }
 
 export async function runSetup({

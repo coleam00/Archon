@@ -14442,6 +14442,15 @@ export interface components {
       adopt?: string;
       supersedes?: string;
       conversation?: string;
+      pullRequest?: {
+        repo: {
+          host: string;
+          path: string;
+          /** @enum {boolean} */
+          hostClaim?: true;
+        };
+        number: number;
+      };
     };
     RunEndTurnResult: {
       runs: {

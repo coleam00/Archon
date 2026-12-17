@@ -11,11 +11,11 @@
  */
 import { removedAdapterReason } from '@archon/adapters/retired-adapters';
 import type { IPlatformAdapter } from '@archon/core';
-import * as conversationDb from '@archon/core/db/conversations';
 import { toPersistedMessageMetadata } from '@archon/core/types';
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
 import { HeadlessPlatform } from '@archon/core/workflows/headless-platform';
 import { runResultMessage } from '@archon/core/workflows/run-result-message';
+import { runStartAnnouncement } from '@archon/core/workflows/run-start-announcement';
 import { createWorkerConversation } from '@archon/core/workflows/worker-conversation';
 import { createLogger } from '@archon/paths';
 import { spellWorkflowCommand, type IWorkflowPlatform } from '@archon/workflows/deps';
@@ -91,11 +91,9 @@ export function deliveryForConversation(
     destination: {
       platform,
       conversationId: executionConversationId ?? conversation.platform_conversation_id,
-      ...(resultConversationId !== undefined
-        ? { resultConversationId }
-        : conversation.platform_type === 'web'
-          ? { resultConversationId: conversation.platform_conversation_id }
-          : {}),
+      // A run's result card goes where it was asked for: the parent of a worker, else the
+      // conversation it streams in.
+      resultConversationId: resultConversationId ?? conversation.platform_conversation_id,
     },
   };
 }
@@ -182,8 +180,8 @@ export async function runDelivery(
 /**
  * A start's delivery. When the conversation it names is on a platform that shows a worker's
  * run in its parent (the web), the run gets a hidden worker conversation first, recorded on
- * the still-pending run with the conversation as its parent, as a chat start's is. Returns the
- * run as delivery left it.
+ * the still-pending run with the conversation as its parent. The conversation is then told the
+ * run started (`announceStart`). Returns the run as delivery left it.
  */
 export async function startDelivery(
   host: Pick<WorkflowHost, 'records' | 'deps'>,
@@ -201,7 +199,6 @@ export async function startDelivery(
     const codebase = run.codebase_id && (await host.records.codebases.getCodebase(run.codebase_id));
     if (!codebase) throw new Error(`Run ${run.id} names no project to create its worker on.`);
     const worker = await createWorkerConversation(
-      conversationDb,
       target.destination.platform.getPlatformType(),
       codebase,
       run.user_id ?? undefined
@@ -218,7 +215,45 @@ export async function startDelivery(
     run = reread;
     target = await runDeliveryTarget(host.records.conversations, run, platforms);
   }
-  return { run, delivery: await runDelivery(host, run, target, fallbackConversationId) };
+  const delivery = await runDelivery(host, run, target, fallbackConversationId);
+  if (run.conversation_id !== null) await announceStart(delivery, run);
+  return { run, delivery };
+}
+
+/**
+ * Tell the conversation a start names that its run started, before it executes: in the
+ * conversation it streams in, or in a worker's parent with the worker named, which the web
+ * renders as a link to it. A notice that cannot be sent is logged, and the run goes on.
+ */
+async function announceStart(delivery: RunDelivery, run: WorkflowRun): Promise<void> {
+  if (delivery.kind !== 'ready') return;
+  const { platform, conversationId, destination } = delivery;
+  const text = runStartAnnouncement(platform, run.workflow_name, run.id);
+  const parent = destination?.resultConversationId;
+  try {
+    if (parent === undefined || parent === conversationId) {
+      await platform.sendMessage(conversationId, text, {
+        category: 'workflow_dispatch_status',
+        segment: 'new',
+      });
+      return;
+    }
+    const workflowDispatch = {
+      workerConversationId: conversationId,
+      workflowName: run.workflow_name,
+    };
+    await platform.sendMessage(parent, text, {
+      category: 'workflow_dispatch_status',
+      segment: 'new',
+      workflowDispatch,
+    });
+    await platform.sendStructuredEvent?.(parent, {
+      type: 'workflow_dispatch',
+      ...workflowDispatch,
+    });
+  } catch (error) {
+    log.warn({ err: error as Error, runId: run.id }, 'run_delivery.start_announce_failed');
+  }
 }
 
 /**

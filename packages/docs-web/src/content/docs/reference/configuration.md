@@ -547,14 +547,14 @@ So a workflow, command, script, pack setting default or model alias that lands o
 
 The launch checkout is the directory the run is started from:
 
-- **`archon workflow run` and `POST /api/run/start`:** the project's registered checkout, whatever directory the command runs in. The definitions are read when the start is prepared, before admission.
+- **`archon workflow run`, `POST /api/run/start`, and chat's `/workflow` and the assistant's `invoke_workflow`:** the project's registered checkout, whatever directory the command runs in and whatever worktree the conversation is bound to. The definitions are read when the start is prepared, before admission.
 - **Queued resource starts** (triggers and forge sources): the launch path recorded on the binding. The definitions are read when the start is prepared, before admission. A start that waits in the queue runs on the base commit it was prepared on.
-- **Chat and background dispatch** do not follow this rule yet: they read the project's registered checkout path as it is, even when the conversation already sits in a worktree from an earlier run, and record no `definitions`.
 
 A start is refused, naming the files or the ref, when:
 
 - a file is uncommitted in the checkout and also changed on the base branch since the checkout's merge base with it. You own that conflict: bring the checkout up to date with the base branch and reapply the change, or discard it. Committing it does not help, because only uncommitted files are laid on the base. A local file identical to the base's is not a conflict, and neither are two different files in one directory.
 - the checkout has no commit, or shares no history with the base branch.
+- the workflow is not at the base branch and not uncommitted in the checkout, such as one committed only on the checkout's own branch. The workflow list (`archon workflow list`, chat's `/workflow list`) reads the checkout as it is, so it still lists such a workflow; the refusal says where the start looked.
 - the base branch cannot be fetched or read. There is no fallback to the checkout as it is.
 - the run's `.archon/config.yaml`, after the layers are laid, is invalid. The base branch's copy is not validated on its own, so an uncommitted fix to an invalid committed config applies. The registered checkout's copy must still load, because the `worktree.*` settings are read from it.
 

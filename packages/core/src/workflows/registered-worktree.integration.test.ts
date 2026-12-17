@@ -10,7 +10,6 @@ import { listWorktrees, toBranchName, toRepoPath, toWorktreePath } from '@archon
 import {
   configureIsolation,
   getIsolationProvider,
-  IsolationResolver,
   recordWorktreeAdoption,
 } from '@archon/isolation';
 import { getLogLevel, setLogLevel, setLogSink } from '@archon/paths';
@@ -256,78 +255,27 @@ test.each(['checkout', 'local branch', 'remote branch'])(
   }
 );
 
-for (const reuse of ['existing', 'workflow', 'linked'] as const) {
-  test(`registered resolver ${reuse} reuse warns and persists adoption`, async () => {
-    const resolver = new IsolationResolver({
-      store: isolation.createIsolationStore(),
-      provider: getIsolationProvider(),
-    });
-    const request = {
-      existingEnvId: null,
-      codebase: { id: codebaseId, name: 'test/repo', defaultCwd: repo },
-      hints: { workflowType: 'issue' as const, workflowId: '42' },
-      platformType: 'cli',
-    };
-    const first = await resolver.resolve(request);
-    if (first.status !== 'resolved') throw new Error('Expected creation');
-    const originalRow = await isolation.getById(first.env.id);
-    events.length = 0;
-    const reused = await resolver.resolve({
-      ...request,
-      ...(reuse === 'existing' ? { existingEnvId: first.env.id } : {}),
-      ...(reuse === 'linked'
-        ? { hints: { workflowType: 'pr', workflowId: '99', linkedIssues: [42] } }
-        : {}),
-    });
-    if (reused.status !== 'resolved') throw new Error('Expected reuse');
-    const row = await isolation.getById(first.env.id);
-    expect({
-      cwd: reused.cwd,
-      adopted: row?.metadata.adopted,
-      warnings: events.filter(e => e.msg === 'worktree_adopted' && e.level === 40).length,
-    }).toEqual({ cwd: first.cwd, adopted: true, warnings: 1 });
-    expect(reused.env.metadata.adopted).toBe(true);
-    expect(row?.created_at).toEqual(originalRow?.created_at);
-    expect(row?.metadata.worktree_creation_id).toBe(originalRow?.metadata.worktree_creation_id);
-    expect(await isolation.countActiveByCodebase(codebaseId)).toBe(1);
-    events.length = 0;
-    await resolver.resolve({ ...request, existingEnvId: first.env.id });
-    expect(events.filter(e => e.msg === 'worktree_adopted' && e.level === 40)).toHaveLength(1);
+test('adoption refuses a checkout from a foreign clone without recording adoption', async () => {
+  const first = await createRegisteredWorktree(isolation, {
+    request: {
+      workflowType: 'task',
+      identifier: 'foreign',
+      codebaseId,
+      codebaseName: 'test/repo',
+      canonicalRepoPath: toRepoPath(repo),
+    },
+    createdByPlatform: 'cli',
   });
-}
-
-for (const reuse of ['existing', 'workflow', 'linked'] as const) {
-  test(`registered resolver ${reuse} refuses a foreign clone without recording adoption`, async () => {
-    const resolver = new IsolationResolver({
-      store: isolation.createIsolationStore(),
-      provider: getIsolationProvider(),
-    });
-    const request = {
-      existingEnvId: null,
-      codebase: { id: codebaseId, name: 'test/repo', defaultCwd: repo },
-      hints: { workflowType: 'issue' as const, workflowId: '42' },
-      platformType: 'cli',
-    };
-    const first = await resolver.resolve(request);
-    if (first.status !== 'resolved') throw new Error('Expected creation');
-    const original = await isolation.getById(first.env.id);
-    const otherClone = join(root, 'other-clone');
-    git('clone', '-q', repo, otherClone);
-    events.length = 0;
-    await expect(
-      resolver.resolve({
-        ...request,
-        codebase: { ...request.codebase, defaultCwd: otherClone },
-        ...(reuse === 'existing' ? { existingEnvId: first.env.id } : {}),
-        ...(reuse === 'linked'
-          ? { hints: { workflowType: 'pr', workflowId: '99', linkedIssues: [42] } }
-          : {}),
-      })
-    ).rejects.toThrow('belongs to a different clone');
-    expect(await isolation.getById(first.env.id)).toEqual(original);
-    expect(events.filter(e => e.msg === 'worktree_adopted')).toHaveLength(0);
-  });
-}
+  const original = (await isolation.getById(first.envId))!;
+  const otherClone = join(root, 'other-clone');
+  git('clone', '-q', repo, otherClone);
+  events.length = 0;
+  await expect(recordWorktreeAdoption(isolation, original, otherClone)).rejects.toThrow(
+    'belongs to a different clone'
+  );
+  expect(await isolation.getById(first.envId)).toEqual(original);
+  expect(events.filter(e => e.msg === 'worktree_adopted')).toHaveLength(0);
+});
 
 for (const replacementPath of ['same', 'different'] as const) {
   test(`adoption refuses a ${replacementPath}-path replacement between verification and write`, async () => {
@@ -455,60 +403,6 @@ test('a worktree whose record cannot be written is removed and the insert error 
 });
 
 for (const persistence of ['sql', 'file'] as const) {
-  // The rollback's judgment is shared; the file store needs one case to show its records
-  // feed it.
-  for (const owner of persistence === 'sql'
-    ? (['same-codebase', 'other-codebase'] as const)
-    : (['same-codebase'] as const)) {
-    test(`${persistence}: unlink rollback preserves a ${owner} adoption and its work`, async () => {
-      const store =
-        persistence === 'sql'
-          ? isolation.createIsolationStore()
-          : (await (await import('./file-host')).createFileWorkflowHost(join(root, 'store')))
-              .records.isolation;
-      const resolver = new IsolationResolver({ store, provider: getIsolationProvider() });
-      const created = await resolver.resolve({
-        existingEnvId: null,
-        codebase: { id: codebaseId, name: 'test/repo', defaultCwd: repo },
-        hints: { workflowType: 'task', workflowId: 'unlink-adoption' },
-        platformType: 'cli',
-      });
-      if (created.status !== 'resolved' || created.method.type !== 'created') {
-        throw new Error('expected created checkout');
-      }
-      let adopted =
-        owner === 'same-codebase'
-          ? await recordWorktreeAdoption(store, created.env, repo)
-          : created.env;
-      if (owner === 'other-codebase') {
-        const otherCodebaseId = randomUUID();
-        await db.query(
-          'INSERT INTO remote_agent_codebases (id, name, default_cwd) VALUES ($1, $2, $3)',
-          [otherCodebaseId, 'duplicate/repo', repo]
-        );
-        adopted = await store.create({
-          ...created.env,
-          codebase_id: otherCodebaseId,
-          branch_name: toBranchName(created.env.branch_name),
-          created_by_platform: 'cli',
-          created_by_user_id: undefined,
-        });
-      }
-      const work = join(adopted.working_path, 'in-progress.txt');
-      await writeFile(work, 'keep this work');
-      events.length = 0;
-      await resolver.releaseUnlinked(created);
-      expect(await store.getById(adopted.id)).toEqual(adopted);
-      expect((await listWorktrees(toRepoPath(repo))).map(worktree => worktree.path)).toContain(
-        toWorktreePath(adopted.working_path)
-      );
-      expect(await Bun.file(work).text()).toBe('keep this work');
-      expect(events).toContainEqual(
-        expect.objectContaining({ msg: 'isolation_rollback_skipped_registered' })
-      );
-    });
-  }
-
   // The rollback judges the stale row the same way whichever store listed it, so the file
   // store needs only enough kinds to show its listing feeds that judgment.
   for (const staleKind of persistence === 'sql'
@@ -578,48 +472,6 @@ for (const persistence of ['sql', 'file'] as const) {
       expect(await store.getById(stale.id)).toEqual(stale);
     });
   }
-
-  test(`${persistence}: an older row from another codebase does not retain a resolver-created unregistered checkout`, async () => {
-    const store =
-      persistence === 'sql'
-        ? isolation.createIsolationStore()
-        : (await (await import('./file-host')).createFileWorkflowHost(join(root, 'store'))).records
-            .isolation;
-    const staleCodebaseId = randomUUID();
-    await db.query(
-      'INSERT INTO remote_agent_codebases (id, name, default_cwd) VALUES ($1, $2, $3)',
-      [staleCodebaseId, 'duplicate/repo', repo]
-    );
-    const stale = await store.create({
-      codebase_id: staleCodebaseId,
-      workflow_type: 'task',
-      workflow_id: 'restart',
-      working_path: join(repo, '.worktrees', 'archon', 'task-restart'),
-      branch_name: toBranchName('old-branch'),
-      metadata: {},
-    });
-    const failure = new Error('registration rejected');
-    const resolver = new IsolationResolver({
-      store: {
-        ...store,
-        create: async () => {
-          throw failure;
-        },
-      },
-      provider: getIsolationProvider(),
-    });
-    await expect(
-      resolver.resolve({
-        existingEnvId: null,
-        codebase: { id: codebaseId, name: 'test/repo', defaultCwd: repo },
-        hints: { workflowType: 'task', workflowId: 'restart' },
-        platformType: 'cli',
-      })
-    ).rejects.toBe(failure);
-    expect(git('worktree', 'list', '--porcelain')).not.toContain('task-restart');
-    expect(git('branch', '--list')).not.toContain('task-restart');
-    expect(await store.getById(stale.id)).toEqual(stale);
-  });
 
   for (const adopter of persistence === 'sql'
     ? (['same-workflow', 'other-workflow', 'other-codebase', 'replaced-stale'] as const)
@@ -701,7 +553,7 @@ for (const persistence of ['sql', 'file'] as const) {
     });
   }
 
-  test(`${persistence}: rollback preserves a resolver adoption of the stale row`, async () => {
+  test(`${persistence}: rollback preserves a concurrent adoption of the stale row`, async () => {
     const store =
       persistence === 'sql'
         ? isolation.createIsolationStore()
@@ -710,9 +562,9 @@ for (const persistence of ['sql', 'file'] as const) {
     const stale = await store.create({
       codebase_id: codebaseId,
       workflow_type: 'task',
-      workflow_id: 'resolver-race',
-      working_path: join(repo, '.worktrees', 'archon', 'task-resolver-race'),
-      branch_name: toBranchName('archon/task-resolver-race'),
+      workflow_id: 'adoption-race',
+      working_path: join(repo, '.worktrees', 'archon', 'task-adoption-race'),
+      branch_name: toBranchName('archon/task-adoption-race'),
       metadata: { worktree_creation_id: 'old-creation', adopted: true },
     });
     const failure = new Error('registration rejected');
@@ -721,14 +573,7 @@ for (const persistence of ['sql', 'file'] as const) {
         {
           ...store,
           create: async () => {
-            const resolver = new IsolationResolver({ store, provider: getIsolationProvider() });
-            const result = await resolver.resolve({
-              existingEnvId: stale.id,
-              platformType: 'cli',
-              codebase: { id: codebaseId, name: 'test/repo', defaultCwd: repo },
-              hints: { workflowType: 'task', workflowId: 'resolver-race' },
-            });
-            expect(result.status).toBe('resolved');
+            await recordWorktreeAdoption(store, stale, repo);
             await writeFile(join(stale.working_path, 'in-progress.txt'), 'keep this work');
             throw failure;
           },
@@ -736,7 +581,7 @@ for (const persistence of ['sql', 'file'] as const) {
         {
           request: {
             workflowType: 'task',
-            identifier: 'resolver-race',
+            identifier: 'adoption-race',
             codebaseId,
             codebaseName: 'test/repo',
             canonicalRepoPath: toRepoPath(repo),
@@ -855,37 +700,28 @@ for (const handoff of ['resolve', 'adopt'] as const) {
   }
 }
 
-for (const caller of ['direct', 'resolver'] as const) {
-  test(`${caller}: initial registration read failure leaves Git unchanged`, async () => {
-    const worktrees = git('worktree', 'list', '--porcelain');
-    const branches = git('branch', '--list');
-    const failure = new Error('initial registration read failed');
-    const store = {
-      ...isolation.createIsolationStore(),
-      listActive: async () => {
-        throw failure;
+test('initial registration read failure leaves Git unchanged', async () => {
+  const worktrees = git('worktree', 'list', '--porcelain');
+  const branches = git('branch', '--list');
+  const failure = new Error('initial registration read failed');
+  const store = {
+    ...isolation.createIsolationStore(),
+    listActive: async () => {
+      throw failure;
+    },
+  };
+  await expect(
+    createRegisteredWorktree(store, {
+      request: {
+        workflowType: 'task',
+        identifier: 'initial-read',
+        codebaseId,
+        codebaseName: 'test/repo',
+        canonicalRepoPath: toRepoPath(repo),
       },
-    };
-    const result =
-      caller === 'direct'
-        ? createRegisteredWorktree(store, {
-            request: {
-              workflowType: 'task',
-              identifier: 'initial-read',
-              codebaseId,
-              codebaseName: 'test/repo',
-              canonicalRepoPath: toRepoPath(repo),
-            },
-            createdByPlatform: 'cli',
-          })
-        : new IsolationResolver({ store, provider: getIsolationProvider() }).resolve({
-            existingEnvId: null,
-            codebase: { id: codebaseId, name: 'test/repo', defaultCwd: repo },
-            hints: { workflowType: 'task', workflowId: 'initial-read' },
-            platformType: 'cli',
-          });
-    await expect(result).rejects.toBe(failure);
-    expect(git('worktree', 'list', '--porcelain')).toBe(worktrees);
-    expect(git('branch', '--list')).toBe(branches);
-  });
-}
+      createdByPlatform: 'cli',
+    })
+  ).rejects.toBe(failure);
+  expect(git('worktree', 'list', '--porcelain')).toBe(worktrees);
+  expect(git('branch', '--list')).toBe(branches);
+});

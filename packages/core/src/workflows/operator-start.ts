@@ -39,6 +39,8 @@ export interface OperatorStart {
   itemKey: string | undefined;
   /** The checkout an adoption continues, when the adopted run left one. */
   checkoutFrom: CheckoutHandoff | undefined;
+  /** The pull request whose head the start works on, in a worktree of its own (`pr_head`). */
+  checkoutPr: ResourceStartBindingIntent['checkoutPr'];
   startOverrides: StartOverrides;
 }
 
@@ -64,6 +66,7 @@ export function operatorStart(start: OperatorStart): SourceReceiptAcceptance {
       isolation: start.isolation,
       ...(start.discoveryCwd === undefined ? {} : { discoveryCwd: start.discoveryCwd }),
     },
+    ...(start.checkoutPr === undefined ? {} : { checkoutPr: start.checkoutPr }),
     startOverrides: start.startOverrides,
   };
   return {

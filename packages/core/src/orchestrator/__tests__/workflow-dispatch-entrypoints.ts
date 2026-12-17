@@ -1,4 +1,3 @@
-import { unusedOperatorDeps } from '../../test/operator-deps';
 import { beforeEach, describe, expect, mock, test } from 'bun:test';
 import { makeTestResolvedWorkflow } from '@archon/workflows/test-utils';
 import type { ResolvedWorkflow } from '@archon/workflows/schemas/workflow';
@@ -6,8 +5,6 @@ import {
   makeCodebaseForSync,
   makeConversation,
   makePlatform,
-  mockLaunchRun,
-  mockExecuteWorkflow,
   mockGetCodebase,
   mockGetOrCreateConversation,
   mockHandleCommand,
@@ -15,6 +12,7 @@ import {
   mockSelectConversationProject,
   operator,
 } from '../../test/orchestrator-agent-harness';
+import { startOperatorDeps } from '../../test/start-operator-deps';
 import { handleMessage } from '../orchestrator-agent';
 
 export function registerNoProjectTests() {
@@ -28,8 +26,6 @@ export function registerNoProjectTests() {
       mockListCodebases.mockReset();
       mockHandleCommand.mockReset();
       mockSelectConversationProject.mockClear();
-      mockLaunchRun.mockClear();
-      mockExecuteWorkflow.mockClear();
 
       mockGetOrCreateConversation.mockImplementation(() =>
         Promise.resolve(makeConversation({ codebase_id: null }))
@@ -46,15 +42,15 @@ export function registerNoProjectTests() {
         })
       );
 
+      const start = startOperatorDeps(makeCodebaseForSync(), makeConversation());
       const platform = makePlatform();
       await handleMessage(platform, 'conv-1', '/workflow run assist test prompt', {
-        operatorDeps: unusedOperatorDeps,
+        operatorDeps: start.deps,
         actor: operator,
       });
 
       expect(mockSelectConversationProject).not.toHaveBeenCalled();
-      expect(mockLaunchRun).not.toHaveBeenCalled();
-      expect(mockExecuteWorkflow).not.toHaveBeenCalled();
+      expect(start.written).toHaveLength(0);
       expect(platform.sendMessage).toHaveBeenCalledWith(
         'conv-1',
         'Which project should this workflow run on?\n\n- test-repo\n\n' +
@@ -76,13 +72,25 @@ export function registerStartNoticesTests() {
       mockGetOrCreateConversation.mockReset();
       mockGetCodebase.mockReset();
       mockHandleCommand.mockReset();
-      mockLaunchRun.mockClear();
 
       mockGetOrCreateConversation.mockImplementation(() =>
         Promise.resolve(makeConversation({ codebase_id: 'codebase-1' }))
       );
       mockGetCodebase.mockImplementation(() => Promise.resolve(makeCodebaseForSync()));
     });
+
+    /** Run `/workflow run assist` in the conversation, returning the starts it wrote. */
+    async function runAssist(platform: ReturnType<typeof makePlatform>) {
+      const start = startOperatorDeps(
+        makeCodebaseForSync(),
+        makeConversation({ codebase_id: 'codebase-1' })
+      );
+      await handleMessage(platform, 'conv-1', '/workflow run assist test prompt', {
+        operatorDeps: start.deps,
+        actor: operator,
+      });
+      return start.written;
+    }
 
     function runsWorkflow(definition: ResolvedWorkflow, parseWarnings?: string[]): void {
       mockHandleCommand.mockReturnValueOnce(
@@ -100,32 +108,24 @@ export function registerStartNoticesTests() {
       ]);
 
       const platform = makePlatform();
-      await handleMessage(platform, 'conv-1', '/workflow run assist test prompt', {
-        operatorDeps: unusedOperatorDeps,
-        actor: operator,
-      });
+      const written = await runAssist(platform);
 
       expect(platform.sendMessage).toHaveBeenCalledWith(
         'conv-1',
         expect.stringContaining("unknown key 'interactive' will be ignored")
       );
       // The warning must not replace the run — it precedes it.
-      expect(mockLaunchRun).toHaveBeenCalled();
+      expect(written).toHaveLength(1);
     });
 
-    // The contract behind persisting warnings on the run: a failed chat delivery
-    // must not take the record with it. If this ever regresses, a Slack hiccup at
-    // dispatch reproduces #2213 exactly — a dropped `interactive:` gate with
-    // nothing anywhere to show for it.
-    test('still hands warnings to the executor when sendMessage throws', async () => {
+    // A failed chat delivery (a rate limit, an over-length message) must not stop the start.
+    test('an undeliverable parse warning does not stop the start', async () => {
       runsWorkflow(makeTestResolvedWorkflow({ name: 'assist' }), [
         "Node 'plan': unknown key 'interactive' will be ignored.",
       ]);
 
       const platform = makePlatform();
-      // Fail ONLY the warning delivery — a rate limit or over-length message on
-      // that one call. Failing every send instead would throw out of an unrelated,
-      // pre-existing `sendMessage` earlier in the turn and never reach this code.
+      // Fail ONLY the warning delivery, so no unrelated send earlier in the turn throws.
       (platform.sendMessage as ReturnType<typeof mock>).mockImplementation(
         (_id: string, text: string) =>
           text.includes('declares keys the engine ignores')
@@ -133,37 +133,20 @@ export function registerStartNoticesTests() {
             : Promise.resolve()
       );
 
-      // Must not throw: an undeliverable warning cannot fail the run.
-      await handleMessage(platform, 'conv-1', '/workflow run assist test prompt', {
-        operatorDeps: unusedOperatorDeps,
-        actor: operator,
-      });
-
-      // The run still started, and it carries the warnings — so the executor
-      // records them as a `workflow_parse_warnings` event regardless of delivery.
-      expect(mockLaunchRun).toHaveBeenCalled();
-      const ctx = (mockLaunchRun as ReturnType<typeof mock>).mock.calls[0][0] as {
-        parseWarnings?: readonly string[];
-      };
-      expect(ctx.parseWarnings).toEqual([
-        "Node 'plan': unknown key 'interactive' will be ignored.",
-      ]);
+      expect(await runAssist(platform)).toHaveLength(1);
     });
 
     test('sends no parse-warning message for a clean workflow', async () => {
       runsWorkflow(makeTestResolvedWorkflow({ name: 'assist' }));
 
       const platform = makePlatform();
-      await handleMessage(platform, 'conv-1', '/workflow run assist test prompt', {
-        operatorDeps: unusedOperatorDeps,
-        actor: operator,
-      });
+      const written = await runAssist(platform);
 
       expect(platform.sendMessage).not.toHaveBeenCalledWith(
         'conv-1',
         expect.stringContaining('declares keys the engine ignores')
       );
-      expect(mockLaunchRun).toHaveBeenCalled();
+      expect(written).toHaveLength(1);
     });
 
     // #2781 — a deprecated bundled default announces its removal on the surface
@@ -177,10 +160,7 @@ export function registerStartNoticesTests() {
       );
 
       const platform = makePlatform();
-      await handleMessage(platform, 'conv-1', '/workflow run assist test prompt', {
-        operatorDeps: unusedOperatorDeps,
-        actor: operator,
-      });
+      const written = await runAssist(platform);
 
       expect(platform.sendMessage).toHaveBeenCalledWith(
         'conv-1',
@@ -190,17 +170,14 @@ export function registerStartNoticesTests() {
           '`.archon/workflows/` or your global `~/.archon/workflows/`.'
       );
       // The notice must not replace the run — it precedes it.
-      expect(mockLaunchRun).toHaveBeenCalled();
+      expect(written).toHaveLength(1);
     });
 
     test('sends no deprecation notice for a clean workflow', async () => {
       runsWorkflow(makeTestResolvedWorkflow({ name: 'assist' }));
 
       const platform = makePlatform();
-      await handleMessage(platform, 'conv-1', '/workflow run assist test prompt', {
-        operatorDeps: unusedOperatorDeps,
-        actor: operator,
-      });
+      await runAssist(platform);
 
       expect(platform.sendMessage).not.toHaveBeenCalledWith(
         'conv-1',
@@ -221,11 +198,7 @@ export function registerStartNoticesTests() {
             : Promise.resolve()
       );
 
-      await handleMessage(platform, 'conv-1', '/workflow run assist test prompt', {
-        operatorDeps: unusedOperatorDeps,
-        actor: operator,
-      });
-      expect(mockLaunchRun).toHaveBeenCalled();
+      expect(await runAssist(platform)).toHaveLength(1);
     });
   });
 }

@@ -1,16 +1,12 @@
 // @archon-test-isolated
 import { unusedOperatorDeps } from '../test/operator-deps';
-import type * as WorkflowRunSource from '@archon/workflows/run-source';
-import { testRunOwnerLease } from '@archon/workflows/store-conformance';
+import { startOperatorDeps } from '../test/start-operator-deps';
 import type { RunActor } from '../operations/run-authorization';
 import type { ProviderRegistry } from '@archon/provider-contract';
 import { mock, describe, test, expect, beforeEach } from 'bun:test';
 import { MockPlatformAdapter } from '../test/mocks/platform';
 import { createMockLogger } from '../test/mocks/logger';
-import {
-  makeTestResolvedWorkflow,
-  withObservableCapturedSource,
-} from '@archon/workflows/test-utils';
+import { makeTestResolvedWorkflow } from '@archon/workflows/test-utils';
 import type { Conversation, Codebase, Session } from '../types';
 import { ConversationNotFoundError } from '../types';
 import type { IAgentProvider, ProviderCapabilities } from '@archon/providers/types';
@@ -20,11 +16,8 @@ import type * as ConversationDb from '../db/conversations';
 import type * as SessionDb from '../db/sessions';
 import type * as ConfigLoader from '../config/config-loader';
 import type * as WorkflowDiscovery from '@archon/workflows/workflow-discovery';
-import type * as WorkflowExecutor from '@archon/workflows/executor';
 import type * as WorkflowRouter from '@archon/workflows/router';
 import type * as WorkflowSourceRoot from '../utils/workflow-source-root';
-import type * as IsolationResolver from './dispatch/isolation-resolver';
-import type * as RunLiveOwnerModule from '../services/run-live-owner';
 import type * as PromptBuilder from './prompt-builder';
 import type * as TitleGenerator from '../services/title-generator';
 import type * as WorkflowDb from '../db/workflows';
@@ -80,8 +73,6 @@ mock.module('../db/conversations', () => ({
   bindConversationCheckout: mock(async () => true),
   getOrCreateConversation: mockGetOrCreateConversation,
   getConversationByPlatformId: mockGetConversationByPlatformId,
-  // A thread start reads its binding again when it resolves the run's checkout.
-  getConversationCheckoutFor: () => mockGetOrCreateConversation('', ''),
   updateConversation: mockUpdateConversation,
   selectConversationProject: mock(() => Promise.resolve()),
   touchConversation: mockTouchConversation,
@@ -268,9 +259,6 @@ mock.module('@archon/providers', () => ({
 const mockDiscoverWorkflows = mock<typeof WorkflowDiscovery.discoverWorkflowsWithConfig>(() =>
   Promise.resolve({ workflows: [], errors: [] })
 );
-const mockExecuteWorkflow = mock<typeof WorkflowExecutor.executeWorkflow>(() =>
-  Promise.resolve({ success: true, workflowRunId: 'run-1' })
-);
 const mockResolveWorkflowName = mock<typeof WorkflowRouter.resolveWorkflowName>((name, workflows) =>
   workflows.find(w => w.name === name)
 );
@@ -356,51 +344,6 @@ mock.module('../utils/workflow-source-root', () => ({
   resolveWorkflowSourceRoot: mockResolveWorkflowSourceRoot,
 }));
 
-// Orchestrator (isolation & dispatch) mocks
-const mockValidateAndResolveIsolation = mock<typeof IsolationResolver.validateAndResolveIsolation>(
-  () =>
-    Promise.resolve({
-      status: 'existing',
-      cwd: '/workspace/project',
-      env: {
-        id: 'env-1',
-        codebase_id: 'codebase-789',
-        workflow_type: 'task',
-        workflow_id: 'task-1',
-        provider: 'worktree',
-        working_path: '/workspace/project',
-        branch_name: 'task-1',
-        status: 'active',
-        created_at: new Date(),
-        created_by_platform: 'test',
-        created_by_user_id: null,
-        metadata: {},
-      },
-    })
-);
-
-mock.module('./dispatch/isolation-resolver', () => ({
-  ensureIsolationConfigured: mock(() => undefined),
-  validateAndResolveIsolation: mockValidateAndResolveIsolation,
-}));
-
-// The real live owner opens a socket and a lock file keyed by the run id, and every dispatch
-// here shares 'prepared-run-id'. On Windows that socket is a machine-global named pipe.
-const mockRunLiveOwner = (runId: string): RunLiveOwnerModule.RunLiveOwner => ({
-  lease: testRunOwnerLease(runId),
-  close: () => Promise.resolve(),
-  isStopRequested: () => false,
-  registerTerminationPreparation: () => () => undefined,
-});
-const realRunLiveOwner = { ...(await import('../services/run-live-owner')) };
-mock.module('../services/run-live-owner', () => ({
-  ...realRunLiveOwner,
-  startRunLiveOwner: mock((runId: string) => Promise.resolve(mockRunLiveOwner(runId))),
-  withRunLiveOwner: mock<typeof RunLiveOwnerModule.withRunLiveOwner>(
-    async (runId, _options, body) => body(mockRunLiveOwner(runId))
-  ),
-}));
-
 // Prompt builder mock
 const mockBuildOrchestratorPrompt = mock<typeof PromptBuilder.buildOrchestratorPrompt>(
   () => 'You are the orchestrator agent.'
@@ -425,80 +368,6 @@ mock.module('../utils/error-formatter', () => ({
 
 mock.module('@archon/workflows/workflow-discovery', () => ({
   discoverWorkflowsWithConfig: mockDiscoverWorkflows,
-}));
-const capturedSourceOwnerCalls: string[] = [];
-
-mock.module('@archon/workflows/executor', () => ({
-  executeWorkflow: mockExecuteWorkflow,
-}));
-mock.module('@archon/workflows/run-resume', () => ({
-  hydrateResumableRun: mock(() => Promise.resolve(null)),
-}));
-mock.module('@archon/workflows/run-source', () => ({
-  finalizeWorkflowSource: mock(
-    async (_deps: unknown, source: WorkflowRunSource.PreparedWorkflowSource) => source
-  ),
-  preparedWorkflowSourceRecord: (source: WorkflowRunSource.PreparedWorkflowSource) => ({
-    version: 1,
-    root: source.anchor.root,
-    origin: source.origin,
-    captured_at: source.manifest.captured_at,
-    digest: source.manifest.digest,
-    source_config: source.anchor.config,
-    file_count: source.manifest.file_count,
-    byte_count: source.manifest.byte_count,
-  }),
-  // Bun merges module mocks: stub each capture export to avoid real I/O.
-  prepareWorkflowSource: mock(() =>
-    Promise.resolve({
-      runId: 'prepared-run-id',
-      origin: '/origin',
-      manifest: {
-        version: 1,
-        engine_version: 'test',
-        origin: '/origin',
-        captured_at: '2026-08-21T00:00:00.000Z',
-        digest: 'test-digest',
-        file_count: 0,
-        byte_count: 0,
-        scopes: [],
-        source_config: {
-          load_default_workflows: true,
-          load_default_commands: true,
-        },
-      },
-      anchor: {
-        root: '/capture',
-        digest: 'test-digest',
-        config: {
-          load_default_workflows: true,
-          load_default_commands: true,
-        },
-      },
-      roots: {
-        project: '/capture/project',
-        globalWorkflows: '/capture/global/workflows',
-        globalCommands: '/capture/global/commands',
-        globalScripts: '/capture/global/scripts',
-        bundledWorkflows: '/capture/bundled/workflows',
-        bundledCommands: '/capture/bundled/commands/defaults',
-        kind: 'captured',
-        anchor: {
-          root: '/capture',
-          digest: 'test-digest',
-          config: {
-            load_default_workflows: true,
-            load_default_commands: true,
-          },
-        },
-      },
-    })
-  ),
-  disposeWorkflowSource: mock(() => Promise.resolve()),
-  resolveContinuationWorkflow: mock(() => Promise.resolve(undefined)),
-  withCapturedSource: mock((body: Parameters<typeof withObservableCapturedSource>[1]) =>
-    withObservableCapturedSource(capturedSourceOwnerCalls, body)
-  ),
 }));
 mock.module('@archon/workflows/router', () => ({
   suggestWorkflowNames: mock<typeof WorkflowRouter.suggestWorkflowNames>(() => []),
@@ -648,11 +517,9 @@ function clearAllMocks(): void {
   mockGetAgentProvider.mockClear();
   mockGetProviderCapabilities.mockClear();
   mockDiscoverWorkflows.mockClear();
-  mockExecuteWorkflow.mockClear();
   mockResolveWorkflowName.mockClear();
   mockResolveWorkflowSourceRoot.mockClear();
   mockResolveWorkflowSourceRoot.mockImplementation(() => Promise.resolve(undefined));
-  mockValidateAndResolveIsolation.mockClear();
   mockBuildOrchestratorPrompt.mockClear();
   mockBuildProjectScopedPrompt.mockClear();
   mockBuildOrchestratorSystemAppend.mockClear();
@@ -720,22 +587,18 @@ describe('orchestrator-agent handleMessage', () => {
         workflow: { kind: 'start', definition: workflowDefinition, args: 'payload' },
       });
 
-      const detached: Promise<void>[] = [];
+      const start = startOperatorDeps(mockCodebase, mockConversationWithProject);
       await handleMessage(platform, 'chat-456', '/workflow run test-workflow payload', {
-        operatorDeps: unusedOperatorDeps,
+        operatorDeps: start.deps,
         actor: operator,
-        onRunDetached: ({ settled }) => {
-          detached.push(settled);
-        },
       });
-      await Promise.all(detached);
 
       expect(platform.sendMessage).toHaveBeenCalledWith(
         'chat-456',
         'Starting workflow: `test-workflow`'
       );
       expect(mockDiscoverWorkflows).not.toHaveBeenCalled();
-      expect(mockExecuteWorkflow).toHaveBeenCalled();
+      expect(start.written[0]?.bindings[0]?.launch.workflowName).toBe('test-workflow');
     });
 
     test('routes every in-conversation chat command to the command handler, not the agent', async () => {
