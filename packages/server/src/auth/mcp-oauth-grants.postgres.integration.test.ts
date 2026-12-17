@@ -132,7 +132,12 @@ describe.skipIf(!postgresUrl)('OAuth grants on PostgreSQL', () => {
   }
 
   test('list shows a new grant by who, client, scopes and times, without any token', async () => {
-    const { access, refresh } = await flow.tokensFor('listed@example.test');
+    const scope = 'operator:read operator:write offline_access';
+    const { code, verifier } = await flow.authorize(await flow.signIn('listed@example.test'), {
+      scope,
+    });
+    const { body } = await flow.exchange(code, verifier);
+    const [access, refresh] = [String(body.access_token), String(body.refresh_token)];
     const { answer } = await listed();
     const grant = await grantOf('listed@example.test');
     expect(grant).toEqual({
