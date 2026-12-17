@@ -8,12 +8,12 @@
 import { z } from 'zod';
 import {
   invokeOperationTool,
-  modelOperationNames,
   operationToolDescription,
   toolInputSchema,
   type OperationToolReply,
 } from '@archon/core/orchestrator/operation-tools';
 import { kindTakesAnswer } from '@archon/core/operations/attention-items';
+import { OPERATE_NAMES, operationReferencePath } from '@archon/core/operations/attention-skill';
 import { inputInvalid } from '@archon/core/operations/operation';
 import {
   operatorOperations,
@@ -182,17 +182,6 @@ export async function callAttentionTool(
     MODEL_SURFACES.mcp
   );
   return tool.reply === undefined ? reply : tool.reply(reply);
-}
-
-/**
- * The operations `operate` runs: every entry a model may call. Its description, its `name`
- * and the skill's operation references all list these.
- */
-export const OPERATE_NAMES = modelOperationNames(operatorOperations);
-
-/** Where the skill keeps an operation's reference, under the skill's folder. */
-export function operationReferencePath(name: string): string {
-  return `references/operations/${name}.md`;
 }
 
 /**

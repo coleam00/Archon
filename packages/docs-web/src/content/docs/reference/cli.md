@@ -474,6 +474,19 @@ A pack declares its skill in its manifest:
 "skill": { "name": "review-kit", "path": "skill" }
 ```
 
+### `skill export --out <dir>`
+
+Write the `archon-attention` skill that an install's `/mcp` server serves into
+`<dir>/archon-attention/`: `SKILL.md` and one `references/operations/<name>.md` per
+operation `operate` runs. The command creates `<dir>` when it is missing and replaces
+`<dir>/archon-attention/` whole. It is for MCP clients that load skills from files rather
+than over MCP; [The attention skill as files](/guides/attention-skill-files/) says where each
+client wants the folder. The files match the `/mcp` server of the same Archon version.
+
+```bash
+archon skill export --out ./skills
+```
+
 `name` is the folder name in both skill roots, in lowercase words joined by `-`; the
 names `archon-cli`, `archon` and `manage-run` are refused, because `archon skill add`
 writes or deletes those folders. `path` is a folder relative to the plugin root, such as

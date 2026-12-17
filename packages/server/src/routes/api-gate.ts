@@ -15,8 +15,9 @@
  * Conversation, message and credential routes stay sign-in only, by the maintainer ruling of
  * 2026-12-16 (issue 6028). An unknown or revoked token is refused on every install, gated or
  * not, with `WWW-Authenticate: Bearer error="invalid_token"`, so revoking one takes effect on
- * its next request. /mcp takes only a live operator token, on every install: MCP has no
- * session and no unnamed operator, so a request without one gets 401 with
+ * its next request. /mcp and everything under it, the skill archive
+ * (`/mcp/skills/archon-attention.tar.gz`) too, take only a live operator token, on every
+ * install: MCP has no session and no unnamed operator, so a request without one gets 401 with
  * `WWW-Authenticate: Bearer`, the challenge an MCP client reads to ask for a token.
  *
  * SECURITY: resolveAuthContext also accepts the trusted reverse-proxy header
