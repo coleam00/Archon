@@ -3258,6 +3258,10 @@ declare module 'archon:script' {
         readonly hostId: string;
         readonly behind: number;
       };
+      readonly drainFailed?: {
+        readonly cause: string;
+        readonly failedAt: string;
+      };
     } | {
       readonly kind: 'undrained_start';
       readonly ref: string;
@@ -4464,6 +4468,10 @@ declare module 'archon:script' {
           readonly resource: string;
           readonly hostId: string;
           readonly behind: number;
+        };
+        readonly drainFailed?: {
+          readonly cause: string;
+          readonly failedAt: string;
         };
       } | {
         readonly kind: 'undrained_start';

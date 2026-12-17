@@ -9,6 +9,7 @@ import { describe, expect, test } from 'bun:test';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { trackTempRoots } from '@archon/paths/test-utils';
+import { unreadableStartRef } from '@archon/workflows/attention-item-refs';
 import { itemReadSchema } from '@archon/workflows/item-read';
 import { route } from '../test-support/cli-route';
 import { queuedStarts } from '../test-support/in-process-executor';
@@ -115,7 +116,7 @@ describe('a run end on a trigger host', () => {
     expect(readFileSync(join(fixture.projectRoot, 'quick-ran'), 'utf8')).toBe('ran\n');
   });
 
-  test('a run end whose drain fails lists the failure in attention until a later drain admits the start', async () => {
+  test('a run end whose drain fails on an unreadable start lists one item until a later drain admits the start', async () => {
     const fixture = await makeFixture(track, 'drain-fails');
     const held = await startHeld(fixture);
     const requests = () =>
@@ -150,29 +151,40 @@ describe('a run end on a trigger host', () => {
     // The failed drain marks nothing: the start waits, queued, for the next drain.
     expect(requests()).toEqual([expect.objectContaining({ id: queued.id, status: 'queued' })]);
     const drainWith = `archon trigger drain --host ${HOST}`;
-    const failed = [
+    const withdraw = `withdraw it: archon trigger withdraw --request ${queued.id}`;
+    // One fault, one item: the unreadable start carries its host's failed drain, so the host
+    // lists no drain_failed of its own.
+    expect(await listed(fixture, 'drain_failed')).toEqual([]);
+    const unreadable = [
       expect.objectContaining({
-        host: {
-          hostId: HOST,
-          cause: expect.stringContaining(`Queued request '${queued.id}' is invalid`),
+        ref: unreadableStartRef(queued.id),
+        drainFailed: {
+          cause: expect.stringContaining(withdraw),
           failedAt: expect.any(String),
         },
-        starts: [{ kind: 'queued', requestId: queued.id, resource: 'pool' }],
-        drainWith,
       }),
     ];
-    expect(await listed(fixture, 'drain_failed')).toEqual(failed);
-    // A host is the install's, so a project's own list shows it too.
-    expect(await listed(fixture, 'drain_failed', {}, ['--project', PROJECT])).toEqual(failed);
-    // The cause names what clears it, since a drain alone would fail again the same way.
+    expect(await listed(fixture, 'unreadable_start')).toEqual(unreadable);
+    // It stands for the host's failure, which is the install's, so a project's list shows it too.
+    expect(await listed(fixture, 'unreadable_start', {}, ['--project', PROJECT])).toEqual(
+      unreadable
+    );
+    // Its text names the recorded cause, the withdrawal and the drain to run after.
     const scoped = await fixture.cli(route.attention, [
       'workflow',
       'attention',
       '--project',
       PROJECT,
     ]);
-    expect(scoped).toContain(`withdraw it: archon trigger withdraw --request ${queued.id}`);
+    expect(scoped).toContain(`Queued request '${queued.id}' is invalid`);
+    expect(scoped).toContain(withdraw);
     expect(scoped).toContain(drainWith);
+    // The operator's own retry fails the same way and prints the cause it recorded.
+    const retried = await fixture.attempt(route.trigger, ['trigger', 'drain', '--host', HOST]);
+    expect(retried.exitCode).not.toBe(0);
+    expect(retried.stderr).toContain(`The drain of host ${HOST} failed:`);
+    expect(retried.stderr).toContain(`Queued request '${queued.id}' is invalid`);
+    expect(retried.stderr).toContain(withdraw);
 
     // Once its launch reads again, the drain attention names admits it and the item closes.
     setLaunch(queued.id, queued.launch);
@@ -181,6 +193,7 @@ describe('a run end on a trigger host', () => {
     expect(requests()).toEqual([expect.objectContaining({ status: 'admitted' })]);
     expect(readFileSync(join(fixture.projectRoot, 'quick-ran'), 'utf8')).toBe('ran\n');
     expect(await listed(fixture, 'drain_failed')).toEqual([]);
+    expect(await listed(fixture, 'unreadable_start')).toEqual([]);
   });
 
   test('a hand start takes a free slot even when another host has a start queued on it', async () => {

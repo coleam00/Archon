@@ -402,11 +402,17 @@ const unreadableStartItemSchema = z
       hostId: z.string(),
       behind: z.number().int().nonnegative(),
     }),
+    /**
+     * The host's last drain failed (`recordHostDrain`). This item stands for that host's
+     * `drain_failed`, since an unreadable request fails every drain of its host. `cause` is the
+     * recorded cause and may name other failures of the same drain.
+     */
+    drainFailed: z.object({ cause: z.string(), failedAt: z.string().datetime() }).optional(),
   })
   .meta({
     id: 'AttentionQueueUnreadableStartItem',
     description:
-      'A queued start whose stored launch does not read, which holds up the starts queued behind it. Withdrawing it (`triggerWithdraw`) closes it.',
+      "A queued start whose stored launch does not read, which holds up the starts queued behind it, shown in every scope. Withdrawing it (`triggerWithdraw`) closes it. Every drain of its host fails while it is queued: once one has, `drainFailed` carries that host's recorded failure and this item stands for the host's `drain_failed`; after withdrawing, the operator drains the host again (on the CLI: `archon trigger drain --host`).",
   });
 
 const undrainedStartItemSchema = z
@@ -452,8 +458,8 @@ const drainFailedItemSchema = z
      * A host whose last drain failed (`recordHostDrain`). `starts` are the starts waiting on
      * it, at least one: binding starts not yet prepared (what a run end on a replaced engine
      * leaves) and queued requests. They wait for the next drain or wake pass. `cause` is the
-     * failure as the drain reported it; one that fails every drain until a start is acted on
-     * names that action (a queued request whose launch does not read names its withdrawal).
+     * failure as the drain reported it. A host with a queued request whose launch does not
+     * read is listed as that request's `unreadable_start` instead, which carries this failure.
      * `drainWith` drains the host again once the cause is fixed. `pausedAt` is when the host
      * started failing.
      */
@@ -464,7 +470,7 @@ const drainFailedItemSchema = z
   .meta({
     id: 'AttentionQueueDrainFailedItem',
     description:
-      'A host whose last drain failed while starts wait on it, shown in every scope. Unlike `undrained_start`, this host is drained: its starts wait for the next drain. Its cause names the failure and, when it fails every drain until a start is acted on, that action (such as withdrawing a queued start whose launch does not read); once that is done, the operator drains the host again (on the CLI: `archon trigger drain --host`). It takes no answer and closes once a drain of the host does not fail or nothing waits there. Nothing marks a start failed for it.',
+      'A host whose last drain failed while starts wait on it, shown in every scope. Unlike `undrained_start`, this host is drained: its starts wait for the next drain. Its cause names the failure; once that is fixed, the operator drains the host again (on the CLI: `archon trigger drain --host`). A host with a queued start whose launch does not read is listed as that `unreadable_start` instead. It takes no answer and closes once a drain of the host does not fail or nothing waits there. Nothing marks a start failed for it.',
   });
 
 const usageLimitedStartItemSchema = z

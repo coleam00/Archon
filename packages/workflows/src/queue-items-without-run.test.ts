@@ -7,6 +7,7 @@ import {
   refusedStartItems,
   runFailedItems,
   stoppedQueueItem,
+  unreadableStartItems,
   unreadTriggerFilesItems,
 } from './queue-items-without-run';
 import { containerLeakedItems, type ContainerLeakedItemStore } from './container-leaked-item';
@@ -131,6 +132,44 @@ describe('due continuations no waker resumes', () => {
     expect(await noWakerItems(store, passing, now)).toEqual([]);
     expect(passing.due).not.toHaveBeenCalled();
     expect(await noWakerItems(store, sourceOf([], null), now)).toEqual([]);
+  });
+});
+
+describe('an unreadable queued start', () => {
+  test("carries its host's failed drain, is listed in every project scope, and names the cause, the withdrawal and the drain after", async () => {
+    const start = (requestId: string, hostId: string) => ({
+      requestId,
+      resource: 'pool',
+      hostId,
+      itemId: null,
+      queuedAt: '2026-12-01T10:00:00.000Z',
+      behind: 0,
+    });
+    const store = {
+      listUnreadableQueuedStarts: async () => [start('q-1', 'h1'), start('q-2', 'h2')],
+      getItem: async () => null,
+      getItemPriority: async () => null,
+    };
+    const cause =
+      "Queued request 'q-1' is invalid; withdraw it: archon trigger withdraw --request q-1";
+    const failedAt = '2026-12-01T11:00:00.000Z';
+    const [carrying, plain] = await unreadableStartItems(store, [
+      { hostId: 'h1', cause, failedAt },
+    ]);
+    if (!carrying || !plain) throw new Error('missing items');
+    expect(carrying.drainFailed).toEqual({ cause, failedAt });
+    expect(plain.drainFailed).toBeUndefined();
+    const project = projectRef('acme/widgets', null);
+    expect(inQuery(carrying, { scope: { kind: 'project', project }, labels: {} })).toBe(true);
+    expect(attentionItemWithoutRunLines(carrying)).toEqual([
+      'a start queued on pool (host h1) cannot be read; nothing is queued behind it yet',
+      `the drain of host h1 has failed since ${failedAt}: ${cause}`,
+      'withdraw it: archon trigger withdraw --request q-1, then drain it again: archon trigger drain --host h1',
+    ]);
+    expect(attentionItemWithoutRunLines(plain)).toEqual([
+      'a start queued on pool (host h2) cannot be read; nothing is queued behind it yet',
+      'withdraw it: archon trigger withdraw --request q-2',
+    ]);
   });
 });
 

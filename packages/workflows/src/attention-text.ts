@@ -752,15 +752,19 @@ function preparationLostLines(item: ItemOf<'preparation_lost'>): string[] {
 
 /**
  * A queued request whose launch does not read: what it holds behind it, and the withdrawal
- * that frees them.
+ * that frees them. Carrying its host's failed drain, it names that cause and the drain after.
  */
 function unreadableStartLines(item: ItemOf<'unreadable_start'>): string[] {
   const { requestId, resource, hostId, behind } = item.start;
+  const failed = item.drainFailed;
   return [
     behind === 0
       ? `a start queued on ${resource} (host ${hostId}) cannot be read; nothing is queued behind it yet`
       : `a start queued on ${resource} (host ${hostId}) cannot be read, so ${behind === 1 ? 'the start queued behind it waits' : `the ${String(behind)} starts queued behind it wait`}`,
-    `withdraw it: ${withdrawCommand(requestId)}`,
+    ...(failed
+      ? [`the drain of host ${hostId} has failed since ${failed.failedAt}: ${failed.cause}`]
+      : []),
+    `withdraw it: ${withdrawCommand(requestId)}${failed ? `, then drain it again: archon trigger drain --host ${hostId}` : ''}`,
   ];
 }
 
