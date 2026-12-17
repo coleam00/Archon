@@ -299,7 +299,7 @@ test('an item read prints its runs, open questions and answers', () => {
   expect(text).toContain('Merged 2026-11-01T11:00Z: https://github.com/acme/web/pull/12');
   expect(text).toContain('Lands on: feat/order (part_of WO-12)');
   expect(text).toContain(
-    'Run config: models.yaml (aliases.reviewer), set 2026-12-14T10:58Z via cli by factory operator (self-declared)'
+    'Run config: models.yaml (aliases.reviewer), set 2026-12-14T10:58Z via cli by operator factory operator'
   );
   expect(text).toContain('Priority: part_of WO-12');
   const endLine = lines.find(line => line.includes('Done by hand elsewhere.'));
@@ -312,7 +312,7 @@ test('an item read prints its runs, open questions and answers', () => {
   expect(answerLine).toContain('2026-11-01T09:20Z');
   expect(answerLine).toContain('rejected');
   expect(answerLine).toContain('api');
-  expect(text).toContain('answered accept: scope ok by triage-agent (self-declared)');
+  expect(text).toContain('answered accept: scope ok by operator triage-agent');
   // Answers print oldest first.
   const rejected = lines.findIndex(line => line.includes('needs tests'));
   const answered = lines.findIndex(line => line.includes('scope ok'));
@@ -323,7 +323,7 @@ test('an item read prints its runs, open questions and answers', () => {
   const ruling = lines.findIndex(line => line.includes('leave the chat readers'));
   expect(ruling).toBeGreaterThan(approved);
   expect(lines[ruling]).toContain('ruling ruling-1');
-  expect(lines[ruling]).toContain('by operator-agent (self-declared)');
+  expect(lines[ruling]).toContain('by operator operator-agent');
   expect(lines[ruling]).toContain('(withdrawn 2026-11-01T10:05Z)');
   expect(text).toContain('1 ruling(s) on this item could not be read: ruling-lost');
 });

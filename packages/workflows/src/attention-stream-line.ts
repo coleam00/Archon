@@ -63,7 +63,7 @@ export const attentionStreamLineSchema = z.discriminatedUnion('type', [
       occurrence: z.string().nullable(),
       reason: z.literal('answered'),
       answeredVia: recordSurfaceSchema.nullable(),
-      /** Who answered an attention wait, when the answer recorded it; a declared name is a claim. */
+      /** Who answered an attention wait, when the answer recorded it (`attentionAnswererSchema`). */
       answeredBy: attentionAnswererSchema.nullable(),
       /** Null outside a run and for a gate. Reported by the run's environment, not verified. */
       answeredFromRun: attentionAnsweringRunSchema.nullable(),

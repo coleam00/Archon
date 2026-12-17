@@ -44,10 +44,14 @@ export function claimBlocks(
   return claim !== undefined && !sameClaimHolder(claim.by, by);
 }
 
-/** The holder in words, as an answerer is named: a declared name, a user, or nobody named. */
+/**
+ * A claim holder or answerer in words: an operator's name, a user, or nobody named. Every
+ * surface that prints one uses it. The label stays neutral because the stored shape does not
+ * say whether a token proved the name or `--as` declared it.
+ */
 export function claimHolderText(by: ClaimHolder): string {
   if (by === null) return 'nobody named';
-  return 'declared' in by ? `${by.declared} (self-declared)` : `user ${by.userId}`;
+  return 'declared' in by ? `operator ${by.declared}` : `user ${by.userId}`;
 }
 
 /** A claim in words, as every surface prints it. */

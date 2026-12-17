@@ -10735,9 +10735,11 @@ export interface components {
           via: string;
           by:
             | {
+                /** @description The operator's name: the name of the operator token the request was made with, which the token proves; else the name given with `--as`; else the install operator (`ARCHON_USER_ID`, else `$USER`, else `operator`). The last two are self-declared and unchecked. It is attribution: authorization never reads it. */
                 declared: string;
               }
             | {
+                /** @description The Archon user Archon itself resolved the caller to: a signed-in web user or a chat platform sender. */
                 userId: string;
               }
             | unknown;
@@ -10852,9 +10854,11 @@ export interface components {
           answeredVia?: string;
           answeredBy?:
             | {
+                /** @description The operator's name: the name of the operator token the request was made with, which the token proves; else the name given with `--as`; else the install operator (`ARCHON_USER_ID`, else `$USER`, else `operator`). The last two are self-declared and unchecked. It is attribution: authorization never reads it. */
                 declared: string;
               }
             | {
+                /** @description The Archon user Archon itself resolved the caller to: a signed-in web user or a chat platform sender. */
                 userId: string;
               };
           /** Format: date-time */
@@ -11063,9 +11067,11 @@ export interface components {
           answeredVia?: string;
           answeredBy?:
             | {
+                /** @description The operator's name: the name of the operator token the request was made with, which the token proves; else the name given with `--as`; else the install operator (`ARCHON_USER_ID`, else `$USER`, else `operator`). The last two are self-declared and unchecked. It is attribution: authorization never reads it. */
                 declared: string;
               }
             | {
+                /** @description The Archon user Archon itself resolved the caller to: a signed-in web user or a chat platform sender. */
                 userId: string;
               };
           /** Format: date-time */
@@ -11234,9 +11240,11 @@ export interface components {
     AttentionClaim: {
       by:
         | {
+            /** @description The operator's name: the name of the operator token the request was made with, which the token proves; else the name given with `--as`; else the install operator (`ARCHON_USER_ID`, else `$USER`, else `operator`). The last two are self-declared and unchecked. It is attribution: authorization never reads it. */
             declared: string;
           }
         | {
+            /** @description The Archon user Archon itself resolved the caller to: a signed-in web user or a chat platform sender. */
             userId: string;
           }
         | unknown;
@@ -15031,9 +15039,11 @@ export interface components {
           via: string;
           by:
             | {
+                /** @description The operator's name: the name of the operator token the request was made with, which the token proves; else the name given with `--as`; else the install operator (`ARCHON_USER_ID`, else `$USER`, else `operator`). The last two are self-declared and unchecked. It is attribution: authorization never reads it. */
                 declared: string;
               }
             | {
+                /** @description The Archon user Archon itself resolved the caller to: a signed-in web user or a chat platform sender. */
                 userId: string;
               }
             | unknown;
@@ -15341,9 +15351,11 @@ export interface components {
         via: string;
         by:
           | {
+              /** @description The operator's name: the name of the operator token the request was made with, which the token proves; else the name given with `--as`; else the install operator (`ARCHON_USER_ID`, else `$USER`, else `operator`). The last two are self-declared and unchecked. It is attribution: authorization never reads it. */
               declared: string;
             }
           | {
+              /** @description The Archon user Archon itself resolved the caller to: a signed-in web user or a chat platform sender. */
               userId: string;
             }
           | unknown;
@@ -15442,9 +15454,11 @@ export interface components {
         via: string;
         by:
           | {
+              /** @description The operator's name: the name of the operator token the request was made with, which the token proves; else the name given with `--as`; else the install operator (`ARCHON_USER_ID`, else `$USER`, else `operator`). The last two are self-declared and unchecked. It is attribution: authorization never reads it. */
               declared: string;
             }
           | {
+              /** @description The Archon user Archon itself resolved the caller to: a signed-in web user or a chat platform sender. */
               userId: string;
             }
           | unknown;
@@ -15458,9 +15472,11 @@ export interface components {
           via: string;
           by:
             | {
+                /** @description The operator's name: the name of the operator token the request was made with, which the token proves; else the name given with `--as`; else the install operator (`ARCHON_USER_ID`, else `$USER`, else `operator`). The last two are self-declared and unchecked. It is attribution: authorization never reads it. */
                 declared: string;
               }
             | {
+                /** @description The Archon user Archon itself resolved the caller to: a signed-in web user or a chat platform sender. */
                 userId: string;
               }
             | unknown;
@@ -15537,9 +15553,11 @@ export interface components {
         via: string;
         by:
           | {
+              /** @description The operator's name: the name of the operator token the request was made with, which the token proves; else the name given with `--as`; else the install operator (`ARCHON_USER_ID`, else `$USER`, else `operator`). The last two are self-declared and unchecked. It is attribution: authorization never reads it. */
               declared: string;
             }
           | {
+              /** @description The Archon user Archon itself resolved the caller to: a signed-in web user or a chat platform sender. */
               userId: string;
             }
           | unknown;
@@ -15553,9 +15571,11 @@ export interface components {
           via: string;
           by:
             | {
+                /** @description The operator's name: the name of the operator token the request was made with, which the token proves; else the name given with `--as`; else the install operator (`ARCHON_USER_ID`, else `$USER`, else `operator`). The last two are self-declared and unchecked. It is attribution: authorization never reads it. */
                 declared: string;
               }
             | {
+                /** @description The Archon user Archon itself resolved the caller to: a signed-in web user or a chat platform sender. */
                 userId: string;
               }
             | unknown;
@@ -15711,9 +15731,11 @@ export interface components {
         via: string;
         by:
           | {
+              /** @description The operator's name: the name of the operator token the request was made with, which the token proves; else the name given with `--as`; else the install operator (`ARCHON_USER_ID`, else `$USER`, else `operator`). The last two are self-declared and unchecked. It is attribution: authorization never reads it. */
               declared: string;
             }
           | {
+              /** @description The Archon user Archon itself resolved the caller to: a signed-in web user or a chat platform sender. */
               userId: string;
             }
           | unknown;
@@ -15727,9 +15749,11 @@ export interface components {
           via: string;
           by:
             | {
+                /** @description The operator's name: the name of the operator token the request was made with, which the token proves; else the name given with `--as`; else the install operator (`ARCHON_USER_ID`, else `$USER`, else `operator`). The last two are self-declared and unchecked. It is attribution: authorization never reads it. */
                 declared: string;
               }
             | {
+                /** @description The Archon user Archon itself resolved the caller to: a signed-in web user or a chat platform sender. */
                 userId: string;
               }
             | unknown;
@@ -15804,9 +15828,11 @@ export interface components {
         via: string;
         by:
           | {
+              /** @description The operator's name: the name of the operator token the request was made with, which the token proves; else the name given with `--as`; else the install operator (`ARCHON_USER_ID`, else `$USER`, else `operator`). The last two are self-declared and unchecked. It is attribution: authorization never reads it. */
               declared: string;
             }
           | {
+              /** @description The Archon user Archon itself resolved the caller to: a signed-in web user or a chat platform sender. */
               userId: string;
             }
           | unknown;
@@ -15820,9 +15846,11 @@ export interface components {
           via: string;
           by:
             | {
+                /** @description The operator's name: the name of the operator token the request was made with, which the token proves; else the name given with `--as`; else the install operator (`ARCHON_USER_ID`, else `$USER`, else `operator`). The last two are self-declared and unchecked. It is attribution: authorization never reads it. */
                 declared: string;
               }
             | {
+                /** @description The Archon user Archon itself resolved the caller to: a signed-in web user or a chat platform sender. */
                 userId: string;
               }
             | unknown;
@@ -17463,9 +17491,11 @@ export interface components {
             via: string;
             by:
               | {
+                  /** @description The operator's name: the name of the operator token the request was made with, which the token proves; else the name given with `--as`; else the install operator (`ARCHON_USER_ID`, else `$USER`, else `operator`). The last two are self-declared and unchecked. It is attribution: authorization never reads it. */
                   declared: string;
                 }
               | {
+                  /** @description The Archon user Archon itself resolved the caller to: a signed-in web user or a chat platform sender. */
                   userId: string;
                 }
               | unknown;
@@ -17657,9 +17687,11 @@ export interface components {
               | unknown;
             by:
               | {
+                  /** @description The operator's name: the name of the operator token the request was made with, which the token proves; else the name given with `--as`; else the install operator (`ARCHON_USER_ID`, else `$USER`, else `operator`). The last two are self-declared and unchecked. It is attribution: authorization never reads it. */
                   declared: string;
                 }
               | {
+                  /** @description The Archon user Archon itself resolved the caller to: a signed-in web user or a chat platform sender. */
                   userId: string;
                 }
               | unknown;
@@ -17689,9 +17721,11 @@ export interface components {
             via: string;
             by:
               | {
+                  /** @description The operator's name: the name of the operator token the request was made with, which the token proves; else the name given with `--as`; else the install operator (`ARCHON_USER_ID`, else `$USER`, else `operator`). The last two are self-declared and unchecked. It is attribution: authorization never reads it. */
                   declared: string;
                 }
               | {
+                  /** @description The Archon user Archon itself resolved the caller to: a signed-in web user or a chat platform sender. */
                   userId: string;
                 }
               | unknown;
@@ -17705,9 +17739,11 @@ export interface components {
               via: string;
               by:
                 | {
+                    /** @description The operator's name: the name of the operator token the request was made with, which the token proves; else the name given with `--as`; else the install operator (`ARCHON_USER_ID`, else `$USER`, else `operator`). The last two are self-declared and unchecked. It is attribution: authorization never reads it. */
                     declared: string;
                   }
                 | {
+                    /** @description The Archon user Archon itself resolved the caller to: a signed-in web user or a chat platform sender. */
                     userId: string;
                   }
                 | unknown;
@@ -17747,9 +17783,11 @@ export interface components {
             withdrawn: boolean;
             by:
               | {
+                  /** @description The operator's name: the name of the operator token the request was made with, which the token proves; else the name given with `--as`; else the install operator (`ARCHON_USER_ID`, else `$USER`, else `operator`). The last two are self-declared and unchecked. It is attribution: authorization never reads it. */
                   declared: string;
                 }
               | {
+                  /** @description The Archon user Archon itself resolved the caller to: a signed-in web user or a chat platform sender. */
                   userId: string;
                 }
               | unknown;
@@ -17787,9 +17825,11 @@ export interface components {
         via: string;
         by:
           | {
+              /** @description The operator's name: the name of the operator token the request was made with, which the token proves; else the name given with `--as`; else the install operator (`ARCHON_USER_ID`, else `$USER`, else `operator`). The last two are self-declared and unchecked. It is attribution: authorization never reads it. */
               declared: string;
             }
           | {
+              /** @description The Archon user Archon itself resolved the caller to: a signed-in web user or a chat platform sender. */
               userId: string;
             }
           | unknown;
@@ -17803,9 +17843,11 @@ export interface components {
           via: string;
           by:
             | {
+                /** @description The operator's name: the name of the operator token the request was made with, which the token proves; else the name given with `--as`; else the install operator (`ARCHON_USER_ID`, else `$USER`, else `operator`). The last two are self-declared and unchecked. It is attribution: authorization never reads it. */
                 declared: string;
               }
             | {
+                /** @description The Archon user Archon itself resolved the caller to: a signed-in web user or a chat platform sender. */
                 userId: string;
               }
             | unknown;
@@ -17858,9 +17900,11 @@ export interface components {
         via: string;
         by:
           | {
+              /** @description The operator's name: the name of the operator token the request was made with, which the token proves; else the name given with `--as`; else the install operator (`ARCHON_USER_ID`, else `$USER`, else `operator`). The last two are self-declared and unchecked. It is attribution: authorization never reads it. */
               declared: string;
             }
           | {
+              /** @description The Archon user Archon itself resolved the caller to: a signed-in web user or a chat platform sender. */
               userId: string;
             }
           | unknown;
@@ -17888,9 +17932,11 @@ export interface components {
         via: string;
         by:
           | {
+              /** @description The operator's name: the name of the operator token the request was made with, which the token proves; else the name given with `--as`; else the install operator (`ARCHON_USER_ID`, else `$USER`, else `operator`). The last two are self-declared and unchecked. It is attribution: authorization never reads it. */
               declared: string;
             }
           | {
+              /** @description The Archon user Archon itself resolved the caller to: a signed-in web user or a chat platform sender. */
               userId: string;
             }
           | unknown;
@@ -18246,9 +18292,11 @@ export interface components {
             via: string;
             by:
               | {
+                  /** @description The operator's name: the name of the operator token the request was made with, which the token proves; else the name given with `--as`; else the install operator (`ARCHON_USER_ID`, else `$USER`, else `operator`). The last two are self-declared and unchecked. It is attribution: authorization never reads it. */
                   declared: string;
                 }
               | {
+                  /** @description The Archon user Archon itself resolved the caller to: a signed-in web user or a chat platform sender. */
                   userId: string;
                 }
               | unknown;
@@ -18440,9 +18488,11 @@ export interface components {
               | unknown;
             by:
               | {
+                  /** @description The operator's name: the name of the operator token the request was made with, which the token proves; else the name given with `--as`; else the install operator (`ARCHON_USER_ID`, else `$USER`, else `operator`). The last two are self-declared and unchecked. It is attribution: authorization never reads it. */
                   declared: string;
                 }
               | {
+                  /** @description The Archon user Archon itself resolved the caller to: a signed-in web user or a chat platform sender. */
                   userId: string;
                 }
               | unknown;
@@ -18472,9 +18522,11 @@ export interface components {
             via: string;
             by:
               | {
+                  /** @description The operator's name: the name of the operator token the request was made with, which the token proves; else the name given with `--as`; else the install operator (`ARCHON_USER_ID`, else `$USER`, else `operator`). The last two are self-declared and unchecked. It is attribution: authorization never reads it. */
                   declared: string;
                 }
               | {
+                  /** @description The Archon user Archon itself resolved the caller to: a signed-in web user or a chat platform sender. */
                   userId: string;
                 }
               | unknown;
@@ -18488,9 +18540,11 @@ export interface components {
               via: string;
               by:
                 | {
+                    /** @description The operator's name: the name of the operator token the request was made with, which the token proves; else the name given with `--as`; else the install operator (`ARCHON_USER_ID`, else `$USER`, else `operator`). The last two are self-declared and unchecked. It is attribution: authorization never reads it. */
                     declared: string;
                   }
                 | {
+                    /** @description The Archon user Archon itself resolved the caller to: a signed-in web user or a chat platform sender. */
                     userId: string;
                   }
                 | unknown;
@@ -18530,9 +18584,11 @@ export interface components {
             withdrawn: boolean;
             by:
               | {
+                  /** @description The operator's name: the name of the operator token the request was made with, which the token proves; else the name given with `--as`; else the install operator (`ARCHON_USER_ID`, else `$USER`, else `operator`). The last two are self-declared and unchecked. It is attribution: authorization never reads it. */
                   declared: string;
                 }
               | {
+                  /** @description The Archon user Archon itself resolved the caller to: a signed-in web user or a chat platform sender. */
                   userId: string;
                 }
               | unknown;
@@ -18570,9 +18626,11 @@ export interface components {
         via: string;
         by:
           | {
+              /** @description The operator's name: the name of the operator token the request was made with, which the token proves; else the name given with `--as`; else the install operator (`ARCHON_USER_ID`, else `$USER`, else `operator`). The last two are self-declared and unchecked. It is attribution: authorization never reads it. */
               declared: string;
             }
           | {
+              /** @description The Archon user Archon itself resolved the caller to: a signed-in web user or a chat platform sender. */
               userId: string;
             }
           | unknown;
@@ -18586,9 +18644,11 @@ export interface components {
           via: string;
           by:
             | {
+                /** @description The operator's name: the name of the operator token the request was made with, which the token proves; else the name given with `--as`; else the install operator (`ARCHON_USER_ID`, else `$USER`, else `operator`). The last two are self-declared and unchecked. It is attribution: authorization never reads it. */
                 declared: string;
               }
             | {
+                /** @description The Archon user Archon itself resolved the caller to: a signed-in web user or a chat platform sender. */
                 userId: string;
               }
             | unknown;
@@ -18641,9 +18701,11 @@ export interface components {
         via: string;
         by:
           | {
+              /** @description The operator's name: the name of the operator token the request was made with, which the token proves; else the name given with `--as`; else the install operator (`ARCHON_USER_ID`, else `$USER`, else `operator`). The last two are self-declared and unchecked. It is attribution: authorization never reads it. */
               declared: string;
             }
           | {
+              /** @description The Archon user Archon itself resolved the caller to: a signed-in web user or a chat platform sender. */
               userId: string;
             }
           | unknown;
@@ -18671,9 +18733,11 @@ export interface components {
         via: string;
         by:
           | {
+              /** @description The operator's name: the name of the operator token the request was made with, which the token proves; else the name given with `--as`; else the install operator (`ARCHON_USER_ID`, else `$USER`, else `operator`). The last two are self-declared and unchecked. It is attribution: authorization never reads it. */
               declared: string;
             }
           | {
+              /** @description The Archon user Archon itself resolved the caller to: a signed-in web user or a chat platform sender. */
               userId: string;
             }
           | unknown;
@@ -18836,9 +18900,11 @@ export interface components {
               answeredVia: string | null;
               answeredBy:
                 | {
+                    /** @description The operator's name: the name of the operator token the request was made with, which the token proves; else the name given with `--as`; else the install operator (`ARCHON_USER_ID`, else `$USER`, else `operator`). The last two are self-declared and unchecked. It is attribution: authorization never reads it. */
                     declared: string;
                   }
                 | {
+                    /** @description The Archon user Archon itself resolved the caller to: a signed-in web user or a chat platform sender. */
                     userId: string;
                   }
                 | unknown;
@@ -19166,9 +19232,11 @@ export interface components {
           via: string;
           by:
             | {
+                /** @description The operator's name: the name of the operator token the request was made with, which the token proves; else the name given with `--as`; else the install operator (`ARCHON_USER_ID`, else `$USER`, else `operator`). The last two are self-declared and unchecked. It is attribution: authorization never reads it. */
                 declared: string;
               }
             | {
+                /** @description The Archon user Archon itself resolved the caller to: a signed-in web user or a chat platform sender. */
                 userId: string;
               }
             | unknown;

@@ -10,11 +10,11 @@ import type { UserRole } from '../schemas/user';
 import { installOperatorId } from './operator-identity';
 
 /**
- * Who acts on a run. `declared` is the name an operator-side answerer gave for itself
- * (`--as`): a claim recorded with an answer, which nothing checks and authorization
- * never reads. `fromRun` is the run and node the operator-side call was made from, which
- * the surface reads from the identity the engine put in the node's environment, never
- * from the caller's request. `unresolved` names a user whose record could not be read: it
+ * Who acts on a run. `declared` is the operator's name as `attentionAnswererSchema` describes
+ * it: an operator token's name, which the token proves, or the name given with `--as`.
+ * Authorization never reads it. `fromRun` is the run and node the operator-side call was
+ * made from, which the surface reads from the identity the engine put in the node's
+ * environment, never from the caller's request. `unresolved` names a user whose record could not be read: it
  * may act on nothing, like `unidentified`, but its user's settings are unknown, not absent.
  */
 export type RunActor =
