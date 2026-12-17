@@ -44,6 +44,8 @@ import {
   refreshCompiledInstallManifest,
 } from '@archon/paths';
 import { canonicalPath } from '@archon/paths/canonical-path';
+import { TURN_CREDENTIAL_ENV } from '@archon/paths/turn-credential-env';
+import { type CliCaller, OPERATOR_CALLER } from './utils/calling-node';
 
 /** The environments the process boot resolved for one invocation. */
 export interface CliEnv {
@@ -223,6 +225,7 @@ async function runParsedCommand(
   const command = positionals[0];
   const subcommand = positionals[1];
   const json = values.json as boolean | undefined;
+  const turnCredential = takeTurnCredential(inheritedEnv, forgeTrustedEnv);
   // Apply output policy before install discovery: its best-effort debug logs
   // must never prefix a machine-readable response.
   applyOutputPolicy(values, command, subcommand);
@@ -253,6 +256,8 @@ async function runParsedCommand(
   const cwdValue = values.cwd;
   const cwd = resolve(typeof cwdValue === 'string' ? cwdValue : process.cwd());
   try {
+    const caller = await resolveCaller(turnCredential, json);
+    if (typeof caller === 'number') return caller;
     return await dispatchCommand(operations, {
       values,
       positionals,
@@ -263,6 +268,7 @@ async function runParsedCommand(
       json,
       inheritedEnv,
       forgeTrustedEnv,
+      caller,
     });
   } catch (error) {
     return await reportCommandError(error as Error, json);
@@ -276,6 +282,78 @@ async function runParsedCommand(
     // Always close database connection
     await closeDb();
   }
+}
+
+/**
+ * The chat turn credential this invocation inherited, removed from every env it could pass
+ * on: the credential dies with its turn, so a detached run owner, a node's subprocess or a
+ * resumed run that inherited it would fail later. Read from the inherited env, so Archon's
+ * env files cannot supply one. An empty value is none, as for any env key a Bun child clears.
+ */
+function takeTurnCredential(
+  inheritedEnv: NodeJS.ProcessEnv,
+  forgeTrustedEnv: NodeJS.ProcessEnv
+): string | undefined {
+  const token = inheritedEnv[TURN_CREDENTIAL_ENV];
+  for (const env of [process.env, inheritedEnv, forgeTrustedEnv]) delete env[TURN_CREDENTIAL_ENV];
+  return token === '' ? undefined : token;
+}
+
+/**
+ * Who this invocation acts as: the operator, or the chat member a live turn credential names.
+ * A credential that cannot be verified (unknown, revoked, expired, or an install without a
+ * database to hold it) is refused, never read as the operator.
+ */
+async function resolveCaller(
+  token: string | undefined,
+  json: boolean | undefined
+): Promise<CliCaller | number> {
+  if (token === undefined) return OPERATOR_CALLER;
+  if (await usesDatabaseStore()) {
+    markDatabaseRouteLoaded();
+    const { turnCredentialActor } = await import('@archon/core/db/operator-tokens');
+    const actor = await turnCredentialActor(token);
+    if (actor !== null) return { kind: 'member', actor };
+  }
+  return await fail(
+    json,
+    `Error: This chat turn's credential (${TURN_CREDENTIAL_ENV}) is no longer valid, so nothing was run. Ask in chat again.`
+  );
+}
+
+/**
+ * The commands off the operator table that a chat member's turn credential may run: reads of
+ * runs, and the CLI's own version and help. This list is the only owner of what a member's
+ * shell may run outside the table; every operation on the table runs, and the table decides
+ * it, as the member. An entry without a subcommand allows any.
+ */
+export const MEMBER_OPEN_READS: readonly (readonly [string, string?])[] = [
+  ...['runs', 'get', 'status', 'logs', 'wait', 'attention', 'artifacts', 'list'].map(
+    subcommand => ['workflow', subcommand] as const
+  ),
+  ['version'],
+  ['help'],
+];
+
+/** Why a chat member may not run this command, or undefined when it may. */
+function memberRefusal(operations: CliOperations, ctx: CliRouteContext): string | undefined {
+  // An operation counts only where dispatch routes to it: `workflow run --internal-resume-run`
+  // names `runStart` but runs a resume's owner, which continues any run it names unchecked.
+  if (
+    operationOf(operations.declarations, ctx.positionals, ctx.values) !== undefined &&
+    ungatedWorkflowRoute(ctx) === undefined
+  )
+    return undefined;
+  const open = MEMBER_OPEN_READS.some(
+    ([command, subcommand]) =>
+      command === ctx.command && (subcommand === undefined || subcommand === ctx.subcommand)
+  );
+  if (open) return undefined;
+  const reads = MEMBER_OPEN_READS.map(entry => `archon ${entry.join(' ')}`).join(', ');
+  return (
+    `Error: '${ctx.positionals.join(' ')}' is not available under a chat turn's credential (${TURN_CREDENTIAL_ENV}). ` +
+    `A chat member's assistant may run the operations on the operator table, as that member, and these reads: ${reads}.`
+  );
 }
 
 async function reportCommandError(err: Error, json: boolean | undefined): Promise<number> {
@@ -317,6 +395,11 @@ async function assertFileStoreIfNeeded({
 /** Routes the commands that run before the project gate, then gates and routes the rest. */
 async function dispatchCommand(operations: CliOperations, ctx: CliRouteContext): Promise<number> {
   const { command, subcommand } = ctx;
+  // First: every route below, the early ones included, is one a member may not reach.
+  if (ctx.caller.kind === 'member') {
+    const refusal = memberRefusal(operations, ctx);
+    if (refusal !== undefined) return await fail(ctx.json, refusal);
+  }
   await assertFileStoreIfNeeded(ctx);
 
   if (command === 'forge') return await routes.runForge(ctx);

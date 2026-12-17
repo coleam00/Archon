@@ -458,7 +458,9 @@ export class SqliteAdapter implements IDatabase {
         id TEXT PRIMARY KEY,
         name TEXT NOT NULL,
         token_hash TEXT NOT NULL UNIQUE,
-        created_at TEXT NOT NULL DEFAULT (datetime('now'))
+        created_at TEXT NOT NULL DEFAULT (datetime('now')),
+        user_id TEXT,
+        expires_at TEXT
       );
 
       -- User AI preferences (Phase 3): personal model tiers, @custom aliases,

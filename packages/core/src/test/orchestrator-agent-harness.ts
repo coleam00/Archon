@@ -290,6 +290,17 @@ mock.module('@archon/providers', () => ({
 mock.module('../db/env-vars', () => ({
   getCodebaseEnvVars: mockGetCodebaseEnvVars,
 }));
+// A member's chat turn mints a credential for its assistant's shell and revokes it when the
+// turn ends; the store itself is covered by operator-tokens.sqlite.integration.test.ts.
+export const mockMintTurnCredential = mock(async (_userId: string | null) => ({
+  id: 'turn-credential-1',
+  token: 'archon_turn_test',
+}));
+export const mockRevokeTurnCredential = mock(async (_id: string) => undefined);
+mock.module('../db/operator-tokens', () => ({
+  mintTurnCredential: mockMintTurnCredential,
+  revokeTurnCredential: mockRevokeTurnCredential,
+}));
 mock.module('../utils/error-formatter', () => ({
   classifyAndFormatError: mock((err: Error) => `Error: ${err.message}`),
 }));

@@ -411,6 +411,19 @@ function operatorTokenRequests(host: ConformanceHost): void {
       byProof: 'declared',
     });
   });
+
+  test("a chat turn's credential is not an operator token over HTTP: it proves no name", async () => {
+    const { mintTurnCredential } = await import('@archon/core/db/operator-tokens');
+    const { installOperatorId } = await import('@archon/core/operations/operator-identity');
+    const { token } = await mintTurnCredential(null);
+    const itemId = await failedStep('token-turn');
+    const response = await endWith(`Bearer ${token}`, 'token-turn');
+    expect(response.status).toBe(200);
+    expect(await host.store.getHoldingItemEnd(itemId)).toMatchObject({
+      by: { declared: installOperatorId(process.env) ?? 'operator' },
+      byProof: 'declared',
+    });
+  });
 }
 
 // Through the server's own registrar, so an entry it leaves out fails here.

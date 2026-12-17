@@ -1,6 +1,7 @@
 import { stat } from 'fs/promises';
 import { createLogger } from '@archon/paths';
 import { writeJsonLine } from '../utils/stdout';
+import type { CliCaller } from '../utils/calling-node';
 
 /** One parsed CLI invocation, as every route function receives it. */
 export interface CliRouteContext {
@@ -17,6 +18,8 @@ export interface CliRouteContext {
   inheritedEnv: NodeJS.ProcessEnv;
   /** The environment forge commands trust (loadCliEnv's result). */
   forgeTrustedEnv: NodeJS.ProcessEnv;
+  /** Who the invocation acts as: the operator, or a chat member by its turn credential. */
+  caller: CliCaller;
 }
 
 /** Lazy-initialized logger (deferred so test mocks can intercept createLogger) */

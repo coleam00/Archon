@@ -185,9 +185,34 @@ describe('buildOrchestratorSystemAppend', () => {
             makeConversation(codebaseId),
             codebases,
             workflows,
-            channel
+            channel,
+            false
           )
         ).toContain("This conversation's id is `conv-1`. It is the `scope`");
+  });
+
+  test("teaches resetting every scope only to the operator, and tells a member's assistant it acts as the member", async () => {
+    for (const channel of ['cli', 'tools'] as const) {
+      const every = 'Reset every scope';
+      const operator = await buildOrchestratorSystemAppend(
+        makeConversation('cb-1'),
+        codebases,
+        workflows,
+        channel,
+        false
+      );
+      const member = await buildOrchestratorSystemAppend(
+        makeConversation('cb-1'),
+        codebases,
+        workflows,
+        channel,
+        true
+      );
+      expect(operator).toContain(every);
+      expect(operator).not.toContain('## Acting for This User');
+      expect(member).not.toContain(every);
+      expect(member).toContain('acts as the user you are chatting with');
+    }
   });
 
   test('returns orchestrator prompt when no codebase is scoped', async () => {
@@ -195,7 +220,8 @@ describe('buildOrchestratorSystemAppend', () => {
       makeConversation(null),
       codebases,
       workflows,
-      'cli'
+      'cli',
+      false
     );
     expect(result).toContain('# Archon Orchestrator');
     expect(result).toContain('## Registered Projects');
@@ -207,7 +233,8 @@ describe('buildOrchestratorSystemAppend', () => {
       makeConversation('cb-1'),
       codebases,
       workflows,
-      'cli'
+      'cli',
+      false
     );
     expect(result).toContain('# Archon Orchestrator');
     expect(result).toContain('## Active Project');
@@ -219,7 +246,8 @@ describe('buildOrchestratorSystemAppend', () => {
       makeConversation('nonexistent'),
       codebases,
       workflows,
-      'cli'
+      'cli',
+      false
     );
     expect(result).toContain('## Registered Projects');
   });
@@ -229,13 +257,15 @@ describe('buildOrchestratorSystemAppend', () => {
       makeConversation('cb-1'),
       codebases,
       workflows,
-      'cli'
+      'cli',
+      false
     );
     const unscoped = await buildOrchestratorSystemAppend(
       makeConversation(null),
       codebases,
       workflows,
-      'cli'
+      'cli',
+      false
     );
     expect(scoped.split('## Managing Workflow Runs')).toHaveLength(2);
     expect(scoped).toContain('--chat-project-id "cb-1"');
@@ -243,13 +273,15 @@ describe('buildOrchestratorSystemAppend', () => {
       makeConversation('cb-1'),
       codebases,
       workflows,
-      'tools'
+      'tools',
+      false
     );
     const missing = await buildOrchestratorSystemAppend(
       makeConversation('missing'),
       codebases,
       workflows,
-      'cli'
+      'cli',
+      false
     );
     expect(native).not.toContain('## Managing Workflow Runs');
     expect(missing).not.toContain('## Managing Workflow Runs');
@@ -316,8 +348,8 @@ describe('workspaces root in the prompt', () => {
   });
 
   const promptsFor = async (channel: LaunchChannel): Promise<string[]> => [
-    await buildOrchestratorSystemAppend(conversation(null), [codebase], [], channel),
-    await buildOrchestratorSystemAppend(conversation('cb-1'), [codebase], [], channel),
+    await buildOrchestratorSystemAppend(conversation(null), [codebase], [], channel, false),
+    await buildOrchestratorSystemAppend(conversation('cb-1'), [codebase], [], channel, false),
   ];
 
   test.each([

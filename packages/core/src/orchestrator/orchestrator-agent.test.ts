@@ -32,6 +32,8 @@ import {
   mockListCodebases,
   mockLoadConfig,
   mockLogger,
+  mockMintTurnCredential,
+  mockRevokeTurnCredential,
   mockSendQuery,
   mockTransitionSession,
   mockUpdateWorkflowRun,
@@ -42,6 +44,17 @@ import {
 import { startOperatorDeps } from '../test/start-operator-deps';
 import type { RunStarted } from '../operations/run-start-operation';
 import { handleMessage } from './orchestrator-agent';
+import type { OperatorDeps } from '../operations/operator-operations';
+
+/** The install fact a chat turn reads to decide whether its shell acts as the member. */
+function installSessions(distinctUsers: boolean): OperatorDeps['nodeSessions'] {
+  return {
+    distinctUsers: () => distinctUsers,
+    store: { deleteWorkflowNodeSessions: mock() },
+    getConversation: mock(),
+  };
+}
+const singleUserSessions = installSessions(false);
 
 // ─── provider cwd resolution (issue #1179) ──────────────────────────────────
 
@@ -528,7 +541,7 @@ describe('typed chat tools', () => {
     // Only the role lookup is set up: the table refuses before it reads the input or other deps.
     const roleOf = mock(async () => 'member' as const);
     await handleMessage(makePlatform(), 'conv-1', 'hold the install', {
-      operatorDeps: operatorDepsWith({ roleOf }),
+      operatorDeps: operatorDepsWith({ roleOf, nodeSessions: singleUserSessions }),
       actor: { kind: 'user', userId: 'member-1' },
     });
     const options = mockSendQuery.mock.calls.at(-1)?.[3] as { nativeTools: NativeTool[] };
@@ -922,5 +935,65 @@ describe('paused run routing', () => {
     // The platform rides along so command suggestions use its spelling.
     expect(mockHandleCommand).toHaveBeenCalledWith(conversation, '   /status', operator, platform);
     expect(platform.sendMessage).toHaveBeenCalledWith('conv-1', 'status ok');
+  });
+});
+
+// ─── the chat assistant's shell acts as the chatting member ─────────────────
+
+describe("a member's turn credential", () => {
+  const member = { kind: 'user', userId: 'member-1' } as const;
+  const turnEnv = (): Record<string, string> | undefined =>
+    (mockSendQuery.mock.calls.at(-1)?.[3] as { env?: Record<string, string> }).env;
+
+  beforeEach(() => {
+    mockGetOrCreateConversation.mockReset();
+    mockGetOrCreateConversation.mockResolvedValue(makeConversation());
+    mockSendQuery.mockReset();
+    mockSendQuery.mockImplementation(async function* () {
+      yield { type: 'agent_message_chunk', text: 'turn reply' };
+      yield { type: 'result', sessionId: 'session-1' };
+    });
+    mockMintTurnCredential.mockClear();
+    mockRevokeTurnCredential.mockClear();
+  });
+
+  test("reaches the provider's env on an install with distinct users, and is revoked after the turn", async () => {
+    const platform = makePlatform();
+    await handleMessage(platform, 'conv-1', 'cancel that run', {
+      operatorDeps: operatorDepsWith({ nodeSessions: installSessions(true) }),
+      actor: member,
+    });
+    expect(platform.sendMessage.mock.calls.map(call => call[1]).join('')).toBe('turn reply');
+    expect(mockMintTurnCredential).toHaveBeenCalledWith('member-1');
+    expect(turnEnv()?.ARCHON_TURN_CREDENTIAL).toBe('archon_turn_test');
+    expect(mockRevokeTurnCredential).toHaveBeenCalledWith('turn-credential-1');
+  });
+
+  test('is revoked when the turn throws', async () => {
+    mockSendQuery.mockImplementationOnce(async function* () {
+      yield { type: 'agent_message_chunk', text: 'partial' };
+      throw new Error('provider failed mid-turn');
+    });
+    const platform = makePlatform();
+    await handleMessage(platform, 'conv-1', 'cancel that run', {
+      operatorDeps: operatorDepsWith({ nodeSessions: installSessions(true) }),
+      actor: member,
+    });
+    expect(platform.sendMessage.mock.calls.at(-1)?.[1]).toContain('provider failed mid-turn');
+    expect(mockRevokeTurnCredential).toHaveBeenCalledWith('turn-credential-1');
+  });
+
+  test('is not minted for the operator, nor on an install without distinct users', async () => {
+    for (const [actor, distinctUsers] of [
+      [operator, true],
+      [member, false],
+    ] as const) {
+      await handleMessage(makePlatform(), 'conv-1', 'cancel that run', {
+        operatorDeps: operatorDepsWith({ nodeSessions: installSessions(distinctUsers) }),
+        actor,
+      });
+      expect(turnEnv()?.ARCHON_TURN_CREDENTIAL).toBeUndefined();
+    }
+    expect(mockMintTurnCredential).not.toHaveBeenCalled();
   });
 });

@@ -423,11 +423,19 @@ When the user asks what's running, whether a run passed/failed, or to answer / r
 /**
  * This conversation's id, which operations that act on a conversation take: the `scope` of
  * the workflow sessions saved for it. Without it the assistant could reset only every scope.
+ * A `member`'s assistant acts as that member (its turn credential), so it is not taught what
+ * the operator table refuses a member, and is told how to treat a refusal.
  */
-function formatConversationSection(conversationId: string): string {
-  return `## This Conversation
+function formatConversationSection(conversationId: string, member: boolean): string {
+  const scope = `## This Conversation
 
-This conversation's id is \`${conversationId}\`. It is the \`scope\` of the workflow sessions saved for this conversation: to make a workflow forget its earlier sessions here, reset them with this scope (the \`nodeSessionReset\` operation, or \`archon workflow reset-sessions --workflow <name> --scope ${conversationId}\`). Reset every scope only when the user asks for every conversation.`;
+This conversation's id is \`${conversationId}\`. It is the \`scope\` of the workflow sessions saved for this conversation: to make a workflow forget its earlier sessions here, reset them with this scope (the \`nodeSessionReset\` operation, or \`archon workflow reset-sessions --workflow <name> --scope ${conversationId}\`).`;
+  if (!member) return `${scope} Reset every scope only when the user asks for every conversation.`;
+  return `${scope}
+
+## Acting for This User
+
+Every \`archon\` command and operation you run here acts as the user you are chatting with, not as the install operator, and is allowed or refused as it would be for that user. Answer, resume, cancel or abandon only runs this user started, unless they are an admin. Other \`archon\` commands than the operator operations and reads of runs are refused in this chat. When something is refused, tell the user why; do not try another way around it.`;
 }
 
 /** Build cacheable chat context with the selected launch and run-management transport. */
@@ -435,7 +443,8 @@ export async function buildOrchestratorSystemAppend(
   conversation: Conversation,
   codebases: readonly Codebase[],
   workflows: readonly PromptWorkflow[],
-  channel: LaunchChannel
+  channel: LaunchChannel,
+  member: boolean
 ): Promise<string> {
   const scopedCodebase = conversation.codebase_id
     ? codebases.find(c => c.id === conversation.codebase_id)
@@ -444,7 +453,7 @@ export async function buildOrchestratorSystemAppend(
   const prompt = await (scopedCodebase
     ? buildProjectScopedPrompt(scopedCodebase, codebases, workflows, channel)
     : buildOrchestratorPrompt(codebases, workflows, channel));
-  const conversationSection = formatConversationSection(conversation.id);
+  const conversationSection = formatConversationSection(conversation.id, member);
   return scopedCodebase && channel === 'cli'
     ? `${prompt}\n\n${buildRunManagementSection(scopedCodebase.id)}\n\n${conversationSection}`
     : `${prompt}\n\n${conversationSection}`;

@@ -29,7 +29,7 @@ docker compose exec -u appuser app bun run cli user role <id> admin
 
 Upgrading preserves existing roles, which defaulted to `admin`. The database default remains `admin` so older binaries can still insert users without a role. To prepare an existing multi-user install, keep intended admins and deliberately demote other users with `archon user role <id> member`.
 
-Only a run's starter or an admin can act on it; see [Who can act on a run](#who-can-act-on-a-run). Existing multi-user installs remain unprotected until the operator demotes users who should not be admins. The CLI is the local operator with direct database access and can change roles even when no admins remain.
+Only a run's starter or an admin can act on it; see [Who can act on a run](#who-can-act-on-a-run). Existing multi-user installs remain unprotected until the operator demotes users who should not be admins. The CLI is the local operator with direct database access and can change roles even when no admins remain, except when a member's chat assistant runs it; see [The chat assistant's shell](#the-chat-assistants-shell).
 
 ## Permission Model
 
@@ -275,17 +275,30 @@ Answers, resume, cancel, abandon, restart, ending a stalled turn, signal and del
 | Member or unknown user ID | Allowed only for the starter | Refused |
 | Unidentified | Refused | Refused |
 
-The CLI is always the local operator, and so is an HTTP or MCP request with a valid [operator token](#operator-tokens). On a single-user install (web auth off and `ARCHON_WEB_AUTH_HEADER` unset), the console with no resolved identity is also the operator, so the install cannot be locked out. Chat and forge identities never become the operator. Where web auth is on or `ARCHON_WEB_AUTH_HEADER` is set, a request without an identity is unidentified and refused, even when anonymous requests are admitted by the API configuration; this is the same rule that makes conversations private there.
+The CLI is the local operator, except when a member's chat assistant runs it (see [below](#the-chat-assistants-shell)), and so is an HTTP or MCP request with a valid [operator token](#operator-tokens). On a single-user install (web auth off and `ARCHON_WEB_AUTH_HEADER` unset), the console with no resolved identity is also the operator, so the install cannot be locked out. Chat and forge identities never become the operator. Where web auth is on or `ARCHON_WEB_AUTH_HEADER` is set, a request without an identity is unidentified and refused, even when anonymous requests are admitted by the API configuration; this is the same rule that makes conversations private there.
 
 Roles are read on each action. An operator can grant admin with `archon user role <user-id> admin`. Users are identified per platform: a member who starts a run on Slack cannot approve it from the web with a separate identity. Named gate approvers are not supported.
 
 Existing users keep their admin role on upgrade. Existing multi-user installs stay unprotected until the operator demotes users with `archon user role <user-id> member`.
 
+### The chat assistant's shell
+
+The chat assistant can run shell commands, including `archon`. On an install that distinct users reach (web auth on or `ARCHON_WEB_AUTH_HEADER` set), each chat turn of a member, an admin or an unidentified sender gives the assistant a credential in `ARCHON_TURN_CREDENTIAL` that names the chatting user. Every `archon` call that carries it acts as that user, not as the operator:
+
+- The operations in [the operator table](#who-can-use-each-operator-operation) run as that user and are allowed or refused exactly as over HTTP. A member's assistant cannot cancel or abandon another user's run, or reset the saved sessions of every conversation (`not_permitted`, exit 2).
+- Of the commands off the table, only reads of runs (`archon workflow runs`, `get`, `status`, `logs`, `wait`, `attention`, `artifacts`, `list`), `archon version` and `archon help` run. Every other command, such as `archon user role`, `forge`, `script`, `setup` or `plugin`, is refused with exit 1.
+- The turn revokes its credential when it ends, so a later call with it is refused rather than run as the operator. A credential whose process died first expires after 24 hours.
+- A provider that cannot be given environment variables cannot carry the credential, so a member's turn on it fails instead of running.
+
+The operator's own chat, `archon chat`, and every chat on a single-user install get no credential and keep acting as the operator.
+
+The credential governs the assistant's own `archon` calls; it is not a sandbox. The assistant has [full shell access](#permission-model) as the install's OS user, so a command that drops the variable or opens the database file directly still has the install's power. Do not give a chat assistant to members you would not trust with that shell.
+
 ## Who can use each operator operation
 
 Every operator operation declares who may use it, and the operator table enforces that one declaration on every surface. The rule is the one above: anyone who reaches the install may read; the local operator may do everything; a signed-in user may act on a run they started, or on anything as an admin, and reset the saved sessions of a conversation they may reach; what has no starter, such as a project, a hold, the install's capacity or its backups, needs an admin. Listing backups is admin only too, as it reads any directory on the server's machine. An admin-only operation is checked by the table before it reads its input; for an operation on a run, the run's own check decides whose run it is. Anyone identified may start a run; a start that adopts or supersedes another user's run needs that run's starter or an admin. `nodeSessionReset` follows the conversation rule under [Adapter Authorization](#adapter-authorization) instead: under distinct users, a signed-in user may reset a scope that is a conversation they may reach, a scope they may not reach is refused as `unknown_scope` (404), and resetting every scope at once is refused with `not_permitted` for everyone but the operator.
 
-A caller who may not is refused with `not_permitted` and nothing is written (for an admin-only operation, nothing is read either): HTTP answers 403, and chat replies with the refusal. A caller whose user record cannot be looked up gets 503 over HTTP. The CLI, and the cleanup timer that `archon isolation cleanup schedule install` installs, act as the operator. Chat's `/remove-project` follows `projectRemove`.
+A caller who may not is refused with `not_permitted` and nothing is written (for an admin-only operation, nothing is read either): HTTP answers 403, and chat replies with the refusal. A caller whose user record cannot be looked up gets 503 over HTTP. The CLI, except under a member's [chat turn credential](#the-chat-assistants-shell), and the cleanup timer that `archon isolation cleanup schedule install` installs, act as the operator. Chat's `/remove-project` follows `projectRemove`.
 
 | Operation | CLI | Route | Who may use it |
 | --- | --- | --- | --- |
