@@ -3,7 +3,10 @@
  * it turns movement of that one row into wakes for every attention waiter in this process.
  * On PostgreSQL the wake rides the workflow-event NOTIFY channel; on SQLite, and on
  * PostgreSQL when LISTEN is unavailable or drops, one cheap read of the sequence is the wake.
- * It never reads the attention list.
+ * Some items open or close by the clock alone, with no write to move the sequence
+ * (`attention-deadlines.ts`); the watcher also wakes at the earliest such deadline and reads it
+ * again after every wake. It writes nothing, so each process wakes only its own subscribers,
+ * and a deadline costs each waiter one read. It never reads the attention list.
  */
 import { createLogger } from '@archon/paths';
 import type { AttentionSignal } from '@archon/workflows/store';
@@ -14,6 +17,7 @@ import {
   type IDatabase,
 } from './adapters/types';
 import { ATTENTION_SEQUENCE_READ_SQL } from './adapters/attention-sequence-sql';
+import { nextAttentionDeadline } from './attention-deadlines';
 // Through the namespace, so a test's mock of the module need not list every export.
 import * as connection from './connection';
 
@@ -32,14 +36,42 @@ export interface AttentionSequenceConnection {
   listener: DbNotificationListener | null;
 }
 
+/** The longest delay `setTimeout` keeps; a longer one fires at once. */
+const MAX_TIMER_MS = 2_147_483_647;
+
+/** How the watcher reads and wakes; `now` and `setTimer` are a test's to replace. */
+export interface AttentionWatcherOptions {
+  /** How often the sequence is read where no NOTIFY carries the wake. */
+  readMs?: number;
+  /** The next moment after `now`, in epoch ms, at which the list changes with no write. */
+  nextDeadline?: (now: Date) => Promise<number | undefined>;
+  now?: () => number;
+  /** Runs `fn` after `ms`, without keeping the process alive; returns its cancel. */
+  setTimer?: (fn: () => void, ms: number) => () => void;
+}
+
+function unrefTimer(fn: () => void, ms: number): () => void {
+  const timer = setTimeout(fn, ms);
+  timer.unref?.();
+  return () => {
+    clearTimeout(timer);
+  };
+}
+
 /**
  * A watcher over the sequence. It reads or listens only while it has a subscriber, so a short
  * CLI process is not kept alive by it, and every subscriber shares one read or one LISTEN.
  */
 export function createAttentionSequenceWatcher(
   connect: () => AttentionSequenceConnection,
-  readMs = ATTENTION_SEQUENCE_READ_MS
+  options: AttentionWatcherOptions = {}
 ): AttentionSignal {
+  const {
+    readMs = ATTENTION_SEQUENCE_READ_MS,
+    nextDeadline,
+    now = Date.now,
+    setTimer = unrefTimer,
+  } = options;
   const subscribers = new Set<{ onMove: () => void }>();
   let running: { ready: Promise<void>; stop: () => void } | undefined;
 
@@ -59,6 +91,54 @@ export function createAttentionSequenceWatcher(
     let timer: ReturnType<typeof setTimeout> | undefined;
     let unlisten: (() => void) | undefined;
     let seen: string | undefined;
+    let cancelDeadline: (() => void) | undefined;
+    let rearming = false;
+    let rearmAgain = false;
+
+    /** Arm one timer at the next deadline; calls during a read run it once more after. */
+    const rearm = async (): Promise<void> => {
+      if (nextDeadline === undefined) return;
+      if (rearming) {
+        rearmAgain = true;
+        return;
+      }
+      rearming = true;
+      try {
+        do {
+          rearmAgain = false;
+          let deadline: number | undefined;
+          try {
+            deadline = await nextDeadline(new Date(now()));
+          } catch (err) {
+            // Arms nothing: the next wake reads again, and each waiter still reads on its own
+            // timer, so a missed deadline delays an item and never loses it.
+            getLog().warn({ err }, 'db.attention_deadline_read_failed');
+            continue;
+          }
+          if (stopped) return;
+          cancelDeadline?.();
+          cancelDeadline = undefined;
+          if (deadline === undefined) continue;
+          const at = deadline;
+          cancelDeadline = setTimer(
+            () => {
+              cancelDeadline = undefined;
+              // An early fire, or the clamp on a far deadline, only re-arms.
+              if (now() >= at) moved();
+              else void rearm();
+            },
+            Math.min(Math.max(at - now(), 0), MAX_TIMER_MS)
+          );
+        } while (rearmAgain && !stopped);
+      } finally {
+        rearming = false;
+      }
+    };
+    /** Wake every subscriber, then find the next deadline: a wake may have moved it. */
+    const moved = (): void => {
+      fanOut();
+      void rearm();
+    };
 
     const read = async (): Promise<string | undefined> => {
       const value = (
@@ -72,7 +152,7 @@ export function createAttentionSequenceWatcher(
         const value = await read();
         if (stopped || value === seen) return;
         seen = value;
-        if (wake) fanOut();
+        if (wake) moved();
       } catch (err) {
         // A failed read wakes nothing; each waiter still reads on its own timer.
         getLog().warn({ err }, 'db.attention_sequence_read_failed');
@@ -91,7 +171,7 @@ export function createAttentionSequenceWatcher(
         const unsubscribe = await notifier.listen(
           WORKFLOW_EVENT_NOTIFY_CHANNEL,
           payload => {
-            if (payload === ATTENTION_NOTIFY_PAYLOAD) fanOut();
+            if (payload === ATTENTION_NOTIFY_PAYLOAD) moved();
           },
           err => {
             // No reconnect: the sequence read takes over until the last subscriber leaves,
@@ -99,7 +179,7 @@ export function createAttentionSequenceWatcher(
             getLog().warn({ err }, 'db.attention_sequence_listen_dropped');
             unlisten = undefined;
             if (stopped) return;
-            fanOut();
+            moved();
             void observe(false).then(poll);
           }
         );
@@ -113,17 +193,20 @@ export function createAttentionSequenceWatcher(
     };
 
     // Ready only once a later commit cannot go unseen: LISTEN is up, or the read has a value
-    // to compare with.
+    // to compare with; and the next deadline is armed.
     const ready = (async (): Promise<void> => {
-      if (listener !== null && (await listen(listener))) return;
-      await observe(false);
-      poll();
+      if (listener === null || !(await listen(listener))) {
+        await observe(false);
+        poll();
+      }
+      await rearm();
     })();
     return {
       ready,
       stop: () => {
         stopped = true;
         clearTimeout(timer);
+        cancelDeadline?.();
         unlisten?.();
       },
     };
@@ -151,7 +234,10 @@ export function createAttentionSequenceWatcher(
  * This process's attention signal, over the process's database. The SQL workflow store
  * hands it to every attention waiter, so a process has one watcher however many wait.
  */
-export const subscribeAttention: AttentionSignal = createAttentionSequenceWatcher(() => ({
-  db: connection.getDatabase(),
-  listener: connection.getDbNotificationListener(),
-}));
+export const subscribeAttention: AttentionSignal = createAttentionSequenceWatcher(
+  () => ({
+    db: connection.getDatabase(),
+    listener: connection.getDbNotificationListener(),
+  }),
+  { nextDeadline: nextAttentionDeadline }
+);
