@@ -474,6 +474,12 @@ A pack declares its skill in its manifest:
 "skill": { "name": "review-kit", "path": "skill" }
 ```
 
+`name` is the folder name in both skill roots, in lowercase words joined by `-`; the
+names `archon-cli`, `archon` and `manage-run` are refused, because `archon skill add`
+writes or deletes those folders. `path` is a folder relative to the plugin root, such as
+`skill` or `skills/review-kit`, holding a `SKILL.md` and any reference files. The field
+is optional.
+
 ### `skill export --out <dir>`
 
 Write the `archon-attention` skill that an install's `/mcp` server serves into
@@ -486,12 +492,6 @@ client wants the folder. The files match the `/mcp` server of the same Archon ve
 ```bash
 archon skill export --out ./skills
 ```
-
-`name` is the folder name in both skill roots, in lowercase words joined by `-`; the
-names `archon-cli`, `archon` and `manage-run` are refused, because `archon skill add`
-writes or deletes those folders. `path` is a folder relative to the plugin root, such as
-`skill` or `skills/review-kit`, holding a `SKILL.md` and any reference files. The field
-is optional.
 
 ### `serve`
 
