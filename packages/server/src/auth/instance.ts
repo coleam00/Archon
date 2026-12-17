@@ -110,7 +110,9 @@ function mcpOAuthPlugins(oauth: McpOAuthOn): BetterAuthPlugin[] {
       // The consent route arrives with sign-in tokens (issue 7942).
       consentPage: '/oauth/consent',
       scopes: [...MCP_OAUTH_SCOPES],
-      grantTypes: ['authorization_code', 'refresh_token'],
+      // No refresh_token yet: Better Auth issues one only for a grant holding offline_access,
+      // which these scopes do not offer. Refresh arrives with sign-in tokens (issue 7942).
+      grantTypes: ['authorization_code'],
       advertisedMetadata: { token_endpoint_auth_methods_supported: ['none', 'private_key_jwt'] },
       clientPrivileges: () => false,
       schema: {

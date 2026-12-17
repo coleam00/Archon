@@ -73,6 +73,8 @@ describe('MCP OAuth discovery on an install with web login and a public URL', ()
     expect(body.code_challenge_methods_supported).toEqual(['S256']);
     expect(body.authorization_response_iss_parameter_supported).toBe(true);
     expect(body.token_endpoint_auth_methods_supported).toEqual(['none', 'private_key_jwt']);
+    // Only grants the issuer can complete: a refresh token needs offline_access, not offered yet.
+    expect(body.grant_types_supported).toEqual(['authorization_code']);
     expect(body.scopes_supported).toEqual(['operator:read', 'operator:write']);
     // Client registration is closed until issue 7943.
     expect(body.registration_endpoint).toBeUndefined();

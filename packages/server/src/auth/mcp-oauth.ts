@@ -17,8 +17,10 @@
  * - Hashed tokens: opaque tokens are stored hashed, but with `jwt()` on, access tokens bound to
  *   the resource are signed JWTs that are not stored. 7942 decides; `disableJwtPlugin` would
  *   move the issuer to `<origin>/api/auth`, so it is not an option.
- * - Refresh rotation: covered, but `mcp()` allows reuse for 30 s by default; 7942 sets
- *   `refreshTokenReuseInterval: 0` so reuse fails.
+ * - Refresh rotation: the provider rotates, but issues a refresh token only to a grant
+ *   holding `offline_access`, so `refresh_token` is not advertised yet. 7942 adds the grant
+ *   and `offline_access`, and sets `refreshTokenReuseInterval: 0` (`mcp()` allows 30 s of
+ *   reuse by default) so reuse fails.
  * - Revocation: `/oauth2/revoke` (RFC 7009). Covered. Grant listing as operator operations is
  *   owed by 7940.
  * - Token verification on `/mcp`: `requireMcpAuth` defaults issuer and resource to the auth
