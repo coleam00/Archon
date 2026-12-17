@@ -17,6 +17,7 @@ import { RUN_ENDED_SOURCE_ACTOR } from '@archon/workflows/schemas/resource-start
 import { closeDatabase, getDatabase, resetDatabase } from './connection';
 import { createWorkflowStore } from '../workflows/store-adapter';
 import { attentionQueueSource } from '../operations/attention-queue';
+import { refusalStanding } from './refused-starts';
 
 const USER_ID = '22222222-2222-4222-8222-222222222222';
 const CODEBASE_ID = '33333333-3333-4333-8333-333333333333';
@@ -230,6 +231,90 @@ test('a run-caused stop names each refusal by its own standing: one held refusal
   await store().cancelWorkflowRun(reporting.id);
   await store().cancelWorkflowRun(building.id);
   expect(await stop()).toEqual({ runId: causing.id, limit: true, refused: 1 });
+});
+
+test('refusalStanding, the stop list and the item read agree on a refusal before, during and after each blocker', async () => {
+  const causing = await store().createWorkflowRun({
+    workflow_name: 'plan',
+    user_message: '',
+    codebase_id: CODEBASE_ID,
+    item_key: 'issue-1',
+  });
+  await store().claimPendingWorkflowRun(causing.id);
+  await store().completeWorkflowRun(causing.id, { duration_ms: 1 });
+  const itemId = String(causing.item_id);
+  const projectKey = String((await store().getItem(itemId))?.projectKey);
+  const report = await claimed(
+    intent({
+      bindingId: 'report',
+      launch: { cwd: root, workflowName: 'report', inputs: {}, isolation: { kind: 'in-place' } },
+    }),
+    { source: RUN_ENDED_SOURCE_ACTOR, id: causing.id }
+  );
+  await store().failStartBindingPreparation({
+    ...report,
+    error: 'launch_preparation_failed',
+    retryable: false,
+    refusal: 'no_default_provider',
+  });
+  const source = attentionQueueSource(store(), {
+    findLatestByCodebaseAndWorkingPath: async () => null,
+    listActive: async () => [],
+  });
+  const db = getDatabase();
+  /** What each reader says: the refusal's state, the stop listed, the item read's stop. */
+  const readers = async () => {
+    const isStop = (item: object) => 'kind' in item && item.kind === 'stopped';
+    const [listed] = (await listAttentionQueue(source)).filter(isStop) as { refused?: unknown[] }[];
+    const read = await readItem(source, projectKey, 'issue-1');
+    const [onItem] = (read?.questions ?? []).filter(isStop) as { refused?: unknown[] }[];
+    const standing = await refusalStanding(db.query.bind(db), {
+      ...report,
+      itemId,
+      workflow: 'report',
+    });
+    return {
+      state: standing.state,
+      listed: listed?.refused?.length ?? 0,
+      onItem: onItem?.refused?.length ?? 0,
+    };
+  };
+  const stands = { state: 'outstanding', listed: 1, onItem: 1 } as const;
+  expect(await readers()).toEqual(stands);
+
+  // An open item it depends on holds it in every reader; ending that item releases it.
+  const blocker = await store().createWorkflowRun({
+    workflow_name: 'plan',
+    user_message: '',
+    codebase_id: CODEBASE_ID,
+    item_key: 'issue-2',
+  });
+  const act = { via: 'cli', by: null, byProof: null, fromRun: null } as const;
+  await store().recordItemLink({
+    projectKey,
+    fromKey: 'issue-1',
+    toKey: 'issue-2',
+    kind: 'depends_on',
+    ...act,
+  });
+  expect(await readers()).toEqual({ state: 'held', listed: 0, onItem: 0 });
+  await store().cancelWorkflowRun(blocker.id);
+  await store().recordItemEnd({
+    itemId: String(blocker.item_id),
+    key: 'issue-2',
+    reason: 'Done.',
+    ...act,
+  });
+  expect(await readers()).toEqual(stands);
+
+  // A start in preparation holds nothing: its project is not known inside a transaction, so
+  // the refusal stands until the start's step runs.
+  const next = await claimed(intent());
+  expect(await readers()).toEqual(stands);
+  expect(
+    await store().completeStartBindingPreparation({ ...next, launch: launch() })
+  ).toMatchObject({ status: 'admitted' });
+  expect(await readers()).toEqual({ state: 'moved_on', listed: 0, onItem: 0 });
 });
 
 test('a start refused in preparation names its reason and detail, and leaves attention while a start of a step waits behind an observer', async () => {

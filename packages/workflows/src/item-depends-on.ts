@@ -2,9 +2,10 @@
  * What an item depends on. An active outgoing `depends_on` to an item that is open (no merge
  * recorded, no end that holds and, for a work order, a member still open: `readItemState`)
  * means the item waits inside Archon: the stop list leaves a quiet stop of its last step out
- * while that holds (`stoppedItems`), the item's standing is `waiting` (`itemStanding`), and
- * the item read reports it (`dependsOn`). `waitsOn` is the one rule all three read. Once the blocker is merged, ended or done, or the link is ended,
- * the stop shows again. Nothing is stored and no timer runs.
+ * while that holds (`stoppedItems`), a refused start on it is held (`refusalStanding`), the
+ * item's standing is `waiting` (`itemStanding`), and the item read reports it (`dependsOn`).
+ * `waitsOn` is the one rule all four read. Once the blocker is merged, ended or done, or the
+ * link is ended, the stop and the refusal show again. Nothing is stored and no timer runs.
  */
 import { z } from 'zod';
 import type { ItemLink, ItemLinkRead } from './schemas/item-link';

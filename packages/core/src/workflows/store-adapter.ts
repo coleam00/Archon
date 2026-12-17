@@ -198,16 +198,17 @@ async function listItemStarts(itemId: string): Promise<ItemStart[]> {
 }
 
 /**
- * The runs that stopped their item (`itemStopsDb.listStoppedItemRuns`), less those a start
- * on the item still holds back, whoever caused it: the item waits for that start, not for a
- * decision, as its standing (`queued`) says. An unprepared start holds the stop back: it
- * names the item and waits for preparation, so the item is one thing to read, under the
- * `held` listing, not a held start beside a stale stop. A queued start holds it back when it
- * is not an observer (`ItemStart`). Once the start's run exists, the store's step rule
- * decides. A stop names its refused starts by the standing of each (`outstandingStop`): one
- * that no longer stops the item leaves the stop, and a stop whose every refusal did so is held
- * back. A run whose outcome is unknown is never held back: only resuming or abandoning it
- * closes it.
+ * The runs that stopped their item (`itemStopsDb.listStoppedItemRuns`), less those held back.
+ * A stop that names a refused start on its item stands by the standing of each
+ * (`outstandingStop`): one that no longer stops the item leaves the stop, a stop whose every
+ * refusal did so is held back, and while one still stands nothing else holds the stop back.
+ * Any other stop is held back by a start on the item, whoever caused it: the item waits for
+ * that start, not for a decision, as its standing (`queued`) says. An unprepared start holds
+ * such a stop back: it names the item and waits for preparation, so the item is one thing to
+ * read, under the `held` listing, not a held start beside a stale stop. A queued start holds
+ * it back when it is not an observer (`ItemStart`). Once the start's run exists, the store's
+ * step rule decides. A run whose outcome is unknown is never held back: only resuming or
+ * abandoning it closes it.
  *
  * The reads follow the way a start moves: the candidates, then each item's starts
  * (`listItemStarts`, unprepared before queued), then the candidates that passed, read again.
@@ -232,8 +233,9 @@ async function listStoppedItemRuns(
       read = listItemStarts(run.item_id);
       startsOn.set(run.item_id, read);
     }
-    shown.set(run.id, await outstandingStop(run, run.item_id));
-    heldBack.set(run.id, (await read).some(startMovesItem) || shown.get(run.id) === null);
+    const stop = await outstandingStop(run, run.item_id);
+    shown.set(run.id, stop.run);
+    heldBack.set(run.id, stop.run === null || (!stop.refused && (await read).some(startMovesItem)));
   }
   const unheld = [...heldBack].flatMap(([id, held]) => (held ? [] : [id]));
   // A start whose run was written after the first read ends the stop by the step rule.
@@ -253,34 +255,42 @@ async function listStoppedItemRuns(
  * Run `run`'s stop as it reads now on item `itemId`: each refused start it names on that item
  * (its limit's refusal, a start refused before launch) by its own standing (`refusalStanding`).
  * One held by work on the item, or moved on from, leaves the stop; the rest stay, so one
- * refusal held by an unrelated run never hides another that still asks for a decision. Null
- * when the stop named such refusals and none still stops the item. The recorded stop is left
- * as it was written. A linked start refused on another item stands there, listed as its own.
+ * refusal held by an unrelated run never hides another that still asks for a decision. `run`
+ * is null when the stop named such refusals and none still stops the item; `refused` says
+ * whether one still does. The recorded stop is left as it was written. A linked start refused
+ * on another item stands there, listed as its own: it stays on the stop and decides nothing.
  */
-async function outstandingStop(run: WorkflowRun, itemId: string): Promise<WorkflowRun | null> {
+async function outstandingStop(
+  run: WorkflowRun,
+  itemId: string
+): Promise<{ run: WorkflowRun | null; refused: boolean }> {
   const stop = readItemStopped(run.metadata);
-  if (stop === undefined) return run;
+  if (stop === undefined) return { run, refused: false };
   const db = getDatabase();
   const query = db.query.bind(db);
+  let refused = false;
   const answered = async (refusal: { receiptId: string; bindingId: string; workflow: string }) => {
     const start = { ...refusal, itemId };
     if (!(await refusedStartsDb.refusedOnItem(query, start))) return false;
     const { state } = await refusedStartsDb.refusalStanding(query, start);
-    return state === 'held' || state === 'moved_on';
+    const isAnswered = state === 'held' || state === 'moved_on';
+    refused ||= !isAnswered;
+    return isAnswered;
   };
-  const { limit, refused = [], handOffIncomplete } = stop;
+  const { limit, refused: named = [], handOffIncomplete } = stop;
   const limitAnswered =
     limit?.receiptId !== undefined && (await answered({ ...limit, receiptId: limit.receiptId }));
   const kept = [];
-  for (const refusal of refused) if (!(await answered(refusal))) kept.push(refusal);
-  if (!limitAnswered && kept.length === refused.length) return run;
+  for (const refusal of named) if (!(await answered(refusal))) kept.push(refusal);
+  if (!limitAnswered && kept.length === named.length) return { run, refused };
   const remaining = {
     ...(limit === undefined || limitAnswered ? {} : { limit }),
     ...(kept.length === 0 ? {} : { refused: kept }),
     ...(handOffIncomplete === undefined ? {} : { handOffIncomplete }),
   };
-  if (Object.keys(remaining).length === 0) return null;
-  return { ...run, metadata: { ...run.metadata, ...itemStoppedMetadata(stop.summary, remaining) } };
+  if (Object.keys(remaining).length === 0) return { run: null, refused };
+  const metadata = { ...run.metadata, ...itemStoppedMetadata(stop.summary, remaining) };
+  return { run: { ...run, metadata }, refused };
 }
 
 /**

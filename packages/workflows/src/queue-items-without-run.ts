@@ -428,7 +428,8 @@ async function isItemDone(store: ItemDoneStore, itemId: string | null): Promise<
 /**
  * Whether `run` stops an item whose work goes on elsewhere, so it is not listed. An item that
  * depends on an open item waits for it (`waitsOn`), whatever its stop names, as its standing
- * reads it: only a failure counts ahead of the wait. An item with parts goes on in them, and
+ * reads it: only a failure counts ahead of the wait. A refused start on the item is held by
+ * the same rule (`refusalStanding`), so a stop still naming one never waits here. An item with parts goes on in them, and
  * standing rests it, for a quiet stop (completed or cancelled, naming no refused start, limit
  * or incomplete hand-off); one that names one is still listed there.
  */

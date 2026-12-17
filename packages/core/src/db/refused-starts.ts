@@ -25,11 +25,16 @@ import {
   type RefusalCause,
   refusedStartRetryable,
 } from '@archon/workflows/schemas/binding-refusal';
+import { readDependsOn, waitsOn } from '@archon/workflows/item-depends-on';
 import type { ItemEndBlocker } from '@archon/workflows/schemas/item-end';
+import type { WorkflowItem } from '@archon/workflows/schemas/workflow-run';
+import type { WorkOrderStore } from '@archon/workflows/work-order';
 import { RESOURCE_START_METADATA_KEY } from '@archon/workflows/schemas/resource-start';
 import { getDatabase, getDialect } from './connection';
 import { heldIntent } from './install-hold';
 import { blockerOf, holdingItemEnd } from './item-ends';
+import { readItemLinks } from './item-links';
+import { readMerge } from './item-merges';
 import { copySeenRunsSql, runTree, unseenRuns } from './item-runs-seen';
 import { queuedItemStarts, storedStartCause } from './item-step';
 import { causingRun, causingRunOf, steppedPast } from './item-stops';
@@ -158,8 +163,10 @@ export async function listStoredRefusedStarts(): Promise<StoredRefusedStart[]> {
  * Whether a refused start still stops its item (`refusalStanding`). `outstanding`: nothing on
  * the item has answered it. `moved_on`: a step it did not see started on the item, or a run it
  * saw was resumed. `held`: something on the item is active or waiting, as an end is refused
- * on, or a run or queued start of its own workflow, observing ones included. `ended`: an end
- * holds on the item.
+ * on, a run or queued start of its own workflow, observing ones included, or an open item it
+ * depends on (`waitsOn`). `ended`: an end holds on the item. A start still in preparation
+ * holds nothing: which project its checkout is in is read from the filesystem, outside any
+ * transaction, so the refusal stands until the start is queued or runs.
  */
 export type RefusalStanding =
   | { state: 'outstanding' }
@@ -169,7 +176,8 @@ export type RefusalStanding =
       blocker:
         | ItemEndBlocker
         | { kind: 'same_workflow_run'; runId: string; status: string }
-        | { kind: 'same_workflow_queued'; requestId: string };
+        | { kind: 'same_workflow_queued'; requestId: string }
+        | { kind: 'depends_on'; item: WorkflowItem };
     }
   | { state: 'ended'; endId: string };
 
@@ -314,8 +322,31 @@ export async function refusalStanding(
   }
   const blocker = await blockerOf(query, itemId);
   if (blocker !== null) return { state: 'held', blocker };
+  const [dependency] = waitsOn(
+    await readDependsOn(
+      dependsOnStore(query),
+      itemId,
+      await readItemLinks(query, itemId, { active: true })
+    )
+  );
+  if (dependency !== undefined)
+    return { state: 'held', blocker: { kind: 'depends_on', item: dependency } };
   const end = await holdingItemEnd(query, itemId);
   // An end that does not read closes nothing, as for a run's stop (`readOwnClose`).
   if (end !== null && !('type' in end)) return { state: 'ended', endId: end.id };
   return { state: 'outstanding' };
+}
+
+/**
+ * The reads `readDependsOn` judges a dependency by, through `query`. An end holds unless a
+ * start of a step waits on its item (`readHoldingItemEnd`); only a queued start has that role,
+ * so the queued starts are all of an item's starts that read can tell apart.
+ */
+function dependsOnStore(query: TransactionQuery): WorkOrderStore {
+  return {
+    listItemLinks: (itemId, filter) => readItemLinks(query, itemId, filter),
+    getItemMerge: itemId => readMerge(query, itemId),
+    getHoldingItemEnd: itemId => holdingItemEnd(query, itemId),
+    listItemStarts: itemId => queuedItemStarts(query, itemId),
+  };
 }
