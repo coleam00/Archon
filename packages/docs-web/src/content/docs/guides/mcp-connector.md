@@ -19,7 +19,9 @@ external tools, is [Per-Node MCP Servers](/guides/mcp-servers/).
 
 ## What the server is
 
-- Streamable HTTP only, at `https://<your-host>/mcp`. There is no stdio transport.
+- Streamable HTTP only, at `https://<your-host>/mcp`. There is no stdio transport. A hosted
+  client reaches it at the install's public URL; [Public URL for hosted AI clients](/deployment/public-url/)
+  says how to give the install one.
 - It speaks protocol revision 2026-07-28 and keeps nothing between requests. A client that
   still opens with `initialize` is served by the stateless fallback.
 - Seven tools:
@@ -95,7 +97,9 @@ bearer_token_env_var = "ARCHON_OPERATOR_TOKEN"
 
 claude.ai connects to the server from Anthropic's side, so the server must be reachable at a
 public HTTPS URL on port 443; a server on `localhost` or a private network cannot be added. Put
-it behind a reverse proxy with a certificate ([Reverse proxy](/deployment/reverse-proxy/)).
+it behind a reverse proxy with a certificate ([Reverse proxy](/deployment/reverse-proxy/)) or a
+tunnel with a fixed hostname, and set `ARCHON_PUBLIC_URL` to that URL
+([Public URL for hosted AI clients](/deployment/public-url/)).
 
 Archon serves no OAuth, so the connector authenticates with the token as a fixed request
 header. Add a custom connector with the URL `https://<your-host>/mcp`; on a Team or Enterprise

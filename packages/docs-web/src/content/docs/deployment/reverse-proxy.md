@@ -75,11 +75,11 @@ The proxy does not need its own login when that gate is enabled, but **it must s
 
 Without web auth, or with its API gate disabled, the proxy must provide the access boundary for a network-accessible UI and API. Use the authentication options in the [Docker guide](/deployment/docker/#protect-the-web-ui), or your proxy's equivalent, while keeping health checks and webhooks reachable. A reverse proxy alone does not add authentication.
 
-Archon's application code does not read `X-Forwarded-*` headers as an access or identity contract. For Better Auth behind a fixed-origin proxy, set **`BETTER_AUTH_URL=https://archon.example.com`** to the public origin instead of relying on the upstream HTTP URL. Preserve session cookies. `BETTER_AUTH_TRUSTED_ORIGINS` is for additional allowed origins, not a replacement for the public URL. See the [configuration reference](/reference/configuration/#web-ui-login-better-auth-optional) for signup policy and auth settings.
+Archon's application code does not read `X-Forwarded-*` headers as an access or identity contract. Set **`ARCHON_PUBLIC_URL=https://archon.example.com`** (with any `ARCHON_BASE_PATH` prefix) to the public URL: Better Auth trusts its origin, so a login from the public `https` page is accepted although the upstream request is plain HTTP, and hosted AI clients reach `/mcp` under it ([Public URL for hosted AI clients](/deployment/public-url/)). Preserve session cookies. `BETTER_AUTH_TRUSTED_ORIGINS` is for additional allowed origins, not a replacement for the public URL. See the [configuration reference](/reference/configuration/#web-ui-login-better-auth-optional) for signup policy and auth settings.
 
 ## Community example: Traefik labels
 
-This **community example is not a supported profile**. It assumes Traefik v3 with the Docker provider, a `websecure` HTTPS entry point and TLS certificates already configured, and a shared Docker network named `archon-network`. It uses **Archon's web auth with the API gate enabled**, `BETTER_AUTH_URL` set to the public origin, and the default identity header. Add these labels to your app service; adjust the host, network, and port to your deployment.
+This **community example is not a supported profile**. It assumes Traefik v3 with the Docker provider, a `websecure` HTTPS entry point and TLS certificates already configured, and a shared Docker network named `archon-network`. It uses **Archon's web auth with the API gate enabled**, `ARCHON_PUBLIC_URL` set to the public URL, and the default identity header. Add these labels to your app service; adjust the host, network, and port to your deployment.
 
 ```yaml
 labels:

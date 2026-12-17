@@ -19,6 +19,7 @@ import type { User } from 'better-auth';
 import { APIError } from 'better-auth/api';
 import { Pool } from 'pg';
 import { createLogger } from '@archon/paths';
+import { publicUrl } from '@archon/paths/public-url';
 import { isWebAuthEnabled, parseAllowedEmails, isEmailAllowed, getSignupMode } from './config';
 
 const log = createLogger('web-auth');
@@ -68,10 +69,23 @@ function buildAuth(env: NodeJS.ProcessEnv) {
   // isWebAuthEnabled guarantees both are present; locals avoid `!` assertions.
   const connectionString = env.DATABASE_URL ?? '';
   const secret = env.BETTER_AUTH_SECRET ?? '';
-  const trustedOrigins = (env.BETTER_AUTH_TRUSTED_ORIGINS ?? '')
-    .split(',')
-    .map(s => s.trim())
-    .filter(Boolean);
+  // The public URL's origin is trusted, not made Better Auth's baseURL: a fixed baseURL
+  // would refuse a browser on localhost or another origin. baseURL stays inferred from each
+  // request, as for an install without a public URL. startServer has already refused a bad
+  // ARCHON_PUBLIC_URL.
+  const publicOrigin = publicUrl(env)?.origin;
+  // A public https URL makes session cookies Secure, as BETTER_AUTH_URL=https did: a
+  // browser never sends them over plain http. Browsers accept Secure cookies on
+  // http://localhost, so login on the machine itself keeps working; http login by LAN
+  // address does not, by the 2026-12-17 ruling on #7936.
+  const secureCookies = publicOrigin?.startsWith('https://') === true;
+  const trustedOrigins = [
+    ...(publicOrigin ? [publicOrigin] : []),
+    ...(env.BETTER_AUTH_TRUSTED_ORIGINS ?? '')
+      .split(',')
+      .map(s => s.trim())
+      .filter(Boolean),
+  ];
 
   // The allowlist is static for this install — parse it once at construction
   // rather than on every signup.
@@ -87,10 +101,8 @@ function buildAuth(env: NodeJS.ProcessEnv) {
   return betterAuth({
     database: authPool,
     secret,
-    // Omit baseURL for same-origin deploys — Better Auth infers it from the
-    // request. Set BETTER_AUTH_URL only when behind a proxy with a fixed origin.
-    ...(env.BETTER_AUTH_URL ? { baseURL: env.BETTER_AUTH_URL } : {}),
     ...(trustedOrigins.length ? { trustedOrigins } : {}),
+    ...(secureCookies ? { advanced: { useSecureCookies: true } } : {}),
     // requireEmailVerification defaults false → simple flow, no email sender.
     // disableSignUp closes self-serve registration when the posture is
     // `disabled` (no allowlist + no ARCHON_AUTH_OPEN_SIGNUP=true). The allowlist

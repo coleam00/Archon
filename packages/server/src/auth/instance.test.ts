@@ -8,7 +8,6 @@ interface SignupUser {
 interface AuthOptions {
   database: unknown;
   secret: string;
-  baseURL?: string;
   trustedOrigins?: string[];
   emailAndPassword: { enabled: boolean; disableSignUp: boolean };
   user: { modelName: string };
@@ -115,7 +114,7 @@ describe('getAuth', (): void => {
   test('constructs the configured PostgreSQL email/password instance', (): void => {
     const auth = getAuth(
       enabledEnv({
-        BETTER_AUTH_URL: 'https://archon.example.test',
+        ARCHON_PUBLIC_URL: 'https://archon.example.test/tools/archon',
         BETTER_AUTH_TRUSTED_ORIGINS: 'https://one.example.test, https://two.example.test',
       })
     );
@@ -124,8 +123,11 @@ describe('getAuth', (): void => {
     expect(poolOptions).toEqual({ connectionString: DATABASE_URL, max: 5 });
     expect(capturedOptions).toMatchObject({
       secret: SECRET,
-      baseURL: 'https://archon.example.test',
-      trustedOrigins: ['https://one.example.test', 'https://two.example.test'],
+      trustedOrigins: [
+        'https://archon.example.test',
+        'https://one.example.test',
+        'https://two.example.test',
+      ],
       emailAndPassword: { enabled: true, disableSignUp: false },
       user: { modelName: 'remote_agent_auth_user' },
       session: { modelName: 'remote_agent_auth_session' },

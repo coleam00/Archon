@@ -75,6 +75,7 @@
       "src/commands/doctor-folder-project.test.ts",
       "src/commands/doctor-install.test.ts",
       "src/commands/doctor-platforms.test.ts",
+      "src/commands/doctor-public-url.test.ts",
       "src/commands/doctor-providers.test.ts",
       "src/commands/doctor-skill.test.ts",
       "src/commands/doctor-process-provider.test.ts",
