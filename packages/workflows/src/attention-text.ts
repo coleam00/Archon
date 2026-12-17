@@ -41,7 +41,7 @@ import {
   type RunAttentionInput,
   type RunAttentionUnreadableReason,
 } from './schemas/run-attention';
-import type { StoppedRefusal, TriggerFileReport } from './schemas/run-metadata';
+import type { StoredStoppedRefusal, TriggerFileReport } from './schemas/run-metadata';
 import { describeAttentionRecommendation } from './schemas/workflow-run';
 import { shellWord } from './shell-word';
 import { recoverPreparationCommand, retryCommand, withdrawCommand } from './trigger-commands';
@@ -166,11 +166,11 @@ const REFUSAL_REASONS: Record<BindingRefusalReason, string> = {
  * What starts refused before launch say, wherever they show: the causing stage's own output,
  * `workflow get`, the item read and attention. Each names its receipt for `trigger inspect`.
  */
-export function refusedStartLines(refused: readonly StoppedRefusal[]): string[] {
+export function refusedStartLines(refused: readonly StoredStoppedRefusal[]): string[] {
   return refused.flatMap(start => [
     `the start of ${start.workflow} (binding ${start.bindingId}) was refused before launch at ${start.refusedAt}: ${refusalReasonText(start)}`,
     ...refusalFixLines(start),
-    // Every stopped refusal recorded its start unless it was made while mapping its inputs.
+    // Only a refusal made while mapping inputs recorded no start; an unknown reason did.
     ...(refusalRecordsStart(start.reason) ? [retryLine(start.receiptId, start.bindingId)] : []),
     `see the refusal: archon trigger inspect ${start.receiptId}`,
   ]);
@@ -729,11 +729,11 @@ export function bindingRefusalText(
     : checkoutHeldText(refusal.checkoutHeld);
 }
 
-/** A stored refusal code as text. A code a newer binary wrote is shown as it is. */
+/** A stored refusal code as text; a code this binary does not know says so and quotes it. */
 function refusalText(reason: string): string {
   return Object.hasOwn(REFUSAL_REASONS, reason)
     ? REFUSAL_REASONS[reason as BindingRefusalReason]
-    : reason;
+    : `a reason this version of Archon does not know ('${reason}')`;
 }
 
 /**

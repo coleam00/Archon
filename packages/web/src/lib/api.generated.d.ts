@@ -11858,20 +11858,7 @@ export interface components {
         receiptId: string;
         bindingId: string;
         workflow: string;
-        /** @enum {string} */
-        reason:
-          | 'checkout_refused'
-          | 'inputs_unmapped'
-          | 'link_refused'
-          | 'no_default_provider'
-          | 'file_setting_missing'
-          | 'workflow_unknown'
-          | 'inputs_missing'
-          | 'item_missing'
-          | 'container_unavailable'
-          | 'run_as_user_failed'
-          | 'run_configuration_failed'
-          | 'launch_preparation_failed';
+        reason: string;
         refusedAt: string;
         fileSetting?: {
           setting: string;

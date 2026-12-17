@@ -19,7 +19,7 @@ import {
 import { workflowRunStatusSchema } from './schemas/run-status';
 import {
   stoppedLimitSchema,
-  stoppedRefusalSchema,
+  storedStoppedRefusalSchema,
   triggerFileReportSchema,
 } from './schemas/run-metadata';
 import { bindingRefusalSchema, refusalCauseSchema } from './schemas/binding-refusal';
@@ -266,7 +266,7 @@ const stoppedItemSchema = z
     summary: z.string().nullable(),
     /** Set when the start the run caused was refused: at its limit, or before launch. */
     limit: stoppedLimitSchema.optional(),
-    refused: z.array(stoppedRefusalSchema).optional(),
+    refused: z.array(storedStoppedRefusalSchema).optional(),
     /**
      * Set when trigger files that may bind the run's end did not read when it completed, so a
      * start it should have caused may be missing: each file, why, and the command that fixes it.
