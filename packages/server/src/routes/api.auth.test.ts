@@ -76,6 +76,12 @@ mock.module('@archon/core/db/operator-tokens', () => ({
   listOperatorTokens: mock(async () => []),
   revokeOperatorToken: mock(async () => false),
   operatorTokenName: async (token: string) => operatorTokens.get(token) ?? null,
+  TURN_CREDENTIAL_PREFIX: 'archon_turn_',
+  mintTurnCredential: mock(async () => {
+    throw new Error('not used here');
+  }),
+  turnCredentialActor: mock(async () => null),
+  revokeTurnCredential: mock(async () => undefined),
 }));
 
 mock.module('@archon/core/db/users', () => ({

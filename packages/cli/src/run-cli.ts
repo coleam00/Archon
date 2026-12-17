@@ -45,7 +45,7 @@ import {
 } from '@archon/paths';
 import { canonicalPath } from '@archon/paths/canonical-path';
 import { TURN_CREDENTIAL_ENV } from '@archon/paths/turn-credential-env';
-import { type CliCaller, OPERATOR_CALLER } from './utils/calling-node';
+import { type CliCaller, OPERATOR_CALLER } from './utils/cli-caller';
 
 /** The environments the process boot resolved for one invocation. */
 export interface CliEnv {

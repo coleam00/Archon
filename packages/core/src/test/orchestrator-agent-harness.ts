@@ -297,7 +297,17 @@ export const mockMintTurnCredential = mock(async (_userId: string | null) => ({
   token: 'archon_turn_test',
 }));
 export const mockRevokeTurnCredential = mock(async (_id: string) => undefined);
+const notUsedHere = mock(async () => {
+  throw new Error('not used by a chat turn');
+});
 mock.module('../db/operator-tokens', () => ({
+  OPERATOR_TOKEN_PREFIX: 'archon_op_',
+  TURN_CREDENTIAL_PREFIX: 'archon_turn_',
+  createOperatorToken: notUsedHere,
+  listOperatorTokens: notUsedHere,
+  revokeOperatorToken: notUsedHere,
+  operatorTokenName: notUsedHere,
+  turnCredentialActor: notUsedHere,
   mintTurnCredential: mockMintTurnCredential,
   revokeTurnCredential: mockRevokeTurnCredential,
 }));

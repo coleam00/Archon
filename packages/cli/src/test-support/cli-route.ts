@@ -18,7 +18,7 @@ import {
 import { operationOf, operatorCliOperations, runOperation } from '../routes/operator-operations';
 import { runWorkflowContinuation } from '../routes/workflow-continuation';
 import { type CommandOutput, captureCommand, captureStreams } from './command';
-import { OPERATOR_CALLER } from '../utils/calling-node';
+import { OPERATOR_CALLER } from '../utils/cli-caller';
 
 /** One CLI route, as the CLI's dispatch calls it with a parsed invocation. */
 export type CliRoute = (ctx: CliRouteContext) => Promise<number>;

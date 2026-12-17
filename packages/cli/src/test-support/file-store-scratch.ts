@@ -31,7 +31,7 @@ import { runResumeOwner } from '../routes/workflow-run';
 import { commandHostOf } from '../utils/command-host';
 import { captureWorkflowCommand } from './command';
 import { queuedStarts } from './in-process-executor';
-import { OPERATOR_CALLER } from '../utils/calling-node';
+import { OPERATOR_CALLER } from '../utils/cli-caller';
 
 const roots: string[] = [];
 /**

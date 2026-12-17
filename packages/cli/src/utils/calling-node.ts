@@ -1,5 +1,5 @@
-import type { ChatActor } from '@archon/chat-contract';
 import type { RunActor } from '@archon/core/operations/run-authorization';
+import type { CliCaller } from './cli-caller';
 import { nodeExecutionMetadataSchema } from '@archon/workflows/schemas/node-execution';
 
 /** The run and node a CLI call made from inside a workflow node acts for. */
@@ -42,15 +42,6 @@ export function foregroundCaller(
   if (detachedProcessOwner || !env.WORKFLOW_ID) return {};
   return { callerRunId: readCallingNode(env.WORKFLOW_ID, env).runId };
 }
-
-/**
- * Who one CLI invocation acts as: the install operator, or the chat member whose turn
- * credential it carried (`TURN_CREDENTIAL_ENV`), resolved once before any command runs.
- */
-export type CliCaller = { kind: 'operator' } | { kind: 'member'; actor: ChatActor };
-
-/** The caller of every CLI invocation that carries no turn credential. */
-export const OPERATOR_CALLER: CliCaller = { kind: 'operator' };
 
 /**
  * The CLI's actor. The operator carries the name `--as` declared for whoever is answering: a

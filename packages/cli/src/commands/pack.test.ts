@@ -36,7 +36,7 @@ import {
 } from '../triggers/native-schedule';
 import { timerConfigPath } from '../triggers/timer-job';
 import { installTimer } from './trigger-schedule';
-import { OPERATOR_CALLER } from '../utils/calling-node';
+import { OPERATOR_CALLER } from '../utils/cli-caller';
 
 const DECLARATION = `bindings:
   sweep:

@@ -11,7 +11,8 @@
 import { closeDatabase } from '@archon/core/db/connection';
 import type { ForgeMergeRecord } from '@archon/workflows/item-merge-record';
 import type { WorkflowItem } from '@archon/workflows/schemas/workflow-run';
-import { cliActor, OPERATOR_CALLER } from '../utils/calling-node';
+import { cliActor } from '../utils/calling-node';
+import { OPERATOR_CALLER } from '../utils/cli-caller';
 import { createCliCommandHost } from '../utils/command-host';
 import { NoRunItemError, resolveRunItem } from './item-target';
 import { invokeCliOperation } from './operator-operations';

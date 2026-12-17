@@ -1,7 +1,7 @@
 import { stat } from 'fs/promises';
 import { createLogger } from '@archon/paths';
 import { writeJsonLine } from '../utils/stdout';
-import type { CliCaller } from '../utils/calling-node';
+import type { CliCaller } from '../utils/cli-caller';
 
 /** One parsed CLI invocation, as every route function receives it. */
 export interface CliRouteContext {
