@@ -1,7 +1,7 @@
-import { isWebAuthEnabled } from './auth/config';
+import { isApiGateEnabled } from './auth/config';
 
 /** Why the server binds the address it does. */
-export type BindHostReason = 'host-env' | 'web-login' | 'default';
+export type BindHostReason = 'host-env' | 'api-gated' | 'default';
 
 export interface BindHost {
   hostname: string;
@@ -16,7 +16,8 @@ function isLoopbackHost(hostname: string): boolean {
 
 /**
  * The one owner of the address the HTTP server binds: `HOST` when set and non-empty,
- * else every interface when web login gates the API, else loopback. An install with
+ * else every interface when web login gates the API (`isApiGateEnabled`), else loopback.
+ * Login UI alone (`ARCHON_WEB_AUTH_REQUIRED=false`) leaves the API open, so it binds loopback. An install with
  * no login runs agents and shell commands for whoever reaches its port, so it stays
  * on its own machine unless the operator sets `HOST`. The Docker image sets
  * `HOST=0.0.0.0`, because a container is reached through its own interface.
@@ -25,7 +26,7 @@ function isLoopbackHost(hostname: string): boolean {
  */
 export function resolveBindHost(env: NodeJS.ProcessEnv = process.env): BindHost {
   if (env.HOST) return bindHost(env.HOST, 'host-env');
-  if (isWebAuthEnabled(env)) return bindHost('0.0.0.0', 'web-login');
+  if (isApiGateEnabled(env)) return bindHost('0.0.0.0', 'api-gated');
   return bindHost('127.0.0.1', 'default');
 }
 

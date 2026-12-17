@@ -19,11 +19,19 @@ describe('resolveBindHost', () => {
     expect(resolveBindHost({ HOST: '' }).hostname).toBe('127.0.0.1');
   });
 
-  test('web login without HOST listens on every interface', () => {
+  test('web login gating the API, without HOST, listens on every interface', () => {
     expect(resolveBindHost(WEB_LOGIN)).toEqual({
       hostname: '0.0.0.0',
-      reason: 'web-login',
+      reason: 'api-gated',
       loopbackOnly: false,
+    });
+  });
+
+  test('login UI without the API gate listens on loopback only', () => {
+    expect(resolveBindHost({ ...WEB_LOGIN, ARCHON_WEB_AUTH_REQUIRED: 'false' })).toEqual({
+      hostname: '127.0.0.1',
+      reason: 'default',
+      loopbackOnly: true,
     });
   });
 

@@ -38,7 +38,8 @@ bun run start
 ```
 
 The backend binds to `127.0.0.1` by default, so only this machine can reach it.
-It binds to `0.0.0.0` when Web authentication is enabled, and to `HOST` whenever
+It binds to `0.0.0.0` when Web authentication gates the API (enabled, with
+`ARCHON_WEB_AUTH_REQUIRED` not `false`), and to `HOST` whenever
 you set it. At startup the `server_listening` line names the address and whether
 other machines can reach it. The Docker image sets `HOST=0.0.0.0`. The Vite
 development server binds to localhost; pass `--host 0.0.0.0` only when you intentionally want to expose it:
