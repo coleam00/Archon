@@ -72,7 +72,10 @@ type QueueStore = AttentionQueueSource['store'] &
   DrainFailedItemStore &
   UsageLimitedStartItemStore &
   ContainerLeakedItemStore &
-  Pick<IWorkflowStore, 'listUnfinishedRuns' | 'getResourceStartRequest' | 'findChildRuns'>;
+  Pick<
+    IWorkflowStore,
+    'listUnfinishedRuns' | 'getResourceStartRequest' | 'findChildRuns' | 'listFailedHostDrains'
+  >;
 
 type QueueIsolation = Pick<
   IWorkflowHostStore['isolation'],
@@ -102,23 +105,29 @@ export function attentionQueueSource<Store extends QueueStore>(
 ): HostQueueSource<Store> {
   return {
     store,
-    itemsWithoutRun: async (scope, reads) => [
-      ...(await openAskItems(store)),
-      ...(await overdueWaitItems(store)),
-      ...(await stoppedItems(store, scope)),
-      ...(await runFailedItems(store, scope)),
-      ...(await refusedStartItems(store)),
-      ...(await preparationLostItems(store, reads?.preparing)),
-      ...(await unreadableStartItems(store)),
-      ...(await undrainedStartItems(store, await drainedHosts(store))),
-      ...(await drainFailedItems(store)),
-      ...(await usageLimitedStartItems(store)),
-      ...unreadTriggerFilesItems(await unreadTriggerFiles()),
-      ...(await containerLeakedItems(
-        store,
-        (await isolation.listActive()).flatMap(row => readContainerTeardownFailure(row) ?? [])
-      )),
-    ],
+    itemsWithoutRun: async (scope, reads) => {
+      // One read of the failed drains: an unreadable start carries its host's, and
+      // `drainFailedItems` lists only the hosts no such item carries.
+      const failedDrains = await store.listFailedHostDrains();
+      const unreadable = await unreadableStartItems(store, failedDrains);
+      return [
+        ...(await openAskItems(store)),
+        ...(await overdueWaitItems(store)),
+        ...(await stoppedItems(store, scope)),
+        ...(await runFailedItems(store, scope)),
+        ...(await refusedStartItems(store)),
+        ...(await preparationLostItems(store, reads?.preparing)),
+        ...unreadable,
+        ...(await undrainedStartItems(store, await drainedHosts(store))),
+        ...(await drainFailedItems(store, failedDrains, unreadable)),
+        ...(await usageLimitedStartItems(store)),
+        ...unreadTriggerFilesItems(await unreadTriggerFiles()),
+        ...(await containerLeakedItems(
+          store,
+          (await isolation.listActive()).flatMap(row => readContainerTeardownFailure(row) ?? [])
+        )),
+      ];
+    },
     branchOf: async run =>
       run.codebase_id === null || run.working_path === null
         ? null

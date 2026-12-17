@@ -59,6 +59,7 @@ import type { ItemEnd } from './schemas/item-end';
 import { readItemStopped, type ItemStopped, type TriggerFileReport } from './schemas/run-metadata';
 import { runFailureListed } from './schemas/item-role';
 import { restartFrom } from './schemas/start-checkout';
+import type { FailedHostDrain } from './resource-start-store';
 import { recordedResumeRefusal, resumesAfterFix, type WorkflowRun } from './schemas/workflow-run';
 import { readOwnClose } from './work-order';
 import { stoppedRunsScope, type AttentionScope } from './attention-scope';
@@ -561,14 +562,18 @@ export type UnreadableStartItemStore = Pick<
 /**
  * The queued requests whose stored launch does not read, as queue items, for
  * `AttentionQueueSource.itemsWithoutRun`: each holds the queue behind it, and only a
- * withdrawal moves it. On its item, and in that item's project, when its item reads.
+ * withdrawal moves it. On its item, and in that item's project, when its item reads. Such a
+ * request fails every drain of its host, so when its host is among `failed` the item carries
+ * that failure (`drainFailed`) and stands for the host's `drain_failed` (`drainFailedItems`).
  */
 export async function unreadableStartItems(
-  store: UnreadableStartItemStore
+  store: UnreadableStartItemStore,
+  failed: readonly FailedHostDrain[]
 ): Promise<UnreadableStartQueueItem[]> {
   const items: UnreadableStartQueueItem[] = [];
   for (const start of await store.listUnreadableQueuedStarts()) {
     const { item, priority } = await queueItemOf(store, start.itemId);
+    const drain = failed.find(host => host.hostId === start.hostId);
     items.push({
       kind: 'unreadable_start',
       ref: unreadableStartRef(start.requestId),
@@ -584,6 +589,9 @@ export async function unreadableStartItems(
         hostId: start.hostId,
         behind: start.behind,
       },
+      ...(drain === undefined
+        ? {}
+        : { drainFailed: { cause: drain.cause, failedAt: drain.failedAt } }),
     });
   }
   return items;

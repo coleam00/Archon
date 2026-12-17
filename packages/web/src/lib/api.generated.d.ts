@@ -11823,7 +11823,7 @@ export interface components {
         ownerId: string;
       };
     };
-    /** @description A queued start whose stored launch does not read, which holds up the starts queued behind it. Withdrawing it (`triggerWithdraw`) closes it. */
+    /** @description A queued start whose stored launch does not read, which holds up the starts queued behind it, shown in every scope. Withdrawing it (`triggerWithdraw`) closes it. Every drain of its host fails while it is queued: once one has, `drainFailed` carries that host's recorded failure and this item stands for the host's `drain_failed`; after withdrawing, the operator drains the host again (on the CLI: `archon trigger drain --host`). */
     AttentionQueueUnreadableStartItem: {
       /**
        * @description discriminator enum property added by openapi-typescript
@@ -11854,6 +11854,11 @@ export interface components {
         resource: string;
         hostId: string;
         behind: number;
+      };
+      drainFailed?: {
+        cause: string;
+        /** Format: date-time */
+        failedAt: string;
       };
     };
     /** @description A queued start on a host no drain of this install covers. It waits until that host drains, or until the operator drains that host on the machine (on the CLI: `archon trigger drain --host`). */
@@ -11889,7 +11894,7 @@ export interface components {
         blockerRunId: string | null;
       };
     };
-    /** @description A host whose last drain failed while starts wait on it, shown in every scope. Unlike `undrained_start`, this host is drained: its starts wait for the next drain. Its cause names the failure and, when it fails every drain until a start is acted on, that action (such as withdrawing a queued start whose launch does not read); once that is done, the operator drains the host again (on the CLI: `archon trigger drain --host`). It takes no answer and closes once a drain of the host does not fail or nothing waits there. Nothing marks a start failed for it. */
+    /** @description A host whose last drain failed while starts wait on it, shown in every scope. Unlike `undrained_start`, this host is drained: its starts wait for the next drain. Its cause names the failure; once that is fixed, the operator drains the host again (on the CLI: `archon trigger drain --host`). A host with a queued start whose launch does not read is listed as that `unreadable_start` instead. It takes no answer and closes once a drain of the host does not fail or nothing waits there. Nothing marks a start failed for it. */
     AttentionQueueDrainFailedItem: {
       /**
        * @description discriminator enum property added by openapi-typescript
