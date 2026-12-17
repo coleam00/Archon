@@ -31,11 +31,8 @@ import {
 import { getDatabase, getDialect } from './connection';
 import { recordRefusedStartStop } from './item-stops';
 import { blockerOf, holdingItemEnd } from './item-ends';
-import { listUnpreparedStarts } from './install-hold';
-import { itemRanSince } from './refused-starts';
 import { blockerSubject } from '@archon/workflows/schemas/item-end';
 import { storedBindingRefusal } from '@archon/workflows/schemas/binding-refusal';
-import { retryCommand } from '@archon/workflows/trigger-commands';
 import { lockAdmission, type TransactionQuery as Query } from './resource-slots';
 import { toIsoTimestamp } from './timestamps';
 
@@ -203,16 +200,17 @@ function startLimitRow(row: StartLimitRequestRow): StartLimitRow {
  * refused: the count is per item, and letting it through would start it without a limit.
  * A grant on no item raises nothing. A start an operator granted (`grantedBy`, by
  * `archon trigger retry --grant`) raises the limit it counts under by the one start it makes,
- * so it is admitted at the limit and counts as one more granted and one more used, while the
- * item is still stopped on the refusal it retries (`grantUnanswered`); a grant its binding
- * declares (`grants`) never lifts that binding's own cap. A start refused at its limit may stop
- * its item (`recordRefusedStartStop`). `start` names the receipt, the binding and the start's
- * stored intent. A refusal carries what the binding row stores as its `refusal`.
+ * so it is admitted at the limit and counts as one more granted and one more used, while its
+ * refused start still waits for it (`grantUnanswered`); a grant its binding declares (`grants`)
+ * never lifts that binding's own cap. A start refused at its limit may stop its item
+ * (`recordRefusedStartStop`). `start` names the receipt, the binding, the start's stored
+ * intent and, for a granted start, the other starts on its item waiting for preparation
+ * (`waitingOnItem`). A refusal carries what the binding row stores as its `refusal`.
  */
 export async function countStartLimits(
   query: Query,
   item: { id: string; key: string } | null,
-  start: { receiptId: string; bindingId: string; persisted: ResourceStartBindingIntent }
+  start: GrantedStart & { persisted: ResourceStartBindingIntent }
 ): Promise<StartLimitColumns | { refused: string; refusal: string }> {
   const { limit, grants, grantedBy } = start.persisted;
   const grantsLimit = item === null ? null : (grants ?? null);
@@ -225,7 +223,7 @@ export async function countStartLimits(
   const unanswered = grantedBy === undefined ? null : await grantUnanswered(query, item, start);
   if (unanswered !== null)
     return {
-      refused: `${unanswered}, so the item is no longer stopped on the refusal this start was granted past; nothing was granted. Once the item stops there again, start it again with its grant: ${retryCommand({ receipt: start.receiptId, binding: start.bindingId })}`,
+      refused: `${unanswered}; the grant is spent and nothing was granted. A refused start is granted once.`,
       refusal: storedBindingRefusal('item_not_stopped'),
     };
   const rows = (await query<StartLimitRequestRow>(startLimitRowsSql(), [item.id])).rows.map(
@@ -261,41 +259,69 @@ export async function countStartLimits(
   return { startLimit: JSON.stringify(limit), grantsLimit, grantedBy: grantedBy ?? null };
 }
 
+/** A start as admission judges its grant: its receipt and binding, and what waits beside it. */
+type GrantedStart = { receiptId: string; bindingId: string; waitingOnItem?: readonly StartKey[] };
+type StartKey = { receiptId: string; bindingId: string };
+
 /**
- * Why an operator's grant no longer answers the stop of the item it was given on, or null
- * while it does. A grant answers a stopped item, so it is judged as the start would run, in the
- * admitting transaction: an end that holds (`holdingItemEnd`); work on the item that is active
- * or waiting, as an end is refused on (`blockerOf`); another start on the item waiting for
- * preparation (`listUnpreparedStarts`, by item key); or a step started on the item since the
- * refusal the start retries (`itemRanSince`), such as a plain retry or a hand start that ran.
+ * Why an operator's grant no longer answers the refused start it was given for, or null while
+ * it does. The grant is the granted retry's own binding row (`granted_by`), written once per
+ * refused start by the retry's once-key; admission reads it here and spends it, in the
+ * admitting transaction, by current facts only:
+ * - another receipt of the refused start's `retries` chain already started it;
+ * - an end holds on the item (`holdingItemEnd`);
+ * - work on the item is active or waiting, as an end is refused on (`blockerOf`);
+ * - another start on the item, in its project, still waits for preparation. Which starts are
+ *   in its project is read before the transaction (`waitingOnItem`, from `listItemStarts`):
+ *   a start's project is resolved from its checkout, and SQLite runs no other query inside a
+ *   transaction. Here each of them is read again, so one prepared since reads as the work it
+ *   became.
  */
 async function grantUnanswered(
   query: Query,
   item: { id: string; key: string },
-  start: { receiptId: string; bindingId: string }
+  start: GrantedStart
 ): Promise<string | null> {
+  const started = await chainStarted(query, start);
+  if (started !== null) return `Its refused start already started, as receipt ${started}`;
   const end = await holdingItemEnd(query, item.id);
   if (end !== null && !('type' in end)) return `Item '${item.key}' is ended ('${end.reason}')`;
   const blocker = await blockerOf(query, item.id);
   if (blocker !== null) return blockerSubject(item.key, blocker);
-  const waiting = (await listUnpreparedStarts(item.key, query)).find(
-    other => other.receiptId !== start.receiptId || other.bindingId !== start.bindingId
+  for (const other of start.waitingOnItem ?? []) {
+    const waiting = await query(
+      `SELECT 1 FROM remote_agent_start_receipt_bindings
+        WHERE receipt_id = $1 AND binding_id = $2 AND preparation_status IN ('pending', 'preparing', 'failed')`,
+      [other.receiptId, other.bindingId]
+    );
+    if (waiting.rows.length > 0)
+      return `The start of receipt ${other.receiptId} (binding ${other.bindingId}) on item ${item.key} waits for preparation`;
+  }
+  return null;
+}
+
+/**
+ * Another receipt of `start`'s `retries` chain, from its first refusal down, whose binding
+ * completed preparation: the refused start already started by another retry. Null when none did.
+ */
+async function chainStarted(query: Query, start: StartKey): Promise<string | null> {
+  const found = await query<{ receipt_id: string }>(
+    `WITH RECURSIVE up(id, retries) AS (
+        SELECT id, retries_receipt_id FROM remote_agent_start_receipts WHERE id = $1
+        UNION ALL
+        SELECT r.id, r.retries_receipt_id FROM remote_agent_start_receipts r JOIN up ON r.id = up.retries
+      ), down(id) AS (
+        SELECT id FROM up WHERE retries IS NULL
+        UNION ALL
+        SELECT r.id FROM remote_agent_start_receipts r JOIN down ON r.retries_receipt_id = down.id
+      )
+      SELECT CAST(b.receipt_id AS TEXT) AS receipt_id
+        FROM down JOIN remote_agent_start_receipt_bindings b ON b.receipt_id = down.id
+       WHERE b.binding_id = $2 AND b.preparation_status = 'complete' AND b.receipt_id <> $1
+       LIMIT 1`,
+    [start.receiptId, start.bindingId]
   );
-  if (waiting !== undefined)
-    return `The start of ${waiting.workflow ?? 'a workflow'} on item ${item.key} (receipt ${waiting.receiptId}) waits for preparation`;
-  const retried = await query<{ retries_receipt_id: string | null }>(
-    'SELECT retries_receipt_id FROM remote_agent_start_receipts WHERE id = $1',
-    [start.receiptId]
-  );
-  const refused = retried.rows[0]?.retries_receipt_id ?? null;
-  const ran =
-    refused !== null &&
-    (await itemRanSince(
-      item.id,
-      { receiptId: String(refused), bindingId: start.bindingId },
-      query
-    ));
-  return ran ? `A step started on item ${item.key} after the start it grants was refused` : null;
+  return found.rows[0] === undefined ? null : String(found.rows[0].receipt_id);
 }
 
 /** See `IResourceStartStore.readItemStartLimits`. Each limit stands by its latest recorded spec. */

@@ -49,6 +49,7 @@ import {
   refusedAcceptance,
   type OnBinding,
 } from './run-ended';
+import { answeredGrants } from './start-grants';
 import { rebuildReads } from './rebuild-reads';
 import { rebuildStart, retryStartFile } from './waiting-start';
 
@@ -111,9 +112,10 @@ export async function retryRefusedStart(
     { sourceActor: receipt.sourceActor, ...(itemKey === null ? {} : { itemKey }) },
     granting.key
   );
-  // The start this retry makes, granted past its limit when the operator granted it.
-  const matchedStart = (start: ResourceStartBindingIntent) =>
-    matched(retry, { ...start, ...granting.grant });
+  // The start this retry makes. An operator's grant rides only on the retry it granted, never
+  // on a plain retry of one; a configured grant only on a start an answered settlement made.
+  const matchedStart = ({ grantedBy: _spent, ...start }: ResourceStartBindingIntent) =>
+    matched(retry, { ...answeredGrants(start, receipt.sourceActor), ...granting.grant });
   const retried = (acceptance: SourceReceiptAcceptance, snapshot: boolean) =>
     store.acceptStartReceipt(acceptance).then(
       (written): RetryRefusedStartResult => ({

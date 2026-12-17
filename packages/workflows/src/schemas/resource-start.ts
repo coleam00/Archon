@@ -468,8 +468,9 @@ export const resourceStartBindingIntentSchema = z
     limit: startLimitSchema.optional(),
     /**
      * A `limit` this start raises by one on its item once admitted, by an asks-settled binding's
-     * answer. `grantedBy`: who granted this start past its own `limit` (`trigger retry --grant`),
-     * which admission then admits at that limit. Both kept out of the `intent` column.
+     * answer; only a set an answer settled carries it (`answeredGrants`). `grantedBy`: who granted
+     * this start past its own `limit` (`trigger retry --grant`), which admission then admits at
+     * that limit. A source plugin sends neither. Both kept out of the `intent` column.
      */
     grants: z.string().min(1).optional(),
     grantedBy: z.string().min(1).optional(),

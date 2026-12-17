@@ -13,6 +13,7 @@ import { installTriggerHost } from '@archon/core/workflows/trigger-host';
 import { checkoutHeldText } from '@archon/workflows/attention-text';
 import type { StartedExecutor } from '@archon/core/workflows/start-executor';
 import { getTriggersPath, triggerRevision } from '@archon/core/workflows/run-ended';
+import { answeredGrants } from '@archon/core/workflows/start-grants';
 import { registeredProjectKeyForPath } from '@archon/core/services/codebase-checkout-resolver';
 import { observeStartExecutor } from '@archon/core/services/run-attention-watch';
 import { readRunItemId } from '@archon/workflows/item-of-run';
@@ -339,11 +340,9 @@ async function triggerFire(
     inherited: () => inheritedItemKey(host, sourceActor, config.binding.launch.cwd),
   });
   const priority = await firePriority(host, options, recorded, itemKey, config.binding.launch.cwd);
-  // A fire answers no ask, so it grants nothing: only the answer that settles an asks-settled
-  // binding's asks, or an operator's granted retry, raises a limit.
-  const { grants: _grants, ...fired } = config.binding;
+  // A fire answers no ask, so it carries no grant its file declares.
   const binding = {
-    ...fired,
+    ...answeredGrants(config.binding, sourceActor),
     ...(eventInputs !== undefined ? { eventInputs } : {}),
     ...(startOverrides === undefined ? {} : { startOverrides }),
     bindingRevision: triggerRevision(config),

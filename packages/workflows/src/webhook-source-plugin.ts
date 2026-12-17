@@ -22,20 +22,34 @@ export interface WebhookSourceRequest {
  * values and provider settings for a start, and `--model` rebinds its tiers, so choosing
  * either is the operator's decision about that start rather than something a webhook
  * payload's handler may take. `trigger fire --config|--model` is the only producer, and a
- * plugin that sends the field is refused rather than having it dropped.
+ * plugin that sends the field is refused rather than having it dropped. Nor do they carry a
+ * grant past a start limit (`grants`, `grantedBy`): only an answer that settles asks, or an
+ * operator's `trigger retry --grant`, raises a limit.
  *
  * Every acceptance a plugin returns is this one schema — a webhook's, an observation's, and
  * each label read's inside it — so a refusal names the field that carried it and no second
  * walk has to repeat the rule.
  */
-export const sourcePluginAcceptanceSchema = sourceReceiptAcceptanceSchema.refine(
-  acceptance => acceptance.bindings.every(binding => binding.startOverrides === undefined),
-  {
-    message:
-      "a source plugin's binding cannot choose a run config or models; only `trigger fire --config` and `--model` set them",
-    path: ['bindings'],
-  }
-);
+export const sourcePluginAcceptanceSchema = sourceReceiptAcceptanceSchema
+  .refine(
+    acceptance => acceptance.bindings.every(binding => binding.startOverrides === undefined),
+    {
+      message:
+        "a source plugin's binding cannot choose a run config or models; only `trigger fire --config` and `--model` set them",
+      path: ['bindings'],
+    }
+  )
+  .refine(
+    acceptance =>
+      acceptance.bindings.every(
+        binding => binding.grants === undefined && binding.grantedBy === undefined
+      ),
+    {
+      message:
+        "a source plugin's binding cannot grant a start limit; only an answer that settles asks, or `trigger retry --grant`, grants one",
+      path: ['bindings'],
+    }
+  );
 
 export const webhookSourceResultSchema = z.discriminatedUnion('status', [
   z.object({ status: z.literal('rejected'), reason: z.literal('unauthenticated') }).strict(),

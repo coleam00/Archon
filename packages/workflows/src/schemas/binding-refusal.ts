@@ -110,7 +110,10 @@ export type BindingRefusalReason =
   | StartRefusalReason
   | 'start_limit'
   | 'rejected_by_source'
-  /** An operator-granted start whose item was no longer stopped on the refusal it retries. */
+  /**
+   * An operator-granted start whose refused start no longer waited for it: another retry of it
+   * started, an end held, or work on its item was active or waiting. The grant is spent.
+   */
   | 'item_not_stopped';
 
 /**

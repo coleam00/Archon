@@ -17,6 +17,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import type { RunEnd, RunEndedFacts, RunEndedStarts } from '@archon/workflows/deps';
 import { resolveJsonPointer } from '@archon/workflows/json-pointer';
+import { answeredGrants } from './start-grants';
 import type { JsonValue } from '@archon/workflows/output-ref';
 import {
   RUN_ENDED_SOURCE_ACTOR,
@@ -699,7 +700,7 @@ export function bindingReceipt(
   const bindingRevision = startRevision(candidate);
   const binding: ResourceStartBindingIntent = withCheckoutFrom(
     {
-      ...candidate.binding,
+      ...answeredGrants(candidate.binding, delivery.sourceActor),
       bindingRevision,
       ...(Object.keys(inputs).length > 0 ? { eventInputs: inputs } : {}),
     },

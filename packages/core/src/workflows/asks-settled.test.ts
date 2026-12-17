@@ -136,6 +136,21 @@ describe('asks-settled starts', () => {
     ]);
   });
 
+  test('a binding that grants a limit grants it on an answer, never on a withdrawn set', async () => {
+    const granting = trigger({}, PROJECT_CWD, { settled: 'any' });
+    const { build } = await prepareWith({
+      'build.json': { ...granting, binding: { ...granting.binding, grants: 'build-rounds' } },
+    });
+    const run = { metadata: asksResultMetadata({ summary: 'x' }) };
+    expect(build?.(SETTLED, run, NO_ITEM_ROWS)).toMatchObject([
+      { outcome: 'matched', bindings: [{ grants: 'build-rounds' }] },
+    ]);
+    const withdrawn = SETTLED.map(ask => ({ ...ask, closed: { as: 'withdrawn' as const, act } }));
+    const [receipt] = build?.(withdrawn, run, NO_ITEM_ROWS) ?? [];
+    expect(receipt?.outcome).toBe('matched');
+    expect(receipt?.bindings[0]).not.toHaveProperty('grants');
+  });
+
   test('a binding that launches in another project starts nothing', async () => {
     const elsewhere = await prepareWith({
       'build.json': trigger({ decisions: { answers: true } }, '/srv/other'),

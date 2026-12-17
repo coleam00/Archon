@@ -37,6 +37,7 @@ import { createLogger } from '@archon/paths';
 import { canonicalPath } from '@archon/paths/canonical-path';
 import type { WorkflowEngineSubmitInput } from '@archon/workflows/engine-port';
 import type { IWorkflowPlatform } from '@archon/workflows/deps';
+import { waitingOnItem } from './start-grants';
 import {
   finalizeWorkflowSource,
   preparedWorkflowSourceRecord,
@@ -288,6 +289,9 @@ async function prepareBinding(
       ...identity,
       launch,
       ...(workflow.resource === undefined ? {} : { resource: workflow.resource }),
+      ...(intent.grantedBy === undefined || item === null
+        ? {}
+        : { waitingOnItem: await waitingOnItem(host.deps.store, item.id, identity) }),
     });
     if (!disposition) throw new Error('Preparation ownership changed before durable acceptance.');
     if (disposition.status === 'admitted' || disposition.status === 'queued') owner.adopt();

@@ -190,6 +190,22 @@ describe('webhook source plugin host', () => {
     expect(acceptReceipt).not.toHaveBeenCalled();
   });
 
+  // Only an answer that settles asks, or an operator's `trigger retry --grant`, raises a limit.
+  test.each([
+    ['a configured grant', { grants: 'build-rounds' }],
+    ['a granter', { grantedBy: 'octo' }],
+  ])('a source plugin cannot hand over %s past a start limit', async (_grant, granting) => {
+    const granted = acceptance();
+    Object.assign(granted.bindings[0], granting);
+    const { configPath } = await fixture({ status: 'received', acceptance: granted });
+    const acceptReceipt = mock(async () => ({ receiptId: 'unused', replay: false }));
+    const host = await loadWebhookSourcePlugins(configPath, deps({ acceptReceipt }));
+    expect(await refusalText(host.receive('source-1', delivery()))).toContain(
+      'cannot grant a start limit'
+    );
+    expect(acceptReceipt).not.toHaveBeenCalled();
+  });
+
   test('does not persist unauthenticated or unknown-user receipts', async () => {
     const unauthenticated = await fixture({ status: 'rejected', reason: 'unauthenticated' });
     const acceptReceipt = mock(async () => ({ receiptId: 'unused', replay: false }));

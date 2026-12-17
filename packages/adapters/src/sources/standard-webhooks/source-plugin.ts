@@ -53,8 +53,9 @@ const bindingSchema = resourceStartBindingIntentSchema
     checkoutPr: true,
     itemKey: true,
     wake: true,
-    // Only an asks-settled binding grants a limit one more start.
+    // Only an answer that settles asks, or an operator's granted retry, raises a limit.
     grants: true,
+    grantedBy: true,
   })
   .extend({
     inputMapping: z.record(

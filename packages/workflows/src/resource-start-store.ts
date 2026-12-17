@@ -71,6 +71,13 @@ export interface PreparedBindingInput {
   bindingId: string;
   launch: PreparedWorkflowLaunch;
   resource?: WorkflowResource;
+  /**
+   * For a start an operator granted (`grantedBy`): the other starts on its item, in its
+   * project, that wait for preparation, as `listItemStarts` read them just before admission.
+   * Admission refuses the grant while any of them still waits; it cannot resolve a start's
+   * project itself, which comes from its checkout.
+   */
+  waitingOnItem?: readonly { receiptId: string; bindingId: string }[];
 }
 
 /**
