@@ -1,5 +1,5 @@
 import { createLogger } from '@archon/paths';
-import type { WorkflowHost } from '@archon/core/workflows/host-store';
+import type { CliReaders } from './command-host';
 import {
   readResourceStartReceiptId,
   requestingRun,
@@ -13,7 +13,7 @@ export type RequestedBy = ReturnType<typeof requestingRun>;
  * never hides the rest of a run's view.
  */
 export async function requestedBy(
-  host: Pick<WorkflowHost, 'deps'>,
+  host: Pick<CliReaders, 'deps'>,
   metadata: Readonly<Record<string, unknown>> | undefined
 ): Promise<RequestedBy> {
   const receiptId = readResourceStartReceiptId(metadata);

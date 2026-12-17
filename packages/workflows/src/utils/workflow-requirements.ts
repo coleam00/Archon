@@ -94,7 +94,7 @@ export class WorkflowMissingInputsError extends Error {
 
 /**
  * Resolve a TOP-LEVEL invocation's declared inputs from the values its channel supplied
- * (#2554) — `--input name=value` on the CLI, the `inputs` map on the run route, or the
+ * (#2554) — `--input name=value` on the CLI, `runStart`'s `inputs` map, or the
  * console's run form.
  *
  * A supplied name may be one of the workflow's own `inputs:` or one of its pack's
@@ -134,7 +134,7 @@ export function resolveTopLevelInputs<V extends JsonValue>(
 }
 
 /**
- * The invocation contract every run-starting channel shares (`--input`, the run route,
+ * The invocation contract every run-starting channel shares (`--input`, `runStart`,
  * the console, a trigger binding): a supplied name is the workflow's own input, checked by
  * {@link resolveDeclaredInputs}, or one of its pack's settings, checked against the
  * setting's type. A name that is both is the workflow's input.

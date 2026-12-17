@@ -8,6 +8,7 @@ const hold = {
   setBy: 'operator',
   setAt: '2026-12-14T00:00:00.000Z',
   reason: null,
+  setId: 'set-1',
 };
 
 test('a withdrawal says drained only of the hosts whose drain ran, and names the retry for one that failed', async () => {
@@ -50,4 +51,9 @@ test('hold list names the project of each item hold so equal item keys read apar
 
   expect(text).toContain('the hold on item WO-1 in project alpha');
   expect(text).toContain('the hold on item WO-1 in project beta');
+});
+
+test('hold list names each set id, which hold withdraw --set-id takes', async () => {
+  const text = await HOLD_OPERATION_TEXT['holdList'].text({ holds: [hold], allows: [] }, store);
+  expect(text).toEndWith(', set set-1');
 });

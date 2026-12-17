@@ -1,5 +1,6 @@
 /**
- * The run config and model rebindings a start runs on.
+ * The run config and model rebindings a start runs on, and the rest of a start's own choices
+ * (`startLaunchFields`).
  *
  * It sits beside the host's preparation rather than inside it because the decision is about
  * the start's own choices, and it is the one place that answers "which config applies" to a
@@ -10,11 +11,18 @@ import type { ItemAct } from '@archon/workflows/schemas/item-act';
 import type { RunModelOverrides } from '@archon/workflows/schemas/model-binding';
 import type { WorkflowItem, WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import type { WorkflowRunConfigInput } from '@archon/workflows/schemas/run-config';
-import type { ResourceStartBindingIntent } from '@archon/workflows/schemas/resource-start';
+import type { JsonValue } from '@archon/workflows/output-ref';
+import {
+  OPERATOR_START_BINDING_ID,
+  type CheckoutHandoffRunMetadata,
+  type ResourceStartBindingIntent,
+} from '@archon/workflows/schemas/resource-start';
+import { CONTINUATION_METADATA_KEY } from '@archon/workflows/schemas/workflow-run';
 import type { IWorkflowStore } from '@archon/workflows/store';
 import {
   itemRunConfig,
   loadWorkflowRunConfigFile,
+  parseWorkflowRunConfig,
   sealWorkflowRunConfig,
   workflowRunConfigFromRun,
 } from '../config/run-config';
@@ -83,13 +91,43 @@ export async function itemStartConfig(
   return { runConfig: undefined, record: undefined };
 }
 
+/** Where `runStart`'s inline config layer says it came from, at its check and at preparation. */
+export const INLINE_RUN_CONFIG_SOURCE = { kind: 'http', label: 'inline' } as const;
+
+/**
+ * The config a start names, read when called: a fire's `--config` file, a `runStart`'s inline
+ * layer (parsed again by the parser that checked it when it was written), or the config the
+ * run a `runStart` names (`configFromRun`) started with. A run started without one ran on the
+ * install's config alone, so naming it names an empty layer, as `--config-from-run` does.
+ */
+function namedStartConfig(
+  store: Pick<IWorkflowStore, 'getWorkflowRun'>,
+  overrides: ResourceStartBindingIntent['startOverrides']
+): (() => Promise<WorkflowRunConfigInput>) | undefined {
+  const { config, configLayer, configFromRun } = overrides ?? {};
+  if (config !== undefined) return () => loadWorkflowRunConfigFile(config.path);
+  if (configLayer !== undefined)
+    return async () => parseWorkflowRunConfig(configLayer, INLINE_RUN_CONFIG_SOURCE);
+  if (configFromRun === undefined) return undefined;
+  return async () => {
+    const run = await store.getWorkflowRun(configFromRun.runId);
+    if (!run) throw new Error(`Run ${configFromRun.runId} is gone; its config cannot be read.`);
+    return (
+      workflowRunConfigFromRun(run) ?? {
+        layer: {},
+        source: { kind: INLINE_RUN_CONFIG_SOURCE.kind, label: `run ${run.id} (no run config)` },
+      }
+    );
+  };
+}
+
 /**
  * The run config and model rebindings a binding start runs on (`itemStartConfig`), recorded on
  * its item when the start changes the item's config: a preparation has no dry run. A fire's
- * `--config` is the config the start names, as `--config` is for `workflow run`; its `--model`
- * rebinds tiers and `@alias`es over whichever config applies and is not recorded. The binding's
- * `configSource` is written once for the install (`pack bindings --config`): a default for an
- * item that records no config yet.
+ * `--config`, or a `runStart`'s inline layer or `configFromRun`, is the config the start names,
+ * as `--config` is for `workflow run`; its models rebind tiers and `@alias`es over whichever
+ * config applies and are not recorded. The binding's `configSource` is written once for the
+ * install (`pack bindings --config`): a default for an item that records no config yet.
  *
  * A restart (`startOverrides.restart`) replays the run it starts again instead: that run's
  * recorded config and, through `aiConfigurationRun`, the AI configuration it ran on, whatever
@@ -113,18 +151,60 @@ export async function startConfiguration(
     const replay = { aiConfigurationRun: run, inheritAiConfiguration: true } as const;
     return { runConfig: workflowRunConfigFromRun(run), models: undefined, replay };
   }
-  const fired = overrides?.config;
+  const named = namedStartConfig(store, overrides);
   const { configSource } = intent.launch;
   const { runConfig, record } = await itemStartConfig(
     store,
     async () => place,
     {
-      ...(fired === undefined ? {} : { named: () => loadWorkflowRunConfigFile(fired.path) }),
+      ...(named === undefined ? {} : { named }),
       ...(configSource ? { declared: () => loadWorkflowRunConfigFile(configSource) } : {}),
     },
-    // No one is named: the trigger's receipt records what caused the start.
+    // No one is named: the start's receipt records what caused the start.
     async () => ({ via: 'trigger', by: null, fromRun: null })
   );
   await record?.();
   return { runConfig, models: overrides?.models };
+}
+
+/**
+ * What a start's prepared launch carries beyond a trigger's (`prepareBinding`), from its
+ * `startOverrides`: the run's message (a trigger supplies none; provenance is
+ * `metadata.resource_start`), the run it is recorded as continuing with its continuation stamp,
+ * the hand-off lane that gives (`adopt` continues the checkout, `supersede` works on a copy), and
+ * the conversation: the one an operator named is recorded as the run's (`origin`), so the run
+ * streams there; a start that names none executes under a correlation id named by its cause.
+ */
+export function startLaunchFields(
+  intent: Pick<ResourceStartBindingIntent, 'bindingId' | 'startOverrides'>,
+  runId: string
+): {
+  run: { user_message: string; adopted_from_run_id?: string };
+  metadata: Record<string, JsonValue>;
+  lane: CheckoutHandoffRunMetadata['lane'] | undefined;
+  conversationId: string;
+  origin: { conversationId?: string };
+} {
+  const overrides = intent.startOverrides;
+  const cause = overrides?.restart
+    ? 'restart'
+    : intent.bindingId === OPERATOR_START_BINDING_ID
+      ? 'start'
+      : 'trigger';
+  const named = overrides?.conversation;
+  const conversationId = named ?? `${cause}-${runId}`;
+  const origin = named === undefined ? {} : { conversationId: named };
+  const user_message = overrides?.message ?? '';
+  const continuation = overrides?.continuation;
+  if (continuation === undefined)
+    return { run: { user_message }, metadata: {}, lane: undefined, conversationId, origin };
+  const { runId: continued, mode } = continuation;
+  return {
+    run: { user_message, adopted_from_run_id: continued },
+    // Written with `adopted_from_run_id`, as every continuation's mode is.
+    metadata: { [CONTINUATION_METADATA_KEY]: { mode } },
+    lane: mode === 'adopt' ? 'continue' : 'copy',
+    conversationId,
+    origin,
+  };
 }

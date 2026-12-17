@@ -70,7 +70,7 @@ Work through these questions in order, with the user where marked:
      public-facing, or expensive beyond easy rollback (deploy, post publicly,
      delete data, send customer-facing communication). Everything else should be
      decidable by code or by another agent. The pause holds the run durably in the
-     attention queue, whether it started in the foreground, detached, or from a
+     attention queue, whether it was started by hand, followed or not, or from a
      trigger. Container-isolated workflows cannot hold one: Archon refuses a
      workflow with any `wait:` node under container isolation before creating the
      run. Reject is an answer, not a cancel: add a `cancel:` node behind
@@ -106,14 +106,14 @@ Work through these questions in order, with the user where marked:
    with one result per item, in item order; a count mismatch fails. Empty items
    complete with `[]` without a stub. Composed `include:` + `fan_out:` remains
    unsupported even with a stub, so prove that path with a small real acceptance run. See
-   [Deterministic dry-run](https://archon.diy/reference/cli/#deterministic-dry-run)
+   [`workflow dry-run`](https://archon.diy/reference/cli/#workflow-dry-run-name)
    for stub formats and limits.
 9. **Validate** before any real run. None of these steps spends on a model:
 
    ```bash
    archon validate workflows <name>                    # schema, references, command files
-   archon workflow run <name> --dry-run --stubs-init stubs.yaml   # scratch stub scaffold
-   archon workflow run <name> --dry-run --stubs stubs.yaml
+   archon workflow dry-run <name> --stubs-init stubs.yaml   # scratch stub scaffold
+   archon workflow dry-run <name> --stubs stubs.yaml
    archon workflow test <name>                         # every declared fixture
    ```
 
@@ -291,7 +291,7 @@ tax on non-enforcing providers. Provider-agnostic YAML always: tiers
   `isolation: worktree` explicitly gives the child its own worktree. A worktree
   bounds git files; it does NOT isolate `~/.archon`, env, database, or sessions.
 - A `wait: attention` node pauses the run in the attention queue until it is answered. It
-  needs no workflow-level declaration and does not stop a detached or triggered launch.
+  needs no workflow-level declaration and does not stop an unfollowed or triggered launch.
 - Composition (`include:`) runs inside the parent's single run/isolation/audit
   trail. Use `workflow:` sub-runs only when a separately governed launch is the
   actual requirement.

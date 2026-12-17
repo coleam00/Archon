@@ -11,33 +11,23 @@ import { RUN_AI_CONFIGURATION_METADATA_KEY } from '@archon/workflows/run-ai-conf
 import { observesItemMetadata } from '@archon/workflows/schemas/item-role';
 import { START_WAIT_METADATA_KEY, type StartWait } from '@archon/workflows/schemas/start-wait';
 import type { ResolvedWorkflow, WorkflowExecutionResult } from '@archon/workflows/schemas/workflow';
-import {
-  CONTINUATION_METADATA_KEY,
-  runInputsMetadata,
-  type WorkflowRun,
-} from '@archon/workflows/schemas/workflow-run';
+import { runInputsMetadata, type WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import {
   TerminalStatusWriteError,
   requireTerminalStatusWrite,
 } from '@archon/workflows/terminal-status-write';
-import * as db from '../../db/conversations';
 import { startRunLiveOwner } from '../../services/run-live-owner';
 import type { Conversation, IPlatformAdapter } from '../../types';
 import { consoleRunUrl } from '../../utils/console-url';
 import { toError } from '../../utils/error';
 import { createWorkflowDeps } from '../../workflows/store-adapter';
-import { recordSetupRunSource, retainSetupRunSource } from '../../workflows/worktree-setup';
+import { retainSetupRunSource } from '../../workflows/worktree-setup';
 import { getLog } from '../agent-log';
 import { runDetached } from './detached-run';
 import { resolveRunCheckout, type RunCheckout } from './isolation';
-import type { DispatchLanding } from './landing';
-import type {
-  AdoptedEnvironment,
-  AdoptionLane,
-  CapturedSource,
-  DispatchScope,
-  PreparedAiConfiguration,
-} from './scope';
+import type { CapturedSource, DispatchScope, PreparedAiConfiguration } from './scope';
+import { chatWriters } from '../chat-writers';
+import { createWorkerConversation } from '../../workflows/worker-conversation';
 
 type WorkflowDeps = ReturnType<typeof createWorkflowDeps>;
 
@@ -60,13 +50,9 @@ export type RunEstate =
 export interface RunLaunch {
   workflow: ResolvedWorkflow;
   captured: CapturedSource;
-  adoptedEnvironment: AdoptedEnvironment | undefined;
-  adoptionLane: AdoptionLane | undefined;
   preparedAiConfiguration: PreparedAiConfiguration;
   /** The caller's inputs, with those naming the repository the forge check judged. */
   inputs: Readonly<Record<string, JsonValue>> | undefined;
-  /** A fresh run's landing branch and the identity that fetches it. */
-  landing: DispatchLanding | undefined;
 }
 
 /**
@@ -95,7 +81,6 @@ export async function launchRun(scope: DispatchScope, launch: RunLaunch): Promis
     await closeOwner();
     throw error;
   }
-  scope.options?.reportLaunch?.({ started: true, runId: run.id });
 
   let detached = false;
   try {
@@ -121,7 +106,7 @@ export async function launchRun(scope: DispatchScope, launch: RunLaunch): Promis
       closeOwner,
     });
     detached = true;
-    scope.options?.onRunDetached?.({ kind: 'started', runId: run.id, settled });
+    scope.options.onRunDetached?.({ runId: run.id, settled });
   } catch (error) {
     await failLaunch(deps, run, error);
     throw error;
@@ -238,11 +223,6 @@ async function provisionAndSubmit(
   try {
     const result = await inThreadCheckoutTurn(deps, scope, estate, run, async admitted => {
       const checkout = await resolveRunCheckout(scope, estate, { ...launch, deps, run });
-      let preparedSource = retainedSource;
-      if (launch.adoptionLane?.kind === 'checkout-branch') {
-        preparedSource = { ...preparedSource, origin: checkout.cwd };
-        await recordSetupRunSource(deps, run, preparedSource);
-      }
       submitted = true;
       return submitRun(
         new InProcessWorkflowEngine(deps),
@@ -250,7 +230,7 @@ async function provisionAndSubmit(
         estate,
         launch,
         run,
-        preparedSource,
+        retainedSource,
         checkout,
         admitted
       );
@@ -273,24 +253,15 @@ async function resolveRunEstate(scope: DispatchScope): Promise<RunEstate> {
   if (!platform.prepareBackgroundConversation)
     return { kind: 'thread', conversationId, conversation };
   const prepare = platform.prepareBackgroundConversation.bind(platform);
-  const workerConversationId = `${platform.getPlatformType()}-worker-${Date.now()}-${Math.random().toString(36).substring(2, 8)}`;
-  // The worker carries the parent's attribution, so "my runs" queries find it.
-  const worker = await db.getOrCreateConversation(
+  const worker = await createWorkerConversation(
+    chatWriters,
     platform.getPlatformType(),
-    workerConversationId,
-    scope.codebase.id,
-    undefined,
+    scope.codebase,
     scope.userId
   );
-  // The worker's own record, created on the start's project: its checkout is the project's
-  // until its run's is bound, and it is hidden.
-  await db.bindConversationCheckout(worker.id, scope.codebase.id, {
-    cwd: scope.codebase.default_cwd,
-  });
-  await db.updateConversation(worker.id, { hidden: true });
   return {
     kind: 'worker',
-    conversationId: workerConversationId,
+    conversationId: worker.platform_conversation_id,
     conversation: worker,
     prepareConversation: prepare,
   };
@@ -298,7 +269,7 @@ async function resolveRunEstate(scope: DispatchScope): Promise<RunEstate> {
 
 function preCreateRun(
   deps: WorkflowDeps,
-  { conversation, codebase, userId, userMessage, declaredContinuation }: DispatchScope,
+  { conversation, codebase, userId, userMessage }: DispatchScope,
   estate: RunEstate,
   { workflow, captured, preparedAiConfiguration, inputs }: RunLaunch
 ): Promise<WorkflowRun> {
@@ -320,10 +291,8 @@ function preCreateRun(
         : {}),
       // Stamped here because the executor writes inputs only on a row it creates itself.
       ...(inputs && Object.keys(inputs).length > 0 ? runInputsMetadata({ ...inputs }) : {}),
-      ...(declaredContinuation ? { [CONTINUATION_METADATA_KEY]: declaredContinuation.stamp } : {}),
       ...observesItemMetadata(workflow),
     },
-    ...(declaredContinuation ? { adopted_from_run_id: declaredContinuation.run.id } : {}),
   });
 }
 
@@ -372,13 +341,12 @@ function submitRun(
   engine: InProcessWorkflowEngine,
   scope: DispatchScope,
   estate: RunEstate,
-  { workflow, preparedAiConfiguration, inputs, landing }: RunLaunch,
+  { workflow, preparedAiConfiguration, inputs }: RunLaunch,
   run: WorkflowRun,
   preparedSource: CapturedSource['preparedSource'],
   checkout: RunCheckout,
   onExecutionClaimed: () => void
 ): ReturnType<InProcessWorkflowEngine['submit']> {
-  const { declaredContinuation, options } = scope;
   return engine.submit({
     platform: scope.platform,
     conversationId: estate.conversationId,
@@ -402,20 +370,9 @@ function submitRun(
       preparedAiConfiguration,
       ...(checkout.cutFromCommit !== undefined ? { cutFromCommit: checkout.cutFromCommit } : {}),
       resolvedBaseBranch: checkout.resolvedBaseBranch,
-      ...(landing ? { baseOverride: landing.branch } : {}),
       ownedWorktree: checkout.ownedWorktree,
       worktreeEnvId: checkout.worktreeEnvId,
       inputs,
-      ...(declaredContinuation
-        ? {
-            adoptedFromRunId: declaredContinuation.run.id,
-            continuationMode: declaredContinuation.stamp.mode,
-          }
-        : {}),
-      ...(options?.modelOverrides
-        ? { modelOverrideLayer: { kind: 'raw' as const, overrides: options.modelOverrides } }
-        : {}),
-      ...(options?.runConfig ? { runConfig: options.runConfig } : {}),
     },
   });
 }

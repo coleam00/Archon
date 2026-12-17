@@ -44,6 +44,8 @@ export { ContainerBackend } from './backends/container';
 
 // --- Container backend primitives (docker CLI wrapper) ---
 export type { DockerRunner } from './container/docker-exec';
+/** Whether this host can run the configured container; a start refuses before it takes a slot. */
+export { dockerPreflight } from './container/docker-exec';
 
 // --- Store ---
 export type { IIsolationStore } from './store';
@@ -52,6 +54,7 @@ export { recordWorktreeAdoption, registerWorktree } from './store';
 // --- Errors ---
 export {
   IsolationBlockedError,
+  IsolationFailure,
   MissingProjectDirectoryError,
   WorktreeLeftoverError,
   WorktreeUncommittedChangesError,

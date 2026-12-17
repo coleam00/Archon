@@ -29,7 +29,7 @@ describe('buildRoutingRulesWithProject', () => {
 
   test('CLI launches use complete tasks, inputs and headless semantics once scoped', () => {
     const rules = buildRoutingRulesWithProject('cli', 'my-project');
-    expect(rules).toContain('archon workflow run <workflow> "<message>" --detach');
+    expect(rules).toContain('archon workflow run --workflow <workflow> --project');
     expect(rules).toContain('--input name=value');
     expect(rules).toContain('self-contained task description');
     expect(rules).toContain('Quote every shell argument safely');
@@ -43,7 +43,8 @@ describe('buildRoutingRulesWithProject', () => {
     expect(rules).toContain('Before launching or managing runs, ask the user to select');
     expect(rules).toContain('Displaying a command does not execute it');
     expect(rules).toContain('Registration alone does not bind');
-    expect(rules).toContain('/register-project --folder');
+    expect(rules).toContain('archon project add --path');
+    expect(rules).toContain('--folder');
   });
 
   test('the tools channel teaches the typed tools and no command line the scan would read', () => {
@@ -52,9 +53,9 @@ describe('buildRoutingRulesWithProject', () => {
       buildRoutingRulesWithProject('tools', 'p'),
     ]) {
       expect(rules).toContain('invoke_workflow');
-      expect(rules).toContain('register_project');
+      expect(rules).toContain('`projectAdd`');
       expect(rules).not.toContain('/invoke-workflow');
-      expect(rules).not.toContain('/register-project');
+      expect(rules).not.toContain('archon project add');
     }
   });
 
@@ -175,6 +176,19 @@ describe('buildOrchestratorSystemAppend', () => {
       ],
     },
   ];
+
+  test("names the conversation's id as the scope of its saved sessions, on every channel", async () => {
+    for (const channel of ['cli', 'tools'] as const)
+      for (const codebaseId of [null, 'cb-1'])
+        expect(
+          await buildOrchestratorSystemAppend(
+            makeConversation(codebaseId),
+            codebases,
+            workflows,
+            channel
+          )
+        ).toContain("This conversation's id is `conv-1`. It is the `scope`");
+  });
 
   test('returns orchestrator prompt when no codebase is scoped', async () => {
     const result = await buildOrchestratorSystemAppend(
@@ -340,12 +354,13 @@ describe('workspaces root in the prompt', () => {
       );
     }
     for (const prompt of commandPrompts) {
-      expect(prompt).toContain(`/register-project my-new-app ${root}/user/my-new-app/source`);
-      expect(prompt).toContain('/register-project {project-name} {path-to-source}');
+      expect(prompt).toContain(
+        `archon project add --path "${root}/user/my-new-app/source" --name "my-new-app"`
+      );
     }
     for (const prompt of toolPrompts) {
       expect(prompt).toContain(
-        `register_project(name: "my-new-app", path: "${root}/user/my-new-app/source")`
+        `projectAdd(path: "${root}/user/my-new-app/source", name: "my-new-app")`
       );
     }
   });
@@ -369,7 +384,7 @@ describe('buildRunManagementSection', () => {
       expect(section).toContain(verb);
     }
     expect(section).toContain('--json');
-    expect(section).toContain('--detach');
+    expect(section).toContain('--no-follow');
     expect(section).toContain('has that process stopped first');
     expect(section).toContain('discard a run whose owner is gone');
   });

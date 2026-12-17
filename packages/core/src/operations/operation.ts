@@ -10,6 +10,7 @@
  */
 import type { RecordSurface } from '@archon/workflows/schemas/record-surface';
 import { z } from 'zod';
+import { modelMayCall, readsIntoModel } from './model-surfaces';
 import {
   ADMIN_GRANT,
   adminMay,
@@ -33,6 +34,16 @@ export const inputInvalidRefusalSchema = z.object({
   message: z.string(),
 });
 export type InputInvalidRefusal = z.infer<typeof inputInvalidRefusalSchema>;
+
+/**
+ * The operation answers with a secret and the caller came through a surface a model reads
+ * (`answersWithSecret`); `invokeOperation` refuses it before the input is read.
+ */
+export const surfaceUnsupportedRefusalSchema = z.object({
+  code: z.literal('surface_unsupported'),
+  message: z.string(),
+});
+export type SurfaceUnsupportedRefusal = z.infer<typeof surfaceUnsupportedRefusalSchema>;
 
 /**
  * What a refusal means, with no transport in it: nothing has what the input names
@@ -87,11 +98,22 @@ export interface RefusedOutcome<R> {
 export type OperationOutcome<Result, R> = { ok: true; result: Result } | RefusedOutcome<R>;
 
 /**
- * How a CLI flag carries one input key: a string, a boolean switch, a repeatable string
- * that fills an array, a whole number written as text, or a repeatable `key=value` that fills
- * a string map (the key ends at the first `=`).
+ * How a CLI flag carries one input key: a string, a filesystem path, a boolean switch, a
+ * repeatable string that fills an array, a whole number written as text, a repeatable
+ * `key=value` that fills a string map (the key ends at the first `=`), or a document: the
+ * path of a YAML or JSON file whose content is the key's value. A path is a string the CLI
+ * resolves against its working directory (`--cwd`) when it is relative, as a shell user means
+ * it; the operation, and every other surface, read it as given. A document's file is read
+ * by the CLI, so the operation, like every other surface, receives its content.
  */
-export type CliFlagKind = 'string' | 'boolean' | 'strings' | 'integer' | 'pairs';
+export type CliFlagKind =
+  | 'string'
+  | 'path'
+  | 'boolean'
+  | 'strings'
+  | 'integer'
+  | 'pairs'
+  | 'document';
 
 /**
  * One input flag as an operation declares it: the kind its value parses as and the help row
@@ -99,28 +121,46 @@ export type CliFlagKind = 'string' | 'boolean' | 'strings' | 'integer' | 'pairs'
  * a switch has none. A flag whose key every variant of the input requires is marked
  * `required`, and only such a flag (`operationOver` checks the mark against the input type),
  * so usage and help show which flags a call must give without reading the schema.
+ *
+ * The flag is spelled as its key in kebab case unless `flag` names another spelling, for a
+ * key whose flag reads better singular (`inputs` is `--input name=value`, repeatable). A
+ * pairs flag may name `files`, a second repeatable flag of `key=path` whose file's content
+ * fills the same map, so a long value is not typed on the command line.
  */
 export type CliInputFlag<K extends CliFlagKind = CliFlagKind> = (K extends 'boolean'
   ? { kind: K; description: string }
-  : { kind: K; value: string; description: string }) & { required?: true };
+  : { kind: K; value: string; description: string }) & {
+  required?: true;
+  flag?: string;
+} & (K extends 'pairs' ? { files?: CliFilesFlag } : { files?: never });
+
+/** A pairs flag's second flag, `--<flag> key=path`, whose file's content is the key's value. */
+export interface CliFilesFlag {
+  flag: string;
+  value: string;
+  description: string;
+}
 
 /** The flag kind that carries a value of type `V`; `never` when no flag can. */
 export type CliFlagOf<V> = V extends boolean
   ? 'boolean'
   : V extends string
-    ? 'string'
+    ? 'string' | 'path'
     : V extends number
       ? 'integer'
       : V extends readonly string[]
         ? 'strings'
         : V extends Readonly<Record<string, string>>
           ? 'pairs'
-          : never;
+          : V extends Readonly<Record<string, unknown>>
+            ? // A map of values a pair's text is one kind of, such as JSON values.
+              'pairs' | 'document'
+            : never;
 
 /** The inputs a CLI flag can carry, as a surface that serves every entry reads them. */
 type FlaggedInput = Record<
   string,
-  string | boolean | number | readonly string[] | Readonly<Record<string, string>>
+  string | boolean | number | readonly string[] | Readonly<Record<string, unknown>>
 >;
 
 /**
@@ -170,6 +210,12 @@ export interface CliAddress<Input = FlaggedInput> {
    */
   selectedBy?: InputKey<Input>;
   /**
+   * Switches the CLI reads around the call and never sends as input, each with its help:
+   * how the command waits on what the operation did (`--no-follow`), not what it does.
+   * The CLI host part of the operation reads them (`OperationHost`).
+   */
+  switches?: Readonly<Record<string, string>>;
+  /**
    * Set when the operation records the declared name (`RunActor.declared`), so its command
    * takes `--as`. Absent: the command refuses `--as` rather than take a name it would drop.
    */
@@ -204,16 +250,29 @@ export interface OperationHttp {
 /**
  * Who may use an operation. Everyone who reaches the install may read; the operator's own
  * side (the CLI, a workflow node) may do everything; a signed-in user may act on a run they
- * started, or on anything as an admin; what has no starter needs an admin.
+ * started, or on anything as an admin; on a conversation they may reach; what has neither
+ * needs an admin.
  *
  * - `anyone`: everyone who reaches the install. Nothing is checked.
  * - `runStarter`: the starter of the run it acts on, or an admin. Only the engine knows whose
  *   run it is, so its own check refuses (`assertMayAct`) and the entry lists `not_permitted`
  *   among the codes `run` returns; the table decides nothing a second time.
+ * - `identified`: anyone the install identifies, for an operation that starts a run. Continuing
+ *   a run (adopting or superseding it) needs that run's starter or an admin. As for
+ *   `runStarter`, `run` refuses (an unidentified caller, or another user's run) and lists
+ *   `not_permitted`.
+ * - `conversationAccess`: whoever may reach the conversation it names, as a conversation route
+ *   decides (`conversationVisibilityOf`). Only the input names the conversation, so `run`
+ *   checks it and lists `not_permitted` among its codes, as a `runStarter` entry does.
  * - `admin`: the operator or an admin. `invokeOperation` checks it before the input is read,
  *   so `run` never sees a caller who may not and lists no `not_permitted` among its codes.
  */
-export type OperationPermission = 'anyone' | 'runStarter' | 'admin';
+export type OperationPermission =
+  | 'anyone'
+  | 'runStarter'
+  | 'identified'
+  | 'conversationAccess'
+  | 'admin';
 
 /** What the table reads to check an `admin` entry's caller; `operationOver` adds it to its deps. */
 export interface PermissionDeps {
@@ -232,6 +291,11 @@ export interface OperationDeclaration {
   action: string;
   name: string;
   permission: OperationPermission;
+  /**
+   * Set when the result carries a secret (a token) that must not enter a model's transcript.
+   * A surface whose answer a model reads neither offers nor runs it (`modelMayCall`).
+   */
+  answersWithSecret?: true;
   cli: CliAddress;
   http: OperationHttp;
 }
@@ -311,32 +375,51 @@ const admitters: { readonly [P in OperationPermission]: Admitter<P> } = {
   anyone: async () => undefined,
   // The engine refuses who did not start the run (`assertMayAct`).
   runStarter: async () => undefined,
+  // `run` refuses an unidentified caller, and the engine another user's run it continues.
+  identified: async () => undefined,
+  // `run` refuses who may not reach the conversation its input names.
+  conversationAccess: async () => undefined,
   // A caller who cannot be looked up throws `UserLookupFailedError`: a failure, not a refusal.
   admin: async (deps, actor, declaration) =>
     (await adminMay(actor, deps.roleOf)) ? undefined : adminOnlyRefusal(declaration),
 };
 
+/** The permissions whose check is the entry's own `run`, which lists `not_permitted`. */
+type CheckedInRun = 'runStarter' | 'identified' | 'conversationAccess';
+
 /**
- * Whether the refusals fit the declared permission: only a `runStarter` entry's `run` returns
- * `not_permitted`, from the engine's check, and it must list it. An `admin` entry is refused
- * by the table before `run`, with `not_permitted` from its set; an `anyone` entry refuses no
- * one.
+ * Whether the refusals fit the declared permission: only an entry whose `run` checks the
+ * caller (a `runStarter`, `identified` or `conversationAccess` entry) returns `not_permitted`, and it must
+ * list it. An `admin` entry is refused by the table before `run`, with `not_permitted` from
+ * its set; an `anyone` entry refuses no one.
  */
 type PermissionRefusals<
   P extends OperationPermission,
   R extends Refusal,
   Code,
 > = 'not_permitted' extends Code
-  ? P extends 'runStarter'
+  ? P extends CheckedInRun
     ? unknown
-    : 'only a runStarter entry lists not_permitted: the table refuses for an admin entry'
-  : P extends 'runStarter'
-    ? 'a runStarter entry lists not_permitted: the engine refuses who did not start the run'
+    : 'only an entry whose run checks the caller lists not_permitted: the table refuses for an admin entry'
+  : P extends CheckedInRun
+    ? 'an entry whose run checks the caller lists not_permitted: its run refuses who may not'
     : P extends 'admin'
       ? NotPermittedRefusal extends R
         ? unknown
         : 'an admin entry needs a refusal set with notPermittedRefusalSchema'
       : unknown;
+
+/**
+ * Whether the refusals fit a declaration that answers with a secret: `invokeOperation`
+ * refuses it on a model surface with `surface_unsupported`, so its set must carry that code.
+ */
+type SecretRefusals<D extends OperationDeclaration, R extends Refusal> = D extends {
+  answersWithSecret: true;
+}
+  ? SurfaceUnsupportedRefusal extends R
+    ? unknown
+    : 'an entry that answers with a secret needs a refusal set with surfaceUnsupportedRefusalSchema'
+  : unknown;
 
 /**
  * Operations whose `run` reads `Deps`: each joins a declaration to its implementation. The
@@ -379,7 +462,8 @@ export function operationOver<Deps>() {
       Operation<D['name'], Deps, Input, Result, R, Code>,
       keyof OperationDeclaration | 'admit'
     > &
-      PermissionRefusals<D['permission'], R, Code>
+      PermissionRefusals<D['permission'], R, Code> &
+      SecretRefusals<D, R>
   ): Operation<D['name'], PermittedDeps<D['permission'], Deps>, Input, Result, R, Code> & D => {
     const admit: Admitter<D['permission']> = admitters[declaration.permission];
     return {
@@ -398,12 +482,14 @@ export type InputOf<Op extends AnyOperation> = z.output<Op['input']>;
 export type ResultOf<Op extends AnyOperation> = Extract<Outcome<Op>, { ok: true }>['result'];
 /**
  * Every refusal the operation can return through a surface: its declared ones,
- * `input_invalid`, and for an `admin` entry the table's `not_permitted`.
+ * `input_invalid`, for an `admin` entry the table's `not_permitted`, and for an entry that
+ * answers with a secret the table's `surface_unsupported`.
  */
 export type RefusalOf<Op extends AnyOperation> =
   | Extract<Outcome<Op>, { ok: false }>['refusal']
   | InputInvalidRefusal
-  | (Op['permission'] extends 'admin' ? NotPermittedRefusal : never);
+  | (Op['permission'] extends 'admin' ? NotPermittedRefusal : never)
+  | (Op extends { answersWithSecret: true } ? SurfaceUnsupportedRefusal : never);
 
 /** A table of operations, each under its own name. */
 export type OperationTable = Readonly<Record<string, AnyOperation>>;
@@ -477,10 +563,25 @@ export function adminOnlyRefusal(declaration: OperationDeclaration): NotPermitte
 }
 
 /**
+ * The refusal of an entry that answers with a secret, called through a surface a model reads,
+ * worded from its declaration as `adminOnlyRefusal` is.
+ */
+export function surfaceUnsupportedRefusal(
+  declaration: OperationDeclaration
+): SurfaceUnsupportedRefusal {
+  return {
+    code: 'surface_unsupported',
+    message: `${declaration.name} answers with a secret that would stay in a model's transcript; run it on the CLI or over HTTP (on the CLI: \`archon ${declaration.cli.command.join(' ')}\`).`,
+  };
+}
+
+/**
  * Run `operation` for `actor`: the one way every surface runs an entry. It checks the
  * declared permission first, so a caller who may not is refused before the input is read;
- * then parses `raw` as the input, lets the surface `prepare` it (fill a default only the
- * surface knows), and runs it. A caller who cannot be looked up on an `admin` entry throws
+ * then refuses an entry that answers with a secret on a surface a model reads (the catalogs
+ * do not offer it, so this holds for a surface that forgets to filter); then parses `raw` as
+ * the input, lets the surface `prepare` it (fill a default only the surface knows), and runs
+ * it. A caller who cannot be looked up on an `admin` entry throws
  * `UserLookupFailedError`: not knowing who asks is a failure, never a refusal.
  */
 export async function invokeOperation<Op extends AnyOperation>(
@@ -495,6 +596,9 @@ export async function invokeOperation<Op extends AnyOperation>(
   const refused = await own.admit(deps, actor);
   // Only an `admin` entry refuses here, and its refusals include `not_permitted`.
   if (refused !== undefined) return { ok: false, refusal: refused as RefusalOf<Op> };
+  // Only an entry that answers with a secret refuses here, and its refusals include it.
+  if (!modelMayCall(operation) && readsIntoModel(via))
+    return { ok: false, refusal: surfaceUnsupportedRefusal(operation) as RefusalOf<Op> };
   const parsed = parseOperationInput<Op['input']>(operation, raw);
   if (!parsed.ok) return parsed;
   const input = prepare === undefined ? parsed.input : await prepare(parsed.input);

@@ -157,7 +157,7 @@ export function describeSqlStatusReadConformance(
                 answeredVia: 'cli',
                 answeredAt: '2026-01-01T00:05:00.000Z',
               }),
-            unchanged: { answered: false },
+            unchanged: { answered: false as const },
           },
           {
             write: () =>

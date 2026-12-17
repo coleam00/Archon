@@ -119,7 +119,6 @@ function newIsolationRequest(
     codebaseName: codebase.name,
     canonicalRepoPath: canonicalPath,
     baseBranch: codebase.defaultBranch ?? undefined,
-    ...(hints?.landing ? { landing: hints.landing } : {}),
     identifier: workflowId,
   };
   if (workflowType === 'pr') {
@@ -132,7 +131,7 @@ function newIsolationRequest(
     };
   }
   if (workflowType === 'task') {
-    return { ...baseRequest, workflowType: 'task' as const, taskBranch: hints?.taskBranch };
+    return { ...baseRequest, workflowType: 'task' as const };
   }
   return { ...baseRequest, workflowType };
 }
@@ -333,7 +332,7 @@ export class IsolationResolver {
         );
         return [
           `Worktree branch '${env.branch_name}' is not based on '${baseBranch}'. ` +
-            `Recreate with: archon complete ${env.branch_name} --force`,
+            `Recreate with: archon isolation complete --branch ${env.branch_name} --force`,
         ];
       }
     } catch (err) {

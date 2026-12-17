@@ -305,9 +305,9 @@ export async function applyPiEnvOverride(
 
 /**
  * A Claude subscription runs only on the Claude provider (AGENTS.md: provider
- * authentication), so the Anthropic hint points there instead of at `pi /login`. Archon
- * stores one credential per vendor, so `archon ai key set anthropic` would replace the
- * user's subscription and is not offered either.
+ * authentication), so the Anthropic hint points there instead of at `pi /login`. A project
+ * spends one Anthropic credential, so storing an Anthropic API key for Pi would mean choosing
+ * it over the subscription, and is not offered either.
  */
 export function piNotConnectedMessage(providerId: string): string {
   const envVarNames = piEnvVarNames(providerId);

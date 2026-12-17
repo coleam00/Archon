@@ -11,7 +11,11 @@ import type { WorkflowHost } from '@archon/core/workflows/host-store';
 import { drainResourceStartHost } from '@archon/core/workflows/resource-start-host';
 import { getTriggersPath, readTriggerFileHosts } from '@archon/core/workflows/run-ended';
 import type { StartedExecutor } from '@archon/core/workflows/start-executor';
-import type { QueuedStartDrain } from '@archon/core/operations/queued-start-drain';
+import type { HoldDeps } from '@archon/core/operations/hold-operations';
+import {
+  queuedStartDrainOf,
+  type QueuedStartDrain,
+} from '@archon/core/operations/queued-start-drain';
 import { engineChangedSinceLoad } from './engine-fingerprint';
 
 /**
@@ -74,6 +78,35 @@ export async function drainInstallHosts(
     }
   }
   return { hostIds, failures };
+}
+
+/**
+ * What the hold operations read and write for `archon update`, which sets and withdraws the
+ * install hold through them. Its host executes workflows: it records the loaded engine, so the
+ * drain after the withdrawal, once the code changed, leaves a failed preparation for a process
+ * on the new code. Each admitted start runs `archon`, the updated CLI, not this process's own
+ * file, which the move may have removed. The drain runs after the hold is withdrawn, so a
+ * throw from it is returned as a failure: the update reports the hold withdrawn and what to
+ * run, instead of failing at a withdrawal that already happened.
+ */
+export async function installUpdateHoldDeps(
+  forgeTrustedEnv: NodeJS.ProcessEnv,
+  archon: [string, ...string[]]
+): Promise<HoldDeps> {
+  const [{ createCliWorkflowHost }, { spawnAdmitted }] = await Promise.all([
+    import('./workflow-host'),
+    import('./spawn-admitted'),
+  ]);
+  const host = await createCliWorkflowHost({ forgeTrustedEnv });
+  return {
+    holds: { store: host.deps.store, codebases: host.records.codebases },
+    drainQueuedStarts: async () =>
+      queuedStartDrainOf(
+        await drainInstallHosts(host, {
+          dispatch: (requestId, hostId) => spawnAdmitted(host, requestId, hostId, archon),
+        }).catch((error: unknown) => ({ hostIds: [], failures: [{ error }] }))
+      ),
+  };
 }
 
 /**

@@ -268,7 +268,8 @@ nodes:
     prompt: "Say hello and nothing else."
 YAML
 cd "$TESTREPO"
-"$BINARY" workflow run hello --no-worktree 2>&1 | tee /tmp/archon-test-hello.log
+"$BINARY" project add --path "$TESTREPO" --name archon-test-repo
+"$BINARY" workflow run --workflow hello --project archon-test-repo --no-worktree 2>&1 | tee /tmp/archon-test-hello.log
 ```
 
 **Pass criteria:**
@@ -343,7 +344,8 @@ masking or standing in for the planted one, and keeps the run off your database.
 ```bash
 PROBE_HOME=$(mktemp -d)
 probe() { env -u DATABASE_URL ANTHROPIC_API_KEY=sk-ant-test-fake ARCHON_HOME="$PROBE_HOME" "$BINARY" "$@"; }
-probe workflow run env-leak-probe --no-worktree > /tmp/archon-test-leak.log 2>&1
+probe project add --path "$LEAKREPO" --name archon-test-leak > /dev/null
+probe workflow run --workflow env-leak-probe --project archon-test-leak --no-worktree > /tmp/archon-test-leak.log 2>&1
 leak_exit=$?
 probe doctor > /tmp/archon-test-leak-doctor.log 2>&1
 rm -rf "$PROBE_HOME"
@@ -355,7 +357,7 @@ expected="Target repo .env: 1 key from ${resolved_repo}/.env is kept out of runs
 
 if [ "$leak_exit" -ne 0 ]; then
   echo "FAIL: workflow exited $leak_exit — the guard strips and proceeds, it should not abort"
-elif ! grep -qx 'probe: CLEAN' /tmp/archon-test-leak.log; then
+elif ! grep -qE '^ *probe: CLEAN$' /tmp/archon-test-leak.log; then
   echo "FAIL: the run saw a key. Probe said: $(grep -o 'probe: [A-Z]*' /tmp/archon-test-leak.log || echo nothing)"
 elif grep -qF '[archon] stripped' /tmp/archon-test-leak.log; then
   echo "FAIL: the per-command strip line is back on stderr"
@@ -438,6 +440,7 @@ rm -rf "$FORGE_HOME"
 ### Test 6 — Cleanup test repos
 
 ```bash
+"$BINARY" project remove --project archon-test-repo
 rm -rf "$TESTREPO"
 ```
 
@@ -520,7 +523,7 @@ Dev binary:   /Users/rasmus/.bun/bin/archon → ../install/.../cli.ts (unchanged
 
   [PASS]  Test 1  version reports 0.3.1, Build: binary, commit abc1234
   [PASS]  Test 2  workflow list returned 21 bundled workflows
-  [PASS]  Test 3  workflow run archon-investigate produced output
+  [PASS]  Test 3  workflow run hello produced output
   [PASS]  Test 4  env-leak guard stripped exactly the planted key
   [PASS]  Test 5  isolation list executed without errors
   [PASS]  Cleanup brew uninstall + untap clean, dev binary unchanged

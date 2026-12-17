@@ -13,7 +13,7 @@ export async function runWorkflowContinuation({
 }: CliRouteContext): Promise<number> {
   // `workflow wake schedule` installs an OS timer and never opens the store or a provider.
   const wakeSchedule = positionals[2] === 'schedule';
-  const { workflowContinuationCommand, workflowWakeScheduleCommand } = await loadRoute(
+  const { cliWorkflowContinuationCommand, workflowWakeScheduleCommand } = await loadRoute(
     () => import('../commands/workflow-continuations'),
     wakeSchedule ? { providers: false } : { database: await usesDatabaseStore() }
   );
@@ -21,15 +21,10 @@ export async function runWorkflowContinuation({
   // Registered here, not in the command, because it lasts until the process exits.
   const fatal = values.watch === true ? await watchExitRecord() : undefined;
   try {
-    const { createCliWorkflowHost } = await import('../utils/workflow-host');
-    const host = await createCliWorkflowHost({ forgeTrustedEnv });
-    // Loaded only when wake asks for it.
-    return await workflowContinuationCommand(
-      host,
+    return await cliWorkflowContinuationCommand(
       positionals.slice(2),
       values,
-      async () =>
-        (await import('../commands/wake-observation')).wakeObservation(host, forgeTrustedEnv),
+      forgeTrustedEnv,
       fatal?.failed
     );
   } catch (error) {

@@ -1,12 +1,6 @@
+import { installOperatorId } from '@archon/core/operations/operator-identity';
 import type { RunActor } from '@archon/core/operations/run-authorization';
 import { createLogger } from '@archon/paths';
-
-export function resolveCliUserId(env: NodeJS.ProcessEnv = process.env): string | null {
-  const explicit = env.ARCHON_USER_ID?.trim();
-  if (explicit) return explicit;
-  const sys = env.USER?.trim() || env.USERNAME?.trim();
-  return sys || null;
-}
 
 /** No CLI identity resolves: `ARCHON_USER_ID`, `$USER` and `$USERNAME` are all unset or blank. */
 export class CliIdentityMissingError extends Error {
@@ -18,25 +12,21 @@ export class CliIdentityMissingError extends Error {
 
 /** The CLI identity, or throw: for commands that cannot act without one. */
 export function requireCliUserId(env: NodeJS.ProcessEnv = process.env): string {
-  const cliId = resolveCliUserId(env);
+  const cliId = installOperatorId(env);
   if (!cliId) throw new CliIdentityMissingError();
   return cliId;
 }
 
-/** Where a CLI identity's user is found or created: the users db module or a host store. */
-interface CliUserStore<U> {
-  findOrCreateUserByPlatformIdentity(platform: 'cli', id: string, displayName?: string): Promise<U>;
-}
-
 /**
- * The CLI identity and the user it maps to, created on first use as any CLI identity is.
- * `U` is the store's own user type: the db module returns `User`, a host store `User | null`.
+ * The CLI identity and the user it maps to, created on first use (`findOrCreate`) as any CLI
+ * identity is. `U` is the store's own user type: the db module returns `User`, a host store
+ * `User | null`.
  */
 export async function requireCliUser<U>(
-  users: CliUserStore<U>
+  findOrCreate: (cliId: string) => Promise<U>
 ): Promise<{ cliId: string; user: U }> {
   const cliId = requireCliUserId();
-  return { cliId, user: await users.findOrCreateUserByPlatformIdentity('cli', cliId, cliId) };
+  return { cliId, user: await findOrCreate(cliId) };
 }
 
 /**
@@ -45,10 +35,10 @@ export async function requireCliUser<U>(
  * these commands have always used. Any other failure still throws.
  */
 export async function cliUserOrReport<U>(
-  users: CliUserStore<U>
+  findOrCreate: (cliId: string) => Promise<U>
 ): Promise<{ cliId: string; user: U } | null> {
   try {
-    return await requireCliUser(users);
+    return await requireCliUser(findOrCreate);
   } catch (error) {
     if (!(error instanceof CliIdentityMissingError)) throw error;
     console.error('Could not determine your CLI identity. Set ARCHON_USER_ID (or $USER).');
@@ -72,7 +62,7 @@ export function cliUserIdOf(user: CliUser): string | undefined {
 export async function resolveCliUser(
   lookup: (cliId: string) => Promise<{ id: string } | null>
 ): Promise<CliUser> {
-  const cliId = resolveCliUserId();
+  const cliId = installOperatorId(process.env);
   if (!cliId) return { kind: 'unidentified' };
   try {
     const user = await lookup(cliId);

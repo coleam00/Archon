@@ -238,7 +238,7 @@ describe('CodexProvider', () => {
         abortSignal: controller.signal,
         nativeTools: [
           {
-            name: 'register_project',
+            name: 'projectAdd',
             description: 'Register',
             inputSchema: { properties: {}, required: [] },
             handler,
@@ -252,7 +252,7 @@ describe('CodexProvider', () => {
             turnId: TURN_ID,
             callId: 'after-cancel',
             namespace: null,
-            tool: 'register_project',
+            tool: 'projectAdd',
             arguments: {},
           });
         }

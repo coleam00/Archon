@@ -1,6 +1,7 @@
 /**
  * How the attention operations (`workflow attention --ref`, `workflow attention --wait`,
- * `workflow answer --ref`, `workflow withdraw --ref`, `workflow label --ref`) read as CLI text: each result, a refusal
+ * `workflow answer --ref`, `workflow withdraw --ref`, `workflow label --ref`, `workflow claim
+ * --ref`, `workflow release --ref`) read as CLI text: each result, a refusal
  * of an item that takes no answer, and what a settling close started. The command itself is
  * the operator table's (`./operator-operations`).
  */
@@ -9,6 +10,7 @@ import type {
   AttentionStart,
   attentionOperationEntries,
 } from '@archon/core/operations/attention-operations';
+import type { attentionClaimOperationEntries } from '@archon/core/operations/attention-claim-operations';
 import { NOTHING_STARTED } from '@archon/core/operations/attention-items';
 import type { AttentionQueueItem } from '@archon/workflows/attention-queue';
 import { existsSync } from 'node:fs';
@@ -84,6 +86,26 @@ export const ATTENTION_OPERATION_TEXT: {
       const labels = Object.entries(result.labels).map(([key, value]) => `${key}=${value}`);
       return `Labeled ${result.ref} (run ${result.runId}) at revision ${String(result.revision)}: ${labels.length === 0 ? 'no labels' : labels.join(', ')}.`;
     },
+    refusal: refusalText,
+  },
+};
+
+type AttentionClaimEntries = typeof attentionClaimOperationEntries;
+
+/** What each claim operation prints. */
+export const ATTENTION_CLAIM_OPERATION_TEXT: {
+  [Name in keyof AttentionClaimEntries]: OperationText<AttentionClaimEntries[Name]>;
+} = {
+  attentionClaim: {
+    text: async result =>
+      `${result.renewed ? 'Renewed' : 'Claimed'} ${result.ref} until ${result.claim.leaseEnds}.`,
+    refusal: refusalText,
+  },
+  attentionRelease: {
+    text: async result =>
+      result.unchanged
+        ? `Nobody held ${result.ref}; nothing changed.`
+        : `Released ${result.ref}; another operator can claim it now.`,
     refusal: refusalText,
   },
 };
@@ -203,5 +225,5 @@ async function checkoutRecovery(
   if (recorded === undefined || !('handoff' in recorded) || !existsSync(recorded.worktree))
     return `the checkout it left is gone or was never recorded, so run ${asking ? `'${asking.workflow_name}'` : 'the asking workflow'} again on the item.`;
   const holder = recorded.handoff.runId;
-  return `run archon workflow run <stage> --adopt ${holder} --item ${itemKey} with an --input <name>=<value> for each input the binding maps, since --adopt carries the checkout and not the answers. Run ${holder} holds the checkout${holder === asking?.id ? '' : `, which the read-only asking run ${asking?.id ?? ''} was given`}; adoption continues its branch as it is now.`;
+  return `run archon workflow run --workflow <stage> --project <project> --adopt ${holder} --item ${itemKey} with an --input <name>=<value> for each input the binding maps, since --adopt carries the checkout and not the answers. Run ${holder} holds the checkout${holder === asking?.id ? '' : `, which the read-only asking run ${asking?.id ?? ''} was given`}; adoption continues its branch as it is now.`;
 }

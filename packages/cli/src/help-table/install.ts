@@ -75,27 +75,21 @@ export const installHelp: HelpGroup = {
     {
       command: 'ai',
       subcommand: 'key',
-      spec: 'ai key set <provider>',
-      description:
-        'Connect an AI provider API key (multi-user installs; key read from prompt/stdin)',
+      spec: 'ai key set <vendor> --name <n>',
+      description: 'Store a named AI API key for the install (key read from prompt/stdin)',
     },
     {
       command: 'ai',
       subcommand: 'login',
-      spec: 'ai login <provider>',
-      description: 'Connect a Claude, ChatGPT/Codex, or Copilot subscription',
-    },
-    {
-      command: 'ai',
-      subcommand: 'list',
-      spec: 'ai list',
-      description: 'List your connected AI provider keys',
+      spec: 'ai login <vendor> --name <n>',
+      description:
+        'Store a named Claude, ChatGPT/Codex, or Copilot subscription [--token: import a Claude setup token]',
     },
     {
       command: 'ai',
       subcommand: 'logout',
-      spec: 'ai logout <provider>',
-      description: 'Disconnect an AI provider key',
+      spec: 'ai logout <vendor> --name <n>',
+      description: 'Remove a stored AI credential',
     },
     {
       command: 'ai',
@@ -139,12 +133,6 @@ export const installHelp: HelpGroup = {
       subcommand: 'capacity',
       spec: 'ai capacity [--json]',
       description: 'Show provider attempts holding concurrency.providers capacity',
-    },
-    {
-      command: 'ai',
-      subcommand: 'capacity',
-      spec: 'ai capacity release <id>',
-      description: 'Release a held attempt whose owner process you verified is gone',
     },
     {
       command: 'ai',

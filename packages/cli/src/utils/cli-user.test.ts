@@ -1,13 +1,14 @@
 import { describe, expect, mock, spyOn, test } from 'bun:test';
-import { cliUserOrReport, requireCliUserId, resolveCliUserId } from './cli-user';
+import { installOperatorId } from '@archon/core/operations/operator-identity';
+import { cliUserOrReport, requireCliUserId } from './cli-user';
 
-describe('resolveCliUserId', () => {
+describe('installOperatorId', () => {
   test('prefers ARCHON_USER_ID, then USER, then USERNAME', () => {
-    expect(resolveCliUserId({ ARCHON_USER_ID: 'explicit', USER: 'user', USERNAME: 'name' })).toBe(
+    expect(installOperatorId({ ARCHON_USER_ID: 'explicit', USER: 'user', USERNAME: 'name' })).toBe(
       'explicit'
     );
-    expect(resolveCliUserId({ USER: 'user', USERNAME: 'name' })).toBe('user');
-    expect(resolveCliUserId({ USERNAME: 'name' })).toBe('name');
+    expect(installOperatorId({ USER: 'user', USERNAME: 'name' })).toBe('user');
+    expect(installOperatorId({ USERNAME: 'name' })).toBe('name');
   });
 });
 
@@ -32,13 +33,13 @@ describe('cliUserOrReport', () => {
     const saved = keys.map(key => process.env[key]);
     for (const key of keys) delete process.env[key];
     const errors = spyOn(console, 'error').mockImplementation(() => undefined);
-    const findOrCreateUserByPlatformIdentity = mock(async () => ({ id: 'never' }));
+    const findOrCreate = mock(async () => ({ id: 'never' }));
     try {
-      expect(await cliUserOrReport({ findOrCreateUserByPlatformIdentity })).toBeNull();
+      expect(await cliUserOrReport(findOrCreate)).toBeNull();
       expect(errors).toHaveBeenCalledWith(
         'Could not determine your CLI identity. Set ARCHON_USER_ID (or $USER).'
       );
-      expect(findOrCreateUserByPlatformIdentity).not.toHaveBeenCalled();
+      expect(findOrCreate).not.toHaveBeenCalled();
     } finally {
       errors.mockRestore();
       keys.forEach((key, i) => {

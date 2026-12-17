@@ -2,7 +2,6 @@ import { getArchonHome } from '@archon/paths/archon-paths';
 import { RUN_JOB_ESCAPE_ENV, startRunJobEscapeBroker } from './run-job-escape';
 
 export const DETACHED_RUN_OWNER_ENV = 'ARCHON_DETACHED_RUN_OWNER';
-export const DETACHED_LAUNCH_TOKEN_ENV = 'ARCHON_DETACHED_LAUNCH_TOKEN';
 
 /**
  * The env of an Archon child spawned detached: this process's env with the engine's home,
@@ -23,8 +22,8 @@ export function detachedChildEnv(ownsRun: boolean): NodeJS.ProcessEnv {
  * Take the process container that active cancellation will stop, before the marked owner
  * starts anything. On POSIX that is the process group the owner must already lead; on
  * Windows it is a job object the owner joins here (see `windows-run-job.ts`), after
- * starting the broker that lets the run's own `--detach` launches leave that job (see
- * `run-job-escape.ts`). Throws when the owner cannot hold it, so a run nobody could cancel
+ * starting the broker that lets the detached owners the run itself starts (a resume, an
+ * executor for a start it records) leave that job (see `run-job-escape.ts`). Throws when the owner cannot hold it, so a run nobody could cancel
  * never starts.
  */
 export async function claimDetachedRunProcessOwner(): Promise<void> {

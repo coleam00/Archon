@@ -84,7 +84,11 @@ test('the CLI list, the watch and the API route list the same items, and the pau
     }
   };
 
-  const started = cli('run', 'ask', '--folder', '--no-worktree', '--quiet');
+  const added = run([CLI, 'project', 'add', '--path', project, '--folder', '--name', 'ask']);
+  expect(added.status, added.stderr).toBe(0);
+  // Followed, the start returns once the run pauses for its answer.
+  const started = cli('run', '--workflow', 'ask', '--project', 'ask', '--no-worktree', '--quiet');
+  expect(started.status, started.stderr).toBe(0);
   expect(started.stdout).not.toContain('shipped');
 
   const items = listed();

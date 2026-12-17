@@ -1,7 +1,7 @@
 /**
- * Boot-time check for the per-user AI-provider credential vault.
+ * Boot-time check for the install's named AI credential vault.
  *
- * Per-user provider credentials are always active. The vault's encryption key is
+ * Stored credentials are always available. The vault's encryption key is
  * auto-provisioned: `getEncryptionKey()` creates a local key (`~/.archon/credential-key`,
  * 0600) on first use when `TOKEN_ENCRYPTION_KEY` is not set. The explicit env var still
  * wins where operators set one (managed VPS / multi-user deployments). See

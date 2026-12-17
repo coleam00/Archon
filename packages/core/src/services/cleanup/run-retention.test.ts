@@ -23,7 +23,8 @@ import {
 } from '@archon/paths/archon-paths';
 import { trackTempRoots } from '@archon/paths/test-utils';
 import type { DeletedWorkflowRun, RunFilesRetention } from '@archon/workflows/store';
-import { type RetentionReport, runConfiguredRetention, runRetentionPass } from './run-retention';
+import type { RetentionReport } from './reports';
+import { runConfiguredRetention, runRetentionPass } from './run-retention';
 
 const roots = trackTempRoots();
 const prior = Object.fromEntries(
@@ -372,12 +373,12 @@ test('the unattended pass uses retention.days from the config, and builds no sto
   };
   await mkdir(process.env.ARCHON_HOME ?? '', { recursive: true });
   await writeFile(getArchonConfigPath(), 'retention:\n  days: false\n');
-  expect(await runConfiguredRetention(factory)).toBeUndefined();
+  expect(await runConfiguredRetention(factory, { apply: true })).toBeUndefined();
   expect(built).toBe(0);
   for (const path of paths) expect(existsSync(path)).toBe(true);
 
   await writeFile(getArchonConfigPath(), 'retention:\n  days: 30\n');
-  const report = await runConfiguredRetention(factory);
+  const report = await runConfiguredRetention(factory, { apply: true });
   expect(windows).toEqual([30]);
   expect(new Set(eventWindows)).toEqual(new Set([30]));
   expect(report?.applied).toBe(true);

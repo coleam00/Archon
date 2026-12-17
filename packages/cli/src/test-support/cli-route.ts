@@ -16,7 +16,6 @@ import {
   type WorkflowRoute,
 } from '../routes/workflow';
 import { operationOf, operatorCliOperations, runOperation } from '../routes/operator-operations';
-import { runWorkflowRun } from '../routes/workflow-run';
 import { runWorkflowContinuation } from '../routes/workflow-continuation';
 import { type CommandOutput, captureCommand, captureStreams } from './command';
 
@@ -48,7 +47,8 @@ export const route = {
   trigger: runTrigger,
   pack: runPack,
   ai: runAi,
-  run: workflowRoute(runWorkflowRun),
+  // `workflow run` is the runStart operation; dispatch always selects it.
+  run: workflowRoute(runUnknownWorkflowSubcommand),
   runs: workflowRoute(runWorkflowRuns),
   get: workflowRoute(runWorkflowGet),
   wait: workflowRoute(runWorkflowWait),
@@ -96,7 +96,6 @@ export function routeContext(cwd: string, args: string[]): CliRouteContext {
     cwd: directory,
     effectiveCwd: directory,
     json: values.json === true ? true : undefined,
-    detachedRunConfig: undefined,
     inheritedEnv: process.env,
     forgeTrustedEnv: process.env,
   };

@@ -60,8 +60,8 @@ import { createWorkflowStore } from '@archon/core/workflows/store-adapter';
 import {
   startWorkflowContinuationScheduler,
   stopWorkflowContinuationScheduler,
-  workflowResumeTargetForRun,
 } from './services/workflow-resume-service';
+import { runDeliveryTarget, type RunDeliveryPlatforms } from './services/run-delivery';
 import {
   pool,
   ConversationLockManager,
@@ -201,7 +201,18 @@ export async function startServer(opts: ServerOptions = {}): Promise<void> {
   };
   // Under `--no-wake` this server continues no due run.
   const wakes = !opts.noWake;
-  const resourceStarts = await createResourceStarts();
+  // A drained start streams on the platform of the conversation it names (`startDelivery`).
+  const resourceStarts = await createResourceStarts(registry.workflowPlatforms);
+  // App credentials are a server credential, not part of the webhook adapter: they feed
+  // the git credential source and project registration clones with or without WEBHOOK_SECRET. Incomplete
+  // App settings, or App credentials beside GH_TOKEN or GITHUB_TOKEN, fail boot here.
+  const githubAppAuthProvider = initializeWorkflowGitHubAppAuth();
+  if (githubAppAuthProvider && !isPerUserGitHubEnabled()) {
+    getLog().warn(
+      'github_app.per_user_disabled — set TOKEN_ENCRYPTION_KEY (and GITHUB_APP_CLIENT_ID) to enable per-user GitHub identity'
+    );
+  }
+
   // One set of operator deps for the HTTP API and every chat surface this server hosts. A run
   // resumes on whichever platform it came from, read from the registry when it resumes.
   const operatorDeps = serverOperatorDeps({
@@ -210,6 +221,7 @@ export async function startServer(opts: ServerOptions = {}): Promise<void> {
     drainQueuedStarts: resourceStarts.drain,
     wakes,
     appVersion,
+    githubAppAuth: githubAppAuthProvider ?? undefined,
   });
   const adapterContext: PlatformAdapterContext = {
     lockManager,
@@ -225,16 +237,6 @@ export async function startServer(opts: ServerOptions = {}): Promise<void> {
     : undefined;
   // Each project's plugin check and activation baseline complete before its first scan.
   await tracker?.activate();
-
-  // App credentials are a server credential, not part of the webhook adapter: they feed
-  // the git credential source and API clones with or without WEBHOOK_SECRET. Incomplete
-  // App settings, or App credentials beside GH_TOKEN or GITHUB_TOKEN, fail boot here.
-  const githubAppAuthProvider = initializeWorkflowGitHubAppAuth();
-  if (githubAppAuthProvider && !isPerUserGitHubEnabled()) {
-    getLog().warn(
-      'github_app.per_user_disabled — set TOKEN_ENCRYPTION_KEY (and GITHUB_APP_CLIENT_ID) to enable per-user GitHub identity'
-    );
-  }
 
   // Platform adapters (skipped in CLI serve mode or when not configured)
   let adapters = NO_PLATFORM_ADAPTERS;
@@ -280,11 +282,13 @@ export async function startServer(opts: ServerOptions = {}): Promise<void> {
 
   // Web background runs execute against a hidden worker conversation but deliver
   // to their visible parent; other runs use their owning conversation directly.
+  const wakeHost = createSqlWorkflowHost();
   startWorkflowContinuationScheduler({
     wake: wakes
       ? {
-          host: createSqlWorkflowHost(),
-          resolveDestination: run => workflowResumeTargetForRun(run, registry.workflowPlatforms),
+          host: wakeHost,
+          resolveDestination: run =>
+            runDeliveryTarget(wakeHost.records.conversations, run, registry.workflowPlatforms),
         }
       : undefined,
     onTick: () => {
@@ -432,8 +436,8 @@ interface DashboardFeed {
 }
 
 /**
- * Stream workflow runs started in ANY process (this server, the `archon` CLI,
- * `--detach`) to the console dashboard. The poller follows the store's event feed
+ * Stream workflow runs started in ANY process (this server, the `archon` CLI, a detached
+ * executor) to the console dashboard. The poller follows the store's event feed
  * and is the dashboard's only source. This server's own workflow events wake it at
  * once; on Postgres, LISTEN/NOTIFY wakes it for other processes' runs too (poll
  * becomes a slow backstop); on SQLite other processes' runs wait for the fast poll.
@@ -506,7 +510,7 @@ async function startChatHosting(
   return { host, webPush, router };
 }
 
-async function createResourceStarts(): Promise<{
+async function createResourceStarts(platforms: RunDeliveryPlatforms): Promise<{
   webhookSources: Awaited<ReturnType<typeof loadWebhookSourcePlugins>> | undefined;
   triggerHost: TriggerHost;
   requestDrain: () => void;
@@ -531,7 +535,7 @@ async function createResourceStarts(): Promise<{
     : undefined;
   // The host `pack bindings` writes for by default, so a default setup's starts run here.
   const triggerHost = defaultTriggerHost();
-  const host = createServerResourceStartHost(triggerHost.hostId, workflowHost);
+  const host = createServerResourceStartHost(triggerHost.hostId, workflowHost, platforms);
   const requestDrain = (): void => void host.requestDrain();
   const observer =
     webhookSources &&

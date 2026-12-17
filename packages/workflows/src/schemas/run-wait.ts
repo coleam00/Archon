@@ -421,7 +421,9 @@ export function pendingWorkflowWaitDeadline(
 /**
  * Whether a deadline-bearing wait is ready to continue: its deadline passed, or its event
  * was signaled (a signal leaves `resumeAt` in the future). The SQL continuation listing
- * restates this; the store conformance suite pins the two together.
+ * restates this for time and event waits and passes every usage-limit wait to its typed
+ * filter, which applies this and the release rule (`releasedUsageLimitRuns`); the store
+ * conformance suite pins the two together.
  */
 export function workflowWaitDue(wait: WorkflowDeadlineWaitContext, now: number): boolean {
   return (

@@ -5,7 +5,7 @@
 import { findCodebaseForCheckoutPath } from '@archon/core/services/codebase-checkout-resolver';
 import { observeRunOwner } from '@archon/core/services/run-attention-watch';
 import { eventWaitRef } from '@archon/workflows/attention-queue';
-import type { WorkflowHost } from '@archon/core/workflows/host-store';
+import type { CliReaders } from '../utils/command-host';
 import { observeRunOwners } from '@archon/workflows/owner-observation';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import type {
@@ -24,7 +24,7 @@ import { latestWorkflowNotices } from '@archon/workflows/workflow-notice';
 type HeldStarts = Awaited<ReturnType<typeof readHeldStarts>>;
 
 export async function resolveStatusCodebase(
-  host: WorkflowHost,
+  host: CliReaders,
   cwd: string,
   all: boolean | undefined
 ) {
@@ -48,7 +48,7 @@ export async function resolveStatusCodebase(
  * never read as gone, and must not fail the listing.
  */
 export async function statusOwners(
-  host: WorkflowHost,
+  host: CliReaders,
   runs: readonly DashboardWorkflowRun[]
 ): Promise<Map<string, RunOwnerObservation | null>> {
   const observe = async (run: WorkflowRun): Promise<RunOwnerObservation | null> => {
@@ -72,7 +72,7 @@ export function lostOnly(
 }
 
 async function verboseStatusRuns(
-  host: WorkflowHost,
+  host: CliReaders,
   runs: DashboardWorkflowRun[],
   rawEvents = false
 ) {
@@ -97,7 +97,7 @@ function waitFields(run: DashboardWorkflowRun) {
 
 /** The JSON view: each run with its notice and owner, and what the listing was asked for. */
 export async function writeStatusJson(
-  host: WorkflowHost,
+  host: CliReaders,
   runs: DashboardWorkflowRun[],
   owners: ReadonlyMap<string, RunOwnerObservation | null>,
   notices: Awaited<ReturnType<typeof latestWorkflowNotices>>,
@@ -137,7 +137,7 @@ export async function writeStatusJson(
 
 /** The text view: each run with its notice and owner, headed by what the listing was asked for. */
 export async function printStatusText(
-  host: WorkflowHost,
+  host: CliReaders,
   runs: DashboardWorkflowRun[],
   owners: ReadonlyMap<string, RunOwnerObservation | null>,
   notices: Awaited<ReturnType<typeof latestWorkflowNotices>>,

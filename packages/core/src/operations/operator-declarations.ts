@@ -21,14 +21,18 @@ import { joinDeclarations } from './operation-names';
 import { attentionDeclarations } from './operator-declarations/attention';
 import { backupDeclarations } from './operator-declarations/backup';
 import { capacityDeclarations } from './operator-declarations/capacity';
+import { credentialDeclarations } from './operator-declarations/credential';
 import { holdDeclarations } from './operator-declarations/hold';
 import { isolationDeclarations } from './operator-declarations/isolation';
 import { itemDeclarations } from './operator-declarations/item';
 import { landingDeclarations } from './operator-declarations/landing';
 import { linkDeclarations } from './operator-declarations/link';
+import { nodeSessionDeclarations } from './operator-declarations/node-session';
+import { operatorTokenDeclarations } from './operator-declarations/operator-token';
 import { projectDeclarations } from './operator-declarations/project';
 import { rulingDeclarations } from './operator-declarations/ruling';
 import { runDeclarations } from './operator-declarations/run';
+import { trackerDeclarations } from './operator-declarations/tracker';
 import { triggerDeclarations } from './operator-declarations/trigger';
 import { waitDeclarations } from './operator-declarations/wait';
 
@@ -39,13 +43,17 @@ export const operatorDeclarations = joinDeclarations(
   isolationDeclarations,
   triggerDeclarations,
   runDeclarations,
+  nodeSessionDeclarations,
   itemDeclarations,
   rulingDeclarations,
   landingDeclarations,
   linkDeclarations,
   capacityDeclarations,
+  trackerDeclarations,
   backupDeclarations,
-  holdDeclarations
+  holdDeclarations,
+  credentialDeclarations,
+  operatorTokenDeclarations
 );
 
 export type OperatorDeclarations = typeof operatorDeclarations;

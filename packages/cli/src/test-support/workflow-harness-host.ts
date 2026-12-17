@@ -43,7 +43,6 @@ const testFeedCursor = (position: number): WorkflowEventCursor =>
 
 const { createWorkflowOperations } = await import('@archon/core/operations/workflow-operations');
 const operationWorkflowDb = await import('@archon/core/db/workflows');
-const operationSessionDb = await import('@archon/core/db/workflow-node-sessions');
 const operationIsolationDb = await import('@archon/core/db/isolation-environments');
 const hostCodebases = await import('@archon/core/db/codebases');
 const hostUsers = await import('@archon/core/db/users');
@@ -74,7 +73,6 @@ mock.module('@archon/core/workflows/sql-host', () => ({
         answerAttentionWait: (...args) => operationWorkflowDb.answerAttentionWait(...args),
         cancelResumableRunsForConversation: (...args) =>
           operationWorkflowDb.cancelResumableRunsForConversation(...args),
-        deleteWorkflowNodeSessions: operationSessionDb.deleteWorkflowNodeSessions,
         findWorkflowRunsByIdPrefix: operationWorkflowDb.findWorkflowRunsByIdPrefix,
         listWorkflowRuns: (...args) => operationWorkflowDb.listDashboardRuns(...args),
       },
@@ -119,8 +117,9 @@ export function createTestWorkflowHost(): import('@archon/core/workflows/host-st
   host.deps.loadConfig = coreCapabilities.loadConfig;
   host.deps.getUserAiPrefs = coreCapabilities.getUserAiPrefs;
   host.deps.isPerUserGitHubEnabled = coreCapabilities.isPerUserGitHubEnabled;
-  // No user has connected a stored provider credential; tests that need one set this port.
-  host.deps.getUserProviderCredential = async () => undefined;
+  // The install stores no credential, so every vendor runs on the provider's own login;
+  // tests that need a stored or refused selection set this port.
+  host.deps.selectRunCredential = async () => ({ state: 'native' });
   host.deps.getUserGithubToken = async id =>
     (await coreCapabilities.getDecryptedAccessToken(id)) ?? undefined;
   host.operations = createSqlWorkflowOperations();

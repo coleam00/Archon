@@ -29,7 +29,7 @@ import {
   itemTargetSchema,
   projectAmbiguousRefusalSchema,
   projectTargetRefusalKinds,
-  resolveItemProject,
+  resolveTargetProject,
   unknownProjectRefusalSchema,
   type RunTargetDeps,
 } from './run-target';
@@ -107,7 +107,7 @@ const linkRecord = operation(operatorDeclarations.linkRecord, {
   },
   run: async (deps, input, actor, via) => {
     const { store } = deps.links;
-    const project = await resolveItemProject(deps.runTargets.codebases, input.project);
+    const project = await resolveTargetProject(deps.runTargets.codebases, input.project);
     if (!project.ok) return linkRecordRefusals.refuse(project.refusal);
     try {
       const result = await store.recordItemLink({
@@ -144,7 +144,7 @@ const linkWithdraw = operation(operatorDeclarations.linkWithdraw, {
     const { store } = deps.links;
     let projectKey: string | undefined;
     if (input.project !== undefined) {
-      const project = await resolveItemProject(deps.runTargets.codebases, input.project);
+      const project = await resolveTargetProject(deps.runTargets.codebases, input.project);
       if (!project.ok) return linkWithdrawRefusals.refuse(project.refusal);
       projectKey = project.project.key;
     }

@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { shellWord } from '../shell-word';
+import { withdrawCommand } from '../trigger-commands';
 import { fileSettingRefusalSchema } from './pack-settings';
 import {
   stoppedLimitSchema,
@@ -34,7 +35,7 @@ export function checkoutRelease(held: CheckoutHeld): string | undefined {
   const list = `archon workflow runs --item ${held.itemKey === undefined ? '<key>' : shellWord(held.itemKey)} lists them`;
   switch (held.waitingFor) {
     case 'capacity':
-      return `archon trigger withdraw ${held.requestId ?? '<request-id>'} releases it`;
+      return `${withdrawCommand(held.requestId ?? '<request-id>')} releases it`;
     case 'asks':
       return `answer or withdraw them; ${list}`;
     case 'waits':
@@ -84,6 +85,8 @@ export const bindingRefusalSchema = z.object({
   binding: triggerFileReportSchema.optional(),
   route: sourceRefusalRouteSchema.optional(),
   problem: z.string().optional(),
+  /** The required inputs an `inputs_missing` refusal had no value for. */
+  inputs: z.array(z.string()).optional(),
 });
 export type BindingRefusal = z.infer<typeof bindingRefusalSchema>;
 /**
@@ -174,8 +177,9 @@ export function rejectedPreparationRefusal(input: {
   checkoutHeld?: BindingRefusal['checkoutHeld'];
   binding?: BindingRefusal['binding'];
   problem?: string;
+  inputs?: string[];
 }): BindingRefusal | undefined {
-  const { retryable, refusal, fileSetting, checkoutHeld, binding, problem } = input;
+  const { retryable, refusal, fileSetting, checkoutHeld, binding, problem, inputs } = input;
   if (retryable || refusal === undefined) return undefined;
   return {
     reason: refusal,
@@ -183,6 +187,7 @@ export function rejectedPreparationRefusal(input: {
     ...(checkoutHeld === undefined ? {} : { checkoutHeld }),
     ...(binding === undefined ? {} : { binding }),
     ...(problem === undefined ? {} : { problem }),
+    ...(inputs === undefined ? {} : { inputs }),
   };
 }
 

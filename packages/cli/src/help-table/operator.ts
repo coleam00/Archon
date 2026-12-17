@@ -9,6 +9,12 @@ export const operatorHelp: HelpGroup = {
       spec: 'user <list|role|link>',
       description: 'List users, link identities and manage roles as the operator',
     },
+    operationEntry(
+      'operatorTokenCreate',
+      'Create a named operator token for HTTP and MCP callers; it is shown only once'
+    ),
+    operationEntry('operatorTokenList', 'List the live operator tokens by id and name'),
+    operationEntry('operatorTokenRevoke', 'Revoke an operator token; its next request is refused'),
     {
       command: 'project',
       subcommand: 'list',
@@ -17,17 +23,19 @@ export const operatorHelp: HelpGroup = {
     },
     {
       command: 'project',
-      subcommand: 'add',
-      spec: 'project add [path]',
-      description:
-        'Register a project (this checkout, or path) before its first run; --folder for a non-git directory',
-    },
-    {
-      command: 'project',
       subcommand: 'config',
       spec: 'project config <id|name>',
       description: "Show a project's merged config with secrets removed (env key names only)",
     },
+    operationEntry(
+      'projectAdd',
+      'Register a project before its first run: clone --url, or register --path in place\n(--folder for a directory to run in place, with or without git)'
+    ),
+    operationEntry('projectRename', 'Rename a project; refused when another project has the name'),
+    operationEntry(
+      'projectMove',
+      'Move a project to another checkout path; refused on a held checkout or a storage move'
+    ),
     operationEntry(
       'projectSet',
       "Set a project's base branch (--base-branch), or follow the remote default (--clear-base-branch)"
@@ -55,12 +63,24 @@ export const operatorHelp: HelpGroup = {
     ),
     operationEntry('holdList', 'List every hold and every allow through one'),
     operationEntry(
+      'credentialUse',
+      'Set (--name) or --clear the AI credential the install, or a --project, spends for a --vendor'
+    ),
+    operationEntry(
+      'credentialList',
+      'List stored AI credentials, never a value, and every default'
+    ),
+    operationEntry(
       'capacityList',
       "Show each resource's limit and its source, holders and queue (--resource <name> for one)"
     ),
     operationEntry(
       'capacitySet',
       'Set how many runs a resource admits at once in the install config, then drain, so queued\nstarts that now fit start; lowering it ends no running run'
+    ),
+    operationEntry(
+      'capacityRelease',
+      'Release a provider attempt that ai capacity lists, once you have verified its owner\nprocess is gone'
     ),
     {
       command: 'pack',
@@ -247,18 +267,14 @@ export const operatorHelp: HelpGroup = {
       spec: 'trigger execute <request-id> --host <host-id>',
       description: 'Explicitly claim and execute an admitted pending request',
     },
-    {
-      command: 'trigger',
-      subcommand: 'withdraw',
-      spec: 'trigger withdraw <queued-request-id>',
-      description: 'Withdraw untouched queued work and release its captured source',
-    },
-    {
-      command: 'trigger',
-      subcommand: 'recover-preparation',
-      spec: 'trigger recover-preparation <receipt> <binding> --owner <owner-id> --yes',
-      description: 'Reset preparation after confirming its exact recorded owner has stopped',
-    },
+    operationEntry(
+      'triggerWithdraw',
+      'Withdraw an untouched queued start and release its captured source'
+    ),
+    operationEntry(
+      'triggerRecoverPreparation',
+      'Put a stuck preparation back to pending after confirming its recorded owner has stopped'
+    ),
     {
       command: 'trigger',
       subcommand: 'schedule',

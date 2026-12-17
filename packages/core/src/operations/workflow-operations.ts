@@ -25,17 +25,13 @@ import {
 import { cancelWorkflow, type CancelWorkflowResult } from './workflow/cancel';
 import { pauseWorkflow, type PauseWorkflowResult } from './workflow/pause';
 import type { AbandonOwnerOutcome, AbandonWorkflowResult } from './workflow/teardown';
-import {
-  getWorkflowStatus,
-  resetWorkflowNodeSessions,
-  resumeWorkflow,
-  type WorkflowStatusData,
-} from './workflow/run-actions';
+import { getWorkflowStatus, resumeWorkflow, type WorkflowStatusData } from './workflow/run-actions';
 
 export type { WorkflowOperationsDeps } from './workflow/context';
 export {
   assertAnswerAdmissible,
   ChildRunRedirectError,
+  ClaimHeldError,
   expectedPauseForOccurrence,
   StalePauseAnswerError,
   workflowOperationErrorMessage,
@@ -98,9 +94,6 @@ export interface WorkflowOperations {
     actor: RunActor,
     origin: AnswerOrigin
   ) => Promise<AttentionAnswerOperationResult>;
-  resetWorkflowNodeSessions: (
-    filter: Parameters<IWorkflowStore['deleteWorkflowNodeSessions']>[0]
-  ) => Promise<{ deleted: number }>;
 }
 
 export function createWorkflowOperations(deps: WorkflowOperationsDeps): WorkflowOperations {
@@ -119,6 +112,5 @@ export function createWorkflowOperations(deps: WorkflowOperationsDeps): Workflow
       abandonResumableRunsForConversation(ctx, conversationId, actor),
     answerWorkflow: (runId, request, actor, origin) =>
       answerWorkflow(ctx, runId, request, actor, origin),
-    resetWorkflowNodeSessions: filter => resetWorkflowNodeSessions(ctx, filter),
   };
 }

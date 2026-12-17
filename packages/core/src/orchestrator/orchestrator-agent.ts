@@ -12,31 +12,24 @@ import {
   type StartActor,
 } from '../operations/run-authorization';
 import { existsSync } from 'fs';
-import type {
-  IPlatformAdapter,
-  HandleMessageContext,
-  Conversation,
-  Codebase,
-  CommandResult,
-} from '../types';
+import type { IPlatformAdapter, HandleMessageContext, Conversation, Codebase } from '../types';
 import type { SendQueryOptions } from '@archon/providers/types';
-import * as db from '../db/conversations';
 import * as codebaseDb from '../db/codebases';
 import * as sessionDb from '../db/sessions';
 import * as commandHandler from '../handlers/command-handler';
 import { classifyAndFormatError } from '../utils/error-formatter';
 import { toError } from '../utils/error';
-import { parseSlashCommand, quoteCommandArg } from '../utils/command-args';
+import { parseSlashCommand } from '../utils/command-args';
+import { moveProjectRemedy } from '../utils/codebase-path';
 import { getAgentProvider } from '../services/provider-admission';
 import { operationTools } from './operation-tools';
 import { operatorOperations } from '../operations/operator-operations';
-import { buildInvokeWorkflowTool, buildRegisterProjectTool, type ChatLaunch } from './chat-tools';
+import { buildInvokeWorkflowTool, type ChatLaunch } from './chat-tools';
 import { ensureArchonWorkspacesPath } from '@archon/paths';
 import type { ResolvedWorkflow, WorkflowWithSource } from '@archon/workflows/schemas/workflow';
 import { loadConfig } from '../config/config-loader';
 import { reportUnpushedWorkInSource } from './post-message-reminder';
 import { getLog } from './agent-log';
-import { startFailureKind } from '../operations/workflow/launch-outcome';
 import {
   type ChatTurn,
   type ChatTurnInput,
@@ -53,22 +46,18 @@ import {
   loadWorkflowResultContext,
   reportWorkspaceSync,
 } from './chat-context';
-import { registerProject } from './project-commands';
-import * as messageDb from '../db/messages';
 import { dispatchOrchestratorWorkflow, handleWorkflowRunCommand } from './workflow-dispatch';
+import { chatWriters } from './chat-writers';
+import { MODEL_SURFACES } from '../operations/model-surfaces';
 
 /** A message whose sender is known, or who has none by design. */
 type MessageContext = HandleMessageContext & { readonly actor: StartActor };
 
-/**
- * The chat command a message invokes, if any. A named workflow start invokes none:
- * its message is the run's input, never a command.
- */
+/** The chat command a message invokes, if any. */
 function chatCommandOf(
-  trimmedMessage: string,
-  workflowName: string | undefined
+  trimmedMessage: string
 ): { command: commandHandler.ChatCommandRoute; args: string[] } | undefined {
-  if (workflowName !== undefined || !trimmedMessage.startsWith('/')) return undefined;
+  if (!trimmedMessage.startsWith('/')) return undefined;
   const { command, args } = parseSlashCommand(trimmedMessage);
   const entry = commandHandler.findChatCommand(command);
   return entry && { command: entry, args };
@@ -97,18 +86,11 @@ export async function handleMessage(
     // First, and for commands too: a message refused later would leave a conversation
     // without an owner.
     const context: MessageContext = { ...received, actor: requireStartActor(received.actor) };
-    const {
-      issueContext,
-      threadContext,
-      parentConversationId,
-      attachedFiles,
-      actor,
-      workflowName,
-    } = context;
+    const { issueContext, threadContext, parentConversationId, attachedFiles, actor } = context;
     const userId = executionUserIdOf(actor);
     getLog().debug({ conversationId, userId }, 'orchestrator_message_received');
 
-    const invoked = chatCommandOf(trimmedMessage, workflowName);
+    const invoked = chatCommandOf(trimmedMessage);
     if (invoked?.command.phase === 'before-conversation') {
       const result = await invoked.command.handler({
         platform,
@@ -126,7 +108,7 @@ export async function handleMessage(
     // execution identity; each turn's prefs/credentials resolve from the
     // SENDER when the adapter supplied one (see executionUserId in prepareChatTurnRequest).
     // Per-message attribution happens on workflow_runs.
-    let conversation = await db.getOrCreateConversation(
+    let conversation = await chatWriters.getOrCreateConversation(
       platform.getPlatformType(),
       conversationId,
       undefined,
@@ -189,7 +171,7 @@ export async function handleMessage(
     // the refusal below the persist instead is what orphans the row.
     // Fire-and-forget: a DB failure must not break platform delivery (#1182).
     if (platform.capabilities.messagePersistence === 'core') {
-      messageDb
+      chatWriters
         .addMessage(conversation.id, 'user', message, undefined, userId)
         .catch((e: unknown) => {
           const err = e instanceof Error ? e : new Error(String(e));
@@ -230,10 +212,10 @@ export async function handleMessage(
     const cwd = await resolveChatCwd(conversation, codebases);
 
     // 4. Update activity and get/create session
-    await db.touchConversation(conversation.id);
+    await chatWriters.touchConversation(conversation.id);
     let session = await sessionDb.getActiveSession(conversation.id);
     if (!session) {
-      session = await sessionDb.transitionSession(conversation.id, 'first-message', {
+      session = await chatWriters.transitionSession(conversation.id, 'first-message', {
         ai_assistant_type: conversation.ai_assistant_type,
       });
     }
@@ -293,10 +275,6 @@ export async function handleMessage(
     } catch (sendError) {
       getLog().error({ err: toError(sendError), conversationId }, 'error_notification_failed');
     }
-    received.onLaunchOutcome?.({
-      started: false,
-      refusal: { kind: startFailureKind(err), message: userMessage },
-    });
   }
 }
 
@@ -340,7 +318,7 @@ async function dispatchPendingLaunch(
       context.actor,
       context.isolationHints,
       entry.source,
-      { inputs, onRunDetached: context.onRunDetached }
+      { inputs, operatorDeps: context.operatorDeps, onRunDetached: context.onRunDetached }
     );
   }
 }
@@ -440,7 +418,7 @@ async function resolveChatCwd(
 }
 
 /**
- * Answer a turn that a slash command or a named workflow start owns, without the AI.
+ * Answer a turn that a slash command owns, without the AI.
  * Returns whether the turn was handled.
  */
 async function handleDeterministicCommand(
@@ -451,50 +429,21 @@ async function handleDeterministicCommand(
   command: commandHandler.ChatCommandRoute | undefined,
   context: MessageContext
 ): Promise<boolean> {
-  const { actor, isolationHints, workflowName } = context;
-  const deliverCommandResult = async (result: CommandResult): Promise<void> => {
-    await platform.sendMessage(conversationId, result.message);
-    if (!result.workflow) {
-      context.onLaunchOutcome?.({
-        started: false,
-        refusal: { kind: 'workflow_unavailable', message: result.message },
-      });
-      return;
-    }
-    await handleWorkflowRunCommand(
-      platform,
-      conversationId,
-      conversation,
-      result.workflow,
-      actor,
-      isolationHints,
-      {
-        // Declared inputs (#2554) arrive on the request context, not in the
-        // command text — the run route is the only caller that sets them.
-        inputs: context.workflowInputs,
-        modelOverrides: context.workflowModelOverrides,
-        runConfig: context.workflowRunConfig,
-        // Between-run continuation (#2747), same channel.
-        adoptRunId: context.workflowAdoptRunId,
-        supersedesRunId: context.workflowSupersedesRunId,
-        reportLaunch: context.onLaunchOutcome,
-        onRunDetached: context.onRunDetached,
-      }
-    );
-  };
-
-  // 2. Check for deterministic commands
-  if (workflowName !== undefined) {
-    await deliverCommandResult(
-      await commandHandler.startWorkflow(conversation, workflowName, message, false, platform)
-    );
-    return true;
-  }
+  const { actor, isolationHints } = context;
   if (!command) return false;
   getLog().debug({ command: command.name, conversationId }, 'deterministic_command');
 
-  await deliverCommandResult(
-    await commandHandler.handleCommand(conversation, message, actor, platform)
+  const result = await commandHandler.handleCommand(conversation, message, actor, platform);
+  await platform.sendMessage(conversationId, result.message);
+  if (!result.workflow) return true;
+  await handleWorkflowRunCommand(
+    platform,
+    conversationId,
+    conversation,
+    result.workflow,
+    actor,
+    isolationHints,
+    { operatorDeps: context.operatorDeps, onRunDetached: context.onRunDetached }
   );
   return true;
 }
@@ -557,7 +506,7 @@ async function refuseMissingCwdOverride(
 // `&& conversation.cwd === null` is load-bearing. Dropping it while leaving the
 // target as `default_cwd` refuses a healthy turn: a conversation working in a
 // live worktree, whose project root happens to be gone, would be told its
-// project directory no longer exists and offered `/update-project` for a
+// project directory no longer exists and offered `projectMove` for a
 // directory that turn never touches. Covered by `runs the turn when the cwd
 // override is healthy but default_cwd is gone`.
 //
@@ -590,8 +539,7 @@ async function refuseMissingProjectDirectory(
           `The project "${scoped.name}" is still registered, but its folder is gone — ` +
           'deleted, moved, or on a volume that is no longer mounted.\n\n' +
           // By id: the row is already known, and a name another project shares is refused.
-          `- \`/update-project ${quoteCommandArg(scoped.id)} <new-path>\` ` +
-          'to point it at the new location\n' +
+          `- Move it to the new location: ${moveProjectRemedy(scoped.id, '<new-path>')}\n` +
           '- `/setproject <name>` to switch this conversation to a different project'
       );
       return true;
@@ -617,9 +565,9 @@ function attachNativeTools(
   // a `let` assigned only from a callback narrows to `null`.
   const pendingLaunch: { launch: ChatLaunch | null } = { launch: null };
 
-  // Providers with in-process native tools launch workflows and register projects through
-  // their own tools, and reach every operator operation (attention, runs, holds, projects,
-  // worktrees, the install) through one tool per table entry, run over the host's deps like
+  // Providers with in-process native tools launch workflows through their own tool, and reach
+  // every operator operation (attention, runs, holds, projects, worktrees, the install)
+  // through one tool per table entry, run over the host's deps like
   // the CLI and the HTTP API run it.
   if (caps.nativeTools) {
     requestOptions.nativeTools = [
@@ -632,8 +580,12 @@ function attachNativeTools(
           return null;
         },
       }),
-      buildRegisterProjectTool({ registerProject }),
-      ...operationTools(operatorOperations, context.operatorDeps, context.actor, 'chat_tool'),
+      ...operationTools(
+        operatorOperations,
+        context.operatorDeps,
+        context.actor,
+        MODEL_SURFACES.chat
+      ),
     ];
   }
   return { pendingLaunch };

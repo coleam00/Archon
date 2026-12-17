@@ -5,7 +5,7 @@
  * that changes directory still reads only its own project's runs. `workflow get` reads a
  * run of any project by full id, so it is not that read.
  */
-import type { WorkflowHost } from '@archon/core/workflows/host-store';
+import type { CliReaders } from '../utils/command-host';
 import { projectRefForRun } from '@archon/workflows/project-ref';
 import { runResultOf } from '@archon/workflows/run-result-document';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
@@ -32,13 +32,13 @@ async function refuse(
   return 1;
 }
 
-async function projectKeyOf(host: WorkflowHost, run: WorkflowRun): Promise<string | null> {
+async function projectKeyOf(host: CliReaders, run: WorkflowRun): Promise<string | null> {
   const codebase = run.codebase_id ? await host.deps.store.getCodebase(run.codebase_id) : null;
   return projectRefForRun(run, codebase)?.key ?? null;
 }
 
 export async function workflowResultCommand(
-  host: WorkflowHost,
+  host: CliReaders,
   runId: string,
   projectOf: string,
   json: boolean | undefined

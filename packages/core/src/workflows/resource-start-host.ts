@@ -68,15 +68,15 @@ import type {
   WorkflowExecutionResult,
   WorkflowLoadResult,
 } from '@archon/workflows/schemas/workflow';
-import type { WorkflowItem } from '@archon/workflows/schemas/workflow-run';
+import type { WorkflowItem, WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import {
   runInputsMetadata,
   WORKFLOW_SOURCE_METADATA_KEY,
 } from '@archon/workflows/schemas/workflow-run';
 import { assertWorkflowRequirementsMet } from '@archon/workflows/utils/workflow-requirements';
-import { startConfiguration } from './start-configuration';
-import { restartLaunchFields } from './run-restart';
+import { startConfiguration, startLaunchFields } from './start-configuration';
 import { unsealWorkflowRunConfig } from '../config/run-config';
+import { settleRunContainer } from './run-container';
 import type { Codebase } from '../schemas/codebase';
 import type { WorkflowHost } from './host-store';
 import { registerRepository } from '../handlers/clone';
@@ -91,10 +91,11 @@ import { rebuildReads, type RebuildReads } from './rebuild-reads';
 import { rebuildStart, startFile, type WaitingStart } from './waiting-start';
 import { createCodebaseChildResolver } from './child-isolation-resolver';
 import {
-  assertLaneStartable,
   assertWorktreeStart,
+  bindingIsolation,
   executionLane,
   executionLaneOptions,
+  type ExecutionLane,
   handoffIsolation,
 } from './resource-start-lanes';
 import {
@@ -158,30 +159,6 @@ async function assertBindingRequirements(
   });
 }
 
-/** Reconcile the requested isolation with the workflow's pin and the project kind. */
-function resolveBindingIsolation(
-  requested: ResourceStartBindingIntent['launch']['isolation'],
-  workflow: ResolvedWorkflow,
-  codebase: Codebase
-): PreparedWorkflowLaunch['execution']['isolation'] {
-  const pinned = workflow.worktree?.enabled;
-  if (requested.kind === 'in-place' && pinned === true) {
-    throw new Error(`Workflow '${workflow.name}' requires worktree isolation.`);
-  }
-  if (requested.kind === 'worktree' && pinned === false) {
-    throw new Error(`Workflow '${workflow.name}' requires in-place execution.`);
-  }
-  const wantsWorktree =
-    requested.kind === 'worktree' ||
-    (requested.kind === 'default' && codebase.kind !== 'folder' && pinned !== false);
-  if (codebase.kind === 'folder' && (wantsWorktree || pinned === true)) {
-    throw new Error(`Folder project '${codebase.name}' does not support worktree isolation.`);
-  }
-  return wantsWorktree
-    ? { ...(requested.kind === 'worktree' ? requested : {}), kind: 'worktree' }
-    : { kind: 'in-place' };
-}
-
 function bindingRunMetadata(
   workflow: ResolvedWorkflow,
   sourceRecord: JsonValue,
@@ -229,13 +206,13 @@ async function prepareBinding(
   item: WorkflowItem | null,
   { runConfig, models, replay }: Awaited<ReturnType<typeof startConfiguration>>
 ): Promise<PreparationResult> {
-  const restarted = restartLaunchFields(intent.startOverrides?.restart);
   const cwd = await canonicalPath(intent.launch.cwd);
   return await withCapturedSource(async owner => {
     const codebase = await findOrRegisterCodebase(host, cwd);
     const captured = await captureBindingDefinitions(host, intent, cwd, codebase, item);
     let { source } = captured;
     owner.hold(source);
+    const started = startLaunchFields(intent, source.runId);
     const workflow = selectBindingWorkflow(intent.launch, captured.discovered);
     await assertBindingRequirements(host, intent, workflow);
     const bindingInputs = resolveBindingInputs(intent, workflow);
@@ -247,7 +224,7 @@ async function prepareBinding(
     // lane is refused here, before the read, when it would have no worktree to cut.
     let lane: BindingLane | { prHeadOf: PrHeadRunMetadata['pr'] };
     if (intent.checkoutFrom) {
-      const chosen = handoffIsolation(intent.checkoutFrom, workflow, codebase, restarted.lane);
+      const chosen = handoffIsolation(intent.checkoutFrom, workflow, codebase, started.lane);
       lane = {
         isolation: chosen.isolation,
         handoff: { ...intent.checkoutFrom, lane: chosen.lane },
@@ -260,9 +237,7 @@ async function prepareBinding(
       );
       lane = { prHeadOf: intent.checkoutPr };
     } else {
-      const isolation = resolveBindingIsolation(intent.launch.isolation, workflow, codebase);
-      await assertLaneStartable(isolation, codebase);
-      lane = { isolation };
+      lane = { isolation: await bindingIsolation(host, intent, workflow, codebase) };
     }
 
     source = await finalizeWorkflowSource(host.deps, source, { cwd, codebaseId: codebase.id });
@@ -290,9 +265,9 @@ async function prepareBinding(
       run: {
         id: source.runId,
         workflow_name: workflow.name,
-        origin: { userId: intent.runAsUserId },
+        origin: { userId: intent.runAsUserId, ...started.origin },
         codebase_id: codebase.id,
-        ...restarted.run,
+        ...started.run,
         metadata: {
           ...bindingRunMetadata(
             workflow,
@@ -302,11 +277,11 @@ async function prepareBinding(
             preparedAi,
             chosen
           ),
-          ...restarted.metadata,
+          ...started.metadata,
         },
-        ...(isolation.kind === 'in-place' ? { working_path: cwd } : {}),
+        ...(isolation.kind === 'worktree' ? {} : { working_path: cwd }),
       },
-      execution: { cwd, conversationId: `${restarted.cause}-${source.runId}`, isolation },
+      execution: { cwd, conversationId: started.conversationId, isolation },
     };
 
     const disposition = await host.deps.store.completeStartBindingPreparation({
@@ -788,12 +763,15 @@ export interface StartAdmittedResourceStartInput {
   requestId: string;
   hostId: string;
   host: WorkflowHost;
-  /** Builds delivery for a run; correlation does not imply chat history. */
-  createPlatform: (run: {
-    runId: string;
-    conversationId: string;
-    origin: import('@archon/workflows/schemas/workflow-run').WorkflowRunOrigin | null;
-  }) => IWorkflowPlatform;
+  /**
+   * Where the pending run executes: its platform, conversation id (`fallbackConversationId`,
+   * a bare correlation id, when the host has none) and the run as delivery left it. A throw
+   * fails the still-pending run as `launch_failed`.
+   */
+  createDelivery: (
+    run: WorkflowRun,
+    fallbackConversationId: string
+  ) => Promise<{ platform: IWorkflowPlatform; conversationId: string; run: WorkflowRun }>;
   /**
    * Called once this process holds the run's exact live-owner lock, before the engine
    * claims the run. Returns the release called after the run settles. The CLI settles
@@ -830,6 +808,7 @@ export async function startAdmittedResourceStart(
   });
   let ownedExecutionClaim: string | null | undefined;
   let releaseGuard: (() => void) | undefined;
+  let container: ExecutionLane['container'];
   try {
     const { launch, run } = await loadAdmittedResourceStart(input);
     releaseGuard = input.guardOwnedRun?.({
@@ -839,9 +818,16 @@ export async function startAdmittedResourceStart(
     });
     let submission: WorkflowEngineSubmitInput;
     try {
-      submission = await prepareAdmittedResourceSubmission(input, { launch, run }, claim => {
-        ownedExecutionClaim = claim;
-      });
+      submission = await prepareAdmittedResourceSubmission(
+        input,
+        { launch, run },
+        claim => {
+          ownedExecutionClaim = claim;
+        },
+        created => {
+          container = created;
+        }
+      );
     } catch (error) {
       if (error instanceof TerminalStatusWriteError || liveOwner.isStopRequested()) throw error;
       const message = error instanceof Error ? error.message : String(error);
@@ -858,6 +844,8 @@ export async function startAdmittedResourceStart(
     }
     return await host.engine.submit(submission);
   } finally {
+    // Once the run settled or preparation failed it; a paused run keeps it for `workflow resume`.
+    if (container) await settleRunContainer(host, runId, container);
     releaseGuard?.();
     await liveOwner.close().catch((error: unknown) => {
       log.error({ err: error as Error, runId }, 'resource_start.live_owner_close_failed');
@@ -867,19 +855,17 @@ export async function startAdmittedResourceStart(
 
 async function prepareAdmittedResourceSubmission(
   input: StartAdmittedResourceStartInput,
-  { launch, run }: Awaited<ReturnType<typeof loadAdmittedResourceStart>>,
-  onExecutionClaimed: (claim: string | null) => void
+  { launch, run: admitted }: Awaited<ReturnType<typeof loadAdmittedResourceStart>>,
+  onExecutionClaimed: (claim: string | null) => void,
+  onContainer: (container: NonNullable<ExecutionLane['container']>) => void
 ): Promise<WorkflowEngineSubmitInput> {
   const { host } = input;
-  const frozen = await resolveContinuationWorkflow(host.deps, run, launch.execution.cwd);
-  if (!frozen) throw new Error(`Admitted run '${run.id}' has no frozen workflow source.`);
+  const frozen = await resolveContinuationWorkflow(host.deps, admitted, launch.execution.cwd);
+  if (!frozen) throw new Error(`Admitted run '${admitted.id}' has no frozen workflow source.`);
   const codebase = await host.records.codebases.getCodebase(launch.run.codebase_id);
-  if (!codebase) throw new Error(`Admitted run '${run.id}' names a missing project.`);
-  const platform = input.createPlatform({
-    conversationId: launch.execution.conversationId,
-    runId: run.id,
-    origin: run.origin,
-  });
+  if (!codebase) throw new Error(`Admitted run '${admitted.id}' names a missing project.`);
+  const delivered = await input.createDelivery(admitted, launch.execution.conversationId);
+  const { platform, run, conversationId } = delivered;
   const sealed = readWorkflowRunConfigMetadata(run.metadata);
   const runConfig = sealed
     ? { runConfig: { layer: unsealWorkflowRunConfig(sealed), source: sealed.source } }
@@ -909,17 +895,18 @@ async function prepareAdmittedResourceSubmission(
     platformType: platform.getPlatformType(),
     setupExecutor: createRunWorktreeSetupExecutor(host.deps, run, preparedAiConfiguration.config),
   });
+  if (execution.container) onContainer(execution.container);
   if (run.conversation_id)
-    await host.records.conversations.updateConversation(run.conversation_id, {
+    // Guarded by project, as chat's binding is: a thread on another project keeps its own.
+    await host.records.conversations.bindConversationCheckout(run.conversation_id, codebase.id, {
       cwd: execution.cwd,
-      codebase_id: codebase.id,
       isolation_env_id: execution.envId ?? null,
     });
 
   const baseBranch = codebase.default_branch?.trim() || undefined;
   return {
     platform,
-    conversationId: launch.execution.conversationId,
+    conversationId,
     cwd: execution.cwd,
     workflow: frozen.workflow,
     userMessage: run.user_message ?? '',
@@ -930,7 +917,7 @@ async function prepareAdmittedResourceSubmission(
       preparedAiConfiguration,
       codebaseId: codebase.id,
       baseBranch,
-      ...executionLaneOptions(execution),
+      ...executionLaneOptions(execution, frozen.workflow),
       // A hand-off lane too: it keeps the handed-on checkout and proposes against the base.
       ...(baseOverride ? { baseOverride } : {}),
       resolveChildIsolation: createCodebaseChildResolver(

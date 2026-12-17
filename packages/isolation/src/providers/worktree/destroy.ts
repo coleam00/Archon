@@ -191,7 +191,8 @@ async function dropSafeDirectory(worktreePath: string, warnings: string[]): Prom
 }
 
 /**
- * A present checkout is removed only with its repository and creation proof.
+ * A present checkout is removed only with its repository and creation proof; every way the
+ * proof fails is an `ownership_unverified` failure, which a caller can refuse by type.
  * Returns whether Archon added the checkout's global safe.directory entry.
  */
 async function verifyOwnedCheckout(
@@ -199,7 +200,8 @@ async function verifyOwnedCheckout(
   options: WorktreeDestroyOptions | undefined
 ): Promise<boolean> {
   if (!options?.canonicalRepoPath || !options.creationId) {
-    throw new Error(
+    throw new IsolationFailure(
+      'ownership_unverified',
       `Cannot verify worktree ownership at ${worktreePath}: canonical repository and creation proof are required; retained for operator inspection`
     );
   }
@@ -209,7 +211,8 @@ async function verifyOwnedCheckout(
     options.creationId
   );
   if (!(await isWorktreeRegistered(options.canonicalRepoPath, worktreePath))) {
-    throw new Error(
+    throw new IsolationFailure(
+      'ownership_unverified',
       `Cannot verify worktree ownership at ${worktreePath}: not registered with the expected repository`
     );
   }

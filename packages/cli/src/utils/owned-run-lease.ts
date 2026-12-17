@@ -1,13 +1,7 @@
 import { startRunLiveOwner, type RunLiveOwner } from '@archon/core/services/run-live-owner';
-import {
-  requireTerminalStatusWrite,
-  TerminalStatusWriteError,
-} from '@archon/workflows/terminal-status-write';
-import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import type { RunOwnerLease } from '@archon/workflows/store';
-import type { WorkflowHost } from '@archon/core/workflows/host-store';
 
-/** Worktree setup or execution starts the exact-run lease, whichever comes first. */
+/** The exact-run lease a resumed run's execution holds, started before resume admission. */
 export class OwnedRunLease {
   private liveOwner: RunLiveOwner | undefined;
   private closing: Promise<void> | undefined;
@@ -16,9 +10,6 @@ export class OwnedRunLease {
     | undefined;
   private unregisterPreparation: (() => void) | undefined;
   private readonly detachedProcessOwner: boolean;
-  /** The row worktree setup created; failed as `launch_failed` if execution never takes it. */
-  setupRun: WorkflowRun | undefined;
-  executionSubmitted = false;
 
   constructor(detachedProcessOwner: boolean) {
     this.detachedProcessOwner = detachedProcessOwner;
@@ -64,17 +55,5 @@ export class OwnedRunLease {
     if (!this.liveOwner) return Promise.resolve();
     this.closing ??= this.liveOwner.close();
     return this.closing;
-  }
-
-  /** A setup run nothing executed would otherwise stay `pending` forever. */
-  async failUnsubmittedSetupRun(host: WorkflowHost, error: unknown): Promise<void> {
-    const setupRun = this.setupRun;
-    if (!setupRun || this.executionSubmitted || error instanceof TerminalStatusWriteError) return;
-    await requireTerminalStatusWrite(
-      host.deps.store.failWorkflowRun(setupRun.id, (error as Error).message, {
-        exitReason: 'launch_failed',
-      }),
-      { workflowRunId: setupRun.id, site: 'cli.worktree_setup_failed' }
-    );
   }
 }

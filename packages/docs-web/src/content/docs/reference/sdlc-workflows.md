@@ -34,7 +34,7 @@ Grounds an issue or request against the current repository before spending on it
 **When to use it**: A GitHub issue or request should go from a current-truth check to a reviewed PR. This is your default for bugs, features, and enhancements.
 
 ```bash
-archon workflow run archon-ship --branch fix/login-crash "#142"
+archon workflow run --workflow archon-ship --project my-app --branch fix/login-crash --message "#142"
 ```
 
 **What it produces**: A PR marked ready for review once its review passes, for the merge queue to judge its CI, or an explained stop, with a PR it opened left in draft. The stop says whether no work is owed (the outcome already holds, or an investigation found the cause outside this repository) or the requested work was not done and why. The run's result says whether it delivered; when it did not, such as on a question triage or the plan could not settle, an unrooted cause, or a delivery that ended not ready, [continue it with a note](#continuing-a-stage-that-ended-not-ready). The workflow never merges. Merge a pull request it opened yourself; the merge queue merges only what the build queue finished.
@@ -44,9 +44,9 @@ archon workflow run archon-ship --branch fix/login-crash "#142"
 **Delivering one part of a multi-part plan**: When an approved plan splits the work into several PRs, tell the run which part it delivers and which contract items each part owns, quoting each item as the contract states it:
 
 ```bash
-archon workflow run archon-ship --branch feat/export-csv-api \
+archon workflow run --workflow archon-ship --project my-app --branch feat/export-csv-api \
   --input part='{"delivers":1,"parts":[{"part":1,"items":["The API returns CSV."]},{"part":2,"items":["The console offers a CSV download.","Users can export their data as CSV."]}]}' \
-  "#142"
+  --message "#142"
 ```
 
 The review then treats an item that only later parts list as deferred: it is neither a blocking finding nor a discovery, and the PR says `Refs #N` instead of closing the issue. The required outcome is an item like any other, so list it under the part that completes it, as the example does with "Users can export their data as CSV." An item the input lists under no part is still reviewed as part of this PR, and the review still reports a change that contradicts a later part. The run never works out part ownership from the plan's prose; without this input, the PR is reviewed against the whole contract.
@@ -60,7 +60,7 @@ Reconciles an issue, plan, or request with the current code, tracker history, an
 **When to use it**: An item may be stale or may prescribe an unverified solution, and you want to know what it needs next before paying for the work.
 
 ```bash
-archon workflow run archon-triage "#142"
+archon workflow run --workflow archon-triage --project my-app --message "#142"
 ```
 
 **What it produces**: A verdict with the recommended next step. It leaves the checkout unchanged. Pass `--input publish=true` to write the derived labels to the issue. An item that is blocked, or that no route can start from, ends the run not ready, with what it waits on or the questions for its author in the verdict; [continue it with a note](#continuing-a-stage-that-ended-not-ready) that answers it.
@@ -83,7 +83,7 @@ The stage after intake. Each run builds one issue, the one `--input number=<n>` 
 
 #### `archon-build-pick`
 
-Chooses what the build queue builds next. It lists the issues that wait for a build round, in pickup order, and fires the `build-queue` binding once for each, on that issue's item. The binding's capacity admits as many as it has slots and skips the rest, and the engine skips an issue a build run already holds, so the pick holds no build slot and keeps no count. It runs on a schedule and when a build run ends. With a message it resolves what you said to an issue to start, a choice between issues, a work order, or new work it files for intake: `archon workflow run archon-build-pick "build the retry fix"`.
+Chooses what the build queue builds next. It lists the issues that wait for a build round, in pickup order, and fires the `build-queue` binding once for each, on that issue's item. The binding's capacity admits as many as it has slots and skips the rest, and the engine skips an issue a build run already holds, so the pick holds no build slot and keeps no count. It runs on a schedule and when a build run ends. With a message it resolves what you said to an issue to start, a choice between issues, a work order, or new work it files for intake: `archon workflow run --workflow archon-build-pick --project my-app --message "build the retry fix"`.
 
 **When to use it**: Bind it beside `archon-build-queue`, or say in words what to build.
 
@@ -109,7 +109,7 @@ Drains the discoveries finished runs recorded outside their own scope. One agent
 
 Files the issues a large item splits into, when triage routed the item `split`. A large item, such as a PRD, an epic or a bundle of tasks, is built as one work item by default; triage splits it only when building it whole would not work, and says why. Triage passes a PRD only when it states a hypothesis, the signal that proves or disproves it with the command that measures it, and a threshold and window; otherwise it asks for that contract work. One agent checks triage's reason first and can hand the item back to the build queue whole, with why. Otherwise it files only the piece that comes next, each issue a contract of its own: a PRD's current phase, an epic's current increment, or every task of a bundle. The agent's comment on the item names the later phases, each with what the earlier work must show before it is filed. A script files each issue once and posts that comment with the filed issues listed under it. A PRD is labelled `archon-prd` and stays open; an epic stays open until its increments merge; a bundle is closed.
 
-**When to use it**: Your issues include PRDs, epics or lists of tasks too large to build as one work item. The pack installs no binding; `archon pack bindings sdlc --only split-queue` writes the one it recommends. [Split queue](/guides/sdlc-operations/#split-queue) covers how an item is sliced and filed. By hand: `archon workflow run archon-split --input number=42` from the repository's checkout.
+**When to use it**: Your issues include PRDs, epics or lists of tasks too large to build as one work item. The pack installs no binding; `archon pack bindings sdlc --only split-queue` writes the one it recommends. [Split queue](/guides/sdlc-operations/#split-queue) covers how an item is sliced and filed. By hand: `archon workflow run --workflow archon-split --project my-app --input number=42`.
 
 **What it produces**: The filed issues, which come back through intake, the agent's comment on the item with them listed under it, and the queue's record on its work item (`facts.split`: status, kind and filed issues, or the route when the item was built whole).
 
@@ -120,7 +120,7 @@ Establishes the proven causal chain for a bug, unexplained behavior, or open que
 **When to use it**: The cause is not yet known and you want it proven before anyone writes a fix.
 
 ```bash
-archon workflow run archon-investigate "Why does the workflow list spin forever when no workflows exist?"
+archon workflow run --workflow archon-investigate --project my-app --message "Why does the workflow list spin forever when no workflows exist?"
 ```
 
 **What it produces**: An evidence-backed report a fixer or planner can act on, with a verdict: `rooted` (a change is owed here and the fix is decided), `refuted` (no change is owed in this repository), or `inconclusive` (the cause is not established yet). The verdict is the run's outcome. The repository is left as it was found.
@@ -132,7 +132,7 @@ Turns decided intent, such as a feature request, an investigation report, or an 
 **When to use it**: You know what to build but not how.
 
 ```bash
-archon workflow run archon-plan "Add CSV export to the reports page"
+archon workflow run --workflow archon-plan --project my-app --message "Add CSV export to the reports page"
 ```
 
 **What it produces**: A plan artifact. Pass `--input report=<path>` to build on a prior investigation report. The repository is left as it was found. Before it stops to ask a question, it checks whether the work order, the issue's comments, a project document, or a ruling your maintainers recorded in `.archon/sdlc/policy/rulings.md` already answers it; review synthesis does the same before it returns `replan` or `ask`. An addition that leaves every existing value meaning what it meant before is the plan's call, not a person's: the plan lists it under contract additions and the pull request body flags it for the reviewer. Changing what an existing value means, removing something shipped, or changing a persisted shape still stops to ask: the run ends not ready with the questions in the plan; [continue it with a note](#continuing-a-stage-that-ended-not-ready) that answers them. [Policy and models](/guides/sdlc-operations/#policy-and-models) describes the policy documents.
@@ -144,7 +144,7 @@ Implements a change and keeps working until it is complete and the project's own
 **When to use it**: The work is decided and needs building: a plan, review findings, a CI failure, or a plain description.
 
 ```bash
-archon workflow run archon-implement --branch feat/export-csv "Implement the plan in .archon/plans/csv-export.md"
+archon workflow run --workflow archon-implement --project my-app --branch feat/export-csv --message "Implement the plan in .archon/plans/csv-export.md"
 ```
 
 **What it produces**: Commits on the run's branch.
@@ -153,10 +153,10 @@ archon workflow run archon-implement --branch feat/export-csv "Implement the pla
 
 Opens a pull request for the committed work on the current branch. It neither merges the base nor runs checks: CI judges the pushed head. It uses the repository's PR template when one exists, pushes the branch, and reads the created PR back to verify it. It references a linked issue with `Refs #N`, never a closing keyword, because no review has judged the work yet.
 
-**When to use it**: A branch has committed work and needs a PR. Run it with `--no-worktree` from the checkout that holds the branch.
+**When to use it**: A branch has committed work and needs a PR. Run it with `--no-worktree` when the project's checkout has the branch checked out: `--no-worktree` runs in that checkout.
 
 ```bash
-archon workflow run archon-pr --no-worktree --input draft=false
+archon workflow run --workflow archon-pr --project my-app --no-worktree --input draft=false
 ```
 
 **What it produces**: A pull request, draft unless you pass `--input draft=false`. On a pull request that already exists it leaves the description as its author wrote it, unless you pass `--input publish_description=true`. It never sweeps in unrelated changes, never rebases, and never force-pushes.
@@ -174,7 +174,7 @@ A workflow that includes `archon-deliver` keeps running after a failed delivery,
 **When to use it**: The work is decided, for example an approved plan, and should become a reviewed, ready-to-merge PR.
 
 ```bash
-archon workflow run archon-deliver --branch feat/export-csv "Deliver the plan in .archon/plans/csv-export.md"
+archon workflow run --workflow archon-deliver --project my-app --branch feat/export-csv --message "Deliver the plan in .archon/plans/csv-export.md"
 ```
 
 **What it produces**: A PR marked ready for review, with one canonical review comment.
@@ -188,14 +188,14 @@ Reviews a change through specialist lenses and produces one evidence-based verdi
 **When to use it**: A PR or your working diff needs judging. It never edits code. On a PR it posts or edits its review comment; it never changes the PR's draft state.
 
 ```bash
-archon workflow run archon-review --input scope=87 --branch fix/login-redirect
+archon workflow run --workflow archon-review --project my-app --input scope=87 --branch fix/login-redirect
 ```
 
 Replace `fix/login-redirect` with the PR's head branch for a same-repository PR. `--branch` reuses an existing healthy worktree without advancing it. Before rerunning, locate it with `git worktree list` and check for local changes. Only when clean, run `git -C <worktree-path> pull --ff-only <base-clone-url> <PR-head-ref>` with the PR's actual values. Verify its HEAD equals the current PR head SHA before rerunning. Stop on local changes, divergence or an ahead checkout and reconcile them before retrying. For a fork PR, fetch its head into the launch repository first, then start a fresh review branch at that commit:
 
 ```bash
 git fetch <fork-clone-url> <PR-head-ref>
-archon workflow run archon-review --input scope=<PR-URL> --branch <fresh-review-branch> --from <PR-head-SHA>
+archon workflow run --workflow archon-review --project my-app --input scope=<PR-URL> --branch <fresh-review-branch> --from <PR-head-SHA>
 ```
 
 Use the fork's actual clone URL, head ref and full head SHA, and choose a review branch absent locally, on the configured remote and from existing worktrees. `--from` only applies to a new branch; `--branch` alone cannot resolve a fork-only ref and would create it from the base. The review reads the checkout. If its commit differs from the PR head, the run still reviews the checkout but refuses to publish, naming both commits.
@@ -211,7 +211,7 @@ Records the outcomes of the pull requests the build queue opened as metrics: how
 **When to use it**: You want current factory PR counts, merge rate and review rounds, or to compare them before and after a pack change. Run it on demand, or schedule it with the binding `archon pack bindings sdlc --only metrics-prs` writes; the pack installs none.
 
 ```bash
-archon workflow run archon-metrics-prs
+archon workflow run --workflow archon-metrics-prs --project my-app
 archon metrics sdlc.pr_merge_rate --since 2026-10-01
 ```
 
@@ -224,8 +224,8 @@ Judges the tests in each factory pull request merged since a date, one `archon-m
 **When to use it**: You want to see whether factory pull requests carry tests that protect nothing. Calibrate the judge first with `archon-metrics-test-value-calibrate`, which scores it against the pull requests you labeled by hand in `.archon/sdlc/metrics/test-value-cases.json`.
 
 ```bash
-archon workflow run archon-metrics-test-value-calibrate
-archon workflow run archon-metrics-test-value --input since=7d
+archon workflow run --workflow archon-metrics-test-value-calibrate --project my-app
+archon workflow run --workflow archon-metrics-test-value --project my-app --input since=7d
 archon metrics sdlc.tests_unprotective
 ```
 
@@ -236,7 +236,7 @@ archon metrics sdlc.tests_unprotective
 `archon-ship`, `archon-triage`, `archon-plan`, `archon-deliver` and `archon-review` never pause for a person when you run them yourself. Each ends with its outcome as the run's result. `archon workflow get <run-id>` shows whether it got there; `archon workflow get <run-id> --json` carries the stage's typed outcome, ready (delivered, for `archon-ship`) or not, in `terminal_record.returns.value`, and `archon workflow artifacts <run-id>` lists the reports that say why. To take one further, start it again in the same checkout with the original item and your note as the message, or repeat the `--input` that named the item, since a message that is only the note becomes the work:
 
 ```bash
-archon workflow run archon-deliver --adopt <run-id> "#142: the flaky test is out of scope; skip it"
+archon workflow run --workflow archon-deliver --project my-app --adopt <run-id> --message "#142: the flaky test is out of scope; skip it"
 ```
 
 [`--adopt`](/reference/cli/#continuing-an-existing-estate) starts the new run in the prior run's worktree and branch, so a delivery continues its pull request. The prior run's artifacts stay in the directory `archon workflow artifacts <run-id> --json` reports as `artifactsDir`: name a report by that path in your note. A review continues only from an input: pass `--input prior_report=<artifactsDir>/review/published/report.md` to `archon-deliver` or `archon-review`, or the first review reads the whole change again. The checkout must be at a commit that descends from the one that report reviewed. Repeat any other `--input` the first run had. `archon-triage` runs in the launch checkout and has no worktree to adopt, so run it again the same way without `--adopt`. The queues compose these same workflows and raise their own attention items when they need you.

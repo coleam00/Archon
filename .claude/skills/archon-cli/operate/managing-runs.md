@@ -21,7 +21,7 @@ tier keywords or aliases at launch. The persistent config stays untouched:
 
 ```bash
 # Rebind one or more tiers / @aliases for this run only; repeat per binding
-archon workflow run <workflow> --branch fix/x "..." \
+archon workflow run --workflow <workflow> --project <project> --branch fix/x --message "..." \
   --model large=codex/<model> \
   --model small=minimax/MiniMax-M3
 ```
@@ -37,7 +37,7 @@ Verify before dispatching real work:
 
 ```bash
 # dry-run prints each node's resolved provider/model without AI spend
-archon workflow run <workflow> "test" --dry-run --model large=...   # see 'runs on:' lines
+archon workflow dry-run <workflow> --message "test" --model large=...   # see 'runs on:' lines
 ```
 
 For reusable alternate setups, prefer a config layer instead of long flag lists
@@ -56,7 +56,9 @@ For reusable alternate setups, prefer a config layer instead of long flag lists
 | List a run's artifact files | `archon workflow artifacts <run-id> --json` |
 | Read one artifact | `archon workflow artifacts <run-id> <path>` |
 | List registered projects (and their `--project` keys) | `archon project list --json` |
-| Register this checkout before its first run (`--folder` for a non-git directory) | `archon project add --json` |
+| Register this checkout before its first run (`--folder` for a non-git directory) | `archon project add --path . --json` |
+| Rename a project | `archon project rename --project <id\|name> --name <name> --json` |
+| Move a project to another checkout path | `archon project move --project <id\|name> --path <path> --json` |
 | Active runs (this project) | `archon workflow status --json` |
 | Active runs (all projects) | `archon workflow status --all --json` |
 | Active runs whose recorded owner on this host does not answer | `archon workflow status --lost --json` |
@@ -71,7 +73,7 @@ For reusable alternate setups, prefer a config layer instead of long flag lists
 | Read one item by its ref, as the list shows it | `archon workflow attention --ref <ref> --json` |
 | Answer an attention wait or an ask by its ref | `archon workflow answer --ref <ref> [--choose <id>... \| --recommended] [--text <t>] [--as <name>] --json` |
 | Withdraw an ask a completed run left (it has no `run`) | `archon workflow withdraw --ref <ref>` |
-| End a stalled turn on a running run, keep the run | `archon workflow end-turn <run-id>` |
+| End a stalled turn on a running run, keep the run | `archon workflow end-turn --run <run-id>` (or `--project <p> --item <key>`) |
 | Pause a running run before its next node (it keeps its slot and item) | `archon workflow pause --run <run-id>` (or `--project <p> --item <key>`) |
 | Stop a running run (its live owner first), or a queued one before it starts | `archon workflow cancel --run <run-id>` (or `--project <p> --item <key>`) |
 | Mark paused/failed/orphaned run cancelled | `archon workflow abandon --run <run-id>` (or `--project <p> --item <key> [--all]`) |
@@ -80,7 +82,7 @@ For reusable alternate setups, prefer a config layer instead of long flag lists
 | Record a decision on an item with no question asked (later stages read it with the answers) | `archon ruling record --project <p> --item <key> --text "<decision>" --json`; read `unreached`: starts already waiting on the item that run without it. `archon ruling withdraw --ruling <id>` withdraws one |
 | Record the branch an item lands on (create it first with `--from`) | `archon landing record --project <p> --item <key> --branch <name> [--from <remote>/main] --json`; every later fresh run on the item, and on its `part_of` members that record none, is cut from it |
 | Link two items of a project (`depends_on`, `part_of`, `duplicate_of`, read from `--item` to `--to`) | `archon link record --project <p> --item <key> --kind <kind> --to <key> --json`; `archon link withdraw --link <id>` withdraws one |
-| End an item: nothing more happens on it (its stop and the refused starts already on it leave attention) | `archon item end --project <p> --item <key> --reason "<reason>" --as <you>`; `--as` is required. A refusal `item_active` names what is still live on it |
+| End an item: nothing more happens on it (its stop and the refused starts already on it leave attention) | `archon item end --project <p> --item <key> --reason "<reason>" --as <you>`; `--as` records who ended it. A refusal `item_active` names what is still live on it |
 | Put an item's queued starts ahead of ordinary ones | `archon item priority-set --project <p> --item <key>`; `archon item priority-withdraw --project <p> --item <key>` removes it |
 | Set what an item is called | `archon item title-set --project <p> --item <key> --title "<title>"` |
 | Record the change (pull request) proposed for an item, so a run's end reads its merge from the forge | `archon item change-record --project <p> --item <key> --change <ref>` |
@@ -253,7 +255,7 @@ to be prepared: check it with `archon trigger inspect <receiptId>`. A refusal ex
 (only a new event its binding matches starts it again), `source_missing`,
 `project_missing`, `no_start_user`, or `refused` when admission or preparation refused
 the start, with its `reason`; fix the cause and restart again. To change inputs or the
-workflow, use `archon workflow run <name> --supersedes <run-id>` instead.
+workflow, use `archon workflow run --workflow <name> --project <project> --supersedes <run-id>` instead.
 
 ## A run an older version paused at a removed pause
 
@@ -312,13 +314,13 @@ nothing. Set the limit in global or repository config; a run config file refuses
 - **Stop the one process** an open call names, when only that command hangs. The node
   continues with its work intact, so prefer this over `end-turn`, which discards the
   turn's unfinished work.
-- **`archon workflow end-turn <run-id>`** when the stalled work is done or useless and
+- **`archon workflow end-turn --run <run-id>`** when the stalled work is done or useless and
   the rest of the run is worth keeping. It records a request; the live owner checks
   about every ten seconds and ends that turn if the same stall is still there. The
   attempt fails as `timeout`, and the node's retry policy decides what happens next.
   By default that is a fresh attempt, which can stall the same way. Exit `0` means the
   request was recorded, not acted on: follow with `workflow wait <run-id>`. It refuses
-  a run that is not `running` or has nothing stalled.
+  (exit 2, with a `refusal.code`) a run that is not `running` or has nothing stalled.
 - **`cancel`** when the whole run should stop.
 - **`resume`** refuses a running run whose owner still answers, which a stalled run's
   does. Use it once the run has failed or paused, for example after an ended turn

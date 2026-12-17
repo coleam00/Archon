@@ -154,5 +154,35 @@ export function isolationConformance(host: ConformanceHost): void {
         released: true,
       });
     });
+
+    // Forced, so no completion check reads git: each refusal comes before the removal.
+    test.each([
+      { name: 'a branch no environment has', branch: 'complete-absent', code: 'unknown_branch' },
+      { name: 'a branch two projects share', branch: 'complete-shared', code: 'branch_ambiguous' },
+    ])('complete refuses $name', async ({ branch, code }) => {
+      if (code === 'branch_ambiguous') {
+        for (const name of ['complete-first', 'complete-second'])
+          await worktree(await project(name), branch, join(host.home, 'worktrees', name));
+      }
+      const outcome = await call('isolationComplete', { branch, force: true });
+      expect(outcome.ok ? undefined : outcome.refusal.code).toBe(code);
+    });
+
+    // A present checkout with no creation proof is not Archon's to remove; force keeps it too.
+    test('complete refuses a worktree whose ownership cannot be proved, and keeps it', async () => {
+      const env = await liveWorktree(await project('complete-unproven'), 'complete-unproven');
+      const outcome = await call('isolationComplete', { branch: 'complete-unproven', force: true });
+      expect(outcome.ok ? undefined : outcome.refusal.code).toBe('not_removable');
+      const { getById } = await import('../db/isolation-environments');
+      expect((await getById(env.id))?.status).toBe('active');
+    });
+
+    test.each([{}, { branch: '' }, { branch: 'b', force: false }])(
+      'complete refuses %j as input_invalid',
+      async input => {
+        const outcome = await call('isolationComplete', input);
+        expect(outcome.ok ? undefined : outcome.refusal.code).toBe('input_invalid');
+      }
+    );
   });
 }

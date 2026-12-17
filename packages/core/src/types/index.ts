@@ -2,8 +2,6 @@
  * Core type definitions for the Remote Coding Agent platform
  */
 import type { ResolvedWorkflow } from '@archon/workflows/schemas/workflow';
-import type { RunModelOverrides } from '@archon/workflows/model-validation';
-import type { WorkflowRunConfigInput } from '@archon/workflows/schemas/run-config';
 
 // TokenUsage is used by IPlatformAdapter below.
 import type { TokenUsage } from '@archon/providers/types';
@@ -37,7 +35,6 @@ export class ConversationNotFoundError extends Error {
 
 import type { RunActor } from '../operations/run-authorization';
 import type { OperatorDeps } from '../operations/operator-operations';
-import type { LaunchReporter } from '../operations/workflow/launch-outcome';
 export type { RunActor } from '../operations/run-authorization';
 
 import type { IsolationHints } from '@archon/isolation';
@@ -50,10 +47,8 @@ export interface AttachedFile {
   size: number;
 }
 
-/** A run a message started or continued, as it detaches from the message's turn. */
+/** A run a message started, as it detaches from the message's turn. */
 export interface DetachedRunHandle {
-  /** Whether the message started the run (a fresh launch) or continued a paused one. */
-  readonly kind: 'started' | 'continued';
   readonly runId: string;
   /** Settles once the run settled and its result was reported; never rejects. */
   readonly settled: Promise<void>;
@@ -74,47 +69,15 @@ export interface HandleMessageContext {
    */
   readonly operatorDeps: OperatorDeps;
   /**
-   * Set ONLY by the `POST /api/workflows/:name/run` route: start this workflow with the
-   * message, byte for byte, as its `$ARGUMENTS`. The message is never parsed as a command,
-   * so no word in it can change the run (#4159).
-   */
-  readonly workflowName?: string;
-  /**
-   * Declared workflow inputs supplied by the caller (#2554), keyed by input name.
-   *
-   * Set ONLY by the `POST /api/workflows/:name/run` route, whose body carries an
-   * `inputs` map. It rides the context rather than the message text so a supplied value
-   * is never confused with `$ARGUMENTS`. Chat launches never populate this field; they
-   * carry inputs on the `invoke_workflow` launch instead.
-   */
-  readonly workflowInputs?: Readonly<Record<string, string>>;
-  /** Sparse tier/@alias rebindings supplied by the workflow run route (#2481). */
-  readonly workflowModelOverrides?: RunModelOverrides;
-  /** Validated inline config content supplied by the workflow run route. */
-  readonly workflowRunConfig?: WorkflowRunConfigInput;
-  /**
-   * Between-run continuation (#2747): the terminal run this run adopts or
-   * supersedes. Rides the context like `workflowInputs` so it can never be
-   * confused with message text. Provenance is recorded engine-side; lane
-   * resolution is the dispatching surface's job.
-   */
-  readonly workflowAdoptRunId?: string;
-  readonly workflowSupersedesRunId?: string;
-  /**
    * The operator's stop for this turn (`ConversationLockManager.cancel`). Only the direct
    * chat turn's provider call reads it; a workflow the turn dispatches is not stopped by it.
    */
   readonly abortSignal?: AbortSignal;
   /**
-   * Set ONLY by the run route: told the run the start created or continued, or why it
-   * created none, before any node runs (`launch-outcome.ts`).
-   */
-  readonly onLaunchOutcome?: LaunchReporter;
-  /**
-   * Handed each run this message starts or continues, however it was asked for (a typed
-   * command or the assistant), as it detaches and before it executes. `handleMessage` returns
-   * before the run settles; a caller that must outlive the run, such as `archon chat`, awaits
-   * `settled`.
+   * Handed each run this message starts, however it was asked for (a typed command or the
+   * assistant), as it detaches and before it executes. `handleMessage` returns before the run
+   * settles; a caller that must outlive the run, such as `archon chat`, awaits `settled`. A
+   * paused run the message continues is not handed here: the host's `continueRun` owns it.
    */
   readonly onRunDetached?: (run: DetachedRunHandle) => void;
 }

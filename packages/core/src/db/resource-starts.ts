@@ -10,7 +10,7 @@ import {
   preparedBindingStart,
 } from '@archon/workflows/resource-start-store';
 import type { ResourceSlotInspection } from '@archon/workflows/schemas/resource-slot';
-import { PROVIDER_RESOURCE_PREFIX } from '@archon/workflows/schemas/resource-name';
+import { ENGINE_RESOURCE_PREFIXES } from '@archon/workflows/schemas/resource-name';
 import { loadResourceCapacities } from '../config/concurrency-config';
 import { sqlInList } from './sql-in-list';
 import { decideStart, heldRequestStatus, storedBlocker } from '@archon/workflows/start-admission';
@@ -442,12 +442,12 @@ export async function listResourceSlots({
   if (resources?.length === 0) return [];
   const installed = await loadResourceCapacities();
   return readHoldsNow(async query => {
-    const params: unknown[] = [`${PROVIDER_RESOURCE_PREFIX}%`];
+    const params: unknown[] = ENGINE_RESOURCE_PREFIXES.map(prefix => `${prefix}%`);
+    const engine = params.map((_, i) => `resource_key NOT LIKE $${String(i + 1)}`).join(' AND ');
     const named =
       resources === undefined ? '' : ` AND resource_key IN (${sqlInList(params, resources)})`;
     const slots = await query<{ resource_key: string; capacity: number | string }>(
-      `SELECT resource_key, capacity FROM remote_agent_resource_slots
-        WHERE resource_key NOT LIKE $1${named}`,
+      `SELECT resource_key, capacity FROM remote_agent_resource_slots WHERE ${engine}${named}`,
       params
     );
     const cover = await readHoldCover(query);

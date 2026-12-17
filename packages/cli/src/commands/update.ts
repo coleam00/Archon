@@ -95,7 +95,10 @@ export interface InstallWrites {
   >;
   /** Withdraw the install hold only while it is the set `setHold` named `setId`; true when withdrawn. */
   withdrawIfSet(setId: string): Promise<boolean>;
-  /** Start what the withdrawn hold kept; returns what to run for each drain that failed. */
+  /**
+   * What the withdrawal's drain of the starts the hold kept left: what to run for each drain
+   * that failed. `withdrawIfSet` runs that drain; this starts nothing itself.
+   */
   startHeld(): Promise<string[]>;
 }
 
@@ -639,8 +642,8 @@ class Update {
 
   /**
    * The withdrawal is the update's last write and its commit point: once the hold is gone the
-   * report says so, and a start the drain could not begin is reported after it, with what to
-   * run, without calling the update failed before the withdrawal.
+   * report says so, and a start the withdrawal's drain could not begin is reported after it,
+   * with what to run, without calling the update failed before the withdrawal.
    */
   private async withdraw(updated: string): Promise<UpdateReport> {
     const { hold } = this.report;
