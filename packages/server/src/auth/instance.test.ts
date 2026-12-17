@@ -214,10 +214,15 @@ describe('MCP OAuth plugins', (): void => {
     expect(getMcpOAuth()).toEqual({ kind: 'off', reason: 'public_url_has_path' });
   });
 
-  test('issue opaque hashed tokens for <public>/mcp under the issuer <public>/api/auth, with client creation closed', (): void => {
+  test('issue opaque hashed tokens for <public>/mcp under the issuer <public>/api/auth, to clients registered by CIMD or DCR only', (): void => {
     getAuth(enabledEnv({ ARCHON_PUBLIC_URL: 'https://archon.example.test' }));
     const plugins = capturedOptions?.plugins ?? [];
-    expect(plugins.map(p => p.id)).toEqual(['mcp', 'archon-mcp-oauth']);
+    expect(plugins.map(p => p.id)).toEqual([
+      'mcp',
+      'cimd',
+      'archon-mcp-client-expiry',
+      'archon-mcp-oauth',
+    ]);
     const mcp = plugins.find(p => p.id === 'mcp');
     expect(mcp?.options).toMatchObject({
       resource: 'https://archon.example.test/mcp',
@@ -227,10 +232,12 @@ describe('MCP OAuth plugins', (): void => {
       prefix: { opaqueAccessToken: 'archon_at_', refreshToken: 'archon_rt_' },
       grantTypes: ['authorization_code', 'refresh_token'],
       refreshTokenReuseInterval: 0,
+      allowDynamicClientRegistration: true,
+      allowUnauthenticatedClientRegistration: true,
     });
+    // No session-backed client CRUD: the DCR expiry reads a client without a discovery as DCR.
     const clientPrivileges = mcp?.options?.clientPrivileges as () => boolean;
     expect(clientPrivileges()).toBe(false);
-    expect(mcp?.options).not.toHaveProperty('allowDynamicClientRegistration');
     expect(getMcpOAuth()).toEqual({
       kind: 'on',
       issuer: 'https://archon.example.test/api/auth',

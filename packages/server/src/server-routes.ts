@@ -17,6 +17,7 @@ import type { QueuedStartDrain } from '@archon/core/operations/queued-start-drai
 import type { OperatorDeps } from '@archon/core/operations/operator-operations';
 import { getAuth, getMcpOAuth, getSignupMode, isArchonOwnedAuthPath } from './auth';
 import { forMcpOAuth, MCP_OAUTH_OFF_HINTS, withoutWithheldMetadata } from './auth/mcp-oauth';
+import { apiError } from './routes/api-route-kit';
 import type { PlatformAdapters } from './platform-adapters';
 import { operatorRoutes } from './services/operator-routes';
 import { getLog } from './server-log';
@@ -138,8 +139,8 @@ export function mountWebAuth(app: OpenAPIHono): void {
  * the RFC 8414 path-inserted `/.well-known/oauth-authorization-server/api/auth`; the provider
  * also answers `/api/auth/.well-known/oauth-authorization-server`, mounted here too so both
  * get the same public issuer and withholding before the `/api/auth/*` catch-all. They are
- * public, and before the SPA fallback. Without OAuth they are not mounted, and the log line
- * says why.
+ * public, and before the SPA fallback. Without OAuth they are not mounted, the log line says
+ * why, and a client registration attempt is refused with that reason.
  */
 function mountMcpOAuthDiscovery(app: OpenAPIHono): void {
   const webAuth = getAuth();
@@ -147,6 +148,11 @@ function mountMcpOAuthDiscovery(app: OpenAPIHono): void {
   if (!webAuth || oauth.kind === 'off') {
     const reason = oauth.kind === 'off' ? oauth.reason : 'no_web_login';
     getLog().info({ reason, hint: MCP_OAUTH_OFF_HINTS[reason] }, 'mcp_oauth.unavailable');
+    // A client trying DCR learns why there is none, instead of a bare 404 from whatever
+    // answers the path. Registered before the `/api/auth/*` catch-all.
+    app.post('/api/auth/oauth2/register', c =>
+      apiError(c, 404, `Client registration is unavailable. ${MCP_OAUTH_OFF_HINTS[reason]}`)
+    );
     return;
   }
   // Hono answers HEAD through the GET route; the plugin sees the raw method.

@@ -7,7 +7,7 @@ import { join } from 'path';
 import { createLogger } from '@archon/paths';
 import { execFileAsync } from './exec';
 import { waitOutGitLocks } from './lock-wait';
-import { getDefaultBranch } from './branch';
+import { getCurrentBranchStrict, getDefaultBranch } from './branch';
 import { isMaskedRemote, maskRemoteCredentials, parseGitRemote } from '@archon/paths/git-remote';
 import type {
   RepoPath,
@@ -189,7 +189,7 @@ export async function syncWorkspace(
       return unchangedSyncResult(branchToSync, mode, state, previousHead);
     }
 
-    const currentBranch = await getCurrentBranch(workspacePath);
+    const currentBranch = await getCurrentBranchStrict(workspacePath);
     if (currentBranch !== branchToSync) {
       return unchangedSyncResult(branchToSync, mode, state, previousHead);
     }
@@ -318,20 +318,6 @@ async function readSha(workspacePath: RepoPath, ref: string): Promise<string> {
     timeout: 10000,
   });
   return stdout.trim();
-}
-
-async function getCurrentBranch(workspacePath: RepoPath): Promise<BranchName | null> {
-  try {
-    const { stdout } = await execFileAsync(
-      'git',
-      ['-C', workspacePath, 'rev-parse', '--abbrev-ref', 'HEAD'],
-      { timeout: 10000 }
-    );
-    const branch = stdout.trim();
-    return branch && branch !== 'HEAD' ? (branch as BranchName) : null;
-  } catch {
-    return null;
-  }
 }
 
 async function hasTrackedModifications(workspacePath: RepoPath): Promise<boolean> {

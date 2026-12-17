@@ -15,6 +15,8 @@
  *
  * Module-singleton pattern mirrors `registeredGitHubAppAuthProvider`.
  */
+import { cimd } from '@better-auth/cimd';
+import { fetchClientMetadataResource } from '@better-auth/cimd/node';
 import { mcp } from '@better-auth/mcp';
 import { getOAuthProviderApi, type ActiveAccessTokenPayload } from '@better-auth/oauth-provider';
 import { betterAuth } from 'better-auth';
@@ -33,6 +35,7 @@ import {
   type McpOAuth,
   type McpOAuthOn,
 } from './mcp-oauth';
+import { mcpOAuthClientExpiry } from './mcp-oauth-client-expiry';
 
 const log = createLogger('web-auth');
 
@@ -88,11 +91,19 @@ export function getMcpOAuth(): McpOAuth {
 }
 
 /**
- * Better Auth's OAuth provider for hosted MCP clients, and the endpoint that checks its access
- * tokens for the bearer lookup. Tokens are opaque and stored hashed (`disableJwtPlugin`), so the
- * issuer is Better Auth's base, `<public URL>/api/auth`. Client creation is closed until client
- * registration (issue 7943): `clientPrivileges` denies every client CRUD call and dynamic
- * registration stays off, so no hosted client can reach the consent page yet.
+ * Better Auth's OAuth provider for hosted MCP clients, with the two ways a client gets a client id,
+ * and the endpoint that checks its access tokens for the bearer lookup. Tokens are opaque and
+ * stored hashed (`disableJwtPlugin`), so the issuer is Better Auth's base, `<public URL>/api/auth`.
+ *
+ * - CIMD (preferred by MCP 2026-07-28): every https client id is resolved by fetching its
+ *   metadata document through `@better-auth/cimd/node`'s transport, which resolves DNS once,
+ *   refuses any address that is not public-routable, pins the connection to the vetted address
+ *   and never follows a redirect; the plugin caps the document at 5 KB and the fetch at 5 s, and
+ *   checks that the document names that client id.
+ * - DCR: unauthenticated `/oauth2/register`; such a client expires when unused
+ *   (./mcp-oauth-client-expiry).
+ *
+ * A client id neither resolves is refused (`invalid_client`), never treated as anonymous.
  *
  * The provider is typed as `BetterAuthPlugin` on purpose: its endpoint types reference
  * better-auth's nested zod (4.6, the workspace pins 4.4), which the exported `AuthInstance` type
@@ -101,7 +112,12 @@ export function getMcpOAuth(): McpOAuth {
  */
 function mcpOAuthPlugins(
   oauth: McpOAuthOn
-): [BetterAuthPlugin, ReturnType<typeof archonMcpOAuthPlugin>] {
+): [
+  BetterAuthPlugin,
+  BetterAuthPlugin,
+  ReturnType<typeof mcpOAuthClientExpiry>,
+  ReturnType<typeof archonMcpOAuthPlugin>,
+] {
   const provider = mcp({
     resource: oauth.resource,
     loginPage: '/login',
@@ -115,7 +131,12 @@ function mcpOAuthPlugins(
     // Every refresh rotates, and an old refresh token fails at once.
     refreshTokenReuseInterval: 0,
     advertisedMetadata: { token_endpoint_auth_methods_supported: ['none', 'private_key_jwt'] },
+    // No session-backed client CRUD: a client is created only by CIMD discovery (which stamps
+    // `clientDiscoveryId`) or by unauthenticated DCR. The DCR expiry rule reads a client without
+    // `clientDiscoveryId` as a DCR registration, so it depends on this.
     clientPrivileges: () => false,
+    allowDynamicClientRegistration: true,
+    allowUnauthenticatedClientRegistration: true,
     schema: {
       oauthClient: { modelName: 'remote_agent_auth_oauth_client' },
       oauthResource: { modelName: 'remote_agent_auth_oauth_resource' },
@@ -127,7 +148,16 @@ function mcpOAuthPlugins(
     },
   });
   const providerPlugin: BetterAuthPlugin = provider;
-  return [providerPlugin, archonMcpOAuthPlugin(provider.options)];
+  const cimdPlugin: BetterAuthPlugin = cimd({
+    fetchClientMetadataResource,
+    metadataProfile: 'mcp-2026-07-28',
+  });
+  return [
+    providerPlugin,
+    cimdPlugin,
+    mcpOAuthClientExpiry(),
+    archonMcpOAuthPlugin(provider.options),
+  ];
 }
 
 /**

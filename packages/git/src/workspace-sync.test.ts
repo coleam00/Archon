@@ -84,6 +84,53 @@ test('a reset waits for another git process to release the index lock and never 
   expect(await run(checkout, 'rev-parse', 'HEAD')).toBe(await run(writer, 'rev-parse', 'HEAD'));
 });
 
+async function behindCheckout(prefix: string): Promise<{
+  checkout: Git.RepoPath;
+  run: (cwd: string, ...args: string[]) => Promise<string>;
+  remoteHead: string;
+}> {
+  const root = trackTempRoot(await mkdtemp(join(tmpdir(), prefix)));
+  const remote = join(root, 'remote.git');
+  const writer = join(root, 'writer');
+  const checkout = repo(join(root, 'checkout'));
+  const run = async (cwd: string, ...args: string[]): Promise<string> =>
+    (await git.execFileAsync('git', ['-C', cwd, ...args])).stdout.trim();
+  await run(root, 'init', '--bare', '-q', '-b', 'main', remote);
+  await run(root, 'clone', '-q', remote, writer);
+  await run(writer, 'config', 'user.name', 'Archon Test');
+  await run(writer, 'config', 'user.email', 'test@example.com');
+  await run(writer, 'config', 'commit.gpgsign', 'false');
+  await run(writer, 'commit', '--allow-empty', '-qm', 'base');
+  await run(writer, 'push', '-q', 'origin', 'main');
+  await run(root, 'clone', '-q', remote, checkout);
+  await run(writer, 'commit', '--allow-empty', '-qm', 'remote advance');
+  await run(writer, 'push', '-q', 'origin', 'main');
+  return { checkout, run, remoteHead: await run(writer, 'rev-parse', 'HEAD') };
+}
+
+test('a checkout on main fast-forwards although a tag is also named main', async () => {
+  const { checkout, run, remoteHead } = await behindCheckout('archon-workspace-tag-');
+  await run(checkout, 'tag', 'main');
+
+  const result = await git.syncWorkspace(checkout, branch('main'));
+
+  expect(result.updated).toBe(true);
+  expect(result.state).toBe('in_sync');
+  expect(await run(checkout, 'rev-parse', 'HEAD')).toBe(remoteHead);
+});
+
+test('a detached checkout behind the remote is left where it is', async () => {
+  const { checkout, run } = await behindCheckout('archon-workspace-detached-');
+  await run(checkout, 'checkout', '-q', '--detach');
+  const head = await run(checkout, 'rev-parse', 'HEAD');
+
+  const result = await git.syncWorkspace(checkout, branch('main'));
+
+  expect(result.state).toBe('behind');
+  expect(result.updated).toBe(false);
+  expect(await run(checkout, 'rev-parse', 'HEAD')).toBe(head);
+});
+
 function failingWorkspaceCommand(
   operation: 'fetch' | 'reset',
   failure: Error
@@ -132,7 +179,7 @@ function workspaceCommands({
     if (args.includes('status')) return output(status);
     // Real git ends every line with a newline; the sync must trim it before comparing SHAs.
     if (args.includes('--short=8')) return output(`${readShortSha()}\n`);
-    if (args.includes('--abbrev-ref')) return output(`${currentBranch}\n`);
+    if (args.includes('symbolic-ref')) return output(`refs/heads/${currentBranch}\n`);
     if (args.includes('rev-parse'))
       return output(`${args.includes(remoteRef) ? remoteSha : localSha}\n`);
     if (args.includes('merge-base')) {

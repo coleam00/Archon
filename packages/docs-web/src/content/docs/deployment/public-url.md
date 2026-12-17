@@ -31,7 +31,7 @@ console links in chat messages start with it. MCP OAuth sign-in takes its issuer
 (`<ARCHON_PUBLIC_URL>/api/auth`) and resource (`<ARCHON_PUBLIC_URL>/mcp`) from it, and webhook Events, when they land,
 take their callback addresses from it too. OAuth needs the URL at the root of its host: under
 a path prefix the install serves no OAuth discovery and `/mcp` takes operator tokens only (see
-[OAuth sign-in for hosted clients](/guides/mcp-connector/#oauth-sign-in-for-hosted-clients-in-progress)).
+[OAuth sign-in for hosted clients](/guides/mcp-connector/#oauth-sign-in-for-hosted-clients)).
 
 `archon serve` refuses to start when the value is not an `https` URL (`http` is accepted only
 on a loopback host such as `localhost`), or when it carries a username, password, query or

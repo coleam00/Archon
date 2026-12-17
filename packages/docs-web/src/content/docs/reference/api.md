@@ -1108,7 +1108,7 @@ revokes its own token at the RFC 7009 endpoint (`/api/auth/oauth2/revoke`, adver
 
 `/mcp` and the archive take an operator token, on every install, or an OAuth access token
 (`Authorization: Bearer archon_at_…`) on an install that offers
-[OAuth sign-in](/guides/mcp-connector/#oauth-sign-in-for-hosted-clients-in-progress). An OAuth
+[OAuth sign-in](/guides/mcp-connector/#oauth-sign-in-for-hosted-clients). An OAuth
 token acts as the person who signed in and granted it, with their role; it must be for
 `<ARCHON_PUBLIC_URL>/mcp`. Each tool needs the scope its operations call for: `operator:read`
 for one that changes nothing, `operator:write` for the rest (`operator:write` also covers reads).

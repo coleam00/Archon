@@ -224,7 +224,7 @@ a token only adds a name to what they write.
 ## MCP OAuth access tokens
 
 A hosted MCP client that signs in through
-[OAuth](/guides/mcp-connector/#oauth-sign-in-for-hosted-clients-in-progress) gets an access token
+[OAuth](/guides/mcp-connector/#oauth-sign-in-for-hosted-clients) gets an access token
 (`archon_at_…`) that acts on `/mcp` as the person who signed in and allowed it, with that
 person's user id and role, never as the operator:
 
@@ -239,6 +239,11 @@ person's user id and role, never as the operator:
   them once, from the token endpoint.
 - Each refresh issues a new refresh token, and a used one is refused. Signing out of the web
   console ends the access token at once.
+- A client registers without credentials, by metadata document or by DCR. A metadata-document
+  fetch follows no redirect, reaches only public addresses (checked after DNS resolution), and
+  is capped at 5 KB and 5 seconds. A DCR client unused for 30 days is removed with its grants.
+  Registration is a client id, not access: a person still signs in and consents. The consent
+  page shows a DCR client's name only as its unverified claim, beside the host the code goes to.
 
 Each sign-in leaves a grant: the person, the client, and the consent and tokens between them.
 An admin lists the grants with `archon operator oauth-grant list` (who, which client, the scopes,

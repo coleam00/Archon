@@ -12,10 +12,14 @@
  *   `oauthProvider`. Covered. The issuer is `<public URL>/api/auth`, Better Auth's base, because
  *   tokens are opaque (`disableJwtPlugin`); RFC 8414 path insertion puts its document at
  *   `/.well-known/oauth-authorization-server/api/auth`.
- * - CIMD: `@better-auth/cimd` with `metadataProfile: 'mcp-2026-07-28'`. Its fetch transport is
- *   app-supplied, so redirect, private-address and size limits are owed by 7943.
- * - DCR: `/oauth2/register` behind `allowDynamicClientRegistration` (off here). Only client
- *   *secret* expiry exists; client expiry is owed by 7943.
+ * - CIMD: `@better-auth/cimd` with `metadataProfile: 'mcp-2026-07-28'`. Covered: every https
+ *   client id is fetched and validated (the document names that client id; redirect URIs and
+ *   auth method are acceptable; 5 KB and 5 s caps). The fetch transport is app-supplied; Archon
+ *   passes the package's own Node transport, which resolves DNS once, refuses non-public
+ *   addresses, pins the connection and never follows a redirect.
+ * - DCR: unauthenticated `/oauth2/register`. Covered. The provider expires only client
+ *   *secrets*; Archon adds idle client expiry (./mcp-oauth-client-expiry). Without OAuth,
+ *   registration answers 404 with the reason (`mountMcpOAuthDiscovery`).
  * - Tokens: access and refresh tokens are opaque, stored only as hashes with their resource and
  *   scopes, and returned with the `archon_at_` / `archon_rt_` prefixes (`MCP_OAUTH_TOKEN_PREFIX`),
  *   so a revoked grant stops on its next request. An access token records the web session it was
@@ -42,8 +46,9 @@
  * - Protected resource: `resource`, `authorization_servers` (the issuer),
  *   `bearer_methods_supported` (header), `scopes_supported` (operator:read, operator:write).
  * - Authorization server: `issuer`; `authorization_endpoint`, `token_endpoint`,
- *   `introspection_endpoint` and `revocation_endpoint` under the issuer, whatever host or scheme
- *   the request named (`forMcpOAuth`); `scopes_supported` (the two operator scopes and
+ *   `introspection_endpoint`, `revocation_endpoint` and `registration_endpoint` under the
+ *   issuer, whatever host or scheme the request named (`forMcpOAuth`);
+ *   `client_id_metadata_document_supported`; `scopes_supported` (the two operator scopes and
  *   `offline_access`); `response_types_supported` (code); `response_modes_supported` (query);
  *   `grant_types_supported` (authorization_code, refresh_token);
  *   `token_endpoint_auth_methods_supported` (none, private_key_jwt); the introspection and
