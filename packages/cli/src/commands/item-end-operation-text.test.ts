@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import { ITEM_END_OPERATION_TEXT } from './item-end-operation-text';
 
-const store = { getWorkflowRun: async () => null };
+const store = { getWorkflowRun: async () => null, listQueuedStartsOffHosts: async () => [] };
 const end = {
   kind: 'ended' as const,
   id: 'end-1',

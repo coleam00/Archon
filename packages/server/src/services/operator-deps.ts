@@ -22,7 +22,6 @@ import {
   createWorkflowHostStore,
 } from '@archon/core/workflows/sql-host';
 import { createWorkflowDeps, createWorkflowStore } from '@archon/core/workflows/store-adapter';
-import { defaultTriggerHost } from '@archon/core/workflows/trigger-host';
 import type { CloneOptions } from '@archon/core/handlers/clone';
 import type { WebAdapter } from '../adapters/web';
 import { installHasDistinctUsers } from '../auth';
@@ -40,6 +39,11 @@ export interface ServerOperatorHost {
    * API-types generator) drains nothing and says so.
    */
   drainQueuedStarts: () => Promise<QueuedStartDrain>;
+  /**
+   * The install's trigger host (`installTriggerHost`), which `drainQueuedStarts` drains:
+   * a restart or start from this server is recorded on it.
+   */
+  triggerHostId: string;
   /** Whether this server's continuation scheduler wakes due runs (false under `--no-wake`). */
   wakes: boolean;
   appVersion: string;
@@ -48,7 +52,7 @@ export interface ServerOperatorHost {
 }
 
 export function serverOperatorDeps(host: ServerOperatorHost): OperatorDeps {
-  const { drainQueuedStarts, wakes } = host;
+  const { drainQueuedStarts, triggerHostId, wakes } = host;
   const store = createWorkflowStore();
   const records = createWorkflowHostStore();
   return {
@@ -66,13 +70,12 @@ export function serverOperatorDeps(host: ServerOperatorHost): OperatorDeps {
     // A retry's start is prepared by its host's drain, as an answer's starts are: on this
     // server's trigger host at its next continuation tick, or by another host's drain.
     ...triggerRetryDeps({ deps: createWorkflowDeps(), records }),
-    // A restart is recorded for this server's trigger host (`createResourceStarts`, the
-    // install's default host), whose drain prepares and admits it before the operation reads
-    // it back, so the answer names the new run.
+    // A restart is recorded on the install's trigger host, whose drain prepares and admits
+    // it before the operation reads it back, so the answer names the new run.
     ...runRestartDeps(
       { deps: createWorkflowDeps(), records },
       {
-        hostId: defaultTriggerHost().hostId,
+        hostId: async () => triggerHostId,
         started: async () => {
           await drainQueuedStarts();
         },
@@ -85,7 +88,7 @@ export function serverOperatorDeps(host: ServerOperatorHost): OperatorDeps {
     ...runStartDeps(
       { deps: createWorkflowDeps(), records },
       {
-        hostId: defaultTriggerHost().hostId,
+        hostId: async () => triggerHostId,
         started: async () => {
           await drainQueuedStarts();
         },

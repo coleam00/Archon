@@ -58,7 +58,7 @@ import {
   type RunStarted,
   type RunStartRefusal,
 } from '@archon/core/operations/run-start-operation';
-import { defaultTriggerHost } from '@archon/core/workflows/trigger-host';
+import { installTriggerHost } from '@archon/core/workflows/trigger-host';
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
 import { withdrawQueuedStart } from '@archon/core/workflows/queued-launch-source';
 import type { RunActor } from '@archon/core/operations/run-authorization';
@@ -101,7 +101,10 @@ import { getArchonVersion } from './version';
 export type OperationFlags = Record<string, unknown>;
 
 /** What an operation's text reads beside its result: the store, to say how to act next. */
-export type OperationTextStore = Pick<IWorkflowStore, 'getWorkflowRun'>;
+export type OperationTextStore = Pick<
+  IWorkflowStore,
+  'getWorkflowRun' | 'listQueuedStartsOffHosts'
+>;
 
 /** How one operation reads as CLI text, without `--json`. */
 export interface OperationText<Op extends AnyOperation> {
@@ -584,6 +587,9 @@ export async function cliOperatorDeps(
   cwd: string,
   forgeTrustedEnv: NodeJS.ProcessEnv
 ): Promise<OperatorDeps> {
+  // Resolved only when a start is written: most operations never read it, and choosing it
+  // can open the store.
+  const triggerHostId = async () => (await installTriggerHost(host.deps.store)).hostId;
   return {
     queue: operatorAttentionQueue(host.deps.store, host.records.isolation),
     operations: host.operations,
@@ -621,15 +627,16 @@ export async function cliOperatorDeps(
     ...(await cliInstallDeps()),
     // A retry's starts are prepared here, before the operation reads them back.
     ...triggerRetryDeps(host, startedHere(host, 'trigger_retry')),
-    // A restart is recorded for the host this install's starts default to, and prepared here,
-    // its run detached, before the operation reads it back, as a retry's starts are.
+    // A restart is recorded on the install's trigger host, which every CLI drain covers, and
+    // prepared here, its run detached, before the operation reads it back, as a retry's
+    // starts are.
     ...runRestartDeps(host, {
-      hostId: defaultTriggerHost().hostId,
+      hostId: triggerHostId,
       started: startedHere(host, 'run_restart'),
     }),
     // A start is recorded and prepared here as a restart is, and runs as the CLI's user.
     ...runStartDeps(host, {
-      hostId: defaultTriggerHost().hostId,
+      hostId: triggerHostId,
       started: startedHere(host, 'run_start'),
       runAs: async () => (await cliRunAsUser(host.records.users)).runAsUserId,
       // The CLI acts only as the operator, who reaches every conversation.

@@ -646,7 +646,7 @@ async function containerStart(preflight: () => Promise<void>) {
   return { host, backend, admitted, receiptId: receipt.receipt.id, restore };
 }
 
-test('a container-configured folder start runs in a container, removed once the run ends', async () => {
+test('a container-configured folder start runs in a container the engine is handed', async () => {
   const { host, backend, admitted, restore } = await containerStart(async () => undefined);
   try {
     const [id] = admitted;
@@ -658,7 +658,7 @@ test('a container-configured folder start runs in a container, removed once the 
       resume: host.engine.resume.bind(host.engine),
       subscribe: host.engine.subscribe.bind(host.engine),
       watchAttention: host.engine.watchAttention.bind(host.engine),
-      // Stands in for the run: it ends, and the drain then settles its container.
+      // Stands in for the engine, which tears the container down when the run ends.
       submit: async (input: Parameters<typeof host.engine.submit>[0]) => {
         submitted.push(input);
         await host.deps.store.failWorkflowRun(id, 'ended', { pendingOnly: true });
@@ -681,7 +681,8 @@ test('a container-configured folder start runs in a container, removed once the 
       container: { envId: 'env-boxed', writeBack: 'approve' },
     });
     expect(submitted[0]?.options?.worktreeEnvId).toBeUndefined();
-    expect(backend.destroy).toHaveBeenCalledWith('env-boxed');
+    // Once submitted, teardown is the engine's: the drain does not destroy it.
+    expect(backend.destroy).not.toHaveBeenCalled();
   } finally {
     restore();
   }

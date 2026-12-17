@@ -10,6 +10,8 @@ import {
   mockEmitter,
   mockExecuteDagWorkflow,
   mockLogger,
+  mocked,
+  recordedEvents,
   resetExecutorMocks,
   resumeOf,
   startWorkflow,
@@ -919,6 +921,7 @@ it('forwards backend image release only after executor writer shutdown', async (
   await startWorkflow({
     deps: { ...makeDeps(store), releaseRunResources },
     options: {
+      preCreatedRun: makeRun({ status: 'pending' }),
       execContext: { kind: 'container', containerId: 'owned-container' },
       container: {
         envId: 'env-owned',
@@ -985,5 +988,84 @@ describe("the merge of the item's change at the run's end", () => {
     await startWorkflow({ store });
     expect(dagCall()?.observeItemMerge).toBeUndefined();
     expect(store.getItemChange).not.toHaveBeenCalled();
+  });
+});
+
+// A container run is drained by whichever process holds it: here an engine that did not
+// create the run executes its pre-created row, as the start drain and a resume do.
+describe("a container run's container when the run ends", () => {
+  function drained(metadata: Record<string, unknown> = {}) {
+    const calls: string[] = [];
+    const row = makeRun({
+      id: 'boxed-run',
+      metadata: { isolation: 'container', isolation_env_id: 'env-boxed', ...metadata },
+    });
+    const ended = (verb: string, status: 'completed' | 'failed') => async (id: string) => {
+      calls.push(`${verb}:${id}`);
+      if (id === row.id) row.status = status;
+    };
+    const store = makeStore({
+      getWorkflowRun: mock(async (id: string) => (id === row.id ? { ...row } : null)),
+      getWorkflowRunStatus: mock(async () => row.status),
+      completeWorkflowRun: mock(async (id: string) => {
+        await ended('complete', 'completed')(id);
+        return { startReceipts: [] };
+      }),
+      failWorkflowRun: mock(async (id: string) => {
+        await ended('fail', 'failed')(id);
+        return { failed: true };
+      }),
+    });
+    const backend = containerBackend();
+    mocked(backend.destroy).mockImplementation(async () => {
+      calls.push(`destroy while ${row.status}`);
+    });
+    const execute = () =>
+      startWorkflow({
+        store,
+        options: {
+          ...resumeOf(structuredClone(row)),
+          execContext: { kind: 'container', containerId: 'boxed' },
+          container: { envId: 'env-boxed', writeBack: 'approve', backend },
+        },
+      });
+    return { row, store, backend, calls, execute };
+  }
+
+  it('is removed before the run is written completed, once, and a child run passes through', async () => {
+    const { store, backend, calls, execute } = drained();
+    mockExecuteDagWorkflow.mockImplementationOnce(async ({ deps, workflowRun }) => {
+      await deps.store.completeWorkflowRun('child-run', { duration_ms: 1 });
+      await deps.store.completeWorkflowRun(workflowRun.id, { duration_ms: 1 });
+      return undefined;
+    });
+    expect(await execute()).toMatchObject({ success: true });
+    expect(calls).toEqual(['complete:child-run', 'destroy while running', 'complete:boxed-run']);
+    expect(backend.destroy).toHaveBeenCalledWith('env-boxed');
+    expect(recordedEvents(store, 'container_destroyed')).toHaveLength(1);
+  });
+
+  it('is kept when the run fails with its write-back unresolved', async () => {
+    const { backend, calls, execute } = drained({ pending_writeback: { envId: 'env-boxed' } });
+    mockExecuteDagWorkflow.mockImplementationOnce(async ({ deps, workflowRun }) => {
+      await deps.store.failWorkflowRun(workflowRun.id, 'apply failed');
+      return undefined;
+    });
+    await execute();
+    expect(calls).toEqual(['fail:boxed-run']);
+    expect(backend.destroy).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['cancelled', 1],
+    ['paused', 0],
+  ] as const)('is released on exit only once another writer ended it (%s)', async (status, n) => {
+    const { row, backend, execute } = drained();
+    mockExecuteDagWorkflow.mockImplementationOnce(async () => {
+      row.status = status;
+      return undefined;
+    });
+    await execute();
+    expect(backend.destroy).toHaveBeenCalledTimes(n);
   });
 });

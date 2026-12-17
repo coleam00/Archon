@@ -78,8 +78,11 @@ export interface RunStartDeps extends RunTargetDeps {
     conversations: Pick<WorkflowHost['records']['conversations'], 'getConversationById'>;
     /** Whether the install has distinct users, whose web and CLI conversations are private. */
     distinctUsers(): boolean;
-    /** The host the start is recorded for: the one this surface drains. */
-    hostId: string;
+    /**
+     * The host the start is recorded for: the install's trigger host (`installTriggerHost`),
+     * which this surface's drains cover. Read only when a start is written.
+     */
+    hostId(): Promise<string>;
     /** How the surface starts the start it wrote, before the operation reads it back. */
     started(written: readonly SourceReceiptAcceptance[]): Promise<void>;
     /**
@@ -474,7 +477,7 @@ async function resolveStart(
   if (!lane.ok) return lane;
   const continuation = declared && { runId: declared.run.id, mode: declared.stamp.mode };
   const start: OperatorStart = {
-    hostId: runStart.hostId,
+    hostId: await runStart.hostId(),
     runAsUserId: runAs.userId,
     cwd: codebase.default_cwd,
     discoveryCwd: runStart.discoveryCwd,

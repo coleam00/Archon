@@ -15,7 +15,7 @@ import { NOTHING_STARTED } from '@archon/core/operations/attention-items';
 import type { AttentionQueueItem } from '@archon/workflows/attention-queue';
 import { existsSync } from 'node:fs';
 import { readAsksCheckout } from '@archon/workflows/schemas/resource-start';
-import { servedHosts } from '../utils/install-hosts';
+import { drainedHosts } from '@archon/core/workflows/trigger-host';
 import { retryLine } from '@archon/workflows/attention-text';
 import { attentionItemLines } from './workflow-attention-text';
 import { admittedByText } from './workflow-item-text';
@@ -52,7 +52,7 @@ export const ATTENTION_OPERATION_TEXT: {
       if (result.answered === 'ask')
         return result.unchanged
           ? `${result.ref} already has this answer; nothing changed.`
-          : `Answered ${result.ref}.${settlementText(result, await startsText(result, store, servedHosts))}`;
+          : `Answered ${result.ref}.${settlementText(result, await startsText(result, store, () => drainedHosts(store)))}`;
       const after =
         result.resumeCommand !== undefined
           ? ` Continue it with ${result.resumeCommand}.`
@@ -65,7 +65,7 @@ export const ATTENTION_OPERATION_TEXT: {
     text: async (result, store) =>
       result.unchanged
         ? `${result.ref} was already withdrawn; nothing changed.`
-        : `Withdrew ${result.ref}.${settlementText(result, await startsText(result, store, servedHosts))}`,
+        : `Withdrew ${result.ref}.${settlementText(result, await startsText(result, store, () => drainedHosts(store)))}`,
     refusal: refusalText,
   },
   attentionFeed: {

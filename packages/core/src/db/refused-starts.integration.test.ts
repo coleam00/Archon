@@ -91,7 +91,10 @@ async function claimed(binding: ResourceStartBindingIntent, actor: unknown = nul
 const refused = async () =>
   (
     await listAttentionQueue(
-      attentionQueueSource(store(), { findLatestByCodebaseAndWorkingPath: async () => null })
+      attentionQueueSource(store(), {
+        findLatestByCodebaseAndWorkingPath: async () => null,
+        listActive: async () => [],
+      })
     )
   ).filter(item => 'kind' in item && item.kind === 'refused_start');
 
@@ -192,6 +195,7 @@ test('a start refused in preparation names its reason and detail until the bindi
 test('a linked start refused before launch also stops its own item, naming the run that caused it, until a step starts there', async () => {
   const source = attentionQueueSource(store(), {
     findLatestByCodebaseAndWorkingPath: async () => null,
+    listActive: async () => [],
   });
   // The linked item exists: a run already worked it.
   const earlier = await store().createWorkflowRun({

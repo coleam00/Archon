@@ -85,7 +85,8 @@ test('a raise on a full resource starts its queued start before the command retu
 
   const { status, stdout } = await captureCli(
     ['capacity', 'set', '--resource', 'checks', '--limit', '2', '--json', '--cwd', home],
-    { ARCHON_HOME: home }
+    // The install's host is the one its trigger file names, adopting no host name.
+    { ARCHON_HOME: home, ARCHON_TRIGGER_HOST: HOST }
   );
   expect(JSON.parse(stdout)).toMatchObject({
     ok: true,

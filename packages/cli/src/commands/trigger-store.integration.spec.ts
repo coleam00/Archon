@@ -17,6 +17,7 @@ import { mkdtemp, mkdir, writeFile, readFile, stat, unlink } from 'node:fs/promi
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { createHash, randomUUID } from 'node:crypto';
+import { getLogLevel, setLogLevel } from '@archon/paths';
 import { trackTempRoots } from '@archon/paths/test-utils';
 import * as connection from '@archon/core/db/connection';
 import { SqliteAdapter, sqliteDialect } from '@archon/core/db/adapters/sqlite';
@@ -212,9 +213,12 @@ async function runPrinted(
   const ctx = routeContext(process.cwd(), command.split(' ').slice(1));
   const name = operationOf(operatorDeclarations, ctx.command, ctx.subcommand, ctx.values);
   if (name === undefined) throw new Error(`No operation serves '${command}'`);
+  // Silent, as the CLI makes every --json command, so a log line cannot reach the payload.
+  const level = getLogLevel();
+  setLogLevel('silent');
   const { value, stdout } = await captureStreams(() =>
     operatorOperationCommand(host, name, { ...ctx.values, json: undefined }, true, process.env)
-  );
+  ).finally(() => setLogLevel(level));
   return { exitCode: value, printed: JSON.parse(stdout) as Record<string, unknown> };
 }
 

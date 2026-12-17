@@ -366,6 +366,26 @@ const unreadableStartItemSchema = z
   })
   .meta({ id: 'AttentionQueueUnreadableStartItem' });
 
+const undrainedStartItemSchema = z
+  .object({
+    kind: z.literal('undrained_start'),
+    ...itemBase,
+    /**
+     * A queued request on a host no drain of this install covers: it waits until that host
+     * drains. `archon trigger drain --host <hostId>` admits it in queue order. On a shared
+     * database it may be another machine's, and only its own drain or that command moves it.
+     * `blockerRunId` is the run it was queued behind, when a run held it. `pausedAt` is when
+     * it was queued.
+     */
+    start: z.object({
+      requestId: z.string(),
+      resource: z.string(),
+      hostId: z.string(),
+      blockerRunId: z.string().nullable(),
+    }),
+  })
+  .meta({ id: 'AttentionQueueUndrainedStartItem' });
+
 const usageLimitedStartItemSchema = z
   .object({
     kind: z.literal('usage_limited_start'),
@@ -415,6 +435,24 @@ const unreadTriggerFilesItemSchema = z
   })
   .meta({ id: 'AttentionQueueUnreadTriggerFilesItem' });
 
+const containerLeakedItemSchema = z
+  .object({
+    kind: z.literal('container_leaked'),
+    ...itemBase,
+    /**
+     * A managed container whose removal failed after its retries and that is still recorded
+     * active: the run it was prepared for (null when its record names none), which has ended,
+     * and the container. `pausedAt` is when the last removal failed. It takes no answer;
+     * `workflow release-container` retries the removal, and the item closes once the
+     * container is removed, by that or by a cleanup.
+     */
+    leakedBy: z.object({ runId: z.string(), workflow: z.string() }).nullable(),
+    container: z.object({ envId: z.string(), name: z.string().nullable() }),
+    /** The last removal failure, as Docker reported it. */
+    error: z.string(),
+  })
+  .meta({ id: 'AttentionQueueContainerLeakedItem' });
+
 /**
  * One queue item. `kind` says what it asks: `attention` is a question, answered with
  * `answer`; `usage_limit` is a run waiting for a provider usage limit, or a rate limit that outlasted
@@ -451,7 +489,9 @@ const unreadTriggerFilesItemSchema = z
  * continuations while no waker can pass (`noWakerItems`), which takes no answer;
  * `unread_trigger_files` is the install's trigger files with `on` that do not read
  * (`unreadTriggerFilesItems`), each refusing only the starts it would make, which takes no
- * answer and closes once each file is fixed or removed.
+ * answer and closes once each file is fixed or removed; `container_leaked` is a managed
+ * container an ended run left because its removal failed (`containerLeakedItems`), which
+ * `workflow release-container` retries and which closes once the container is removed.
  *
  * `run` is the run that holds the item. A usage-limit wait, a stall and an
  * unreadable pause are always a run. A question may have none: then nothing is paused on
@@ -469,9 +509,11 @@ const attentionQueueItemKinds = z.discriminatedUnion('kind', [
   refusedStartItemSchema,
   preparationLostItemSchema,
   unreadableStartItemSchema,
+  undrainedStartItemSchema,
   usageLimitedStartItemSchema,
   noWakerItemSchema,
   unreadTriggerFilesItemSchema,
+  containerLeakedItemSchema,
 ]);
 /** Named, so every API schema that holds an item refers to one component. */
 export const attentionQueueItemSchema = attentionQueueItemKinds.meta({ id: 'AttentionQueueItem' });
@@ -494,9 +536,11 @@ export const attentionQueueItemVariants = {
   refused_start: refusedStartItemSchema,
   preparation_lost: preparationLostItemSchema,
   unreadable_start: unreadableStartItemSchema,
+  undrained_start: undrainedStartItemSchema,
   usage_limited_start: usageLimitedStartItemSchema,
   no_waker: noWakerItemSchema,
   unread_trigger_files: unreadTriggerFilesItemSchema,
+  container_leaked: containerLeakedItemSchema,
 } satisfies {
   [Kind in AttentionQueueItem['kind']]: z.ZodType<Extract<AttentionQueueItem, { kind: Kind }>>;
 };

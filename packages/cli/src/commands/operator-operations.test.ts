@@ -141,7 +141,7 @@ test('an operation whose every input is optional runs with no input', async () =
   const home = track(await mkdtemp(join(tmpdir(), 'archon-capacity-cli-')));
   const table = { capacityList: operatorOperations.capacityList };
   const deps: OperationCommandDeps<typeof table> = {
-    store: { getWorkflowRun: async () => null },
+    store: { getWorkflowRun: async () => null, listQueuedStartsOffHosts: async () => [] },
     drainQueuedStarts: async () => ({ hostIds: [], failures: [] }),
     capacity: { store: { listResourceSlots: async () => [] } },
   };

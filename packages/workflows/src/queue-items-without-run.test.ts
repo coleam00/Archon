@@ -9,6 +9,7 @@ import {
   stoppedQueueItem,
   unreadTriggerFilesItems,
 } from './queue-items-without-run';
+import { containerLeakedItems, type ContainerLeakedItemStore } from './container-leaked-item';
 import { inQuery } from './attention-query';
 import { attentionItemWithoutRunLines } from './attention-text';
 import { projectRef } from './project-ref';
@@ -193,6 +194,83 @@ describe('trigger files that do not read', () => {
     const lines = attentionItemWithoutRunLines(item).join('\n');
     expect(lines).toContain('hand-off may be incomplete');
     expect(lines).toContain(`fix: ${file.fix}`);
+  });
+});
+
+describe('a managed container an ended run left behind', () => {
+  const failure = (runId: string | null) => ({
+    envId: `env-${runId ?? 'none'}`,
+    codebaseId: 'cb-1',
+    runId,
+    containerName: `archon-${runId ?? 'none'}`,
+    error: 'Failed to remove: container archon-x: Cannot connect to the Docker daemon',
+    failedAt: '2026-12-17T08:00:00.000Z',
+  });
+  const run = (id: string, status: WorkflowRun['status']): WorkflowRun => ({
+    origin: null,
+    id,
+    workflow_name: 'boxed',
+    conversation_id: null,
+    parent_conversation_id: null,
+    codebase_id: 'cb-1',
+    status,
+    outcome: null,
+    completed_outcome: null,
+    user_message: '',
+    metadata: {},
+    active_phase_started_at: null,
+    started_at: new Date('2026-12-17T07:00:00.000Z'),
+    completed_at: null,
+    last_activity_at: null,
+    working_path: null,
+    user_id: null,
+    parent_run_id: null,
+    adopted_from_run_id: null,
+    output_root: null,
+    checkout_baseline: null,
+    files_retired_at: null,
+    item_id: null,
+  });
+  const runs = new Map([
+    ['ended', run('ended', 'completed')],
+    ['live', run('live', 'running')],
+  ]);
+  const store: ContainerLeakedItemStore = {
+    getWorkflowRun: async id => runs.get(id) ?? null,
+    getCodebase: async () => ({
+      id: 'cb-1',
+      name: 'widgets',
+      repository_url: null,
+      default_cwd: join(getArchonWorkspacesPath(), 'widgets'),
+      kind: 'folder',
+    }),
+  };
+
+  test("is listed for an ended run, naming the run, the container and the retry, in its project's scope", async () => {
+    const items = await containerLeakedItems(store, [
+      failure('ended'),
+      failure('live'),
+      failure(null),
+    ]);
+    // A live run's owner still holds its container: it is not listed.
+    expect(items.map(item => item.container.envId)).toEqual(['env-ended', 'env-none']);
+    const [ended, recordless] = items;
+    expect(ended).toMatchObject({
+      kind: 'container_leaked',
+      ref: 'container-leaked:env-ended',
+      leakedBy: { runId: 'ended', workflow: 'boxed' },
+      container: { envId: 'env-ended', name: 'archon-ended' },
+      pausedAt: '2026-12-17T08:00:00.000Z',
+    });
+    if (!ended || !recordless) throw new Error('no item');
+    expect(ended.project?.name).toBe('widgets');
+    const lines = attentionItemWithoutRunLines(ended).join('\n');
+    expect(lines).toContain('Cannot connect to the Docker daemon');
+    expect(lines).toContain('archon workflow release-container --run ended');
+    expect(recordless.leakedBy).toBeNull();
+    expect(attentionItemWithoutRunLines(recordless).join('\n')).toContain(
+      'archon isolation cleanup --days 0'
+    );
   });
 });
 

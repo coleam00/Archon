@@ -655,6 +655,7 @@ export function makeApp(
       platforms: new Map<string, RunDeliveryPlatform>([...chatPlatforms, ['web', mockWebAdapter]]),
       webAdapter: mockWebAdapter,
       drainQueuedStarts: async () => ({ hostIds: [], failures: [] }),
+      triggerHostId: 'test-host',
       wakes,
       appVersion: 'test',
     }),

@@ -511,6 +511,7 @@ export async function answerElsewhere(fixture: Fixture): Promise<void> {
     const deps = {
       queue: attentionQueueSource(createWorkflowStore(), {
         findLatestByCodebaseAndWorkingPath: async () => null,
+        listActive: async () => [],
       }),
       operations: {
         answerWorkflow: notUsed,

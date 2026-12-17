@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import { LANDING_OPERATION_TEXT } from './landing-operation-text';
 
-const store = { getWorkflowRun: async () => null };
+const store = { getWorkflowRun: async () => null, listQueuedStartsOffHosts: async () => [] };
 const landing = { branch: 'feat/x', recordedAt: '2026-12-15T10:00:00.000Z', fromRun: null };
 const item = { projectKey: 'acme/widgets', key: 'issue-1' };
 const text = LANDING_OPERATION_TEXT.landingRecord.text;

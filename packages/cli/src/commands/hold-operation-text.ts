@@ -49,7 +49,7 @@ function openedLines(
     ...(result.undrainedHosts.length === 0
       ? []
       : [
-          `Work waits on host(s) ${result.undrainedHosts.join(', ')}, which no trigger file here names; each host's own drain starts it (archon trigger drain --host <host> where it runs).`,
+          `Work waits on host(s) ${result.undrainedHosts.join(', ')}, which this install does not drain; each host's own drain starts it (archon trigger drain --host <host> where it runs).`,
         ]),
     ...result.stillHeld.map(
       start =>

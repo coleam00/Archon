@@ -252,7 +252,7 @@ async function fixture(
 
   const engine = recordingEngine();
   const workflowHost = { ...createSqlWorkflowHost(), engine };
-  const host = createServerResourceStartHost(HOST_ID, workflowHost, new Map());
+  const host = createServerResourceStartHost([HOST_ID], workflowHost, new Map());
   const app = new OpenAPIHono();
   registerWebhookSourceRoutes(
     app,
@@ -320,14 +320,14 @@ afterEach(async () => {
 });
 
 describe('server resource-start host', () => {
-  test('a drain a capacity change waits on names this host, and reports its failure as a failure, not as drained', async () => {
+  test('a drain a capacity change waits on names its hosts, and reports a failed one as a failure while the next still drains', async () => {
     const sqlHost = createSqlWorkflowHost();
-    expect(await createServerResourceStartHost(HOST_ID, sqlHost, new Map()).drain()).toEqual({
+    expect(await createServerResourceStartHost([HOST_ID], sqlHost, new Map()).drain()).toEqual({
       hostIds: [HOST_ID],
       failures: [],
     });
     const broken = createServerResourceStartHost(
-      HOST_ID,
+      [HOST_ID, 'adopted-host'],
       {
         ...sqlHost,
         deps: {
@@ -336,16 +336,17 @@ describe('server resource-start host', () => {
             ...sqlHost.deps.store,
             // A damaged receipt is collected into the pass's ResourceStartDrainError, whose own
             // message is only a count: the report gives the reason inside it, as the CLI does.
-            listPendingStartBindings: async () => [
-              { document: 'receipt-1', error: new Error('receipt receipt-1 does not parse') },
-            ],
+            listPendingStartBindings: async options =>
+              options.hostId === HOST_ID
+                ? [{ document: 'receipt-1', error: new Error('receipt receipt-1 does not parse') }]
+                : sqlHost.deps.store.listPendingStartBindings(options),
           },
         },
       },
       new Map()
     );
     expect(await broken.drain()).toEqual({
-      hostIds: [],
+      hostIds: ['adopted-host'],
       failures: [{ hostId: HOST_ID, error: 'receipt receipt-1 does not parse' }],
     });
   });
@@ -394,7 +395,7 @@ describe('server resource-start host', () => {
     const engine = recordingEngine();
     let delivered = false;
     const host = createServerResourceStartHost(
-      HOST_ID,
+      [HOST_ID],
       {
         ...sqlHost,
         engine: {
@@ -1313,7 +1314,7 @@ describe('server resource-start host', () => {
     const { deliver } = await fixture(false);
     expect((await deliver('first', 'queue')).status).toBe(200);
     const host = createServerResourceStartHost(
-      HOST_ID,
+      [HOST_ID],
       {
         ...createSqlWorkflowHost(),
         engine: {
@@ -1409,7 +1410,7 @@ async function drainStartNaming(
   await sqlHost.deps.store.claimPendingWorkflowRun(blockerId);
   await sqlHost.deps.store.completeWorkflowRun(blockerId, { duration_ms: 1 });
   const engine = recordingEngine();
-  await createServerResourceStartHost(HOST_ID, { ...sqlHost, engine }, platforms).requestDrain();
+  await createServerResourceStartHost([HOST_ID], { ...sqlHost, engine }, platforms).requestDrain();
   return { id, engine };
 }
 

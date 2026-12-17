@@ -55,7 +55,7 @@ import { bundledSourcePlugins } from '@archon/adapters/sources/bundled';
 import { createServerResourceStartHost } from './services/resource-start-hosting';
 import type { QueuedStartDrain } from '@archon/core/operations/queued-start-drain';
 import { createSqlWorkflowHost } from '@archon/core/workflows/sql-host';
-import { defaultTriggerHost, type TriggerHost } from '@archon/core/workflows/trigger-host';
+import { installTriggerHost, type InstallTriggerHost } from '@archon/core/workflows/trigger-host';
 import { createWorkflowStore } from '@archon/core/workflows/store-adapter';
 import {
   startWorkflowContinuationScheduler,
@@ -219,6 +219,7 @@ export async function startServer(opts: ServerOptions = {}): Promise<void> {
     platforms: registry.workflowPlatforms,
     webAdapter: web.adapter,
     drainQueuedStarts: resourceStarts.drain,
+    triggerHostId: resourceStarts.triggerHost.hostId,
     wakes,
     appVersion,
     githubAppAuth: githubAppAuthProvider ?? undefined,
@@ -512,9 +513,9 @@ async function startChatHosting(
 
 async function createResourceStarts(platforms: RunDeliveryPlatforms): Promise<{
   webhookSources: Awaited<ReturnType<typeof loadWebhookSourcePlugins>> | undefined;
-  triggerHost: TriggerHost;
+  triggerHost: InstallTriggerHost;
   requestDrain: () => void;
-  /** Drain this server's host and say how it went: what a capacity change waits on. */
+  /** Drain this server's hosts and say how it went: what a capacity change waits on. */
   drain: () => Promise<QueuedStartDrain>;
   observeWaits: (() => void) | undefined;
 }> {
@@ -533,9 +534,15 @@ async function createResourceStarts(platforms: RunDeliveryPlatforms): Promise<{
         { bundled: bundledSourcePlugins }
       )
     : undefined;
-  // The host `pack bindings` writes for by default, so a default setup's starts run here.
-  const triggerHost = defaultTriggerHost();
-  const host = createServerResourceStartHost(triggerHost.hostId, workflowHost, platforms);
+  // The install's trigger host, which `pack bindings` writes for by default and this
+  // server's own starts record on, and the former ids it adopted, whose queued starts drain
+  // here too.
+  const triggerHost = await installTriggerHost(workflowHost.deps.store);
+  const host = createServerResourceStartHost(
+    [triggerHost.hostId, ...triggerHost.adoptedHostIds],
+    workflowHost,
+    platforms
+  );
   const requestDrain = (): void => void host.requestDrain();
   const observer =
     webhookSources &&

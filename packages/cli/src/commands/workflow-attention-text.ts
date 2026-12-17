@@ -153,11 +153,13 @@ const withoutRunHeading: Record<AttentionQueueItemWithoutRun['kind'], [string, s
   refused_start: ['refused start', 'refused'],
   preparation_lost: ['preparer gone', 'claimed'],
   unreadable_start: ['unreadable start', 'queued'],
+  undrained_start: ['undrained start', 'queued'],
   usage_limited_start: ['start held for a usage limit', 'queued'],
   // Its time is the last wake pass, not when it opened.
   no_waker: ['no waker', 'opened'],
   // It records no time: nothing records when a file stopped reading.
   unread_trigger_files: ['unread trigger files', 'opened'],
+  container_leaked: ['container left behind', 'failed to remove'],
 };
 
 /** An item's heading line, then what its run is part of, its labels, and who holds it. */

@@ -28,7 +28,7 @@ import { ConversationLockManager } from '@archon/core/utils/conversation-lock';
 import { clearConfigCache, loadConfig, toSafeConfig } from '@archon/core/config/config-loader';
 import { InvalidConfigError } from '@archon/core/config';
 import { loadGitHubAppConfig } from '@archon/core/github-auth/config';
-import { defaultTriggerHost } from '@archon/core/workflows/trigger-host';
+import { installTriggerHost } from '@archon/core/workflows/trigger-host';
 import {
   GIT_CREDENTIAL_HASH_METADATA_KEY,
   formatGitCredential,
@@ -360,11 +360,11 @@ mock.module('@archon/core/workflows/source-plugins', () => ({
 }));
 const servedTriggerHosts: string[] = [];
 mock.module('./services/resource-start-hosting', () => ({
-  createServerResourceStartHost: (hostId: string) => {
-    servedTriggerHosts.push(hostId);
+  createServerResourceStartHost: (hostIds: string[]) => {
+    servedTriggerHosts.push(...hostIds);
     return {
-      requestDrain: async () => ({ hostId }),
-      drain: async () => ({ hostIds: [hostId], failures: [] }),
+      requestDrain: async () => ({ hostIds, failures: [] }),
+      drain: async () => ({ hostIds, failures: [] }),
     };
   },
 }));
@@ -380,7 +380,10 @@ mock.module('./services/web-push', () => ({
     throw new Error('No subscription expected during boot');
   },
 }));
-const workflowHost = {} as import('@archon/core/workflows/host-store').WorkflowHost;
+// Its store holds no queued start: boot reads it only to choose the install's trigger host.
+const workflowHost = {
+  deps: { store: { listQueuedStartsOffHosts: async () => [] } },
+} as unknown as import('@archon/core/workflows/host-store').WorkflowHost;
 mock.module('@archon/core/workflows/sql-host', () => ({
   createSqlWorkflowHost: () => workflowHost,
   createSqlWorkflowOperations: () => {
@@ -1324,7 +1327,8 @@ describe('server chat plugins from the global config', () => {
 
 describe('server trigger host', () => {
   test.each([
-    { when: 'unset', pinned: undefined, served: hostname(), from: "this machine's host name" },
+    // A scratch home names no trigger host, so the file takes the host name.
+    { when: 'unset', pinned: undefined, served: hostname(), from: 'trigger-host.json' },
     { when: 'set', pinned: ' pinned-host ', served: 'pinned-host', from: 'ARCHON_TRIGGER_HOST' },
   ])('serves $served when ARCHON_TRIGGER_HOST is $when', async ({ pinned, served, from }) => {
     const saved = process.env.ARCHON_TRIGGER_HOST;
@@ -1339,9 +1343,14 @@ describe('server trigger host', () => {
       const { startServer } = await import('./index');
       await startServer({ port: 12345, skipPlatformAdapters: true });
       // The same host `pack bindings` writes for when --host is left out.
-      expect(servedTriggerHosts).toEqual([defaultTriggerHost().hostId]);
+      expect(servedTriggerHosts).toEqual([
+        (await installTriggerHost(workflowHost.deps.store)).hostId,
+      ]);
       expect(servedTriggerHosts).toEqual([served]);
-      expect(infoSpy).toHaveBeenCalledWith({ hostId: served, from }, 'resource_start_host_enabled');
+      expect(infoSpy).toHaveBeenCalledWith(
+        { hostId: served, adoptedHostIds: [], from },
+        'resource_start_host_enabled'
+      );
     } finally {
       infoSpy.mockRestore();
       serveSpy.mockRestore();

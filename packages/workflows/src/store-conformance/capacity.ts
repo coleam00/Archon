@@ -7,7 +7,8 @@ import { CONFORMANCE_CODEBASE_ID, CONFORMANCE_CONVERSATION_ID } from './fixtures
 
 /**
  * A resource's limit as the install config changes it: a slot read reports what admission
- * applies, a raise lets the next drain admit the queue, and a lower ends nothing.
+ * applies, a raise lets the next drain admit the queue, and a lower ends nothing. A request
+ * queued for the slot is listed by the host whose drain admits it.
  */
 export function describeCapacityConformance(getHarness: () => WorkflowStoreHarness): void {
   describe('resource capacity', () => {
@@ -98,6 +99,24 @@ export function describeCapacityConformance(getHarness: () => WorkflowStoreHarne
           queued: [queuedOf(late)],
         },
       ]);
+    });
+
+    test('a queued request on a host outside the given set is listed with the run it waits behind', async () => {
+      const [holder, here, elsewhere] = [start(), start(), start('queue', 'other-host')];
+      expect(await store.admitResourceStart(holder)).toMatchObject({ status: 'admitted' });
+      expect(await store.admitResourceStart(here)).toMatchObject({ status: 'queued' });
+      expect(await store.admitResourceStart(elsewhere)).toMatchObject({ status: 'queued' });
+      const listed = await store.listQueuedStartsOffHosts(['host']);
+      expect(listed).toEqual([
+        expect.objectContaining({
+          requestId: elsewhere.launch.run.id,
+          resource: 'resource',
+          hostId: 'other-host',
+          itemId: null,
+          blockerRunId: holder.launch.run.id,
+        }),
+      ]);
+      expect(await store.listQueuedStartsOffHosts(['host', 'other-host'])).toEqual([]);
     });
   });
 }
