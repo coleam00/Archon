@@ -712,7 +712,7 @@ describe('asks answered and withdrawn by ref over HTTP', () => {
     closed: {
       as: 'answered',
       answer: { decision: 'keep', text: '' },
-      act: { at: '2026-11-16T11:00:00.000Z', via: 'api', by: null, fromRun: null },
+      act: { at: '2026-11-16T11:00:00.000Z', via: 'api', by: null, byProof: null, fromRun: null },
     },
   };
   const post = (path: string, body: object) =>
@@ -846,7 +846,13 @@ describe('asks answered and withdrawn by ref over HTTP', () => {
         ...open,
         closed: {
           as: 'withdrawn',
-          act: { at: '2026-11-16T11:00:00.000Z', via: 'api', by: null, fromRun: null },
+          act: {
+            at: '2026-11-16T11:00:00.000Z',
+            via: 'api',
+            by: null,
+            byProof: null,
+            fromRun: null,
+          },
         },
       },
       settled: false,

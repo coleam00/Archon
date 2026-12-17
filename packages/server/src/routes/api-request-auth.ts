@@ -152,13 +152,14 @@ export async function operatorTokenRefusal(c: Context): Promise<Response | undef
  */
 export async function resolveRunActor(c: Context): Promise<RunActor> {
   const token = await operatorTokenOf(c);
-  if (token.kind === 'operator') return { kind: 'operator', declared: token.declared };
+  if (token.kind === 'operator')
+    return { kind: 'operator', declared: token.declared, proof: 'token' };
   if (token.kind === 'failed') return { kind: 'unresolved', error: token.error };
   if (token.kind === 'refused') return { kind: 'unidentified' };
   const lookup = await lookUpWebUser(c);
   if (lookup.kind === 'user') return { kind: 'user', userId: lookup.user.userId };
   if (lookup.kind === 'failed') return { kind: 'unresolved', error: lookup.error };
-  return { kind: installHasDistinctUsers() ? 'unidentified' : 'operator' };
+  return installHasDistinctUsers() ? { kind: 'unidentified' } : { kind: 'operator' };
 }
 
 /** The 503 of a route that needs the caller and could not look them up. */

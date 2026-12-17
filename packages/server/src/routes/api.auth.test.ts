@@ -547,7 +547,9 @@ describe('per-request auth helpers', () => {
       const c = await request();
       expect(await resolveAuthContext(c)).toBeUndefined();
       expect(await resolveWebUserId(c)).toBeUndefined();
-      expect(await resolveRunActor(c)).toEqual({ kind: enabled ? 'unidentified' : 'operator' });
+      expect(await resolveRunActor(c)).toEqual(
+        enabled ? { kind: 'unidentified' } : { kind: 'operator' }
+      );
       const result = await requireWebUser(c, 'Login to manage keys');
       expect(result).toHaveProperty('error');
       if (!('error' in result)) throw new Error('Expected authentication refusal');

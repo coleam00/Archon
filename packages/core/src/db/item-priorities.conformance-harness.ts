@@ -19,7 +19,7 @@ import {
 import type { IDatabase } from './adapters/types';
 
 const projectKey = projectKeyForCodebase({ name: 'conformance', default_cwd: '/conformance' }, '');
-const byCli = { via: 'cli', by: null, fromRun: null } as const;
+const byCli = { via: 'cli', by: null, byProof: null, fromRun: null } as const;
 
 type Harness = WorkflowStoreHarness & { db: IDatabase };
 

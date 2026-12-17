@@ -424,7 +424,8 @@ function attentionCountRows(counts: AttentionQueueCounts): [AttentionCountEntry,
         entry,
         entry.answeredBy === null
           ? '(open, or answerer not recorded)'
-          : claimHolderText(entry.answeredBy),
+          : // A count groups answers by name, not by how the name was established.
+            claimHolderText(entry.answeredBy, null),
       ]);
   }
 }

@@ -78,6 +78,7 @@ export function describeSqlItemStopScopeConformance(makeHarness: () => Promise<H
         kind,
         via: 'cli',
         by: { declared: 'maintainer' },
+        byProof: 'declared',
         fromRun: null,
       });
     // pr-1 depends on work order pr-2, whose only member pr-3 is a work order of pr-4.
@@ -158,6 +159,7 @@ export function describeSqlItemStopScopeConformance(makeHarness: () => Promise<H
         kind: 'depends_on',
         via: 'cli',
         by: { declared: 'maintainer' },
+        byProof: 'declared',
         fromRun: null,
       });
       const waiting = await completeOnItem(harness, 'review', 'blocked', 'Blocked.', 'pr-3');
@@ -209,7 +211,12 @@ export function describeSqlItemStopScopeConformance(makeHarness: () => Promise<H
         { name: 'conformance', default_cwd: '/conformance' },
         ''
       );
-      const byCli = { via: 'cli', by: { declared: 'maintainer' }, fromRun: null } as const;
+      const byCli = {
+        via: 'cli',
+        by: { declared: 'maintainer' },
+        byProof: 'declared',
+        fromRun: null,
+      } as const;
       // pr-1 once depended on pr-3, and depends on pr-2, which is done.
       const ended = await harness.store.recordItemLink({
         projectKey,
@@ -268,6 +275,7 @@ export function describeSqlItemStopScopeConformance(makeHarness: () => Promise<H
             kind,
             via: 'cli',
             by: { declared: 'maintainer' },
+            byProof: 'declared',
             fromRun: null,
           })
         ).link;
@@ -293,6 +301,7 @@ export function describeSqlItemStopScopeConformance(makeHarness: () => Promise<H
         projectKey,
         via: 'cli',
         by: { declared: 'maintainer' },
+        byProof: 'declared',
         fromRun: null,
       });
       expect(await affected(b)).toEqual([a, b].sort());

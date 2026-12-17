@@ -161,7 +161,7 @@ export async function startConfiguration(
       ...(configSource ? { declared: () => loadWorkflowRunConfigFile(configSource) } : {}),
     },
     // No one is named: the start's receipt records what caused the start.
-    async () => ({ via: 'trigger', by: null, fromRun: null })
+    async () => ({ via: 'trigger', by: null, byProof: null, fromRun: null })
   );
   await record?.();
   return { runConfig, models: overrides?.models };

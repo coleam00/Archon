@@ -278,7 +278,13 @@ test('a running run whose pause is already requested offers no Pause', async () 
     started_at: '2026-12-07T10:00:00.000Z',
     operator_pause: {
       state: 'requested',
-      requested: { at: '2026-12-07T10:05:00.000Z', by: null, via: 'web', fromRun: null },
+      requested: {
+        at: '2026-12-07T10:05:00.000Z',
+        by: null,
+        byProof: null,
+        via: 'web',
+        fromRun: null,
+      },
       pausedAt: null,
     },
   });

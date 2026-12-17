@@ -375,7 +375,7 @@ function operatorTokenRequests(host: ConformanceHost): void {
       body: JSON.stringify({ project: 'conformance', item, reason: 'Done.' }),
     });
 
-  test('an item ended with a token named factory-agent records factory-agent', async () => {
+  test('an item ended with a token named factory-agent records factory-agent, proved by the token', async () => {
     const { createOperatorToken } = await import('@archon/core/db/operator-tokens');
     const { token } = await createOperatorToken('factory-agent');
     const itemId = await failedStep('token-end');
@@ -383,6 +383,7 @@ function operatorTokenRequests(host: ConformanceHost): void {
     expect(response.status).toBe(200);
     expect(await host.store.getHoldingItemEnd(itemId)).toMatchObject({
       by: { declared: 'factory-agent' },
+      byProof: 'token',
       via: 'api',
     });
   });
@@ -406,6 +407,7 @@ function operatorTokenRequests(host: ConformanceHost): void {
     expect(response.status).toBe(200);
     expect(await host.store.getHoldingItemEnd(itemId)).toMatchObject({
       by: { declared: installOperatorId(process.env) ?? 'operator' },
+      byProof: 'declared',
     });
   });
 }

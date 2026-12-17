@@ -31,7 +31,7 @@ const input = (proof: string, label: string): WorkflowRunConfigInput => ({
   layer: { envVars: { PROOF: proof } },
   source: { kind: 'cli', label },
 });
-const act = { via: 'cli', by: null, fromRun: null } as const;
+const act = { via: 'cli', by: null, byProof: null, fromRun: null } as const;
 const place: StartItemPlace = {
   projectKey: 'p',
   key: 'issue-1',

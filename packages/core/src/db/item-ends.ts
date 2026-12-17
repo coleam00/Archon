@@ -27,7 +27,7 @@ import { askItemRef } from '@archon/workflows/attention-item-refs';
 import type { ItemAct } from '@archon/workflows/schemas/item-act';
 import { EXECUTION_CLAIM_METADATA_KEY } from '@archon/workflows/store';
 import { getDatabase, getDatabaseType, getDialect, pool } from './connection';
-import { actColumns, actRead, type ActColumns } from './item-act';
+import { ACT_COLUMNS, actColumns, actRead, type ActColumns } from './item-act';
 import { queuedItemStarts, stepRun } from './item-step';
 import type { TransactionQuery } from './resource-slots';
 import { liveRunCondition } from './workflow-run-reads';
@@ -146,9 +146,8 @@ async function insertItemEnd(
   through?: string
 ): Promise<EndRow> {
   const result = await query<EndRow>(
-    `INSERT INTO remote_agent_item_ends
-       (item_id, reason, by_declared, by_user_id, via, from_run_id, from_node_path, created_at)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+    `INSERT INTO remote_agent_item_ends (item_id, reason, ${ACT_COLUMNS})
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
      RETURNING *`,
     [input.itemId, input.reason, ...actColumns(input)]
   );
@@ -188,7 +187,14 @@ export async function recordCompletedRunEnd(
     throw new Error(`Run '${runId}' ended its item but has no item; an end belongs to an item`);
   await insertItemEnd(
     query,
-    { itemId, reason: end.reason, via: 'engine', by: null, fromRun: { runId, nodePath: end.node } },
+    {
+      itemId,
+      reason: end.reason,
+      via: 'engine',
+      by: null,
+      byProof: null,
+      fromRun: { runId, nodePath: end.node },
+    },
     runId
   );
 }

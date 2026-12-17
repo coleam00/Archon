@@ -3,6 +3,7 @@ import { describe, test, expect } from 'bun:test';
 import {
   isWorkflowWaitContext,
   readWorkflowWaitContext,
+  validateWorkflowWaitMetadata,
   pausedAttentionWait,
   pausedUsageLimitWait,
   pendingWorkflowWaitDeadline,
@@ -118,6 +119,59 @@ describe('persisted workflow continuation schemas', () => {
     expect(readWorkflowWaitContext({ ...known, futureField: true })).toEqual(known);
   });
 
+  test('reads keys a newer binary added inside an answered wait, keeping the known ones', () => {
+    const answered = {
+      owner: 'node',
+      nodeId: 'ask',
+      kind: 'attention',
+      waitingSince: timeWait.waitingSince,
+      message: 'Fix CI',
+      pauseId: 'ask-1',
+      form: 'select',
+      options: [{ id: 'retry', label: 'Retry' }],
+      recommendation: { option: 'retry', why: 'flaky' },
+      answer: { decision: 'retry', text: '' },
+      answeredVia: 'api',
+      answeredBy: { declared: 'triage-agent' },
+      answeredByProof: 'token',
+      answeredAt: timeWait.waitingSince,
+    } satisfies WorkflowWaitContext;
+    const newer = {
+      ...answered,
+      options: [{ id: 'retry', label: 'Retry', futureOptionField: true }],
+      recommendation: { option: 'retry', why: 'flaky', futureField: 1 },
+      // `{decision, text}` must not read as the `{text}` variant and lose its decision.
+      answer: { decision: 'retry', text: '', futureAnswerField: 1 },
+      answeredBy: { declared: 'triage-agent', futureAnswererField: 1 },
+    };
+    expect(readWorkflowWaitContext(newer)).toEqual(answered);
+    // Writers stay strict, so this binary never writes a nested key an older reader refuses.
+    expect(workflowWaitContextSchema.safeParse(newer).success).toBe(false);
+    expect(() => validateWorkflowWaitMetadata({ wait: newer })).toThrow();
+    // A proof value this binary does not know reads as not said, not as an unreadable wait.
+    const { answeredByProof: _proof, ...unproved } = answered;
+    expect(readWorkflowWaitContext({ ...answered, answeredByProof: 'passkey' })).toEqual(unproved);
+  });
+
+  test('records the proof beside the answerer, which keeps the shape older binaries read', () => {
+    const answered = workflowWaitContextSchema.parse({
+      owner: 'node',
+      nodeId: 'ask',
+      kind: 'attention',
+      waitingSince: timeWait.waitingSince,
+      message: 'Fix CI',
+      pauseId: 'ask-1',
+      answer: { text: 'done' },
+      answeredBy: { declared: 'triage-agent' },
+      answeredByProof: 'declared',
+    });
+    // A binary from before the proof drops the top-level key it does not know and reads the
+    // answerer, nested and strict there, with the only key it knows.
+    expect(answered.kind === 'attention' && answered.answeredBy).toStrictEqual({
+      declared: 'triage-agent',
+    });
+  });
+
   test('validates known fields and discriminators when reading future waits', () => {
     for (const invalid of [
       null,
@@ -140,15 +194,7 @@ describe('persisted workflow continuation schemas', () => {
         kind: 'attention',
         waitingSince: timeWait.waitingSince,
         message: 'Fix CI',
-        answer: { text: 'done', futureAnswerField: true },
-      },
-      {
-        owner: 'node',
-        nodeId: 'ask',
-        kind: 'attention',
-        waitingSince: timeWait.waitingSince,
-        message: 'Fix CI',
-        options: [{ id: 'retry', futureOptionField: true }],
+        answeredBy: { declared: 42 },
       },
     ]) {
       expect(readWorkflowWaitContext(invalid)).toBeUndefined();

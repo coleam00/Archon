@@ -10789,7 +10789,7 @@ export interface components {
           via: string;
           by:
             | {
-                /** @description The operator's name: the name of the operator token the request was made with, which the token proves; else the name given with `--as`; else the install operator (`ARCHON_USER_ID`, else `$USER`, else `operator`). The last two are self-declared and unchecked. It is attribution: authorization never reads it. */
+                /** @description The operator's name: the name of the operator token the request was made with; else the name given with `--as`; else the install operator (`ARCHON_USER_ID`, else `$USER`, else `operator`). Whether a token proved it is recorded beside the answerer (`attentionAnswererProofSchema`). It is attribution: authorization never reads it. */
                 declared: string;
               }
             | {
@@ -10797,6 +10797,11 @@ export interface components {
                 userId: string;
               }
             | unknown;
+          /**
+           * @description `token`: the request carried an operator token and the name is that token's name. `declared`: the name came from `--as`, or it is the install operator, and nothing checked it. Null or absent: the record does not say, as for an older record or a `userId` answerer, whom Archon resolved itself. Attribution: authorization never reads it.
+           * @enum {string|null}
+           */
+          byProof: 'token' | 'declared' | null;
           fromRun: {
             runId: string;
             nodePath: string;
@@ -10908,13 +10913,18 @@ export interface components {
           answeredVia?: string;
           answeredBy?:
             | {
-                /** @description The operator's name: the name of the operator token the request was made with, which the token proves; else the name given with `--as`; else the install operator (`ARCHON_USER_ID`, else `$USER`, else `operator`). The last two are self-declared and unchecked. It is attribution: authorization never reads it. */
+                /** @description The operator's name: the name of the operator token the request was made with; else the name given with `--as`; else the install operator (`ARCHON_USER_ID`, else `$USER`, else `operator`). Whether a token proved it is recorded beside the answerer (`attentionAnswererProofSchema`). It is attribution: authorization never reads it. */
                 declared: string;
               }
             | {
                 /** @description The Archon user Archon itself resolved the caller to: a signed-in web user or a chat platform sender. */
                 userId: string;
               };
+          /**
+           * @description `token`: the request carried an operator token and the name is that token's name. `declared`: the name came from `--as`, or it is the install operator, and nothing checked it. Null or absent: the record does not say, as for an older record or a `userId` answerer, whom Archon resolved itself. Attribution: authorization never reads it.
+           * @enum {string}
+           */
+          answeredByProof?: 'token' | 'declared';
           /** Format: date-time */
           answeredAt?: string;
           labels?: {
@@ -11121,13 +11131,18 @@ export interface components {
           answeredVia?: string;
           answeredBy?:
             | {
-                /** @description The operator's name: the name of the operator token the request was made with, which the token proves; else the name given with `--as`; else the install operator (`ARCHON_USER_ID`, else `$USER`, else `operator`). The last two are self-declared and unchecked. It is attribution: authorization never reads it. */
+                /** @description The operator's name: the name of the operator token the request was made with; else the name given with `--as`; else the install operator (`ARCHON_USER_ID`, else `$USER`, else `operator`). Whether a token proved it is recorded beside the answerer (`attentionAnswererProofSchema`). It is attribution: authorization never reads it. */
                 declared: string;
               }
             | {
                 /** @description The Archon user Archon itself resolved the caller to: a signed-in web user or a chat platform sender. */
                 userId: string;
               };
+          /**
+           * @description `token`: the request carried an operator token and the name is that token's name. `declared`: the name came from `--as`, or it is the install operator, and nothing checked it. Null or absent: the record does not say, as for an older record or a `userId` answerer, whom Archon resolved itself. Attribution: authorization never reads it.
+           * @enum {string}
+           */
+          answeredByProof?: 'token' | 'declared';
           /** Format: date-time */
           answeredAt?: string;
           labels?: {
@@ -11296,7 +11311,7 @@ export interface components {
     AttentionClaim: {
       by:
         | {
-            /** @description The operator's name: the name of the operator token the request was made with, which the token proves; else the name given with `--as`; else the install operator (`ARCHON_USER_ID`, else `$USER`, else `operator`). The last two are self-declared and unchecked. It is attribution: authorization never reads it. */
+            /** @description The operator's name: the name of the operator token the request was made with; else the name given with `--as`; else the install operator (`ARCHON_USER_ID`, else `$USER`, else `operator`). Whether a token proved it is recorded beside the answerer (`attentionAnswererProofSchema`). It is attribution: authorization never reads it. */
             declared: string;
           }
         | {
@@ -11304,6 +11319,11 @@ export interface components {
             userId: string;
           }
         | unknown;
+      /**
+       * @description `token`: the request carried an operator token and the name is that token's name. `declared`: the name came from `--as`, or it is the install operator, and nothing checked it. Null or absent: the record does not say, as for an older record or a `userId` answerer, whom Archon resolved itself. Attribution: authorization never reads it.
+       * @enum {string|null}
+       */
+      byProof: 'token' | 'declared' | null;
       /** Format: date-time */
       leaseEnds: string;
     };
@@ -15160,7 +15180,7 @@ export interface components {
           via: string;
           by:
             | {
-                /** @description The operator's name: the name of the operator token the request was made with, which the token proves; else the name given with `--as`; else the install operator (`ARCHON_USER_ID`, else `$USER`, else `operator`). The last two are self-declared and unchecked. It is attribution: authorization never reads it. */
+                /** @description The operator's name: the name of the operator token the request was made with; else the name given with `--as`; else the install operator (`ARCHON_USER_ID`, else `$USER`, else `operator`). Whether a token proved it is recorded beside the answerer (`attentionAnswererProofSchema`). It is attribution: authorization never reads it. */
                 declared: string;
               }
             | {
@@ -15168,6 +15188,11 @@ export interface components {
                 userId: string;
               }
             | unknown;
+          /**
+           * @description `token`: the request carried an operator token and the name is that token's name. `declared`: the name came from `--as`, or it is the install operator, and nothing checked it. Null or absent: the record does not say, as for an older record or a `userId` answerer, whom Archon resolved itself. Attribution: authorization never reads it.
+           * @enum {string|null}
+           */
+          byProof: 'token' | 'declared' | null;
           fromRun: {
             runId: string;
             nodePath: string;
@@ -15472,7 +15497,7 @@ export interface components {
         via: string;
         by:
           | {
-              /** @description The operator's name: the name of the operator token the request was made with, which the token proves; else the name given with `--as`; else the install operator (`ARCHON_USER_ID`, else `$USER`, else `operator`). The last two are self-declared and unchecked. It is attribution: authorization never reads it. */
+              /** @description The operator's name: the name of the operator token the request was made with; else the name given with `--as`; else the install operator (`ARCHON_USER_ID`, else `$USER`, else `operator`). Whether a token proved it is recorded beside the answerer (`attentionAnswererProofSchema`). It is attribution: authorization never reads it. */
               declared: string;
             }
           | {
@@ -15480,6 +15505,11 @@ export interface components {
               userId: string;
             }
           | unknown;
+        /**
+         * @description `token`: the request carried an operator token and the name is that token's name. `declared`: the name came from `--as`, or it is the install operator, and nothing checked it. Null or absent: the record does not say, as for an older record or a `userId` answerer, whom Archon resolved itself. Attribution: authorization never reads it.
+         * @enum {string|null}
+         */
+        byProof: 'token' | 'declared' | null;
         fromRun: {
           runId: string;
           nodePath: string;
@@ -15575,7 +15605,7 @@ export interface components {
         via: string;
         by:
           | {
-              /** @description The operator's name: the name of the operator token the request was made with, which the token proves; else the name given with `--as`; else the install operator (`ARCHON_USER_ID`, else `$USER`, else `operator`). The last two are self-declared and unchecked. It is attribution: authorization never reads it. */
+              /** @description The operator's name: the name of the operator token the request was made with; else the name given with `--as`; else the install operator (`ARCHON_USER_ID`, else `$USER`, else `operator`). Whether a token proved it is recorded beside the answerer (`attentionAnswererProofSchema`). It is attribution: authorization never reads it. */
               declared: string;
             }
           | {
@@ -15583,6 +15613,11 @@ export interface components {
               userId: string;
             }
           | unknown;
+        /**
+         * @description `token`: the request carried an operator token and the name is that token's name. `declared`: the name came from `--as`, or it is the install operator, and nothing checked it. Null or absent: the record does not say, as for an older record or a `userId` answerer, whom Archon resolved itself. Attribution: authorization never reads it.
+         * @enum {string|null}
+         */
+        byProof: 'token' | 'declared' | null;
         fromRun: {
           runId: string;
           nodePath: string;
@@ -15593,7 +15628,7 @@ export interface components {
           via: string;
           by:
             | {
-                /** @description The operator's name: the name of the operator token the request was made with, which the token proves; else the name given with `--as`; else the install operator (`ARCHON_USER_ID`, else `$USER`, else `operator`). The last two are self-declared and unchecked. It is attribution: authorization never reads it. */
+                /** @description The operator's name: the name of the operator token the request was made with; else the name given with `--as`; else the install operator (`ARCHON_USER_ID`, else `$USER`, else `operator`). Whether a token proved it is recorded beside the answerer (`attentionAnswererProofSchema`). It is attribution: authorization never reads it. */
                 declared: string;
               }
             | {
@@ -15601,6 +15636,11 @@ export interface components {
                 userId: string;
               }
             | unknown;
+          /**
+           * @description `token`: the request carried an operator token and the name is that token's name. `declared`: the name came from `--as`, or it is the install operator, and nothing checked it. Null or absent: the record does not say, as for an older record or a `userId` answerer, whom Archon resolved itself. Attribution: authorization never reads it.
+           * @enum {string|null}
+           */
+          byProof: 'token' | 'declared' | null;
           fromRun: {
             runId: string;
             nodePath: string;
@@ -15674,7 +15714,7 @@ export interface components {
         via: string;
         by:
           | {
-              /** @description The operator's name: the name of the operator token the request was made with, which the token proves; else the name given with `--as`; else the install operator (`ARCHON_USER_ID`, else `$USER`, else `operator`). The last two are self-declared and unchecked. It is attribution: authorization never reads it. */
+              /** @description The operator's name: the name of the operator token the request was made with; else the name given with `--as`; else the install operator (`ARCHON_USER_ID`, else `$USER`, else `operator`). Whether a token proved it is recorded beside the answerer (`attentionAnswererProofSchema`). It is attribution: authorization never reads it. */
               declared: string;
             }
           | {
@@ -15682,6 +15722,11 @@ export interface components {
               userId: string;
             }
           | unknown;
+        /**
+         * @description `token`: the request carried an operator token and the name is that token's name. `declared`: the name came from `--as`, or it is the install operator, and nothing checked it. Null or absent: the record does not say, as for an older record or a `userId` answerer, whom Archon resolved itself. Attribution: authorization never reads it.
+         * @enum {string|null}
+         */
+        byProof: 'token' | 'declared' | null;
         fromRun: {
           runId: string;
           nodePath: string;
@@ -15692,7 +15737,7 @@ export interface components {
           via: string;
           by:
             | {
-                /** @description The operator's name: the name of the operator token the request was made with, which the token proves; else the name given with `--as`; else the install operator (`ARCHON_USER_ID`, else `$USER`, else `operator`). The last two are self-declared and unchecked. It is attribution: authorization never reads it. */
+                /** @description The operator's name: the name of the operator token the request was made with; else the name given with `--as`; else the install operator (`ARCHON_USER_ID`, else `$USER`, else `operator`). Whether a token proved it is recorded beside the answerer (`attentionAnswererProofSchema`). It is attribution: authorization never reads it. */
                 declared: string;
               }
             | {
@@ -15700,6 +15745,11 @@ export interface components {
                 userId: string;
               }
             | unknown;
+          /**
+           * @description `token`: the request carried an operator token and the name is that token's name. `declared`: the name came from `--as`, or it is the install operator, and nothing checked it. Null or absent: the record does not say, as for an older record or a `userId` answerer, whom Archon resolved itself. Attribution: authorization never reads it.
+           * @enum {string|null}
+           */
+          byProof: 'token' | 'declared' | null;
           fromRun: {
             runId: string;
             nodePath: string;
@@ -15852,7 +15902,7 @@ export interface components {
         via: string;
         by:
           | {
-              /** @description The operator's name: the name of the operator token the request was made with, which the token proves; else the name given with `--as`; else the install operator (`ARCHON_USER_ID`, else `$USER`, else `operator`). The last two are self-declared and unchecked. It is attribution: authorization never reads it. */
+              /** @description The operator's name: the name of the operator token the request was made with; else the name given with `--as`; else the install operator (`ARCHON_USER_ID`, else `$USER`, else `operator`). Whether a token proved it is recorded beside the answerer (`attentionAnswererProofSchema`). It is attribution: authorization never reads it. */
               declared: string;
             }
           | {
@@ -15860,6 +15910,11 @@ export interface components {
               userId: string;
             }
           | unknown;
+        /**
+         * @description `token`: the request carried an operator token and the name is that token's name. `declared`: the name came from `--as`, or it is the install operator, and nothing checked it. Null or absent: the record does not say, as for an older record or a `userId` answerer, whom Archon resolved itself. Attribution: authorization never reads it.
+         * @enum {string|null}
+         */
+        byProof: 'token' | 'declared' | null;
         fromRun: {
           runId: string;
           nodePath: string;
@@ -15870,7 +15925,7 @@ export interface components {
           via: string;
           by:
             | {
-                /** @description The operator's name: the name of the operator token the request was made with, which the token proves; else the name given with `--as`; else the install operator (`ARCHON_USER_ID`, else `$USER`, else `operator`). The last two are self-declared and unchecked. It is attribution: authorization never reads it. */
+                /** @description The operator's name: the name of the operator token the request was made with; else the name given with `--as`; else the install operator (`ARCHON_USER_ID`, else `$USER`, else `operator`). Whether a token proved it is recorded beside the answerer (`attentionAnswererProofSchema`). It is attribution: authorization never reads it. */
                 declared: string;
               }
             | {
@@ -15878,6 +15933,11 @@ export interface components {
                 userId: string;
               }
             | unknown;
+          /**
+           * @description `token`: the request carried an operator token and the name is that token's name. `declared`: the name came from `--as`, or it is the install operator, and nothing checked it. Null or absent: the record does not say, as for an older record or a `userId` answerer, whom Archon resolved itself. Attribution: authorization never reads it.
+           * @enum {string|null}
+           */
+          byProof: 'token' | 'declared' | null;
           fromRun: {
             runId: string;
             nodePath: string;
@@ -15949,7 +16009,7 @@ export interface components {
         via: string;
         by:
           | {
-              /** @description The operator's name: the name of the operator token the request was made with, which the token proves; else the name given with `--as`; else the install operator (`ARCHON_USER_ID`, else `$USER`, else `operator`). The last two are self-declared and unchecked. It is attribution: authorization never reads it. */
+              /** @description The operator's name: the name of the operator token the request was made with; else the name given with `--as`; else the install operator (`ARCHON_USER_ID`, else `$USER`, else `operator`). Whether a token proved it is recorded beside the answerer (`attentionAnswererProofSchema`). It is attribution: authorization never reads it. */
               declared: string;
             }
           | {
@@ -15957,6 +16017,11 @@ export interface components {
               userId: string;
             }
           | unknown;
+        /**
+         * @description `token`: the request carried an operator token and the name is that token's name. `declared`: the name came from `--as`, or it is the install operator, and nothing checked it. Null or absent: the record does not say, as for an older record or a `userId` answerer, whom Archon resolved itself. Attribution: authorization never reads it.
+         * @enum {string|null}
+         */
+        byProof: 'token' | 'declared' | null;
         fromRun: {
           runId: string;
           nodePath: string;
@@ -15967,7 +16032,7 @@ export interface components {
           via: string;
           by:
             | {
-                /** @description The operator's name: the name of the operator token the request was made with, which the token proves; else the name given with `--as`; else the install operator (`ARCHON_USER_ID`, else `$USER`, else `operator`). The last two are self-declared and unchecked. It is attribution: authorization never reads it. */
+                /** @description The operator's name: the name of the operator token the request was made with; else the name given with `--as`; else the install operator (`ARCHON_USER_ID`, else `$USER`, else `operator`). Whether a token proved it is recorded beside the answerer (`attentionAnswererProofSchema`). It is attribution: authorization never reads it. */
                 declared: string;
               }
             | {
@@ -15975,6 +16040,11 @@ export interface components {
                 userId: string;
               }
             | unknown;
+          /**
+           * @description `token`: the request carried an operator token and the name is that token's name. `declared`: the name came from `--as`, or it is the install operator, and nothing checked it. Null or absent: the record does not say, as for an older record or a `userId` answerer, whom Archon resolved itself. Attribution: authorization never reads it.
+           * @enum {string|null}
+           */
+          byProof: 'token' | 'declared' | null;
           fromRun: {
             runId: string;
             nodePath: string;
@@ -17633,7 +17703,7 @@ export interface components {
             via: string;
             by:
               | {
-                  /** @description The operator's name: the name of the operator token the request was made with, which the token proves; else the name given with `--as`; else the install operator (`ARCHON_USER_ID`, else `$USER`, else `operator`). The last two are self-declared and unchecked. It is attribution: authorization never reads it. */
+                  /** @description The operator's name: the name of the operator token the request was made with; else the name given with `--as`; else the install operator (`ARCHON_USER_ID`, else `$USER`, else `operator`). Whether a token proved it is recorded beside the answerer (`attentionAnswererProofSchema`). It is attribution: authorization never reads it. */
                   declared: string;
                 }
               | {
@@ -17641,6 +17711,11 @@ export interface components {
                   userId: string;
                 }
               | unknown;
+            /**
+             * @description `token`: the request carried an operator token and the name is that token's name. `declared`: the name came from `--as`, or it is the install operator, and nothing checked it. Null or absent: the record does not say, as for an older record or a `userId` answerer, whom Archon resolved itself. Attribution: authorization never reads it.
+             * @enum {string|null}
+             */
+            byProof: 'token' | 'declared' | null;
             fromRun: {
               runId: string;
               nodePath: string;
@@ -17816,6 +17891,7 @@ export interface components {
             via: string | null;
             answer:
               | {
+                  decisions: string[];
                   text: string;
                 }
               | {
@@ -17823,13 +17899,12 @@ export interface components {
                   text: string;
                 }
               | {
-                  decisions: string[];
                   text: string;
                 }
               | unknown;
             by:
               | {
-                  /** @description The operator's name: the name of the operator token the request was made with, which the token proves; else the name given with `--as`; else the install operator (`ARCHON_USER_ID`, else `$USER`, else `operator`). The last two are self-declared and unchecked. It is attribution: authorization never reads it. */
+                  /** @description The operator's name: the name of the operator token the request was made with; else the name given with `--as`; else the install operator (`ARCHON_USER_ID`, else `$USER`, else `operator`). Whether a token proved it is recorded beside the answerer (`attentionAnswererProofSchema`). It is attribution: authorization never reads it. */
                   declared: string;
                 }
               | {
@@ -17837,6 +17912,11 @@ export interface components {
                   userId: string;
                 }
               | unknown;
+            /**
+             * @description `token`: the request carried an operator token and the name is that token's name. `declared`: the name came from `--as`, or it is the install operator, and nothing checked it. Null or absent: the record does not say, as for an older record or a `userId` answerer, whom Archon resolved itself. Attribution: authorization never reads it.
+             * @enum {string|null}
+             */
+            byProof: 'token' | 'declared' | null;
             fromRun: {
               runId: string;
               nodePath: string;
@@ -17863,7 +17943,7 @@ export interface components {
             via: string;
             by:
               | {
-                  /** @description The operator's name: the name of the operator token the request was made with, which the token proves; else the name given with `--as`; else the install operator (`ARCHON_USER_ID`, else `$USER`, else `operator`). The last two are self-declared and unchecked. It is attribution: authorization never reads it. */
+                  /** @description The operator's name: the name of the operator token the request was made with; else the name given with `--as`; else the install operator (`ARCHON_USER_ID`, else `$USER`, else `operator`). Whether a token proved it is recorded beside the answerer (`attentionAnswererProofSchema`). It is attribution: authorization never reads it. */
                   declared: string;
                 }
               | {
@@ -17871,6 +17951,11 @@ export interface components {
                   userId: string;
                 }
               | unknown;
+            /**
+             * @description `token`: the request carried an operator token and the name is that token's name. `declared`: the name came from `--as`, or it is the install operator, and nothing checked it. Null or absent: the record does not say, as for an older record or a `userId` answerer, whom Archon resolved itself. Attribution: authorization never reads it.
+             * @enum {string|null}
+             */
+            byProof: 'token' | 'declared' | null;
             fromRun: {
               runId: string;
               nodePath: string;
@@ -17881,7 +17966,7 @@ export interface components {
               via: string;
               by:
                 | {
-                    /** @description The operator's name: the name of the operator token the request was made with, which the token proves; else the name given with `--as`; else the install operator (`ARCHON_USER_ID`, else `$USER`, else `operator`). The last two are self-declared and unchecked. It is attribution: authorization never reads it. */
+                    /** @description The operator's name: the name of the operator token the request was made with; else the name given with `--as`; else the install operator (`ARCHON_USER_ID`, else `$USER`, else `operator`). Whether a token proved it is recorded beside the answerer (`attentionAnswererProofSchema`). It is attribution: authorization never reads it. */
                     declared: string;
                   }
                 | {
@@ -17889,6 +17974,11 @@ export interface components {
                     userId: string;
                   }
                 | unknown;
+              /**
+               * @description `token`: the request carried an operator token and the name is that token's name. `declared`: the name came from `--as`, or it is the install operator, and nothing checked it. Null or absent: the record does not say, as for an older record or a `userId` answerer, whom Archon resolved itself. Attribution: authorization never reads it.
+               * @enum {string|null}
+               */
+              byProof: 'token' | 'declared' | null;
               fromRun: {
                 runId: string;
                 nodePath: string;
@@ -17907,6 +17997,7 @@ export interface components {
             question: string;
             answer:
               | {
+                  decisions: string[];
                   text: string;
                 }
               | {
@@ -17914,7 +18005,6 @@ export interface components {
                   text: string;
                 }
               | {
-                  decisions: string[];
                   text: string;
                 }
               | unknown;
@@ -17925,7 +18015,7 @@ export interface components {
             withdrawn: boolean;
             by:
               | {
-                  /** @description The operator's name: the name of the operator token the request was made with, which the token proves; else the name given with `--as`; else the install operator (`ARCHON_USER_ID`, else `$USER`, else `operator`). The last two are self-declared and unchecked. It is attribution: authorization never reads it. */
+                  /** @description The operator's name: the name of the operator token the request was made with; else the name given with `--as`; else the install operator (`ARCHON_USER_ID`, else `$USER`, else `operator`). Whether a token proved it is recorded beside the answerer (`attentionAnswererProofSchema`). It is attribution: authorization never reads it. */
                   declared: string;
                 }
               | {
@@ -17933,6 +18023,11 @@ export interface components {
                   userId: string;
                 }
               | unknown;
+            /**
+             * @description `token`: the request carried an operator token and the name is that token's name. `declared`: the name came from `--as`, or it is the install operator, and nothing checked it. Null or absent: the record does not say, as for an older record or a `userId` answerer, whom Archon resolved itself. Attribution: authorization never reads it.
+             * @enum {string|null}
+             */
+            byProof: 'token' | 'declared' | null;
             fromRun: {
               runId: string;
               nodePath: string;
@@ -17967,7 +18062,7 @@ export interface components {
         via: string;
         by:
           | {
-              /** @description The operator's name: the name of the operator token the request was made with, which the token proves; else the name given with `--as`; else the install operator (`ARCHON_USER_ID`, else `$USER`, else `operator`). The last two are self-declared and unchecked. It is attribution: authorization never reads it. */
+              /** @description The operator's name: the name of the operator token the request was made with; else the name given with `--as`; else the install operator (`ARCHON_USER_ID`, else `$USER`, else `operator`). Whether a token proved it is recorded beside the answerer (`attentionAnswererProofSchema`). It is attribution: authorization never reads it. */
               declared: string;
             }
           | {
@@ -17975,6 +18070,11 @@ export interface components {
               userId: string;
             }
           | unknown;
+        /**
+         * @description `token`: the request carried an operator token and the name is that token's name. `declared`: the name came from `--as`, or it is the install operator, and nothing checked it. Null or absent: the record does not say, as for an older record or a `userId` answerer, whom Archon resolved itself. Attribution: authorization never reads it.
+         * @enum {string|null}
+         */
+        byProof: 'token' | 'declared' | null;
         fromRun: {
           runId: string;
           nodePath: string;
@@ -17985,7 +18085,7 @@ export interface components {
           via: string;
           by:
             | {
-                /** @description The operator's name: the name of the operator token the request was made with, which the token proves; else the name given with `--as`; else the install operator (`ARCHON_USER_ID`, else `$USER`, else `operator`). The last two are self-declared and unchecked. It is attribution: authorization never reads it. */
+                /** @description The operator's name: the name of the operator token the request was made with; else the name given with `--as`; else the install operator (`ARCHON_USER_ID`, else `$USER`, else `operator`). Whether a token proved it is recorded beside the answerer (`attentionAnswererProofSchema`). It is attribution: authorization never reads it. */
                 declared: string;
               }
             | {
@@ -17993,6 +18093,11 @@ export interface components {
                 userId: string;
               }
             | unknown;
+          /**
+           * @description `token`: the request carried an operator token and the name is that token's name. `declared`: the name came from `--as`, or it is the install operator, and nothing checked it. Null or absent: the record does not say, as for an older record or a `userId` answerer, whom Archon resolved itself. Attribution: authorization never reads it.
+           * @enum {string|null}
+           */
+          byProof: 'token' | 'declared' | null;
           fromRun: {
             runId: string;
             nodePath: string;
@@ -18042,7 +18147,7 @@ export interface components {
         via: string;
         by:
           | {
-              /** @description The operator's name: the name of the operator token the request was made with, which the token proves; else the name given with `--as`; else the install operator (`ARCHON_USER_ID`, else `$USER`, else `operator`). The last two are self-declared and unchecked. It is attribution: authorization never reads it. */
+              /** @description The operator's name: the name of the operator token the request was made with; else the name given with `--as`; else the install operator (`ARCHON_USER_ID`, else `$USER`, else `operator`). Whether a token proved it is recorded beside the answerer (`attentionAnswererProofSchema`). It is attribution: authorization never reads it. */
               declared: string;
             }
           | {
@@ -18050,6 +18155,11 @@ export interface components {
               userId: string;
             }
           | unknown;
+        /**
+         * @description `token`: the request carried an operator token and the name is that token's name. `declared`: the name came from `--as`, or it is the install operator, and nothing checked it. Null or absent: the record does not say, as for an older record or a `userId` answerer, whom Archon resolved itself. Attribution: authorization never reads it.
+         * @enum {string|null}
+         */
+        byProof: 'token' | 'declared' | null;
         fromRun: {
           runId: string;
           nodePath: string;
@@ -18074,7 +18184,7 @@ export interface components {
         via: string;
         by:
           | {
-              /** @description The operator's name: the name of the operator token the request was made with, which the token proves; else the name given with `--as`; else the install operator (`ARCHON_USER_ID`, else `$USER`, else `operator`). The last two are self-declared and unchecked. It is attribution: authorization never reads it. */
+              /** @description The operator's name: the name of the operator token the request was made with; else the name given with `--as`; else the install operator (`ARCHON_USER_ID`, else `$USER`, else `operator`). Whether a token proved it is recorded beside the answerer (`attentionAnswererProofSchema`). It is attribution: authorization never reads it. */
               declared: string;
             }
           | {
@@ -18082,6 +18192,11 @@ export interface components {
               userId: string;
             }
           | unknown;
+        /**
+         * @description `token`: the request carried an operator token and the name is that token's name. `declared`: the name came from `--as`, or it is the install operator, and nothing checked it. Null or absent: the record does not say, as for an older record or a `userId` answerer, whom Archon resolved itself. Attribution: authorization never reads it.
+         * @enum {string|null}
+         */
+        byProof: 'token' | 'declared' | null;
         fromRun: {
           runId: string;
           nodePath: string;
@@ -18434,7 +18549,7 @@ export interface components {
             via: string;
             by:
               | {
-                  /** @description The operator's name: the name of the operator token the request was made with, which the token proves; else the name given with `--as`; else the install operator (`ARCHON_USER_ID`, else `$USER`, else `operator`). The last two are self-declared and unchecked. It is attribution: authorization never reads it. */
+                  /** @description The operator's name: the name of the operator token the request was made with; else the name given with `--as`; else the install operator (`ARCHON_USER_ID`, else `$USER`, else `operator`). Whether a token proved it is recorded beside the answerer (`attentionAnswererProofSchema`). It is attribution: authorization never reads it. */
                   declared: string;
                 }
               | {
@@ -18442,6 +18557,11 @@ export interface components {
                   userId: string;
                 }
               | unknown;
+            /**
+             * @description `token`: the request carried an operator token and the name is that token's name. `declared`: the name came from `--as`, or it is the install operator, and nothing checked it. Null or absent: the record does not say, as for an older record or a `userId` answerer, whom Archon resolved itself. Attribution: authorization never reads it.
+             * @enum {string|null}
+             */
+            byProof: 'token' | 'declared' | null;
             fromRun: {
               runId: string;
               nodePath: string;
@@ -18617,6 +18737,7 @@ export interface components {
             via: string | null;
             answer:
               | {
+                  decisions: string[];
                   text: string;
                 }
               | {
@@ -18624,13 +18745,12 @@ export interface components {
                   text: string;
                 }
               | {
-                  decisions: string[];
                   text: string;
                 }
               | unknown;
             by:
               | {
-                  /** @description The operator's name: the name of the operator token the request was made with, which the token proves; else the name given with `--as`; else the install operator (`ARCHON_USER_ID`, else `$USER`, else `operator`). The last two are self-declared and unchecked. It is attribution: authorization never reads it. */
+                  /** @description The operator's name: the name of the operator token the request was made with; else the name given with `--as`; else the install operator (`ARCHON_USER_ID`, else `$USER`, else `operator`). Whether a token proved it is recorded beside the answerer (`attentionAnswererProofSchema`). It is attribution: authorization never reads it. */
                   declared: string;
                 }
               | {
@@ -18638,6 +18758,11 @@ export interface components {
                   userId: string;
                 }
               | unknown;
+            /**
+             * @description `token`: the request carried an operator token and the name is that token's name. `declared`: the name came from `--as`, or it is the install operator, and nothing checked it. Null or absent: the record does not say, as for an older record or a `userId` answerer, whom Archon resolved itself. Attribution: authorization never reads it.
+             * @enum {string|null}
+             */
+            byProof: 'token' | 'declared' | null;
             fromRun: {
               runId: string;
               nodePath: string;
@@ -18664,7 +18789,7 @@ export interface components {
             via: string;
             by:
               | {
-                  /** @description The operator's name: the name of the operator token the request was made with, which the token proves; else the name given with `--as`; else the install operator (`ARCHON_USER_ID`, else `$USER`, else `operator`). The last two are self-declared and unchecked. It is attribution: authorization never reads it. */
+                  /** @description The operator's name: the name of the operator token the request was made with; else the name given with `--as`; else the install operator (`ARCHON_USER_ID`, else `$USER`, else `operator`). Whether a token proved it is recorded beside the answerer (`attentionAnswererProofSchema`). It is attribution: authorization never reads it. */
                   declared: string;
                 }
               | {
@@ -18672,6 +18797,11 @@ export interface components {
                   userId: string;
                 }
               | unknown;
+            /**
+             * @description `token`: the request carried an operator token and the name is that token's name. `declared`: the name came from `--as`, or it is the install operator, and nothing checked it. Null or absent: the record does not say, as for an older record or a `userId` answerer, whom Archon resolved itself. Attribution: authorization never reads it.
+             * @enum {string|null}
+             */
+            byProof: 'token' | 'declared' | null;
             fromRun: {
               runId: string;
               nodePath: string;
@@ -18682,7 +18812,7 @@ export interface components {
               via: string;
               by:
                 | {
-                    /** @description The operator's name: the name of the operator token the request was made with, which the token proves; else the name given with `--as`; else the install operator (`ARCHON_USER_ID`, else `$USER`, else `operator`). The last two are self-declared and unchecked. It is attribution: authorization never reads it. */
+                    /** @description The operator's name: the name of the operator token the request was made with; else the name given with `--as`; else the install operator (`ARCHON_USER_ID`, else `$USER`, else `operator`). Whether a token proved it is recorded beside the answerer (`attentionAnswererProofSchema`). It is attribution: authorization never reads it. */
                     declared: string;
                   }
                 | {
@@ -18690,6 +18820,11 @@ export interface components {
                     userId: string;
                   }
                 | unknown;
+              /**
+               * @description `token`: the request carried an operator token and the name is that token's name. `declared`: the name came from `--as`, or it is the install operator, and nothing checked it. Null or absent: the record does not say, as for an older record or a `userId` answerer, whom Archon resolved itself. Attribution: authorization never reads it.
+               * @enum {string|null}
+               */
+              byProof: 'token' | 'declared' | null;
               fromRun: {
                 runId: string;
                 nodePath: string;
@@ -18708,6 +18843,7 @@ export interface components {
             question: string;
             answer:
               | {
+                  decisions: string[];
                   text: string;
                 }
               | {
@@ -18715,7 +18851,6 @@ export interface components {
                   text: string;
                 }
               | {
-                  decisions: string[];
                   text: string;
                 }
               | unknown;
@@ -18726,7 +18861,7 @@ export interface components {
             withdrawn: boolean;
             by:
               | {
-                  /** @description The operator's name: the name of the operator token the request was made with, which the token proves; else the name given with `--as`; else the install operator (`ARCHON_USER_ID`, else `$USER`, else `operator`). The last two are self-declared and unchecked. It is attribution: authorization never reads it. */
+                  /** @description The operator's name: the name of the operator token the request was made with; else the name given with `--as`; else the install operator (`ARCHON_USER_ID`, else `$USER`, else `operator`). Whether a token proved it is recorded beside the answerer (`attentionAnswererProofSchema`). It is attribution: authorization never reads it. */
                   declared: string;
                 }
               | {
@@ -18734,6 +18869,11 @@ export interface components {
                   userId: string;
                 }
               | unknown;
+            /**
+             * @description `token`: the request carried an operator token and the name is that token's name. `declared`: the name came from `--as`, or it is the install operator, and nothing checked it. Null or absent: the record does not say, as for an older record or a `userId` answerer, whom Archon resolved itself. Attribution: authorization never reads it.
+             * @enum {string|null}
+             */
+            byProof: 'token' | 'declared' | null;
             fromRun: {
               runId: string;
               nodePath: string;
@@ -18768,7 +18908,7 @@ export interface components {
         via: string;
         by:
           | {
-              /** @description The operator's name: the name of the operator token the request was made with, which the token proves; else the name given with `--as`; else the install operator (`ARCHON_USER_ID`, else `$USER`, else `operator`). The last two are self-declared and unchecked. It is attribution: authorization never reads it. */
+              /** @description The operator's name: the name of the operator token the request was made with; else the name given with `--as`; else the install operator (`ARCHON_USER_ID`, else `$USER`, else `operator`). Whether a token proved it is recorded beside the answerer (`attentionAnswererProofSchema`). It is attribution: authorization never reads it. */
               declared: string;
             }
           | {
@@ -18776,6 +18916,11 @@ export interface components {
               userId: string;
             }
           | unknown;
+        /**
+         * @description `token`: the request carried an operator token and the name is that token's name. `declared`: the name came from `--as`, or it is the install operator, and nothing checked it. Null or absent: the record does not say, as for an older record or a `userId` answerer, whom Archon resolved itself. Attribution: authorization never reads it.
+         * @enum {string|null}
+         */
+        byProof: 'token' | 'declared' | null;
         fromRun: {
           runId: string;
           nodePath: string;
@@ -18786,7 +18931,7 @@ export interface components {
           via: string;
           by:
             | {
-                /** @description The operator's name: the name of the operator token the request was made with, which the token proves; else the name given with `--as`; else the install operator (`ARCHON_USER_ID`, else `$USER`, else `operator`). The last two are self-declared and unchecked. It is attribution: authorization never reads it. */
+                /** @description The operator's name: the name of the operator token the request was made with; else the name given with `--as`; else the install operator (`ARCHON_USER_ID`, else `$USER`, else `operator`). Whether a token proved it is recorded beside the answerer (`attentionAnswererProofSchema`). It is attribution: authorization never reads it. */
                 declared: string;
               }
             | {
@@ -18794,6 +18939,11 @@ export interface components {
                 userId: string;
               }
             | unknown;
+          /**
+           * @description `token`: the request carried an operator token and the name is that token's name. `declared`: the name came from `--as`, or it is the install operator, and nothing checked it. Null or absent: the record does not say, as for an older record or a `userId` answerer, whom Archon resolved itself. Attribution: authorization never reads it.
+           * @enum {string|null}
+           */
+          byProof: 'token' | 'declared' | null;
           fromRun: {
             runId: string;
             nodePath: string;
@@ -18843,7 +18993,7 @@ export interface components {
         via: string;
         by:
           | {
-              /** @description The operator's name: the name of the operator token the request was made with, which the token proves; else the name given with `--as`; else the install operator (`ARCHON_USER_ID`, else `$USER`, else `operator`). The last two are self-declared and unchecked. It is attribution: authorization never reads it. */
+              /** @description The operator's name: the name of the operator token the request was made with; else the name given with `--as`; else the install operator (`ARCHON_USER_ID`, else `$USER`, else `operator`). Whether a token proved it is recorded beside the answerer (`attentionAnswererProofSchema`). It is attribution: authorization never reads it. */
               declared: string;
             }
           | {
@@ -18851,6 +19001,11 @@ export interface components {
               userId: string;
             }
           | unknown;
+        /**
+         * @description `token`: the request carried an operator token and the name is that token's name. `declared`: the name came from `--as`, or it is the install operator, and nothing checked it. Null or absent: the record does not say, as for an older record or a `userId` answerer, whom Archon resolved itself. Attribution: authorization never reads it.
+         * @enum {string|null}
+         */
+        byProof: 'token' | 'declared' | null;
         fromRun: {
           runId: string;
           nodePath: string;
@@ -18875,7 +19030,7 @@ export interface components {
         via: string;
         by:
           | {
-              /** @description The operator's name: the name of the operator token the request was made with, which the token proves; else the name given with `--as`; else the install operator (`ARCHON_USER_ID`, else `$USER`, else `operator`). The last two are self-declared and unchecked. It is attribution: authorization never reads it. */
+              /** @description The operator's name: the name of the operator token the request was made with; else the name given with `--as`; else the install operator (`ARCHON_USER_ID`, else `$USER`, else `operator`). Whether a token proved it is recorded beside the answerer (`attentionAnswererProofSchema`). It is attribution: authorization never reads it. */
               declared: string;
             }
           | {
@@ -18883,6 +19038,11 @@ export interface components {
               userId: string;
             }
           | unknown;
+        /**
+         * @description `token`: the request carried an operator token and the name is that token's name. `declared`: the name came from `--as`, or it is the install operator, and nothing checked it. Null or absent: the record does not say, as for an older record or a `userId` answerer, whom Archon resolved itself. Attribution: authorization never reads it.
+         * @enum {string|null}
+         */
+        byProof: 'token' | 'declared' | null;
         fromRun: {
           runId: string;
           nodePath: string;
@@ -19042,7 +19202,7 @@ export interface components {
               answeredVia: string | null;
               answeredBy:
                 | {
-                    /** @description The operator's name: the name of the operator token the request was made with, which the token proves; else the name given with `--as`; else the install operator (`ARCHON_USER_ID`, else `$USER`, else `operator`). The last two are self-declared and unchecked. It is attribution: authorization never reads it. */
+                    /** @description The operator's name: the name of the operator token the request was made with; else the name given with `--as`; else the install operator (`ARCHON_USER_ID`, else `$USER`, else `operator`). Whether a token proved it is recorded beside the answerer (`attentionAnswererProofSchema`). It is attribution: authorization never reads it. */
                     declared: string;
                   }
                 | {
@@ -19050,6 +19210,11 @@ export interface components {
                     userId: string;
                   }
                 | unknown;
+              /**
+               * @description `token`: the request carried an operator token and the name is that token's name. `declared`: the name came from `--as`, or it is the install operator, and nothing checked it. Null or absent: the record does not say, as for an older record or a `userId` answerer, whom Archon resolved itself. Attribution: authorization never reads it.
+               * @enum {string|null}
+               */
+              answeredByProof: 'token' | 'declared' | null;
               answeredFromRun: {
                 runId: string;
                 nodePath: string;
@@ -19374,7 +19539,7 @@ export interface components {
           via: string;
           by:
             | {
-                /** @description The operator's name: the name of the operator token the request was made with, which the token proves; else the name given with `--as`; else the install operator (`ARCHON_USER_ID`, else `$USER`, else `operator`). The last two are self-declared and unchecked. It is attribution: authorization never reads it. */
+                /** @description The operator's name: the name of the operator token the request was made with; else the name given with `--as`; else the install operator (`ARCHON_USER_ID`, else `$USER`, else `operator`). Whether a token proved it is recorded beside the answerer (`attentionAnswererProofSchema`). It is attribution: authorization never reads it. */
                 declared: string;
               }
             | {
@@ -19382,6 +19547,11 @@ export interface components {
                 userId: string;
               }
             | unknown;
+          /**
+           * @description `token`: the request carried an operator token and the name is that token's name. `declared`: the name came from `--as`, or it is the install operator, and nothing checked it. Null or absent: the record does not say, as for an older record or a `userId` answerer, whom Archon resolved itself. Attribution: authorization never reads it.
+           * @enum {string|null}
+           */
+          byProof: 'token' | 'declared' | null;
           fromRun: {
             runId: string;
             nodePath: string;

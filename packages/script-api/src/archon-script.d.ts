@@ -2643,6 +2643,7 @@ declare module 'archon:script' {
           } | {
             readonly userId: string;
           } | null;
+          readonly byProof: 'token' | 'declared' | null;
           readonly fromRun: {
             readonly runId: string;
             readonly nodePath: string;
@@ -2846,6 +2847,7 @@ declare module 'archon:script' {
         } | {
           readonly userId: string;
         } | null;
+        readonly byProof: 'token' | 'declared' | null;
         readonly leaseEnds: string;
       };
     } | {
@@ -3443,12 +3445,12 @@ declare module 'archon:script' {
       readonly at: string;
       readonly via: string | null;
       readonly answer: {
+        readonly decisions: ReadonlyArray<string>;
         readonly text: string;
       } | {
         readonly decision: string;
         readonly text: string;
       } | {
-        readonly decisions: ReadonlyArray<string>;
         readonly text: string;
       } | null;
       readonly by: {
@@ -3456,6 +3458,7 @@ declare module 'archon:script' {
       } | {
         readonly userId: string;
       } | null;
+      readonly byProof: 'token' | 'declared' | null;
       readonly fromRun: {
         readonly runId: string;
         readonly nodePath: string;
@@ -3480,6 +3483,7 @@ declare module 'archon:script' {
       } | {
         readonly userId: string;
       } | null;
+      readonly byProof: 'token' | 'declared' | null;
       readonly fromRun: {
         readonly runId: string;
         readonly nodePath: string;
@@ -3492,6 +3496,7 @@ declare module 'archon:script' {
         } | {
           readonly userId: string;
         } | null;
+        readonly byProof: 'token' | 'declared' | null;
         readonly fromRun: {
           readonly runId: string;
           readonly nodePath: string;
@@ -3507,12 +3512,12 @@ declare module 'archon:script' {
       readonly ref: string;
       readonly question: string;
       readonly answer: {
+        readonly decisions: ReadonlyArray<string>;
         readonly text: string;
       } | {
         readonly decision: string;
         readonly text: string;
       } | {
-        readonly decisions: ReadonlyArray<string>;
         readonly text: string;
       } | null;
       readonly chosen: {
@@ -3525,6 +3530,7 @@ declare module 'archon:script' {
       } | {
         readonly userId: string;
       } | null;
+      readonly byProof: 'token' | 'declared' | null;
       readonly fromRun: {
         readonly runId: string;
         readonly nodePath: string;
@@ -3556,6 +3562,7 @@ declare module 'archon:script' {
       } | {
         readonly userId: string;
       } | null;
+      readonly byProof: 'token' | 'declared' | null;
       readonly fromRun: {
         readonly runId: string;
         readonly nodePath: string;
@@ -3568,6 +3575,7 @@ declare module 'archon:script' {
         } | {
           readonly userId: string;
         } | null;
+        readonly byProof: 'token' | 'declared' | null;
         readonly fromRun: {
           readonly runId: string;
           readonly nodePath: string;
@@ -3612,6 +3620,7 @@ declare module 'archon:script' {
       } | {
         readonly userId: string;
       } | null;
+      readonly byProof: 'token' | 'declared' | null;
       readonly fromRun: {
         readonly runId: string;
         readonly nodePath: string;
@@ -3637,6 +3646,7 @@ declare module 'archon:script' {
       } | {
         readonly userId: string;
       } | null;
+      readonly byProof: 'token' | 'declared' | null;
       readonly fromRun: {
         readonly runId: string;
         readonly nodePath: string;
@@ -3850,6 +3860,7 @@ declare module 'archon:script' {
             } | {
               readonly userId: string;
             } | null;
+            readonly byProof: 'token' | 'declared' | null;
             readonly fromRun: {
               readonly runId: string;
               readonly nodePath: string;
@@ -4053,6 +4064,7 @@ declare module 'archon:script' {
           } | {
             readonly userId: string;
           } | null;
+          readonly byProof: 'token' | 'declared' | null;
           readonly leaseEnds: string;
         };
       } | {
@@ -4650,12 +4662,12 @@ declare module 'archon:script' {
         readonly at: string;
         readonly via: string | null;
         readonly answer: {
+          readonly decisions: ReadonlyArray<string>;
           readonly text: string;
         } | {
           readonly decision: string;
           readonly text: string;
         } | {
-          readonly decisions: ReadonlyArray<string>;
           readonly text: string;
         } | null;
         readonly by: {
@@ -4663,6 +4675,7 @@ declare module 'archon:script' {
         } | {
           readonly userId: string;
         } | null;
+        readonly byProof: 'token' | 'declared' | null;
         readonly fromRun: {
           readonly runId: string;
           readonly nodePath: string;
@@ -4687,6 +4700,7 @@ declare module 'archon:script' {
         } | {
           readonly userId: string;
         } | null;
+        readonly byProof: 'token' | 'declared' | null;
         readonly fromRun: {
           readonly runId: string;
           readonly nodePath: string;
@@ -4699,6 +4713,7 @@ declare module 'archon:script' {
           } | {
             readonly userId: string;
           } | null;
+          readonly byProof: 'token' | 'declared' | null;
           readonly fromRun: {
             readonly runId: string;
             readonly nodePath: string;
@@ -4714,12 +4729,12 @@ declare module 'archon:script' {
         readonly ref: string;
         readonly question: string;
         readonly answer: {
+          readonly decisions: ReadonlyArray<string>;
           readonly text: string;
         } | {
           readonly decision: string;
           readonly text: string;
         } | {
-          readonly decisions: ReadonlyArray<string>;
           readonly text: string;
         } | null;
         readonly chosen: {
@@ -4732,6 +4747,7 @@ declare module 'archon:script' {
         } | {
           readonly userId: string;
         } | null;
+        readonly byProof: 'token' | 'declared' | null;
         readonly fromRun: {
           readonly runId: string;
           readonly nodePath: string;
@@ -4763,6 +4779,7 @@ declare module 'archon:script' {
         } | {
           readonly userId: string;
         } | null;
+        readonly byProof: 'token' | 'declared' | null;
         readonly fromRun: {
           readonly runId: string;
           readonly nodePath: string;
@@ -4775,6 +4792,7 @@ declare module 'archon:script' {
           } | {
             readonly userId: string;
           } | null;
+          readonly byProof: 'token' | 'declared' | null;
           readonly fromRun: {
             readonly runId: string;
             readonly nodePath: string;
@@ -4819,6 +4837,7 @@ declare module 'archon:script' {
         } | {
           readonly userId: string;
         } | null;
+        readonly byProof: 'token' | 'declared' | null;
         readonly fromRun: {
           readonly runId: string;
           readonly nodePath: string;
@@ -4844,6 +4863,7 @@ declare module 'archon:script' {
         } | {
           readonly userId: string;
         } | null;
+        readonly byProof: 'token' | 'declared' | null;
         readonly fromRun: {
           readonly runId: string;
           readonly nodePath: string;
@@ -4988,6 +5008,7 @@ declare module 'archon:script' {
     } | {
       readonly userId: string;
     } | null;
+    readonly byProof: 'token' | 'declared' | null;
     readonly fromRun: {
       readonly runId: string;
       readonly nodePath: string;
@@ -5000,6 +5021,7 @@ declare module 'archon:script' {
       } | {
         readonly userId: string;
       } | null;
+      readonly byProof: 'token' | 'declared' | null;
       readonly fromRun: {
         readonly runId: string;
         readonly nodePath: string;

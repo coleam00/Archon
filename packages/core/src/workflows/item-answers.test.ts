@@ -4,7 +4,7 @@ import type { ItemRuling } from '@archon/workflows/schemas/item-ruling';
 import { itemAnswers, readItemAnswers, settledAnswer } from './item-answers';
 import { wakeStart } from './wake-start';
 
-const act = (at: string) => ({ at, via: 'cli' as const, by: null, fromRun: null });
+const act = (at: string) => ({ at, via: 'cli' as const, by: null, byProof: null, fromRun: null });
 
 const answered = (at: string): StoredItemAsk => ({
   id: 'ask-1',

@@ -187,6 +187,7 @@ export function describeSqlItemStopHandOffConformance(makeHarness: () => Promise
           kind: 'depends_on',
           via: 'cli',
           by: { declared: 'maintainer' },
+          byProof: 'declared',
           fromRun: null,
         });
         expect(await stoppedRefs(harness)).not.toContain(`stopped:${stop}`);
