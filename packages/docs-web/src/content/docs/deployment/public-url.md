@@ -91,7 +91,8 @@ or chat console link needs the public address.
 Do not put Cloudflare Access managed OAuth, or any other login or OAuth proxy, in front of
 `/mcp`. The client would then hold the proxy's tokens, not Archon's, and Archon refuses a
 request to `/mcp` without its own [operator token](/reference/api/#operator-tokens). Archon's
-own OAuth, when it lands, answers at the same URL. Let `/mcp` reach Archon unchanged.
+own OAuth sign-in, arriving in parts, answers at the same origin. Let `/mcp` and its
+[OAuth paths](/deployment/reverse-proxy/#upstream-and-route-contract) reach Archon unchanged.
 
 ## Check it
 
