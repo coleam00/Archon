@@ -107,7 +107,7 @@ export function startOperatorDeps(
             id === conversation.id ? ({ ...conversation } as Conversation) : null,
         },
         distinctUsers: () => false,
-        hostId: 'chat-test-host',
+        hostId: async () => 'chat-test-host',
         discoveryCwd: undefined,
         started: async () => undefined,
         runAs: async () => 'operator-user',

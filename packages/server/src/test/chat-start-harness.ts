@@ -251,7 +251,7 @@ export async function openChat(): Promise<Chat> {
   };
   const host = { ...sqlHost, engine };
   const serverStarts = createServerResourceStartHost(
-    HOST_ID,
+    [HOST_ID],
     host,
     new Map(Object.entries(platforms))
   );
@@ -263,7 +263,7 @@ export async function openChat(): Promise<Chat> {
     operations: createSqlWorkflowOperations(),
     runTargets: { store: host.deps.store, codebases: host.records.codebases },
     ...runStartDeps(host, {
-      hostId: HOST_ID,
+      hostId: async () => HOST_ID,
       // As the server's: a start the drain refuses is read back from its receipt, not thrown.
       started: async () => {
         await serverStarts.drain();
