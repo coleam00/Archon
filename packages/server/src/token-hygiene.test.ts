@@ -67,7 +67,6 @@ const { GitHubAdapter } = await import('@archon/adapters');
 const { handleGithubOperation } = await import('@archon/adapters/forge/github/operations');
 const { ConversationLockManager, createGitHubAppAuthProvider, initializeWorkflowGitHubAppAuth } =
   await import('@archon/core');
-const { buildIsolationHints } = await import('@archon/adapters/forge/github/webhook-intake');
 const { registerGitHubAppAuthProvider } = await import('@archon/core/workflows/store-adapter');
 const clone = await import('@archon/core/handlers/clone');
 const { installCredentialHelper, installCredentialHelperScript } = await import(
@@ -108,16 +107,6 @@ const fake = {
 function fakeGitHub(request: Request): Response {
   const url = new URL(request.url);
   const path = url.pathname;
-  if (path === '/api/graphql') {
-    if (fake.api === 'refuse') {
-      return Response.json({ message: 'Resource not accessible by integration' }, { status: 403 });
-    }
-    return Response.json({
-      data: {
-        repository: { pullRequest: { closingIssuesReferences: { nodes: [{ number: 7 }] } } },
-      },
-    });
-  }
   if (path.startsWith('/api/v3/')) {
     const api = path.slice('/api/v3'.length);
     if (/^\/repos\/[^/]+\/[^/]+\/installation$/.test(api)) return Response.json({ id: 1 });
@@ -791,29 +780,6 @@ const PATHS: TokenPath[] = [
           must(!response.ok, 'the operation to fail');
         },
       },
-      ...Object.fromEntries(
-        (['ok', 'refuse'] as const).map(mode => [
-          `GraphQL linked issues ${mode === 'ok' ? 'read' : 'refused'}`,
-          {
-            forms: ALL_FORMS,
-            run: async (token: string, form: GitHubTokenForm, captured: CapturedOutput) => {
-              supply(form, token);
-              fake.api = mode;
-              // The webhook's lookup, through the adapter's own client for the repository.
-              const hints = await buildIsolationHints(
-                adapter(form, token)['callApi'],
-                { owner: 'acme', repo: 'widget', number: 1 },
-                true
-              );
-              captured.record(JSON.stringify(hints));
-              must(
-                (hints.linkedIssues?.[0] === 7) === (mode === 'ok'),
-                mode === 'ok' ? 'the linked issue' : 'no linked issues'
-              );
-            },
-          },
-        ])
-      ),
     },
   },
   {

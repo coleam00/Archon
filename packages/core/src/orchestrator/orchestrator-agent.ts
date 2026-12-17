@@ -316,9 +316,12 @@ async function dispatchPendingLaunch(
         parseWarnings: entry.parseWarnings,
       },
       context.actor,
-      context.isolationHints,
-      entry.source,
-      { inputs, operatorDeps: context.operatorDeps, onRunDetached: context.onRunDetached }
+      {
+        inputs,
+        operatorDeps: context.operatorDeps,
+        onRunStarted: context.onRunStarted,
+        pullRequest: context.pullRequest,
+      }
     );
   }
 }
@@ -429,22 +432,18 @@ async function handleDeterministicCommand(
   command: commandHandler.ChatCommandRoute | undefined,
   context: MessageContext
 ): Promise<boolean> {
-  const { actor, isolationHints } = context;
+  const { actor } = context;
   if (!command) return false;
   getLog().debug({ command: command.name, conversationId }, 'deterministic_command');
 
   const result = await commandHandler.handleCommand(conversation, message, actor, platform);
   await platform.sendMessage(conversationId, result.message);
   if (!result.workflow) return true;
-  await handleWorkflowRunCommand(
-    platform,
-    conversationId,
-    conversation,
-    result.workflow,
-    actor,
-    isolationHints,
-    { operatorDeps: context.operatorDeps, onRunDetached: context.onRunDetached }
-  );
+  await handleWorkflowRunCommand(platform, conversationId, conversation, result.workflow, actor, {
+    operatorDeps: context.operatorDeps,
+    onRunStarted: context.onRunStarted,
+    pullRequest: context.pullRequest,
+  });
   return true;
 }
 

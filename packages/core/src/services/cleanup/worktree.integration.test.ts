@@ -42,7 +42,6 @@ import {
   toBranchName,
 } from '@archon/git';
 import {
-  IsolationResolver,
   WorktreeProvider,
   WorktreeRegistrationChangedError,
   WorktreeRemovalInProgressError,
@@ -2069,54 +2068,6 @@ describe('cleanup retires only the registration it observed', () => {
   test('guarded run reclaim keeps the checkout', async () => {
     const { store: racing, afterRetire, replacement } = racingStore();
     await expect(reclaimRunWorktree(run, racing)).rejects.toThrow('changed during cleanup');
-    expectReplacementActive(afterRetire(), replacement());
-    expect(existsSync(env.working_path)).toBe(true);
-    expect(await git(repo, 'branch', '--list', env.branch_name)).not.toBe('');
-  });
-
-  for (const lookup of ['existing', 'workflow', 'linked'] as const) {
-    test(`resolver ${lookup} lookup of a vanished checkout`, async () => {
-      if (lookup === 'linked') {
-        env = await isolationDb.create({
-          ...env,
-          workflow_type: 'issue',
-          workflow_id: '42',
-          branch_name: toBranchName(env.branch_name),
-          created_by_platform: undefined,
-          created_by_user_id: undefined,
-        });
-      }
-      await git(repo, 'worktree', 'remove', '--force', env.working_path);
-      const { store: racing, afterRetire, replacement } = racingStore();
-      const resolver = new IsolationResolver({ store: racing, provider: getIsolationProvider() });
-      await expect(
-        resolver.resolve({
-          existingEnvId: lookup === 'existing' ? env.id : null,
-          codebase: { id: codebaseId, name: 'test/repo', defaultCwd: repo },
-          hints:
-            lookup === 'linked'
-              ? { workflowType: 'task', workflowId: 'linking', linkedIssues: [42] }
-              : { workflowType: env.workflow_type, workflowId: env.workflow_id },
-          platformType: 'cli',
-        })
-      ).rejects.toBeInstanceOf(WorktreeRegistrationChangedError);
-      expectReplacementActive(afterRetire(), replacement());
-      expect(await isolationDb.getById(env.id)).toEqual(replacement() ?? null);
-    });
-  }
-
-  test('resolver release of an unlinked creation', async () => {
-    const { store: racing, afterRetire, replacement } = racingStore();
-    const resolver = new IsolationResolver({ store: racing, provider: getIsolationProvider() });
-    const created = await resolver.resolve({
-      existingEnvId: null,
-      codebase: { id: codebaseId, name: 'test/repo', defaultCwd: repo },
-      hints: { workflowType: 'task', workflowId: 'unlinked' },
-      platformType: 'cli',
-    });
-    if (created.status !== 'resolved') throw new Error('Expected creation');
-    env = created.env;
-    await resolver.releaseUnlinked(created);
     expectReplacementActive(afterRetire(), replacement());
     expect(existsSync(env.working_path)).toBe(true);
     expect(await git(repo, 'branch', '--list', env.branch_name)).not.toBe('');

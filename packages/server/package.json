@@ -109,6 +109,9 @@
       "src/services/resource-start-hosting.integration.test.ts"
     ],
     [
+      "src/services/chat-start.integration.test.ts"
+    ],
+    [
       "src/services/webhook-redelivery.integration.test.ts"
     ],
     [

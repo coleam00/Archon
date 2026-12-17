@@ -202,8 +202,6 @@
       "./prompt-builder",
       "@archon/paths",
       "@archon/providers",
-      "@archon/workflows/run-resume",
-      "@archon/workflows/run-source",
       "@archon/workflows/utils/tool-formatter",
       "@archon/workflows/workflow-discovery",
       "fs"
@@ -250,7 +248,6 @@
       "@archon/isolation",
       "@archon/paths",
       "@archon/providers",
-      "@archon/workflows/run-source",
       "@archon/workflows/utils/tool-formatter",
       "@archon/workflows/workflow-discovery",
       "fs"
@@ -281,7 +278,6 @@
       "@archon/paths",
       "node:fs/promises"
     ],
-    "packages/isolation/src/resolver.test.ts": ["@archon/paths"],
     "packages/providers/src/claude/binary-resolver-dev.test.ts": ["@archon/paths"],
     "packages/providers/src/claude/binary-resolver.test.ts": ["@archon/paths"],
     "packages/providers/src/claude/provider.test.ts": [
@@ -1773,8 +1769,6 @@
     ],
     "packages/isolation/src/index.ts": [
       "ContainerBackend",
-      "IsolationBlockedError",
-      "IsolationResolver",
       "MissingProjectDirectoryError",
       "WorktreeLeftoverError",
       "WorktreePostCreateError",
@@ -2020,7 +2014,6 @@
     "packages/workflows/src/run-resume.ts": ["inspectResumableRun"],
     "packages/workflows/src/run-source.ts": [
       "WorkflowSourceIntegrityError",
-      "WorkflowSourceUnavailableError",
       "capturedSourceRoots",
       "disposeWorkflowSource",
       "establishAdoptedRunSource",

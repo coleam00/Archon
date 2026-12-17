@@ -29,18 +29,37 @@ mock.module('@archon/core', () => ({
   handleMessage: mockHandleMessage,
 }));
 
+// The follow reads the run's transcript until it ends; here it ends when the test says so.
+const mockFollowStartedRun = mock(
+  (_host: unknown, _start: RunStarted, _cwd: string): Promise<number> => Promise.resolve(0)
+);
+mock.module('./workflow-run-follow', () => ({ followStartedRun: mockFollowStartedRun }));
+
+import type { RunStarted } from '@archon/core/operations/run-start-operation';
+import type { WorkflowHost } from '@archon/core/workflows/host-store';
 import { unusedOperatorDeps } from '@archon/core/test/operator-deps';
 import { chatCommand } from './chat';
 import { CLIAdapter } from '../adapters/cli-adapter';
+
+const host = {} as WorkflowHost;
+const started: RunStarted = {
+  receiptId: 'receipt-1',
+  workflowName: 'build',
+  status: 'admitted',
+  runId: 'run-1',
+  start: { receiptId: 'receipt-1', outcome: 'matched', bindings: [] },
+};
 
 describe('chatCommand', () => {
   beforeEach(() => {
     mockHandleMessage.mockReset();
     mockHandleMessage.mockResolvedValue(undefined);
+    mockFollowStartedRun.mockReset();
+    mockFollowStartedRun.mockResolvedValue(0);
   });
 
   test('should call handleMessage with a CLIAdapter, unique conversationId, and the message', async () => {
-    await chatCommand('Hello, agent!', unusedOperatorDeps);
+    expect(await chatCommand('Hello, agent!', host, unusedOperatorDeps, '/repo')).toBe(0);
 
     expect(mockHandleMessage).toHaveBeenCalledTimes(1);
 
@@ -49,32 +68,37 @@ describe('chatCommand', () => {
     expect(adapter).toBeInstanceOf(CLIAdapter);
     expect(conversationId).toMatch(/^cli-chat-\d+-[a-f0-9]{32}$/);
     expect(message).toBe('Hello, agent!');
+    expect(mockFollowStartedRun).not.toHaveBeenCalled();
   });
 
-  test('returns only once every run the message detached has settled', async () => {
-    let settle: () => void = () => {};
-    const run = new Promise<void>(resolve => {
-      settle = resolve;
-    });
+  test('returns only once the run the message started has ended, with its exit code', async () => {
+    let end: (code: number) => void = () => {};
+    mockFollowStartedRun.mockImplementationOnce(
+      () =>
+        new Promise<number>(resolve => {
+          end = resolve;
+        })
+    );
     mockHandleMessage.mockImplementationOnce(async (_adapter, _id, _message, context) => {
-      context.onRunDetached?.({ runId: 'run-1', settled: run });
+      context.onRunStarted?.(started);
     });
-    let returned = false;
-    const chat = chatCommand('run the workflow', unusedOperatorDeps).then(() => {
-      returned = true;
+    let returned: number | undefined;
+    const chat = chatCommand('run the workflow', host, unusedOperatorDeps, '/repo').then(code => {
+      returned = code;
     });
 
     await Bun.sleep(10);
-    expect(returned).toBe(false);
-    settle();
+    expect(returned).toBeUndefined();
+    expect(mockFollowStartedRun).toHaveBeenCalledWith(host, started, '/repo');
+    end(1);
     await chat;
-    expect(returned).toBe(true);
+    expect(returned).toBe(1);
   });
 
   test('should propagate errors thrown by handleMessage', async () => {
     mockHandleMessage.mockRejectedValueOnce(new Error('Orchestrator unavailable'));
 
-    await expect(chatCommand('will fail', unusedOperatorDeps)).rejects.toThrow(
+    await expect(chatCommand('will fail', host, unusedOperatorDeps, '/repo')).rejects.toThrow(
       'Orchestrator unavailable'
     );
   });

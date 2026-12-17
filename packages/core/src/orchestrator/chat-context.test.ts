@@ -10,7 +10,6 @@ import {
   makeConversation,
   makePlatform,
   mockDiscoverWorkflowsWithConfig,
-  mockLaunchRun,
   mockEnsureArchonWorkspacesPath,
   mockGetCodebase,
   mockGetCodebaseEnvVars,
@@ -389,7 +388,6 @@ describe('discoverAllWorkflows — merge repo workflows over global', () => {
     mockGetCodebase.mockReset();
     mockListCodebases.mockReset();
     mockDiscoverWorkflowsWithConfig.mockReset();
-    mockLaunchRun.mockClear();
     mockLogger.warn.mockClear();
 
     mockGetOrCreateConversation.mockImplementation(() => Promise.resolve(makeConversation()));

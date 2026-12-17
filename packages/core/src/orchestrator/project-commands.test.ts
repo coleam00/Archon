@@ -5,7 +5,6 @@ import { ActiveContainerEnvironmentsError } from '../db/codebase-delete-error';
 import { mock, describe, test, expect, beforeEach, spyOn } from 'bun:test';
 import {
   DEFAULT_PROVIDER_CAPS,
-  mockLaunchRun,
   mockGetCodebase,
   mockSendQuery,
   resetDispatchMocks,
@@ -25,6 +24,7 @@ import {
   mockUpdateConversation,
   operator,
 } from '../test/orchestrator-agent-harness';
+import { startOperatorDeps } from '../test/start-operator-deps';
 import { handleRemoveProject } from './project-commands';
 import { handleMessage } from './orchestrator-agent';
 import { buildOrchestratorSystemAppend } from './prompt-builder';
@@ -626,8 +626,9 @@ describe('chat adapter project selection and capability transport', () => {
           yield { type: 'agent_message_chunk', text: 'Ready.' };
           yield { type: 'result', sessionId: 'new-session' };
         });
+        const start = startOperatorDeps(project, conversation);
         await handleMessage(platform, 'adapter-thread', 'Launch the workflow', {
-          operatorDeps: unusedOperatorDeps,
+          operatorDeps: start.deps,
           actor: operator,
         });
         expect(buildOrchestratorSystemAppend).toHaveBeenLastCalledWith(
@@ -636,7 +637,7 @@ describe('chat adapter project selection and capability transport', () => {
           expect.any(Array),
           nativeTools ? 'tools' : 'cli'
         );
-        if (nativeTools) expect(mockLaunchRun).toHaveBeenCalled();
+        expect(start.written).toHaveLength(nativeTools ? 1 : 0);
       } finally {
         caps.mockReturnValue({ ...DEFAULT_PROVIDER_CAPS });
       }

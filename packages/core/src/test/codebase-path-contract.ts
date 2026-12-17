@@ -57,7 +57,7 @@ export async function verifyCodebasePathContract(db: IDatabase): Promise<void> {
     () => codebases.findCodebaseByDefaultCwd('projects/repo'),
     () => codebases.listCodebases(),
     () => environments.findStaleEnvironments(7),
-    () => environments.findActiveByBranchName('path-contract'),
+    () => environments.findActiveByBranchName(project.id, 'path-contract'),
     () => environments.listAllActiveWithCodebase(),
   ]) {
     await expect(read()).rejects.toBeInstanceOf(codebases.InvalidCodebaseDefaultCwdError);
@@ -89,9 +89,9 @@ export async function verifyCodebasePathContract(db: IDatabase): Promise<void> {
     probe: { path: 'probe.md', description: 'Probe' },
   });
   expect((await environments.findStaleEnvironments(7))[0]?.codebase_name).toBe(project.name);
-  expect((await environments.findActiveByBranchName('path-contract'))?.metadata).toEqual(
-    env.metadata
-  );
+  expect(
+    (await environments.findActiveByBranchName(project.id, 'path-contract'))?.metadata
+  ).toEqual(env.metadata);
   expect((await environments.listAllActiveWithCodebase())[0]?.codebase_default_cwd).toBe(
     absolutePath
   );

@@ -896,11 +896,11 @@ async function prepareAdmittedResourceSubmission(
     setupExecutor: createRunWorktreeSetupExecutor(host.deps, run, preparedAiConfiguration.config),
   });
   if (execution.container) onContainer(execution.container);
-  if (run.conversation_id)
-    // Guarded by project, as chat's binding is: a thread on another project keeps its own.
+  // A worktree run binds its conversation, on this project only, for its next start to reuse.
+  if (run.conversation_id && execution.envId)
     await host.records.conversations.bindConversationCheckout(run.conversation_id, codebase.id, {
       cwd: execution.cwd,
-      isolation_env_id: execution.envId ?? null,
+      isolation_env_id: execution.envId,
     });
 
   const baseBranch = codebase.default_branch?.trim() || undefined;

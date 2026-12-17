@@ -15,7 +15,6 @@ mock.module('./connection', () => ({
 
 import {
   bindConversationCheckout,
-  getConversationCheckoutFor,
   getOrCreateConversation,
   selectConversationProject,
   updateConversation,
@@ -487,44 +486,6 @@ describe('conversations', () => {
       expect(
         await bindConversationCheckout('conv-123', 'codebase-a', { isolation_env_id: null })
       ).toBe(false);
-    });
-  });
-
-  describe('getConversationCheckoutFor', () => {
-    const row = (codebase_id: string): Conversation => ({
-      id: 'conv-123',
-      platform_type: 'slack',
-      platform_conversation_id: 'C1',
-      codebase_id,
-      cwd: '/wt/a',
-      isolation_env_id: 'env-a',
-      ai_assistant_type: 'claude',
-      title: null,
-      hidden: false,
-      deleted_at: null,
-      last_activity_at: null,
-      user_id: null,
-      created_at: new Date(),
-      updated_at: new Date(),
-    });
-
-    test("returns the conversation's checkout for its own project", async () => {
-      mockQuery.mockResolvedValueOnce(createQueryResult([row('codebase-a')]));
-
-      expect(await getConversationCheckoutFor('conv-123', 'codebase-a')).toMatchObject({
-        cwd: '/wt/a',
-        isolation_env_id: 'env-a',
-      });
-    });
-
-    test('returns no checkout when the conversation names another project', async () => {
-      mockQuery.mockResolvedValueOnce(createQueryResult([row('codebase-b')]));
-
-      expect(await getConversationCheckoutFor('conv-123', 'codebase-a')).toMatchObject({
-        codebase_id: 'codebase-b',
-        cwd: null,
-        isolation_env_id: null,
-      });
     });
   });
 });

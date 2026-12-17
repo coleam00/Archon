@@ -1,33 +1,19 @@
 /**
- * Chat workflow dispatch: starting, resuming and continuing workflow runs on
- * behalf of a conversation. `handleMessage` in orchestrator-agent.ts stays the
- * public entry and calls in here; the dispatch phases live under `./dispatch/`.
+ * Chat workflow dispatch: starting, resuming and continuing workflow runs on behalf of a
+ * conversation, through the operator table's `runStart` and `runResume`. `handleMessage` in
+ * orchestrator-agent.ts stays the public entry and calls in here; the dispatch phases live
+ * under `./dispatch/`.
  */
-import { withCapturedSource } from '@archon/workflows/run-source';
-import type { WorkflowSource } from '@archon/workflows/schemas/workflow';
 import { spellWorkflowChatCommand } from '@archon/workflows/deps';
 import type { StartActor } from '../operations/run-authorization';
-import type {
-  IPlatformAdapter,
-  HandleMessageContext,
-  Conversation,
-  Codebase,
-  WorkflowRequest,
-} from '../types';
+import type { IPlatformAdapter, Conversation, Codebase, WorkflowRequest } from '../types';
 import * as codebaseDb from '../db/codebases';
-import { dispatchOrchestratorWorkflowOwned } from './dispatch/owned-dispatch';
+import { dispatchWorkflowRequest } from './dispatch/dispatch-request';
 import type { WorkflowDispatchOptions } from './dispatch/scope';
 
 export type { WorkflowDispatchOptions } from './dispatch/scope';
 
-/**
- * Dispatch a workflow, owning any capture it takes.
- *
- * A thin owner around the implementation, matching the CLI's shape. The implementation has
- * five ordinary early returns after a capture is allocated — the inputs gate, the GitHub
- * requirement gate, an isolation error, a resume with no working path, and the routine
- * "resume or force?" menu — and every one of them used to abandon a complete frozen tree.
- */
+/** Dispatch a workflow request in `codebase` for the conversation. */
 export async function dispatchOrchestratorWorkflow(
   platform: IPlatformAdapter,
   conversationId: string,
@@ -35,24 +21,17 @@ export async function dispatchOrchestratorWorkflow(
   codebase: Codebase,
   request: WorkflowRequest,
   actor: StartActor,
-  isolationHints: HandleMessageContext['isolationHints'],
-  source: WorkflowSource | undefined,
   options: WorkflowDispatchOptions
 ): Promise<void> {
-  await withCapturedSource(owner =>
-    dispatchOrchestratorWorkflowOwned({
-      owner,
-      platform,
-      conversationId,
-      conversation,
-      codebase,
-      request,
-      actor,
-      isolationHints,
-      source,
-      options,
-    })
-  );
+  await dispatchWorkflowRequest({
+    platform,
+    conversationId,
+    conversation,
+    codebase,
+    request,
+    actor,
+    options,
+  });
 }
 
 /**
@@ -65,7 +44,6 @@ export async function handleWorkflowRunCommand(
   conversation: Conversation,
   request: WorkflowRequest,
   actor: StartActor,
-  isolationHints: HandleMessageContext['isolationHints'],
   options: WorkflowDispatchOptions
 ): Promise<void> {
   // Check if conversation has a project
@@ -76,9 +54,6 @@ export async function handleWorkflowRunCommand(
       return;
     }
 
-    // Route through dispatchOrchestratorWorkflow so validateAndResolveIsolation
-    // always runs — ensures a worktree is created regardless of how the codebase
-    // was registered (local path or GitHub URL clone).
     await dispatchOrchestratorWorkflow(
       platform,
       conversationId,
@@ -86,8 +61,6 @@ export async function handleWorkflowRunCommand(
       codebase,
       request,
       actor,
-      isolationHints,
-      undefined,
       options
     );
     return;

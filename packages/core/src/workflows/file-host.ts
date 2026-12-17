@@ -349,6 +349,9 @@ export async function createFileWorkflowHost(
         (await readEnvironments())
           .filter(row => row.codebase_id === id && row.status === 'active')
           .sort((a, b) => b.created_at.getTime() - a.created_at.getTime()),
+      findActiveByBranchName: async (id, branch) =>
+        (await records.isolation.listByCodebase(id)).find(row => row.branch_name === branch) ??
+        null,
       findLatestByCodebaseAndWorkingPath: async (id, path, before) =>
         (await readEnvironments())
           .filter(

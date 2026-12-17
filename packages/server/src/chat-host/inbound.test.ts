@@ -212,15 +212,20 @@ test('only allowlisted traffic resolves identity and dispatches through the conv
   expect(handleMessage).toHaveBeenCalledWith(platform, 'thread-1', 'private message', {
     parentConversationId: 'parent',
     threadContext: 'history',
-    isolationHints: { workflowType: 'thread', workflowId: 'thread-1' },
     actor: { kind: 'user', userId },
     // The chat agent's operation tools run over the server's deps.
     operatorDeps,
-    onRunDetached: expect.any(Function),
+    onRunStarted: expect.any(Function),
   });
   // A run the message starts, by command or through the assistant, is recorded as started by it.
   const context = handleMessage.mock.calls[0]?.[3] as HandleMessageContext | undefined;
-  context?.onRunDetached?.({ runId: 'run-1', settled: Promise.resolve() });
+  context?.onRunStarted?.({
+    receiptId: 'receipt-1',
+    workflowName: 'build',
+    status: 'admitted',
+    runId: 'run-1',
+    start: { receiptId: 'receipt-1', outcome: 'matched', bindings: [] },
+  });
   expect(triggers.take('run-1')).toBe('message-1');
 });
 

@@ -100,7 +100,6 @@ mock.module('@archon/core/services/run-live-owner', () => ({
 }));
 mock.module('@archon/core/db/conversations', () => ({
   bindConversationCheckout: mock(async () => true),
-  getConversationCheckoutFor: mock(async () => null),
   selectConversationProject: mock(() => Promise.resolve()),
   getConversationById: mockGetConversationById,
 }));
@@ -463,7 +462,7 @@ describe('workflow continuation scanner', () => {
     });
   });
 
-  test('resolves a persisted run to its owning platform destination', async () => {
+  test('resolves a persisted run to its owning platform destination, which reads its result', async () => {
     const slackPlatform = testPlatform('slack');
     mockGetConversationById.mockResolvedValue({
       platform_type: 'slack',
@@ -481,6 +480,7 @@ describe('workflow continuation scanner', () => {
       destination: {
         platform: slackPlatform,
         conversationId: 'C1:111.0',
+        resultConversationId: 'C1:111.0',
       },
     });
     expect(mockGetConversationById).toHaveBeenCalledWith('conv-1');

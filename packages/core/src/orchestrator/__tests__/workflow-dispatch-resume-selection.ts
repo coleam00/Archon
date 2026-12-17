@@ -6,20 +6,24 @@ import {
   makeDispatchConversation,
   makePlatform,
   makeResumableRun,
-  mockLaunchRun,
-  mockExecuteWorkflow,
   mockListResumableRunsByParentConversation,
   mockGetCodebase,
   mockGetOrCreateConversation,
   mockHandleCommand,
   mockListCodebases,
   mockSendQuery,
-  mockValidateAndResolveIsolation,
   operator,
 } from '../../test/orchestrator-agent-harness';
 import { resumeOperatorDeps } from '../../test/resume-operator-deps';
+import { startOperatorDeps, withStartDeps } from '../../test/start-operator-deps';
 import { handleMessage } from '../orchestrator-agent';
 import type { setupRoutingTests } from './workflow-dispatch-routing';
+
+/** Deps that record the fresh starts a dispatch in the routing conversation writes. */
+function freshStarts() {
+  return startOperatorDeps(makeCodebase(), makeDispatchConversation());
+}
+
 export function registerResumeSelectionTests(fixture: ReturnType<typeof setupRoutingTests>) {
   test('failed_resume_user_prompted: failed runs are not auto-resumed', async () => {
     mockGetOrCreateConversation.mockReturnValueOnce(Promise.resolve(makeDispatchConversation()));
@@ -29,13 +33,14 @@ export function registerResumeSelectionTests(fixture: ReturnType<typeof setupRou
       Promise.resolve([makeResumableRun()])
     );
 
+    const start = freshStarts();
     const platform = makePlatform();
     await handleMessage(platform, 'conv-1', '/workflow run test-workflow', {
-      operatorDeps: unusedOperatorDeps,
+      operatorDeps: start.deps,
       actor: operator,
     });
 
-    expect(mockLaunchRun).not.toHaveBeenCalled();
+    expect(start.written).toHaveLength(0);
     expect(platform.sendMessage).toHaveBeenCalledWith(
       'conv-1',
       expect.stringContaining('Found a prior failed run of **test-workflow**')
@@ -64,14 +69,15 @@ export function registerResumeSelectionTests(fixture: ReturnType<typeof setupRou
       Promise.resolve([makeResumableRun({ status: 'running' })])
     );
 
+    const start = freshStarts();
     const platform = makePlatform();
     await handleMessage(platform, 'conv-1', '/workflow run test-workflow', {
-      operatorDeps: unusedOperatorDeps,
+      operatorDeps: start.deps,
       actor: operator,
     });
 
     // Gate still fires (no silent auto-resume) ...
-    expect(mockExecuteWorkflow).not.toHaveBeenCalled();
+    expect(start.written).toHaveLength(0);
     expect(platform.sendMessage).toHaveBeenCalledWith(
       'conv-1',
       expect.stringContaining('archon workflow resume --run resumable-run-1')
@@ -158,16 +164,15 @@ export function registerResumeSelectionTests(fixture: ReturnType<typeof setupRou
       Promise.resolve(fixture.makeWorkflowResult({ force: true }))
     );
 
+    const start = freshStarts();
     const platform = makePlatform();
     await handleMessage(platform, 'conv-1', '/workflow run test-workflow --force', {
-      operatorDeps: unusedOperatorDeps,
+      operatorDeps: start.deps,
       actor: operator,
     });
 
     expect(mockListResumableRunsByParentConversation).not.toHaveBeenCalled();
-    expect(mockExecuteWorkflow).toHaveBeenCalled();
-    const callArgs = mockExecuteWorkflow.mock.calls[0] as unknown[];
-    expect(callArgs[3]).toBe('/test/cwd');
+    expect(start.written).toHaveLength(1);
   });
 
   for (const entry of ['slash command', 'batch invocation', 'stream invocation'] as const) {
@@ -195,10 +200,10 @@ export function registerResumeSelectionTests(fixture: ReturnType<typeof setupRou
         );
         const run = makeResumableRun({ status: 'paused', user_id: starter });
         const resume = resumeOperatorDeps(run);
+        const start = freshStarts();
         mockGetOrCreateConversation.mockResolvedValueOnce(makeDispatchConversation());
         mockGetCodebase.mockResolvedValueOnce(makeCodebase());
         mockListResumableRunsByParentConversation.mockResolvedValueOnce([run]);
-        mockValidateAndResolveIsolation.mockClear();
         const providers = await import('@archon/providers');
         const caps = providers.getProviderCapabilities as ReturnType<typeof mock>;
         caps.mockReturnValue({ ...DEFAULT_PROVIDER_CAPS, nativeTools: true });
@@ -228,7 +233,7 @@ export function registerResumeSelectionTests(fixture: ReturnType<typeof setupRou
             platform,
             'conv-1',
             entry === 'slash command' ? '/workflow run test-workflow' : 'Continue the workflow',
-            { operatorDeps: resume.deps, actor }
+            { operatorDeps: withStartDeps(resume.deps, start.deps), actor }
           );
           if (allowed) {
             expect(resume.continueRun).toHaveBeenCalledWith(run, actor);
@@ -242,8 +247,7 @@ export function registerResumeSelectionTests(fixture: ReturnType<typeof setupRou
               )
             );
             expect(resume.continueRun).not.toHaveBeenCalled();
-            expect(mockLaunchRun).not.toHaveBeenCalled();
-            expect(mockValidateAndResolveIsolation).not.toHaveBeenCalled();
+            expect(start.written).toHaveLength(0);
           }
         } finally {
           lookup.mockRestore();
@@ -272,13 +276,14 @@ export function registerResumeSelectionTests(fixture: ReturnType<typeof setupRou
       ])
     );
 
+    const start = freshStarts();
     const platform = makePlatform();
     await handleMessage(platform, 'conv-1', '/workflow run test-workflow', {
-      operatorDeps: unusedOperatorDeps,
+      operatorDeps: start.deps,
       actor: operator,
     });
 
-    expect(mockLaunchRun).not.toHaveBeenCalled();
+    expect(start.written).toHaveLength(0);
     expect(platform.sendMessage).toHaveBeenCalledWith(
       'conv-1',
       expect.stringContaining('archon workflow resume --run resumable-run-1')
@@ -306,14 +311,15 @@ export function registerResumeSelectionTests(fixture: ReturnType<typeof setupRou
       ])
     );
 
+    const start = freshStarts();
     await handleMessage(makePlatform(), 'conv-1', '/workflow run test-workflow', {
-      operatorDeps: unusedOperatorDeps,
+      operatorDeps: start.deps,
       actor: operator,
     });
 
     // The start runs fresh and leaves the wait to be answered.
     expect(mockListResumableRunsByParentConversation).toHaveBeenCalled();
-    expect(mockLaunchRun).toHaveBeenCalledTimes(1);
+    expect(start.written).toHaveLength(1);
   });
 
   test.each([
@@ -328,14 +334,14 @@ export function registerResumeSelectionTests(fixture: ReturnType<typeof setupRou
       makeResumableRun({ id: 'run-b', status: second }),
     ]);
 
+    const start = freshStarts();
     const platform = makePlatform();
     await handleMessage(platform, 'conv-1', '/workflow run test-workflow', {
-      operatorDeps: unusedOperatorDeps,
+      operatorDeps: start.deps,
       actor: operator,
     });
 
-    expect(mockValidateAndResolveIsolation).not.toHaveBeenCalled();
-    expect(mockLaunchRun).not.toHaveBeenCalled();
+    expect(start.written).toHaveLength(0);
     const replies = (platform.sendMessage as ReturnType<typeof mock>).mock.calls.map(
       call => call[1] as string
     );

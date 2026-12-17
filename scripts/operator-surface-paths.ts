@@ -52,8 +52,6 @@ export type OperatorSurfacePath = (
 const INSTALL_CONFIG = { outOfScope: 'install-config' } as const;
 const CHAT_TRANSPORT = { outOfScope: 'chat-transport' } as const;
 const READS = { outOfScope: 'reads' } as const;
-/** #7877: chat's own dispatch starts and resumes runs around the table; it moves onto runStart and runResume (#7879, #7880, #7881). */
-const RUN_START = { leftover: 7877 } as const;
 const INTERNAL_ENGINE = { outOfScope: 'internal-engine' } as const;
 const EVENT_EMIT = { outOfScope: 'workflow-event-emit' } as const;
 
@@ -118,21 +116,10 @@ export const operatorSurfacePaths: readonly OperatorSurfacePath[] = [
   // `archon state` on an unregistered repository registers it, as a first run there does.
   { kind: 'writer', surface: 'cli', name: 'registerRepository', reason: INTERNAL_ENGINE },
 
-  // The chat host's run start: its dispatch builds the full store to start or detach a run.
-  ...['detached-run.ts', 'launch.ts', 'owned-dispatch.ts', 'scope.ts', 'source.ts'].map(
-    (file): OperatorSurfacePath => ({
-      kind: 'import',
-      file: `packages/core/src/orchestrator/dispatch/${file}`,
-      module: 'packages/core/src/workflows/store-adapter.ts',
-      reason: RUN_START,
-    })
-  ),
-
   // Chat host writes, by writer.
   { kind: 'writer', surface: 'chat', name: 'getOrCreateConversation', reason: CHAT_TRANSPORT },
   { kind: 'writer', surface: 'chat', name: 'updateConversation', reason: CHAT_TRANSPORT },
   { kind: 'writer', surface: 'chat', name: 'touchConversation', reason: CHAT_TRANSPORT },
-  { kind: 'writer', surface: 'chat', name: 'bindConversationCheckout', reason: CHAT_TRANSPORT },
   { kind: 'writer', surface: 'chat', name: 'selectConversationProject', reason: CHAT_TRANSPORT },
   { kind: 'writer', surface: 'chat', name: 'detachConversationProject', reason: CHAT_TRANSPORT },
   { kind: 'writer', surface: 'chat', name: 'addMessage', reason: CHAT_TRANSPORT },

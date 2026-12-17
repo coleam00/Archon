@@ -1,7 +1,7 @@
 # Isolation & Worktree System Guide
 
 > **Purpose**: Complete reference for how Archon creates, manages, and cleans up git worktrees for parallel development.
-> **When to use**: Working on worktree lifecycle, debugging isolation issues, understanding the resolution algorithm.
+> **When to use**: Working on worktree lifecycle, debugging isolation issues, understanding where a start works.
 > **Size**: ~350 lines — use a scout sub-agent to check relevance before loading.
 
 ---
@@ -32,41 +32,23 @@ Five request types, all extending `IsolationRequestBase` (which carries `codebas
 | `ThreadIsolationRequest` | `'thread'` | `thread-{8-hex-hash}` | Slack or another chat plugin |
 | `TaskIsolationRequest` | `'task'` | `task-{slugified}` (max 50 chars) | CLI or manual task |
 
-`IsolationHints` carries the same data loosely typed, flowing from adapters through to the resolver.
+Every start goes through the operator table's `runStart` and the start drain, which builds only `task` requests (`createRegisteredWorktree` in `packages/core/src/workflows/registered-worktree.ts`). The other request types have no producer left; existing `issue`, `pr` and `thread` rows are still read and cleaned up.
 
 ---
 
-## The Resolution Order (`packages/isolation/src/resolver.ts`)
+## Where a start works (`packages/core/src/workflows/resource-start-lanes.ts`)
 
-`IsolationResolver.resolve()` executes these steps in strict order. Each can short-circuit.
+The drain decides a start's lane when it prepares the start, and lays it out when the admitted run starts.
 
-### Step 1: Existing Environment Reference
-If `request.existingEnvId` is set, checks DB row + filesystem path via `worktreeExists()`. If both valid → `resolved`. If DB exists but filesystem gone → `stale_cleaned` (caller retries).
+### Preparation: `bindingIsolation`
+1. A hand-off (`checkoutFrom`) or a pull request (`checkoutPr`, the `pr_head` lane) wins; neither reaches this step.
+2. `resolveBindingIsolation` reconciles the requested lane (`default`, `in-place`, `worktree` with a branch, a cut point or a base) with the workflow's `worktree.enabled` pin and the project kind (a folder project runs in place or in a container).
+3. A `default` start that names a conversation and resolved to a fresh worktree works in the conversation's bound worktree instead (`conversationWorktree`): the conversation must be on this project and its `isolation_env_id` an active, healthy worktree with a branch. The lane becomes `worktree` on that branch, so admission keys it by branch and two starts never work in it at once.
 
-### Step 2: No Codebase
-If `request.codebase` is `null` → `{ status: 'none', cwd: '/workspace' }`.
-
-### Step 2b: Folder Project
-If `request.codebase.kind === 'folder'`, calls `resolveFolderBackend(codebase, { container: false })` and then `backend.prepare()`. Returns `{ status: 'none', cwd }` with the real folder path, not the `/workspace` sentinel; no worktree is created. Only `prepared.cwd` is passed on, because the `'none'` result has no execution-context field.
-
-Before Step 3, `resolveCanonicalPath()` finds the codebase's repository path; it can return `blocked`.
-
-### Step 3: Workflow Reuse
-`store.findActiveByWorkflow(codebaseId, workflowType, workflowId)` — finds existing env with same workflow identity. If filesystem valid → reuse it. If filesystem gone → mark destroyed, fall through.
-
-### Step 4: Linked Issue Sharing
-When `hints.linkedIssues` is non-empty, iterates issue numbers and tries `findActiveByWorkflow(codebaseId, 'issue', issueNum)`. First live match → reuse.
-
-### Step 5: PR Branch Adoption
-When `hints.prBranch` is set, calls `findWorktreeByBranch(canonicalPath, prBranch)` to scan `git worktree list --porcelain`. If found and path exists → creates DB row with `metadata: { adopted: true, adopted_from: 'skill' }`.
-
-### Step 6: Create New Environment
-1. Constructs concrete `IsolationRequest` from `workflowType` + hints
-2. Calls `provider.create(isolationRequest)`
-3. On known error → `blocked` with classified message
-4. On unknown error → re-throws (crash)
-5. On success → `store.create()` to register
-6. If `store.create()` fails → re-throws after a best-effort rollback (`registerWorktree()` in `store.ts`): it removes only a worktree this call created, and keeps it when a new registration for the path appeared or the store cannot confirm ownership. An adopted worktree stays on disk.
+### Execution: `executionLane`
+- A named branch reuses the healthy active worktree on it, whichever start created it (`reusableBranchWorktree` → `findActiveByBranchName`), after refusing one promised to another start or whose HEAD is not that branch.
+- Otherwise `createRegisteredWorktree` cuts one; it registers through `registerWorktree`, which rolls back a failed insert and keeps an adopted worktree on disk.
+- After the lane is laid out, the drain binds the run's checkout to the run's conversation (`bindConversationCheckout`, guarded by project), which is what step 3 reads next time.
 
 ---
 
@@ -149,17 +131,15 @@ Isolation failures carry a typed kind set where they are thrown; message text ne
 
 ## The Adoption Pattern
 
-Two entry points for adopting worktrees created by external skills:
+Two entry points for reusing a worktree that already exists:
 
 **Path-based adoption** (inside `WorktreeProvider.create()`):
 - Before any git operations, checks if the expected worktree path already exists
 - Also checks `findWorktreeByBranch()` for PR branch matches
 - Returns adopted environment with `metadata: { adopted: true }`
 
-**DB-level adoption** (in `IsolationResolver.tryBranchAdoption()`):
-- Uses `findWorktreeByBranch()` to scan git's worktree list
-- Creates DB row without calling `provider.create()` at all
-- Returns `{ method: { type: 'branch_adoption', branch } }`
+**Named-branch reuse** (in the start drain's `reusableBranchWorktree`):
+- Finds the registered worktree on the branch and records the adoption (`recordWorktreeAdoption`)
 
 ---
 
@@ -227,7 +207,7 @@ A tip past the proving PR head stays: run branch names get reused, and a detache
 | Isolation request types | `packages/isolation/src/types.ts` |
 | `IIsolationStore` interface | `packages/isolation/src/store.ts` |
 | Factory / singleton | `packages/isolation/src/factory.ts` |
-| Resolver | `packages/isolation/src/resolver.ts` |
+| Start lanes | `packages/core/src/workflows/resource-start-lanes.ts` |
 | `WorktreeProvider` | `packages/isolation/src/providers/worktree.ts` |
 | File copy utilities | `packages/isolation/src/worktree-copy.ts` |
 | Error classification | `packages/isolation/src/errors.ts` |

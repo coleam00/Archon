@@ -80,8 +80,8 @@ function getLog(): ReturnType<typeof createLogger> {
 /**
  * Resume state may only appear together with `preCreatedRun` — passing prior
  * outputs or usage without the resumed row would silently inject state into a
- * freshly-created run. A fresh run a dispatch pre-created
- * (`dispatch/launch.ts` in core) supplies `preCreatedRun` alone.
+ * freshly-created run. A fresh run a host pre-created (an admitted start, in core's
+ * `resource-start-host.ts`) supplies `preCreatedRun` alone.
  */
 type ResumePayload =
   | {

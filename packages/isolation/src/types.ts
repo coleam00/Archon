@@ -366,31 +366,6 @@ export function isPRIsolationRequest(request: IsolationRequest): request is PRIs
   return request.workflowType === 'pr';
 }
 
-// --- Isolation Hints & Block Reasons ---
-
-export interface IsolationHints {
-  workflowType?: IsolationWorkflowType;
-  workflowId?: string;
-
-  // PR-specific
-  prBranch?: BranchName;
-  prHead?: PrHeadFetch;
-  isForkPR?: boolean;
-  prFetchFailed?: boolean;
-
-  /** Expected base branch for this workflow. When set, reused worktrees are validated with merge-base. */
-  baseBranch?: BranchName;
-
-  // Cross-reference hints
-  linkedIssues?: number[];
-  linkedPRs?: number[];
-
-  // Adoption hints
-  suggestedBranch?: string;
-}
-
-export type IsolationBlockReason = 'creation_failed';
-
 // --- Database Types ---
 
 // An upsert can preserve the checkout and row id while replacing the registration.
@@ -567,70 +542,10 @@ export interface CreateEnvironmentParams {
   working_path: string;
   branch_name: BranchName;
   created_by_platform?: string;
-  /** FK to remote_agent_users.id; threaded from ResolveRequest.userId. */
+  /** FK to remote_agent_users.id: the user whose start created it. */
   created_by_user_id?: string;
   metadata?: Record<string, unknown>;
 }
-
-// --- Resolver Types ---
-
-export interface ResolveRequest {
-  setupExecutor?: WorktreeSetupExecutor;
-  existingEnvId: string | null;
-  codebase: {
-    id: string;
-    defaultCwd: string;
-    name: string;
-    /**
-     * The codebase's stored default branch (from registration). Threaded into
-     * the provider's `IsolationRequest.baseBranch` as the fallback base for new
-     * worktrees when repo config sets no `worktree.baseBranch`.
-     */
-    defaultBranch?: BranchName | null;
-    /**
-     * Project kind. `'folder'` projects run in place at `defaultCwd` with no
-     * worktree isolation; the resolver short-circuits to `{ status: 'none' }`.
-     * Optional/absent is treated as `'repo'` (unchanged worktree behavior).
-     */
-    kind?: 'repo' | 'folder';
-  } | null;
-  hints?: IsolationHints;
-  platformType: string;
-  /** Archon user UUID; populated by chat/forge adapter handlers. */
-  userId?: string;
-}
-
-export type ResolutionMethod =
-  | { type: 'existing' }
-  | { type: 'workflow_reuse' }
-  | { type: 'linked_issue_reuse'; issueNumber: number }
-  | { type: 'branch_adoption'; branch: string }
-  | { type: 'provider_adoption' }
-  | {
-      type: 'created';
-      creationId: string;
-      /** The repository the worktree was created from; part of its removal proof. */
-      canonicalRepoPath: RepoPath;
-      /** Whether this resolution created the branch, so undoing it may delete the branch. */
-      branchCreated: boolean;
-      autoCleanedCount?: number;
-      /** The commit the branch was cut from, when this resolution cut it. */
-      cutFromCommit?: string;
-    };
-
-export type IsolationResolution =
-  | {
-      status: 'resolved';
-      env: IsolationEnvironmentRow;
-      cwd: string;
-      method: ResolutionMethod;
-      warnings?: string[];
-    }
-  | { status: 'stale_cleaned'; previousEnvId: string }
-  | { status: 'none'; cwd: string }
-  | { status: 'blocked'; reason: IsolationBlockReason; userMessage: string };
-
-export type ResolvedIsolation = Extract<IsolationResolution, { status: 'resolved' }>;
 
 // --- Isolation Backend Seam (folder projects only) ---
 //

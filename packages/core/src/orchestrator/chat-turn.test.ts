@@ -6,6 +6,7 @@ import { makeTestWorkflowWithSource } from '@archon/workflows/test-utils';
 import type { IPlatformAdapter } from '../types';
 import {
   makeConfig,
+  makeCodebase,
   makeConversation,
   makeMessage,
   makeNamedCodebase,
@@ -14,8 +15,6 @@ import {
   mockAddMessage,
   mockCaptureChatTurn,
   mockDiscoverWorkflowsWithConfig,
-  mockLaunchRun,
-  mockExecuteWorkflow,
   mockListResumableRunsByParentConversation,
   mockGetCodebase,
   mockGetCodebaseEnvVars,
@@ -33,6 +32,7 @@ import {
   mockUpdateSession,
   operator,
 } from '../test/orchestrator-agent-harness';
+import { startOperatorDeps } from '../test/start-operator-deps';
 import { reportChatTurn, type ChatTurn } from './chat-turn';
 import { addResultUsage, type ProviderChunk, type TokenUsage } from '@archon/provider-contract';
 import { chatTurnEventProperties } from '@archon/paths/telemetry-events';
@@ -491,8 +491,6 @@ describe('assistant command examples are ordinary text', () => {
     mockDiscoverWorkflowsWithConfig.mockImplementation(() =>
       Promise.resolve({ workflows: [], errors: [] })
     );
-    mockLaunchRun.mockClear();
-    mockExecuteWorkflow.mockClear();
     mockTransitionSession.mockClear();
     mockGetRecentWorkflowResultMessages.mockReset();
     mockGetRecentWorkflowResultMessages.mockImplementation(() => Promise.resolve([]));
@@ -552,9 +550,10 @@ describe('assistant command examples are ordinary text', () => {
           ),
         };
         platform.getStreamingMode.mockReturnValue(mode);
+        const start = startOperatorDeps(makeCodebase(), makeConversation());
         try {
           await handleMessage(platform, 'conv-1', 'Explain these commands', {
-            operatorDeps: unusedOperatorDeps,
+            operatorDeps: start.deps,
             actor: operator,
           });
           const output = (platform.sendMessage as ReturnType<typeof mock>).mock.calls
@@ -562,8 +561,7 @@ describe('assistant command examples are ordinary text', () => {
             .join('');
           expect(output).toContain(chunks.join(''));
           expect(output).toContain('Provider warning');
-          expect(mockLaunchRun).not.toHaveBeenCalled();
-          expect(mockExecuteWorkflow).not.toHaveBeenCalled();
+          expect(start.written).toHaveLength(0);
           expect(mockDeleteCodebase).not.toHaveBeenCalled();
           expect(platform.emitRetract).not.toHaveBeenCalled();
           if (mode === 'stream') {
@@ -599,7 +597,6 @@ describe('chat turn telemetry', () => {
     mockGetCodebase.mockImplementation(() => Promise.resolve(null));
     mockListCodebases.mockReset();
     mockListCodebases.mockImplementation(() => Promise.resolve([]));
-    mockExecuteWorkflow.mockClear();
     mockDiscoverWorkflowsWithConfig.mockReset();
     mockDiscoverWorkflowsWithConfig.mockImplementation(() =>
       Promise.resolve({ workflows: [], errors: [] })

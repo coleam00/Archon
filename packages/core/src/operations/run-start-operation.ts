@@ -10,9 +10,10 @@
 import { parseRunModelAssignments } from '@archon/workflows/model-validation';
 import { jsonValueSchema } from '@archon/workflows/output-ref';
 import { bindingRefusalSchema } from '@archon/workflows/schemas/binding-refusal';
-import type {
-  ResourceStartBindingIntent,
-  SourceReceiptAcceptance,
+import {
+  checkoutPrSchema,
+  type ResourceStartBindingIntent,
+  type SourceReceiptAcceptance,
 } from '@archon/workflows/schemas/resource-start';
 import type { StartOverrides } from '@archon/workflows/schemas/start-overrides';
 import { itemKeySchema, type WorkflowRun } from '@archon/workflows/schemas/workflow-run';
@@ -157,6 +158,8 @@ export const runStartInputSchema = z
     adopt: z.string().min(1).optional(),
     supersedes: z.string().min(1).optional(),
     conversation: z.string().min(1).optional(),
+    /** Work on this pull request's head, in a worktree of its own detached at that commit. */
+    pullRequest: checkoutPrSchema.optional(),
   })
   .superRefine((input, ctx) => {
     const refuse = (message: string) => ctx.addIssue({ code: 'custom', message });
@@ -169,6 +172,17 @@ export const runStartInputSchema = z
       refuse(`${checkout.join(', ')} names a worktree, which noWorktree runs without.`);
     if (input.container && checkout.length > 0)
       refuse(`${checkout.join(', ')} names a worktree, which a container run does not use.`);
+    // A pull request's head is its own checkout, cut fresh at that commit.
+    if (
+      input.pullRequest !== undefined &&
+      (checkout.length > 0 ||
+        input.noWorktree ||
+        input.container !== undefined ||
+        input.adopt !== undefined)
+    )
+      refuse(
+        "pullRequest works in a worktree at the pull request's head; it takes no branch, from, base, noWorktree, container or adopt."
+      );
     // Adoption takes the adopted run's checkout, so a checkout choice beside it would be dropped.
     if (
       input.adopt !== undefined &&
@@ -357,19 +371,28 @@ type Resolved<T> = { ok: true; value: T } | { ok: false; refusal: Refusal };
 /**
  * Where an adoption works, or the lane the checkout inputs ask for: adoption continues the
  * adopted run's checkout (`adoptionCheckout`), so the input refuses checkout choices beside it.
+ * A pull request rides beside the lane as `checkoutPr`, which preparation's `pr_head` lane
+ * takes over the requested one.
  */
 async function startLane(
   runStart: RunStartDeps['runStart'],
   input: RunStartInput,
   declared: ResolvedRunContinuation | undefined,
   codebase: Codebase
-): Promise<Resolved<Pick<OperatorStart, 'isolation' | 'checkoutFrom'>>> {
+): Promise<Resolved<Pick<OperatorStart, 'isolation' | 'checkoutFrom' | 'checkoutPr'>>> {
   if (declared?.stamp.mode !== 'adopt')
-    return { ok: true, value: { isolation: startIsolation(input), checkoutFrom: undefined } };
+    return {
+      ok: true,
+      value: {
+        isolation: startIsolation(input),
+        checkoutFrom: undefined,
+        checkoutPr: input.pullRequest,
+      },
+    };
   const adopted = await adoptionCheckout(runStart, declared.run, codebase).catch(adoptionRefused);
   if ('refused' in adopted)
     return { ok: false, refusal: { code: 'continuation_refused', message: adopted.refused } };
-  return { ok: true, value: { checkoutFrom: undefined, ...adopted } };
+  return { ok: true, value: { checkoutFrom: undefined, checkoutPr: undefined, ...adopted } };
 }
 
 /** The run `configFromRun` names in the project, by full id or prefix, when it names one. */

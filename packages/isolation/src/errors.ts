@@ -17,8 +17,6 @@ export class WorktreePostCreateError extends Error {
   }
 }
 
-import type { IsolationBlockReason } from './types';
-
 export class MissingProjectDirectoryError extends Error {
   constructor(repoPath: string, project: string) {
     super(
@@ -67,22 +65,6 @@ export class WorktreeLeftoverError extends Error {
       { cause }
     );
     this.name = 'WorktreeLeftoverError';
-  }
-}
-
-/**
- * Error thrown when isolation is required but cannot be provided.
- * This error signals that ALL message handling should stop - not just workflows.
- * The user has already been notified of the specific reason (worktree limit reached,
- * isolation creation failure, etc.) before this error is thrown.
- */
-export class IsolationBlockedError extends Error {
-  readonly reason: IsolationBlockReason;
-
-  constructor(message: string, reason: IsolationBlockReason) {
-    super(message);
-    this.name = 'IsolationBlockedError';
-    this.reason = reason;
   }
 }
 

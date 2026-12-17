@@ -30,6 +30,7 @@ export function createWorkflowHostStore(): IWorkflowHostStore {
     isolation: {
       ...isolationDb.createIsolationStore(),
       listByCodebase: isolationDb.listByCodebase,
+      findActiveByBranchName: isolationDb.findActiveByBranchName,
       findLatestByCodebaseAndWorkingPath: isolationDb.findLatestByCodebaseAndWorkingPath,
     },
   };

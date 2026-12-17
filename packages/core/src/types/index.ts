@@ -37,7 +37,8 @@ import type { RunActor } from '../operations/run-authorization';
 import type { OperatorDeps } from '../operations/operator-operations';
 export type { RunActor } from '../operations/run-authorization';
 
-import type { IsolationHints } from '@archon/isolation';
+import type { RunStarted } from '../operations/run-start-operation';
+import type { ResourceStartBindingIntent } from '@archon/workflows/schemas/resource-start';
 
 export interface AttachedFile {
   /** Absolute path on disk where the file was saved by the server */
@@ -47,18 +48,16 @@ export interface AttachedFile {
   size: number;
 }
 
-/** A run a message started, as it detaches from the message's turn. */
-export interface DetachedRunHandle {
-  readonly runId: string;
-  /** Settles once the run settled and its result was reported; never rejects. */
-  readonly settled: Promise<void>;
-}
-
 export interface HandleMessageContext {
   readonly issueContext?: string;
   readonly threadContext?: string;
   readonly parentConversationId?: string;
-  readonly isolationHints?: IsolationHints;
+  /**
+   * The pull request the conversation is about, on a forge that has them: a run the message
+   * starts works on its head (`runStart`'s `pullRequest`). A conversation about anything else
+   * starts in its own checkout.
+   */
+  readonly pullRequest?: NonNullable<ResourceStartBindingIntent['checkoutPr']>;
   readonly attachedFiles?: AttachedFile[];
   readonly actor: RunActor;
   /**
@@ -74,12 +73,12 @@ export interface HandleMessageContext {
    */
   readonly abortSignal?: AbortSignal;
   /**
-   * Handed each run this message starts, however it was asked for (a typed command or the
-   * assistant), as it detaches and before it executes. `handleMessage` returns before the run
-   * settles; a caller that must outlive the run, such as `archon chat`, awaits `settled`. A
+   * Handed each start this message wrote through `runStart` and the host admitted or queued,
+   * however it was asked for (a typed command or the assistant). `handleMessage` returns before
+   * the run settles; a caller that must outlive the run, such as `archon chat`, follows it. A
    * paused run the message continues is not handed here: the host's `continueRun` owns it.
    */
-  readonly onRunDetached?: (run: DetachedRunHandle) => void;
+  readonly onRunStarted?: (started: RunStarted) => void;
 }
 
 /** A workflow start a chat command or chat tool asks the dispatch for. */
@@ -111,10 +110,11 @@ export interface IPlatformAdapter extends WorkflowCommandSurface {
   };
 
   /**
-   * A platform that implements this shows worker conversations: a run it starts gets a
-   * hidden worker conversation and a worktree of its own (`dispatch/launch.ts`). Every other
-   * platform's run lives in the conversation that started it, in that conversation's
-   * checkout. The returned finalizer is awaited when the worker's run settles.
+   * A platform that implements this shows worker conversations: a run started for one of its
+   * conversations gets a hidden worker conversation and a worktree of its own (the server's
+   * `startDelivery`). Every other platform's run lives in the conversation that started it, in
+   * that conversation's checkout. The returned finalizer is awaited when the worker's run
+   * settles.
    */
   prepareBackgroundConversation?(context: {
     workerConversationId: string;

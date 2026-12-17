@@ -270,3 +270,103 @@ describe('the lane a binding start is prepared with', () => {
     expect(options.execContext).toMatchObject({ kind: 'container' });
   });
 });
+
+describe("a conversation's checkout", () => {
+  /** A repository with a worktree on `branch`, registered as a thread's environment. */
+  function threadCheckout(branch: string) {
+    const root = track(realpathSync(mkdtempSync(join(tmpdir(), 'archon-thread-lane-'))));
+    const repo = join(root, 'repo');
+    const worktree = join(root, 'thread');
+    Bun.spawnSync(['git', 'init', '-q', '--initial-branch=main', repo]);
+    git(repo, 'config', 'user.name', 'Test');
+    git(repo, 'config', 'user.email', 'test@example.com');
+    writeFileSync(join(repo, 'a.txt'), 'a');
+    git(repo, 'add', '.');
+    git(repo, 'commit', '-qm', 'a');
+    git(repo, 'worktree', 'add', '-qb', branch, worktree);
+    const codebase = { ...REPO, id: 'codebase', default_cwd: repo } as Codebase;
+    // Created by chat's own resolver before starts moved onto runStart: a `thread` row keyed by
+    // the conversation, which no task lookup by branch would find.
+    const env = {
+      id: 'env-thread',
+      provider: 'worktree',
+      status: 'active',
+      codebase_id: codebase.id,
+      working_path: worktree,
+      branch_name: branch,
+      workflow_type: 'thread',
+      workflow_id: 'C1:1700000000.000100',
+      metadata: {},
+    } as unknown as IsolationEnvironmentRow;
+    return { codebase, env, worktree };
+  }
+
+  const conversationStart = (conversation: string, requested = { kind: 'default' as const }) =>
+    ({
+      launch: { isolation: requested },
+      startOverrides: { message: '', conversation },
+    }) as Parameters<typeof bindingIsolation>[1];
+
+  test('a start for a conversation bound to a worktree works in it, named by its branch', async () => {
+    const { codebase, env } = threadCheckout('thread-c1');
+    const conversations = {
+      getConversationById: async (id: string) =>
+        id === 'conv-1' ? { id, codebase_id: codebase.id, isolation_env_id: env.id } : null,
+    };
+    const host = {
+      deps: { loadConfig: async () => ({}) },
+      records: { conversations, isolation: { getById: async () => env } },
+    } as unknown as WorkflowHost;
+    const startable = spyOn(isolation, 'checkWorktreeStartable').mockResolvedValue(undefined);
+    try {
+      expect(
+        await bindingIsolation(host, conversationStart('conv-1'), workflow({}), codebase)
+      ).toEqual({ kind: 'worktree', branch: 'thread-c1' });
+      // On another project, or with a checkout the start names itself, the binding is not read.
+      const elsewhere = { ...codebase, id: 'other' } as Codebase;
+      expect(
+        await bindingIsolation(host, conversationStart('conv-1'), workflow({}), elsewhere)
+      ).toEqual({ kind: 'worktree' });
+      expect(
+        await bindingIsolation(
+          host,
+          conversationStart('conv-1', { kind: 'worktree', branch: 'fix' } as never),
+          workflow({}),
+          codebase
+        )
+      ).toEqual({ kind: 'worktree', branch: 'fix' });
+    } finally {
+      startable.mockRestore();
+    }
+  });
+
+  test('a named branch reuses the worktree on it whichever start created it', async () => {
+    const { codebase, env, worktree } = threadCheckout('thread-c1');
+    const host = {
+      records: {
+        isolation: {
+          findActiveByBranchName: async (id: string, branch: string) =>
+            id === codebase.id && branch === env.branch_name ? env : null,
+          readCheckoutHolder: async () => null,
+          getById: async () => env,
+          updateMetadata: async () => undefined,
+        },
+      },
+    } as unknown as WorkflowHost;
+    const lane = await executionLane(host, {
+      run: {
+        id: 'second-run',
+        workflow_name: 'build',
+        user_id: null,
+        files_retired_at: null,
+        metadata: {},
+      },
+      lane: { kind: 'worktree', branch: 'thread-c1' },
+      codebase,
+      cwd: codebase.default_cwd,
+      platformType: 'slack',
+      setupExecutor: (async () => undefined) as never,
+    });
+    expect(lane).toMatchObject({ cwd: worktree, envId: env.id });
+  });
+});

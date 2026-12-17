@@ -416,14 +416,14 @@ describe('server resource-start host', () => {
     await host.requestDrain();
     await until(() => (delivered ? true : undefined));
     expect(engine.claimed).toEqual([id]);
+    // The start's announcement, then the run's own output.
     const messages = await listMessages(conversation.id);
-    expect(messages).toHaveLength(1);
-    expect(messages[0]).toMatchObject({
-      conversation_id: conversation.id,
-      role: 'assistant',
-      content: 'Legacy output',
-    });
-    expect(JSON.parse(messages[0].metadata)).toEqual({ category: 'workflow_status' });
+    expect(messages.map(message => message.content)).toEqual([
+      expect.stringContaining(id),
+      'Legacy output',
+    ]);
+    expect(messages[1]).toMatchObject({ conversation_id: conversation.id, role: 'assistant' });
+    expect(JSON.parse(messages[1].metadata)).toEqual({ category: 'workflow_status' });
   });
 
   test('a webhook receipt is prepared, admitted and started through the engine port', async () => {
@@ -1436,11 +1436,19 @@ describe('where a drained start streams', () => {
         parentConversationId: 'web-chat-1',
       },
     ]);
-    const card = await until(() => web.sent.find(message => message.to === 'web-chat-1'));
-    expect(card.metadata).toMatchObject({
-      category: 'workflow_result',
-      workflowResult: { runId: id },
+    // The chat is told the run started, with the worker it runs in, before its result card.
+    const [announced] = web.sent.filter(message => message.to === 'web-chat-1');
+    expect(announced?.text).toContain(id);
+    expect(announced?.metadata).toMatchObject({
+      category: 'workflow_dispatch_status',
+      workflowDispatch: { workerConversationId: worker.platform_conversation_id },
     });
+    const card = await until(() =>
+      web.sent.find(
+        message => message.to === 'web-chat-1' && message.metadata?.category === 'workflow_result'
+      )
+    );
+    expect(card.metadata).toMatchObject({ workflowResult: { runId: id } });
     await until(() => (web.finished() === 1 ? true : undefined));
   });
 
@@ -1453,6 +1461,11 @@ describe('where a drained start streams', () => {
     const submitted = await until(() => engine.submitted[0]);
     expect(submitted.platform).toBe(slack.platform);
     expect(submitted.conversationId).toBe('C1:111.0');
+    // Announced in the thread itself, naming no worker.
+    const announced = slack.sent.find(message => message.to === 'C1:111.0');
+    expect(announced?.text).toContain(id);
+    expect(announced?.metadata?.category).toBe('workflow_dispatch_status');
+    expect(announced?.metadata?.workflowDispatch).toBeUndefined();
     expect(await getWorkflowRun(id)).toMatchObject({
       conversation_id: thread.id,
       parent_conversation_id: null,

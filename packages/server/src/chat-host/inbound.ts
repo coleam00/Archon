@@ -97,13 +97,13 @@ export function registerChatInbound(
         handleMessage(platform, message.conversationId, message.text, {
           threadContext: message.threadContext,
           parentConversationId: message.parentConversationId,
-          isolationHints: { workflowType: 'thread', workflowId: message.conversationId },
           actor,
           operatorDeps,
           // A run this message starts, by a typed command or through the assistant, names it,
           // so the plugin marks this message. A message that continues a run is not its trigger.
-          onRunDetached: ({ runId }) => {
-            if (message.messageId) triggers.record(runId, message.messageId);
+          // A queued start names the run it admits as; one no host prepared names none yet.
+          onRunStarted: ({ runId }) => {
+            if (runId !== null && message.messageId) triggers.record(runId, message.messageId);
           },
         }).catch(createMessageErrorHandler(descriptor.id, platform, message.conversationId))
       )
