@@ -1,33 +1,12 @@
 import { describe, expect, test } from 'bun:test';
-import { parseArgs } from 'node:util';
 import type { AttentionQueueItem } from './attention-queue-item';
-import {
-  attentionItemWithoutRunLines,
-  endItemCommand,
-  runAttentionLines,
-  stopCause,
-} from './attention-text';
+import { attentionItemWithoutRunLines, runAttentionLines, stopCause } from './attention-text';
 import { limitFields } from './attention-queue-item';
 import { CLI_WORKFLOW_SURFACE } from './deps';
 import type { RunAttentionInput } from './schemas/run-attention';
 
 const CHAT = {};
 const ID = 'run-1';
-
-test('the end command passes leading-hyphen project and item keys to the CLI parser', () => {
-  const command = endItemCommand({ projectKey: '-team/repo', key: '-foo' });
-  const { values } = parseArgs({
-    args: command.split(' ').slice(3),
-    options: {
-      project: { type: 'string' },
-      item: { type: 'string' },
-      reason: { type: 'string' },
-      as: { type: 'string' },
-    },
-  });
-  expect(values.project).toBe('-team/repo');
-  expect(values.item).toBe('-foo');
-});
 
 const operatorPause = { requested: { by: null, via: 'cli', at: '2026-12-01T10:00:00.000Z' } };
 

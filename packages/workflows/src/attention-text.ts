@@ -350,9 +350,7 @@ const fromProject = (item: StoppedItem): string =>
  * from here.
  */
 export function endItemCommand(item: { projectKey: string; key: string }): string {
-  const option = (flag: string, value: string) =>
-    `${flag}${value.startsWith('-') ? '=' : ' '}${shellWord(value)}`;
-  return `archon item end ${option('--project', item.projectKey)} ${option('--item', item.key)} --reason <why> --as <name>`;
+  return `archon item end --project ${shellWord(item.projectKey)} --item ${shellWord(item.key)} --reason <why> --as <name>`;
 }
 
 /**
