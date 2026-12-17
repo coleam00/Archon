@@ -155,7 +155,48 @@ test('a start refused at its limit lists its item with the limit until a step st
   expect(await refused()).toEqual([]);
 });
 
-test('a start refused in preparation names its reason and detail until the binding starts on the item', async () => {
+test('a run-caused stop at a limit follows its refusal: held while a run of that workflow is live', async () => {
+  const limit = { limit: { name: 'rounds', starts: 1 } };
+  const round = await claimed(intent(limit));
+  const admitted = await store().completeStartBindingPreparation({ ...round, launch: launch() });
+  if (admitted?.status !== 'admitted') throw new Error('the round was not admitted');
+  await store().claimPendingWorkflowRun(admitted.runId);
+  await store().completeWorkflowRun(admitted.runId, { duration_ms: 1 });
+  const causing = await store().createWorkflowRun({
+    workflow_name: 'plan',
+    user_message: '',
+    codebase_id: CODEBASE_ID,
+    item_key: 'issue-1',
+  });
+  await store().claimPendingWorkflowRun(causing.id);
+  await store().completeWorkflowRun(causing.id, { duration_ms: 1 });
+  const caused = await claimed(intent(limit), { source: RUN_ENDED_SOURCE_ACTOR, id: causing.id });
+  expect(
+    await store().completeStartBindingPreparation({ ...caused, launch: launch() })
+  ).toMatchObject({ status: 'refused' });
+  const source = attentionQueueSource(store(), {
+    findLatestByCodebaseAndWorkingPath: async () => null,
+    listActive: async () => [],
+  });
+  const stops = async () =>
+    (await listAttentionQueue(source)).filter(item => 'kind' in item && item.kind === 'stopped');
+  expect(await stops()).toEqual([
+    expect.objectContaining({ stoppedIn: expect.objectContaining({ runId: causing.id }) }),
+  ]);
+  // A run of the refused workflow that observes the item holds the refusal, and so the stop.
+  const observer = await store().createWorkflowRun({
+    workflow_name: 'build',
+    user_message: '',
+    codebase_id: CODEBASE_ID,
+    item_key: 'issue-1',
+    metadata: observesItemMetadata({ observes: true }),
+  });
+  expect(await stops()).toEqual([]);
+  await store().cancelWorkflowRun(observer.id);
+  expect(await stops()).toHaveLength(1);
+});
+
+test('a start refused in preparation names its reason and detail, and leaves attention while a start of a step waits behind an observer', async () => {
   const failed = await claimed(intent());
   const fileSetting = { setting: 'policy', path: '/p/docs/policy.md', origin: 'project' } as const;
   await store().failStartBindingPreparation({
@@ -177,8 +218,8 @@ test('a start refused in preparation names its reason and detail until the bindi
   ]);
   expect(JSON.stringify(await refused())).not.toContain('checkoutHeld');
 
-  // The same binding starting a workflow that observes the item leaves it listed; starting a
-  // step on the item later closes it.
+  // The same binding starting a workflow that observes the item leaves it listed. A start of a
+  // step queued behind that observer holds it back: the item waits for that start.
   const observer = await claimed(intent());
   const base = launch();
   await store().completeStartBindingPreparation({
@@ -187,7 +228,9 @@ test('a start refused in preparation names its reason and detail until the bindi
   });
   expect(await refused()).toHaveLength(1);
   const next = await claimed(intent());
-  await store().completeStartBindingPreparation({ ...next, launch: launch() });
+  expect(
+    await store().completeStartBindingPreparation({ ...next, launch: launch() })
+  ).toMatchObject({ status: 'queued' });
   expect(await refused()).toEqual([]);
 });
 

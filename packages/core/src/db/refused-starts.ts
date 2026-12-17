@@ -32,7 +32,7 @@ import { heldIntent } from './install-hold';
 import { blockerOf, holdingItemEnd } from './item-ends';
 import { copySeenRunsSql, runTree, unseenRuns } from './item-runs-seen';
 import { queuedItemStarts, storedStartCause } from './item-step';
-import { causingRunOf, steppedPast } from './item-stops';
+import { causingRun, causingRunOf, steppedPast } from './item-stops';
 import { liveRunCondition } from './workflow-run-reads';
 import type { TransactionQuery } from './resource-slots';
 import { parseStoredJson } from './stored-intent';
@@ -156,14 +156,13 @@ export async function listStoredRefusedStarts(): Promise<StoredRefusedStart[]> {
 
 /**
  * Whether a refused start still stops its item (`refusalStanding`). `outstanding`: nothing on
- * the item has answered it. `unrecorded`: an older binary refused it and recorded no runs it
- * saw. `moved_on`: a step it did not see started on the item, or a run it saw was resumed.
- * `held`: something on the item is active or waiting, as an end is refused on, or a run or
- * queued start of its own workflow, observing ones included. `ended`: an end holds on the item.
+ * the item has answered it. `moved_on`: a step it did not see started on the item, or a run it
+ * saw was resumed. `held`: something on the item is active or waiting, as an end is refused
+ * on, or a run or queued start of its own workflow, observing ones included. `ended`: an end
+ * holds on the item.
  */
 export type RefusalStanding =
   | { state: 'outstanding' }
-  | { state: 'unrecorded' }
   | { state: 'moved_on'; runId: string }
   | {
       state: 'held';
@@ -215,37 +214,73 @@ export async function recordRefusalRunsSeen(
 }
 
 /**
+ * Whether the refusal of binding `bindingId` on receipt `receiptId` names item `itemId`'s key.
+ * The ids come from a run's recorded stop, so they are compared as text: an id that names no
+ * receipt is no refusal on the item, not a failed read.
+ */
+export async function refusedOnItem(
+  query: TransactionQuery,
+  { receiptId, bindingId, itemId }: { receiptId: string; bindingId: string; itemId: string }
+): Promise<boolean> {
+  const found = await query(
+    `SELECT 1 FROM remote_agent_start_receipt_bindings b
+       JOIN remote_agent_start_receipts r ON r.id = b.receipt_id
+       JOIN remote_agent_items i ON CAST(i.id AS TEXT) = $3
+        AND i.key = COALESCE(b.item_key, r.item_key)
+      WHERE CAST(b.receipt_id AS TEXT) = $1 AND b.binding_id = $2`,
+    [receiptId, bindingId, itemId]
+  );
+  return found.rows.length > 0;
+}
+
+/**
  * Whether the refusal of binding `bindingId` on receipt `receiptId` still stops item
  * `itemId`: the one decision every reader of a refused start takes from here. Reads only
  * through `query`, so a caller's transaction can ask it. In order:
- * - no runs recorded (an older binary refused it): `unrecorded`;
  * - a step on the item the refusal did not see, or a run it saw resumed since: `moved_on`. A
- *   step started by the same receipt or one of the same delivery, such as a sibling binding of
- *   the run end that caused it, is no answer to this refusal and does not count, nor does
- *   anything below it;
+ *   step started by the same cause is no answer to this refusal and does not count, nor does
+ *   anything below it: the same receipt (another binding of one event), or, for a start an
+ *   engine event caused, a receipt of that event (`causingRun`: a sibling binding of the run
+ *   end, run failure or settled asks that caused it, which the engine writes as one receipt
+ *   per trigger file under the same source actor);
  * - a live run or a queued start of its own `workflow`, observing ones included, or anything
  *   on the item that is active or waiting, as an end is refused on (`blockerOf`): `held`;
  * - an end that holds on the item: `ended`;
  * - otherwise `outstanding`.
+ *
+ * A refusal an older binary wrote recorded no runs (`runs_seen_recorded` is null), so for it
+ * alone "a step it did not see" is the rule that binary listed it by: a step started on the
+ * item after its row was last written. New refusals never read a clock.
  */
 export async function refusalStanding(
   query: TransactionQuery,
   start: { receiptId: string; bindingId: string; itemId: string; workflow: string | null }
 ): Promise<RefusalStanding> {
   const { receiptId, bindingId, itemId, workflow } = start;
-  const marked = await query<{ runs_seen_recorded: unknown }>(
-    'SELECT runs_seen_recorded FROM remote_agent_start_receipt_bindings WHERE receipt_id = $1 AND binding_id = $2',
+  const refused = await query<{ runs_seen_recorded: unknown; source_actor: string | null }>(
+    `SELECT b.runs_seen_recorded, r.source_actor
+       FROM remote_agent_start_receipt_bindings b
+       JOIN remote_agent_start_receipts r ON r.id = b.receipt_id
+      WHERE b.receipt_id = $1 AND b.binding_id = $2`,
     [receiptId, bindingId]
   );
-  if ((marked.rows[0]?.runs_seen_recorded ?? null) === null) return { state: 'unrecorded' };
+  const row = refused.rows[0];
+  const engineEvent = causingRun(row?.source_actor) === undefined ? null : row?.source_actor;
   const receiptOf = getDialect().jsonText('s.metadata', `${RESOURCE_START_METADATA_KEY}.receiptId`);
-  const sibling = `NOT EXISTS (SELECT 1 FROM remote_agent_start_receipts sibling
-                          JOIN remote_agent_start_receipts refused ON refused.id = $2
-                         WHERE CAST(sibling.id AS TEXT) = ${receiptOf}
-                           AND (sibling.id = refused.id OR sibling.delivery_id = refused.delivery_id))`;
+  const sameCause = `NOT EXISTS (SELECT 1 FROM remote_agent_start_receipts sibling
+                          WHERE CAST(sibling.id AS TEXT) = ${receiptOf}
+                            AND (sibling.id = $2 OR sibling.source_actor = $4))`;
+  const recorded = (row?.runs_seen_recorded ?? null) !== null;
+  // $3 names the binding: in the snapshot's key, or the older binary's row and its time.
   const unseen = await query<{ id: string }>(
-    `${unseenRuns(REFUSAL_SAW, runTree('$1', { steps: sibling }))} LIMIT 1`,
-    [itemId, receiptId, bindingId]
+    recorded
+      ? `${unseenRuns(REFUSAL_SAW, runTree('$1', { steps: sameCause }))} LIMIT 1`
+      : `${runTree('$1', {
+          steps: `${sameCause} AND s.started_at > (SELECT b.updated_at
+                     FROM remote_agent_start_receipt_bindings b
+                    WHERE b.receipt_id = $2 AND b.binding_id = $3)`,
+        })} SELECT CAST(t.id AS TEXT) AS id FROM tree t LIMIT 1`,
+    [itemId, receiptId, bindingId, engineEvent ?? null]
   );
   const opened = unseen.rows[0];
   if (opened !== undefined) return { state: 'moved_on', runId: opened.id };

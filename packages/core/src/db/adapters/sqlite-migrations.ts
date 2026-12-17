@@ -247,7 +247,6 @@ const sqliteMigrations: readonly Migration[] = [
     failureEvent: 'db.sqlite_migration_answerer_proof_columns_failed',
     apply: addAnswererProofColumns,
   },
-  { kind: 'required', scope: 'schema', apply: addRefusedStartRunsSeen },
   { kind: 'required', scope: 'schema', apply: alignEventArchiveColumns },
   // Last: its triggers name the columns earlier steps may have added.
   {
@@ -615,6 +614,10 @@ function addReceiptBindingColumns(db: Database): void {
   if (!columns.has('refusal')) {
     db.run('ALTER TABLE remote_agent_start_receipt_bindings ADD COLUMN refusal TEXT');
   }
+  // Set once the refusal's write copied the runs it saw; see migrations/000_combined.sql.
+  if (!columns.has('runs_seen_recorded')) {
+    db.run('ALTER TABLE remote_agent_start_receipt_bindings ADD COLUMN runs_seen_recorded INTEGER');
+  }
   // The start ledger's three reads — the bindings being prepared, the held starts and the
   // refusals — belong to the hold commands and the item readers, and each asks for one preparation
   // status (or `pending` and `failed`) and names no host, so `idx_start_binding_preparation`, which
@@ -662,35 +665,6 @@ function addCheckoutPrColumn(db: Database): void {
   if (!columnNames(db, 'remote_agent_start_receipt_bindings').has('checkout_pr')) {
     db.run('ALTER TABLE remote_agent_start_receipt_bindings ADD COLUMN checkout_pr TEXT');
   }
-}
-
-// The marker that a refusal recorded the runs it saw (`remote_agent_refused_start_runs`, in the
-// fresh schema). Adding it backfills the refusals stored before it, once, with the steps that
-// started no later than the refusal and the runs below them: the clock rule the listing used
-// before, so they list as before. No reader compares clocks; see migrations/000_combined.sql.
-function addRefusedStartRunsSeen(db: Database): void {
-  if (columnNames(db, 'remote_agent_start_receipt_bindings').has('runs_seen_recorded')) return;
-  db.transaction(() => {
-    db.run('ALTER TABLE remote_agent_start_receipt_bindings ADD COLUMN runs_seen_recorded INTEGER');
-    db.run(`WITH RECURSIVE seen(receipt_id, binding_id, id) AS (
-        SELECT b.receipt_id, b.binding_id, s.id
-          FROM remote_agent_start_receipt_bindings b
-          JOIN remote_agent_start_receipts r ON r.id = b.receipt_id
-          JOIN remote_agent_items i ON i.key = COALESCE(b.item_key, r.item_key)
-          JOIN remote_agent_workflow_runs s ON s.item_id = i.id
-         WHERE b.refusal IS NOT NULL AND s.started_at <= b.updated_at
-           AND CASE WHEN json_valid(s.metadata) THEN json_extract(s.metadata, '$.observes_item') END IS NULL
-        UNION SELECT seen.receipt_id, seen.binding_id, c.id
-          FROM remote_agent_workflow_runs c JOIN seen ON c.parent_run_id = seen.id
-      )
-      INSERT INTO remote_agent_refused_start_runs (receipt_id, binding_id, run_id, execution_claim)
-      SELECT seen.receipt_id, seen.binding_id, CAST(n.id AS TEXT),
-             CASE WHEN json_valid(n.metadata) THEN json_extract(n.metadata, '$.execution_claim') END
-        FROM seen JOIN remote_agent_workflow_runs n ON n.id = seen.id`);
-    db.run(
-      'UPDATE remote_agent_start_receipt_bindings SET runs_seen_recorded = TRUE WHERE refusal IS NOT NULL'
-    );
-  }).immediate();
 }
 
 // A receipt records the key a start named; its start request and the run point at the item.

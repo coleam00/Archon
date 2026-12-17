@@ -1107,19 +1107,10 @@ CREATE TABLE IF NOT EXISTS remote_agent_item_end_runs (
 -- The runs a refused start saw on the items with its key when it was refused, and below their
 -- steps, copied in the write that records the refusal, as an end's are: the refusal still
 -- stops its item until work it did not see starts there (`refusalStanding`). The marker
--- runs_seen_recorded says the copy was made, since an empty copy is valid; NULL means an
--- older binary recorded the refusal. The upgrade that adds the marker backfills the refusals
--- stored before it, once, in this schema transaction: each saw the steps on the items with
--- its key that started no later than its refusal was written, and every run below them. That
--- is the clock rule the refused-start listing used before (a step started since the refusal
--- moved the item on), so a stored refusal is listed after the upgrade exactly as before; no
--- reader compares clocks. run_id has no foreign key, so run cleanup keeps the row.
-SELECT set_config('archon.refused_start_runs_new',
-  CASE WHEN EXISTS (SELECT 1 FROM information_schema.columns
-                     WHERE table_schema = current_schema()
-                       AND table_name = 'remote_agent_start_receipt_bindings'
-                       AND column_name = 'runs_seen_recorded')
-       THEN 'off' ELSE 'on' END, true);
+-- runs_seen_recorded says the copy was made, since an empty copy is valid. NULL means an
+-- older binary recorded the refusal; it is read by that binary's rule, a step started on the
+-- item after the refusal row was written. run_id has no foreign key, so run cleanup keeps
+-- the row.
 ALTER TABLE remote_agent_start_receipt_bindings ADD COLUMN IF NOT EXISTS runs_seen_recorded BOOLEAN;
 CREATE TABLE IF NOT EXISTS remote_agent_refused_start_runs (
   receipt_id UUID NOT NULL,
@@ -1130,23 +1121,6 @@ CREATE TABLE IF NOT EXISTS remote_agent_refused_start_runs (
   FOREIGN KEY (receipt_id, binding_id)
     REFERENCES remote_agent_start_receipt_bindings(receipt_id, binding_id) ON DELETE CASCADE
 );
-WITH RECURSIVE seen(receipt_id, binding_id, id) AS (
-  SELECT b.receipt_id, b.binding_id, s.id
-    FROM remote_agent_start_receipt_bindings b
-    JOIN remote_agent_start_receipts r ON r.id = b.receipt_id
-    JOIN remote_agent_items i ON i.key = COALESCE(b.item_key, r.item_key)
-    JOIN remote_agent_workflow_runs s ON s.item_id = i.id
-   WHERE b.refusal IS NOT NULL AND s.started_at <= b.updated_at
-     AND (s.metadata->>'observes_item') IS NULL
-     AND current_setting('archon.refused_start_runs_new', true) = 'on'
-  UNION SELECT seen.receipt_id, seen.binding_id, c.id
-    FROM remote_agent_workflow_runs c JOIN seen ON c.parent_run_id = seen.id
-)
-INSERT INTO remote_agent_refused_start_runs (receipt_id, binding_id, run_id, execution_claim)
-SELECT seen.receipt_id, seen.binding_id, CAST(n.id AS TEXT), n.metadata->>'execution_claim'
-  FROM seen JOIN remote_agent_workflow_runs n ON n.id = seen.id;
-UPDATE remote_agent_start_receipt_bindings SET runs_seen_recorded = TRUE
- WHERE refusal IS NOT NULL AND current_setting('archon.refused_start_runs_new', true) = 'on';
 
 -- The merge of an item's change, as the forge reported it to the caller that recorded it.
 -- An append-only fact beside the item, like a ruling: the primary key on item_id makes it

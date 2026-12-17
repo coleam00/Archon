@@ -72,6 +72,8 @@ import { readCheckoutRefusal } from '../db/workflow-run-resume';
 import * as installHold from '../db/install-hold';
 import { queuedItemStarts } from '../db/item-step';
 import { isOutcomeUnknownRun } from '@archon/workflows/unknown-outcome';
+import { readItemStopped } from '@archon/workflows/schemas/run-metadata';
+import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import * as workflowEventDb from '../db/workflow-events';
 import { listMetricRecords } from '../db/workflow-metrics';
 import { listAttentionWaitStarts, listWorkflowNoticeRows } from '../db/attention-wait-starts';
@@ -202,8 +204,9 @@ async function listItemStarts(itemId: string): Promise<ItemStart[]> {
  * names the item and waits for preparation, so the item is one thing to read, under the
  * `held` listing, not a held start beside a stale stop. A queued start holds it back when it
  * is not an observer (`ItemStart`). Once the start's run exists, the store's step rule
- * decides. A run whose outcome is unknown is never held back: only resuming or abandoning it
- * closes it.
+ * decides. A stop that names a refused start is held back while that refusal no longer stops
+ * the item (`refusalAnswered`). A run whose outcome is unknown is never held back: only
+ * resuming or abandoning it closes it.
  *
  * The reads follow the way a start moves: the candidates, then each item's starts
  * (`listItemStarts`, unprepared before queued), then the candidates that passed, read again.
@@ -226,7 +229,7 @@ async function listStoppedItemRuns(
       read = listItemStarts(run.item_id);
       startsOn.set(run.item_id, read);
     }
-    heldBack.set(run.id, (await read).some(startMovesItem));
+    heldBack.set(run.id, (await read).some(startMovesItem) || (await refusalAnswered(run)));
   }
   const unheld = [...heldBack].flatMap(([id, held]) => (held ? [] : [id]));
   // A start whose run was written after the first read ends the stop by the step rule.
@@ -240,6 +243,32 @@ async function listStoppedItemRuns(
   return candidates.filter(
     run => 'type' in run || !heldBack.has(run.id) || stillStopped.has(run.id)
   );
+}
+
+/**
+ * Whether a refused start on its own item that run `run`'s stop names (its limit's refusal, or
+ * a start refused before launch) no longer stops the item: `refusalStanding` reads it held by
+ * work on the item or moved on. The stop's record says which refusals it names; only the
+ * standing decides whether the stop still asks for a decision, as for the refusals listed on
+ * their own item. A linked start refused on another item stands there, listed as its own.
+ */
+async function refusalAnswered(run: WorkflowRun): Promise<boolean> {
+  const stop = readItemStopped(run.metadata);
+  const { limit } = stop ?? {};
+  const named = [
+    ...(limit?.receiptId === undefined ? [] : [{ ...limit, receiptId: limit.receiptId }]),
+    ...(stop?.refused ?? []),
+  ];
+  const db = getDatabase();
+  const query = db.query.bind(db);
+  const itemId = run.item_id ?? '';
+  for (const { receiptId, bindingId, workflow } of named) {
+    const start = { receiptId, bindingId, workflow, itemId };
+    if (!(await refusedStartsDb.refusedOnItem(query, start))) continue;
+    const { state } = await refusedStartsDb.refusalStanding(query, start);
+    if (state === 'held' || state === 'moved_on') return true;
+  }
+  return false;
 }
 
 /**
@@ -272,11 +301,11 @@ async function bindingProject(cwd: string | null): Promise<Codebase | null> {
 }
 
 /**
- * The refused starts listed on their own item, each placed in its project and on its item
- * when those resolve, less those that no longer stop it (`refusalStanding`): the item moved
- * on, or work on it is active or waiting, as a run's stop is held back. One an end holds over
- * stays, for the end's report; the attention queue leaves it out while the end holds. The
- * project is the binding's checkout's, or, when that gives none, its causing run's.
+ * The refused starts listed on their own item that still stop it, each placed in its project
+ * and on its item when those resolve. `refusalStanding` decides: only an `outstanding` one is
+ * listed, not one the item moved on from, one that work on the item holds, or one an end holds
+ * over. One whose item does not resolve has no standing and is listed. The project is the
+ * binding's checkout's, or, when that gives none, its causing run's.
  */
 async function listRefusedStarts(): Promise<RefusedStart[]> {
   const db = getDatabase();
@@ -301,7 +330,7 @@ async function listRefusedStarts(): Promise<RefusedStart[]> {
       item === null
         ? null
         : await refusedStartsDb.refusalStanding(query, { ...start, itemId: item.id });
-    if (standing?.state === 'moved_on' || standing?.state === 'held') continue;
+    if (standing !== null && standing.state !== 'outstanding') continue;
     starts.push({ ...start, codebase, item });
   }
   return starts;

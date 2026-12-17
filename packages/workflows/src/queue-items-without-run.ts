@@ -645,24 +645,18 @@ export async function usageLimitedStartItems(
 }
 
 /** The store reads a refused start's queue item needs. */
-export type RefusedStartItemStore = Pick<IWorkflowStore, 'listRefusedStarts' | 'getItemPriority'> &
-  ItemEndStore;
+export type RefusedStartItemStore = Pick<IWorkflowStore, 'listRefusedStarts' | 'getItemPriority'>;
 
 /**
  * The refused starts listed on their own item (`RefusedStart`) that still stop it, as queue
- * items, for `AttentionQueueSource.itemsWithoutRun`. The store decides which those are;
- * nothing here changes them. Those refused before the end that holds on their item,
- * which that end named (`itemEnd`'s `refusedStarts`), are left out until work opens the item;
- * one refused after it is news the end did not see.
+ * items, for `AttentionQueueSource.itemsWithoutRun`. The store decides which those are, an end
+ * that holds on the item included; nothing here changes them.
  */
 export async function refusedStartItems(
   store: RefusedStartItemStore
 ): Promise<RefusedStartQueueItem[]> {
-  const holding = holdingEndOn(store);
   const items: RefusedStartQueueItem[] = [];
   for (const start of await store.listRefusedStarts()) {
-    const end = start.item === null ? null : await holding(start.item.id);
-    if (end !== null && Date.parse(start.refusedAt) <= Date.parse(end.at)) continue;
     const { receiptId, bindingId, hostId, workflow, itemKey, refusal, codebase } = start;
     items.push({
       kind: 'refused_start',
