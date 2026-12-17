@@ -27,9 +27,13 @@
  *   owed by 7940.
  * - Token verification on `/mcp`: the bearer lookup (`routes/api-request-auth.ts`) asks the
  *   provider's own validator (`verifyMcpAccessToken` in ./instance), then checks the audience
- *   and the scopes. `requireMcpAuth` verifies JWTs only, so it is not used.
- * - Scope step-up: the 403 `insufficient_scope` challenge is covered;
- *   `_meta["mcp/www_authenticate"]` is owed by 7944.
+ *   and that the token holds an operator scope. `requireMcpAuth` verifies JWTs only, so it is
+ *   not used.
+ * - Scopes and step-up: each tool needs the scope `mcpScopeFor` gives its operation's
+ *   `readOnly`. The MCP SDK's per-tool `scopeChallenge` answers a call the token's scopes do not
+ *   cover with a 403 `insufficient_scope`, and the `/mcp` route (`mcp/mcp-route.ts`) puts the
+ *   same challenge in the tool result's `_meta["mcp/www_authenticate"]`, where ChatGPT and Codex
+ *   read it.
  *
  * What the two documents advertise, exactly (mcp-oauth.conformance.test.ts pins the keys):
  * - Protected resource: `resource`, `authorization_servers` (the issuer),
@@ -53,8 +57,25 @@ import { APIError } from 'better-auth/api';
 import { publicUrl } from '@archon/paths/public-url';
 import { isWebAuthEnabled } from './config';
 
-/** The scopes the token issuer uses for `/mcp`; names fixed with issue 7944 (scope step-up). */
+/** The scopes the token issuer uses for `/mcp`: one for the table's reads, one for the rest. */
 export const MCP_OAUTH_SCOPES = ['operator:read', 'operator:write'] as const;
+export type McpOAuthScope = (typeof MCP_OAUTH_SCOPES)[number];
+
+/** The scope an operation needs, from the operator table's `readOnly` for it. */
+export function mcpScopeFor(readOnly: boolean): McpOAuthScope {
+  return readOnly ? 'operator:read' : 'operator:write';
+}
+
+/**
+ * Whether `granted` lets a caller use an operation that needs `needed`. `operator:write` covers
+ * `operator:read`: a grant that may act may also see (the MCP spec has servers honour scope
+ * hierarchies), so a write-only grant can still call `whoami`.
+ */
+export function mcpScopesCover(granted: readonly string[], needed: McpOAuthScope): boolean {
+  return (
+    granted.includes(needed) || (needed === 'operator:read' && granted.includes('operator:write'))
+  );
+}
 /**
  * What the issued tokens start with, so an OAuth token reads differently from an operator token
  * (`archon_op_`) and the bearer lookup knows which store to ask. The prefix is not stored.
@@ -115,15 +136,15 @@ export function forMcpOAuth(request: Request, oauth: McpOAuth, path: string): Re
 
 /**
  * The `WWW-Authenticate` value for an unauthenticated `/mcp` call: RFC 9728's
- * `resource_metadata` pointer plus the scopes to ask for. The plugin owns the format. Until
- * per-operation scopes and step-up (issue 7944), that is every operator scope: the bearer lookup
- * refuses a token without all of them, and a client takes its scope request from this challenge.
+ * `resource_metadata` pointer plus the scope to ask for. The plugin owns the format. The scope is
+ * the read baseline, the least a client needs to use `/mcp` at all; a call that needs more gets
+ * its own 403 `insufficient_scope` challenge (step-up).
  */
 export function mcpOAuthChallenge(request: Request, oauth: McpOAuthOn): string {
   const challenge = createResourceServerChallenge(
     new APIError('UNAUTHORIZED', { message: 'MCP sign-in required' }),
     oauth.resource,
-    { challengeScopes: MCP_OAUTH_SCOPES, request }
+    { challengeScopes: [mcpScopeFor(true)], request }
   );
   const value = challenge && new Headers(challenge.headers).get('WWW-Authenticate');
   // A 401 always yields a challenge; a missing one is a plugin contract break, not a state.

@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { resolveMcpOAuth } from './mcp-oauth';
+import { mcpScopeFor, mcpScopesCover, resolveMcpOAuth } from './mcp-oauth';
 
 const WEB_LOGIN = {
   DATABASE_URL: 'postgresql://nobody@127.0.0.1/never',
@@ -41,5 +41,20 @@ describe('resolveMcpOAuth', () => {
     expect(() =>
       resolveMcpOAuth({ ...WEB_LOGIN, ARCHON_PUBLIC_URL: 'http://192.168.1.10:3090' })
     ).toThrow(/ARCHON_PUBLIC_URL must be an https URL/);
+  });
+});
+
+describe('operator scopes', () => {
+  test('a read needs operator:read and anything else operator:write', () => {
+    expect(mcpScopeFor(true)).toBe('operator:read');
+    expect(mcpScopeFor(false)).toBe('operator:write');
+  });
+
+  test('operator:write covers reads; operator:read does not cover writes', () => {
+    expect(mcpScopesCover(['operator:read'], 'operator:read')).toBe(true);
+    expect(mcpScopesCover(['operator:write'], 'operator:read')).toBe(true);
+    expect(mcpScopesCover(['operator:write'], 'operator:write')).toBe(true);
+    expect(mcpScopesCover(['operator:read'], 'operator:write')).toBe(false);
+    expect(mcpScopesCover(['offline_access'], 'operator:read')).toBe(false);
   });
 });

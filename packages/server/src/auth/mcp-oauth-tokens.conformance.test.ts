@@ -59,6 +59,9 @@ let app: OpenAPIHono;
 let mcp: typeof import('../test-support/operation-surface');
 let users: typeof import('@archon/core/db/users');
 let operatorTokens: typeof import('@archon/core/db/operator-tokens');
+let operatorOperations: typeof import('@archon/core/operations/operator-operations').operatorOperations;
+let modelOperationNames: typeof import('@archon/core/orchestrator/operation-tools').modelOperationNames;
+let mcpToolsOf: typeof import('@archon/core/operations/attention-skill').mcpToolsOf;
 
 beforeAll(async () => {
   home = await mkdtemp(join(tmpdir(), 'archon-mcp-oauth-tokens-'));
@@ -80,7 +83,9 @@ beforeAll(async () => {
   const { registerApiGate } = await import('../routes/api-gate');
   const { registerMcpRoute } = await import('../mcp/mcp-route');
   const { registerOperationRoutes } = await import('../routes/api.operator-operations');
-  const { operatorOperations } = await import('@archon/core/operations/operator-operations');
+  ({ operatorOperations } = await import('@archon/core/operations/operator-operations'));
+  ({ modelOperationNames } = await import('@archon/core/orchestrator/operation-tools'));
+  ({ mcpToolsOf } = await import('@archon/core/operations/attention-skill'));
   const { mountWebAuth } = await import('../server-routes');
   const { getAuth, resetAuthForTest } = await import('./instance');
   resetAuthForTest();
@@ -235,6 +240,21 @@ async function tokensFor(email: string): Promise<{ access: string; refresh: stri
   return { access: String(body.access_token), refresh: String(body.refresh_token) };
 }
 
+/** A signed-in person's access token granted exactly `scope`. */
+async function accessFor(email: string, scope: string): Promise<string> {
+  const { code, verifier } = await authorize(await signIn(email), { scope });
+  const { status, body } = await exchange(code, verifier);
+  expect(status).toBe(200);
+  expect(body.scope).toBe(scope);
+  return String(body.access_token);
+}
+
+/** Make the person `access` acts as an admin. */
+async function makeAdmin(access: string): Promise<void> {
+  const whoami = await callTool(access, 'whoami');
+  await users.setUserRole((whoami.content as { by: { userId: string } }).by.userId, 'admin');
+}
+
 /** One tool call on `/mcp` with `access`: the HTTP status and the tool's structured content. */
 async function callTool(
   access: string,
@@ -363,20 +383,129 @@ describe('an OAuth access token on /mcp', () => {
     expect(res.headers.get('www-authenticate')).toBe('Bearer error="invalid_token"');
   });
 
-  test('a token without every operator scope is refused on /mcp', async () => {
-    const { code, verifier } = await authorize(await signIn('narrow@example.test'), {
-      scope: 'operator:read offline_access',
-    });
-    const { body } = await exchange(code, verifier);
-    expect(body.scope).toBe('operator:read offline_access');
-    const res = await mcp.mcpRequest(
-      app,
-      'tools/list',
-      {},
-      { authorization: `Bearer ${String(body.access_token)}` }
-    );
+  test('a token without an operator scope is refused on /mcp', async () => {
+    const access = await accessFor('no-operator-scope@example.test', 'offline_access');
+    const res = await mcp.mcpRequest(app, 'tools/list', {}, { authorization: `Bearer ${access}` });
     expect(res.status).toBe(401);
     expect(res.headers.get('www-authenticate')).toBe('Bearer error="invalid_token"');
+  });
+
+  test('every operation the table classifies as a read runs with operator:read', async () => {
+    const access = await accessFor('reader@example.test', 'operator:read offline_access');
+    expect(
+      (await mcp.mcpRequest(app, 'tools/list', {}, { authorization: `Bearer ${access}` })).status
+    ).toBe(200);
+    const reads = modelOperationNames(operatorOperations).filter(
+      name => operatorOperations[name].readOnly
+    );
+    // Each read's tools, from the table; a dep this test leaves unset still shows the scope
+    // let the call through, since only the step-up answers before the operation runs.
+    const tools = reads.flatMap(name => mcpToolsOf(name).map(tool => ({ tool, name })));
+    expect(tools.length).toBeGreaterThan(0);
+    for (const { tool, name } of tools) {
+      const args = tool.startsWith('operate_')
+        ? { name, input: {} }
+        : tool === 'attention_wait'
+          ? { timeout: 0 }
+          : {};
+      const res = await mcp.mcpRequest(
+        app,
+        'tools/call',
+        { name: tool, arguments: args },
+        { authorization: `Bearer ${access}` }
+      );
+      expect({ tool, name, status: res.status }).toEqual({ tool, name, status: 200 });
+      expect(res.headers.get('www-authenticate')).toBeNull();
+      const answer = await mcp.mcpAnswer(res);
+      expect(answer.result?._meta).not.toHaveProperty(['mcp/www_authenticate']);
+    }
+    expect((await callTool(access, 'whoami')).content).toMatchObject({ ok: true });
+  });
+
+  test('a write with operator:read gets step-up on both channels, and nothing is written', async () => {
+    const access = await accessFor('read-admin@example.test', 'operator:read offline_access');
+    await makeAdmin(access);
+    const { id } = await operatorTokens.createOperatorToken('kept-after-step-up');
+    const before = await operatorTokens.listOperatorTokens();
+    const metadata = extractWWWAuthenticateParams(await fetch_(RESOURCE, { method: 'POST' }))
+      .resourceMetadataUrl?.href;
+    expect(metadata).toBe(`${PUBLIC}/.well-known/oauth-protected-resource/mcp`);
+    const bearer = { authorization: `Bearer ${access}` };
+    // A legacy client (pre-2026-07-28, no per-request envelope) goes through the SDK's
+    // stateless fallback, which checks scopes on its own path.
+    const legacy = (name: string, args: Record<string, unknown>) =>
+      fetch_(RESOURCE, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          accept: 'application/json, text/event-stream',
+          ...bearer,
+        },
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: 1,
+          method: 'tools/call',
+          params: { name, arguments: args },
+        }),
+      });
+    const calls: [string, () => Promise<Response>][] = [
+      [
+        'operate_write',
+        () =>
+          mcp.mcpRequest(
+            app,
+            'tools/call',
+            { name: 'operate_write', arguments: { name: 'operatorTokenRevoke', input: { id } } },
+            bearer
+          ),
+      ],
+      [
+        'attention_claim',
+        () =>
+          mcp.mcpRequest(
+            app,
+            'tools/call',
+            { name: 'attention_claim', arguments: { ref: 'nothing' } },
+            bearer
+          ),
+      ],
+      [
+        'legacy operate_write',
+        () => legacy('operate_write', { name: 'operatorTokenRevoke', input: { id } }),
+      ],
+    ];
+    for (const [call, send] of calls) {
+      const res = await send();
+      expect({ call, status: res.status }).toEqual({ call, status: 403 });
+      const header = res.headers.get('www-authenticate');
+      const params = extractWWWAuthenticateParams(res);
+      expect(params.error).toBe('insufficient_scope');
+      expect(params.scope).toBe('operator:write');
+      expect(params.resourceMetadataUrl?.href).toBe(metadata);
+      expect(await res.json()).toMatchObject({
+        jsonrpc: '2.0',
+        id: 1,
+        result: { isError: true, _meta: { 'mcp/www_authenticate': [header] } },
+      });
+    }
+    expect(await operatorTokens.listOperatorTokens()).toEqual(before);
+  });
+
+  test('a write runs with operator:write, which also covers reads', async () => {
+    const access = await accessFor(
+      'writer@example.test',
+      'operator:read operator:write offline_access'
+    );
+    await makeAdmin(access);
+    const { id } = await operatorTokens.createOperatorToken('revoked-by-oauth');
+    const revoked = await callTool(access, 'operate_write', {
+      name: 'operatorTokenRevoke',
+      input: { id },
+    });
+    expect(revoked.content).toMatchObject({ ok: true });
+    expect((await operatorTokens.listOperatorTokens()).map(t => t.id)).not.toContain(id);
+    const writeOnly = await accessFor('write-only@example.test', 'operator:write offline_access');
+    expect((await callTool(writeOnly, 'whoami')).content).toMatchObject({ ok: true });
   });
 
   test('an OAuth access token is no identity on /api: the request is its session, or nobody', async () => {
@@ -397,5 +526,12 @@ describe('an OAuth access token on /mcp', () => {
     const { token: opToken } = await operatorTokens.createOperatorToken('factory-agent');
     const whoami = await callTool(opToken, 'whoami');
     expect(whoami.content).toMatchObject({ ok: true, by: { declared: 'factory-agent' } });
+    // It holds every scope: a write is never stepped up.
+    const { id } = await operatorTokens.createOperatorToken('revoked-by-operator');
+    const revoked = await callTool(opToken, 'operate_write', {
+      name: 'operatorTokenRevoke',
+      input: { id },
+    });
+    expect(revoked).toMatchObject({ status: 200, content: { ok: true } });
   });
 });
