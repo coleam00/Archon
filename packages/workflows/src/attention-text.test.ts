@@ -14,13 +14,19 @@ import type { RunAttentionInput } from './schemas/run-attention';
 const CHAT = {};
 const ID = 'run-1';
 
-test('the end command passes a leading-hyphen item key to the CLI parser', () => {
-  const command = endItemCommand({ projectKey: 'acme/web', key: '-foo' });
-  const itemArg = command.split(' ').find(word => word.startsWith('--item'));
-  expect(itemArg).toBe('--item=-foo');
-  expect(parseArgs({ args: [itemArg!], options: { item: { type: 'string' } } }).values.item).toBe(
-    '-foo'
-  );
+test('the end command passes leading-hyphen project and item keys to the CLI parser', () => {
+  const command = endItemCommand({ projectKey: '-team/repo', key: '-foo' });
+  const { values } = parseArgs({
+    args: command.split(' ').slice(3),
+    options: {
+      project: { type: 'string' },
+      item: { type: 'string' },
+      reason: { type: 'string' },
+      as: { type: 'string' },
+    },
+  });
+  expect(values.project).toBe('-team/repo');
+  expect(values.item).toBe('-foo');
 });
 
 const operatorPause = { requested: { by: null, via: 'cli', at: '2026-12-01T10:00:00.000Z' } };
