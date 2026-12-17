@@ -2,9 +2,11 @@
  * The `archon-attention` skill, served over MCP through the skills extension
  * (`io.modelcontextprotocol/skills`) from one in-memory file map. `SKILL.md` is prose, imported
  * as text so a compiled binary embeds it, followed by a section on each kind of attention item
- * generated from the kinds' own descriptions and core's answer rule. Each operation a model may
- * call has its own reference, generated from the operator table, so one operation's input
- * reads whole in a small read, names the tool that runs it, and none drifts.
+ * generated from the kinds' own descriptions and core's answer rule. Each operation an `operate`
+ * tool runs has its own reference, generated from the operator table, so one operation's input
+ * reads whole in a small read, names the tool that runs it, and none drifts. An operation with a
+ * tool of its own has no reference: its tool's `inputSchema` in `tools/list` is its input, and a
+ * reference would be a second, disagreeing copy (the wait's bound is the tool's, not core's).
  *
  * The map is served through a `SkillSource` rather than `SkillCatalog`: the catalog lists only
  * `SKILL.md` in `resources/list`, and a client that shows the skill only as resources (Claude
@@ -18,12 +20,15 @@ import {
   toolInputSchema,
 } from '@archon/core/orchestrator/operation-tools';
 import { kindTakesAnswer } from '@archon/core/operations/attention-items';
-import { operatorOperations } from '@archon/core/operations/operator-operations';
+import {
+  operatorOperations,
+  type OperatorOperationName,
+} from '@archon/core/operations/operator-operations';
 import {
   attentionQueueItemVariants,
   type AttentionQueueItem,
 } from '@archon/workflows/attention-queue';
-import { MODEL_OPERATION_NAMES, mcpToolsOf, operationReferencePath } from './mcp-tools';
+import { OPERATE_TOOLS, operationReferencePath } from './mcp-tools';
 import skill from './skill/SKILL.md' with { type: 'text' };
 
 export const MCP_SKILL_NAME = 'archon-attention';
@@ -49,14 +54,14 @@ function kindsSection(): string {
 }
 
 /** One operation's reference: what it does, who may use it, the tool that runs it, and its input schema. */
-function operationReference(name: (typeof MODEL_OPERATION_NAMES)[number]): string {
+function operationReference(name: OperatorOperationName, tool: string): string {
   const operation = operatorOperations[name];
   return [
     `# ${name}`,
     '',
     operationToolDescription(operation),
     '',
-    `Run it with ${mcpToolsOf(name).join(' or ')}.`,
+    `Run it with ${tool}.`,
     '',
     '```json',
     JSON.stringify(toolInputSchema(operation), null, 2),
@@ -76,11 +81,12 @@ function skillFiles(): Map<string, { text: string; description: string }> {
       },
     ],
   ]);
-  for (const name of MODEL_OPERATION_NAMES)
-    files.set(operationReferencePath(name), {
-      text: operationReference(name),
-      description: `The ${name} operation's input schema: ${operatorOperations[name].http.summary}`,
-    });
+  for (const [tool, { names }] of Object.entries(OPERATE_TOOLS))
+    for (const name of names)
+      files.set(operationReferencePath(name), {
+        text: operationReference(name, tool),
+        description: `The ${name} operation's input schema: ${operatorOperations[name].http.summary}`,
+      });
   return files;
 }
 

@@ -7,7 +7,7 @@
  * tool list, the instructions, the legacy fallback, the skill, and an operator's walk through
  * one ask.
  */
-import { expect, test } from 'bun:test';
+import { expect, spyOn, test } from 'bun:test';
 import { askIdOfRef, askItemRef } from '@archon/workflows/attention-item-refs';
 import { isAttentionDegraded } from '@archon/workflows/schemas/attention-degraded';
 import {
@@ -26,7 +26,7 @@ import {
 import { kindTakesAnswer } from '@archon/core/operations/attention-items';
 import { offSurfaceCliText } from '@archon/core/orchestrator/operation-tools.test-fixture';
 import { MCP_SKILL_NAME } from '../mcp/mcp-skill';
-import { MCP_OPERATION_TOOLS } from '../mcp/mcp-tools';
+import { MCP_OPERATION_TOOLS, MCP_WAIT_SECONDS } from '../mcp/mcp-tools';
 import { mcpAnswer, mcpRequest, mcpSurface, operatorApp } from '../test-support/operation-surface';
 
 /** Who may call `/mcp`: only a live named token. */
@@ -209,21 +209,30 @@ function mcpCatalog(host: ConformanceHost): void {
   });
 
   test('attention_wait waits at most its bound, which is also its default', async () => {
-    // The bound fills the default the caller leaves out.
-    expect(MCP_OPERATION_TOOLS.attention_wait.bound.parse({ after: 'cursor' })).toEqual({
-      after: 'cursor',
-      timeout: 30,
-    });
+    const app = operatorApp(host.deps);
+    const call = async (name: string, args: Record<string, unknown>) =>
+      mcpAnswer(await mcpRequest(app, 'tools/call', { name, arguments: args }, await bearer()));
+    // A wait the caller leaves without a timeout reaches the feed with the bound's default, not
+    // core's 240; the feed's run is replaced so the test does not wait.
+    const listed = await call('attention_list', {});
+    const { cursor } = (listed.result as { structuredContent: { cursor: string } })
+      .structuredContent;
+    const feed = spyOn(operatorOperations.attentionFeed, 'run').mockImplementation(async () => ({
+      ok: true,
+      result: { outcome: 'timeout', cursor },
+    }));
+    try {
+      expect((await call('attention_wait', { after: cursor })).result).toMatchObject({
+        structuredContent: { ok: true, outcome: 'timeout' },
+      });
+      expect(feed.mock.calls.map(([, input]) => input)).toEqual([
+        { after: cursor, timeout: MCP_WAIT_SECONDS },
+      ]);
+    } finally {
+      feed.mockRestore();
+    }
     // A longer wait than the bound is refused before anything waits, though core takes 240.
-    const answer = await mcpAnswer(
-      await mcpRequest(
-        operatorApp(host.deps),
-        'tools/call',
-        { name: 'attention_wait', arguments: { after: 'cursor', timeout: 31 } },
-        await bearer()
-      )
-    );
-    expect(answer.result).toMatchObject({
+    expect((await call('attention_wait', { after: cursor, timeout: 31 })).result).toMatchObject({
       isError: true,
       structuredContent: {
         ok: false,
@@ -287,7 +296,7 @@ function mcpCatalog(host: ConformanceHost): void {
     });
   });
 
-  test('resources/list lists the skill and one reference per operation the operate tools run, each read whole and small', async () => {
+  test('resources/list lists the skill and one reference per operation the operate tools run, and none other, each read whole and small', async () => {
     const app = operatorApp(host.deps);
     const listedSkills = await mcpAnswer(await mcpRequest(app, 'skills/list', {}, await bearer()));
     const skills = (listedSkills.result as { skills: { frontmatter: { name: string } }[] }).skills;
@@ -295,11 +304,14 @@ function mcpCatalog(host: ConformanceHost): void {
 
     const listed = await mcpAnswer(await mcpRequest(app, 'resources/list', {}, await bearer()));
     const resources = (listed.result as { resources: { uri: string; name: string }[] }).resources;
-    const callable = operationNames(operatorOperations).filter(name =>
-      modelMayCall(operatorOperations[name])
+    // An operation with a tool of its own has no reference: its tool's inputSchema is its input,
+    // so no reference can disagree with the tool's bound.
+    const ownTool = new Set<string>(Object.values(MCP_OPERATION_TOOLS).map(t => t.operation));
+    const operated = operationNames(operatorOperations).filter(
+      name => modelMayCall(operatorOperations[name]) && !ownTool.has(name)
     );
     expect(resources.map(resource => resource.name).sort()).toEqual(
-      ['SKILL.md', ...callable.map(name => `references/operations/${name}.md`)].sort()
+      ['SKILL.md', ...operated.map(name => `references/operations/${name}.md`)].sort()
     );
     const read = async (name: string) => {
       const uri = resources.find(resource => resource.name === name)?.uri ?? '';
@@ -317,9 +329,6 @@ function mcpCatalog(host: ConformanceHost): void {
     // Each reference names the operate tool that runs it.
     expect(rename).toContain('Run it with operate_write.');
     expect(await read('references/operations/holdList.md')).toContain('Run it with operate_read.');
-    expect(await read('references/operations/attentionGet.md')).toContain(
-      'Run it with attention_get.'
-    );
 
     // No skill file carries CLI text a model with no shell could not act on.
     const texts = await Promise.all(

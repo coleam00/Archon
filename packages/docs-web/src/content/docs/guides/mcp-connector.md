@@ -52,8 +52,9 @@ with `input_invalid`, naming each missing field once.
 The server also serves the `archon-attention` skill through the MCP skills extension
 (`io.modelcontextprotocol/skills`). It teaches the order (list, wait, get, claim, answer,
 release on giving up), says for each kind of attention item what it is and whether it takes
-an answer, and carries one reference per operation a model may call, with its input schema
-and the tool that runs it.
+an answer, and carries one reference per operation `operate_read` or `operate_write` runs,
+with its input schema and the tool that runs it. The other tools publish their input in
+`tools/list`.
 `resources/list` lists the skill and every reference, so a client without skills support
 finds them too.
 

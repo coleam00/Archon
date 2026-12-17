@@ -41,7 +41,7 @@ type JsonSchema = Record<string, unknown>;
  * may ask for (`WAIT_BOUND`): a model polling less often would otherwise pass a `timeout` past
  * its own client's limit and get a failed call instead of a cursor.
  */
-const MCP_WAIT_SECONDS = 30;
+export const MCP_WAIT_SECONDS = 30;
 
 /**
  * `attention_wait`'s bound on the wait, under core's: the caller may lower the timeout, never
@@ -241,7 +241,7 @@ export async function callMcpTool(
  * Every operation a model may call. Each is run by its own tools in `MCP_OPERATION_TOOLS` when
  * it has any, else by exactly one of the two `operate` tools, so one operation has one bound.
  */
-export const MODEL_OPERATION_NAMES = modelOperationNames(operatorOperations);
+const MODEL_OPERATION_NAMES = modelOperationNames(operatorOperations);
 
 /** The operations with a tool of their own; the `operate` tools do not run them. */
 const OWN_TOOL_OPERATIONS: ReadonlySet<OperatorOperationName> = new Set(
