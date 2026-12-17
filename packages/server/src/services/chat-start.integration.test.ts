@@ -98,24 +98,31 @@ async function isolationEnvs(): Promise<
   return rows;
 }
 
-test("an unbound thread's first start cuts a worktree and binds it back; the thread's next start runs in it", async () => {
+test("an unbound thread's first start cuts a worktree and binds it back; it outlives a clean run, and the thread's next start runs in it", async () => {
   const chat = await openChat();
-  await chat.type('/workflow run mark-wt');
+  await chat.type('/workflow run clean-wt');
   await chat.settled();
-  const [first] = await runsOf('mark-wt');
+  const [first] = await runsOf('clean-wt');
   const [env] = await isolationEnvs();
+  // Nothing in it is unsaved, but the thread keeps it: release leaves a conversation's checkout.
   expect(env).toMatchObject({ status: 'active', working_path: first?.working_path });
   expect(first?.working_path).not.toBe(chatStartPaths().project);
-  expect((await conversationRow(THREAD)).isolation_env_id).toBe(env?.id ?? 'none');
+  const thread = await conversationRow(THREAD);
+  expect(thread.isolation_env_id).toBe(env?.id ?? 'none');
+  // A plain message in the thread works in its cwd, which must still be there.
+  expect(thread.cwd).toBe(env?.working_path ?? 'none');
+  expect(existsSync(env?.working_path ?? 'none')).toBe(true);
 
-  await chat.type('/workflow run mark-wt');
+  await chat.type('/workflow run clean-wt');
   await chat.settled();
-  const runs = await runsOf('mark-wt');
+  const runs = await runsOf('clean-wt');
   expect(runs.map(run => [run.status, run.working_path])).toEqual([
     ['completed', env?.working_path ?? 'none'],
     ['completed', env?.working_path ?? 'none'],
   ]);
-  expect((await isolationEnvs()).map(row => row.id)).toEqual([env?.id ?? 'none']);
+  expect((await isolationEnvs()).map(row => [row.id, row.status])).toEqual([
+    [env?.id ?? 'none', 'active'],
+  ]);
 }, 60_000);
 
 test('a web start runs in a worker conversation with its own worktree, announced in the parent, which stays unbound', async () => {

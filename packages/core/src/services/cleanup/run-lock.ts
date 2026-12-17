@@ -16,7 +16,7 @@ import {
   worktreeExists,
 } from '@archon/git';
 import type { RepoPath } from '@archon/git';
-import { readCheckoutHolders } from '../../db/isolation-env-users';
+import { isConversationCheckout, readCheckoutHolders } from '../../db/isolation-env-users';
 import { loadRepoConfig } from '../../config/config-loader';
 import { retainsWorkspace } from '../../platforms/registry';
 import type { FailedRunReleaseReason, ReleasedFailedRun } from './reports';
@@ -284,8 +284,8 @@ export async function checkRemoval(
  * covers: it may go once nothing uses it, it holds no uncommitted work, and every local
  * tip is on a ref of the remote. That covers a run whose completion could not prove it
  * (a failed lookup, a commit published later). Null when the worktree is not a run's own
- * (on its generated branch, from a platform that does not keep workspaces), which leaves
- * the sweep's own judgment.
+ * (on its generated branch, from a platform that does not keep workspaces, kept by no
+ * conversation), which leaves the sweep's own judgment.
  */
 export async function checkOnRemoteRemoval(
   env: IsolationEnvironmentRow,
@@ -293,5 +293,6 @@ export async function checkOnRemoteRemoval(
   remoteTips: RemoteTipsReader
 ): Promise<RemovalCheck | null> {
   if (!isGeneratedTaskBranch(env) || retainsWorkspace(env.created_by_platform)) return null;
+  if (await isConversationCheckout(env.id)) return null;
   return checkRemoval(env, repoPath, { kind: 'on-remote', remoteTips });
 }

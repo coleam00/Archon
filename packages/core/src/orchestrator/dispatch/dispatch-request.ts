@@ -1,7 +1,7 @@
 import type { ResolvedWorkflow } from '@archon/workflows/schemas/workflow';
 import { invokeOperation } from '../../operations/operation';
 import { operatorOperations } from '../../operations/operator-operations';
-import type { RunStarted } from '../../operations/run-start-operation';
+import type { RunStartRefusal, RunStarted } from '../../operations/run-start-operation';
 import { getLog } from '../agent-log';
 import { chatWriters } from '../chat-writers';
 import { inputsHeldBackByResume, sendRunStartNotices } from './gates';
@@ -47,7 +47,7 @@ export async function dispatchWorkflowRequest(target: DispatchTarget): Promise<v
  * Start a fresh run through the operator table's `runStart`, for this conversation, as this
  * message's actor. The table's drain validates the inputs, checks the forge and credentials,
  * picks the checkout (the conversation's, when it has one) and admits, queues or refuses the
- * start; a refusal is sent as the table words it.
+ * start; a refusal is sent as the table words it (`refusalText`).
  */
 async function startRun(scope: DispatchScope, workflow: ResolvedWorkflow): Promise<void> {
   const { platform, conversationId, conversation, codebase, options } = scope;
@@ -71,23 +71,45 @@ async function startRun(scope: DispatchScope, workflow: ResolvedWorkflow): Promi
       { workflowName: workflow.name, conversationId, refusal: outcome.refusal.code },
       'orchestrator.run_start_refused'
     );
-    await platform.sendMessage(conversationId, outcome.refusal.message);
+    await platform.sendMessage(conversationId, refusalText(workflow.name, outcome.refusal), {
+      segment: 'new',
+    });
     return;
   }
   const started = outcome.result;
   const notice = startNotice(workflow.name, started);
-  if (notice !== undefined) await platform.sendMessage(conversationId, notice);
+  // Its own bubble on the web: it must not read as the end of the "Starting workflow" line.
+  if (notice !== undefined) await platform.sendMessage(conversationId, notice, { segment: 'new' });
   options.onRunStarted?.(started);
 }
 
 /**
+ * The table's refusal as it words it, with chat's own remedy for a missing input, as the CLI
+ * adds its `--input` flag: in chat the assistant supplies inputs when it starts the workflow.
+ */
+function refusalText(workflowName: string, refusal: RunStartRefusal): string {
+  if (refusal.code !== 'missing_inputs') return refusal.message;
+  const names = refusal.inputs.map(name => `'${name}'`).join(', ');
+  return (
+    `${refusal.message}\n` +
+    `Ask the assistant to start **${workflowName}** with a value for ${names}; its ` +
+    '`invoke_workflow` tool supplies inputs. No worktree was created and no AI cost was incurred.'
+  );
+}
+
+/**
  * What the conversation is told of a start its host did not admit at once: what a queued
- * start waits behind, or that no host has prepared it yet. An admitted run is announced where
- * it streams, by its host.
+ * start waits behind, or that no host has prepared it yet (a hold keeps it, or no host is
+ * running), with the command that says which, as `archon workflow run` prints. An admitted
+ * run is announced where it streams, by its host.
  */
 function startNotice(workflowName: string, started: RunStarted): string | undefined {
   if (started.status === 'pending')
-    return `⏳ The start of **${workflowName}** is recorded (\`${started.receiptId}\`), but no host has prepared it yet; it starts when one does.`;
+    return (
+      `⏳ The start of **${workflowName}** is recorded, but no host has prepared it yet: a hold ` +
+      'may keep it, or no host is running. It starts once one prepares it. ' +
+      `Inspect it: \`archon trigger inspect ${started.receiptId}\``
+    );
   if (started.status !== 'queued') return undefined;
   const disposition = started.start.bindings[0]?.disposition;
   const behind =

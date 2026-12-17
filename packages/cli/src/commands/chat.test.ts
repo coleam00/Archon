@@ -1,7 +1,7 @@
 /**
  * Tests for the CLI chat command
  */
-import { describe, test, expect, mock, beforeEach } from 'bun:test';
+import { describe, test, expect, mock, beforeEach, spyOn } from 'bun:test';
 import type { handleMessage } from '@archon/core';
 
 // Mock logger before any imports
@@ -31,7 +31,12 @@ mock.module('@archon/core', () => ({
 
 // The follow reads the run's transcript until it ends; here it ends when the test says so.
 const mockFollowStartedRun = mock(
-  (_host: unknown, _start: RunStarted, _cwd: string): Promise<number> => Promise.resolve(0)
+  (
+    _host: unknown,
+    _start: RunStarted,
+    _cwd: string,
+    _onAdmitted?: (runId: string) => Promise<void>
+  ): Promise<number> => Promise.resolve(0)
 );
 mock.module('./workflow-run-follow', () => ({ followStartedRun: mockFollowStartedRun }));
 
@@ -89,10 +94,33 @@ describe('chatCommand', () => {
 
     await Bun.sleep(10);
     expect(returned).toBeUndefined();
-    expect(mockFollowStartedRun).toHaveBeenCalledWith(host, started, '/repo');
+    expect(mockFollowStartedRun).toHaveBeenCalledWith(host, started, '/repo', expect.any(Function));
     end(1);
     await chat;
     expect(returned).toBe(1);
+  });
+
+  test('announces the run once admitted with its id and cancel command, before its transcript', async () => {
+    const sent = spyOn(CLIAdapter.prototype, 'sendMessage').mockResolvedValue(undefined);
+    try {
+      mockHandleMessage.mockImplementationOnce(async (_adapter, _id, _message, context) => {
+        context.onRunStarted?.({ ...started, status: 'queued' });
+      });
+      mockFollowStartedRun.mockImplementationOnce(async (_host, _start, _cwd, onAdmitted) => {
+        // A queued start is announced when the follow sees it admitted.
+        expect(sent).not.toHaveBeenCalled();
+        await onAdmitted?.('run-1');
+        return 0;
+      });
+
+      await chatCommand('run the workflow', host, unusedOperatorDeps, '/repo');
+
+      const announcement = String(sent.mock.calls[0]?.[1]);
+      expect(announcement).toContain('**build**, run `run-1`');
+      expect(announcement).toContain('archon workflow cancel --run run-1');
+    } finally {
+      sent.mockRestore();
+    }
   });
 
   test('should propagate errors thrown by handleMessage', async () => {

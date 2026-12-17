@@ -4,12 +4,14 @@ import { handleMessage } from '@archon/core';
 import type { OperatorDeps } from '@archon/core/operations/operator-operations';
 import type { RunStarted } from '@archon/core/operations/run-start-operation';
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
+import { runStartAnnouncement } from '@archon/core/workflows/run-start-announcement';
 import { followStartedRun } from './workflow-run-follow';
 
 /**
  * Answer one message, then follow every run it started to its end, as `archon workflow run`
- * does: the run executes in a detached process, so the command stays only to print its
- * transcript and exit with its result. The message's starts and the agent's operation tools
+ * does: the run executes in a detached process, so the command stays only to announce it once
+ * admitted (its id and how to cancel it, as a chat thread is told), print its transcript and
+ * exit with its result. The message's starts and the agent's operation tools
  * run over `operatorDeps`, the deps the CLI's own operation commands run over, on `host`.
  * Each call opens a fresh conversation, so a message here never continues a paused run:
  * those are resumed per conversation. Returns the exit code of the run that ended worst.
@@ -30,6 +32,10 @@ export async function chatCommand(
     onRunStarted: start => started.push(start),
   });
   let code = 0;
-  for (const start of started) code = Math.max(code, await followStartedRun(host, start, cwd));
+  for (const start of started) {
+    const announce = (runId: string): Promise<void> =>
+      adapter.sendMessage(conversationId, runStartAnnouncement(adapter, start.workflowName, runId));
+    code = Math.max(code, await followStartedRun(host, start, cwd, announce));
+  }
   return code;
 }

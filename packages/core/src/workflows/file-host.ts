@@ -382,6 +382,8 @@ export async function createFileWorkflowHost(
   );
   const worktreeReaders: WorktreeOwnershipReaders = {
     getCodebase: id => records.codebases.getCodebase(id),
+    // A file home has no conversations, so none keeps a checkout.
+    isConversationCheckout: async () => false,
   };
   const deps: ReturnType<typeof createWorkflowDeps> = {
     ...createWorkflowDeps(store, 'files'),

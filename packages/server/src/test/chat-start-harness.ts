@@ -77,6 +77,13 @@ nodes:
   - id: mark
     bash: echo mark >> untracked-mark && echo mark-done
 `;
+/** Works in a worktree and leaves it clean, so only a conversation keeping it saves it at release. */
+export const CLEAN_WT = `name: clean-wt
+description: leaves its worktree clean
+nodes:
+  - id: clean
+    bash: echo clean-done
+`;
 
 export const THREAD = 'C1:1700000000.000100';
 export const WEB = 'web-conversation-1';
@@ -135,6 +142,7 @@ export function useChatStartFixture(): void {
       ['next', NEXT],
       ['needs-input', NEEDS_INPUT],
       ['mark-wt', MARK_WT],
+      ['clean-wt', CLEAN_WT],
     ])
       await writeFile(join(project, '.archon', 'workflows', `${name}.yaml`), body);
     // The drain starts in a git project's checkout, or in a worktree cut from it.
@@ -338,15 +346,19 @@ export async function runOf(name: string): Promise<RunRow> {
   return run;
 }
 
-export async function conversationRow(
-  platformConversationId: string
-): Promise<{ id: string; codebase_id: string | null; isolation_env_id: string | null }> {
+export async function conversationRow(platformConversationId: string): Promise<{
+  id: string;
+  codebase_id: string | null;
+  isolation_env_id: string | null;
+  cwd: string | null;
+}> {
   const { rows } = await getDatabase().query<{
     id: string;
     codebase_id: string | null;
     isolation_env_id: string | null;
+    cwd: string | null;
   }>(
-    'SELECT id, codebase_id, isolation_env_id FROM remote_agent_conversations WHERE platform_conversation_id = $1',
+    'SELECT id, codebase_id, isolation_env_id, cwd FROM remote_agent_conversations WHERE platform_conversation_id = $1',
     [platformConversationId]
   );
   const row = rows[0];

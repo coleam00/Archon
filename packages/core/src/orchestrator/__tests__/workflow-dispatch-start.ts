@@ -62,22 +62,8 @@ export function registerStartTests(fixture: ReturnType<typeof setupRoutingTests>
     expect(written[0]?.bindings[0]?.checkoutPr).toEqual(pullRequest);
   });
 
-  const refusals: { label: string; refusal: BindingRefusal }[] = [
-    { label: 'a refused start', refusal: { reason: 'checkout_busy' } },
-    {
-      label: 'a start missing inputs',
-      refusal: {
-        reason: 'inputs_missing',
-        inputs: ['diff'],
-        problem: "Workflow 'test-workflow' requires input 'diff'.",
-      },
-    },
-  ];
-  test.each(refusals)("$label sends the table's refusal as is", async ({ refusal }) => {
-    const answer = { status: 'refused', refusal } as const;
-    const { platform, onRunStarted } = await dispatchStart(answer);
-
-    // The same start through the table directly: the dispatch adds nothing to its refusal.
+  /** The table's own refusal of `answer`, through runStart directly. */
+  async function tableRefusal(answer: StartAnswer) {
     const table = await invokeOperation(
       operatorOperations.runStart,
       startOperatorDeps(makeCodebase(), makeDispatchConversation(), answer).deps,
@@ -91,9 +77,48 @@ export function registerStartTests(fixture: ReturnType<typeof setupRoutingTests>
       'web'
     );
     if (table.ok) throw new Error('the table admitted a refused start');
+    return table.refusal;
+  }
+
+  test("a refused start sends the table's refusal as is, in a message of its own", async () => {
+    const answer = { status: 'refused', refusal: { reason: 'checkout_busy' } } as const;
+    const { platform, onRunStarted } = await dispatchStart(answer);
+
     expect(platform.sendMessage).toHaveBeenCalledTimes(1);
-    expect(platform.sendMessage).toHaveBeenCalledWith('conv-1', table.refusal.message);
+    expect(platform.sendMessage).toHaveBeenCalledWith(
+      'conv-1',
+      (await tableRefusal(answer)).message,
+      { segment: 'new' }
+    );
     expect(onRunStarted).not.toHaveBeenCalled();
+  });
+
+  test("a start missing an input sends the table's refusal and how to supply the input in chat", async () => {
+    const refusal: BindingRefusal = {
+      reason: 'inputs_missing',
+      inputs: ['diff'],
+      problem: "Workflow 'test-workflow' requires input 'diff'.",
+    };
+    const answer = { status: 'refused', refusal } as const;
+    const { platform, onRunStarted } = await dispatchStart(answer);
+
+    expect(platform.sendMessage).toHaveBeenCalledTimes(1);
+    const text = String(platform.sendMessage.mock.calls[0]?.[1]);
+    expect(text.startsWith((await tableRefusal(answer)).message)).toBe(true);
+    expect(text).toContain("start **test-workflow** with a value for 'diff'");
+    expect(text).toContain('`invoke_workflow`');
+    expect(onRunStarted).not.toHaveBeenCalled();
+  });
+
+  test('a start no host prepared yet says a hold may keep it and how to inspect it', async () => {
+    const { platform, onRunStarted, written } = await dispatchStart({ status: 'pending' });
+
+    const [conversationId, notice, options] = platform.sendMessage.mock.calls[0] ?? [];
+    expect(conversationId).toBe('conv-1');
+    expect(notice).toContain('a hold may keep it');
+    expect(notice).toContain(`archon trigger inspect ${String(written[0]?.receipt.id)}`);
+    expect(options).toEqual({ segment: 'new' });
+    expect(onRunStarted.mock.calls[0]?.[0].status).toBe('pending');
   });
 
   test('a queued start says it is queued behind the blocking run and is handed to the host', async () => {
@@ -106,6 +131,7 @@ export function registerStartTests(fixture: ReturnType<typeof setupRoutingTests>
     const notice = String(platform.sendMessage.mock.calls[0]?.[1]);
     expect(notice).toContain('queued');
     expect(notice).toContain('blocking-run-1');
+    expect(platform.sendMessage.mock.calls[0]?.[2]).toEqual({ segment: 'new' });
     expect(onRunStarted).toHaveBeenCalledTimes(1);
     expect(onRunStarted.mock.calls[0]?.[0].status).toBe('queued');
   });
