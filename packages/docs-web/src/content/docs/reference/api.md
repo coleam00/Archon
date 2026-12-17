@@ -1082,6 +1082,23 @@ on the operator operations (every `/api/<resource>/<action>` route the
 conversations, messages and credentials, answers 401 to a token: sign in for those. See
 [Security](/reference/security/#operator-tokens) for what a token lets its holder do.
 
+### OAuth grants
+
+A grant is what a hosted client's [OAuth sign-in](/guides/mcp-connector/#oauth-sign-in-for-hosted-clients-in-progress)
+leaves: a person, a client, and the consent and tokens between them. Only the operator or an
+admin may list or revoke grants.
+
+| Method | Path | Description |
+|--------|------|-------------|
+| GET | `/api/oauth-grant/list` | List the grants as `{ grants: [{ userId, userName, clientId, clientName, scopes, createdAt, lastIssuedAt }] }`: `userId` is the Better Auth user id, `lastIssuedAt` when the newest live token was issued (`null` with only a consent). Never a token |
+| POST | `/api/oauth-grant/revoke` | Revoke the grant `{ clientId, userId }` names. 200 with `{ clientId, userId }`; its access and refresh tokens are refused on their next use |
+
+These are the operations `archon operator oauth-grant list` and `revoke` call. A refusal
+answers `{ error, refusal: { code, message } }`: 403 for `not_permitted`; 404 for
+`unknown_grant` (the client holds no grant for the user); 400 for `input_invalid`. A client
+revokes its own token at the RFC 7009 endpoint (`/api/auth/oauth2/revoke`, advertised as
+`revocation_endpoint`); see [Security](/reference/security/#mcp-oauth-access-tokens).
+
 ### MCP
 
 | Method | Path | Description |

@@ -459,11 +459,12 @@ The tables defined in `migrations/000_combined.sql` are prefixed with `remote_ag
 
 - **`remote_agent_auth_user` / `remote_agent_auth_session` / `remote_agent_auth_account` / `remote_agent_auth_verification`** - Better Auth tables for opt-in web login
   - **PostgreSQL only.** Always created on Postgres via the idempotent schema apply, but populated only when web auth is enabled (`DATABASE_URL` + `BETTER_AUTH_SECRET`)
-  - Owned and shaped by Better Auth (text ids, camelCase columns); Archon never queries them directly — a session maps to the canonical `users` row via `user_identities('web', <betterAuthUserId>)`
+  - Owned and shaped by Better Auth (text ids, camelCase columns). Archon reads them directly only to name the person of an OAuth grant (`remote_agent_auth_user.name`); a session maps to the canonical `users` row via `user_identities('web', <betterAuthUserId>)`
 
 - **`remote_agent_auth_oauth_client` / `remote_agent_auth_oauth_resource` / `remote_agent_auth_oauth_client_resource` / `remote_agent_auth_oauth_access_token` / `remote_agent_auth_oauth_refresh_token` / `remote_agent_auth_oauth_consent` / `remote_agent_auth_oauth_client_assertion`** - Better Auth OAuth-provider records for MCP OAuth sign-in
   - **PostgreSQL only**, same treatment as the web-login tables. Populated only when `/mcp` offers OAuth (web login plus an `ARCHON_PUBLIC_URL` at the root of its host)
   - Access and refresh tokens are opaque and stored only as hashes, with the resource and scopes they were granted for; the issued values (`archon_at_…`, `archon_rt_…`) are never stored
+  - Shaped by Better Auth, but read by Archon too: a grant is a (user, client) pair, and the grant store (`packages/core/src/db/oauth-grants.ts`) lists the pairs from their consent and live tokens, never selecting a `token` column, and ends one by deleting the pair's consent and tokens in one transaction (`archon operator oauth-grant`, and a client's own revocation of its refresh token)
 
 - **`remote_agent_auth_jwks`** - Better Auth JWT signing keys, written by no current build: MCP OAuth tokens are opaque, so no keys are made. The table stays, empty or with keys an earlier build wrote, because schema changes are additive-only
 

@@ -7565,6 +7565,172 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/api/oauth-grant/list': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** List the OAuth grants hosted MCP clients hold: who, which client, scopes and times, never a token */
+    get: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody?: never;
+      responses: {
+        /** @description Done, or nothing changed because it already was */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['OauthGrantListResult'];
+          };
+        };
+        /** @description The input does not fit */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['OAuthGrantRefusalError'];
+          };
+        };
+        /** @description Only the operator or an admin may manage OAuth grants */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['OAuthGrantRefusalError'];
+          };
+        };
+        /** @description Server error */
+        500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description The caller could not be looked up */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+      };
+    };
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/oauth-grant/revoke': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Revoke an OAuth grant; its access and refresh tokens are refused on their next use */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          'application/json': components['schemas']['OauthGrantRevokeInput'];
+        };
+      };
+      responses: {
+        /** @description Done, or nothing changed because it already was */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['OauthGrantRevokeResult'];
+          };
+        };
+        /** @description The input does not fit */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['OAuthGrantRefusalError'];
+          };
+        };
+        /** @description Only the operator or an admin may manage OAuth grants */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['OAuthGrantRefusalError'];
+          };
+        };
+        /** @description No OAuth grant is held by the client for the user */
+        404: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['OAuthGrantRefusalError'];
+          };
+        };
+        /** @description The body is not a JSON document */
+        415: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description Server error */
+        500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description The caller could not be looked up */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/api/items': {
     parameters: {
       query?: never;
@@ -17585,6 +17751,45 @@ export interface components {
     OperatorTokenRevokeInput: {
       /** Format: uuid */
       id: string;
+    };
+    OauthGrantListResult: {
+      grants: {
+        userId: string;
+        userName: string;
+        clientId: string;
+        clientName: string | null;
+        scopes: string[];
+        createdAt: string;
+        lastIssuedAt: string | null;
+      }[];
+    };
+    OAuthGrantRefusalError: {
+      error: string;
+      refusal: components['schemas']['OAuthGrantRefusal'];
+    };
+    OAuthGrantRefusal:
+      | {
+          /** @enum {string} */
+          code: 'not_permitted';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'unknown_grant';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'input_invalid';
+          message: string;
+        };
+    OauthGrantRevokeResult: {
+      clientId: string;
+      userId: string;
+    };
+    OauthGrantRevokeInput: {
+      clientId: string;
+      userId: string;
     };
     ItemRead: {
       item: {

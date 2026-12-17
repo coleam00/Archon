@@ -18,6 +18,7 @@ import {
 import { deleteProject } from '@archon/core/operations/project-delete';
 import * as namedCredentials from '@archon/core/db/named-credentials';
 import { moveCodebase, renameCodebase } from '@archon/core/db/codebases';
+import * as oauthGrants from '@archon/core/db/oauth-grants';
 import * as operatorTokens from '@archon/core/db/operator-tokens';
 import { FileStoreUnsupportedError } from '@archon/workflows/file-store';
 import {
@@ -96,6 +97,7 @@ import { NODE_SESSION_OPERATION_TEXT } from './node-session-operation-text';
 import { RULING_OPERATION_TEXT } from './ruling-operation-text';
 import { LANDING_OPERATION_TEXT } from './landing-operation-text';
 import { OPERATOR_TOKEN_OPERATION_TEXT } from './operator-token-operation-text';
+import { OAUTH_GRANT_OPERATION_TEXT } from './oauth-grant-operation-text';
 import { getArchonVersion } from './version';
 
 /** The parsed flags of one invocation, as the CLI's `parseArgs` gives them. */
@@ -167,6 +169,7 @@ export const OPERATOR_TEXT: OperationTexts<OperatorOperations> = {
   ...LANDING_OPERATION_TEXT,
   ...LINK_OPERATION_TEXT,
   ...OPERATOR_TOKEN_OPERATION_TEXT,
+  ...OAUTH_GRANT_OPERATION_TEXT,
 };
 
 const string = (value: unknown): string | undefined =>
@@ -626,6 +629,7 @@ export async function cliOperatorDeps(
     landings: { store: host.deps.store },
     links: { store: host.deps.store },
     operatorTokens,
+    oauthGrants,
     ...(await cliInstallDeps()),
     // A retry's starts are prepared here, before the operation reads them back.
     ...triggerRetryDeps(host, startedHere(host, 'trigger_retry')),

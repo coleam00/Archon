@@ -181,6 +181,9 @@
       "src/auth/mcp-oauth-tokens.conformance.test.ts"
     ],
     [
+      "src/auth/mcp-oauth-grants.postgres.integration.test.ts"
+    ],
+    [
       "src/routes/api.auth.test.ts"
     ],
     [

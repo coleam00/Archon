@@ -84,6 +84,12 @@ mock.module('@better-auth/mcp', () => ({
   mcp: (options: Record<string, unknown>): FakePlugin => ({ id: 'mcp', options }),
 }));
 mock.module('pg', (): { Pool: typeof FakePool } => ({ Pool: FakePool }));
+// The grant store opens core's database; these tests build the instance and serve no request.
+mock.module('@archon/core/db/oauth-grants', () => ({
+  listOAuthGrants: mock(async () => []),
+  revokeOAuthGrant: mock(async () => false),
+  endRevokedOAuthGrants: mock(async () => 0),
+}));
 mock.module('@archon/paths', (): { createLogger: () => FakeLogger } => ({
   createLogger: (): FakeLogger => ({
     info: mock((): undefined => undefined),
@@ -211,7 +217,7 @@ describe('MCP OAuth plugins', (): void => {
   test('issue opaque hashed tokens for <public>/mcp under the issuer <public>/api/auth, with client creation closed', (): void => {
     getAuth(enabledEnv({ ARCHON_PUBLIC_URL: 'https://archon.example.test' }));
     const plugins = capturedOptions?.plugins ?? [];
-    expect(plugins.map(p => p.id)).toEqual(['mcp', 'archon-mcp-access-token']);
+    expect(plugins.map(p => p.id)).toEqual(['mcp', 'archon-mcp-oauth']);
     const mcp = plugins.find(p => p.id === 'mcp');
     expect(mcp?.options).toMatchObject({
       resource: 'https://archon.example.test/mcp',

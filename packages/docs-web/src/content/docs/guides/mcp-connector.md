@@ -109,7 +109,9 @@ read it. The client then asks the person to grant the wider scope. A token with 
 refused.
 Every refresh issues a new refresh token, and the old one is refused. Signing out of the web
 console ends the access token; the client's refresh token gets it a new one. An OAuth token is
-accepted only on `/mcp`, never on `/api`.
+accepted only on `/mcp`, never on `/api`. An admin lists and ends these grants with
+`archon operator oauth-grant list` and `revoke`, and a client that revokes its own refresh token
+at the `revocation_endpoint` ends its grant.
 
 Sign-in is still arriving in parts: no client can register yet, so a hosted client cannot
 complete it until client registration lands. Without web login, or with a public URL that

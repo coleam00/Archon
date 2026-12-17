@@ -697,6 +697,10 @@ Commands:
                              List the live operator tokens by id and name
   operator token revoke --id <id> [--data-file <path|->] [--json]
                              Revoke an operator token; its next request is refused
+  operator oauth-grant list [--data-file <path|->] [--json]
+                             List the OAuth grants hosted MCP clients hold, never a token
+  operator oauth-grant revoke --client-id <client-id> --user-id <user-id> [--data-file <path|->] [--json]
+                             Revoke an OAuth grant; its tokens are refused on their next use
   operator whoami [--data-file <path|->] [--as <name>] [--json]
                              Print who the call acts as: the name its writes record and its role
   project list [--data-file <path|->] [--json]

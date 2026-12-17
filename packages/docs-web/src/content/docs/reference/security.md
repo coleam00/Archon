@@ -240,6 +240,18 @@ person's user id and role, never as the operator:
 - Each refresh issues a new refresh token, and a used one is refused. Signing out of the web
   console ends the access token at once.
 
+Each sign-in leaves a grant: the person, the client, and the consent and tokens between them.
+An admin lists the grants with `archon operator oauth-grant list` (who, which client, the scopes,
+when it was granted and when its last token was issued; never a token) and ends one with
+`archon operator oauth-grant revoke --client-id <id> --user-id <id>`. Revoking deletes the
+grant's consent and every access and refresh token from it, so each is refused on its next use,
+and the client has to ask the person again. Operator tokens are not grants and are not touched.
+
+A client gives its own token back at the RFC 7009 endpoint, `<public URL>/api/auth/oauth2/revoke`,
+advertised as `revocation_endpoint`. Revoking an access token ends that token; revoking a
+refresh token ends the whole grant. The endpoint answers 200 for a token it does not hold,
+including another client's, which it leaves untouched.
+
 ## Who can act on a run
 
 Answers, resume, cancel, abandon, restart, ending a stalled turn, signal and delete are authorized in core operations. `/reset` authorizes every resumable run in the conversation atomically before cancelling any of them. A refusal records no decision, changes no run, and stops no owner. HTTP returns 403; chat, forge comments, tools and Slack buttons report the refusal. Reads remain open.
@@ -327,3 +339,5 @@ A caller who may not is refused with `not_permitted` and nothing is written (for
 | `operatorTokenCreate` | `archon operator token create` | `POST /api/operator-token/create` | Admin only |
 | `operatorTokenList` | `archon operator token list` | `GET /api/operator-token/list` | Admin only |
 | `operatorTokenRevoke` | `archon operator token revoke` | `POST /api/operator-token/revoke` | Admin only |
+| `oauthGrantList` | `archon operator oauth-grant list` | `GET /api/oauth-grant/list` | Admin only |
+| `oauthGrantRevoke` | `archon operator oauth-grant revoke` | `POST /api/oauth-grant/revoke` | Admin only |

@@ -19,9 +19,10 @@ import { mcp } from '@better-auth/mcp';
 import { getOAuthProviderApi, type ActiveAccessTokenPayload } from '@better-auth/oauth-provider';
 import { betterAuth } from 'better-auth';
 import type { BetterAuthPlugin, User } from 'better-auth';
-import { APIError, createAuthEndpoint, isAPIError } from 'better-auth/api';
+import { APIError, createAuthEndpoint, createAuthMiddleware, isAPIError } from 'better-auth/api';
 import { Pool } from 'pg';
 import { z } from 'zod';
+import { endRevokedOAuthGrants } from '@archon/core/db/oauth-grants';
 import { createLogger } from '@archon/paths';
 import { publicUrl } from '@archon/paths/public-url';
 import { isWebAuthEnabled, parseAllowedEmails, isEmailAllowed, getSignupMode } from './config';
@@ -100,7 +101,7 @@ export function getMcpOAuth(): McpOAuth {
  */
 function mcpOAuthPlugins(
   oauth: McpOAuthOn
-): [BetterAuthPlugin, ReturnType<typeof mcpAccessTokenVerifier>] {
+): [BetterAuthPlugin, ReturnType<typeof archonMcpOAuthPlugin>] {
   const provider = mcp({
     resource: oauth.resource,
     loginPage: '/login',
@@ -126,17 +127,30 @@ function mcpOAuthPlugins(
     },
   });
   const providerPlugin: BetterAuthPlugin = provider;
-  return [providerPlugin, mcpAccessTokenVerifier(provider.options)];
+  return [providerPlugin, archonMcpOAuthPlugin(provider.options)];
 }
 
 /**
- * The server-only endpoint behind `verifyMcpAccessToken`, never reachable over HTTP. The
- * provider's own validator decides whether a token is active (hash lookup, expiry, revocation,
- * disabled client, ended session, audience), so that rule keeps one owner.
+ * What Archon adds to the provider.
+ * - `verifyMcpAccessToken`: the server-only endpoint behind `verifyMcpAccessToken`, never
+ *   reachable over HTTP. The provider's own validator decides whether a token is active (hash
+ *   lookup, expiry, revocation, disabled client, ended session, audience), so that rule keeps
+ *   one owner.
+ * - An after-hook on `/oauth2/revoke` (RFC 7009), for two gaps in the provider:
+ *   - When a client revokes its refresh token, the provider revokes only that token and the
+ *     access tokens issued from it, while RFC 7009 §2.1 ends the grant. The hook ends it through
+ *     the grant store (`endRevokedOAuthGrants`), which owns what ending a grant means. The sweep
+ *     is idempotent, so it runs whatever the provider answered.
+ *   - RFC 7009 §2.2 answers 200 for a token the server does not hold (unknown, already revoked,
+ *     or another client's). The provider means to: its revocation turns every 400 raised past the
+ *     client check into 200, but compares `error.name` (always `APIError`) to `BAD_REQUEST`, so
+ *     an unknown token reaches the client as 400 `invalid_request`. That code is raised past the
+ *     client check only for a token it could not revoke, and before it only when the request
+ *     carried no token, so the hook answers 200 when a token was sent.
  */
-function mcpAccessTokenVerifier(providerOptions: ReturnType<typeof mcp>['options']) {
+function archonMcpOAuthPlugin(providerOptions: ReturnType<typeof mcp>['options']) {
   return {
-    id: 'archon-mcp-access-token',
+    id: 'archon-mcp-oauth',
     endpoints: {
       verifyMcpAccessToken: createAuthEndpoint(
         '/archon/mcp-access-token',
@@ -144,6 +158,27 @@ function mcpAccessTokenVerifier(providerOptions: ReturnType<typeof mcp>['options
         async ctx =>
           getOAuthProviderApi(ctx, providerOptions).requireActiveAccessToken(ctx.body.token)
       ),
+    },
+    hooks: {
+      after: [
+        {
+          matcher: ctx => ctx.path === '/oauth2/revoke',
+          handler: createAuthMiddleware(async ctx => {
+            const ended = await endRevokedOAuthGrants();
+            if (ended > 0) log.info({ ended }, 'mcp_oauth.grants_ended_by_revocation');
+            const answered = ctx.context.returned;
+            const sent: unknown = ctx.body?.token;
+            if (
+              isAPIError(answered) &&
+              answered.body?.error === 'invalid_request' &&
+              typeof sent === 'string' &&
+              sent.length > 0
+            )
+              return new Response(null, { status: 200 });
+            return undefined;
+          }),
+        },
+      ],
     },
   } satisfies BetterAuthPlugin;
 }

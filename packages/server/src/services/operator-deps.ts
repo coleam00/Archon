@@ -6,6 +6,7 @@
  */
 import * as codebaseDb from '@archon/core/db/codebases';
 import * as namedCredentials from '@archon/core/db/named-credentials';
+import * as oauthGrants from '@archon/core/db/oauth-grants';
 import * as operatorTokens from '@archon/core/db/operator-tokens';
 import { findOrCreateUserByPlatformIdentity, getUserById } from '@archon/core/db/users';
 import { operatorAttentionQueue } from '@archon/core/operations/attention-queue';
@@ -128,5 +129,6 @@ export function serverOperatorDeps(host: ServerOperatorHost): OperatorDeps {
     credentials: { store: namedCredentials, codebases: records.codebases },
     install: homeBackupInstall(host.appVersion),
     operatorTokens,
+    oauthGrants,
   };
 }

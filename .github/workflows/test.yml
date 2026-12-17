@@ -757,6 +757,11 @@ jobs:
           ARCHON_TEST_PG_URL: postgres://postgres:postgres@localhost:5432/postgres
         run: bun run --cwd packages/core test src/db/codebase-delete.postgres.integration.test.ts
 
+      - name: Run Postgres MCP OAuth grant test
+        env:
+          ARCHON_TEST_PG_URL: postgres://postgres:postgres@localhost:5432/postgres
+        run: bun run --cwd packages/server test src/auth/mcp-oauth-grants.postgres.integration.test.ts
+
   docker-build:
     needs: [changes, static, test, test-scripts, test-pack, schema-upgrade, postgres-parity]
     if: ${{ !cancelled() && (github.event_name != 'pull_request' || !failure()) && needs.changes.outputs.run-docker-build == 'true' }}
