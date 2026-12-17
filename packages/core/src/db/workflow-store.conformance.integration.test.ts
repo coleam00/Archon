@@ -215,6 +215,11 @@ test('a shipped row upgrades, resumes and remains readable after reopen', async 
   const root = trackTempRoot(await mkdtemp(join(tmpdir(), 'workflow-clock-upgrade-')));
   const path = join(root, 'store.db');
   let db = new SqliteAdapter(path);
+  // A shipped database has no attention triggers, and the update trigger names every column.
+  const attentionTriggers = ['insert', 'delete', 'update'].map(
+    event => `archon_attention_remote_agent_workflow_runs_${event}`
+  );
+  for (const trigger of attentionTriggers) await db.query(`DROP TRIGGER ${trigger}`);
   await db.query('ALTER TABLE remote_agent_workflow_runs DROP COLUMN active_phase_started_at');
   await db.query(
     "INSERT INTO remote_agent_conversations (id, platform_type, platform_conversation_id) VALUES ('legacy-clock', 'test', 'legacy-clock')"
@@ -228,6 +233,11 @@ test('a shipped row upgrades, resumes and remains readable after reopen', async 
     db.close()
   );
   try {
+    // The reopen converges the triggers again, over the columns the upgrade added back.
+    const { rows: restored } = await db.query<{ name: string }>(
+      "SELECT name FROM sqlite_master WHERE type = 'trigger' AND tbl_name = 'remote_agent_workflow_runs' AND name LIKE 'archon_attention_%' ORDER BY name"
+    );
+    expect(restored.map(row => row.name)).toEqual([...attentionTriggers].sort());
     expect(
       (await harness.store.getWorkflowRun('legacy-clock'))?.active_phase_started_at
     ).toBeNull();
