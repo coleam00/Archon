@@ -62,15 +62,14 @@ export function OAuthConsentPage(): React.ReactElement {
     }
   }
 
-  // The name the client registered, else its id: never a blank where the client should be.
-  const client = clientName ?? clientId;
+  const { heading, detail } = consentLabel(clientId, clientName, query.get('redirect_uri'));
 
   return (
     <div className="flex h-screen items-center justify-center bg-background p-8">
       <div className="w-full max-w-sm rounded-xl border border-border bg-surface p-8 shadow-lg">
-        <h1 className="mb-1 text-lg font-semibold text-text-primary">Allow {client}?</h1>
+        <h1 className="mb-1 text-lg font-semibold text-text-primary">{heading}</h1>
         <p className="mb-4 text-sm text-text-secondary">
-          {client} asks to use this Archon install as you. It will be able to:
+          {detail && `${detail} `}It asks to use this Archon install as you, and will be able to:
         </p>
         <ul className="mb-6 flex list-disc flex-col gap-1 pl-5 text-sm text-text-primary">
           {scopes.map(scope => (
@@ -105,4 +104,40 @@ export function OAuthConsentPage(): React.ReactElement {
       </div>
     </div>
   );
+}
+
+/**
+ * How the page names the client, decided here for every kind of client so a self-chosen name
+ * can never take the verified form.
+ *
+ * - An https client id is a metadata document (CIMD): the server fetched it from that URL and
+ *   checked that it names this id, so its host vouches for the name: "Allow ChatGPT (chatgpt.com)?".
+ * - Any other client (registered by DCR) chose its own name, which nobody checked. It is shown as
+ *   that client's claim, beside the host the browser goes back to (the signed `redirect_uri`).
+ */
+function consentLabel(
+  clientId: string,
+  clientName: string | undefined,
+  redirectUri: string | null
+): { heading: string; detail: string } {
+  const documentHost = httpsHost(clientId);
+  if (documentHost) {
+    const client = clientName ? `${clientName} (${documentHost})` : documentHost;
+    return { heading: `Allow ${client}?`, detail: '' };
+  }
+  const returnHost = redirectUri && URL.canParse(redirectUri) ? new URL(redirectUri).host : null;
+  const claim = clientName ? `It calls itself "${clientName}", which Archon cannot verify.` : '';
+  return {
+    heading: 'Allow an unverified client?',
+    detail: [claim, returnHost ? `If you allow it, you go back to ${returnHost}.` : '']
+      .filter(Boolean)
+      .join(' '),
+  };
+}
+
+/** The host of `value` when it is an https URL, else null. */
+function httpsHost(value: string): string | null {
+  if (!URL.canParse(value)) return null;
+  const url = new URL(value);
+  return url.protocol === 'https:' ? url.host : null;
 }

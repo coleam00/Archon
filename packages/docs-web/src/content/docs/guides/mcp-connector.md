@@ -72,7 +72,7 @@ ChatGPT shows no more.
 
 An MCP call acts as whoever its bearer token names: the operator a named
 [operator token](/reference/api/#operator-tokens) names, or the person who signed in through
-[OAuth](#oauth-sign-in-for-hosted-clients-in-progress). Every write it makes records that
+[OAuth](#oauth-sign-in-for-hosted-clients). Every write it makes records that
 operator's name or that person's user id. A request without a valid token is refused with 401,
 as is one with a revoked token. Create an operator token per operator on the machine, or over
 HTTP:
@@ -85,7 +85,7 @@ The token is printed once. Chat and MCP do not offer `operatorTokenCreate`: the 
 stay in a model's transcript. Revoke a leaked token with
 `archon operator token revoke --id <id>`.
 
-### OAuth sign-in for hosted clients (in progress)
+### OAuth sign-in for hosted clients
 
 A hosted client that cannot send a custom header (ChatGPT, claude.ai) signs in with OAuth
 instead, and then acts as the person who signed in. On an install with
@@ -111,13 +111,32 @@ Every refresh issues a new refresh token, and the old one is refused. Signing ou
 console ends the access token; the client's refresh token gets it a new one. An OAuth token is
 accepted only on `/mcp`, never on `/api`.
 
-Sign-in is still arriving in parts: no client can register yet, so a hosted client cannot
-complete it until client registration lands. Without web login, or with a public URL that
-carries a path, none of this is served, the 401 asks for an operator token, and the server logs
-`mcp_oauth.unavailable` with the reason at startup.
+A client gets its client id in one of two ways, both advertised in the authorization-server
+metadata:
+
+- **Client ID Metadata Document** (`client_id_metadata_document_supported`), which the MCP spec
+  prefers. The client id is an https URL. Archon fetches the document at that URL and accepts
+  the client only when the document names that same URL as its `client_id` and lists the
+  redirect URI the client uses, exactly. The fetch follows no redirect, refuses a host that
+  resolves to a private, loopback or link-local address, and gives up on a document over 5 KB
+  or after 5 seconds. The consent page names the client by the name its document declares,
+  with the host it was fetched from, for example "Allow ChatGPT (chatgpt.com)?".
+- **Dynamic client registration** (`registration_endpoint`,
+  `<public URL>/api/auth/oauth2/register`), for clients that still use it. A registered client
+  that goes unused for 30 days (no live access or refresh token) is removed, with its consents
+  and tokens, and must register again. Anyone who reaches the public URL can register a client
+  under any name, so the consent page asks "Allow an unverified client?", quotes the name as the
+  client's own claim, and shows the host you are sent back to if you allow it. Once a client has
+  expired, sign-in ends on an error page reading `invalid_client` and "client not found": remove
+  the connector in the client and add it again, and it registers anew.
+
+A client id Archon cannot validate is refused. Without web login, or with a public URL that
+carries a path, none of this is served: the 401 asks for an operator token, a registration
+attempt gets a 404 that says what to configure, and the server logs `mcp_oauth.unavailable`
+with the reason at startup.
 
 A claim's holder answers under the name it claimed with, so give each operator its own token.
-A claude.ai connector on a Team or Enterprise plan is the exception: everyone in the
+A claude.ai header connector on a Team or Enterprise plan is the exception: everyone in the
 organization shares its one token (see below).
 
 ## Connect a client
@@ -147,12 +166,17 @@ it behind a reverse proxy with a certificate ([Reverse proxy](/deployment/revers
 tunnel with a fixed hostname, and set `ARCHON_PUBLIC_URL` to that URL
 ([Public URL for hosted AI clients](/deployment/public-url/)).
 
-Archon's OAuth sign-in is not complete yet (see
-[OAuth sign-in for hosted clients](#oauth-sign-in-for-hosted-clients-in-progress)), so the
-connector authenticates with the token as a fixed request header. Add a custom connector with the URL `https://<your-host>/mcp`; on a Team or Enterprise
-plan an organization Owner adds it under Organization settings > Connectors. Anthropic's
-[custom connector guide](https://claude.com/docs/connectors/custom/add-unlisted) describes
-the dialog, which comes in more than one form:
+With OAuth sign-in on (see
+[OAuth sign-in for hosted clients](#oauth-sign-in-for-hosted-clients)), add a custom connector
+with the URL `https://<your-host>/mcp` and no credentials. claude.ai registers itself, sends you
+through Archon's login and consent page, and then acts as you. On a Team or Enterprise plan an
+organization Owner adds the connector under Organization settings > Connectors, and each member
+signs in as themselves. Anthropic's
+[custom connector guide](https://claude.com/docs/connectors/custom/add-unlisted) describes the
+dialog.
+
+Without OAuth, the connector authenticates with an operator token as a fixed request header.
+The dialog comes in more than one form:
 
 - Where it offers **API key** with **Send as**, choose **API key**, enter the token alone
   (`archon_op_…`), and send it as **Authorization: Bearer**, which adds the `Bearer ` prefix.
@@ -160,13 +184,21 @@ the dialog, which comes in more than one form:
   pick the `authorization` header and enter `Bearer archon_op_…`. Claude sends the value
   exactly as typed, so the `Bearer ` prefix and its space are yours to type.
 
-If your dialog offers no way to send a request header, claude.ai cannot connect to Archon;
-use Claude Code or Codex instead.
+If your dialog offers no way to send a request header, turn on OAuth sign-in or use Claude
+Code or Codex instead.
 
-The connector holds one token. On a Team or Enterprise plan every member who uses it acts as
-that token's operator, and every claim and answer records that one name, so name the token for
-the shared use (for example `acme-claude-ai`). Two members cannot hold separate claims under it.
-A connector added on claude.ai is available in Desktop and mobile on the same account.
+A header connector holds one token. On a Team or Enterprise plan every member who uses it acts
+as that token's operator, and every claim and answer records that one name, so name the token
+for the shared use (for example `acme-claude-ai`). Two members cannot hold separate claims under
+it. A connector added on claude.ai is available in Desktop and mobile on the same account.
+
+### ChatGPT
+
+ChatGPT connects from OpenAI's side and needs OAuth sign-in, so the install needs web login and
+a public HTTPS `ARCHON_PUBLIC_URL` at the root of its host. With developer mode on (Settings >
+Apps & Connectors > Advanced settings), create a connector with the URL `https://<your-host>/mcp`
+and OAuth as its authentication. ChatGPT registers itself, sends you through Archon's login and
+consent page, and then acts as you.
 
 ## Waiting
 

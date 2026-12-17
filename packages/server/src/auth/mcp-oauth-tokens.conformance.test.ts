@@ -3,8 +3,8 @@
  * exchanges the code with PKCE, and its access token calls `/mcp` as that person. Served by a
  * real Better Auth instance with buildAuth's own options, a memory adapter in place of
  * PostgreSQL (as in instance.login.test.ts), behind the server's own gate and routes; the
- * canonical users live in a scratch SQLite home. Client registration is closed until issue 7943,
- * so the test inserts the client through the adapter, as an operator would.
+ * canonical users live in a scratch SQLite home. The test inserts the client through the
+ * adapter; how a client registers is mcp-oauth-registration.conformance.test.ts.
  */
 import { afterAll, beforeAll, describe, expect, mock, test } from 'bun:test';
 import { mkdtemp } from 'node:fs/promises';
