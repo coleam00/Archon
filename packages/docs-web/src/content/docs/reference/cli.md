@@ -2936,9 +2936,9 @@ work in the way ends.
 | `not_permitted` | | Only the user who started the run, or an admin, may resume it. |
 | `not_resumable` | `true` | The run's status or record cannot continue. `restartCommand`, when present, starts it again from its record. |
 | `awaiting_answer` | `true` | The run is paused at an attention wait that needs an answer; [answer it](#workflow-answer). |
-| `live_owner` | `false` | The process that executes the run still answers on this host. |
+| `live_owner` | `false` | A process on this host still holds the run: it executes it, or it paused or stopped the run and has not exited yet, or it is another resume of the run starting. The run was not continued; if it stays paused once that process has exited, resume it again. |
 | `owner_unreachable` | `false` | The recorded owner is on another host or user, or did not answer in time. |
-| `already_continuing` | `false` | Another process claimed the run first and is executing it. |
+| `already_continuing` | `false` | Another process claimed the run first: the run is now `running`. |
 | `resource_busy` | `false` | The run's resource is full; `holderRunId` when a run holds it. `state` is what the run stays as: `failed`, `paused`, or `waiting`, a paused run that keeps its place as a capacity waiter and continues once the resource has room. |
 | `item_held` | `false` | Another run of the same workflow holds the run's item; `holderRunId` names it. |
 | `checkout_held` | `false` | Another run took the failed run's checkout; `holderRunId` names it. |
@@ -2969,7 +2969,9 @@ A failed run whose checkout another run has taken since, and still holds, is ref
 - **The owner cannot be reached, but may still be running**: it does not answer in time, or refuses the connection while the process that opened the run's endpoint exists, as a hung process does. Resume refuses as `owner_unreachable` and leaves the run unchanged. Try again. If that does not help, check whether the pid it names is an Archon process that was already running when the run last made progress, because the system may have reused the pid. If it is, stop it and resume. If it is not, then on macOS and Linux remove the socket file the message names and resume.
 - **The recorded owner ran on another host or as another user**: this host cannot ask it, so resume refuses as `owner_unreachable` and leaves the run unchanged. Resume it from that host and user, or [`workflow abandon`](#workflow-abandon) it if its process is gone.
 
-Two resumes of the same run cannot both start it. The first one admitted changes the run's execution claim and records its own process as the run's owner in the same update, so a second resume is refused as `already_continuing` whether it read the run before that update or after, on this host or another.
+Two resumes of the same run cannot both start it. On this host, the second meets the run's endpoint, which the first holds from before its claim until it exits, and is refused as `live_owner`. The first one admitted changes the run's execution claim and records its own process as the run's owner in the same update, so a resume on another host that reaches the claim after that update is refused as `already_continuing`. Either refusal leaves the run as the first resume made it.
+
+**A paused run whose owner has not exited yet.** A run that pauses, such as at an attention wait, is paused in the database a moment before the process that executed it releases the run and exits, so [`workflow wait`](#workflow-wait) can report the pause inside that window. A resume there is refused as `live_owner` and exits non-zero: nothing tells an owner that is exiting from one that is executing the run, so the resume does not claim it. Resume again once that process has exited.
 
 ### `workflow restart`
 
