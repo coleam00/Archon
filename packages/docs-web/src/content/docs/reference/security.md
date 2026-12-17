@@ -238,7 +238,8 @@ person's user id and role, never as the operator:
 - A client registers without credentials, by metadata document or by DCR. A metadata-document
   fetch follows no redirect, reaches only public addresses (checked after DNS resolution), and
   is capped at 5 KB and 5 seconds. A DCR client unused for 30 days is removed with its grants.
-  Registration is a client id, not access: a person still signs in and consents.
+  Registration is a client id, not access: a person still signs in and consents. The consent
+  page shows a DCR client's name only as its unverified claim, beside the host the code goes to.
 
 ## Who can act on a run
 

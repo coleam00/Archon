@@ -7,10 +7,12 @@ import { MemoryRouter } from 'react-router';
 // it asks for, and the signature over them.
 const SIGNED = new URLSearchParams([
   ['client_id', 'hosted-client'],
+  ['redirect_uri', 'https://client.example/callback'],
   ['scope', 'operator:read operator:write offline_access'],
   ['exp', '9999999999'],
   ['ba_param', 'client_id'],
   ['ba_param', 'exp'],
+  ['ba_param', 'redirect_uri'],
   ['ba_param', 'scope'],
   ['sig', 'signature'],
 ]).toString();
@@ -86,20 +88,24 @@ function button(label: string) {
 }
 
 describe('the OAuth consent page', () => {
-  test('names the client and says in plain words what each scope lets it do', async () => {
+  test('says in plain words what each scope lets the client do', async () => {
     clientName = 'Hosted Client';
     await visit();
     const text = container.textContent ?? '';
-    expect(text).toContain('Allow Hosted Client?');
     expect(text).toContain('See runs, attention and state on this install as you.');
     expect(text).toContain('Act on this install as you: answer, approve, start and cancel.');
     expect(text).toContain('Stay signed in until you revoke it.');
   });
 
-  test('shows the client id where the client has no name', async () => {
-    clientName = undefined;
+  test('shows a registered client name as its unverified claim, beside the host it returns to', async () => {
+    // Anyone can register a client by DCR and name it after a verified one.
+    clientName = 'ChatGPT (chatgpt.com)';
     await visit();
-    expect(container.textContent).toContain('Allow hosted-client?');
+    const text = container.textContent ?? '';
+    expect(text).not.toContain('Allow ChatGPT (chatgpt.com)?');
+    expect(text).toContain('Allow an unverified client?');
+    expect(text).toContain('It calls itself "ChatGPT (chatgpt.com)", which Archon cannot verify.');
+    expect(text).toContain('you go back to client.example');
   });
 
   test('names a client with a metadata-document id by its declared name and its host', async () => {

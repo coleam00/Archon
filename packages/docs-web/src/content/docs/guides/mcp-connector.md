@@ -112,11 +112,15 @@ metadata:
   redirect URI the client uses, exactly. The fetch follows no redirect, refuses a host that
   resolves to a private, loopback or link-local address, and gives up on a document over 5 KB
   or after 5 seconds. The consent page names the client by the name its document declares,
-  with the host it was fetched from.
+  with the host it was fetched from, for example "Allow ChatGPT (chatgpt.com)?".
 - **Dynamic client registration** (`registration_endpoint`,
   `<public URL>/api/auth/oauth2/register`), for clients that still use it. A registered client
   that goes unused for 30 days (no live access or refresh token) is removed, with its consents
-  and tokens, and must register again.
+  and tokens, and must register again. Anyone who reaches the public URL can register a client
+  under any name, so the consent page asks "Allow an unverified client?", quotes the name as the
+  client's own claim, and shows the host you are sent back to if you allow it. Once a client has
+  expired, sign-in ends on an error page reading `invalid_client` and "client not found": remove
+  the connector in the client and add it again, and it registers anew.
 
 A client id Archon cannot validate is refused. Without web login, or with a public URL that
 carries a path, none of this is served: the 401 asks for an operator token, a registration
