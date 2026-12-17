@@ -1,10 +1,10 @@
 import { describe, expect, mock, test } from 'bun:test';
-import { checkPublicUrl } from './doctor-public-url';
+import { checkPublicUrl, type ProbeFetch } from './doctor-public-url';
 
 const PUBLIC = { ARCHON_PUBLIC_URL: 'https://archon.example.test/tools/archon/' };
 
-function answering(response: Response | Error): ReturnType<typeof mock<typeof fetch>> {
-  return mock<typeof fetch>(async () => {
+function answering(response: Response | Error): ReturnType<typeof mock<ProbeFetch>> {
+  return mock<ProbeFetch>(async () => {
     if (response instanceof Error) throw response;
     return response;
   });

@@ -5,6 +5,9 @@ import type { CheckResult } from './doctor-check';
 const label = 'Public URL';
 const DOCS = 'https://archon.diy/deployment/public-url/';
 
+/** The one fetch call the check makes; injected by tests. */
+export type ProbeFetch = (url: string, init: RequestInit) => Promise<Response>;
+
 /**
  * Whether a hosted AI client could reach `/mcp`: `ARCHON_PUBLIC_URL` is set, valid, and
  * `<base>/mcp` answers a request without a token with Archon's own `Bearer` challenge. A
@@ -12,7 +15,7 @@ const DOCS = 'https://archon.diy/deployment/public-url/';
  */
 export async function checkPublicUrl(
   env: NodeJS.ProcessEnv,
-  fetchFn: typeof fetch = fetch
+  fetchFn: ProbeFetch = fetch
 ): Promise<CheckResult> {
   let url: ReturnType<typeof publicUrl>;
   try {
