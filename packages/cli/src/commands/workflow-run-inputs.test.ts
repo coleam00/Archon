@@ -60,7 +60,6 @@ describe('executeResumedRun — declared inputs (#2554)', () => {
       default_cwd: '/repo/root',
       default_branch: 'develop',
     });
-    (conversationDb.updateConversation as ReturnType<typeof mock>).mockResolvedValueOnce(undefined);
     (executeWorkflow as ReturnType<typeof mock>).mockResolvedValueOnce({
       success: true,
       workflowRunId: 'run-prior',
