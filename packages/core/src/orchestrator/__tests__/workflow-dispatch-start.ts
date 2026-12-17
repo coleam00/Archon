@@ -80,18 +80,36 @@ export function registerStartTests(fixture: ReturnType<typeof setupRoutingTests>
     return table.refusal;
   }
 
-  test("a refused start sends the table's refusal as is, in a message of its own", async () => {
-    const answer = { status: 'refused', refusal: { reason: 'checkout_busy' } } as const;
-    const { platform, onRunStarted } = await dispatchStart(answer);
+  test.each([
+    { label: 'a busy checkout', refusal: { reason: 'checkout_busy' } },
+    {
+      label: 'a pull-request head the forge cannot read',
+      refusal: {
+        reason: 'checkout_refused',
+        problem:
+          'Pull request #3 of github.com/o/r: its head cannot be read: GitHub API request failed with HTTP 404 (not_found).',
+      },
+    },
+  ] satisfies { label: string; refusal: BindingRefusal }[])(
+    "a start refused for $label shows the table's cause, how to retry in chat, and its receipt",
+    async ({ refusal }) => {
+      const answer = { status: 'refused', refusal } as const;
+      const { platform, onRunStarted, written } = await dispatchStart(answer);
 
-    expect(platform.sendMessage).toHaveBeenCalledTimes(1);
-    expect(platform.sendMessage).toHaveBeenCalledWith(
-      'conv-1',
-      (await tableRefusal(answer)).message,
-      { segment: 'new' }
-    );
-    expect(onRunStarted).not.toHaveBeenCalled();
-  });
+      const table = await tableRefusal(answer);
+      if (table.code !== 'refused') throw new Error(`expected refused, got ${table.code}`);
+      expect(platform.sendMessage).toHaveBeenCalledTimes(1);
+      const [conversationId, text, options] = platform.sendMessage.mock.calls[0] ?? [];
+      expect(conversationId).toBe('conv-1');
+      expect(text).toContain(table.reason);
+      if (refusal.problem !== undefined) expect(text).toContain(refusal.problem);
+      expect(text).toContain('start it again here');
+      expect(text).not.toContain('runStart');
+      expect(text).toContain(`archon trigger inspect ${String(written[0]?.receipt.id)}`);
+      expect(options).toEqual({ segment: 'new' });
+      expect(onRunStarted).not.toHaveBeenCalled();
+    }
+  );
 
   test("a start missing an input sends the table's refusal and how to supply the input in chat", async () => {
     const refusal: BindingRefusal = {

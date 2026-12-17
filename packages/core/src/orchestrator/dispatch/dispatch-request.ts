@@ -84,17 +84,34 @@ async function startRun(scope: DispatchScope, workflow: ResolvedWorkflow): Promi
 }
 
 /**
- * The table's refusal as it words it, with chat's own remedy for a missing input, as the CLI
- * adds its `--input` flag: in chat the assistant supplies inputs when it starts the workflow.
+ * The table's refusal in words a chat user can act on. A written start's refusal keeps the
+ * table's cause and names its receipt, which `archon trigger inspect` shows whole. A refused
+ * start is retried by sending the command again, not through `runStart`, and a missing input
+ * is supplied through the assistant, as the CLI adds its `--input` flag.
  */
 function refusalText(workflowName: string, refusal: RunStartRefusal): string {
-  if (refusal.code !== 'missing_inputs') return refusal.message;
-  const names = refusal.inputs.map(name => `'${name}'`).join(', ');
-  return (
-    `${refusal.message}\n` +
-    `Ask the assistant to start **${workflowName}** with a value for ${names}; its ` +
-    '`invoke_workflow` tool supplies inputs. No worktree was created and no AI cost was incurred.'
-  );
+  const inspect = (receiptId: string): string =>
+    `Inspect it: \`archon trigger inspect ${receiptId}\``;
+  switch (refusal.code) {
+    case 'refused':
+      return (
+        `The start of **${workflowName}** was refused: ${refusal.reason}\n` +
+        `Fix the cause, then start it again here. ${inspect(refusal.receiptId)}`
+      );
+    case 'missing_inputs': {
+      const names = refusal.inputs.map(name => `'${name}'`).join(', ');
+      return (
+        `${refusal.message}\n` +
+        `Ask the assistant to start **${workflowName}** with a value for ${names}; its ` +
+        '`invoke_workflow` tool supplies inputs. No worktree was created and no AI cost was ' +
+        `incurred. ${inspect(refusal.receiptId)}`
+      );
+    }
+    case 'unknown_workflow':
+      return `${refusal.message} ${inspect(refusal.receiptId)}`;
+    default:
+      return refusal.message;
+  }
 }
 
 /**

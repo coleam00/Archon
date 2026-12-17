@@ -51,7 +51,9 @@ export function forgeRefusalOf(error: unknown, intent: ResourceStartBindingInten
 export function preparationRefusal(error: unknown, stage: PreparationStage) {
   if (error instanceof PromisedCheckoutError)
     return { refusal: 'checkout_refused', checkoutHeld: checkoutHeldBy(error.holder) } as const;
-  if (error instanceof PrHeadUnavailableError) return { refusal: 'checkout_refused' } as const;
+  // Its text names the pull request, why the forge could not read its head, and the remedy.
+  if (error instanceof PrHeadUnavailableError)
+    return { refusal: 'checkout_refused', problem: storedProblem(error.message) } as const;
   if (error instanceof FileSettingError)
     return { refusal: 'file_setting_missing', fileSetting: error.fileSetting } as const;
   if (error instanceof NoDefaultProviderError) return { refusal: 'no_default_provider' } as const;
