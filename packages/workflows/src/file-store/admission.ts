@@ -40,6 +40,7 @@ import {
   type AdmissionQuery,
   type AdmissionWrite,
 } from './admission-receipts';
+import { createHostDrainOperations } from './host-drains';
 
 const log = createLogger('file-store.admission');
 
@@ -328,5 +329,6 @@ export function createFileAdmissionStore(
           .map(({ position: _position, ...start }) => start);
       }),
     ...createReceiptOperations(root, write, query),
+    ...createHostDrainOperations(root, write, query),
   };
 }

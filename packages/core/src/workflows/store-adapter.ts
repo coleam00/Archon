@@ -8,7 +8,13 @@ import { createRunResourceRelease } from '../services/cleanup/run-verification-i
  */
 import { createSqlStateDocumentStore } from '../db/state-documents';
 import { getDatabase } from '../db/connection';
-import { subscribeAttention } from '../db/attention-sequence';
+// Through the namespace, so a test's mock of the module need not list every export.
+import * as connection from '../db/connection';
+import type { IDatabase } from '../db/adapters/types';
+import { createAttentionSequenceWatcher } from '../db/attention-sequence';
+import { nextAttentionDeadline } from '../db/attention-deadlines';
+import { holdAttentionObserver } from '../services/attention-observer';
+import type { AttentionSignal } from '@archon/workflows/store';
 import { providerRegistry } from '@archon/providers';
 import { readRecordedRunDefaults } from '@archon/providers/recorded-config';
 import {
@@ -304,6 +310,31 @@ function onBindingDeps(
   };
 }
 
+/**
+ * The process's database as each read finds it, as every store read does: a process may close
+ * and reopen it while a watch runs (one in-process CLI command after another), and a handle
+ * kept from the watch's start would then be closed.
+ */
+const processDatabase: Pick<IDatabase, 'query' | 'dialect'> = {
+  get dialect() {
+    return connection.getDatabase().dialect;
+  },
+  query: <T>(sql: string, params?: unknown[]) => connection.getDatabase().query<T>(sql, params),
+};
+
+/**
+ * This process's attention signal, over the process's database. Every SQL store hands it to
+ * its attention waiters, so a process has one watcher however many wait, and while any wait,
+ * the process contends to be its host's attention observer.
+ */
+const subscribeAttention: AttentionSignal = createAttentionSequenceWatcher(
+  () => ({ db: processDatabase, listener: connection.getDbNotificationListener() }),
+  {
+    nextDeadline: nextAttentionDeadline,
+    whileWatched: () => holdAttentionObserver({ store: createWorkflowStore() }),
+  }
+);
+
 export function createWorkflowStore(): IWorkflowStore {
   // A wake binding's carried inputs are checked against the waiting run's own definitions.
   const wakes = createWakeMapping({ loadConfig: loadMergedConfig, providers: providerRegistry });
@@ -349,6 +380,8 @@ export function createWorkflowStore(): IWorkflowStore {
     withdrawQueuedResourceStart: resourceStarts.withdrawQueuedResourceStart,
     listUnreadableQueuedStarts: resourceStarts.listUnreadableQueuedStarts,
     listQueuedStartsOffHosts: resourceStarts.listQueuedStartsOffHosts,
+    recordHostDrain: resourceStarts.recordHostDrain,
+    listFailedHostDrains: resourceStarts.listFailedHostDrains,
     claimStartBindingPreparation: resourceStarts.claimStartBindingPreparation,
     completeStartBindingPreparation: resourceStarts.completeStartBindingPreparation,
     failStartBindingPreparation: resourceStarts.failStartBindingPreparation,

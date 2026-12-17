@@ -12,7 +12,6 @@ import { splitAttentionRead } from './schemas/attention-degraded';
 import { isDeepStrictEqual } from 'node:util';
 import { createLogger } from '@archon/paths';
 import {
-  ATTENTION_BACKSTOP_MS,
   attentionQueueItemsForRun,
   withAttentionClaims,
   isHeldByRun,
@@ -26,6 +25,7 @@ import {
   leftByRun,
 } from './attention-queue';
 import {
+  inQuery,
   isInAttentionScope,
   matchesAttentionLabels,
   selectAttentionQueue,
@@ -229,8 +229,8 @@ export async function watchAttentionQueue(
     return delivery;
   }
 
-  const inQuery = (item: AttentionQueueItem): boolean =>
-    isInAttentionScope(item.project, scope) && matchesAttentionLabels(item, labels);
+  // The list's own rule (`inQuery`), so the install's own kinds show in every scope here too.
+  const inWatch = (item: AttentionQueueItem): boolean => inQuery(item, { scope, labels });
   const emitOpen = async (
     item: AttentionQueueItem,
     cursor: WorkflowEventCursor,
@@ -537,7 +537,7 @@ export async function watchAttentionQueue(
     cursor: WorkflowEventCursor
   ): Promise<void> => {
     const items = view?.items ?? [];
-    const shown = items.filter(inQuery);
+    const shown = items.filter(inWatch);
     // What closed goes first: a new pause of the run has a new ref.
     for (const prev of heldBy(runId)) {
       if (shown.some(item => item.ref === prev.ref)) continue;
@@ -583,7 +583,7 @@ export async function watchAttentionQueue(
     if (source.itemsWithoutRun === undefined) return 0;
     const cursor = position();
     const read = splitAttentionRead(await source.itemsWithoutRun(scope));
-    const now = new Map(read.values.filter(inQuery).map(item => [item.ref, item]));
+    const now = new Map(read.values.filter(inWatch).map(item => [item.ref, item]));
     const unreadable = new Set(read.degraded.map(report => report.runId));
     if ([...unreadable].some(runId => !unreadableAskRuns.has(runId)))
       await emit({ type: 'degraded', reason: 'run_unreadable', cursor });
@@ -705,18 +705,14 @@ export async function watchAttentionQueue(
   };
 
   /**
-   * Whether the tail reaching the head reads what commits no event: first, then after the
-   * attention signal moved or the backstop passed; on every tick for a store with no signal.
-   * The flag clears before the read, so a move during it is kept for the next.
+   * Whether the tail reaching the head reads what commits no event: first, then only after
+   * the attention signal moved; on every tick for a store with no signal. The flag clears
+   * before the read, so a move during it is kept for the next.
    */
   let attentionMoved = true;
-  let attentionReadAt = 0;
   const readsAttention = (): boolean => {
-    const now = Date.now();
-    const quiet = !attentionMoved && now - attentionReadAt < ATTENTION_BACKSTOP_MS;
-    if (store.subscribeAttention !== undefined && quiet) return false;
+    if (store.subscribeAttention !== undefined && !attentionMoved) return false;
     attentionMoved = false;
-    attentionReadAt = now;
     return true;
   };
   // A move also ticks the tail, so the read runs without waiting for the next poll.
@@ -726,9 +722,9 @@ export async function watchAttentionQueue(
       attentionMoved = true;
       ring();
     });
-    return () => {
+    return async () => {
       unsubscribeEvents?.();
-      unsubscribeAttention?.();
+      await unsubscribeAttention?.();
     };
   };
 

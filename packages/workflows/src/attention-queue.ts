@@ -107,6 +107,7 @@ export type AttentionQueueItemWithoutRun =
           | 'preparation_lost'
           | 'unreadable_start'
           | 'undrained_start'
+          | 'drain_failed'
           | 'usage_limited_start'
           | 'no_waker'
           | 'unread_trigger_files'
@@ -129,17 +130,8 @@ export type ContainerLeakedQueueItem = Extract<AttentionQueueItem, { kind: 'cont
 export type UnreadableStartQueueItem = Extract<AttentionQueueItem, { kind: 'unreadable_start' }>;
 /** The queue item of a queued request on a host this install does not drain. */
 export type UndrainedStartQueueItem = Extract<AttentionQueueItem, { kind: 'undrained_start' }>;
-
-/**
- * How long an attention waiter goes without reading the list when no wake comes. Temporary:
- * some items open with no write to wake a waiter, and only a read finds them. These are the
- * observed kinds (`owner_lost`, `no_waker` and its due continuations, unread trigger files, a
- * start nobody executes). The kinds that open by the clock (an overdue wait, a claim's lease
- * ending, a usage limit resetting) wake their waiters at the deadline
- * (`attention-deadlines.ts` in core). It goes once every table an attention reader reads is
- * counted and the observed kinds raise wakes of their own (#7902, #7906).
- */
-export const ATTENTION_BACKSTOP_MS = 2000;
+/** The queue item of a host whose last drain failed while starts wait on it. */
+export type DrainFailedQueueItem = Extract<AttentionQueueItem, { kind: 'drain_failed' }>;
 
 /** What the queue reads: the store, and the host's record of each checkout's branch. */
 export interface AttentionQueueSource {

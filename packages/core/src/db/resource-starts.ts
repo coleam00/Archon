@@ -85,6 +85,7 @@ export {
 } from './start-receipt-reads';
 export { listUnreadableQueuedStarts } from './unreadable-queue';
 export { listQueuedStartsOffHosts } from './undrained-queue';
+export { recordHostDrain, listFailedHostDrains } from './host-drains';
 import { WorkflowStatusReadError } from './workflow-run-reads';
 import { toIsoTimestamp } from './timestamps';
 import { StartHeldError, RunLimitError } from '@archon/workflows/store';

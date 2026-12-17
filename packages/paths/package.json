@@ -44,6 +44,8 @@
     "./source-commit": "./src/source-commit.ts",
     "./git-remote": "./src/git-remote.ts",
     "./network-guard": "./src/network-guard.ts",
+    "./loopback": "./src/loopback.ts",
+    "./public-url": "./src/public-url.ts",
     "./test-home-guard": "./src/test-home-guard.ts"
   },
   "scripts": {

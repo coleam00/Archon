@@ -919,6 +919,7 @@ Commands:
                              Manage the OS timer that runs the merged cleanup
   serve                      Start the web UI server (binary installs download server and UI on first run)
   skill add [path]           Add archon-cli into .claude/skills and .agents/skills
+  skill export --out <dir>   Write the archon-attention skill /mcp serves into <dir>/archon-attention/
   provider add <id...>       Add maintained providers matching this Archon release (connects your agent CLI or SDK)
   plugin add <owner/repo[/path][@tag]>
                              Add a plugin from GitHub (default: binary plugins the latest release, workflow packs the default branch)

@@ -490,6 +490,8 @@ const envKeys = [
   'WEB_UI_DEV',
   'DATABASE_URL',
   'BETTER_AUTH_SECRET',
+  'BETTER_AUTH_URL',
+  'ARCHON_PUBLIC_URL',
   'ARCHON_WEB_AUTH_HEADER',
   'TOKEN_ENCRYPTION_KEY',
 ] as const;
@@ -740,6 +742,36 @@ describe('server ARCHON_BASE_PATH', () => {
       serveSpy.mockRestore();
       delete process.env.ARCHON_BASE_PATH;
       if (webUiDev !== undefined) process.env.WEB_UI_DEV = webUiDev;
+    }
+  });
+});
+
+describe('server public URL', () => {
+  test.each([
+    [
+      'an http ARCHON_PUBLIC_URL off loopback',
+      'ARCHON_PUBLIC_URL',
+      'http://192.168.1.10:3090',
+      'ARCHON_PUBLIC_URL must be an https URL',
+    ],
+    [
+      'the removed BETTER_AUTH_URL',
+      'BETTER_AUTH_URL',
+      'https://archon.example.test',
+      'set ARCHON_PUBLIC_URL',
+    ],
+  ])('%s stops startup before listening', async (_case, key, value, message) => {
+    process.env[key] = value;
+    const serveSpy = stubServe(43210);
+    try {
+      const { startServer } = await import('./index');
+      await expect(startServer({ port: 12345, skipPlatformAdapters: true })).rejects.toThrow(
+        message
+      );
+      expect(serveSpy).not.toHaveBeenCalled();
+    } finally {
+      serveSpy.mockRestore();
+      delete process.env[key];
     }
   });
 });

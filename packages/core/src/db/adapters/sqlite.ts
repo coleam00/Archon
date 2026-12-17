@@ -766,6 +766,8 @@ export class SqliteAdapter implements IDatabase {
       CREATE INDEX IF NOT EXISTS idx_item_asks_run_id ON remote_agent_item_asks(run_id);
       -- Claims on attention items; lease_ends_at is an ISO string. See migrations/000_combined.sql.
       CREATE TABLE IF NOT EXISTS remote_agent_attention_claims (ref TEXT PRIMARY KEY, by_declared TEXT, by_user_id TEXT, lease_ends_at TEXT NOT NULL);
+      -- Each host's attention observer lease; lease_ends_at is an ISO string. See migrations/000_combined.sql.
+      CREATE TABLE IF NOT EXISTS remote_agent_attention_observers (host_id TEXT PRIMARY KEY, holder TEXT NOT NULL, lease_ends_at TEXT NOT NULL, observed TEXT);
       -- Start-limit resets; see migrations/000_combined.sql.
       CREATE TABLE IF NOT EXISTS remote_agent_start_limit_resets (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -900,6 +902,15 @@ export class SqliteAdapter implements IDatabase {
       );
 
       ${resourceSlotHoldersTable('remote_agent_resource_slot_holders')}
+
+      -- Host drain outcomes; see migrations/000_combined.sql.
+      CREATE TABLE IF NOT EXISTS remote_agent_host_drains (
+        host_id TEXT PRIMARY KEY,
+        outcome TEXT NOT NULL CHECK (outcome IN ('ok', 'failed')),
+        cause TEXT,
+        outcome_at TEXT NOT NULL DEFAULT (datetime('now')),
+        CHECK ((outcome = 'failed') = (cause IS NOT NULL))
+      );
 
       CREATE TABLE IF NOT EXISTS remote_agent_resource_start_requests (
         queue_position INTEGER PRIMARY KEY AUTOINCREMENT,

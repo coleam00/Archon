@@ -211,7 +211,11 @@ export function createReceiptOperations(
             if (wanted) continue;
             damaged.push({
               document: path,
-              error: new Error(`Invalid start receipt document '${path}'`, { cause: error }),
+              // It fails every host's drain until it reads, so the text says what clears it.
+              error: new Error(
+                `Invalid start receipt document '${path}'; repair or remove that file under the store directory`,
+                { cause: error }
+              ),
             });
             continue;
           }

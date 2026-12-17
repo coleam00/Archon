@@ -266,6 +266,13 @@ export interface OffHostQueuedStart {
   blockerRunId: string | null;
 }
 
+/** A host whose latest drain failed (`recordHostDrain`): why, and since when it fails. */
+export interface FailedHostDrain {
+  hostId: string;
+  cause: string;
+  failedAt: string;
+}
+
 /**
  * A queued start its drain put back to preparation instead of admitting, as
  * `returnQueuedStartToPreparation` does: the worktree its branch names was promised to another
@@ -714,6 +721,13 @@ export interface IResourceStartStore extends IHandOffStore {
    * host admits each. A store with no queue has none.
    */
   listQueuedStartsOffHosts(hostIds: readonly string[]): Promise<OffHostQueuedStart[]>;
+  /**
+   * Record how host `hostId`'s latest drain ended: `failure`, or null for a success, which
+   * clears a recorded failure and otherwise writes nothing. A repeated failure keeps its time.
+   */
+  recordHostDrain(input: { hostId: string; failure: { cause: string } | null }): Promise<void>;
+  /** Every host whose latest recorded drain failed, in no particular order. */
+  listFailedHostDrains(): Promise<FailedHostDrain[]>;
   claimStartBindingPreparation(input: {
     receiptId: string;
     bindingId: string;

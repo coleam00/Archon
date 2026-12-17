@@ -15,6 +15,7 @@ import { BUNDLED_IS_BINARY } from '@archon/paths';
 // Workflow scripts started by this server call back into the CLI through the
 // same host command the CLI publishes for its own runs.
 import { publishArchonCliCommand } from '@archon/paths/cli-command';
+import { publicUrl } from '@archon/paths/public-url';
 import type { ServerLaunchOptions } from '@archon/paths/server-launch';
 if (!BUNDLED_IS_BINARY) publishArchonCliCommand();
 
@@ -248,6 +249,7 @@ export async function startServer(opts: ServerOptions = {}): Promise<void> {
   // web auth is enabled, BETTER_AUTH_SECRET must be long enough to be a real
   // signing key. No-op when web auth is disabled.
   assertWebAuthAtBoot();
+  assertPublicUrlAtBoot();
   // In App mode, runs and the server's own git get their tokens from a loopback-only
   // source, never from the public listener below.
   if (githubAppAuthProvider) startGitCredentialSource(githubAppAuthProvider, createWorkflowStore());
@@ -565,6 +567,20 @@ async function createResourceStarts(platforms: RunDeliveryPlatforms): Promise<{
           })
     : undefined;
   return { webhookSources, triggerHost, requestDrain, drain: host.drain, observeWaits };
+}
+
+/**
+ * Refuses a bad `ARCHON_PUBLIC_URL` before binding, rather than at the first run that links to
+ * it or login that reads it. Also refuses the removed `BETTER_AUTH_URL`: Better Auth still
+ * reads it from the environment on its own, so a leftover value would keep overriding the
+ * login origin with no visible cause.
+ */
+function assertPublicUrlAtBoot(): void {
+  publicUrl();
+  if (process.env.BETTER_AUTH_URL?.trim())
+    throw new Error(
+      'BETTER_AUTH_URL was removed: set ARCHON_PUBLIC_URL to the public URL instead, and unset BETTER_AUTH_URL'
+    );
 }
 
 const isLoopbackHost = (hostname: string): boolean =>

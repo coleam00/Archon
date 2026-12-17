@@ -11,6 +11,9 @@
  *
  * With `--pack <id>`, copies the skill folder an installed workflow pack declares in
  * its manifest's `skill` field to the same two roots, under the skill's own name.
+ *
+ * `skill export --out <dir>` writes the `archon-attention` skill that /mcp serves into
+ * <dir>/archon-attention/, for MCP clients that load skills from files.
  */
 import { existsSync, mkdirSync, rmSync, statSync, writeFileSync } from 'fs';
 import { cp, mkdir, readFile, rename, rm, writeFile } from 'fs/promises';
@@ -98,6 +101,33 @@ export async function skillInstallCommand(targetPath: string): Promise<number> {
   } catch (error) {
     const err = error as NodeJS.ErrnoException;
     console.error(`Error: Failed to install skill: ${err.message}`);
+    return 1;
+  }
+}
+
+/**
+ * Write the `archon-attention` skill, core's `attentionSkillTree()`, into `outDir`. The folder
+ * named after the skill is replaced whole, so a reference for an operation since removed does
+ * not linger. Core's module is imported here, not at the top, so `skill add` and CLI startup
+ * do not load the operator table.
+ *
+ * Returns an exit code: 0 on success, 1 on failure.
+ */
+export async function attentionSkillExportCommand(outDir: string): Promise<number> {
+  try {
+    const { ATTENTION_SKILL_NAME, attentionSkillTree } = await import(
+      '@archon/core/operations/attention-skill'
+    );
+    const tree = attentionSkillTree();
+    rmSync(join(outDir, ATTENTION_SKILL_NAME), { recursive: true, force: true });
+    writeSkillFiles(outDir, tree);
+    console.log(
+      `Wrote the ${ATTENTION_SKILL_NAME} skill (${Object.keys(tree).length} files) into ${join(outDir, ATTENTION_SKILL_NAME)}`
+    );
+    return 0;
+  } catch (error) {
+    const err = error as NodeJS.ErrnoException;
+    console.error(`Error: Failed to export skill: ${err.message}`);
     return 1;
   }
 }

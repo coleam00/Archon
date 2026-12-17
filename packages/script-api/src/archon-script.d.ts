@@ -3283,6 +3283,40 @@ declare module 'archon:script' {
         readonly blockerRunId: string | null;
       };
     } | {
+      readonly kind: 'drain_failed';
+      readonly ref: string;
+      readonly project: {
+        readonly key: string;
+        readonly codebaseId: string | null;
+        readonly name: string;
+      } | null;
+      readonly item?: {
+        readonly id: string;
+        readonly projectKey: string;
+        readonly key: string;
+        readonly title?: string | null;
+      };
+      readonly priority: boolean;
+      readonly revision: number;
+      readonly labels: Readonly<Record<string, string>>;
+      readonly pausedAt: string | null;
+      readonly host: {
+        readonly hostId: string;
+        readonly cause: string;
+        readonly failedAt: string;
+      };
+      readonly starts: ReadonlyArray<{
+        readonly kind: 'trigger';
+        readonly receiptId: string;
+        readonly bindingId: string;
+        readonly workflow: string | null;
+      } | {
+        readonly kind: 'queued';
+        readonly requestId: string;
+        readonly resource: string;
+      }>;
+      readonly drainWith: string;
+    } | {
       readonly kind: 'usage_limited_start';
       readonly ref: string;
       readonly project: {
@@ -4455,6 +4489,40 @@ declare module 'archon:script' {
           readonly hostId: string;
           readonly blockerRunId: string | null;
         };
+      } | {
+        readonly kind: 'drain_failed';
+        readonly ref: string;
+        readonly project: {
+          readonly key: string;
+          readonly codebaseId: string | null;
+          readonly name: string;
+        } | null;
+        readonly item?: {
+          readonly id: string;
+          readonly projectKey: string;
+          readonly key: string;
+          readonly title?: string | null;
+        };
+        readonly priority: boolean;
+        readonly revision: number;
+        readonly labels: Readonly<Record<string, string>>;
+        readonly pausedAt: string | null;
+        readonly host: {
+          readonly hostId: string;
+          readonly cause: string;
+          readonly failedAt: string;
+        };
+        readonly starts: ReadonlyArray<{
+          readonly kind: 'trigger';
+          readonly receiptId: string;
+          readonly bindingId: string;
+          readonly workflow: string | null;
+        } | {
+          readonly kind: 'queued';
+          readonly requestId: string;
+          readonly resource: string;
+        }>;
+        readonly drainWith: string;
       } | {
         readonly kind: 'usage_limited_start';
         readonly ref: string;

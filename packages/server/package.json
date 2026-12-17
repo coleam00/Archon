@@ -166,6 +166,9 @@
       "src/auth/instance.test.ts"
     ],
     [
+      "src/auth/instance.login.test.ts"
+    ],
+    [
       "src/routes/api.auth.test.ts"
     ],
     [
