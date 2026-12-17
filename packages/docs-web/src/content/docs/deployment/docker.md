@@ -149,7 +149,7 @@ With no token or key set, Claude falls back to a `claude /login` session, and a 
 | Variable | Default in Docker | Purpose |
 |---|---|---|
 | `PORT` | `3000` | App port, published on the host. Local development defaults to 3090. |
-| `DOMAIN` | none | Public hostname. Required for `--profile cloud`. |
+| `DOMAIN` | none | Public hostname. Required for `--profile cloud`, and set only with it. Compose derives `ARCHON_PUBLIC_URL=https://<DOMAIN>` from it; an explicit `ARCHON_PUBLIC_URL` wins. |
 | `DATABASE_URL` | unset (SQLite) | PostgreSQL connection string. |
 | `POSTGRES_PORT` | `5432` | Host port for the PostgreSQL container, bound to `127.0.0.1`. |
 | `LOG_LEVEL` | `info` | `fatal`, `error`, `warn`, `info`, `debug` or `trace`. |
@@ -178,7 +178,7 @@ Add `--profile auth` for the [form login sidecar](#form-login-sidecar). For an e
 
 - **No profile:** SQLite, stored in the data volume at `/.archon/archon.db`.
 - **`with-db`:** a PostgreSQL 17 container. The app creates the schema on first start and upgrades it when the Archon build changes. If you start this profile without setting `DATABASE_URL`, the app logs a warning and uses SQLite, and the container sits unused.
-- **`cloud`:** [Caddy](https://caddyserver.com/) in front of the app, with Let's Encrypt certificates, HTTP to HTTPS redirects, HTTP/3 and unbuffered `/api/stream/*` for live updates. It needs a `Caddyfile` (copied from `Caddyfile.example`), `DOMAIN` set, the DNS A record in place, and ports 80 and 443 open. Caddy waits for the app's health check before it starts.
+- **`cloud`:** [Caddy](https://caddyserver.com/) in front of the app, with Let's Encrypt certificates, HTTP to HTTPS redirects, HTTP/3 and unbuffered `/api/stream/*` for live updates. It needs a `Caddyfile` (copied from `Caddyfile.example`), `DOMAIN` set, the DNS A record in place, and ports 80 and 443 open. Compose sets the app's [`ARCHON_PUBLIC_URL`](/deployment/public-url/) to `https://<DOMAIN>`. Caddy waits for the app's health check before it starts.
 
 ## Protect the Web UI
 
@@ -188,7 +188,7 @@ A Web UI on a public domain needs a login. Choose one of these:
 - **Caddy basic auth:** the browser's own login prompt, with no extra container.
 - **Form login sidecar:** a styled login page and a session cookie, served by the `auth-service` container.
 
-Use one Caddy option at a time, not both. Caddy always leaves `/webhooks/*` and `/api/health` open, and webhooks verify their own signatures.
+Use one Caddy option at a time, not both. Caddy always leaves `/webhooks/*`, `/api/health` and `/mcp` open: webhooks verify their own signatures, and `/mcp` takes only Archon's own [operator token](/deployment/public-url/#do-not-put-an-oauth-proxy-in-front-of-mcp), which a proxy login in front of it would block.
 
 A Caddy login protects only requests that pass through Caddy. The base Compose file publishes the app port on every interface, so before you start the stack with either Caddy option, replace that mapping with the loopback-only one in [Upstream and route contract](/deployment/reverse-proxy/#upstream-and-route-contract). Otherwise clients can reach the app port directly and skip the login.
 
