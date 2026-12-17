@@ -1001,7 +1001,12 @@ describe('base branch and remote', () => {
       { baseBranch: git.toBranchName('gone') },
       '--clear-base-branch',
     ],
-    ['a --base override', {}, { baseOverride: git.toBranchName('gone') }, '--base <branch>'],
+    [
+      'the base the start was given',
+      {},
+      { baseOverride: git.toBranchName('gone') },
+      'the base this start was given',
+    ],
   ] as const)(
     'a base branch the remote lacks, named by %s, fails with the fix for that setting',
     async (_label, config, request, fix) => {

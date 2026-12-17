@@ -423,7 +423,12 @@ export async function resolveWorktreeBase(
 }
 
 /** The setting a worktree's base branch was read from, which is where a missing one is fixed. */
-type BaseBranchSource = 'landing' | 'base_override' | 'worktree_config' | 'project';
+/**
+ * `start` is a base the start itself carries (`landing` or `baseOverride`): core writes an
+ * operator's `--base`, an item's landing branch, a trigger file's base or a restart's recorded
+ * base there, and isolation cannot tell which.
+ */
+type BaseBranchSource = 'start' | 'worktree_config' | 'project';
 
 /** A base branch a worktree is cut from, and the setting that named it. */
 interface PreferredBase {
@@ -441,8 +446,8 @@ function preferredBase(
   inputs: WorktreeBaseInputs,
   worktreeConfig: WorktreeCreateConfig | null
 ): PreferredBase | undefined {
-  if (inputs.landing) return { branch: inputs.landing.branch, source: 'landing' };
-  if (inputs.baseOverride) return { branch: inputs.baseOverride, source: 'base_override' };
+  const given = inputs.landing?.branch ?? inputs.baseOverride;
+  if (given) return { branch: given, source: 'start' };
   if (worktreeConfig?.baseBranch)
     return { branch: worktreeConfig.baseBranch, source: 'worktree_config' };
   if (inputs.baseBranch) return { branch: inputs.baseBranch, source: 'project' };
@@ -456,10 +461,8 @@ function preferredBase(
  */
 function baseBranchFix(source: BaseBranchSource): string {
   switch (source) {
-    case 'landing':
-      return "It is the item's recorded landing branch: create it, or record the landing again with landingRecord (on the CLI: `archon landing record --project <project> --item <key> --branch <name>`, with `--from <start-point>` to create the branch on the remote).";
-    case 'base_override':
-      return 'It is the base this start named: create it, or start again with a base that exists (on the CLI: `--base <branch>` on `archon workflow run`); a restart reuses the base its run started from.';
+    case 'start':
+      return "It is the base this start was given: the one its start named, its item's landing branch, its trigger file's base, or for a restart the base its run started from. Create the branch, or start again with a base that exists (on the CLI: `--base <branch>` on `archon workflow run`, or `archon landing record` for an item's landing branch).";
     case 'worktree_config':
       return 'It is worktree.baseBranch in .archon/config.yaml: create the branch, or change or remove that setting.';
     case 'project':
