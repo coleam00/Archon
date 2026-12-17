@@ -48,7 +48,9 @@ The server also serves the `archon-attention` skill through the MCP skills exten
 release on giving up), says for each kind of attention item what it is and whether it takes
 an answer, and carries one reference per operation `operate` accepts, with its input schema.
 `resources/list` lists the skill and every reference, so a client without skills support
-finds them too.
+finds them too. For a client that loads skills from a plugin or a folder instead (ChatGPT,
+Codex plugins, Grok, Hermes Agent), [The attention skill as files](/guides/attention-skill-files/)
+says how to get the same skill as files.
 
 ## Create a token
 

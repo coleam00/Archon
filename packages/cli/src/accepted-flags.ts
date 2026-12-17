@@ -66,7 +66,9 @@ export const COMMAND_FLAGS: Readonly<Record<string, Flags>> = {
   script: ['out', 'check'],
   serve: ['port', 'download-only', 'no-wake'],
   setup: ['scope', 'force', 'providers', 'spawn'],
-  skill: ['pack'],
+  skill: [],
+  'skill add': ['pack'],
+  'skill export': ['out'],
   state: [
     'if-revision',
     'limit',

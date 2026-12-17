@@ -6,7 +6,8 @@
  * Every call acts as the operator a named token names (`Authorization: Bearer archon_op_…`). The
  * API gate (`api-gate.ts`) answers every request without a live token, and a failed lookup,
  * before this route. Nothing is kept between requests: each one gets a fresh server, and the
- * attention cursor is the client's resume.
+ * attention cursor is the client's resume. `/mcp/skills/archon-attention.tar.gz` serves the same
+ * skill as files, for a client that loads skills from a folder, behind the same gate.
  */
 import type { OpenAPIHono } from '@hono/zod-openapi';
 import {
@@ -18,6 +19,7 @@ import {
 import type { OperatorDeps } from '@archon/core/operations/operator-operations';
 import type { RunActor } from '@archon/core/operations/run-authorization';
 import type { OperationToolReply } from '@archon/core/orchestrator/operation-tools';
+import { ATTENTION_SKILL_NAME, attentionSkillTree } from '@archon/core/operations/attention-skill';
 import { appVersion } from '../app-version';
 import { getLog } from '../server-log';
 import { operatorTokenOf, resolveRunActor } from '../routes/api-request-auth';
@@ -110,6 +112,14 @@ export function registerMcpRoute(app: OpenAPIHono, deps: OperatorDeps): void {
       },
     }
   );
+  const archive = `${ATTENTION_SKILL_NAME}.tar.gz`;
+  app.get(`/mcp/skills/${archive}`, async c => {
+    const bytes = await new Bun.Archive(attentionSkillTree(), { compress: 'gzip' }).bytes();
+    return c.body(bytes, 200, {
+      'Content-Type': 'application/gzip',
+      'Content-Disposition': `attachment; filename="${archive}"`,
+    });
+  });
   app.all('/mcp', async c => {
     const token = await operatorTokenOf(c);
     if (token.kind !== 'operator')

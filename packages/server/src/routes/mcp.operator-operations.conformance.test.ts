@@ -23,7 +23,7 @@ import {
 } from '@archon/workflows/attention-queue';
 import { kindTakesAnswer } from '@archon/core/operations/attention-items';
 import { offSurfaceCliText } from '@archon/core/orchestrator/operation-tools.test-fixture';
-import { MCP_SKILL_NAME } from '../mcp/mcp-skill';
+import { ATTENTION_SKILL_NAME, attentionSkillTree } from '@archon/core/operations/attention-skill';
 import { mcpAnswer, mcpRequest, mcpSurface, operatorApp } from '../test-support/operation-surface';
 
 /** Who may call `/mcp`: only a live named token. */
@@ -188,7 +188,7 @@ function mcpCatalog(host: ConformanceHost): void {
     const app = operatorApp(host.deps);
     const listedSkills = await mcpAnswer(await mcpRequest(app, 'skills/list', {}, await bearer()));
     const skills = (listedSkills.result as { skills: { frontmatter: { name: string } }[] }).skills;
-    expect(skills.map(skill => skill.frontmatter.name)).toEqual([MCP_SKILL_NAME]);
+    expect(skills.map(skill => skill.frontmatter.name)).toEqual([ATTENTION_SKILL_NAME]);
 
     const listed = await mcpAnswer(await mcpRequest(app, 'resources/list', {}, await bearer()));
     const resources = (listed.result as { resources: { uri: string; name: string }[] }).resources;
@@ -228,6 +228,35 @@ function mcpCatalog(host: ConformanceHost): void {
         kind,
         line: kindTakesAnswer(kind as AttentionQueueItem['kind']),
       });
+  });
+
+  test('the skill as files, from core and from the archive, is what /mcp serves', async () => {
+    const app = operatorApp(host.deps);
+    const listed = await mcpAnswer(await mcpRequest(app, 'resources/list', {}, await bearer()));
+    const resources = (listed.result as { resources: { uri: string; name: string }[] }).resources;
+    const served = Object.fromEntries(
+      await Promise.all(
+        resources.map(async ({ uri, name }) => {
+          const answer = await mcpAnswer(
+            await mcpRequest(app, 'resources/read', { uri }, await bearer())
+          );
+          const text = (answer.result as { contents: { text: string }[] }).contents[0]?.text;
+          return [`${ATTENTION_SKILL_NAME}/${name}`, text];
+        })
+      )
+    );
+    expect(attentionSkillTree()).toEqual(served);
+
+    const path = `/mcp/skills/${ATTENTION_SKILL_NAME}.tar.gz`;
+    const archive = await app.request(path, { headers: await bearer() });
+    expect(archive.status).toBe(200);
+    const files = await new Bun.Archive(await archive.blob()).files();
+    const unpacked = Object.fromEntries(
+      await Promise.all([...files].map(async ([name, file]) => [name, await file.text()]))
+    );
+    expect(unpacked).toEqual(served);
+
+    expect((await app.request(path)).status).toBe(401);
   });
 }
 

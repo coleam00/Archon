@@ -1074,7 +1074,7 @@ uses; with web login a request names the signed-in user. On an install
 with web login (and `ARCHON_WEB_AUTH_REQUIRED` not `false`), a token passes the API gate only
 on the operator operations (every `/api/<resource>/<action>` route the
 [operator permissions table](/reference/security/#who-can-use-each-operator-operation) lists),
-`/api/runs/attention`, `/api/runs/attention/stream` and `/mcp`. Every other route, including
+`/api/runs/attention`, `/api/runs/attention/stream`, `/mcp` and the skill archive under it. Every other route, including
 conversations, messages and credentials, answers 401 to a token: sign in for those. See
 [Security](/reference/security/#operator-tokens) for what a token lets its holder do.
 
@@ -1083,11 +1083,12 @@ conversations, messages and credentials, answers 401 to a token: sign in for tho
 | Method | Path | Description |
 |--------|------|-------------|
 | POST | `/mcp` | The MCP server (Streamable HTTP, protocol revision 2026-07-28, stateless, with a fallback for clients that send `initialize`): the `attention_*` tools, `operate` and the `archon-attention` skill |
+| GET | `/mcp/skills/archon-attention.tar.gz` | The `archon-attention` skill as a gzipped tar of the `archon-attention/` folder, the same files `/mcp` serves, for [clients that load skills from files](/guides/attention-skill-files/) |
 
-`/mcp` takes only an operator token, on every install: a request without one, including a
+`/mcp` and the archive take only an operator token, on every install: a request without one, including a
 signed-in or proxy-identified user's, is refused with **401** and `WWW-Authenticate: Bearer`.
 An unknown or revoked token gets `WWW-Authenticate: Bearer error="invalid_token"`. `operate`
-runs every operator operation except `operatorTokenCreate`. It is not in
+runs every operator operation except `operatorTokenCreate`. Neither route is in
 the OpenAPI document. [Work attention from an MCP client](/guides/mcp-connector/) says how to
 connect Claude Code, Codex and claude.ai.
 

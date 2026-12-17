@@ -707,15 +707,19 @@ export async function runSkill({
     const available = Object.keys(attachmentCommands.skill).join(', ');
     return await fail(json, `${problem}\nAvailable: ${available}`);
   }
+  const { attentionSkillExportCommand, packSkillInstallCommand, skillInstallCommand } =
+    await loadRoute(() => import('../commands/skill'), { providers: false });
+  if (subcommand === 'export') {
+    if (positionals.length > 2 || typeof values.out !== 'string') {
+      return await fail(json, attachmentUsage('skill'));
+    }
+    return await attentionSkillExportCommand(resolve(values.out));
+  }
   if (positionals.length > 3) {
     return await fail(json, attachmentUsage('skill'));
   }
   const targetArg = positionals[2];
   const targetPath = targetArg ? resolve(targetArg) : cwd;
-  const { packSkillInstallCommand, skillInstallCommand } = await loadRoute(
-    () => import('../commands/skill'),
-    { providers: false }
-  );
   if (typeof values.pack === 'string') {
     // The trusted plugins directory, as `archon plugin` uses, so repo env cannot redirect it.
     return await packSkillInstallCommand(values.pack, targetPath, getPluginsPath());

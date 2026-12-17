@@ -1,10 +1,7 @@
 /**
- * The `archon-attention` skill, served over MCP through the skills extension
- * (`io.modelcontextprotocol/skills`) from one in-memory file map. `SKILL.md` is prose, imported
- * as text so a compiled binary embeds it, followed by a section on each kind of attention item
- * generated from the kinds' own descriptions and core's answer rule. Each operation `operate`
- * runs has its own reference, generated from the operator table, so one operation's input
- * reads whole in a small read and none drifts.
+ * The `archon-attention` skill over MCP, through the skills extension
+ * (`io.modelcontextprotocol/skills`). Its files are core's `attentionSkillFiles()`, the one
+ * source the CLI export and the archive also read.
  *
  * The map is served through a `SkillSource` rather than `SkillCatalog`: the catalog lists only
  * `SKILL.md` in `resources/list`, and a client that shows the skill only as resources (Claude
@@ -12,81 +9,18 @@
  */
 import type { Resource } from '@modelcontextprotocol/server';
 import { type Skill, skillEntry, SkillsExtension } from '@modelcontextprotocol/server/ext/skills';
-import { z } from 'zod';
-import {
-  operationToolDescription,
-  toolInputSchema,
-} from '@archon/core/orchestrator/operation-tools';
-import { kindTakesAnswer } from '@archon/core/operations/attention-items';
-import { operatorOperations } from '@archon/core/operations/operator-operations';
-import {
-  attentionQueueItemVariants,
-  type AttentionQueueItem,
-} from '@archon/workflows/attention-queue';
-import { OPERATE_NAMES, operationReferencePath } from './mcp-tools';
-import skill from './skill/SKILL.md' with { type: 'text' };
-
-export const MCP_SKILL_NAME = 'archon-attention';
+import { ATTENTION_SKILL_NAME, attentionSkillFiles } from '@archon/core/operations/attention-skill';
 
 /** The URI of a file of the skill, by its path under the skill's folder. */
 function skillFileUri(path: string): string {
-  return `skill://${MCP_SKILL_NAME}/${path}`;
-}
-
-/** One line per kind of item: what it is, and whether an operator answers it. */
-function kindsSection(): string {
-  const lines = Object.entries(attentionQueueItemVariants).map(([kind, schema]) => {
-    const description = z.globalRegistry.get(schema)?.description;
-    // A kind without a description would be served with no meaning; the skill tests read this.
-    if (description === undefined)
-      throw new Error(`The attention kind ${kind} has no description.`);
-    const answer = kindTakesAnswer(kind as AttentionQueueItem['kind'])
-      ? 'Takes an answer: claim it, then answer it or release it, if you may act for the run behind it.'
-      : 'Takes no answer: attention_claim and attention_answer refuse it with `takes_no_answer`; it closes as this line says.';
-    return `- \`${kind}\`: ${description} ${answer}`;
-  });
-  return ['## The kinds of item', '', ...lines].join('\n');
-}
-
-/** One operation's reference: what it does, who may use it, and its input schema. */
-function operationReference(name: (typeof OPERATE_NAMES)[number]): string {
-  const operation = operatorOperations[name];
-  return [
-    `# ${name}`,
-    '',
-    operationToolDescription(operation),
-    '',
-    '```json',
-    JSON.stringify(toolInputSchema(operation), null, 2),
-    '```',
-    '',
-  ].join('\n');
-}
-
-/** Every file of the skill, by its path under the skill's folder, with its `resources/list` description. */
-function skillFiles(): Map<string, { text: string; description: string }> {
-  const files = new Map([
-    [
-      'SKILL.md',
-      {
-        text: `${skill.trimEnd()}\n\n${kindsSection()}\n`,
-        description: "How to work an Archon install's attention over MCP",
-      },
-    ],
-  ]);
-  for (const name of OPERATE_NAMES)
-    files.set(operationReferencePath(name), {
-      text: operationReference(name),
-      description: `The ${name} operation's input schema: ${operatorOperations[name].http.summary}`,
-    });
-  return files;
+  return `skill://${ATTENTION_SKILL_NAME}/${path}`;
 }
 
 async function buildSkill(): Promise<SkillsExtension> {
-  const files = skillFiles();
+  const files = attentionSkillFiles();
   // Validates the frontmatter and computes each file's digest and size.
   const entry: Skill = await skillEntry(
-    MCP_SKILL_NAME,
+    ATTENTION_SKILL_NAME,
     Object.fromEntries([...files].map(([path, { text }]) => [path, text]))
   );
   if (entry.uri !== skillFileUri('SKILL.md'))
