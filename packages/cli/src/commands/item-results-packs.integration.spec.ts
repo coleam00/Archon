@@ -108,14 +108,14 @@ test('a reader with no item is refused before it starts, unless the value is sup
   expect(`${refused.stdout}${refused.stderr}`).toContain(
     "reads input 'prior' from result_of 'stage-a', which resolves from the run's item"
   );
-  // No node ran: the run was cancelled before its claim.
-  expect(fixture.rows().map(row => row.status)).toEqual(['cancelled']);
+  // Refused in preparation, so no run exists to read as cancelled.
+  expect(fixture.rows()).toEqual([]);
 
   await fixture.start([
     ...['workflow', 'run', '--workflow', 'stage-c', '--no-worktree'],
     ...['--input', 'prior="supplied"'],
   ]);
-  const supplied = fixture.rows()[1];
+  const supplied = fixture.rows()[0];
   expect(supplied?.status).toBe('completed');
   expect((await detail(fixture, supplied?.id)).terminal_record.returns.value).toEqual({
     read: 'supplied',

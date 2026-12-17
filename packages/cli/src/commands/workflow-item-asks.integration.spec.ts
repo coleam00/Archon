@@ -377,17 +377,18 @@ test('a run on an item opens its asks when it completes; they are listed, answer
   }
 }, 30_000);
 
-test('a workflow that declares asks is refused at start without an item', async () => {
+test('a workflow that declares asks is refused at start without an item, and no run exists', async () => {
   const fixture = await makeFixture();
   const result = await run(fixture, 'leave-asks');
-  expect(result.exitCode).not.toBe(0);
+  expect(result.exitCode).toBe(2);
   expect(`${result.stdout}${result.stderr}`).toContain(
     "declares returns.asks 'asks', so it runs on an item"
   );
   const runs = JSON.parse(
     (await runCli(fixture, route.runs, ['workflow', 'runs', '--all', '--json'])).stdout
   ) as { runs: { status: string }[] };
-  expect(runs.runs.map(stored => stored.status)).toEqual(['cancelled']);
+  // Refused in preparation, so no run exists to read as cancelled.
+  expect(runs.runs).toEqual([]);
 });
 
 test('the asks of a workflow that declares its options carry them; a recommendation outside them fails the node', async () => {
