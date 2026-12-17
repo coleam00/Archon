@@ -573,8 +573,8 @@ export async function watchAttentionQueue(
 
   /**
    * Items no run holds commit no event of their own to the feed, so they are read again
-   * when the tail reaches the head after the attention signal moved (`readsAttention`) and
-   * compared with the open set.
+   * when the tail reaches the head after the attention signal moved or a page delivered runs
+   * not yet read (`readsAttention`), and compared with the open set.
    * Stopped items are read as `stoppedReadSchedule` scopes them; the scope names every open
    * stop and failed run that stopped no item (`scopedRunOf`), so either read can close any open item it no longer lists. Resolves to the number
    * of stopped items the read listed.
@@ -705,13 +705,17 @@ export async function watchAttentionQueue(
   };
 
   /**
-   * Whether the tail reaching the head reads what commits no event: first, then only after
-   * the attention signal moved; on every tick for a store with no signal. The flag clears
-   * before the read, so a move during it is kept for the next.
+   * Whether the tail reaching the head reads what commits no event: first, then after the
+   * attention signal moved or while delivered runs are not yet read; on every tick for a store
+   * with no signal. The pending runs matter because a move can be consumed by a read that ran
+   * before the event that caused it committed: that read cannot see the run, and the next page
+   * delivers it with no move left. The flag clears before the read, so a move during it is kept
+   * for the next.
    */
   let attentionMoved = true;
   const readsAttention = (): boolean => {
-    if (store.subscribeAttention !== undefined && !attentionMoved) return false;
+    if (store.subscribeAttention !== undefined && !attentionMoved && !stoppedReads.pending())
+      return false;
     attentionMoved = false;
     return true;
   };

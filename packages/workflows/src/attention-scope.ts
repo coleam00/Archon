@@ -64,12 +64,14 @@ export async function stoppedRunsScope(
 
 /**
  * The schedule of one watch's reads of the items no run holds: whole once per sweep interval,
- * scoped otherwise. The snapshot it starts after was a whole read. A read that throws keeps the
- * changed runs for the next. The sweep logs what it cost at info, not debug: it is the one read
+ * scoped otherwise. The snapshot it starts after was a whole read. A run noted by `noteEvents`
+ * stays pending until a read succeeds, so a read that throws keeps it for the next, and a watch
+ * reads while any is pending (`pending`). The sweep logs what it cost at info, not debug: it is the one read
  * left that grows with history, and its cost on a real install decides whether to bound it.
  */
 export function stoppedReadSchedule(): {
   noteEvents(runIds: Iterable<string>): void;
+  pending(): boolean;
   read(shown: readonly string[], read: (scope?: AttentionScope) => Promise<number>): Promise<void>;
 } {
   const changed = new Set<string>();
@@ -78,6 +80,7 @@ export function stoppedReadSchedule(): {
     noteEvents: runIds => {
       for (const runId of runIds) changed.add(runId);
     },
+    pending: () => changed.size > 0,
     read: async (shown, read) => {
       const startedAt = Date.now();
       if (startedAt - lastWholeAt < SWEEP_INTERVAL_MS) await read({ shown, changed: [...changed] });
