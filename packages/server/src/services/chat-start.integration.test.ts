@@ -16,6 +16,7 @@ import { createSqlWorkflowOperations } from '@archon/core/workflows/sql-host';
 import { invokeOperation } from '@archon/core/operations/operation';
 import { operatorOperations } from '@archon/core/operations/operator-operations';
 import {
+  CLEAN_WT,
   chatStartPaths,
   conversationRow,
   openChat,
@@ -179,6 +180,34 @@ test('a start that names no conversation binds none, so completion releases its 
     'the clean worktree to be released'
   );
   expect((await runOf('clean-wt')).status).toBe('completed');
+}, 60_000);
+
+test("a workflow committed only on the checkout's branch is refused, and the refusal says where starts read definitions", async () => {
+  const { project } = chatStartPaths();
+  await writeFile(
+    join(project, '.archon', 'workflows', 'feat.yaml'),
+    CLEAN_WT.replace('clean-wt', 'feat')
+  );
+  for (const args of [
+    ['checkout', '-q', '-b', 'feature'],
+    ['add', '-A'],
+    ['commit', '-q', '-m', 'feat workflow'],
+  ]) {
+    const git = Bun.spawnSync(['git', '-c', 'user.name=t', '-c', 'user.email=t@t', ...args], {
+      cwd: project,
+    });
+    expect(git.exitCode, git.stderr.toString()).toBe(0);
+  }
+  const chat = await openChat();
+  await chat.type('/workflow run feat');
+
+  const refusal = chat.sent.at(-1)?.text ?? '';
+  expect(refusal).toContain("workflow 'feat'");
+  expect(refusal).toContain("base branch as fetched, with the checkout's uncommitted files on top");
+  expect(refusal).toContain('a workflow committed only on another branch is not seen');
+  expect(refusal).toContain('archon trigger inspect');
+  expect(chat.started).toEqual([]);
+  expect(await runsOf('feat')).toEqual([]);
 }, 60_000);
 
 test("a project switch typed while the thread's worktree is set up keeps the switch's binding", async () => {
