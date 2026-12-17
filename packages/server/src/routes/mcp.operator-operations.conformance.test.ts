@@ -20,7 +20,7 @@ import { DEFAULT_WEB_AUTH_HEADER } from '../auth/config';
 import {
   attentionQueueItemVariants,
   type AttentionQueueItem,
-} from '@archon/workflows/attention-queue-item';
+} from '@archon/workflows/attention-queue';
 import { kindTakesAnswer } from '@archon/core/operations/attention-items';
 import { offSurfaceCliText } from '@archon/core/orchestrator/operation-tools.test-fixture';
 import { MCP_SKILL_NAME } from '../mcp/mcp-skill';

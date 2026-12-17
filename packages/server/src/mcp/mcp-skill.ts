@@ -22,7 +22,7 @@ import { operatorOperations } from '@archon/core/operations/operator-operations'
 import {
   attentionQueueItemVariants,
   type AttentionQueueItem,
-} from '@archon/workflows/attention-queue-item';
+} from '@archon/workflows/attention-queue';
 import { OPERATE_NAMES, operationReferencePath } from './mcp-tools';
 import skill from './skill/SKILL.md' with { type: 'text' };
 

@@ -25,7 +25,7 @@ import type { RunActor } from '@archon/core/operations/run-authorization';
 import {
   attentionQueueItemVariants,
   type AttentionQueueItem,
-} from '@archon/workflows/attention-queue-item';
+} from '@archon/workflows/attention-queue';
 
 type JsonSchema = Record<string, unknown>;
 
