@@ -111,7 +111,7 @@ export type TriggerDispatch = (
 async function triggerWhoami(host: WorkflowHost): Promise<void> {
   await writeJsonLine({
     ...(await cliRunAsUser(host.records.users)),
-    triggerHost: await installTriggerHost(),
+    triggerHost: await installTriggerHost(host.deps.store),
   });
 }
 

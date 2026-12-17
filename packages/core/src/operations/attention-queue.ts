@@ -93,7 +93,7 @@ export function attentionQueueSource<Store extends QueueStore>(
       ...(await refusedStartItems(store)),
       ...(await preparationLostItems(store, reads?.preparing)),
       ...(await unreadableStartItems(store)),
-      ...(await undrainedStartItems(store, await drainedHosts())),
+      ...(await undrainedStartItems(store, await drainedHosts(store))),
       ...(await usageLimitedStartItems(store)),
       ...unreadTriggerFilesItems(await unreadTriggerFiles()),
     ],

@@ -75,7 +75,7 @@ export function serverOperatorDeps(host: ServerOperatorHost): OperatorDeps {
     ...runRestartDeps(
       { deps: createWorkflowDeps(), records },
       {
-        hostId: triggerHostId,
+        hostId: async () => triggerHostId,
         started: async () => {
           await drainQueuedStarts();
         },
@@ -88,7 +88,7 @@ export function serverOperatorDeps(host: ServerOperatorHost): OperatorDeps {
     ...runStartDeps(
       { deps: createWorkflowDeps(), records },
       {
-        hostId: triggerHostId,
+        hostId: async () => triggerHostId,
         started: async () => {
           await drainQueuedStarts();
         },

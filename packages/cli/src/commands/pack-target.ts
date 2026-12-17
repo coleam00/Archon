@@ -11,7 +11,7 @@ import { installTriggerHost } from '@archon/core/workflows/trigger-host';
 import { sameForgeLogin } from '@archon/forge';
 import { findRepoRoot } from '@archon/git';
 import { getHomeBindingsPath } from '@archon/paths/archon-paths';
-import { createCliCommandHost } from '../utils/command-host';
+import { createCliCommandHost, createCliStoreReader } from '../utils/command-host';
 
 export interface PackBindingsOptions {
   /**
@@ -163,7 +163,7 @@ export async function targetFrom(
   if (hostId === undefined) {
     // The install's trigger host, which its server and every CLI drain cover, and which its
     // hand starts record on, so the bindings share one queue per resource with them.
-    const host = await installTriggerHost();
+    const host = await installTriggerHost(await createCliStoreReader());
     hostId = choose('host', host.hostId, host.from);
   }
   const cwd =

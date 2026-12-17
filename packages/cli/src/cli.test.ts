@@ -991,7 +991,7 @@ describe('isolation list and cleanup as operator operations', () => {
     expect(run.stdout.trim()).toBe(
       await ISOLATION_OPERATION_TEXT.isolationCleanupMerged.text(
         { projects: [], totals: { cleaned: 0, skipped: 0, failed: 0, notChecked: 0 } },
-        { getWorkflowRun: async () => null }
+        { getWorkflowRun: async () => null, listQueuedStartsOffHosts: async () => [] }
       )
     );
     // A timer installed now carries the same argv.

@@ -378,7 +378,7 @@ async function readItemCommand(
     await writeJsonLine(read);
     return 0;
   }
-  const served = await drainedHosts();
+  const served = await drainedHosts(host.deps.store);
   console.log(`\n${itemReadLines(read, served).join('\n')}\n`);
   return 0;
 }
@@ -408,7 +408,7 @@ async function readItemOfRunCommand(
     await writeJsonLine(read);
     return 0;
   }
-  const served = await drainedHosts();
+  const served = await drainedHosts(host.deps.store);
   console.log(`\n${itemReadLines(read, served).join('\n')}\n`);
   return 0;
 }

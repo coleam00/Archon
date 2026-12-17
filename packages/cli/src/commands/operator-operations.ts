@@ -101,7 +101,10 @@ import { getArchonVersion } from './version';
 export type OperationFlags = Record<string, unknown>;
 
 /** What an operation's text reads beside its result: the store, to say how to act next. */
-export type OperationTextStore = Pick<IWorkflowStore, 'getWorkflowRun'>;
+export type OperationTextStore = Pick<
+  IWorkflowStore,
+  'getWorkflowRun' | 'listQueuedStartsOffHosts'
+>;
 
 /** How one operation reads as CLI text, without `--json`. */
 export interface OperationText<Op extends AnyOperation> {
@@ -584,7 +587,9 @@ export async function cliOperatorDeps(
   cwd: string,
   forgeTrustedEnv: NodeJS.ProcessEnv
 ): Promise<OperatorDeps> {
-  const triggerHost = await installTriggerHost();
+  // Resolved only when a start is written: most operations never read it, and choosing it
+  // can open the store.
+  const triggerHostId = async () => (await installTriggerHost(host.deps.store)).hostId;
   return {
     queue: operatorAttentionQueue(host.deps.store, host.records.isolation),
     operations: host.operations,
@@ -626,12 +631,12 @@ export async function cliOperatorDeps(
     // prepared here, its run detached, before the operation reads it back, as a retry's
     // starts are.
     ...runRestartDeps(host, {
-      hostId: triggerHost.hostId,
+      hostId: triggerHostId,
       started: startedHere(host, 'run_restart'),
     }),
     // A start is recorded and prepared here as a restart is, and runs as the CLI's user.
     ...runStartDeps(host, {
-      hostId: triggerHost.hostId,
+      hostId: triggerHostId,
       started: startedHere(host, 'run_start'),
       runAs: async () => (await cliRunAsUser(host.records.users)).runAsUserId,
       // The CLI acts only as the operator, who reaches every conversation.

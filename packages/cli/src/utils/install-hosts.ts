@@ -34,7 +34,10 @@ export async function drainInstallHosts(
     dispatch: (requestId: string, hostId: string) => Promise<StartedExecutor | null>;
   }
 ): Promise<InstallHostsDrain> {
-  const { hostIds, failures: fileFailures } = await installHosts(options.executorHost);
+  const { hostIds, failures: fileFailures } = await installHosts(
+    host.deps.store,
+    options.executorHost
+  );
   const failures: InstallHostsDrain['failures'] = fileFailures.map(error => ({ error }));
   for (const hostId of hostIds) {
     try {

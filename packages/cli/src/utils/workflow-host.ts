@@ -163,7 +163,7 @@ async function afterRunEnded(
     const engine = loadedEngine();
     if (engine?.changed()) {
       const causedHosts = caused.flatMap(({ bindings }) => bindings.map(({ hostId }) => hostId));
-      await handOffToInstalledEngine(runId, [...new Set(causedHosts)], executorHost, engine);
+      await handOffToInstalledEngine(host, runId, [...new Set(causedHosts)], executorHost, engine);
       return;
     }
     // One host's failure must not keep the others, or the install's drain, from running.
@@ -187,6 +187,7 @@ async function afterRunEnded(
  * end, a wake pass, `trigger drain`), and is logged.
  */
 async function handOffToInstalledEngine(
+  host: WorkflowHost,
   runId: string,
   causedHosts: readonly string[],
   executorHost: string | undefined,
@@ -200,7 +201,9 @@ async function handOffToInstalledEngine(
       import('./detached-run-control'),
       import('node:fs/promises'),
     ]);
-  const hostIds = [...new Set([...causedHosts, ...(await installHosts(executorHost)).hostIds])];
+  const hostIds = [
+    ...new Set([...causedHosts, ...(await installHosts(host.deps.store, executorHost)).hostIds]),
+  ];
   log.info({ workflowRunId: runId, hostIds }, 'run_end_drain.engine_changed');
   const logDirectory = join(getArchonHome(), 'logs');
   await mkdir(logDirectory, { recursive: true });

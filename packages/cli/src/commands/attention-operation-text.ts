@@ -52,7 +52,7 @@ export const ATTENTION_OPERATION_TEXT: {
       if (result.answered === 'ask')
         return result.unchanged
           ? `${result.ref} already has this answer; nothing changed.`
-          : `Answered ${result.ref}.${settlementText(result, await startsText(result, store, drainedHosts))}`;
+          : `Answered ${result.ref}.${settlementText(result, await startsText(result, store, () => drainedHosts(store)))}`;
       const after =
         result.resumeCommand !== undefined
           ? ` Continue it with ${result.resumeCommand}.`
@@ -65,7 +65,7 @@ export const ATTENTION_OPERATION_TEXT: {
     text: async (result, store) =>
       result.unchanged
         ? `${result.ref} was already withdrawn; nothing changed.`
-        : `Withdrew ${result.ref}.${settlementText(result, await startsText(result, store, drainedHosts))}`,
+        : `Withdrew ${result.ref}.${settlementText(result, await startsText(result, store, () => drainedHosts(store)))}`,
     refusal: refusalText,
   },
   attentionFeed: {

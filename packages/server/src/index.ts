@@ -537,7 +537,7 @@ async function createResourceStarts(platforms: RunDeliveryPlatforms): Promise<{
   // The install's trigger host, which `pack bindings` writes for by default and this
   // server's own starts record on, and the former ids it adopted, whose queued starts drain
   // here too.
-  const triggerHost = await installTriggerHost();
+  const triggerHost = await installTriggerHost(workflowHost.deps.store);
   const host = createServerResourceStartHost(
     [triggerHost.hostId, ...triggerHost.adoptedHostIds],
     workflowHost,

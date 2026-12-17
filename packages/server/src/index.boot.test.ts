@@ -380,7 +380,10 @@ mock.module('./services/web-push', () => ({
     throw new Error('No subscription expected during boot');
   },
 }));
-const workflowHost = {} as import('@archon/core/workflows/host-store').WorkflowHost;
+// Its store holds no queued start: boot reads it only to choose the install's trigger host.
+const workflowHost = {
+  deps: { store: { listQueuedStartsOffHosts: async () => [] } },
+} as unknown as import('@archon/core/workflows/host-store').WorkflowHost;
 mock.module('@archon/core/workflows/sql-host', () => ({
   createSqlWorkflowHost: () => workflowHost,
   createSqlWorkflowOperations: () => {
@@ -1340,7 +1343,9 @@ describe('server trigger host', () => {
       const { startServer } = await import('./index');
       await startServer({ port: 12345, skipPlatformAdapters: true });
       // The same host `pack bindings` writes for when --host is left out.
-      expect(servedTriggerHosts).toEqual([(await installTriggerHost()).hostId]);
+      expect(servedTriggerHosts).toEqual([
+        (await installTriggerHost(workflowHost.deps.store)).hostId,
+      ]);
       expect(servedTriggerHosts).toEqual([served]);
       expect(infoSpy).toHaveBeenCalledWith(
         { hostId: served, adoptedHostIds: [], from },

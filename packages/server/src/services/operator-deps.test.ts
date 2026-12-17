@@ -66,7 +66,7 @@ test("an operator start runs as the CLI's user for the install identity, recorde
   const { runStart, drains } = await runStartDeps();
   const cliUser = await findOrCreateUserByPlatformIdentity('cli', 'install-operator');
   expect(await runStart.runAs({ kind: 'operator' })).toBe(cliUser.id);
-  expect(runStart.hostId).toBe('install-host');
+  expect(await runStart.hostId()).toBe('install-host');
   await runStart.started([]);
   expect(drains()).toBe(1);
 });

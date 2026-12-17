@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { trackTempRoots } from '@archon/paths/test-utils';
-import { installHosts, installTriggerHost } from './trigger-host';
+import { installHosts, installTriggerHost, type RecordedHostsStore } from './trigger-host';
 
 const track = trackTempRoots();
 const previousHome = process.env.ARCHON_HOME;
@@ -41,9 +41,29 @@ function triggerFile(name: string, hostId: string): void {
 
 const path = () => join(home, 'trigger-host.json');
 
+/** A store whose queued starts were recorded on `hosts`. */
+function queuedOn(...hosts: string[]): RecordedHostsStore {
+  return {
+    listQueuedStartsOffHosts: async drained =>
+      hosts
+        .filter(hostId => !drained.includes(hostId))
+        .map((hostId, index) => ({
+          requestId: `request-${String(index)}`,
+          resource: 'pool',
+          hostId,
+          itemId: null,
+          queuedAt: null,
+          blockerRunId: null,
+        })),
+  };
+}
+const none = queuedOn();
+
 describe('installTriggerHost', () => {
   test('ARCHON_TRIGGER_HOST wins, trimmed, and creates no file', async () => {
-    expect(await installTriggerHost({ ARCHON_TRIGGER_HOST: ' pinned ' }, () => 'machine')).toEqual({
+    expect(
+      await installTriggerHost(none, { ARCHON_TRIGGER_HOST: ' pinned ' }, () => 'machine')
+    ).toEqual({
       hostId: 'pinned',
       adoptedHostIds: [],
       from: 'ARCHON_TRIGGER_HOST',
@@ -54,25 +74,38 @@ describe('installTriggerHost', () => {
   test('first use takes the one host the trigger files name and adopts the host name', async () => {
     triggerFile('a', 'files-host');
     triggerFile('b', 'files-host');
-    const host = await installTriggerHost({}, () => 'Machine.local');
+    const host = await installTriggerHost(none, {}, () => 'Machine.local');
     expect(host).toEqual({
       hostId: 'files-host',
       adoptedHostIds: ['Machine.local'],
       from: 'trigger-host.json',
     });
     // It is kept when the host name changes.
-    expect(await installTriggerHost({}, () => 'machine')).toEqual(host);
+    expect(await installTriggerHost(none, {}, () => 'machine')).toEqual(host);
     expect(JSON.parse(readFileSync(path(), 'utf8'))).toEqual({
       hostId: 'files-host',
       adoptedHostIds: ['Machine.local'],
     });
-    expect((await installHosts()).hostIds).toEqual(['files-host', 'Machine.local']);
+    expect((await installHosts(none)).hostIds).toEqual(['files-host', 'Machine.local']);
+  });
+
+  test('first use adopts every spelling of the host name its queued starts were recorded on', async () => {
+    // macOS reported the name as `Agents-Mac-Mini.local` when the restart was recorded, and
+    // reports the trigger files' spelling now: the old spelling is still adopted, another
+    // machine's host is not.
+    triggerFile('a', 'agents-mac-mini');
+    const store = queuedOn('Agents-Mac-Mini.local', 'agents-mac-mini', 'build-host');
+    expect(await installTriggerHost(store, {}, () => 'agents-mac-mini')).toEqual({
+      hostId: 'agents-mac-mini',
+      adoptedHostIds: ['Agents-Mac-Mini.local'],
+      from: 'trigger-host.json',
+    });
   });
 
   test('with no trigger file, or several hosts, first use takes the host name', async () => {
     triggerFile('a', 'one');
     triggerFile('b', 'two');
-    expect(await installTriggerHost({}, () => ' machine ')).toEqual({
+    expect(await installTriggerHost(none, {}, () => ' machine ')).toEqual({
       hostId: 'machine',
       adoptedHostIds: [],
       from: 'trigger-host.json',
@@ -81,8 +114,8 @@ describe('installTriggerHost', () => {
 
   test('concurrent first uses agree', async () => {
     const [first, second] = await Promise.all([
-      installTriggerHost({}, () => 'one'),
-      installTriggerHost({}, () => 'two'),
+      installTriggerHost(none, {}, () => 'one'),
+      installTriggerHost(none, {}, () => 'two'),
     ]);
     expect(second).toEqual(first);
   });
@@ -90,7 +123,7 @@ describe('installTriggerHost', () => {
   test('a file that does not read is refused, never replaced', async () => {
     mkdirSync(home, { recursive: true });
     writeFileSync(path(), '{"hostId": ""}');
-    await expect(installTriggerHost({}, () => 'machine')).rejects.toThrow(path());
+    await expect(installTriggerHost(none, {}, () => 'machine')).rejects.toThrow(path());
     expect(readFileSync(path(), 'utf8')).toBe('{"hostId": ""}');
   });
 });
