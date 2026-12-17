@@ -6,8 +6,13 @@ import { DEFAULT_TEST_TIMEOUT_MS } from '@archon/paths/test-utils';
 const paths = await import('@archon/paths');
 const logger = createMockLogger();
 mock.module('@archon/paths', () => ({ ...paths, createLogger: () => logger }));
-const persist = mock(async () => ({ provider: 'github-copilot', kind: 'oauth' as const }));
-mock.module('./connect-service', () => ({ persistProviderOAuth: persist }));
+const persist = mock(async () => ({
+  vendor: 'github-copilot',
+  name: 'work',
+  kind: 'oauth' as const,
+}));
+const connectService = await import('./connect-service');
+mock.module('./connect-service', () => ({ ...connectService, persistProviderOAuth: persist }));
 const { startOAuth, pollOAuth, resetOAuthSessionsForTest } = await import('./oauth-bridge');
 const realFetch = globalThis.fetch;
 
@@ -19,10 +24,10 @@ afterEach(() => {
 });
 
 test('real Anthropic callback capability supersedes another user and releases the port', async () => {
-  const alice = await startOAuth('alice', 'anthropic');
+  const alice = await startOAuth('alice', 'anthropic', 'work');
   expect(alice.url).toContain('https://claude.ai/oauth/authorize');
   expect(pollOAuth(alice.sessionId, 'alice').status).toBe('pending');
-  const bob = await startOAuth('bob', 'anthropic');
+  const bob = await startOAuth('bob', 'anthropic', 'work');
   expect(pollOAuth(alice.sessionId, 'alice')).toEqual({
     status: 'error',
     detail: 'Login session not found or expired.',
@@ -63,7 +68,7 @@ test('Copilot policy failure connects with a visible safe warning', async () => 
     },
     { preconnect: realFetch.preconnect }
   );
-  const start = await startOAuth('alice', 'github-copilot');
+  const start = await startOAuth('alice', 'github-copilot', 'work');
   const deadline = Date.now() + DEFAULT_TEST_TIMEOUT_MS;
   let result = pollOAuth(start.sessionId, 'alice');
   while (result.status === 'pending' && Date.now() < deadline) {

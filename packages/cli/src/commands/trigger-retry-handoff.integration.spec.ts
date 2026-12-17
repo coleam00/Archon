@@ -8,6 +8,7 @@ import { describe, expect, test } from 'bun:test';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { trackTempRoots } from '@archon/paths/test-utils';
+import { OPERATOR_START_SOURCE_ACTOR } from '@archon/workflows/schemas/resource-start';
 import { readItemStopped, readSubrunMetadata } from '@archon/workflows/schemas/run-metadata';
 import { route } from '../test-support/cli-route';
 import {
@@ -15,10 +16,14 @@ import {
   type Fixture,
   makeFixture,
   RUN_ENDED,
+  runOf,
   runOn,
 } from '../test-support/run-ended-fixture';
 
 const track = trackTempRoots();
+
+/** The receipts a run's end handed on, not the one of the hand start that began the run. */
+const HANDED_ON = `WHERE source_instance_id != '${OPERATOR_START_SOURCE_ACTOR}'`;
 
 const ASKS_SETTLED = {
   asksSettled: {
@@ -121,7 +126,7 @@ describe('a hand-off a trigger file that did not read left incomplete', () => {
     // Mapped from the end of the run, as the hand-off would have: its result and its inputs.
     expect(inputsOf(runs[1])).toMatchObject({ plan: 'planned: p1', issue: 'i1' });
     const receipts = fixture.rows<{ delivery_id: string }>(
-      'SELECT delivery_id FROM remote_agent_start_receipts'
+      `SELECT delivery_id FROM remote_agent_start_receipts ${HANDED_ON}`
     );
     expect(receipts).toEqual([{ delivery_id: runId }]);
     // The stop no longer lists the file.
@@ -140,9 +145,10 @@ describe('a hand-off a trigger file that did not read left incomplete', () => {
     const fixture = await makeFixture(track, 'handoff-asks');
     const file = breakFile(fixture, 'build-after-answers');
     await fixture.cli(route.run, [
-      ...['workflow', 'run', 'ask-plan', '--no-worktree', '--item', 'issue-1'],
-      ...['--input', 'issue=Fix the login page'],
+      ...runOf('ask-plan'),
+      ...['--item', 'issue-1', '--input', 'issue=Fix the login page'],
     ]);
+    await fixture.settle();
     await answerAll(fixture);
     await fixture.settle();
     const [asking] = completedRuns(fixture, 1);
@@ -174,9 +180,10 @@ describe('a hand-off a trigger file that did not read left incomplete', () => {
     const fixture = await makeFixture(track, 'handoff-open');
     breakFile(fixture, 'build-after-answers');
     await fixture.cli(route.run, [
-      ...['workflow', 'run', 'ask-plan', '--no-worktree', '--item', 'issue-1'],
-      ...['--input', 'issue=Fix the login page'],
+      ...runOf('ask-plan'),
+      ...['--item', 'issue-1', '--input', 'issue=Fix the login page'],
     ]);
+    await fixture.settle();
     const [asking] = completedRuns(fixture, 1);
     const runId = asking?.id ?? '';
     fixture.bind('build-after-answers', ASKS_SETTLED, { workflowName: 'build-answers' });
@@ -199,7 +206,9 @@ describe('a hand-off a trigger file that did not read left incomplete', () => {
       body: { ok: false, refusal: { code: 'not_incomplete' } },
     });
     expect(
-      fixture.rows<{ n: number }>('SELECT COUNT(*) AS n FROM remote_agent_start_receipts')
+      fixture.rows<{ n: number }>(
+        `SELECT COUNT(*) AS n FROM remote_agent_start_receipts ${HANDED_ON}`
+      )
     ).toEqual([{ n: 1 }]);
   });
 
@@ -207,9 +216,10 @@ describe('a hand-off a trigger file that did not read left incomplete', () => {
     const fixture = await makeFixture(track, 'handoff-settle-unread');
     fixture.bind('build-after-answers', ASKS_SETTLED, { workflowName: 'build-answers' });
     await fixture.cli(route.run, [
-      ...['workflow', 'run', 'ask-plan', '--no-worktree', '--item', 'issue-1'],
-      ...['--input', 'issue=Fix the login page'],
+      ...runOf('ask-plan'),
+      ...['--item', 'issue-1', '--input', 'issue=Fix the login page'],
     ]);
+    await fixture.settle();
     const file = breakFile(fixture, 'build-after-answers');
     await answerAll(fixture);
     await fixture.settle();

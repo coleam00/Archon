@@ -59,7 +59,7 @@ async function runDefaultChecks(env: NodeJS.ProcessEnv): Promise<CheckOutcome[]>
     checkAssistantLogin(env, workflows.selection),
     checkDatabase(),
     checkFolderProject(),
-    checkConnectedProviders(env),
+    checkConnectedProviders(),
     checkInstallKind(),
     checkWorkspaceWritable(),
     checkBundledDefaults(),

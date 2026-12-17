@@ -35,6 +35,9 @@ import { closeRunFailuresBefore } from './item-stops';
 import { getWorkflowRun } from './workflow-run-reads';
 import { getLog, lockedRunRow } from './workflow-run-shared';
 import { sqlInList } from './sql-in-list';
+import { lockConversationOwnership } from './conversation-ownership';
+import { assertPublicConversation } from './workflow-origin-anchor';
+import { readWorkflowRunOrigin } from './workflow-run-normalization';
 
 /**
  * Write-once run checkout baseline (#3305). The `IS NULL` guard makes the first value
@@ -145,9 +148,9 @@ export async function updateWorkflowRun(
   if (updates.working_path !== undefined) {
     values.push(updates.working_path);
     // Write-once, structurally, exactly like `output_root` above (#2872): a run
-    // row created before its checkout existed — `run --detach` creates it in the
-    // launching process, before the fork — gets its path from the process that
-    // resolves the checkout, and no later writer can repoint a live run.
+    // row created before its checkout existed — admission creates it before its
+    // executor starts — gets its path from the process that resolves the checkout,
+    // and no later writer can repoint a live run.
     setClauses.push(`working_path = COALESCE(working_path, $${values.length})`);
   }
 
@@ -185,6 +188,43 @@ export function updateWorkflowRunMetadataIfPending(
   metadata: WorkflowRun['metadata']
 ): Promise<boolean> {
   return mergeRunMetadataIfStatus(id, 'pending', metadata);
+}
+
+/**
+ * Record the conversation a still-pending run executes in, and the one it reports to. The
+ * origin and its projected columns change together, under the same conversation locks
+ * creation takes; false means the run is no longer pending and nothing was written.
+ */
+export async function recordPendingRunConversation(
+  id: string,
+  { conversationId, parentConversationId }: { conversationId: string; parentConversationId: string }
+): Promise<boolean> {
+  assertPublicConversation(conversationId);
+  assertPublicConversation(parentConversationId);
+  return getDatabase().withTransaction(async query => {
+    await lockConversationOwnership(query, [conversationId, parentConversationId]);
+    const result = await query<{
+      status: string;
+      origin: string | null;
+      conversation_id: string | null;
+      parent_conversation_id: string | null;
+      user_id: string | null;
+    }>(
+      `SELECT status, CAST(origin AS TEXT) AS origin, conversation_id, parent_conversation_id, user_id
+         FROM remote_agent_workflow_runs WHERE id = $1${getDialect().rowLock()}`,
+      [id]
+    );
+    const row = result.rows[0];
+    if (row?.status !== 'pending') return false;
+    const origin = { ...readWorkflowRunOrigin(row), conversationId, parentConversationId };
+    await query(
+      `UPDATE remote_agent_workflow_runs
+          SET origin = $2, conversation_id = $3, parent_conversation_id = $4
+        WHERE id = $1`,
+      [id, JSON.stringify(origin), conversationId, parentConversationId]
+    );
+    return true;
+  });
 }
 
 async function mergeRunMetadataIfStatus(
@@ -338,8 +378,8 @@ async function recordItemsMovedOn(query: Query, ids: readonly string[]): Promise
 const DELETE_CHUNK = 500;
 
 /**
- * `workflow cleanup <days>`'s window: started, and last resumed, before `$1` days ago, so a
- * run resumed inside the window is not old however long ago it began.
+ * The old-run sweep's window (`runDeleteOld`): started, and last resumed, before `$1` days
+ * ago, so a run resumed inside the window is not old however long ago it began.
  */
 function startedBefore(): string {
   const cutoff = getDialect().nowMinusDays(1);
@@ -382,6 +422,13 @@ const FIRST_KEPT_REASON = `CASE ${retentionGuards
   .join('\n                   ')}
               END`;
 
+/** The old runs: what `deleteOldWorkflowRuns` deletes and `listOldWorkflowRuns` lists. */
+function oldRuns(): string {
+  return `SELECT id, output_root, codebase_id FROM remote_agent_workflow_runs
+         WHERE ${startedBefore()}
+           AND ${ENDED_AND_UNREFERENCED}`;
+}
+
 function assertWindowDays(olderThanDays: number): void {
   if (!Number.isInteger(olderThanDays) || olderThanDays < 0) {
     throw new Error(
@@ -407,12 +454,9 @@ export async function deleteOldWorkflowRuns(
   assertWindowDays(olderThanDays);
   try {
     return await getDatabase().withTransaction(async query => {
-      const selected = await query<DeletedWorkflowRun>(
-        `SELECT id, output_root, codebase_id FROM remote_agent_workflow_runs
-         WHERE ${startedBefore()}
-           AND ${ENDED_AND_UNREFERENCED}${getDialect().rowLock()}`,
-        [olderThanDays]
-      );
+      const selected = await query<DeletedWorkflowRun>(`${oldRuns()}${getDialect().rowLock()}`, [
+        olderThanDays,
+      ]);
       const runs = [...selected.rows];
       for (let start = 0; start < runs.length; start += DELETE_CHUNK) {
         const ids = runs.slice(start, start + DELETE_CHUNK).map(run => run.id);
@@ -434,6 +478,15 @@ export async function deleteOldWorkflowRuns(
     getLog().error({ err, olderThanDays }, 'db.workflow_runs_cleanup_failed');
     throw new Error(`Failed to clean up old workflow runs: ${err.message}`);
   }
+}
+
+/** The runs `deleteOldWorkflowRuns(olderThanDays)` would delete now; reads only. */
+export async function listOldWorkflowRuns(
+  olderThanDays: number
+): Promise<{ runs: DeletedWorkflowRun[] }> {
+  assertWindowDays(olderThanDays);
+  const result = await pool.query<DeletedWorkflowRun>(oldRuns(), [olderThanDays]);
+  return { runs: [...result.rows] };
 }
 
 /**

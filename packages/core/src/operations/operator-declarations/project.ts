@@ -2,10 +2,104 @@
 import { declareOperations } from '../operation-names';
 
 export const projectDeclarations = declareOperations({
+  projectAdd: {
+    resource: 'project',
+    action: 'add',
+    // A project has no starter: registering, renaming, moving, changing or removing one reaches
+    // every run in it.
+    permission: 'admin',
+    cli: {
+      input: {
+        url: {
+          kind: 'string',
+          value: '<url>',
+          description: 'A repository URL to clone as a managed checkout; or path',
+        },
+        path: {
+          kind: 'path',
+          value: '<path>',
+          description:
+            'A local directory to register in place: absolute, or starting with ~ (the CLI\nresolves a relative one against its working directory); a path in a git repository\nregisters its root',
+        },
+        folder: {
+          kind: 'boolean',
+          description: 'Register path, with or without git, as a folder project that runs in place',
+        },
+        baseBranch: {
+          kind: 'string',
+          value: '<name>',
+          description:
+            "The branch its worktrees start from; omit to follow the remote's default branch",
+        },
+        name: {
+          kind: 'string',
+          value: '<name>',
+          description: "The project's name, for path; a clone is named owner/repo",
+        },
+      },
+    },
+    http: {
+      method: 'post',
+      summary: 'Register a project: clone a repository URL, or register a local directory',
+      failure: 'Failed to register the project',
+    },
+  },
+  projectRename: {
+    resource: 'project',
+    action: 'rename',
+    permission: 'admin',
+    cli: {
+      input: {
+        project: {
+          kind: 'string',
+          required: true,
+          value: '<id|name>',
+          description: 'The project, by ID or exact name',
+        },
+        name: {
+          kind: 'string',
+          required: true,
+          value: '<name>',
+          description: 'Its new name; refused when another project has it',
+        },
+      },
+    },
+    http: {
+      method: 'post',
+      summary: 'Rename a registered project',
+      failure: 'Failed to rename the project',
+    },
+  },
+  projectMove: {
+    resource: 'project',
+    action: 'move',
+    permission: 'admin',
+    cli: {
+      input: {
+        project: {
+          kind: 'string',
+          required: true,
+          value: '<id|name>',
+          description: 'The project, by ID or exact name',
+        },
+        path: {
+          kind: 'path',
+          required: true,
+          value: '<path>',
+          description:
+            'The directory to move it to: absolute, or starting with ~ (the CLI resolves a\nrelative one against its working directory); a path in a git repository moves it\nto the repository root',
+        },
+      },
+    },
+    http: {
+      method: 'post',
+      summary: 'Move a registered project to another checkout path',
+      failure: 'Failed to move the project',
+    },
+  },
   projectSet: {
     resource: 'project',
     action: 'set',
-    // A project has no starter: changing or removing one reaches every run in it.
     permission: 'admin',
     cli: {
       input: {

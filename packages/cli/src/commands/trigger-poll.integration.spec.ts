@@ -103,7 +103,11 @@ async function fireAndExecute(
       host,
       hostId: 'host',
       requestId,
-      createPlatform: () => new HeadlessPlatform(),
+      createDelivery: async (run, conversationId) => ({
+        platform: new HeadlessPlatform(),
+        conversationId,
+        run,
+      }),
     });
     if (!result.success) throw new Error(`Admitted start ${requestId} did not complete`);
   }

@@ -82,10 +82,10 @@ flowchart LR
   approve -- approve --> pr["pr<br/>(agent)"]
 ```
 
-Save it in your repository's `.archon/workflows/`, swap `bun run test` for your own test command, and run it:
+Save it in your repository's `.archon/workflows/`, swap `bun run test` for your own test command, and run it in your registered project:
 
 ```bash
-archon workflow run build-feature "Add dark mode to the settings page"
+archon workflow run --workflow build-feature --project my-app --message "Add dark mode to the settings page"
 ```
 
 Repository runs get their own git worktree by default, so several can work on one repository at once.
@@ -132,12 +132,13 @@ GitHub is the registry: publish in your own repository and install with `archon 
    brew install coleam00/archon/archon                 # Homebrew, then: archon setup
    ```
 
-3. Run a workflow in any git repository:
+3. Register a git repository as a project, and run a workflow in it. The run's output streams until it ends; Ctrl-C stops watching and leaves it running:
 
    ```bash
-   cd your-project
+   cd my-app
+   archon project add --path . --name my-app
    archon workflow list
-   archon workflow run archon-investigate "Why does the login test fail?"
+   archon workflow run --workflow archon-investigate --project my-app --message "Why does the login test fail?"
    ```
 
 4. Watch runs and answer their questions in the web console with `archon serve`, or from the terminal with `archon workflow attention`.

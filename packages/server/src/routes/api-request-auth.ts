@@ -1,11 +1,11 @@
 import type { Context } from 'hono';
 import type { Conversation, RunActor, StartActor, User } from '@archon/core';
 import * as conversationDb from '@archon/core/db/conversations';
+import { OPERATOR_TOKEN_PREFIX, operatorTokenName } from '@archon/core/db/operator-tokens';
 import {
   isConversationVisible,
   type ConversationVisibility,
 } from '@archon/core/db/conversation-visibility';
-import * as userDb from '@archon/core/db/users';
 import {
   requireStartActor,
   RunActionForbiddenError,
@@ -17,6 +17,7 @@ import { getAuth, installHasDistinctUsers } from '../auth';
 // Imported from the pure config module rather than the barrel: route tests mock
 // '../auth', and the header name must stay the real implementation under them.
 import { webAuthHeaderName } from '../auth/config';
+import { routeWriters } from '../services/route-writers';
 import { apiError, getLog } from './api-route-kit';
 
 interface WebUserContext {
@@ -42,8 +43,7 @@ async function lookUpWebUser(c: Context): Promise<WebUserLookup> {
     try {
       const session = await auth.api.getSession({ headers: c.req.raw.headers });
       if (session?.user) {
-        const user = await userDb.findOrCreateUserByPlatformIdentity(
-          'web',
+        const user = await routeWriters.findOrCreateWebUser(
           session.user.id,
           session.user.name ?? session.user.email ?? undefined
         );
@@ -63,7 +63,7 @@ async function lookUpWebUser(c: Context): Promise<WebUserLookup> {
     return sessionError ? { kind: 'failed', error: sessionError } : { kind: 'absent' };
   }
   try {
-    const user = await userDb.findOrCreateUserByPlatformIdentity('web', headerVal, headerVal);
+    const user = await routeWriters.findOrCreateWebUser(headerVal, headerVal);
     return { kind: 'user', user: { userId: user.id, role: user.role } };
   } catch (err) {
     // Attribution is best-effort; the strict credential guard reports 503.
@@ -84,7 +84,77 @@ export async function resolveAuthContext(c: Context): Promise<WebUserContext | u
   return lookup.kind === 'user' ? lookup.user : undefined;
 }
 
+/**
+ * What a request's operator token says: none sent, the operator it names, a token that is
+ * unknown or revoked, or a lookup that could not finish.
+ */
+type OperatorTokenLookup =
+  | { kind: 'none' }
+  | { kind: 'operator'; declared: string }
+  | { kind: 'refused' }
+  | { kind: 'failed'; error: Error };
+
+/** One token lookup per request, shared by the API gate and the route it lets through. */
+const operatorTokenLookups = new WeakMap<Request, Promise<OperatorTokenLookup>>();
+
+/**
+ * The operator token a request carries as `Authorization: Bearer archon_op_…`. Any other
+ * `Authorization` value is not ours and reads as none, so a proxy's own credential passes by.
+ * Neither the header nor the token is ever logged.
+ */
+export function operatorTokenOf(c: Context): Promise<OperatorTokenLookup> {
+  const request = c.req.raw;
+  let lookup = operatorTokenLookups.get(request);
+  if (lookup === undefined) {
+    lookup = lookUpOperatorToken(c);
+    operatorTokenLookups.set(request, lookup);
+  }
+  return lookup;
+}
+
+async function lookUpOperatorToken(c: Context): Promise<OperatorTokenLookup> {
+  const [scheme, token] = c.req.header('authorization')?.trim().split(/\s+/) ?? [];
+  if (scheme?.toLowerCase() !== 'bearer' || !token?.startsWith(OPERATOR_TOKEN_PREFIX))
+    return { kind: 'none' };
+  try {
+    const declared = await operatorTokenName(token);
+    return declared === null ? { kind: 'refused' } : { kind: 'operator', declared };
+  } catch (err) {
+    getLog().warn({ err: err as Error, path: c.req.path }, 'web.operator_token_lookup_failed');
+    return { kind: 'failed', error: err as Error };
+  }
+}
+
+/**
+ * The answer to a request whose operator token cannot act: 401 for an unknown or revoked
+ * token, with the RFC 6750 challenge a bearer client reads as "this token is bad"; 503 when
+ * the lookup failed. Undefined when the token is valid or none was sent.
+ */
+export async function operatorTokenRefusal(c: Context): Promise<Response | undefined> {
+  const token = await operatorTokenOf(c);
+  if (token.kind === 'refused') {
+    c.header('WWW-Authenticate', 'Bearer error="invalid_token"');
+    return apiError(
+      c,
+      401,
+      'This operator token is unknown or revoked. An admin creates one with operatorTokenCreate (on the CLI: `archon operator-token create --name <name>`).'
+    );
+  }
+  if (token.kind === 'failed') return identityUnavailable(c, 'operator token');
+  return undefined;
+}
+
+/**
+ * Who acts. An operator token comes first, on every install: it names the operator, and an
+ * unknown or revoked one identifies nobody rather than falling back to a session or to the
+ * anonymous operator. Without one, the signed-in user, else the operator on an install
+ * without distinct users.
+ */
 export async function resolveRunActor(c: Context): Promise<RunActor> {
+  const token = await operatorTokenOf(c);
+  if (token.kind === 'operator') return { kind: 'operator', declared: token.declared };
+  if (token.kind === 'failed') return { kind: 'unresolved', error: token.error };
+  if (token.kind === 'refused') return { kind: 'unidentified' };
   const lookup = await lookUpWebUser(c);
   if (lookup.kind === 'user') return { kind: 'user', userId: lookup.user.userId };
   if (lookup.kind === 'failed') return { kind: 'unresolved', error: lookup.error };
@@ -92,7 +162,10 @@ export async function resolveRunActor(c: Context): Promise<RunActor> {
 }
 
 /** The 503 of a route that needs the caller and could not look them up. */
-function identityUnavailable(c: Context, what: 'web identity' | 'session'): Response {
+function identityUnavailable(
+  c: Context,
+  what: 'web identity' | 'session' | 'operator token'
+): Response {
   return apiError(
     c,
     503,
@@ -156,8 +229,7 @@ export async function requireWebUser(
     }
     if (session?.user) {
       try {
-        const user = await userDb.findOrCreateUserByPlatformIdentity(
-          'web',
+        const user = await routeWriters.findOrCreateWebUser(
           session.user.id,
           session.user.name ?? session.user.email ?? undefined
         );
@@ -173,7 +245,7 @@ export async function requireWebUser(
   const headerVal = c.req.header(headerName)?.trim();
   if (!headerVal) return { error: apiError(c, 401, failMessage) };
   try {
-    const user = await userDb.findOrCreateUserByPlatformIdentity('web', headerVal, headerVal);
+    const user = await routeWriters.findOrCreateWebUser(headerVal, headerVal);
     return { userId: user.id, role: user.role };
   } catch (err) {
     getLog().error({ err: err as Error, headerPresent: true }, 'web.user_resolve_failed');

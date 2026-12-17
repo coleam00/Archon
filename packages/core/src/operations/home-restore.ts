@@ -45,9 +45,9 @@ import {
   refuse,
   storeRefusal,
   backupRefusals,
-  type HomeBackupDeps,
   type HomeBackupManifest,
 } from './home-backup';
+import type { HomeBackupDeps } from './home-backup-install';
 import { operationOver } from './operation';
 import { operatorDeclarations } from './operator-declarations';
 import type { RunActor } from './run-authorization';
@@ -451,7 +451,7 @@ async function claimStore(deps: HomeBackupDeps, actor: RunActor, work: string, h
       reason: 'archon home restore',
     });
     // An already set hold comes back with its own setter's set id, which is not ours to withdraw.
-    setId = set.alreadySet ? null : set.setId;
+    setId = set.alreadySet ? null : set.hold.setId;
     refused = set.alreadySet
       ? installHeld(set.hold)
       : ((await processRefusal(deps.install.now())) ?? (await runsRefusal(reader)));

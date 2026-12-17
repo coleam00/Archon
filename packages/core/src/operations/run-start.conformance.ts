@@ -1,0 +1,343 @@
+/**
+ * The start operation's conformance fixtures: every surface (core called directly, the CLI,
+ * HTTP, chat's operation tools) runs them through its own transport, from
+ * `runOperatorConformance`, and must return the same result, or the same refusal, for the same
+ * input. Each surface's `started` hook is the conformance one: it prepares and admits the start
+ * on the conformance host, and nothing executes the admitted run.
+ *
+ * The starts are in a git project of their own, each in a worktree it is promised at admission;
+ * nothing executes, so no worktree is cut.
+ */
+import { describe, expect, test } from 'bun:test';
+import { execFileSync } from 'node:child_process';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import {
+  CONFORMANCE_OPERATOR,
+  type ConformanceHost,
+  type SurfaceOutcome,
+} from './operation.conformance';
+import { signedIn } from './operator-permissions.conformance';
+import type { RunStartRefusal } from './run-start-operation';
+
+/** The probe workflow, with `resource` declared when it holds a named slot. */
+const PROBE = (name: string, resource = '') => `name: ${name}
+description: start probe
+${resource}inputs:
+  note: { required: true }
+nodes:
+  - id: hold
+    wait: { attention: hold, form: approval }
+`;
+
+const PROJECT = 'start-conformance';
+/** A workflow that declares no `resource:`, as no bundled workflow does. */
+const WORKFLOW = 'start-probe';
+/** A workflow whose starts share the slot its `resource:` names. */
+const SLOTTED = 'start-slotted';
+
+/** The start operation's fixtures, over the install `host` opens. */
+export function runStartConformance(host: ConformanceHost): void {
+  describe('run start', () => {
+    const { call } = host;
+
+    let opened: Promise<{ codebaseId: string }> | undefined;
+    /**
+     * The start project: a git checkout with both probe workflows committed on main, so a start
+     * gets a worktree of its own, as one in a repository project does.
+     */
+    function project(): Promise<{ codebaseId: string }> {
+      opened ??= (async () => {
+        const dir = join(host.home, 'start-project');
+        const workflows = join(dir, '.archon', 'workflows');
+        await mkdir(workflows, { recursive: true });
+        await writeFile(join(workflows, `${WORKFLOW}.yaml`), PROBE(WORKFLOW));
+        await writeFile(
+          join(workflows, `${SLOTTED}.yaml`),
+          PROBE(SLOTTED, 'resource: start-slot\n')
+        );
+        const git = (...args: string[]) =>
+          execFileSync('git', [
+            '-C',
+            dir,
+            '-c',
+            'user.email=t@e.com',
+            '-c',
+            'user.name=T',
+            ...args,
+          ]);
+        git('init', '-q', '-b', 'main');
+        git('add', '.');
+        git('commit', '-q', '-m', 'probes');
+        const { createCodebase } = await import('../db/codebases');
+        const codebase = await createCodebase({ name: PROJECT, default_cwd: dir });
+        return { codebaseId: codebase.id };
+      })();
+      return opened;
+    }
+
+    let conversations = 0;
+    /** A conversation on `platform`, owned by the web user `webIdentity` names, if any. */
+    async function conversation(platform: string, webIdentity?: string): Promise<string> {
+      conversations += 1;
+      const id = `start-conversation-${String(conversations)}`;
+      const owner =
+        webIdentity === undefined
+          ? undefined
+          : await host.users.findUserByPlatformIdentity('web', webIdentity);
+      const { getDatabase } = await import('../db/connection');
+      await getDatabase().query(
+        'INSERT INTO remote_agent_conversations (id, platform_type, platform_conversation_id, user_id) VALUES ($1, $2, $1, $3)',
+        [id, platform, owner?.id ?? null]
+      );
+      return id;
+    }
+
+    // The message is prose for whoever reads it, so only its presence is compared.
+    const refused = (code: RunStartRefusal['code'], fields: object = {}): SurfaceOutcome => ({
+      ok: false,
+      refusal: { code, message: expect.any(String), ...fields } as RunStartRefusal,
+    });
+
+    const startedAs = (workflowName: string, status: 'admitted' | 'queued'): SurfaceOutcome => ({
+      ok: true,
+      result: {
+        receiptId: expect.any(String),
+        workflowName,
+        status,
+        runId: expect.any(String),
+        start: expect.objectContaining({ outcome: 'matched' }),
+      },
+    });
+
+    /** The run a start admitted, as its row and its start request read. */
+    async function admitted(outcome: SurfaceOutcome) {
+      const runId = outcome.ok ? ((outcome.result as { runId: string }).runId ?? '') : '';
+      const run = await host.store.getWorkflowRun(runId);
+      const request = await host.store.getResourceStartRequest(runId);
+      return { run, launch: request?.launch, status: request?.status };
+    }
+
+    /** Cancel a pending run nothing executes, so it holds no slot and is no item's live run. */
+    async function release(outcome: SurfaceOutcome): Promise<void> {
+      const { run } = await admitted(outcome);
+      if (run !== null) await host.store.cancelWorkflowRun(run.id);
+    }
+
+    test('an operator start is admitted, names its run, and runs as the install operator user', async () => {
+      const { codebaseId } = await project();
+      const workflow = WORKFLOW;
+      const chat = await conversation('web');
+      const outcome = await call('runStart', {
+        workflow,
+        project: PROJECT,
+        item: 'start-item',
+        message: 'the message',
+        inputs: { note: 'x' },
+        config: { docs: { path: 'start-docs' } },
+        conversation: chat,
+      });
+      expect(outcome).toEqual(startedAs(workflow, 'admitted'));
+      const { run, launch, status } = await admitted(outcome);
+      expect(status).toBe('admitted');
+      const operator = await host.users.findOrCreateUserByPlatformIdentity(
+        'cli',
+        CONFORMANCE_OPERATOR
+      );
+      expect(run).toMatchObject({
+        workflow_name: workflow,
+        user_message: 'the message',
+        status: 'pending',
+        codebase_id: codebaseId,
+      });
+      expect(run?.origin?.userId).toBe(operator?.id);
+      // The conversation it names is the run's, which the delivery streams into.
+      expect(run?.conversation_id).toBe(chat);
+      expect(run?.item_id).not.toBeNull();
+      expect(run?.metadata).toMatchObject({
+        inputs: { note: 'x' },
+        run_config: { source: { label: 'inline' }, keys: ['docs.path'] },
+      });
+      expect(launch?.execution.conversationId).toBe(chat);
+      await release(outcome);
+    });
+
+    test('starts of a workflow that declares no resource wait behind nothing, as hand starts do', async () => {
+      await project();
+      const start = (item: string) =>
+        call('runStart', { workflow: WORKFLOW, project: PROJECT, item, inputs: { note: item } });
+      const first = await start('same-workflow-a');
+      const second = await start('same-workflow-b');
+      expect(first).toEqual(startedAs(WORKFLOW, 'admitted'));
+      expect(second).toEqual(startedAs(WORKFLOW, 'admitted'));
+      // Each holds a slot of its own, which the capacity listing leaves out as the engine's.
+      const listed = (await host.store.listResourceSlots()).map(slot => slot.resource);
+      expect(listed.filter(resource => resource.startsWith('start:'))).toEqual([]);
+      await release(first);
+      await release(second);
+    });
+
+    test("a start behind a run holding its workflow's declared resource is queued and names its run", async () => {
+      await project();
+      const start = (note: string) =>
+        call('runStart', { workflow: SLOTTED, project: PROJECT, inputs: { note } });
+      const first = await start('x');
+      expect(first).toEqual(startedAs(SLOTTED, 'admitted'));
+      const second = await start('y');
+      expect(second).toEqual(startedAs(SLOTTED, 'queued'));
+      await release(first);
+      await host.deps.drainQueuedStarts();
+      await release(second);
+    });
+
+    test('a start that supersedes an ended run is recorded as replacing it, on its item', async () => {
+      await project();
+      const workflow = WORKFLOW;
+      const first = await call('runStart', {
+        workflow,
+        project: PROJECT,
+        item: 'superseded-item',
+        inputs: { note: 'x' },
+      });
+      const { run: ended } = await admitted(first);
+      if (ended === null) throw new Error('The first start admitted no run.');
+      await host.store.cancelWorkflowRun(ended.id);
+      const outcome = await call('runStart', {
+        workflow,
+        project: PROJECT,
+        supersedes: ended.id,
+        inputs: { note: 'y' },
+      });
+      expect(outcome).toEqual(startedAs(workflow, 'admitted'));
+      const { run } = await admitted(outcome);
+      expect(run).toMatchObject({ adopted_from_run_id: ended.id, item_id: ended.item_id });
+      expect(run?.metadata).toMatchObject({ continuation: { mode: 'supersede' } });
+      await release(outcome);
+    });
+
+    test('a workflow the project does not have is refused unknown_workflow', async () => {
+      await project();
+      expect(await call('runStart', { workflow: 'no-such-workflow', project: PROJECT })).toEqual(
+        refused('unknown_workflow', { receiptId: expect.any(String) })
+      );
+    });
+
+    test('a required input with no value is refused missing_inputs, naming it', async () => {
+      await project();
+      const workflow = WORKFLOW;
+      expect(await call('runStart', { workflow, project: PROJECT })).toEqual(
+        refused('missing_inputs', { receiptId: expect.any(String), inputs: ['note'] })
+      );
+    });
+
+    test('a project that names nothing, or several, is refused before anything is written', async () => {
+      await project();
+      const workflow = WORKFLOW;
+      expect(await call('runStart', { workflow, project: 'no-such-project' })).toEqual(
+        refused('unknown_project')
+      );
+      // Registration refuses a second project of the same name; an install from before it can
+      // still hold two, so the rows go in directly.
+      const { getDatabase } = await import('../db/connection');
+      for (const id of ['start-twin-a', 'start-twin-b'])
+        await getDatabase().query(
+          "INSERT INTO remote_agent_codebases (id, name, default_cwd) VALUES ($1, 'start-twin', $2)",
+          [id, join(host.home, id)]
+        );
+      expect(await call('runStart', { workflow, project: 'start-twin' })).toEqual(
+        refused('project_ambiguous', { candidates: expect.any(Array) })
+      );
+    });
+
+    test('a container asked of a git project reaches the drain, which refuses it', async () => {
+      await project();
+      const outcome = await call('runStart', {
+        workflow: WORKFLOW,
+        project: PROJECT,
+        inputs: { note: 'x' },
+        container: true,
+      });
+      expect(outcome).toEqual(
+        refused('refused', {
+          receiptId: expect.any(String),
+          reason: expect.stringContaining('Container isolation is for folder projects'),
+          refusal: expect.objectContaining({ reason: 'launch_preparation_failed' }),
+        })
+      );
+    });
+
+    test('a continuation that cannot be taken, and a config run that names nothing, are refused', async () => {
+      await project();
+      const workflow = WORKFLOW;
+      expect(
+        await call('runStart', { workflow, project: PROJECT, supersedes: 'ffffffff' })
+      ).toEqual(refused('continuation_refused'));
+      expect(
+        await call('runStart', { workflow, project: PROJECT, configFromRun: 'ffffffff' })
+      ).toEqual(refused('unknown_run'));
+    });
+
+    test('an input that is no start is refused input_invalid', async () => {
+      await project();
+      const workflow = WORKFLOW;
+      for (const input of [
+        { workflow, project: PROJECT, branch: 'b', noWorktree: true },
+        { workflow, project: PROJECT, adopt: 'a', supersedes: 'b' },
+        { workflow, project: PROJECT, branch: 'b', container: true },
+        { workflow, project: PROJECT, config: { configPath: '/etc/passwd' } },
+        { workflow, project: PROJECT, model: { '@': 'x' } },
+        { project: PROJECT },
+      ])
+        expect(await call('runStart', input)).toEqual(refused('input_invalid'));
+    });
+
+    test('a start naming a conversation that does not exist is refused not_permitted', async () => {
+      await project();
+      expect(
+        await call('runStart', {
+          workflow: WORKFLOW,
+          project: PROJECT,
+          inputs: { note: 'x' },
+          conversation: 'no-such-conversation',
+        })
+      ).toEqual(refused('not_permitted'));
+    });
+
+    if (host.signsIn)
+      test("a member's start may name their own conversation, and is refused another user's as a missing one", async () => {
+        await project();
+        const member = await signedIn(host, 'member');
+        const other = await signedIn(host, 'member');
+        const start = (chat: string) =>
+          host.callAs(member, 'runStart', {
+            workflow: WORKFLOW,
+            project: PROJECT,
+            inputs: { note: 'x' },
+            conversation: chat,
+          });
+        expect(await start(await conversation('web', other))).toEqual(refused('not_permitted'));
+        const own = await start(await conversation('web', member));
+        expect(own).toEqual(startedAs(WORKFLOW, 'admitted'));
+        await release(own);
+      });
+
+    if (host.signsIn)
+      test("a member who continues another user's run is refused not_permitted", async () => {
+        await project();
+        const workflow = WORKFLOW;
+        const first = await call('runStart', { workflow, project: PROJECT, inputs: { note: 'x' } });
+        const { run } = await admitted(first);
+        if (run === null) throw new Error('The first start admitted no run.');
+        await host.store.cancelWorkflowRun(run.id);
+        const member = await signedIn(host, 'member');
+        expect(
+          await host.callAs(member, 'runStart', {
+            workflow,
+            project: PROJECT,
+            supersedes: run.id,
+            inputs: { note: 'y' },
+          })
+        ).toEqual(refused('not_permitted'));
+      });
+  });
+}

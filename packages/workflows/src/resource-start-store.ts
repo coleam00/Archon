@@ -17,11 +17,7 @@ import {
   readAdmissionCheckoutGuard,
 } from './schemas/resource-start';
 import { readStartProviders } from './schemas/prepared-launch';
-import {
-  usageLimitHolder,
-  type ProviderUsageLimits,
-  type UsageLimit,
-} from './provider-usage-limits';
+import { usageLimitHolder, type UsageLimits, type UsageLimit } from './provider-usage-limits';
 import type { RunLimitState } from './schemas/run-limit';
 import type { ResourceCapacitySource, ResourceSlotInspection } from './schemas/resource-slot';
 export type { ResourceCapacitySource, ResourceSlotInspection } from './schemas/resource-slot';
@@ -444,10 +440,11 @@ export interface ResourceSlotOccupancy {
   /** Every item with priority, its own or through an item it is `part_of` (`hasPriority`). */
   priorityItems: ReadonlySet<string>;
   /**
-   * Every provider's live usage limit across the install (`liveUsageLimits`): a start that
-   * invokes a limited provider waits for its reset (`usageLimitHolder`).
+   * The live usage limits across the install (`liveUsageLimits`), with the credential choices
+   * read in the same transaction: a start that would spend a limited credential waits for its
+   * reset (`usageLimitHolder`).
    */
-  usageLimits: ProviderUsageLimits;
+  usageLimits: UsageLimits;
 }
 
 /** Whether a start on `itemId` queues ahead of ordinary starts: its item has priority. */
@@ -495,8 +492,8 @@ export function validQueuedStarts(slot: ResourceSlotOccupancy): QueuedStart[] {
 
 /**
  * The queued requests that could run now, in queue order. A request whose checkout or item a
- * live run holds, or whose provider waits for a usage limit, keeps its place and is passed over
- * until that frees, so FIFO holds per checkout, per item and per provider, and the slot goes to
+ * live run holds, or whose credential waits for a usage limit, keeps its place and is passed over
+ * until that frees, so FIFO holds per checkout, per item and per limited credential, and the slot goes to
  * the next request that can run.
  */
 export function runnableQueue(slot: ResourceSlotOccupancy): QueuedStart[] {
@@ -545,14 +542,14 @@ export interface IResourceStartStore extends IHandOffStore {
   listHolds(): Promise<Holds>;
   /**
    * Hold the scope; a hold already set is kept as it was. Refused (`HoldRefusedError`) on a
-   * scope an allow opens: withdraw the allow first. `setId` names this set of the hold, for
-   * `withdrawHold`'s `expected`; null for an install hold an older binary set.
+   * scope an allow opens: withdraw the allow first. The hold's `setId` names the set in place,
+   * for `withdrawHold`'s `expected`.
    */
   setHold(input: {
     target: HoldTarget;
     setBy: string;
     reason: string | null;
-  }): Promise<{ hold: Hold; alreadySet: boolean; setId: string | null }>;
+  }): Promise<{ hold: Hold; alreadySet: boolean }>;
   /**
    * Except the scope from every broader hold that keeps it now, one allow per hold. Refused
    * (`HoldRefusedError`) when the scope is held itself, or no broader hold keeps it.
@@ -564,7 +561,7 @@ export interface IResourceStartStore extends IHandOffStore {
   }): Promise<{ allows: HoldAllow[]; alreadySet: boolean }>;
   /**
    * Remove what the scope has set: its hold, with the allows that except it, or its allows.
-   * With `expected`, only the scope's hold, and only while it is the set `setHold` named
+   * With `expected`, only the scope's hold, and only while it is the set whose `setId` is
    * `expected.setId`; otherwise nothing is withdrawn (`withdrawn: null`). A caller that set a hold
    * withdraws it this way, so a hold set again by someone else in between is kept.
    */
@@ -735,6 +732,8 @@ export interface IResourceStartStore extends IHandOffStore {
     binding?: TriggerFileReport;
     /** What failed, for a refusal at a bare preparation stage: the error's text, credentials masked. */
     problem?: string;
+    /** The required inputs an `inputs_missing` refusal had no value for. */
+    inputs?: string[];
   }): Promise<boolean>;
   resetStartBindingPreparation(input: {
     receiptId: string;

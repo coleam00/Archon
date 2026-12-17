@@ -13,7 +13,14 @@ import type { RunActor } from './run-authorization';
 const NOW = '2026-12-11T00:00:00.000Z';
 
 function hold(id: string): Hold {
-  return { id, target: { scope: 'install' }, setBy: 'operator', setAt: NOW, reason: null };
+  return {
+    id,
+    target: { scope: 'install' },
+    setBy: 'operator',
+    setAt: NOW,
+    reason: null,
+    setId: id,
+  };
 }
 
 function start(receiptId: string, hostId: string, holds: Hold[]): HeldStart {

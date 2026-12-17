@@ -12,23 +12,20 @@ import { getDecryptedAccessToken } from '../../db/user-github-token-store';
 import { isPerUserGitHubEnabled } from '../../github-auth/config';
 import { toError } from '../../utils/error';
 import { getLog } from '../agent-log';
-import { reportRefusal, type StartRefusal } from '../../operations/workflow/launch-outcome';
 import type { DispatchScope } from './scope';
 
-/** What the signature gates decide about one start; a refusal is typed for every surface. */
+/** What the signature gates decide about one start; a refusal is the conversation's message. */
 export type SignatureGates =
-  | { ok: false; refusal: StartRefusal }
+  | { ok: false; message: string }
   | { ok: true; resolvedInputs?: Record<string, JsonValue>; deferredInputError?: Error };
 
 /** The part of a dispatch the gates read. Nothing in it can deliver a message. */
 type SignatureSubject = Pick<DispatchScope, 'conversationId' | 'userId' | 'options'>;
 
 /**
- * Input signature gate (#2470, #2554) plus capability gate, judged against ONE
- * workflow definition. A checkout-branch adoption swaps the definition for the
- * branch's vintage only after isolation resolves its worktree, so these gates must
- * run AFTER that swap there — otherwise required inputs or `requires:` declared on
- * the branch would bypass them entirely.
+ * Input signature gate (#2470, #2554) plus capability gate, judged against the ONE
+ * workflow definition the dispatch executes: the captured one for a fresh run, the run's
+ * frozen one for a continuation.
  */
 export async function runSignatureGates(
   scope: DispatchScope,
@@ -36,16 +33,12 @@ export async function runSignatureGates(
   willContinueExistingRun: boolean
 ): Promise<SignatureGates> {
   const verdict = await judgeSignatureGates(scope, definition, willContinueExistingRun);
-  if (!verdict.ok) await reportRefusal(scope, verdict.refusal);
+  if (!verdict.ok) await scope.platform.sendMessage(scope.conversationId, verdict.message);
   return verdict;
 }
 
-/**
- * The gates' decision with no delivery, so every caller that must refuse a start gets one
- * answer: the dispatch sends the reason to the conversation, and the run route's admission
- * returns it as the request's response.
- */
-export async function judgeSignatureGates(
+/** The gates' decision, before the reason is sent to the conversation. */
+async function judgeSignatureGates(
   subject: SignatureSubject,
   definition: ResolvedWorkflow,
   willContinueExistingRun: boolean
@@ -53,14 +46,12 @@ export async function judgeSignatureGates(
   const inputs = resolveInvocationInputs(subject, definition, willContinueExistingRun);
   if (!inputs.ok) return inputs;
   const unmet = await unmetGithubRequirement(subject, definition);
-  return unmet === undefined
-    ? inputs
-    : { ok: false, refusal: { kind: 'gate_refused', message: unmet } };
+  return unmet === undefined ? inputs : { ok: false, message: unmet };
 }
 
 /**
  * Resolve this invocation's declared inputs from the values its channel supplied —
- * the run route's `inputs` map or the chat agent's `invoke_workflow` launch. A channel
+ * the chat agent's `invoke_workflow` launch. A channel
  * that supplies nothing still refuses a required-input workflow here. The workflow still
  * lists/loads normally.
  */
@@ -70,7 +61,7 @@ function resolveInvocationInputs(
   willContinueExistingRun: boolean
 ): SignatureGates {
   try {
-    return { ok: true, resolvedInputs: resolveTopLevelInputs(definition, options?.inputs) };
+    return { ok: true, resolvedInputs: resolveTopLevelInputs(definition, options.inputs) };
   } catch (err) {
     // Both are user-facing contract violations: a missing required input, and — now
     // that a caller can supply values — a key the workflow does not declare.
@@ -81,19 +72,12 @@ function resolveInvocationInputs(
         workflowName: definition.name,
         // Names only, never values — a supplied value is user content (logging rules).
         missing: err instanceof WorkflowMissingInputsError ? err.missing : undefined,
-        suppliedKeys: options?.inputs ? Object.keys(options.inputs) : [],
+        suppliedKeys: options.inputs ? Object.keys(options.inputs) : [],
         deferred: willContinueExistingRun,
       },
       'workflow.required_inputs_unsatisfiable'
     );
-    if (!willContinueExistingRun)
-      return {
-        ok: false,
-        refusal:
-          err instanceof WorkflowMissingInputsError
-            ? { kind: 'missing_inputs', message: err.message, inputs: err.missing }
-            : { kind: 'gate_refused', message: err.message },
-      };
+    if (!willContinueExistingRun) return { ok: false, message: err.message };
     // A contract violation held back because a resume makes it moot: a continued run
     // keeps the inputs it started with. It is only appended to a refused resume's
     // message, so the operator learns the fresh run they might start would fail too.

@@ -119,7 +119,7 @@ export function toUnpushedLock(
     commits,
     display: runId
       ? `failed run ${runId.slice(0, 8)} has ${count}`
-      : `${count}; remove it explicitly with archon complete ${env.branch_name ?? '<branch>'} --force`,
+      : `${count}; remove it explicitly with archon isolation complete --branch ${env.branch_name ?? '<branch>'} --force`,
   };
 }
 

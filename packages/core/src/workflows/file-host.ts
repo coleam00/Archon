@@ -243,6 +243,7 @@ export async function createFileWorkflowHost(
     conversations: {
       getConversationById: unsupported('conversations'),
       updateConversation: unsupported('conversations'),
+      bindConversationCheckout: unsupported('conversations'),
     },
     messages: { addMessage: unsupported('messages') },
     isolation: {

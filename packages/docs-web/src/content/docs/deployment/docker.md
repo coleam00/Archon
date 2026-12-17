@@ -331,7 +331,7 @@ The image has `git` and Bun, but not `uv`, Python, or tools a pack's scripts cal
 
 ## Container isolation is unavailable
 
-`archon workflow run ... --container` starts a sibling Docker container for each run. Inside this compose stack it fails at preflight with "Cannot connect to the Docker daemon": the image has no `docker` CLI, and the stack does not mount `/var/run/docker.sock`. Worktree isolation and in-place folder runs work normally.
+`archon workflow run --workflow <name> --project <project> --container` starts a sibling Docker container for each run. Inside this compose stack it fails at preflight with "Cannot connect to the Docker daemon": the image has no `docker` CLI, and the stack does not mount `/var/run/docker.sock`. Worktree isolation and in-place folder runs work normally.
 
 :::caution
 Mounting the Docker socket into the app container is not part of the supported stack. The socket is root-equivalent: anything that can reach it can start a privileged container and take over the host. If you accept that on a single-operator host, read `packages/isolation/docker/SECURITY.md` first. To use `--container` without that risk, run Archon directly on a host with a local Docker daemon.

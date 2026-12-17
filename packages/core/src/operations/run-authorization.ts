@@ -4,7 +4,10 @@ import type {
   AttentionAnsweringRun,
 } from '@archon/workflows/schemas/workflow-run';
 import { z } from 'zod';
+import type { RecordSurface } from '@archon/workflows/schemas/record-surface';
+import type { ConversationVisibility } from '../db/conversation-visibility';
 import type { UserRole } from '../schemas/user';
+import { installOperatorId } from './operator-identity';
 
 /**
  * Who acts on a run. `declared` is the name an operator-side answerer gave for itself
@@ -43,16 +46,32 @@ export function requireStartActor(actor: RunActor): StartActor {
   return actor;
 }
 
+/**
+ * The name a write an admin-only operation makes records as who made it (a hold, a
+ * credential default): the operator by the name it declared (`--as`), else by its surface;
+ * a user by id. The table let only the operator or an admin through, so the actor is known.
+ */
+export function recordedActorName(actor: RunActor, via: RecordSurface): string {
+  const known = requireStartActor(actor);
+  if (known.kind === 'user') return known.userId;
+  return known.kind === 'operator' ? (known.declared ?? via) : via;
+}
+
 /** The user a start or chat turn by `actor` executes as; undefined when it has none. */
 export function executionUserIdOf(actor: StartActor): string | undefined {
   return actor.kind === 'user' ? actor.userId : undefined;
 }
 
-/** Who an answer by `actor` is recorded as coming from, when the actor says. */
+/**
+ * Who an answer, claim or item fact by `actor` is recorded as coming from. The operator with no
+ * declared name (the CLI without `--as`, HTTP without an operator token on an install without
+ * web login) is the install operator, by the rule a run start uses (`installOperatorId`:
+ * `ARCHON_USER_ID`, else `$USER`), else `operator`. Undefined for a caller nobody identified.
+ */
 export function answererOf(actor: RunActor): AttentionAnswerer | undefined {
   switch (actor.kind) {
     case 'operator':
-      return actor.declared === undefined ? undefined : { declared: actor.declared };
+      return { declared: actor.declared ?? installOperatorId(process.env) ?? 'operator' };
     case 'user':
       return { userId: actor.userId };
     case 'unidentified':
@@ -69,6 +88,7 @@ export const RUN_ACTIONS = [
   'resume',
   'restart',
   'signal',
+  'end_turn',
 ] as const;
 
 export type RunAction = (typeof RUN_ACTIONS)[number];
@@ -102,12 +122,24 @@ export async function adminMay(actor: RunActor, roleOf: RoleOf): Promise<boolean
 export const ADMIN_GRANT =
   'An operator can make a user an admin (on the CLI: `archon user role <user-id> admin`).';
 
+/** How a refusal names each action: "only … can <verb> it". */
+const ACTION_VERB: { readonly [A in RunAction]: string } = {
+  answer: 'answer',
+  cancel: 'cancel',
+  pause: 'pause',
+  abandon: 'abandon',
+  resume: 'resume',
+  restart: 'restart',
+  signal: 'signal',
+  end_turn: 'end a stalled turn on',
+};
+
 export class RunActionForbiddenError extends Error {
   constructor(
     readonly action: RunAction,
-    starterUserId: string | null | undefined,
-    verb: string = action
+    starterUserId: string | null | undefined
   ) {
+    const verb = ACTION_VERB[action];
     super(
       (starterUserId === null
         ? `This run has no recorded starter; only an admin can ${verb} it.`
@@ -115,6 +147,24 @@ export class RunActionForbiddenError extends Error {
     );
     this.name = 'RunActionForbiddenError';
   }
+}
+
+/**
+ * Which conversations `actor` may reach, for an operator operation whose input names one. On
+ * an install without distinct users, and for the operator's own side, every conversation;
+ * under distinct users, a signed-in user reaches their own (and every chat or forge
+ * conversation, `isConversationVisible`), and a caller nobody identified reaches none
+ * (undefined). It is the rule the server's conversation routes apply after their strict
+ * identity lookup (`requireConversationVisibility`). Not knowing who asks throws
+ * `UserLookupFailedError`.
+ */
+export function conversationVisibilityOf(
+  actor: RunActor,
+  distinctUsers: boolean
+): ConversationVisibility | undefined {
+  const known = requireStartActor(actor);
+  if (!distinctUsers || known.kind === 'operator') return { kind: 'all' };
+  return known.kind === 'user' ? { kind: 'owner', userId: known.userId } : undefined;
 }
 
 /**

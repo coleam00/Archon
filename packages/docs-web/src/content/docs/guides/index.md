@@ -28,6 +28,7 @@ How-to guides for building and running AI coding workflows with Archon.
 
 - [Workflow Triggers](/guides/workflow-triggers/) — Start workflows from schedules and verified GitHub events
 - [Proactive Workflows](/guides/proactive-workflows/) — Let a cheap agent decide whether an event matters, then keep a person on the loop before the run acts
+- [Work attention from an MCP client](/guides/mcp-connector/) — Connect Claude Code, Codex or claude.ai to `/mcp` and work an install's attention with an operator token
 
 ## Node Features
 

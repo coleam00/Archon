@@ -1,6 +1,6 @@
 /**
- * How the run operations (`workflow cancel`, `workflow abandon`, `workflow pause`,
- * `workflow resume`, `workflow restart`) read as CLI text: each run they acted on, and a refusal that lists the runs
+ * How the run operations (`workflow run --workflow`, `workflow cancel`, `workflow abandon`,
+ * `workflow pause`, `workflow resume`, `workflow restart`, `workflow end-turn`) read as CLI text: each run they acted on, and a refusal that lists the runs
  * to choose from. The command itself is the operator table's (`./operator-operations`).
  */
 import type {
@@ -14,10 +14,12 @@ import type {
   RunResumeRefusal,
   runOperationEntries,
 } from '@archon/core/operations/run-operations';
+import type { RunEndTurnRefusal, RunEndTurnRequested } from '@archon/core/operations/end-turn';
 import type {
   RunRestarted,
   RunRestartRefusal,
 } from '@archon/core/operations/run-restart-operation';
+import type { RunStarted } from '@archon/core/operations/run-start-operation';
 import type { TargetRun } from '@archon/core/operations/run-target';
 import {
   describeAbandonOwner,
@@ -118,7 +120,8 @@ function refusalText(
     | RunAbandonRefusal
     | RunPauseRefusal
     | RunResumeRefusal
-    | RunRestartRefusal,
+    | RunRestartRefusal
+    | RunEndTurnRefusal,
   acted: string[][],
   after: string[] = []
 ): string {
@@ -166,6 +169,33 @@ function restartedLines(run: RunRestarted): string[] {
   ];
 }
 
+/** A start says where it stands, and how to follow the run it admitted or queued. */
+function startedLines(start: RunStarted): string[] {
+  const head = `Workflow: ${start.workflowName}`;
+  if (start.runId === null)
+    return [
+      'Start recorded; it waits for its host to prepare it.',
+      head,
+      `Inspect it: archon trigger inspect ${start.receiptId}`,
+    ];
+  return [
+    start.status === 'queued'
+      ? `Queued workflow run ${start.runId} behind the runs holding its slot`
+      : `Started workflow run ${start.runId}`,
+    head,
+    `Follow it: archon workflow logs ${start.runId} --follow`,
+  ];
+}
+
+/** An end-turn request is ended by the run's owner, not here; it says how to watch for that. */
+function endTurnRequestedLines(run: RunEndTurnRequested): string[] {
+  return [
+    `Recorded an end-turn request for ${run.nodes.join(', ')} on run ${run.runId}. A live owner ends the observed stall if it is still active at its next status check.`,
+    `Workflow: ${run.workflowName}`,
+    `Check progress, or whether its owner is lost: archon workflow wait ${run.runId}`,
+  ];
+}
+
 type RunEntries = typeof runOperationEntries;
 
 /** What each run operation prints. */
@@ -207,6 +237,18 @@ export const RUN_OPERATION_TEXT: {
   },
   runRestart: {
     text: async result => result.runs.map(run => restartedLines(run).join('\n')).join('\n\n'),
+    refusal: refusal => refusalText(refusal, []),
+  },
+  runStart: {
+    text: async result => startedLines(result).join('\n'),
+    refusal: refusal =>
+      refusal.code === 'missing_inputs'
+        ? `Error: ${refusal.message}\nPass each with --input ${refusal.inputs[0] ?? '<name>'}=<value>, or --input-file <name>=<path> for a file's content`
+        : `Error: ${refusal.message}`,
+  },
+  runEndTurn: {
+    text: async result =>
+      result.runs.map(run => endTurnRequestedLines(run).join('\n')).join('\n\n'),
     refusal: refusal => refusalText(refusal, []),
   },
 };

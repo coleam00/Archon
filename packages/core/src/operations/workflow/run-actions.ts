@@ -9,14 +9,13 @@ import {
 } from '@archon/workflows/schemas/workflow-run';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import type { DashboardWorkflowRun } from '@archon/workflows/schemas/workflow-run-listing';
-import type { IWorkflowStore } from '@archon/workflows/store';
 import { CLI_WORKFLOW_SURFACE, spellRunCommand } from '@archon/workflows/deps';
 import { restartRefusalOf } from '../../workflows/run-restart';
 import { runExecutor } from '@archon/workflows/run-attention-resolution';
 import { unprovenOwnerAdvice } from '../../services/run-owner-endpoint';
 import type { RunActor } from '../run-authorization';
 import { hostname } from 'node:os';
-import { getLog, type OperationContext } from './context';
+import type { OperationContext } from './context';
 import { ResumeRefusedError } from './resume-refusal';
 
 export interface WorkflowStatusData {
@@ -222,29 +221,4 @@ export function unreachableOwner(
   if (recorded.uid !== undefined && thisUid !== undefined && recorded.uid !== thisUid)
     return `as another user (uid ${String(recorded.uid)}, pid ${String(recorded.pid)}); this is uid ${String(thisUid)}`;
   return undefined;
-}
-
-/**
- * Reset persisted per-node provider sessions for a workflow.
- *
- * Filter: workflow_name is required; scope_key narrows to one conversation (or
- * other scope), node_id narrows to one node within that scope. Omitting both
- * scope_key and node_id deletes every row for the workflow across all scopes.
- *
- * Returns the row count deleted.
- */
-export async function resetWorkflowNodeSessions(
-  ctx: OperationContext,
-  filter: Parameters<IWorkflowStore['deleteWorkflowNodeSessions']>[0]
-): Promise<{ deleted: number }> {
-  try {
-    return await ctx.store.deleteWorkflowNodeSessions(filter);
-  } catch (error) {
-    const err = error as Error;
-    getLog().error(
-      { err, errorType: err.constructor.name, ...filter },
-      'operations.workflow_reset_node_sessions_failed'
-    );
-    throw new Error(`Failed to reset workflow node sessions: ${err.message}`);
-  }
 }

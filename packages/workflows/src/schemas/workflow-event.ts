@@ -2,6 +2,7 @@
  * Zod schemas for workflow event row types.
  */
 import { z } from 'zod';
+import { CLI_WORKFLOW_SURFACE, spellRunCommand } from '../deps';
 
 // ---------------------------------------------------------------------------
 // WorkflowEventRow
@@ -120,5 +121,5 @@ export function describeStallMessage(
   if (data.sent) return `[${where}] engine sent the stalled session a message${of}`;
   if (data.reason === 'provider_refused')
     return `[${where}] provider ${data.provider} refused the engine's message${of}: ${data.error ?? 'no reason given'}`;
-  return `[${where}] provider ${data.provider} cannot take an engine message; end the stalled turn with archon workflow end-turn ${runId}`;
+  return `[${where}] provider ${data.provider} cannot take an engine message; end the stalled turn with ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'end-turn', runId)}`;
 }

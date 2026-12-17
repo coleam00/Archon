@@ -42,6 +42,7 @@ export function holdConformance(host: ConformanceHost): void {
       setBy: expect.any(String),
       setAt: expect.any(String),
       reason,
+      setId: expect.any(String),
     });
 
     /** The conformance project's key, as a hold on it names it. */
@@ -127,6 +128,32 @@ export function holdConformance(host: ConformanceHost): void {
       expect(await call('holdList', {})).toEqual({ ok: true, result: { holds: [], allows: [] } });
     });
 
+    test('a withdrawal that names the set id hold list shows withdraws the hold only while it is that set', async () => {
+      const set = await call('holdSet', { reason: 'maintenance' });
+      if (!set.ok) throw new Error(`the install hold was refused: ${set.refusal.code}`);
+      const { setId } = (set.result as { hold: { setId: string } }).hold;
+      expect(await call('holdSet', {})).toMatchObject({
+        ok: true,
+        result: { alreadySet: true, hold: { setId } },
+      });
+      expect(await call('holdList', {})).toMatchObject({
+        ok: true,
+        result: { holds: [{ target: { scope: 'install' }, setId }] },
+      });
+
+      expect(await call('holdWithdraw', { setId: `${setId}-other` })).toEqual(
+        refused('nothing_to_withdraw')
+      );
+      expect(await call('holdList', {})).toMatchObject({
+        ok: true,
+        result: { holds: [{ target: { scope: 'install' } }] },
+      });
+      expect(await call('holdWithdraw', { setId })).toMatchObject({
+        ok: true,
+        result: { withdrawn: 'hold', hold: { target: { scope: 'install' } } },
+      });
+    });
+
     test('a project is named by its name, its id or its project key', async () => {
       const key = await projectKey();
       const project = held({ scope: 'project', projectKey: key });
@@ -152,7 +179,10 @@ export function holdConformance(host: ConformanceHost): void {
         item: expect.objectContaining({ projectKey: key, key: 'hold-item' }),
       });
       const set = await call('holdSet', { project: 'conformance', item: 'hold-item' });
-      expect(set).toEqual({ ok: true, result: { hold: item, alreadySet: false } });
+      expect(set).toEqual({
+        ok: true,
+        result: { hold: item, alreadySet: false },
+      });
       const itemHold = (set as { result: { hold: { id: string } } }).result.hold;
 
       // A new start on the item is kept by the item hold, and by nothing else.

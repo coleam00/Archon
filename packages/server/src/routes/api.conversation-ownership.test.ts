@@ -5,8 +5,7 @@ import { removeTempTree } from '@archon/paths/test-utils';
 import { describe, test, expect, mock, beforeEach, afterAll, spyOn } from 'bun:test';
 import { OpenAPIHono } from '@hono/zod-openapi';
 import { SSEStreamingApi } from 'hono/streaming';
-import type { ConversationLockManager, HandleMessageContext } from '@archon/core';
-import * as sqlHost from '@archon/core/workflows/sql-host';
+import type { ConversationLockManager } from '@archon/core';
 import type { WebAdapter } from '../adapters/web';
 import { validationErrorHook } from './openapi-defaults';
 import { makeIdleLockStats } from '../test/conversation-lock-fixtures';
@@ -166,19 +165,10 @@ mock.module('@archon/core/db/workflows', () => ({
   isRunTranscriptConversation: mockIsRunTranscriptConversation,
 }));
 
-// A dispatch that starts its run, so a run launch gets its answer.
-const mockHandleMessage = mock(
-  async (_platform: unknown, _id: string, _message: string, context: HandleMessageContext) => {
-    context.onLaunchOutcome?.({ started: true, runId: 'run-started' });
-  }
-);
+const mockHandleMessage = mock(async (..._args: unknown[]) => {});
 const mockAddMessage = mock(async (..._args: unknown[]) => ({ id: 'msg-1' }));
 const mockListMessages = mock(async () => []);
 
-// The run route asks the engine before it dispatches; these suites test who may reach it.
-mock.module('@archon/core/operations/workflow-start-admission', () => ({
-  workflowStartRefusal: mock(async () => undefined),
-}));
 mock.module('@archon/core', () => ({
   handleMessage: mockHandleMessage,
   getDatabaseType: () => 'postgresql',
@@ -193,7 +183,7 @@ mock.module('@archon/core', () => ({
   cloneRepository: mock(async () => ({ codebaseId: 'x', alreadyExisted: false })),
   registerRepository: mock(async () => ({ codebaseId: 'x', alreadyExisted: false })),
   ConversationNotFoundError: class ConversationNotFoundError extends Error {},
-  generateTitleForUser: mock(async () => {}),
+  generateTitle: mock(async () => {}),
   resolveTitleRequest: mock(async () => ({ provider: 'claude', options: {} })),
   isPerUserGitHubEnabled: () => false,
   getArchonWorkspacesPath: () => '/tmp/.archon/workspaces',
@@ -252,12 +242,6 @@ mock.module('@archon/core/db/workflow-events', () => ({
 mock.module('@archon/core/utils/commands', () => ({
   findCommandFiles: mock(async () => []),
 }));
-
-const operations = sqlHost.createSqlWorkflowOperations();
-const mockResetNodeSessions = spyOn(operations, 'resetWorkflowNodeSessions').mockResolvedValue({
-  deleted: 1,
-});
-spyOn(sqlHost, 'createSqlWorkflowOperations').mockReturnValue(operations);
 
 // The heartbeat loop would otherwise hold an opened stream for 30 seconds.
 spyOn(SSEStreamingApi.prototype, 'sleep').mockImplementation(async () => {
@@ -390,37 +374,10 @@ const INGRESSES: readonly Ingress[] = [
       }),
     effects: () => [mockCancel],
   },
-  {
-    // The conversation id arrives in the body, which is why authorization is a
-    // helper each handler calls rather than path middleware.
-    name: 'workflow run',
-    operation: 'post /api/workflows/{name}/run',
-    access: 'write',
-    web: 'only',
-    call: (app, user) =>
-      app.request('/api/workflows/demo/run', {
-        method: 'POST',
-        headers: headersFor(user, json),
-        body: JSON.stringify({ conversationId: PLATFORM_ID, message: 'go' }),
-      }),
-    effects: () => [mockHandleMessage, mockAddMessage],
-  },
-  {
-    // A node-session scope is the conversation's internal id.
-    name: 'node-session reset',
-    operation: 'delete /api/workflows/{name}/node-sessions',
-    access: 'write',
-    call: (app, user) =>
-      app.request(`/api/workflows/demo/node-sessions?scope=${INTERNAL_ID}`, {
-        method: 'DELETE',
-        headers: headersFor(user),
-      }),
-    effects: () => [mockResetNodeSessions],
-  },
 ];
 
 /** Ingresses that start a turn: they persist the message and attribute it to the caller. */
-const DISPATCHES = INGRESSES.filter(i => i.name === 'send' || i.name === 'workflow run');
+const DISPATCHES = INGRESSES.filter(i => i.name === 'send');
 
 function clearEffects(): void {
   for (const m of [
@@ -429,7 +386,6 @@ function clearEffects(): void {
     mockSoftDeleteConversation,
     mockHandleMessage,
     mockAddMessage,
-    mockResetNodeSessions,
     mockListConversations,
     mockGetOrCreateConversation,
     mockIsRunTranscriptConversation,
@@ -697,7 +653,7 @@ describe('dispatch to an unknown conversation id', () => {
 });
 
 describe('conversation identity collisions', () => {
-  for (const ingress of INGRESSES.filter(i => !i.web && i.name !== 'node-session reset')) {
+  for (const ingress of INGRESSES.filter(i => !i.web)) {
     test(`${ingress.name}: a bare id cannot select a row from colliding platforms`, async () => {
       ownershipEnforced = true;
       const web = conversation();
@@ -807,13 +763,8 @@ describe('dispatch identity and lookup failures', () => {
 describe('refused uploads', () => {
   // The upload directory is per conversation and shared by every request into it,
   // so a refused request must not write into it, nor delete what the owner wrote.
-  for (const [route, refusal] of [
-    ['send', 'not the owner'],
-    ['workflow run', 'not the owner'],
-    ['send', 'failed lookup'],
-    ['workflow run', 'failed lookup'],
-  ] as const) {
-    test(`${route}: a multipart request refused as ${refusal} leaves the owner's directory untouched`, async () => {
+  for (const refusal of ['not the owner', 'failed lookup'] as const) {
+    test(`send: a multipart request refused as ${refusal} leaves the owner's directory untouched`, async () => {
       ownershipEnforced = refusal === 'not the owner';
       usersDown = refusal === 'failed lookup';
       const home = await mkdtemp(join(tmpdir(), 'archon-ownership-uploads-'));
@@ -825,21 +776,11 @@ describe('refused uploads', () => {
         const form = new FormData();
         form.append('message', 'go');
         form.append('files', new File(['intruder'], 'intruder.txt', { type: 'text/plain' }));
-        let res: Response;
-        if (route === 'send') {
-          res = await makeApp().request(`/api/conversations/${PLATFORM_ID}/message`, {
-            method: 'POST',
-            headers: headersFor('bob'),
-            body: form,
-          });
-        } else {
-          form.append('conversationId', PLATFORM_ID);
-          res = await makeApp().request('/api/workflows/demo/run', {
-            method: 'POST',
-            headers: headersFor('bob'),
-            body: form,
-          });
-        }
+        const res = await makeApp().request(`/api/conversations/${PLATFORM_ID}/message`, {
+          method: 'POST',
+          headers: headersFor('bob'),
+          body: form,
+        });
         expect(res.status).toBe(refusal === 'failed lookup' ? 503 : 404);
         expect(mockHandleMessage).not.toHaveBeenCalled();
         expect(await readdir(uploadDir)).toEqual(['owner-attachment.txt']);
@@ -848,29 +789,6 @@ describe('refused uploads', () => {
       }
     });
   }
-});
-
-describe('node-session reset across every scope', () => {
-  const resetAll = (user?: string) =>
-    makeApp().request('/api/workflows/demo/node-sessions?confirm=all-scopes', {
-      method: 'DELETE',
-      headers: headersFor(user),
-    });
-
-  test("is refused on an enforced install: it would reach other users' conversations", async () => {
-    ownershipEnforced = true;
-    expect((await resetAll('alice')).status).toBe(403);
-    expect(mockResetNodeSessions).not.toHaveBeenCalled();
-  });
-
-  test('still works on a solo install', async () => {
-    expect((await resetAll()).status).toBe(200);
-    expect(mockResetNodeSessions).toHaveBeenCalledWith({
-      workflow_name: 'demo',
-      scope_key: undefined,
-      node_id: undefined,
-    });
-  });
 });
 
 describe('route inventory', () => {
@@ -888,14 +806,8 @@ describe('route inventory', () => {
     expect(declared.length).toBeGreaterThan(0);
     expect(declared.filter(op => !covered.has(op))).toEqual([]);
 
-    // Ingresses outside the prefix name a conversation by another key and must
-    // exist where the matrix says they do. The stream is a plain Hono route.
-    for (const op of [
-      'post /api/workflows/{name}/run',
-      'delete /api/workflows/{name}/node-sessions',
-    ]) {
-      const [method, path] = op.split(' ');
-      expect(Object.keys(doc.paths[path] ?? {})).toContain(method);
-    }
+    // Outside the prefix, `POST /api/node-session/reset` names a conversation as its scope:
+    // it is an operator operation, and its conformance fixtures prove who may reset which
+    // scope. A start names a project, not a conversation (`POST /api/run/start`).
   });
 });

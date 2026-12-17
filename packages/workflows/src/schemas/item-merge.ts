@@ -58,3 +58,11 @@ export interface ItemMergeReport {
 /** `recorded` is false when the item already carried a merge; `merge` is then the first. */
 export const itemMergeRecordedSchema = z.object({ merge: itemMergeSchema, recorded: z.boolean() });
 export type ItemMergeRecorded = z.infer<typeof itemMergeRecordedSchema>;
+
+/**
+ * What recording a forge-reported merge wrote (`recordForgeMerge`). `recorded`: the merge and
+ * the landing are written. `landing_kept`: the merge is written, and the landing the item
+ * already had is kept. `already_recorded`: the item already has its merge and landing, or a
+ * merge of another change, so nothing is written.
+ */
+export const forgeMergeRecordSchema = z.enum(['recorded', 'landing_kept', 'already_recorded']);

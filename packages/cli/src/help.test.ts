@@ -1,5 +1,4 @@
 import { describe, it, expect } from 'bun:test';
-import { RUN_PROJECT_CONFLICT_FLAGS } from './dispatch-guards';
 import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
 import { cliForgeJsonSchemas } from '@archon/forge';
@@ -42,7 +41,7 @@ function templateData(template: string): unknown {
  * name or wording that also appears in the entry's `spec` or Commands-block
  * description would otherwise keep the test green with the entry's
  * `scopedFlags` deleted, which is the fake guard #3153 recorded for
- * `workflow reset-sessions` and `isolation cleanup --merged`. Deleting a
+ * `isolation cleanup --merged`. Deleting a
  * `scopedFlags` entry drops its line from this slice; deleting the whole block
  * suppresses the section and fails the marker assertion below.
  */
@@ -174,7 +173,9 @@ describe('help shows only flags the command accepts', () => {
       expect([...optionBlocks(argv, selector).values()], argv.join(' ')).toEqual([accepted]);
       // Bare, each mode is its own block: the command mode first, then the operation.
       const overview = optionBlocks(argv);
-      if (title === undefined) expect([...overview.values()]).toEqual([accepted]);
+      // An operation no flag selects is its command's default mode: its block is `Options:`,
+      // beside the blocks of any mode-flag operations on the same command.
+      if (title === undefined) expect(overview.get('Options:'), argv.join(' ')).toEqual(accepted);
       else {
         expect(overview.get(title), argv.join(' ')).toEqual(accepted);
         const commandMode = acceptedOf(argv, {});
@@ -226,26 +227,27 @@ describe('help shows only flags the command accepts', () => {
   });
 });
 
-it('keeps run source and isolation flags consistent with the parser', () => {
-  const options = scopedHelpOptions(['workflow', 'run']).split('\n');
-  for (const name of [
-    'project',
-    'workflow-source',
-    'no-worktree',
-    'folder',
-    'container',
-  ] as const) {
-    const parserOption = cliArgOptions[name];
-    expect(parserOption).toBeDefined();
-    const lines = options.filter(line => line.trimStart().startsWith(`--${name} `));
-    expect(lines).toHaveLength(1);
-    const spec = lines[0]?.trimStart().split(/ {2,}/)[0];
-    if (parserOption?.type === 'string') {
-      expect(spec).toMatch(new RegExp(`^--${name} <[^>]+>$`));
-    } else {
-      expect(spec).toBe(`--${name}`);
-    }
-  }
+it('shows workflow run as the runStart operation, with its file and follow flags', () => {
+  const options = scopedHelpOptions(['workflow', 'run']);
+  for (const flag of [
+    '--workflow <name>',
+    '--project <project>',
+    '--input <name=value>',
+    '--input-file <name=path>',
+    '--config <path>',
+    '--no-follow',
+    '--no-queue',
+  ])
+    expect(options).toContain(flag);
+  for (const removed of ['--dry-run', '--detach', '--folder', '--workflow-source', '--no-wait'])
+    expect(options).not.toContain(removed);
+});
+
+it('shows the dry run and the local-source start as their own commands', () => {
+  expect(scopedHelpOptions(['workflow', 'dry-run'])).toContain('--stubs <path>');
+  const tryOptions = scopedHelpOptions(['workflow', 'try']);
+  expect(tryOptions).toContain('--source <dir>');
+  expect(tryOptions).toContain('--workflow <name>');
 });
 
 describe('help spec spacing', () => {
@@ -280,7 +282,7 @@ describe('CLI help output', () => {
 
   it('lists session reset and event emission globally and in workflow help', () => {
     for (const output of [help, renderHelp('workflow')]) {
-      expect(output).toContain('workflow reset-sessions <workflow-name>');
+      expect(output).toContain('workflow reset-sessions --workflow <name>');
       expect(output).toContain('workflow event emit');
     }
   });
@@ -293,8 +295,7 @@ describe('CLI help output', () => {
     expect(global).not.toBe(scoped);
     expect(global).toContain('--cwd <path>');
     expect(scoped).not.toContain('--cwd <path>');
-    expect(scoped).toContain('--workflow-source');
-    expect(scoped).toContain('--dry-run');
+    expect(scoped).toContain('--no-follow');
   });
 
   it('documents --container in workflow run options', () => {
@@ -308,7 +309,7 @@ describe('CLI help output', () => {
     const scoped = renderHelp('workflow', 'logs');
     expect(scoped).toContain('--follow');
     expect(scoped).toContain('--format <jsonl|text>');
-    expect(scoped).not.toContain('--dry-run');
+    expect(scoped).not.toContain('--stubs');
   });
 
   for (const sub of ['cleanup', 'reset-sessions', 'event']) {
@@ -685,13 +686,26 @@ Commands:
   home backup-schedule install|remove|status
                              Manage the OS timer that backs up the install to a directory and keeps its newest backups there
   tracker sync               Bring every tracked project's item tracker up to date in one pass (no server needed)
-  tracker release <project>  Let go of a project's tracker pass held by a process this host cannot prove gone
+  tracker release --project <key> [--data-file <path|->] [--json]
+                             Let go of a project's tracker pass held by a process this host cannot prove gone
   forge resolve              Resolve an explicit remote through optional forge plugins
   forge checks               Observe checks for an explicit qualified pull request
   user <list|role|link>      List users, link identities and manage roles as the operator
+  operator-token create --name <name> [--data-file <path|->] [--json]
+                             Create a named operator token for HTTP and MCP callers; it is shown only once
+  operator-token list [--data-file <path|->] [--json]
+                             List the live operator tokens by id and name
+  operator-token revoke --id <id> [--data-file <path|->] [--json]
+                             Revoke an operator token; its next request is refused
   project list               List registered projects (id, kind, name, key, path)
-  project add [path]         Register a project (this checkout, or path) before its first run; --folder for a non-git directory
   project config <id|name>   Show a project's merged config with secrets removed (env key names only)
+  project add [--url <url>] [--path <path>] [--folder] [--base-branch <name>] [--name <name>] [--data-file <path|->] [--json]
+                             Register a project before its first run: clone --url, or register --path in place
+                             (--folder for a directory to run in place, with or without git)
+  project rename --project <id|name> --name <name> [--data-file <path|->] [--json]
+                             Rename a project; refused when another project has the name
+  project move --project <id|name> --path <path> [--data-file <path|->] [--json]
+                             Move a project to another checkout path; refused on a held checkout or a storage move
   project set --project <id|name> [--base-branch <name>] [--clear-base-branch] [--data-file <path|->] [--json]
                              Set a project's base branch (--base-branch), or follow the remote default (--clear-base-branch)
   project remove --project <id|name> [--force] [--data-file <path|->] [--json]
@@ -703,16 +717,23 @@ Commands:
   hold allow --project <id|name|key> [--item <key>] [--reason <text>] [--data-file <path|->] [--as <name>] [--json]
                              Allow a project, or an --item in it, through every broader hold that keeps it,
                              then drain, so what that opens starts
-  hold withdraw [--project <id|name|key>] [--item <key>] [--data-file <path|->] [--json]
+  hold withdraw [--project <id|name|key>] [--item <key>] [--set-id <id>] [--data-file <path|->] [--json]
                              Withdraw the hold, or the allows, on the install, a --project or an --item in it,
                              then drain, so what it kept starts
   hold list [--data-file <path|->] [--json]
                              List every hold and every allow through one
+  credential use --vendor <vendor> [--name <name>] [--project <id|name|key>] [--clear] [--data-file <path|->] [--json]
+                             Set (--name) or --clear the AI credential the install, or a --project, spends for a --vendor
+  credential list [--data-file <path|->] [--json]
+                             List stored AI credentials, never a value, and every default
   capacity list [--resource <name>] [--data-file <path|->] [--json]
                              Show each resource's limit and its source, holders and queue (--resource <name> for one)
   capacity set --resource <name> --limit <n> [--data-file <path|->] [--json]
                              Set how many runs a resource admits at once in the install config, then drain, so queued
                              starts that now fit start; lowering it ends no running run
+  capacity release --attempt <attempt-id> [--data-file <path|->] [--json]
+                             Release a provider attempt that ai capacity lists, once you have verified its owner
+                             process is gone
   pack graph <pack>          Show a pack's stages, their outcomes and the run-ended arrows between them,
                              each active in this install or declared and inactive (--json for the read)
   pack bindings <pack>       Write a pack's recommended trigger bindings as files for one repository;
@@ -722,8 +743,18 @@ Commands:
   workflow list [name] [--full] [--json]
                              List compact workflow descriptions
                              Use <name> --full for one exact description
-  workflow run <name> [msg]  Run a workflow with optional message
-                             To start a stopped run again from its record, use 'workflow restart'
+  workflow run --workflow <name> --project <project> [--item <key>] [--message <text>] [--input <name=value>]... [--input-file <name=path>]... [--config <path>] [--model <tier|@alias=model>]... [--config-from-run <run-id>] [--branch <name>] [--from <ref>] [--base <branch>] [--no-worktree] [--container] [--adopt <run-id>] [--supersedes <run-id>] [--conversation <id>] [--no-follow] [--no-queue] [--data-file <path|->] [--json]
+                             Start a run as the console, the API and chat do: recorded for this install's host,
+                             which admits, queues or refuses it, then follow its output to its end and exit with
+                             its result (0 completed, 1 failed or cancelled; 0 when it waits for an operator).
+                             Ctrl-C stops following and leaves the run running; 'workflow cancel' cancels it.
+                             A refusal exits 2. --json does not follow: it prints the start once it is admitted or
+                             queued, as --no-follow does, or { ok: false, refusal: { code, message } }
+  workflow dry-run <name>    Trace a workflow's DAG through the simulator from this directory's workflows,
+                             without creating a run or contacting a provider
+  workflow try --workflow <name> --project <project> [--source <dir>]
+                             Start a run, as 'workflow run' does, of a workflow read from a local checkout as it is
+                             (<dir>/.archon/workflows, default: the current directory) instead of the project's
   workflow status            Show running/paused workflows for this project
   workflow runs              List recent runs (all statuses) for this project
   workflow get <run-id>      Show detail for a single run (any status)
@@ -761,17 +792,40 @@ Commands:
                              Mark a run cancelled, stopping a live owner first, and release its worktrees
                              With --item: the item's pending, running or paused run; refuses when several are
                              A refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }
-  workflow end-turn <run-id> Record a request to end stalled tools or reported work
+  workflow cleanup [--days <n>] [--yes] [--data-file <path|->] [--json]
+                             List ended runs started more than n days ago (default: 7), and state revisions older than that;
+                             with --yes, delete them with their artifacts, logs and frozen sources
+                             A refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }
+  workflow cleanup --orphans [--yes] [--data-file <path|->] [--json]
+                             List the files of runs this store has no row for; with --yes, remove them
+                             Refuses to remove while this home also holds another store history
+  workflow cleanup --retention [--yes] [--data-file <path|->] [--json]
+                             List the files and streamed provider events of runs that ended more than retention.days
+                             ago; with --yes, remove them, keeping their rows and every other event
+  workflow end-turn [--run <run-id>] [--project <project>] [--item <key>] [--data-file <path|->] [--json]
+                             Record a request to end a running run's stalled turns, discarding their unfinished work;
+                             the run keeps running, and its owner ends a stall still observed at its next check
+                             With --item: the item's running run with a stalled turn
+                             --data-file may add stalls: the ones you saw; refused if they changed since
+                             A refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }
   workflow answer --ref <ref> [--choose <id>]... [--recommended] [--text <text>] [--data-file <path|->] [--as <name>] [--json]
                              Answer a paused attention wait, or an ask, by its ref
   workflow withdraw --ref <ref> [--data-file <path|->] [--as <name>] [--json]
                              Withdraw an ask, or the open waits (wait:<run-id>), a completed run left;
                              it closes unanswered
+  workflow claim --ref <ref> [--minutes <minutes>] [--data-file <path|->] [--as <name>] [--json]
+                             Claim a pause or ask by its ref before working it: another operator's answer is refused
+                             (claim_held) until the lease ends (--minutes, default 15, at most 120) or you release it.
+                             Claiming again renews it; --as names who holds it
+  workflow release --ref <ref> [--data-file <path|->] [--as <name>] [--json]
+                             Release your claim on a pause or ask by its ref, so another operator can claim it
   workflow label --ref <ref> [--set <k=v>]... [--unset <k>]... [--data-file <path|->] [--json]
                              Set or remove labels on the attention wait a ref names; only a paused run's
                              wait: attention takes labels
-  workflow reset-sessions <workflow-name>
-                             Delete persisted sessions for a workflow (omits --scope only with --yes; [--node <id>] [--json])
+  workflow reset-sessions --workflow <name> [--scope <key>] [--all-scopes] [--node <id>] [--data-file <path|->] [--json]
+                             Delete a workflow's persisted per-node sessions, so its nodes start fresh: in one scope
+                             (--scope), or in every scope (--all-scopes); --node narrows it to one node
+                             A refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }
   ruling record --project <id|name|key> --item <key> --text <text> [--data-file <path|->] [--as <name>] [--json]
                              Record a ruling on an item: a decision made without a question. Every later read of the
                              item shows it with the answers; lists the starts already waiting on the item that will run
@@ -784,7 +838,7 @@ Commands:
   item end --project <id|name|key> --item <key> --reason <text> [--data-file <path|->] [--as <name>] [--json]
                              End an item: nothing more will happen on it. Its stop, and the refused starts on it now,
                              leave attention and reads show who ended it and why; a new step, start or resume opens it again.
-                             Refused while anything on the item is active or waiting, naming it; needs --as. Admin only
+                             Refused while anything on the item is active or waiting, naming it; --as records who ends it. Admin only
                              A refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }
   link record --project <id|name|key> --item <key> --kind <depends_on|part_of|duplicate_of> --to <key> [--data-file <path|->] [--as <name>] [--json]
                              Record a link from one item to another of the same project: depends_on, part_of or
@@ -798,7 +852,7 @@ Commands:
   workflow result <run-id> --project-of <run-id>
                              A run's returned result and outcome, read only in the project of the run
                              --project-of names (archon:script runResult())
-  item merge-record --project <id|name|key> --item <key> --change <ref> --at <ISO time> [--commit <sha>] [--data-file <path|->] [--json]
+  item merge-record --project <id|name|key> --item <key> --change <ref> --at <ISO time> [--commit <sha>] [--branch <name>] [--data-file <path|->] [--json]
                              Record that an item's change merged, as the forge reported it. Recorded once: a second
                              report keeps the first; never creates the item. Admin only
                              A refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }
@@ -853,9 +907,10 @@ Commands:
                              Remove eligible worktrees inactive for n+ days, and containers created n+ days ago
   isolation cleanup --merged [--include-closed] [--release-gone] [--data-file <path|->] [--json]
                              Remove merged worktrees, and ended runs' worktrees whose commits are all on the remote
+  isolation complete --branch <name> [--force] [--data-file <path|->] [--json]
+                             Remove a branch's worktree and local branch; keep its remote branch
   isolation cleanup schedule install|remove|status
                              Manage the OS timer that runs the merged cleanup
-  complete <branch> [...]    Remove worktree and local branch; retain remote branch
   serve                      Start the web UI server (binary installs download server and UI on first run)
   skill add [path]           Add archon-cli into .claude/skills and .agents/skills
   provider add <id...>       Add maintained providers matching this Archon release (connects your agent CLI or SDK)
@@ -869,10 +924,9 @@ Commands:
   update                     Update a source, quick-installer or Homebrew install: hold new starts, wait for live runs,
                              back up, move to the new code, check, and withdraw only the hold it set; Docker is told what to run
   auth github                Connect your GitHub identity via device flow (multi-user installs)
-  ai key set <provider>      Connect an AI provider API key (multi-user installs; key read from prompt/stdin)
-  ai login <provider>        Connect a Claude, ChatGPT/Codex, or Copilot subscription
-  ai list                    List your connected AI provider keys
-  ai logout <provider>       Disconnect an AI provider key
+  ai key set <vendor> --name <n> Store a named AI API key for the install (key read from prompt/stdin)
+  ai login <vendor> --name <n> Store a named Claude, ChatGPT/Codex, or Copilot subscription [--token: import a Claude setup token]
+  ai logout <vendor> --name <n> Remove a stored AI credential
   ai tier set <t> <p> <m>    Set a model tier (small/medium/large) → provider/model [--effort <e>] [--scope user|install]
   ai tier list [--json]      Show configured tiers (install + yours) vs built-in defaults
   ai tier unset <tier>       Unset a tier override (built-ins: claude/codex only) [--scope user|install]
@@ -880,7 +934,6 @@ Commands:
   ai alias list [--json]     Show configured @custom aliases (install + yours)
   ai alias unset <@name>     Remove a @custom alias [--scope user|install]
   ai capacity [--json]       Show provider attempts holding concurrency.providers capacity
-  ai capacity release <id>   Release a held attempt whose owner process you verified is gone
   ai default <p> [<model>]   Set the default assistant (+ chat model) [--scope user|install]
                              A --scope user default covers chat and, for claude and codex, the tiers nobody has set, unless --config sets an assistant.
                              A workflow node uses the install or repo default when it, its workflow and --config give no provider.
@@ -896,38 +949,20 @@ Options:
   --chat-project-id <id>     Confine chat workflow commands to a registered project ID; refused by the operator
                              operations (attention --ref, answer --ref, withdraw, label, signal, cancel, pause, resume), whose scope is their input
   --cwd <path>               Override working directory (default: current directory)
-  --project <id|name>        Bind to a registered repository (see project list). Definitions come from the base branch
-                             with --cwd's uncommitted changes on top; isolated execution uses the registered checkout.
-                             Use --no-worktree to execute in --cwd.
-                             Cannot combine with ${RUN_PROJECT_CONFLICT_FLAGS.map(flag => `--${flag}`).join(', ')}.
-  --branch, -b <name>        Create worktree for branch (or reuse existing)
-  --from, --from-branch <name> Create new branch from specific start point
   --base-branch <name>       Initial repository registration, or 'project set' on a registered project; omit at registration
-                             to follow the remote default. Use --base for a run override.
-  --base <branch>            Per-dispatch base override for epic slices (worktree cut-from + PR target)
-  --workflow-source <path>   Read the workflow, its commands and scripts from this checkout root as it is
-                             (<path>/.archon/workflows), instead of the base branch with --cwd's uncommitted changes on top
-                             (--cwd stays the workspace the run acts on)
-  --no-worktree              Run on branch directly without worktree isolation
-  --folder                   Register the target directory (the project add path, else the current directory), with or without git, as a folder project; workflow run runs in place
-  --container                Run a folder project in container isolation
+                             to follow the remote default. Use --base for a run's override.
+  --folder                   Register the directory (for project add, its --path), with or without git, as a folder project
   --input <name>=<value>     Supply a declared workflow input; for 'trigger fire': set one event input as text; repeat per input
   --input-file <name>=<path> Supply a declared workflow input from a file's contents; repeat per input
   --model <name>=<spec>      Rebind small/medium/large or @alias for one run; repeat per binding
-  --config <path>            Load a sparse YAML config layer for a fresh run; on an item, it becomes the item's
-  --config-from-run <run-id> Start a fresh run with the run config another run was started with
-  --adopt <run-id>           Start a new run adopting a terminal run's worktree/branch + artifacts ($ADOPTED_RUN_DIR)
-  --supersedes <run-id>      Record this fresh run as replacing the prior run's open item, with no lane inheritance;
-                             when it names the same workflow, the prior run's recorded inputs, each --input replacing the one it names.
-                             To start a run again from its record alone, use 'workflow restart'
-  --dry-run                  Simulate workflow DAG control flow without creating a run or contacting a provider
-  --stubs <path>             YAML node-output map for --dry-run
+  --config <path>            Load a sparse YAML config layer for the dry run
+  --stubs <path>             YAML node-output map for the dry run
   --stubs-init <path>        Write a dry-run stub scaffold and exit; omits child workflows.
                              Reached child workflows need authored stubs unless fan-out items resolve to [].
-  --default-stubs            Fill missing reached AI, bash, and script nodes with validated placeholders during --dry-run.
+  --default-stubs            Fill missing reached AI, bash, and script nodes with validated placeholders during the dry run.
                              With --exec-code, unstubbed bash/script nodes execute locally instead. Explicit stubs suppress bodies, not probes.
                              Reached child workflows need authored stubs unless fan-out items resolve to [].
-  --exec-code                Execute trusted unstubbed bash/script bodies and loop until_bash probes locally during --dry-run, even with --default-stubs.
+  --exec-code                Execute trusted unstubbed bash/script bodies and loop until_bash probes locally during the dry run, even with --default-stubs.
                              Explicit stubs suppress bodies, not probes; default is no code execution.
   --providers <ids>          Add comma-separated maintained providers, skipping the setup provider question
   --spawn                    Open setup wizard in a new terminal window (for setup command)
@@ -936,15 +971,11 @@ Options:
   --json                     Output machine-readable JSON (list/status/get/artifacts/wait/attention/runs/answer/cancel/pause/abandon/resume, project list/add/config)
   --events                   For verbose JSON status/get: output raw event rows instead of node summaries
   --as <name>                For 'workflow answer': the name the answerer declares for itself,
-                             recorded with an attention wait's answer as a claim (never checked)
-  --detach                   Run 'workflow run' in a detached background child
-  --no-wait                  For 'workflow run': refuse instead of waiting, naming the holding run when another run
-                             holds the checkout or another run of the workflow on the same --item is not terminal,
-                             the resource when the workflow's resource is full, or the holds that keep the start
+                             recorded with an attention wait's answer as said (never checked)
   --lost                     For 'workflow status': show only active runs reported unreachable: their recorded owner on this host does not answer
   --all                      For 'workflow status/runs': list across all projects (ignore cwd scope)
   --status <status>          For 'workflow runs': filter to one status (running, completed, failed, ...)
-  --item <key>               The item a 'workflow run' or 'trigger fire' start belongs to; for 'workflow runs': read the item's runs, open questions and answers; for 'workflow wait': the item whose runs to wait on
+  --item <key>               The item a 'trigger fire' start belongs to; for 'workflow runs': read the item's runs, open questions and answers; for 'workflow wait': the item whose runs to wait on
   --no-item                  For 'trigger fire': start the run on no item instead of inheriting the firing run's item
   --priority                 For 'trigger fire': give the start's item priority once, when the fire is accepted
   --open                     For 'workflow runs': the open-work inbox — failed runs nothing has adopted or superseded; items whose end holds are left out
@@ -953,29 +984,24 @@ Options:
   --follow                   For 'workflow logs': stream appended rows until the run ends
   --format <jsonl|text>      For 'workflow logs': jsonl (default) prints the exact transcript;
                              text renders it as progress lines for a human
-  --conversation-id <id>     Correlation id for the run's messages. It creates no
-                             conversation and no persist_session scope
   --port <port>              Override server port for 'serve' (default: 3090)
   --download-only            Download server and web UI without starting the server
   --no-wake                  For 'serve': continue no paused runs and record no waker pass; another waker continues them
   --force                    For 'setup': overwrite existing values instead of merging
-                             For 'complete': remove even when safety checks block it
 
 Examples:
   archon chat "What does the orchestrator do?"
   archon workflow list
-  archon workflow run archon-investigate "Why does login fail?"
-  archon workflow run archon-plan --cwd /path/to/repo "Add dark mode"
-  archon workflow run archon-implement --branch feature-auth "Implement auth"
-  archon workflow run archon-implement --no-worktree "Fix the typo in the README"
-  archon workflow run archon-investigate --folder "Explain how the repos under this root fit together"
-  archon workflow run archon-investigate --detach "Investigate the flaky test"
-  archon workflow run archon-investigate --dry-run --stubs ./stubs.yaml --json
+  archon workflow run --workflow archon-investigate --project my-app --message "Why does login fail?"
+  archon workflow run --workflow archon-implement --project my-app --branch feature-auth --message "Implement auth"
+  archon workflow run --workflow archon-investigate --project my-app --no-follow --json
+  archon workflow dry-run archon-investigate --stubs ./stubs.yaml --json
+  archon workflow try --workflow my-draft --project my-app --source ../my-app-draft
   archon workflow runs --json
   archon workflow get <run-id> --json
   archon workflow artifacts <run-id> plan.md
   archon project list --json
-  archon project add --json
+  archon project add --path . --json
   archon project config <id|name> --json
   archon project set --project <id|name> --clear-base-branch
   archon project remove --project <id|name> --json
@@ -988,7 +1014,7 @@ Examples:
   archon workflow cancel --run <run-id>
   archon workflow cancel --project my-app --item issue-42
   archon workflow runs --open
-  archon workflow run archon-review --adopt <run-id> "Review the changes"
+  archon workflow run --workflow archon-review --project my-app --adopt <run-id> --message "Review the changes"
   archon forge <operation> --help    # that operation's request fields and an example
   archon skill add
   archon skill add /path/to/project
@@ -1033,13 +1059,6 @@ Examples:
   it('does not promise a prompt in workflow reset-sessions --help', () => {
     expect(scopedHelpOptions(['workflow', 'reset-sessions'])).not.toContain('prompt');
   });
-});
-
-it('workflow run help distinguishes initial registration from the dispatch override', () => {
-  const text = scopedHelpOptions(['workflow', 'run']);
-  expect(text).toContain('--base-branch <name>');
-  expect(text).toContain('Initial repository registration');
-  expect(text).toContain('--base <branch>');
 });
 
 it('provider and plugin add help exposes the supported commands and plugin example', () => {

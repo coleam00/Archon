@@ -7,6 +7,7 @@ import { mkdtemp } from 'fs/promises';
 import { trackTempRoots } from '@archon/paths/test-utils';
 import { LEGACY_VENDOR_ALIASES } from '@archon/providers/credential-catalog';
 import { getSchemaSQL } from '../bundled-schema';
+import { ADOPT_USER_PROVIDER_KEYS_SQL } from '../credential-adoption';
 import { runEventsSql } from '../run-events-sql';
 import { metricRecordsSql } from '../workflow-metrics';
 import { queuedItemStartsSql, skippedItemStartsSql } from '../resource-starts';
@@ -247,6 +248,9 @@ describe('provider-key vendor-id migration (#1955)', () => {
             expect(start).toBeGreaterThan(-1);
             expect(end).toBeGreaterThan(start);
             raw.exec(sql.slice(start, end));
+            // The bundled schema adopts the renamed rows as named credentials later in the
+            // same file; credential-adoption.test.ts covers that SQL.
+            raw.exec(ADOPT_USER_PROVIDER_KEYS_SQL);
           }
         };
         await apply();

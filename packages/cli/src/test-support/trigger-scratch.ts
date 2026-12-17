@@ -22,7 +22,8 @@ import { requestDetachedRunStop } from '@archon/core/services/run-owner-stop';
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
 import { HeadlessPlatform } from '@archon/core/workflows/headless-platform';
 import { startAdmittedResourceStart } from '@archon/core/workflows/resource-start-host';
-import { spawnAdmitted, triggerCommand } from '../commands/trigger';
+import { triggerCommand } from '../commands/trigger';
+import { spawnAdmitted } from '../utils/spawn-admitted';
 import { captureWorkflowCommand } from './command';
 
 /** Scratch roots the current test made; removed after it. */
@@ -176,7 +177,11 @@ export async function execute(
     host,
     hostId,
     requestId,
-    createPlatform: () => new HeadlessPlatform(),
+    createDelivery: async (run, conversationId) => ({
+      platform: new HeadlessPlatform(),
+      conversationId,
+      run,
+    }),
   });
 }
 

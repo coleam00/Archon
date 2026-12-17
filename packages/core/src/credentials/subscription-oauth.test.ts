@@ -2,6 +2,7 @@ import { afterEach, describe, expect, mock, spyOn, test } from 'bun:test';
 
 import {
   authorizationCodeFromPaste,
+  longLivedAccessToken,
   mintOAuthApiKey,
   subscriptionTokenRequest,
   SubscriptionTokenError,
@@ -100,6 +101,16 @@ describe('mintOAuthApiKey', () => {
 
     expect(await mintOAuthApiKey(provider, creds)).toBeNull();
     expect(refreshToken).not.toHaveBeenCalled();
+  });
+
+  test('a setup token mints its own access token and is never refreshed, though it has no expiry', async () => {
+    const { provider, refreshToken } = makeProvider();
+    const creds = longLivedAccessToken('setup-token');
+
+    const result = await mintOAuthApiKey(provider, creds);
+
+    expect(refreshToken).not.toHaveBeenCalled();
+    expect(result).toEqual({ newCredentials: creds, apiKey: 'setup-token' });
   });
 });
 

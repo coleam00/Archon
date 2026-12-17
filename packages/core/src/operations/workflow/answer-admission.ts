@@ -7,6 +7,7 @@ import {
   workflowWaitStepName,
 } from '@archon/workflows/schemas/workflow-run';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
+import { claimText, type AttentionClaim } from '@archon/workflows/schemas/attention-claim';
 import { getLog, type OperationContext } from './context';
 
 /** The pause an answer is meant for: the wait's step and its occurrence. */
@@ -17,7 +18,8 @@ export interface ExpectedPause {
 
 /**
  * Where an answer came from, recorded with it for audit. `via` names the surface the
- * answer arrived through: `cli`, `api`, `chat_tool` (the chat agent's operation tools), or a chat platform's id. Nothing
+ * answer arrived through: `cli`, `api`, `chat_tool` (the chat agent's operation tools), `mcp`
+ * (the server's MCP tools), or a chat platform's id. Nothing
  * routes, restricts or branches on it, and it never names who answered. `expectedPause`
  * refuses an answer meant for an earlier pause of the same run.
  */
@@ -59,6 +61,20 @@ export class StalePauseAnswerError extends Error {
   constructor(message: string) {
     super(message);
     this.name = 'StalePauseAnswerError';
+  }
+}
+
+/**
+ * Another operator holds the pause an answer named (`IAttentionClaimStore`); the store
+ * refused it as it committed. Typed so a surface can report it as `claim_held`.
+ */
+export class ClaimHeldError extends Error {
+  constructor(
+    runId: string,
+    readonly claim: AttentionClaim
+  ) {
+    super(`Run ${runId}'s attention wait is ${claimText(claim)}.`);
+    this.name = 'ClaimHeldError';
   }
 }
 

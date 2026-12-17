@@ -17,16 +17,19 @@ import {
   HOST,
   makeFixture,
   RUN_ENDED,
+  runOf,
 } from '../test-support/run-ended-fixture';
 
 const track = trackTempRoots();
 
 /**
  * Start the `held` workflow by hand; it holds the pool slot until `release` is written.
- * Resolves once it holds it, with the run's own completion.
+ * Resolves once it holds it, with the exit codes of its executor and of every start handed
+ * off after it, in order, once they have all run.
  */
-async function startHeld(fixture: Fixture): Promise<{ ended: Promise<{ exitCode: number }> }> {
-  const ended = fixture.attempt(route.run, ['workflow', 'run', 'held', '--no-worktree']);
+async function startHeld(fixture: Fixture): Promise<{ ended: Promise<number[]> }> {
+  await fixture.cli(route.run, runOf('held'));
+  const ended = fixture.settleOutputs().then(ran => ran.map(({ exitCode }) => exitCode));
   const started = join(fixture.projectRoot, 'held-started');
   for (let waited = 0; waited < 30_000 && !existsSync(started); waited += 25) await Bun.sleep(25);
   expect(existsSync(started)).toBe(true);
@@ -49,11 +52,10 @@ describe('a run end on a trigger host', () => {
     } finally {
       writeFileSync(join(fixture.projectRoot, 'release'), '');
     }
-    expect((await held.ended).exitCode).toBe(0);
-    // The hand run's process serves no host of its own; its end still drains this one.
+    // The hand run's executor serves another host; its end still drains this one, and hands
+    // the start it admits to an executor: the held run's, then the quick one's.
+    expect(await held.ended).toEqual([0, 0]);
     expect(queued()).toEqual([{ status: 'admitted' }]);
-    expect(queuedStarts()).toEqual([{ requestId: expect.any(String), hostId: HOST }]);
-    await fixture.settle();
     expect(readFileSync(join(fixture.projectRoot, 'quick-ran'), 'utf8')).toBe('ran\n');
   });
 
@@ -76,15 +78,14 @@ describe('a run end on a trigger host', () => {
     } finally {
       writeFileSync(join(fixture.projectRoot, 'release'), '');
     }
-    expect((await held.ended).exitCode).toBe(0);
-    expect(queuedStarts()).toEqual([]);
+    // The held run's end hands nothing off.
+    expect(await held.ended).toEqual([0]);
 
     // The slot is free and nothing runs: the hand start is admitted, not refused as full
     // or left behind the other host's start, which keeps its place.
-    const started = await fixture.attempt(route.run, [
-      ...['workflow', 'run', 'quick', '--no-worktree', '--no-wait'],
-    ]);
+    const started = await fixture.attempt(route.run, [...runOf('quick'), '--no-queue']);
     expect(started.exitCode, started.stdout + started.stderr).toBe(0);
+    await fixture.settle();
     expect(readFileSync(join(fixture.projectRoot, 'quick-ran'), 'utf8')).toBe('ran\n');
     expect(queued()).toEqual([{ status: 'queued' }]);
 
@@ -135,9 +136,7 @@ describe('a start limit', () => {
         }
       ).items.filter(item => item.kind === 'stopped');
     const checkByHand = async () => {
-      await fixture.cli(route.run, [
-        ...['workflow', 'run', 'check', '--no-worktree', '--item', 'issue-1'],
-      ]);
+      await fixture.cli(route.run, [...runOf('check'), '--item', 'issue-1']);
       await fixture.settle();
     };
 
@@ -197,9 +196,7 @@ describe('a start limit', () => {
       { limit: { name: 'check-again-limit', starts: 1 } }
     );
     fixture.bind('quick-after-check', again, { workflowName: 'quick' });
-    await fixture.cli(route.run, [
-      ...['workflow', 'run', 'check', '--no-worktree', '--item', 'issue-1'],
-    ]);
+    await fixture.cli(route.run, [...runOf('check'), '--item', 'issue-1']);
     await fixture.settle();
     const checks = fixture
       .rows<{ id: string; workflow_name: string }>(

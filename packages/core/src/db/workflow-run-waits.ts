@@ -10,6 +10,7 @@ import {
   SOURCE_RELEASE_METADATA_KEY,
   workflowWaitContextSchema,
   readWorkflowWaitContext,
+  workflowWaitDue,
   workflowWaitStepName,
   type WorkflowAttentionWaitContext,
   type WorkflowNodeWaitContext,
@@ -35,8 +36,13 @@ import {
   type WorkflowWaitPause,
 } from '@archon/workflows/store';
 import { getDatabase, getDatabaseType, getDialect, pool } from './connection';
-import type { TransactionQuery } from './resource-slots';
+import { nodeFailureReader, type TransactionQuery } from './resource-slots';
+import { readCredentialChoices } from '../credentials/selection';
+import { releasedUsageLimitRuns } from '@archon/workflows/provider-usage-limits';
 import { insertWorkflowEvent } from './workflow-events';
+import { claimBlockingIn } from './attention-claims';
+import { runItemRef } from '@archon/workflows/schemas/run-item-ref';
+import type { AttentionClaim } from '@archon/workflows/schemas/attention-claim';
 import {
   normalizeWorkflowRun,
   parseJsonObject,
@@ -44,6 +50,9 @@ import {
 } from './workflow-run-normalization';
 import { getLog, jsonIntExtract, lockedRunRow, validJson } from './workflow-run-shared';
 import { WorkflowStatusReadError } from './workflow-run-status';
+
+/** A read outside any transaction, in the shape the transaction readers take. */
+const poolQuery: TransactionQuery = (sql, params) => pool.query(sql, params);
 
 /** Replace the engine-owned wait object. */
 function replaceWaitMetadata(paramIndex: number, causeIndex: number): string {
@@ -169,7 +178,9 @@ export function dueWorkflowContinuationsSql(): string {
                AND ${waitKind} IN ('time', 'event', 'quota')
                -- An event wait an older version recorded without a pause id is never continued.
                AND (${waitKind} <> 'event' OR ${metadataText('wait.pauseId')} IS NOT NULL)
-               AND (${signaledAt} IS NOT NULL OR ${resumeAt} <= $1))
+               -- A usage-limit wait before its reset is due once a switch released its limit,
+               -- which the typed filter decides (\`releasedUsageLimitRuns\`).
+               AND (${signaledAt} IS NOT NULL OR ${resumeAt} <= $1 OR ${waitKind} = 'quota'))
           OR (status = 'failed' AND ${scheduledResumeAt} <= $1 AND ${scheduledTriggeredAt} IS NULL)
           OR (${answeredAttention})
           OR (status = 'paused' AND ${metadataText(`${SOURCE_RELEASE_METADATA_KEY}.nodeId`)} IS NOT NULL
@@ -180,9 +191,10 @@ export function dueWorkflowContinuationsSql(): string {
 
 /**
  * Return a bounded set of runs eligible for a resume claim, past runs whose checkout is gone: due time, event and usage-limit
- * waits, due quota resumes an older binary scheduled, answered attention waits, and runs
- * released for an unreadable source. The deadline clause mirrors
- * `pendingWorkflowWaitDeadline` and the answered clause `continuablePause`, which the host re-checks when it builds the claim's cursor.
+ * waits, usage-limit waits a switch of credential default released before their reset, due
+ * quota resumes an older binary scheduled, answered attention waits, and runs released for an
+ * unreadable source. The deadline clause mirrors `pendingWorkflowWaitDeadline` and the
+ * answered clause `continuablePause`, which the host re-checks when it builds the claim's cursor.
  */
 export async function listDueWorkflowContinuations(
   now: Date,
@@ -196,21 +208,14 @@ export async function listDueWorkflowContinuations(
     // Read past malformed candidates so they cannot consume the bounded due slots.
     while (true) {
       const result = await pool.query<WorkflowRunRow>(sql, [now.toISOString(), limit, offset]);
-      for (const row of result.rows) {
-        let run: WorkflowRun;
-        try {
-          run = normalizeWorkflowRun(row);
-        } catch {
-          // One row that does not decode is no candidate, as one whose metadata does not
-          // read; the attention queue's own read reports it. Parser errors can quote stored
-          // data, so only the id is logged.
-          getLog().error({ workflowRunId: row.id }, 'db.workflow_continuation_due_row_unreadable');
-          continue;
-        }
+      const runs = decodeDueCandidates(result.rows);
+      const released = await releasedQuotaWaits(runs, now);
+      for (const run of runs) {
+        const wait = pendingWorkflowWaitDeadline(run);
         if (
           run.status !== 'paused' ||
           readSourceRelease(run.metadata) ||
-          pendingWorkflowWaitDeadline(run) ||
+          (wait !== undefined && (workflowWaitDue(wait, now.getTime()) || released.has(run.id))) ||
           answeredPauseContinuation(run)
         )
           due.push(run);
@@ -223,6 +228,44 @@ export async function listDueWorkflowContinuations(
     getLog().error({ err }, 'db.workflow_continuation_due_list_failed');
     throw new Error(`Failed to list due workflow continuations: ${err.message}`);
   }
+}
+
+/**
+ * The candidate rows that decode. One row that does not is no candidate, as one whose metadata
+ * does not read; the attention queue's own read reports it. Parser errors can quote stored
+ * data, so only the id is logged.
+ */
+function decodeDueCandidates(rows: readonly WorkflowRunRow[]): WorkflowRun[] {
+  return rows.flatMap(row => {
+    try {
+      return [normalizeWorkflowRun(row)];
+    } catch {
+      getLog().error({ workflowRunId: row.id }, 'db.workflow_continuation_due_row_unreadable');
+      return [];
+    }
+  });
+}
+
+/**
+ * The usage-limit waits among `runs` that a switch of credential default released before
+ * their reset (`releasedUsageLimitRuns`). The limits and defaults are read only when a wait
+ * is still before its reset.
+ */
+async function releasedQuotaWaits(
+  runs: readonly WorkflowRun[],
+  now: Date
+): Promise<ReadonlySet<string>> {
+  const early = runs.filter(run => {
+    const wait = pendingWorkflowWaitDeadline(run);
+    return wait !== undefined && !workflowWaitDue(wait, now.getTime());
+  });
+  if (early.length === 0) return new Set();
+  return releasedUsageLimitRuns(
+    early,
+    now.getTime(),
+    nodeFailureReader(poolQuery),
+    await readCredentialChoices(poolQuery)
+  );
 }
 
 export interface WorkflowEventSignalCandidate {
@@ -358,16 +401,19 @@ export async function deferWorkflowContinuation(
 export async function answerAttentionWait(
   id: string,
   write: AttentionAnswerWrite
-): Promise<{ answered: boolean }> {
+): Promise<{ answered: true } | { answered: false; heldBy?: AttentionClaim }> {
   try {
     return await getDatabase().withTransaction(async query => {
       const row = await lockedRunRow(query, id);
       const answered =
         row && answeredAttentionWait({ status: row.status, metadata: row.metadata }, write);
       if (!answered) return { answered: false };
+      const ref = runItemRef(id, write.pauseId);
+      const heldBy = await claimBlockingIn(query, ref, write.answeredBy ?? null);
+      if (heldBy !== undefined) return { answered: false, heldBy };
       await writeWaitContext(query, id, answered);
       await insertWorkflowEvent(query, waitAnsweredEvent(id, answered, write.fromRun));
-      return { answered: true };
+      return { answered: true } as const;
     });
   } catch (error) {
     if (error instanceof WorkflowStatusReadError) throw error;

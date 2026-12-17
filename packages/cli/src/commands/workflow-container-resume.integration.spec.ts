@@ -3,6 +3,7 @@ import { afterEach, expect, mock, spyOn, test } from 'bun:test';
 import { mkdir, mkdtemp, realpath, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { getArchonConfigPath } from '@archon/paths';
 import { trackTempRoots } from '@archon/paths/test-utils';
 import { createFileWorkflowHost } from '@archon/core/workflows/file-host';
 import { VERIFICATION_IMAGE_RECORD_DIR } from '@archon/core/services/cleanup/run-verification-images';
@@ -22,11 +23,13 @@ import { makeTestResolvedWorkflow } from '@archon/workflows/test-utils';
 import { executionClaim } from '@archon/workflows/store';
 import { skipFsyncInThisFile } from '@archon/workflows/file-store/test-utils';
 import { captureCommand } from '../test-support/command';
+import { route, runRoute } from '../test-support/cli-route';
+import { settle } from '../test-support/in-process-executor';
+import * as routeLoader from '../routes/route-loader';
 import { CLIAdapter } from '../adapters/cli-adapter';
-import { workflowRunCommand } from './workflow-run-owned';
+import { executeResumedRun } from './workflow-run-owned';
 import { operatorOperationCommand } from './operator-operations';
 import { continueResumedRun } from './workflow-control';
-import * as preflight from './workflow-run-preflight';
 import * as launch from './workflow-run-launch';
 import { OwnedRunLease } from '../utils/owned-run-lease';
 
@@ -42,17 +45,27 @@ function watch<T extends { mockRestore(): void }>(spy: T): T {
   return spy;
 }
 
+/**
+ * A scratch home on the file store, holding a folder project whose `resume` workflow runs
+ * `first` then `second`. Every container backend call is stubbed, so no Docker is needed.
+ */
 async function fixture(body: (f: Awaited<ReturnType<typeof prepare>>) => Promise<void>) {
   const root = roots(await realpath(await mkdtemp(join(tmpdir(), 'container-resume-'))));
-  const result = await captureCommand({ ARCHON_HOME: join(root, 'home') }, async () => {
+  const home = join(root, 'home');
+  await mkdir(home, { recursive: true });
+  // The CLI's own hosts (a start, its executor) open the store this test's host does.
+  await writeFile(getArchonConfigPath(home), 'store: files\n');
+  const result = await captureCommand({ ARCHON_HOME: home }, async () => {
     setPlatformPolicies(defaultPlatformPolicies);
     await registerHostProviders();
-    await body(await prepare(root));
+    // The CLI registers providers before a route; here they are already registered.
+    watch(spyOn(routeLoader, 'registerProviders')).mockResolvedValue();
+    await body(await prepare(root, home));
   });
   expect(result.status, result.output).toBe(0);
 }
 
-async function prepare(root: string) {
+async function prepare(root: string, home: string) {
   const cwd = join(root, 'folder');
   await mkdir(join(cwd, '.archon/workflows'), { recursive: true });
   // Without the bundled workflows, each command's discovery reads only resume.yaml;
@@ -62,7 +75,8 @@ async function prepare(root: string) {
     join(cwd, '.archon/workflows/resume.yaml'),
     'name: resume\ndescription: resume proof\nnodes:\n  - id: first\n    bash: echo first\n  - id: second\n    depends_on: [first]\n    bash: echo second\n'
   );
-  const host = await createFileWorkflowHost(join(root, 'store'));
+  const storeRoot = join(home, 'store');
+  const host = await createFileWorkflowHost(storeRoot);
   const codebase = await host.records.codebases.createCodebase({
     name: 'folder',
     default_cwd: cwd,
@@ -172,10 +186,14 @@ async function prepare(root: string) {
     return candidate;
   }
   /**
-   * Launch a fresh container run whose overlay holds a change, so it runs both nodes and
-   * stops at the engine-raised write-back wait. Returns the run and the wait's occurrence.
+   * Start a container run of the folder project (`workflow run --container --no-follow`,
+   * executed by the in-process executor) whose overlay holds a change, so it runs both nodes
+   * and stops at the engine-raised write-back wait. Returns the run and the wait's occurrence.
    */
   async function launchToWriteBack() {
+    // The start refuses a container lane this host cannot run; the backend is stubbed, so
+    // the daemon probe answers as a reachable Docker with the runner image would.
+    watch(spyOn(isolation, 'dockerPreflight')).mockResolvedValue();
     watch(spyOn(ContainerBackend.prototype, 'prepare')).mockResolvedValue({
       cwd,
       execContext: { kind: 'container', containerId: 'restarted' },
@@ -194,11 +212,22 @@ async function prepare(root: string) {
         truncated: false,
       },
     });
-    await workflowRunCommand(host, cwd, 'resume', '', {
-      folder: true,
-      container: true,
-      quiet: true,
-    });
+    // A suite run inside a workflow node inherits its run identity; no command here may act
+    // as that node. A runner may have no USER to name the operator by.
+    const env = {
+      WORKFLOW_ID: '',
+      ARCHON_NODE_EXECUTION: '',
+      ARCHON_TRIGGER_HOST: '',
+      ARCHON_HOME: home,
+      ARCHON_USER_ID: 'container-resume',
+    };
+    const started = await runRoute(env, cwd, route.run, [
+      ...['workflow', 'run', '--workflow', 'resume', '--project', 'folder'],
+      ...['--container', '--no-follow'],
+    ]);
+    if (started.exitCode !== 0) throw new Error(started.stderr);
+    for (const ran of await settle(env, cwd))
+      if (ran.exitCode !== 0) throw new Error(ran.stdout + ran.stderr);
     const [listed] = (await store.listWorkflowRuns()).runs;
     const run = listed && (await store.getWorkflowRun(listed.id));
     if (!run) throw new Error('The launch recorded no run');
@@ -208,20 +237,16 @@ async function prepare(root: string) {
     return { run, wait: { ...wait, pauseId: wait.pauseId } };
   }
   /** A second host on the same store: what a restarted server or CLI process opens. */
-  const restarted = () => createFileWorkflowHost(join(root, 'store'));
+  const restarted = () => createFileWorkflowHost(storeRoot);
   const accepted = mock((_runId: string) => {});
+  /** The resume executor, as `continueResumedRun` calls it, on a paused candidate. */
   const command = (run: WorkflowRun) =>
-    workflowRunCommand(
+    executeResumedRun(
       host,
       cwd,
       'resume',
       '',
-      {
-        resume: true,
-        continuationRun: run,
-        folder: true,
-        quiet: true,
-      },
+      { continuationRun: run, codebaseId: codebase.id, quiet: true },
       accepted
     );
   return {
@@ -902,50 +927,6 @@ test.each(['execContext', 'container', 'both'] as const)(
     });
   }
 );
-
-for (const [index, stage] of (
-  ['notice', 'announcement', 'subscription', 'lease'] as const
-).entries()) {
-  test.each([alternatingSignal(index)])(
-    `fresh container cleanup during ${stage} on %s`,
-    async signal => {
-      await fixture(async f => {
-        watch(spyOn(ContainerBackend.prototype, 'prepare')).mockResolvedValue({
-          cwd: f.cwd,
-          execContext: { kind: 'container', containerId: 'restarted' },
-          envId: f.envId,
-          overlayMode: 'native',
-        });
-        const baseline = process.listeners(signal);
-        const exited = Promise.withResolvers<void>();
-        watch(spyOn(process, 'exit')).mockImplementation((() => exited.resolve()) as never);
-        let interrupted = false;
-        const interrupt = async () => {
-          const handlers = process.listeners(signal).filter(handler => !baseline.includes(handler));
-          expect(handlers).toHaveLength(1);
-          handlers[0]?.(signal);
-          await exited.promise;
-          expect(f.destroy).toHaveBeenCalledWith(f.envId);
-          interrupted = true;
-        };
-        if (stage === 'notice')
-          watch(spyOn(preflight, 'maybePrintTierNotice')).mockImplementation(interrupt);
-        if (stage === 'announcement')
-          watch(spyOn(CLIAdapter.prototype, 'sendMessage')).mockImplementationOnce(interrupt);
-        if (stage === 'subscription')
-          watch(spyOn(f.host.engine, 'subscribe')).mockImplementationOnce(async () => {
-            await interrupt();
-            return { close: async () => undefined };
-          });
-        if (stage === 'lease')
-          watch(spyOn(OwnedRunLease.prototype, 'start')).mockImplementationOnce(interrupt);
-        await workflowRunCommand(f.host, f.cwd, 'resume', '', { folder: true, container: true });
-        expect(interrupted).toBe(true);
-        expect(process.listeners(signal)).toEqual(baseline);
-      });
-    }
-  );
-}
 
 test('resumed backend owns both executor and foreground image release', async () => {
   await fixture(async f => {

@@ -99,7 +99,7 @@ describe('refusals before any side effect', () => {
   });
 
   // The guard keys on "is this a fresh dispatch", not on who wrote the row: a row
-  // pre-created by a launching process (#2872, `--detach`) is still a fresh dispatch.
+  // pre-created by admission before its executor starts (#2872) is still a fresh dispatch.
   it.each([
     ['a fresh run', {}],
     [

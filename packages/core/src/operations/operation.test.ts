@@ -11,6 +11,7 @@ import {
   invokeOperation,
   operationOver,
   refusalSet,
+  surfaceUnsupportedRefusalSchema,
   type OperationPermission,
 } from './operation';
 import { UserLookupFailedError, type RunActor } from './run-authorization';
@@ -238,4 +239,51 @@ test('an admin entry checks its caller before it reads the input, and run never 
   // The operator is let through with no role read.
   expect(roles).toEqual(['member', 'admin']);
   expect(ran).toEqual(['v', 'v']);
+});
+
+test('an entry that answers with a secret is refused on a model surface before its input is read', async () => {
+  const ran: string[] = [];
+  const result = z.object({ value: z.string() });
+  const run = async (_deps: object, { value }: { value: string }) => {
+    ran.push(value);
+    return { ok: true as const, result: { value } };
+  };
+  const secretRefusals = refusalSet({
+    name: 'Secret',
+    schema: z.discriminatedUnion('code', [
+      surfaceUnsupportedRefusalSchema,
+      inputInvalidRefusalSchema,
+    ]),
+    kinds: { surface_unsupported: 'invalid', input_invalid: 'invalid' },
+    described: { invalid: 'The input does not fit, or a model surface asked' },
+  });
+  const secret = operation(
+    { ...declaration('secret'), answersWithSecret: true },
+    { input, result, refusals: { set: secretRefusals, codes: [] }, run }
+  );
+  const leaky = operation(
+    { ...declaration('leaky'), answersWithSecret: true },
+    // @ts-expect-error an entry that answers with a secret needs surface_unsupported in its set.
+    { input, result, refusals: { set: echoRefusals, codes: [] }, run }
+  );
+  expect(leaky.name).toBe('leaky');
+
+  // An input the schema would refuse is refused for the surface: nothing was parsed.
+  for (const via of ['chat_tool', 'mcp'] as const)
+    expect(await invokeOperation(secret, {}, { stray: 1 }, { kind: 'operator' }, via)).toEqual({
+      ok: false,
+      refusal: {
+        code: 'surface_unsupported',
+        message:
+          "secret answers with a secret that would stay in a model's transcript; run it on the CLI or over HTTP (on the CLI: `archon test echo`).",
+      },
+    });
+  expect(ran).toEqual([]);
+
+  for (const via of ['cli', 'http'] as const)
+    expect(await invokeOperation(secret, {}, { value: via }, { kind: 'operator' }, via)).toEqual({
+      ok: true,
+      result: { value: via },
+    });
+  expect(ran).toEqual(['cli', 'http']);
 });

@@ -12,6 +12,7 @@ import { trackTempRoots } from '@archon/paths/test-utils';
 import {
   answerElsewhere,
   answerTheAsk,
+  boundReceipts,
   makeFixture,
   metadata,
   runs,
@@ -37,10 +38,7 @@ describe('a stage on the checkout the asking run left, once that checkout is gon
     fixture.git('worktree', 'remove', '--force', worktree);
 
     await answerTheAsk(fixture);
-    const receipts = JSON.parse((await fixture.cli(route.trigger, ['trigger', 'list'])).stdout) as {
-      outcome: string;
-      reason: string | null;
-    }[];
+    const receipts = await boundReceipts(fixture);
     expect(receipts).toHaveLength(1);
     expect(receipts[0]?.outcome).toBe('unmatched');
     expect(receipts[0]?.reason).toContain(`Checkout: the worktree at '${worktree}'`);
@@ -89,10 +87,7 @@ describe('a stage on the checkout the asking run left, once that checkout is gon
     fixture.git('worktree', 'remove', '--force', build?.working_path ?? '');
 
     await answerTheAsk(fixture);
-    const receipts = JSON.parse((await fixture.cli(route.trigger, ['trigger', 'list'])).stdout) as {
-      outcome: string;
-      reason: string | null;
-    }[];
+    const receipts = await boundReceipts(fixture);
     expect(receipts.find(receipt => receipt.outcome === 'unmatched')?.reason).toContain(
       `the worktree at '${build?.working_path}'`
     );
@@ -109,19 +104,21 @@ describe('a stage on the checkout the asking run left, once that checkout is gon
     await startBuild(fixture);
     const [build] = await settledRuns(fixture, 2);
     const printed = await answerTheAsk(fixture);
-    const command = /archon workflow run <stage> (--adopt \S+ --item \S+)/.exec(printed)?.[1];
+    const command =
+      /archon workflow run --workflow <stage> --project <project> (--adopt \S+ --item \S+)/.exec(
+        printed
+      )?.[1];
     expect(command, printed).toBe(`--adopt ${build?.id} --item issue-1`);
 
     // The printed command, run as printed, continues the build's branch.
-    const recovered = await fixture.cli(route.run, [
-      'workflow',
-      'run',
+    const recovered = await fixture.run(
       'carry-on',
       ...(command ?? '').split(' '),
       '--input',
-      'progress=by hand',
-    ]);
+      'progress=by hand'
+    );
     expect(recovered.exitCode, recovered.stderr || recovered.stdout).toBe(0);
+    await fixture.settle();
     const branch = fixture.git('-C', build?.working_path ?? '', 'branch', '--show-current');
     expect(readFileSync(join(fixture.root, 'carry-on'), 'utf8').split(' ')[0]).toBe(branch);
     expect(fixture.git('log', '-1', '--format=%s', branch)).toBe('carry on');

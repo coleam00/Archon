@@ -12,7 +12,7 @@ import { getArchonHome, isPathInside } from '@archon/paths';
 import type { WebAdapter } from '../adapters/web';
 import { getLog } from './api-route-kit';
 
-// Shared lock/dispatch/error handling for message and workflow endpoints
+// Shared lock/dispatch/error handling for the message endpoints
 /** Maximum allowed upload size per file (10 MB) */
 export const MAX_UPLOAD_BYTES = 10 * 1024 * 1024;
 /** Maximum number of files per message (enforced server-side) */
@@ -215,15 +215,6 @@ export function createOrchestratorDispatch(
           getLog().error({ err: sseError, conversationId }, 'sse_error_emit_failed');
         }
       } finally {
-        // A run launch waits for its outcome; a turn that ended without one started nothing
-        // it could name. Ignored when the dispatch already reported.
-        extraContext.onLaunchOutcome?.({
-          started: false,
-          refusal: {
-            kind: 'start_failed',
-            message: 'The workflow did not start. Its conversation shows why.',
-          },
-        });
         await webAdapter.emitLockEvent(conversationId, false);
         // Clean up uploaded files AFTER handleMessage completes so the AI subprocess
         // has had a chance to read them. Doing this in the HTTP handler's finally block

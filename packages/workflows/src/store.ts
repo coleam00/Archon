@@ -39,6 +39,7 @@ import type { AttentionAnswerWrite, AttentionLabelWrite } from './store/attentio
 import type { CheckoutClaimedRun, CheckoutUse, ICheckoutPathStore } from './store/checkout-claim';
 import type { WorkflowResumeCursor } from './store/continuation-cursors';
 import type { IWorkflowEventFeed } from './store/event-feed';
+import type { AttentionClaim, IAttentionClaimStore } from './schemas/attention-claim';
 import type {
   NodeStateEventInput,
   ObservabilityEventInput,
@@ -170,7 +171,8 @@ export interface IWorkflowStore
     IResourceStartStore,
     IStateDocumentStore,
     IUsageHistoryStore,
-    IWorkflowEventFeed {
+    IWorkflowEventFeed,
+    IAttentionClaimStore {
   setToolCallAttention(
     runId: string,
     streamId: string,
@@ -449,10 +451,9 @@ export interface IWorkflowStore
   /** `pending`, `running` or `paused` runs, sub-runs included, oldest first; see `OwnerObserver`. */
   listUnfinishedRuns(): Promise<AttentionRead<WorkflowRun>[]>;
   deleteOldWorkflowRuns(olderThanDays: number): Promise<{ runs: DeletedWorkflowRun[] }>;
-  /**
-   * Runs that ended more than `olderThanDays` days ago whose files were never retired,
-   * split into those whose files may go and those its guards keep. Reads only.
-   */
+  /** The runs `deleteOldWorkflowRuns` would delete now, by its own rule. Reads only. */
+  listOldWorkflowRuns(olderThanDays: number): Promise<{ runs: DeletedWorkflowRun[] }>;
+  /** Runs ended over `olderThanDays` days ago with unretired files: eligible, or kept. Reads only. */
   listRunFilesRetention(olderThanDays: number): Promise<RunFilesRetention>;
   /**
    * Record `files_retired_at` on each of `runIds` that `listRunFilesRetention` would still
@@ -572,9 +573,13 @@ export interface IWorkflowStore
    * Atomically add one answer to the stored attention wait (`answeredAttentionWait`) and
    * commit its `wait_answered` audit row (`waitAnsweredEvent`), without changing
    * lifecycle. Writes nothing, and returns `answered: false`, when the run is no longer
-   * paused at that unanswered wait.
+   * paused at that unanswered wait, or with `heldBy` when another operator's claim holds the
+   * pause (`IAttentionClaimStore`).
    */
-  answerAttentionWait(id: string, write: AttentionAnswerWrite): Promise<{ answered: boolean }>;
+  answerAttentionWait(
+    id: string,
+    write: AttentionAnswerWrite
+  ): Promise<{ answered: true } | { answered: false; heldBy?: AttentionClaim }>;
   /**
    * Atomically apply one label write to an open attention wait (`labeledAttentionWait`)
    * and commit its `attention_labeled` audit row (`attentionLabeledEvent`). Writes
@@ -622,10 +627,10 @@ export interface IWorkflowStore
    * defeating the whole point of persisting it.
    *
    * `working_path` (#2872) is write-once for the same reason and exists for the
-   * same shape: a row created before its checkout was decided. `run --detach`
-   * creates the row in the launching process — so `Started` means a queryable
-   * run — and forks before any worktree exists, so the child fills the path in
-   * once it has one. Every other caller supplies it at creation.
+   * same shape: a row created before its checkout was decided. Admitting a start
+   * creates its row — so the start answers with a queryable run — before its
+   * executor has a worktree, so the executor fills the path in once it has one.
+   * Every other caller supplies it at creation.
    */
   updateWorkflowRun(
     id: string,
@@ -643,6 +648,11 @@ export interface IWorkflowStore
   updateWorkflowRunMetadataIfPending(
     id: string,
     metadata: WorkflowRun['metadata']
+  ): Promise<boolean>;
+  /** Record a pending run's worker conversation and its parent; false when no longer pending. */
+  recordPendingRunConversation(
+    id: string,
+    conversations: { conversationId: string; parentConversationId: string }
   ): Promise<boolean>;
   updateWorkflowActivity(id: string): Promise<void>;
   getWorkflowRunStatus(id: string): Promise<WorkflowRunStatus | null>;

@@ -2,7 +2,7 @@ import { testHome, createTestWorkflowHost } from '../test-support/workflow-comma
 import { describe, it, expect, spyOn, mock } from 'bun:test';
 import type { WorkflowRun, WorkflowRunStatus } from '@archon/workflows/schemas/workflow-run';
 import { makeTestWorkflowWithSource } from '@archon/workflows/test-utils';
-import { workflowRunCommand } from './workflow-run-owned';
+import { executeResumedRun } from './workflow-run-owned';
 import { RunLiveOwnerAlreadyOwnedError } from '@archon/core/services/run-live-owner';
 import { WorkflowNotResumableError, WorkflowResourceBusyError } from '@archon/workflows/store';
 import { supersedingRefusal, pendingDurableWait } from './workflow-wait-continuation';
@@ -41,7 +41,7 @@ describe('supersedingRefusal', () => {
   );
 });
 
-describe("workflowRunCommand — a lost claim on the loop's own wait", () => {
+describe("executeResumedRun — a lost claim on the loop's own wait", () => {
   // A waker (`workflow wake`, a server) admits and completes the run between this loop's
   // poll seeing the signal and its own claim: the claim's compare-and-swap loses to
   // `completed`. That is the same moved row the poll stops on, so the owner must stop
@@ -114,29 +114,33 @@ describe("workflowRunCommand — a lost claim on the loop's own wait", () => {
       item_id: null,
     };
     host.deps.store.getWorkflowRun = mock(async () => run);
-    const submit = spyOn(host.engine, 'submit').mockResolvedValue({
-      success: true,
-      workflowRunId: run.id,
-      paused: true,
-      waitCursor: {
-        kind: 'wait',
-        nodeId: wait.nodeId,
-        resumeAt: wait.resumeAt,
-        pauseId: wait.pauseId,
-      },
-    });
-    const resume = spyOn(host.engine, 'resume').mockRejectedValue(refusal);
+    // The first resume pauses on the wait; the loop's own resume of it is refused.
+    const resume = spyOn(host.engine, 'resume')
+      .mockResolvedValueOnce({
+        runId: run.id,
+        settled: Promise.resolve({
+          success: true,
+          workflowRunId: run.id,
+          paused: true,
+          waitCursor: {
+            kind: 'wait',
+            nodeId: wait.nodeId,
+            resumeAt: wait.resumeAt,
+            pauseId: wait.pauseId,
+          },
+        }),
+      })
+      .mockRejectedValue(refusal);
     const output = spyOn(console, 'log').mockImplementation(() => {});
     try {
-      const owned = workflowRunCommand(host, testHome, 'plan', 'go', {
-        noWorktree: true,
+      const owned = executeResumedRun(host, testHome, 'plan', 'go', {
+        continuationRun: { ...run, status: 'failed', metadata: {} },
         quiet: true,
       });
       if (stops) await owned;
       else await expect(owned).rejects.toThrow();
-      expect(resume).toHaveBeenCalledTimes(1);
+      expect(resume).toHaveBeenCalledTimes(2);
     } finally {
-      submit.mockRestore();
       resume.mockRestore();
       output.mockRestore();
       discover.mockRestore();
@@ -145,7 +149,7 @@ describe("workflowRunCommand — a lost claim on the loop's own wait", () => {
   });
 });
 
-describe('workflowRunCommand — durable wait occurrence ownership', () => {
+describe('executeResumedRun — durable wait occurrence ownership', () => {
   for (const owner of ['node', 'loop_group'] as const) {
     for (const kind of ['time', 'event'] as const) {
       for (const replacement of ['first-read', 'poll', 'none'] as const) {
@@ -230,34 +234,39 @@ describe('workflowRunCommand — durable wait occurrence ownership', () => {
               },
             };
           });
-          const submit = spyOn(host.engine, 'submit').mockResolvedValue({
-            success: true,
-            workflowRunId: run.id,
-            paused: true,
-            waitCursor: {
-              kind: 'wait',
-              nodeId: wait.nodeId,
-              resumeAt: wait.resumeAt,
-              pauseId: wait.pauseId,
-            },
-          });
-          const resume = spyOn(host.engine, 'resume').mockResolvedValue({
-            runId: run.id,
-            settled: Promise.resolve({ success: true, workflowRunId: run.id }),
-          });
+          // The first resume pauses on the wait; the loop's own resume continues it.
+          const resume = spyOn(host.engine, 'resume')
+            .mockResolvedValueOnce({
+              runId: run.id,
+              settled: Promise.resolve({
+                success: true,
+                workflowRunId: run.id,
+                paused: true,
+                waitCursor: {
+                  kind: 'wait',
+                  nodeId: wait.nodeId,
+                  resumeAt: wait.resumeAt,
+                  pauseId: wait.pauseId,
+                },
+              }),
+            })
+            .mockResolvedValue({
+              runId: run.id,
+              settled: Promise.resolve({ success: true, workflowRunId: run.id }),
+            });
           const output = spyOn(console, 'log').mockImplementation(() => {});
           const clock = spyOn(Date, 'now').mockReturnValue(Date.parse(wait.resumeAt) - 20);
           try {
-            await workflowRunCommand(host, testHome, 'plan', 'go', {
-              noWorktree: true,
+            await executeResumedRun(host, testHome, 'plan', 'go', {
+              continuationRun: { ...run, status: 'failed', metadata: {} },
               quiet: true,
             });
-            expect(submit).toHaveBeenCalledTimes(1);
             expect(reads).toBe(replacement === 'first-read' ? 1 : replacement === 'poll' ? 2 : 4);
-            if (replacement !== 'none') expect(resume).not.toHaveBeenCalled();
+            if (replacement !== 'none') expect(resume).toHaveBeenCalledTimes(1);
             else {
               expect(output.mock.calls.flat().join('\n')).toContain('  Usage:');
-              expect(resume).toHaveBeenCalledWith(
+              expect(resume).toHaveBeenNthCalledWith(
+                2,
                 expect.objectContaining({
                   cursor: {
                     kind: 'wait',
@@ -269,7 +278,6 @@ describe('workflowRunCommand — durable wait occurrence ownership', () => {
               );
             }
           } finally {
-            submit.mockRestore();
             resume.mockRestore();
             output.mockRestore();
             discover.mockRestore();

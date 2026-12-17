@@ -453,6 +453,14 @@ export class SqliteAdapter implements IDatabase {
         UNIQUE(user_id, provider)
       );
 
+      -- Named operator tokens, stored as the SHA-256 of the token; see migrations/000_combined.sql.
+      CREATE TABLE IF NOT EXISTS remote_agent_operator_tokens (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        token_hash TEXT NOT NULL UNIQUE,
+        created_at TEXT NOT NULL DEFAULT (datetime('now'))
+      );
+
       -- User AI preferences (Phase 3): personal model tiers, @custom aliases,
       -- and default assistant. NON-encrypted — model names are not secrets
       -- (mirrors codebase_env_vars, not the provider-key store). One row per
@@ -468,6 +476,36 @@ export class SqliteAdapter implements IDatabase {
         created_at TEXT DEFAULT (datetime('now')),
         updated_at TEXT DEFAULT (datetime('now')),
         UNIQUE(user_id)
+      );
+
+      -- Named AI credentials and the defaults that pick one per vendor (#6520);
+      -- see migrations/000_combined.sql.
+      CREATE TABLE IF NOT EXISTS remote_agent_credentials (
+        id TEXT PRIMARY KEY DEFAULT (lower(hex(randomblob(16)))),
+        vendor TEXT NOT NULL,
+        name TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        api_key_encrypted TEXT,
+        oauth_creds_encrypted TEXT,
+        created_at TEXT DEFAULT (datetime('now')),
+        updated_at TEXT DEFAULT (datetime('now')),
+        UNIQUE(vendor, name)
+      );
+      CREATE TABLE IF NOT EXISTS remote_agent_credential_defaults (
+        id TEXT PRIMARY KEY DEFAULT (lower(hex(randomblob(16)))),
+        vendor TEXT NOT NULL,
+        project_key TEXT,
+        credential_name TEXT NOT NULL,
+        set_by TEXT NOT NULL,
+        set_at TEXT NOT NULL DEFAULT (datetime('now'))
+      );
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_credential_defaults_install
+        ON remote_agent_credential_defaults(vendor) WHERE project_key IS NULL;
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_credential_defaults_project
+        ON remote_agent_credential_defaults(vendor, project_key) WHERE project_key IS NOT NULL;
+      CREATE TABLE IF NOT EXISTS remote_agent_credential_adoptions (
+        source_id TEXT PRIMARY KEY,
+        adopted_at TEXT NOT NULL DEFAULT (datetime('now'))
       );
 
       -- Codebases table
@@ -726,6 +764,8 @@ export class SqliteAdapter implements IDatabase {
       );
       CREATE INDEX IF NOT EXISTS idx_item_asks_open ON remote_agent_item_asks(item_id, workflow_name) WHERE closed_as IS NULL;
       CREATE INDEX IF NOT EXISTS idx_item_asks_run_id ON remote_agent_item_asks(run_id);
+      -- Claims on attention items; lease_ends_at is an ISO string. See migrations/000_combined.sql.
+      CREATE TABLE IF NOT EXISTS remote_agent_attention_claims (ref TEXT PRIMARY KEY, by_declared TEXT, by_user_id TEXT, lease_ends_at TEXT NOT NULL);
       -- Start-limit resets; see migrations/000_combined.sql.
       CREATE TABLE IF NOT EXISTS remote_agent_start_limit_resets (
         id INTEGER PRIMARY KEY AUTOINCREMENT,

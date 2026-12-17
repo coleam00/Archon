@@ -17,6 +17,10 @@ mock.module('@archon/core', () => ({
   getDatabaseType: () => 'sqlite',
   getSchemaVersion: async () => null,
   loadGitHubAppConfig: () => null,
+  // No stored AI credentials: every vendor runs on its native login.
+  listCredentials: async () => [],
+  getCredentialStatus: async () => null,
+  selectCredential: async (vendor: string) => ({ state: 'native', vendor }),
 }));
 mock.module('@archon/core/config/config-inspect', () => ({
   inspectConfig: async () => ({ config: { assistant: 'fixture' }, files: [], errors: [] }),
@@ -24,6 +28,8 @@ mock.module('@archon/core/config/config-inspect', () => ({
 mock.module('@archon/core/db/codebases', () => ({
   findCodebaseByDefaultCwd: async () => null,
   findCodebaseByPathPrefix: async () => null,
+  // Credential selection reads a run's codebase through this module.
+  getCodebase: async () => null,
 }));
 const { doctorCommand } = await import('./doctor');
 const nativeEnv = process.env;

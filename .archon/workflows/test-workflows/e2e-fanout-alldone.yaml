@@ -11,7 +11,7 @@ description: |
   `items` is a LITERAL JSON array here rather than a `$node.output` ref, which also
   covers the literal-list form of `fan_out.items`.
 
-  Usage: archon workflow run e2e-fanout-alldone ""
+  Usage: archon workflow run --workflow e2e-fanout-alldone --project <project> --message ""
 mutates_checkout: false
 
 nodes:

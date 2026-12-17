@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test';
+import { IsolationFailure } from '@archon/isolation';
 import { storedBindingRefusalSchema } from '@archon/workflows/schemas/binding-refusal';
 import { BindingStartsNothingError } from './binding-workflow';
 import { PROBLEM_MAX_LENGTH, preparationRefusal } from './preparation-refusal';
@@ -35,5 +36,16 @@ describe('preparationRefusal', () => {
     const problem = problemOf(new Error(text)) ?? '';
     expect(problem).toContain('cut to the first 2000');
     expect(problem).not.toContain('ghp_');
+  });
+});
+
+test('a container this host cannot run is refused as container_unavailable, naming why', () => {
+  const error = new IsolationFailure(
+    'runner_image_missing',
+    "No such image: 'archon-runner:latest'. Build the runner image first."
+  );
+  expect(preparationRefusal(error, 'launch_preparation')).toEqual({
+    refusal: 'container_unavailable',
+    problem: "No such image: 'archon-runner:latest'. Build the runner image first.",
   });
 });

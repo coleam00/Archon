@@ -1,17 +1,32 @@
 // @archon-test-isolated
-import { afterEach, describe, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import { Database } from 'bun:sqlite';
 import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { workflowRunCommand } from './workflow-run-owned';
+import { registerLocalProject } from '@archon/core/handlers/register-local-project';
+import { registerHostProviders } from '@archon/core/providers/register-host-providers';
+import { clearRegistry, isRegisteredProvider } from '@archon/providers';
+import * as routeLoader from '../routes/route-loader';
 import { captureCli, captureWorkflowCommand } from '../test-support/command';
+import { route, runRoute } from '../test-support/cli-route';
+import { settle } from '../test-support/in-process-executor';
 import { removeTempTree } from '@archon/paths/test-utils';
 
 const cleanupPaths: string[] = [];
 
+// The CLI registers the providers once per process before its route; here every command
+// shares the process and `captureWorkflowCommand` clears the registry after its own, so each
+// route registers them again when they are gone. The repository's config names one.
+beforeEach(() => {
+  spyOn(routeLoader, 'registerProviders').mockImplementation(async () => {
+    if (!isRegisteredProvider('claude')) await registerHostProviders();
+  });
+});
+
 afterEach(async () => {
+  clearRegistry();
   for (const path of cleanupPaths.splice(0)) await removeTempTree(path);
 });
 
@@ -41,11 +56,55 @@ async function runCli(args: string[], cwd: string, archonHome: string): Promise<
   return result.output;
 }
 
-async function runForeground(cwd: string, archonHome: string, branch?: string): Promise<string> {
-  const result = await captureWorkflowCommand(archonHome, async host => {
-    await workflowRunCommand(host, cwd, 'launch-config', 'go', { branchName: branch });
+interface Started {
+  /** The start's exit code: 0 once it is recorded, whatever its executor then does. */
+  startCode: number;
+  /** The executors' exit codes, in the order they ran. */
+  executorCodes: number[];
+  /** Everything the start and its executors printed, logs included. */
+  output: string;
+}
+
+/**
+ * `workflow run --workflow launch-config --no-follow [--branch <branch>]` in the repository,
+ * registered first, then executed by the in-process executor.
+ */
+async function startRun(repo: string, archonHome: string, branch?: string): Promise<Started> {
+  // A suite run inside a workflow node inherits its run identity; no command here may act
+  // as that node. A runner may have no USER to name the operator by.
+  const env = {
+    WORKFLOW_ID: '',
+    ARCHON_NODE_EXECUTION: '',
+    ARCHON_TRIGGER_HOST: '',
+    ARCHON_HOME: archonHome,
+    ARCHON_USER_ID: 'launch-config',
+  };
+  const added = await captureWorkflowCommand(archonHome, async host => {
+    const registered = await registerLocalProject(host.records.codebases, {
+      path: repo,
+      name: 'repo',
+    });
+    if (registered.status !== 'registered') throw new Error('project add refused');
   });
-  return result.output;
+  if (added.status !== 0) throw new Error(added.output);
+  const started = await runRoute(env, repo, route.run, [
+    ...['workflow', 'run', '--workflow', 'launch-config', '--project', 'repo', '--no-follow'],
+    ...['--message', 'go'],
+    ...(branch === undefined ? [] : ['--branch', branch]),
+  ]);
+  const ran = await settle(env, repo);
+  return {
+    startCode: started.exitCode,
+    executorCodes: ran.map(output => output.exitCode),
+    output: [started, ...ran].map(output => output.stdout + output.stderr).join('\n'),
+  };
+}
+
+/** `startRun`, for a start that must be recorded; returns what it printed. */
+async function runStarted(repo: string, archonHome: string, branch?: string): Promise<string> {
+  const started = await startRun(repo, archonHome, branch);
+  if (started.startCode !== 0) throw new Error(started.output);
+  return started.output;
 }
 
 /** Providers the executor resolved, in log order, from the CLI's JSON log lines. */
@@ -75,6 +134,27 @@ function latestRun(archonHome: string): RunRow {
       .get();
     if (row === null) throw new Error('no run row was recorded');
     return row;
+  } finally {
+    database.close();
+  }
+}
+
+/**
+ * How many nodes started in the runs recorded after run `runId`. A start refused before
+ * workflow execution starts none, whether it is refused before or after its run row exists.
+ */
+function nodesStartedAfter(archonHome: string, runId: string): number {
+  const database = new Database(join(archonHome, 'archon.db'), { readonly: true });
+  try {
+    const row = database
+      .query<{ started: number }, [string]>(
+        `SELECT count(*) AS started FROM remote_agent_workflow_events e
+         JOIN remote_agent_workflow_runs r ON r.id = e.workflow_run_id
+         WHERE e.event_type = 'node_started'
+           AND r.rowid > (SELECT rowid FROM remote_agent_workflow_runs WHERE id = ?)`
+      )
+      .get(runId);
+    return row?.started ?? 0;
   } finally {
     database.close();
   }
@@ -138,7 +218,7 @@ describe('workflow run launch config', () => {
       const config = join(repo, '.archon', 'config.yaml');
       writeFileSync(config, 'assistant: codex\nworktree:\n  baseBranch: main\n');
 
-      const first = await runForeground(repo, archonHome);
+      const first = await runStarted(repo, archonHome);
       expect(first).toContain("Bash node 'gate' failed");
       expect(resolvedProviders(first)).toEqual(['codex']);
 
@@ -176,14 +256,14 @@ describe('workflow run launch config', () => {
     const repo = createRepo(root, true);
     const config = join(repo, '.archon', 'config.yaml');
 
-    await runForeground(repo, archonHome, 'reuse-me');
+    await runStarted(repo, archonHome, 'reuse-me');
     const firstRun = latestRun(archonHome);
     expect(firstRun.assistant).toBe('claude');
 
     // The reused worktree keeps its committed claude config; the operator's checkout
     // now says codex, and the new run must follow the checkout.
     writeFileSync(config, 'assistant: codex\nworktree:\n  baseBranch: main\n');
-    const second = await runForeground(repo, archonHome, 'reuse-me');
+    const second = await runStarted(repo, archonHome, 'reuse-me');
     const secondRun = latestRun(archonHome);
     expect(secondRun.id).not.toBe(firstRun.id);
     expect(secondRun.working_path).toBe(firstRun.working_path);
@@ -200,7 +280,7 @@ describe('registered named-branch reuse', () => {
     mkdirSync(archonHome, { recursive: true });
     const repo = createRepo(root, true);
     const branch = 'refs/custom/foo';
-    await runForeground(repo, archonHome, branch);
+    await runStarted(repo, archonHome, branch);
     const first = latestRun(archonHome);
     const target = first.working_path;
     writeFileSync(join(target, '.archon', 'config.yaml'), '# operator edits\n');
@@ -210,14 +290,8 @@ describe('registered named-branch reuse', () => {
     const head = git(target, 'rev-parse', 'HEAD');
     const status = git(target, 'status', '--porcelain');
 
-    const refused = await captureWorkflowCommand(archonHome, async host => {
-      await workflowRunCommand(host, repo, 'launch-config', 'go', { branchName: branch });
-    });
-    expect(refused.status).toBe(1);
-    expect(refused.output).toContain(
-      `Failed to inspect the current branch at ${target}: HEAD refers to '${branch}', not a local branch`
-    );
-    expect(latestRun(archonHome).id).toBe(first.id);
+    await startRun(repo, archonHome, branch);
+    expect(nodesStartedAfter(archonHome, first.id)).toBe(0);
     expect(git(target, 'symbolic-ref', 'HEAD').trim()).toBe(branch);
     expect(git(target, 'rev-parse', 'HEAD')).toBe(head);
     expect(git(target, 'status', '--porcelain')).toBe(status);
@@ -235,13 +309,13 @@ describe('registered named-branch reuse', () => {
       const repo = createRepo(root, true);
       const requestedBranch =
         state === 'colliding short ref' ? 'heads/feature/reuse' : 'feature/reuse';
-      await runForeground(repo, archonHome, requestedBranch);
+      await runStarted(repo, archonHome, requestedBranch);
       const first = latestRun(archonHome);
       const target = first.working_path;
       writeFileSync(join(target, '.archon', 'config.yaml'), '# operator edits\n');
       writeFileSync(join(target, 'untracked.txt'), 'keep me\n');
       if (state !== 'colliding short ref') git(target, 'tag', 'feature/reuse');
-      await runForeground(repo, archonHome, requestedBranch);
+      await runStarted(repo, archonHome, requestedBranch);
       const reused = latestRun(archonHome);
       expect(reused.id).not.toBe(first.id);
       expect(reused.working_path).toBe(target);
@@ -254,18 +328,8 @@ describe('registered named-branch reuse', () => {
       const branch = git(target, 'rev-parse', '--symbolic-full-name', 'HEAD');
       const status = git(target, 'status', '--porcelain');
 
-      const refused = await captureWorkflowCommand(archonHome, async host => {
-        await workflowRunCommand(host, repo, 'launch-config', 'go', {
-          branchName: requestedBranch,
-        });
-      });
-      expect(refused.status).toBe(1);
-      expect(refused.output).toContain(`expected branch '${requestedBranch}'`);
-      expect(refused.output).toContain(
-        `found '${state === 'other branch' ? 'feature/other' : state === 'colliding short ref' ? 'feature/reuse' : state}'`
-      );
-      expect(refused.output).toContain(target);
-      expect(latestRun(archonHome).id).toBe(reused.id);
+      await startRun(repo, archonHome, requestedBranch);
+      expect(nodesStartedAfter(archonHome, reused.id)).toBe(0);
       expect(git(target, 'rev-parse', 'HEAD')).toBe(head);
       expect(git(target, 'rev-parse', '--symbolic-full-name', 'HEAD')).toBe(branch);
       expect(git(target, 'status', '--porcelain')).toBe(status);

@@ -63,7 +63,15 @@ export const holdDeclarations = declareOperations({
     action: 'withdraw',
     permission: 'admin',
     cli: {
-      input: HOLD_TARGET,
+      input: {
+        ...HOLD_TARGET,
+        setId: {
+          kind: 'string',
+          value: '<id>',
+          description:
+            'Withdraw only the hold, and only while its setId, as `hold list` shows it, is this one',
+        },
+      },
       noProjectScope: HOLD_SCOPE,
     },
     http: {

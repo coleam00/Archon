@@ -15,9 +15,11 @@ import {
   completedRuns,
   type Fixture,
   makeFixture,
+  PROJECT,
   RUN_ENDED,
   type RunRow,
   RUNS_SQL,
+  runOf,
   runOn,
   STAGE_B,
 } from '../test-support/run-ended-fixture';
@@ -63,7 +65,7 @@ describe("an item's later starts", () => {
     // launches intake. Its child is a CLI process, which the spawned CLI forks.
     const detached = await fixture.spawnCli([
       ...runOn('stage-b', 'issue-1', 'p2'),
-      ...['--detach', '--json'],
+      ...['--no-follow', '--json'],
     ]);
     expect(detached.exitCode, detached.stderr).toBe(0);
     const [, , c] = await awaitCompletedRuns(fixture, 3);
@@ -76,16 +78,18 @@ describe("an item's later starts", () => {
     // A rerun that names no item inherits the one of the run it supersedes, and its config,
     // also when it names that run by a short prefix.
     await fixture.cli(route.run, [
-      ...['workflow', 'run', 'stage-b', '--no-worktree'],
+      ...runOf('stage-b'),
       ...['--supersedes', String(d?.id).slice(0, 8)],
       ...['--input', 'plan=p3', '--input', 'issue=i1'],
     ]);
+    await fixture.settle();
     const runs = completedRuns(fixture, 5);
 
+    // A start sends its `--config` file's content, recorded as inline.
     const carried = (label: string) => ({ source: { label }, keys: ['env.CONFIG_PROOF'] });
-    expect(runConfig(a)).toMatchObject(carried('a.yaml'));
+    expect(runConfig(a)).toMatchObject(carried('inline'));
     for (const run of [b, c, d, runs[4]])
-      expect(runConfig(run)).toMatchObject(carried('item issue-1 (a.yaml)'));
+      expect(runConfig(run)).toMatchObject(carried('item issue-1 (inline)'));
   }, 60_000);
 
   test("a config set on the item is the next start's", async () => {
@@ -93,6 +97,7 @@ describe("an item's later starts", () => {
     const codex = join(fixture.root, 'codex.yaml');
     writeFileSync(codex, 'env:\n  CONFIG_PROOF: codex\n');
     await fixture.cli(route.run, [...runOn('stage-b', 'issue-1'), '--config', codex]);
+    await fixture.settle();
     const [first] = completedRuns(fixture, 1);
     const claude = join(fixture.root, 'claude.yaml');
     writeFileSync(claude, 'env:\n  CONFIG_PROOF: claude\n');
@@ -104,6 +109,7 @@ describe("an item's later starts", () => {
       ...['--item', 'issue-1', '--config', claude],
     ]);
     await fixture.cli(route.run, runOn('stage-b', 'issue-1', 'p2'));
+    await fixture.settle();
     const [, next] = completedRuns(fixture, 2);
     expect(runConfig(next).source?.label).toBe('item issue-1 (claude.yaml)');
   });
@@ -113,6 +119,7 @@ describe("an item's later starts", () => {
     const config = join(fixture.root, 'a.yaml');
     writeFileSync(config, 'env:\n  CONFIG_PROOF: a\n');
     await fixture.cli(route.run, [...runOn('stage-b', 'issue-1'), '--config', config]);
+    await fixture.settle();
     completedRuns(fixture, 1);
     const database = new Database(join(fixture.archonHome, 'archon.db'));
     try {
@@ -128,7 +135,7 @@ describe("an item's later starts", () => {
     expect(fired.exitCode).not.toBe(0);
     expect(
       fixture.rows<{ preparation_status: string; preparation_error: string }>(
-        'SELECT preparation_status, preparation_error FROM remote_agent_start_receipt_bindings'
+        "SELECT preparation_status, preparation_error FROM remote_agent_start_receipt_bindings WHERE binding_id = 'again'"
       )
     ).toEqual([{ preparation_status: 'rejected', preparation_error: 'run_configuration_failed' }]);
     // A hand start is refused the same way.
@@ -254,34 +261,33 @@ describe("an item's later starts", () => {
 
   test('a start naming another project with --project takes the config of the item in that project', async () => {
     const fixture = await makeFixture(track, 'item-other-project');
-    // A second repository, registered by a start from inside it, with its own item-1.
+    // A second repository with its own item-1.
     const other = join(fixture.root, 'other');
     mkdirSync(join(other, '.archon', 'workflows'), { recursive: true });
     writeFileSync(join(other, '.archon', 'workflows', 'stage-b.yaml'), STAGE_B);
     expect(Bun.spawnSync(['git', 'init', '-q'], { cwd: other }).exitCode).toBe(0);
-    const start = async (config: string, cwd: string[], item: string) => {
-      writeFileSync(config, 'env:\n  CONFIG_PROOF: x\n');
+    await fixture.register(other);
+    const startIn = async (project: string, args: string[]) => {
       await fixture.cli(route.run, [
-        ...runOn('stage-b', item, 'p', 'i'),
-        ...cwd,
-        ...['--config', config],
-      ]);
-    };
-    await start(join(fixture.root, 'other.yaml'), ['--cwd', other], 'issue-1');
-    // The invocation's own project holds the same key, and a key the other project lacks.
-    await start(join(fixture.root, 'own.yaml'), [], 'issue-1');
-    await start(join(fixture.root, 'own.yaml'), [], 'issue-2');
-    const [otherRun] = completedRuns(fixture, 3);
-    const [{ id: otherProject }] = fixture.rows<{ id: string }>(
-      `SELECT codebase_id AS id FROM remote_agent_workflow_runs WHERE id = '${otherRun?.id}'`
-    );
-
-    const startInOther = (args: string[]) =>
-      fixture.cli(route.run, [
-        ...['workflow', 'run', 'stage-b', '--no-worktree', '--project', otherProject],
+        ...['workflow', 'run', '--workflow', 'stage-b', '--project', project, '--no-worktree'],
         ...args,
         ...['--input', 'plan=p', '--input', 'issue=i'],
       ]);
+      await fixture.settle();
+    };
+    // Each config sets a key of its own, the one its run's config records.
+    const start = async (proof: string, project: string, item: string) => {
+      const config = join(fixture.root, `${proof}.yaml`);
+      writeFileSync(config, `env:\n  ${proof}: x\n`);
+      await startIn(project, ['--item', item, '--config', config]);
+    };
+    await start('OTHER_PROOF', 'other', 'issue-1');
+    // The project the specs run from holds the same key, and a key the other project lacks.
+    await start('OWN_PROOF', PROJECT, 'issue-1');
+    await start('OWN_PROOF', PROJECT, 'issue-2');
+    const [otherRun] = completedRuns(fixture, 3);
+
+    const startInOther = (args: string[]) => startIn('other', args);
     await startInOther(['--item', 'issue-1']);
     await startInOther(['--item', 'issue-2']);
     await startInOther(['--supersedes', String(otherRun?.id).slice(0, 8)]);
@@ -296,11 +302,12 @@ describe("an item's later starts", () => {
       { key: 'issue-2', inOther: 1 },
       { key: 'issue-1', inOther: 1 },
     ]);
-    expect(runConfig(runs[3]).source?.label).toBe('item issue-1 (other.yaml)');
+    const otherConfig = { source: { label: 'item issue-1 (inline)' }, keys: ['env.OTHER_PROOF'] };
+    expect(runConfig(runs[3])).toMatchObject(otherConfig);
     expect(runConfig(runs[4])).toEqual({});
     // The supersession resolves its short prefix in the other project too, and takes the
     // config of that item.
-    expect(runConfig(runs[5]).source?.label).toBe('item issue-1 (other.yaml)');
+    expect(runConfig(runs[5])).toMatchObject(otherConfig);
   });
 
   test("an item started on no config keeps none, and a binding's config applies while it has none", async () => {

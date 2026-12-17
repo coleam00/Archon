@@ -18,6 +18,7 @@ import {
   makeFixture,
   type RunRow,
   RUNS_SQL,
+  runOf,
 } from '../test-support/run-ended-fixture';
 
 const track = trackTempRoots();
@@ -34,11 +35,13 @@ const ASKS_SETTLED = {
   },
 };
 
-const askPlan = (fixture: Fixture) =>
-  fixture.cli(route.run, [
-    ...['workflow', 'run', 'ask-plan', '--no-worktree', '--item', 'issue-1'],
-    ...['--input', 'issue=Fix the login page'],
+const askPlan = async (fixture: Fixture) => {
+  await fixture.cli(route.run, [
+    ...runOf('ask-plan'),
+    ...['--item', 'issue-1', '--input', 'issue=Fix the login page'],
   ]);
+  await fixture.settle();
+};
 
 const openAsks = async (fixture: Fixture) =>
   (
@@ -92,7 +95,7 @@ describe('an asks-settled binding', () => {
       JSON.parse(await fixture.cli(route.runs, ['workflow', 'runs', '--item', 'issue-1', '--json']))
     );
     expect(read.runs.map(run => run.cause)).toEqual([
-      null,
+      { kind: 'operator_start' },
       { kind: 'asks_settled', runId: runs[0]?.id },
     ]);
     // The human view names the asking run on the started run's line.

@@ -6,12 +6,7 @@ import {
   workflowWaitStepName,
   type WorkflowRun,
 } from '@archon/workflows/schemas/workflow-run';
-import {
-  destinationCorrelationId,
-  resolveDiscoveryCwdForCodebase,
-  type RunDestination,
-  type WorkflowRunOptions,
-} from './workflow-shared';
+import { resolveDiscoveryCwdForCodebase, type WorkflowRunOptions } from './workflow-shared';
 
 /**
  * The durable cursor of a wait that this run's own process must wake. `attention`
@@ -27,13 +22,6 @@ export interface DurableWaitCursor {
 export interface PendingWaitContinuation {
   run: WorkflowRun;
   wait: DurableWaitCursor;
-  /**
-   * The platform conversation the first attempt ran under. Threaded into every
-   * continuation so the resumed segment's dispatch and result card stay in the run's
-   * original thread instead of generating a second conversation. An origin-free run
-   * stays headless.
-   */
-  destination: RunDestination;
 }
 
 /**
@@ -90,7 +78,7 @@ export async function awaitDurableWaitDeadline(
   }
 }
 
-/** The invocation parameters of one continuation attempt, in `workflowRunCommand`'s shape. */
+/** The invocation parameters of one continuation attempt, in `executeResumedRun`'s shape. */
 export interface WaitResumeAttempt {
   cwd: string;
   workflowName: string;
@@ -102,7 +90,6 @@ export interface WaitResumeAttempt {
 export async function buildWaitResumeAttempt(
   host: WorkflowHost,
   run: WorkflowRun,
-  destination: RunDestination,
   wait: DurableWaitCursor
 ): Promise<WaitResumeAttempt> {
   if (!run.working_path) {
@@ -121,11 +108,7 @@ export async function buildWaitResumeAttempt(
     options: {
       continuationRun: run,
       continuationCursor: wait.cursor,
-      resume: true,
       codebaseId: run.codebase_id ?? undefined,
-      ...(destination.kind === 'conversation'
-        ? { conversationId: destinationCorrelationId(destination) }
-        : {}),
       discoveryCwd,
     },
   };

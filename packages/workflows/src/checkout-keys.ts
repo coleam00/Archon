@@ -43,12 +43,13 @@ const checkoutBranch = (codebaseId: string, branch: string): string =>
 
 /**
  * The checkout a launch locks, when admission can know it before execution starts: the
- * in-place path, or the reusable worktree an explicit branch names in its codebase. A
+ * in-place or container path, or the reusable worktree an explicit branch names in its codebase. A
  * worktree lane without a branch gets a checkout of its own, so it never shares one.
  */
 export function launchCheckout(launch: PreparedWorkflowLaunch): string | undefined {
   const { cwd, isolation } = launch.execution;
-  if (isolation.kind === 'in-place') return pathCheckout(cwd);
+  // A container run's overlay writes back to the folder it was started in.
+  if (isolation.kind !== 'worktree') return pathCheckout(cwd);
   return isolation.branch === undefined
     ? undefined
     : checkoutBranch(launch.run.codebase_id, isolation.branch);

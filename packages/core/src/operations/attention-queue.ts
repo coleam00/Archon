@@ -28,14 +28,9 @@ import {
   unreadTriggerFilesItems,
 } from '@archon/workflows/queue-items-without-run';
 import type { TriggerFileReport } from '@archon/workflows/schemas/run-metadata';
-import { stateProjectKeySchema } from '@archon/workflows/state-document-store';
 import type { Codebase } from '../schemas/codebase';
 import { resolveCodebaseForPath } from '../services/codebase-checkout-resolver';
-import {
-  ambiguousProjectNameMessage,
-  resolveProjectReference,
-  unknownProjectMessage,
-} from '../services/project-reference';
+import { resolveProjectReference } from '../services/project-reference';
 import { observeRunOwner, observeStartExecutor } from '../services/run-attention-watch';
 import {
   awaitingExecution,
@@ -199,23 +194,31 @@ export function watchSource(
   };
 }
 
+/** A project that has a codebase row: what a project spec resolves to. */
+export type RegisteredProjectRef = ProjectRef & { codebaseId: string };
+
 /** The project a codebase row names, keyed the way `archon state` keys it. */
-export function projectRefForCodebase(codebase: Codebase): ProjectRef {
-  return projectRef(projectKeyForCodebase(codebase, codebase.default_cwd), codebase);
+export function projectRefForCodebase(codebase: Codebase): RegisteredProjectRef {
+  return {
+    ...projectRef(projectKeyForCodebase(codebase, codebase.default_cwd), codebase),
+    codebaseId: codebase.id,
+  };
 }
 
 /** What a project spec names: a project, several codebases sharing the name, or nothing. */
 export type ProjectSpecLookup =
-  | { kind: 'found'; project: ProjectRef }
+  | { kind: 'found'; project: RegisteredProjectRef }
   | { kind: 'ambiguous'; candidates: readonly Codebase[] }
   | { kind: 'not_found' };
 
 /**
  * What `--project <id|name|key>` names: a registered codebase by id, then by name, then by its
  * own project key (which differs from its name for a folder or `_local` project, and is what
- * Archon prints back as `--project`), then a project key with no codebase row, which is how an
- * unregistered directory's project is named. A name or key two codebases share is ambiguous
- * rather than guessed.
+ * Archon prints back as `--project`). A name or key two codebases share is ambiguous rather
+ * than guessed. A key no codebase has is not found, even where it is an unregistered
+ * directory's project: a mistyped key would otherwise read as a project with nothing in it.
+ * Such a directory's runs are reached without a project, or from the directory itself
+ * ({@link attentionProjectForCwd}).
  */
 export async function projectRefOf(
   codebases: Pick<IWorkflowHostStore['codebases'], 'listCodebases'>,
@@ -226,25 +229,10 @@ export async function projectRefOf(
   if (reference.kind === 'found')
     return { kind: 'found', project: projectRefForCodebase(reference.project) };
   if (reference.kind === 'ambiguous') return reference;
-  if (!stateProjectKeySchema.safeParse(spec).success) return { kind: 'not_found' };
   const byKey = registered.filter(codebase => projectRefForCodebase(codebase).key === spec);
   if (byKey.length > 1) return { kind: 'ambiguous', candidates: byKey };
   const [keyed] = byKey;
-  return { kind: 'found', project: keyed ? projectRefForCodebase(keyed) : projectRef(spec, null) };
-}
-
-/** {@link projectRefOf}, throwing when the spec names no one project. */
-export async function resolveAttentionProject(
-  codebases: Pick<IWorkflowHostStore['codebases'], 'listCodebases'>,
-  spec: string
-): Promise<ProjectRef> {
-  const lookup = await projectRefOf(codebases, spec);
-  if (lookup.kind === 'found') return lookup.project;
-  throw new Error(
-    lookup.kind === 'ambiguous'
-      ? ambiguousProjectNameMessage(spec, lookup.candidates)
-      : unknownProjectMessage(spec, { byKey: true })
-  );
+  return keyed ? { kind: 'found', project: projectRefForCodebase(keyed) } : { kind: 'not_found' };
 }
 
 /**

@@ -2,10 +2,13 @@
  * The operator operations as CLI commands. Each command parses its input flags, or the
  * operation's JSON input from `--data-file <path|->`, into the operation's input schema, calls
  * the operation every surface calls, and prints its result or its typed refusal. This module
- * owns only the transport: flags, the JSON envelope, and the exit code of a refusal, and
+ * owns only the transport: flags (a relative path flag resolved against the working
+ * directory), the JSON envelope, and the exit code of a refusal, and
  * the host's own part (`OperationHost`): an input default from where it runs. How a result
  * reads as text is optional per operation; without it, text mode prints the result.
  */
+import { readFile } from 'node:fs/promises';
+import { resolve } from 'node:path';
 import { loadStoreSelection } from '@archon/core/config/store-selection';
 import { createLogger } from '@archon/paths';
 import {
@@ -13,6 +16,9 @@ import {
   operatorAttentionQueue,
 } from '@archon/core/operations/attention-queue';
 import { deleteProject } from '@archon/core/operations/project-delete';
+import * as namedCredentials from '@archon/core/db/named-credentials';
+import { moveCodebase, renameCodebase } from '@archon/core/db/codebases';
+import * as operatorTokens from '@archon/core/db/operator-tokens';
 import { FileStoreUnsupportedError } from '@archon/workflows/file-store';
 import {
   drainFailureReasons,
@@ -20,7 +26,10 @@ import {
   type QueuedStartDrain,
 } from '@archon/core/operations/queued-start-drain';
 import type { RunOperationDeps } from '@archon/core/operations/run-operations';
-import { homeBackupInstall, type HomeBackupDeps } from '@archon/core/operations/home-backup';
+import {
+  homeBackupInstall,
+  type HomeBackupDeps,
+} from '@archon/core/operations/home-backup-install';
 import {
   depsOf,
   invokeOperation,
@@ -42,33 +51,50 @@ import {
   type OperatorOperationName,
   type OperatorOperations,
 } from '@archon/core/operations/operator-operations';
-import { triggerRetryDeps } from '@archon/core/operations/trigger-operations';
+import { triggerRetryDeps } from '@archon/core/operations/trigger-retry';
 import { runRestartDeps } from '@archon/core/operations/run-restart-operation';
+import {
+  runStartDeps,
+  type RunStarted,
+  type RunStartRefusal,
+} from '@archon/core/operations/run-start-operation';
 import { defaultTriggerHost } from '@archon/core/workflows/trigger-host';
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
+import { withdrawQueuedStart } from '@archon/core/workflows/queued-launch-source';
+import type { RunActor } from '@archon/core/operations/run-authorization';
+import type { RecordSurface } from '@archon/workflows/schemas/record-surface';
 import type { IWorkflowStore } from '@archon/workflows/store';
 import type { SourceReceiptAcceptance } from '@archon/workflows/schemas/resource-start';
 import { cliActor } from '../utils/calling-node';
+import { cliRunAsUser } from '../utils/cli-run-as';
 import { readDataFile } from '../utils/data-file';
 import { startWrittenStarts } from '../utils/workflow-host';
 import { writeJsonLine } from '../utils/stdout';
-import { kebab } from '@archon/core/operations/operation-names';
+import { inputFlagName } from '../args';
 import { inputFlagSpec, operationUsage, requiredFlagSpecs } from '../routes/operator-operations';
 import { OPERATION_REFUSAL_EXIT } from '../utils/workflow-exit-code';
-import { ATTENTION_OPERATION_TEXT } from './attention-operation-text';
+import {
+  ATTENTION_CLAIM_OPERATION_TEXT,
+  ATTENTION_OPERATION_TEXT,
+} from './attention-operation-text';
 import { EVENT_WAIT_OPERATION_TEXT } from './event-wait-text';
 import { TRIGGER_OPERATION_TEXT } from './trigger-operation-text';
 import { RUN_OPERATION_TEXT } from './run-operation-text';
+import { RUN_CLEANUP_OPERATION_TEXT } from './run-cleanup-operation-text';
 import { CAPACITY_OPERATION_TEXT } from './capacity-operation-text';
+import { TRACKER_OPERATION_TEXT } from './tracker-operation-text';
 import { HOLD_OPERATION_TEXT } from './hold-operation-text';
+import { CREDENTIAL_OPERATION_TEXT } from './credential-operation-text';
 import { ISOLATION_OPERATION_TEXT } from './isolation-operation-text';
 import { ITEM_CONFIG_OPERATION_TEXT } from './item-config-operation-text';
 import { ITEM_OPERATION_TEXT } from './item-operation-text';
 import { ITEM_RECORD_OPERATION_TEXT } from './item-record-operation-text';
 import { ITEM_END_OPERATION_TEXT } from './item-end-operation-text';
 import { LINK_OPERATION_TEXT } from './link-operation-text';
+import { NODE_SESSION_OPERATION_TEXT } from './node-session-operation-text';
 import { RULING_OPERATION_TEXT } from './ruling-operation-text';
 import { LANDING_OPERATION_TEXT } from './landing-operation-text';
+import { OPERATOR_TOKEN_OPERATION_TEXT } from './operator-token-operation-text';
 import { getArchonVersion } from './version';
 
 /** The parsed flags of one invocation, as the CLI's `parseArgs` gives them. */
@@ -91,10 +117,18 @@ export type OperationTexts<T extends OperationTable> = { [N in keyof T]?: Operat
 
 /**
  * This host's part in one operation: `input` fills a default the host knows and core does
- * not, such as the working directory's project, into the parsed input.
+ * not, such as the working directory's project, into the parsed input. `settle` reads the
+ * result before it is printed, and may refuse it instead, by the address's switches (a start
+ * `--no-queue` withdrew); `follow` goes on after it is printed and gives the exit code, such
+ * as a start followed to its run's end.
  */
 export interface OperationHost<Op extends AnyOperation> {
   input?(input: InputOf<Op>): Promise<InputOf<Op>>;
+  settle?(
+    result: ResultOf<Op>,
+    flags: OperationFlags
+  ): Promise<{ ok: true; result: ResultOf<Op> } | { ok: false; refusal: RefusalOf<Op> }>;
+  follow?(result: ResultOf<Op>, flags: OperationFlags, json: boolean | undefined): Promise<number>;
 }
 
 /** The host's part in whichever operations of `T` have one. */
@@ -109,11 +143,16 @@ export type OperationCommandDeps<T extends OperationTable> = TableDeps<T> & {
 
 export const OPERATOR_TEXT: OperationTexts<OperatorOperations> = {
   ...ATTENTION_OPERATION_TEXT,
+  ...ATTENTION_CLAIM_OPERATION_TEXT,
   ...EVENT_WAIT_OPERATION_TEXT,
   ...TRIGGER_OPERATION_TEXT,
   ...RUN_OPERATION_TEXT,
+  ...RUN_CLEANUP_OPERATION_TEXT,
+  ...NODE_SESSION_OPERATION_TEXT,
   ...CAPACITY_OPERATION_TEXT,
+  ...TRACKER_OPERATION_TEXT,
   ...HOLD_OPERATION_TEXT,
+  ...CREDENTIAL_OPERATION_TEXT,
   ...ISOLATION_OPERATION_TEXT,
   ...ITEM_CONFIG_OPERATION_TEXT,
   ...ITEM_OPERATION_TEXT,
@@ -122,6 +161,7 @@ export const OPERATOR_TEXT: OperationTexts<OperatorOperations> = {
   ...RULING_OPERATION_TEXT,
   ...LANDING_OPERATION_TEXT,
   ...LINK_OPERATION_TEXT,
+  ...OPERATOR_TOKEN_OPERATION_TEXT,
 };
 
 const string = (value: unknown): string | undefined =>
@@ -149,43 +189,100 @@ function pairsOf(flag: string, values: unknown): Record<string, string> {
 }
 
 /**
- * A flag's value as its input key takes it: an integer flag's text, an optional sign and
- * decimal digits, as a whole number. Any other text (`0x10`, `1e1`, ` 5`) is a usage error
+ * A flag's value as its input key takes it: a path flag's relative path resolved against
+ * `cwd` (one starting with `~` is left for the operation to expand), and an integer flag's
+ * text, an optional sign and decimal digits, as a whole number. Any other text (`0x10`, `1e1`, ` 5`) is a usage error
  * naming the flag and its unit; whether the number is in range is the operation's input
  * schema's to say.
  */
-function flagValue(key: string, input: CliInputFlag, value: unknown): unknown {
-  if (input.kind !== 'integer' || typeof value !== 'string') return value;
+function flagValue(key: string, input: CliInputFlag, value: unknown, cwd: string): unknown {
+  if (typeof value !== 'string') return value;
+  if (input.kind === 'path') return value.startsWith('~') ? value : resolve(cwd, value);
+  if (input.kind !== 'integer') return value;
   const number = Number(value);
   if (!/^[+-]?\d+$/.test(value) || !Number.isSafeInteger(number))
     throw new UsageError(`${inputFlagSpec(key, input)} takes a whole number, not '${value}'.`);
   return number;
 }
 
+/** The text of the file at `path`, relative to `cwd`, or a usage error naming `what` reads it. */
+async function fileText(path: string, cwd: string, what: string): Promise<string> {
+  const file = resolve(cwd, path);
+  try {
+    return await readFile(file, 'utf8');
+  } catch (error) {
+    const err = error as NodeJS.ErrnoException;
+    throw new UsageError(`${what} cannot read '${file}': ${err.code ?? err.message}`);
+  }
+}
+
+/** A document flag's file, read as YAML (JSON is YAML too); an empty file is an empty one. */
+async function documentValue(flag: string, path: string, cwd: string): Promise<unknown> {
+  const text = await fileText(path, cwd, `--${flag}`);
+  try {
+    return Bun.YAML.parse(text) ?? {};
+  } catch (error) {
+    throw new UsageError(`--${flag} is not YAML or JSON: ${(error as Error).message}`);
+  }
+}
+
+/**
+ * A pairs flag's map: its `key=value` pairs, and the `key=path` pairs of its `files` flag
+ * with each file's exact content as the value. A key given by both is a usage error.
+ */
+async function pairsValue(
+  input: CliInputFlag,
+  flag: string,
+  values: unknown,
+  files: unknown,
+  cwd: string
+): Promise<Record<string, string>> {
+  const pairs = values === undefined ? {} : pairsOf(flag, values);
+  if (files === undefined || input.files === undefined) return pairs;
+  const filesFlag = input.files.flag;
+  const entries = Object.entries(pairs);
+  for (const [key, path] of Object.entries(pairsOf(filesFlag, files))) {
+    if (Object.hasOwn(pairs, key))
+      throw new UsageError(`'${key}' is given by both --${flag} and --${filesFlag}: give it once.`);
+    entries.push([key, await fileText(path, cwd, `--${filesFlag} ${key}`)]);
+  }
+  return Object.fromEntries(entries);
+}
+
+/** The value of input `key` from its flags, or undefined when none of them is given. */
+async function inputValue(
+  key: string,
+  input: CliInputFlag,
+  flags: OperationFlags,
+  cwd: string
+): Promise<unknown> {
+  const flag = inputFlagName(key, input);
+  const value = flags[flag];
+  const files = input.files !== undefined ? flags[input.files.flag] : undefined;
+  if (value === undefined && files === undefined) return undefined;
+  if (input.kind === 'pairs') return pairsValue(input, flag, value, files, cwd);
+  if (input.kind === 'document' && typeof value === 'string')
+    return documentValue(flag, value, cwd);
+  return flagValue(key, input, value, cwd);
+}
+
 /**
  * The operation's input: its input flags, each filling the key it is named for, or
  * `--data-file`, never both. Undefined when neither is given. Beyond the flags' syntax (an
- * integer flag's whole number, a pairs flag's `key=value`), the operation's input schema
- * validates it, not this.
+ * integer flag's whole number, a pairs flag's `key=value`, a file a flag names), the
+ * operation's input schema validates it, not this.
  */
 async function readInput(
   input: Readonly<Record<string, CliInputFlag | undefined>>,
-  flags: OperationFlags
+  flags: OperationFlags,
+  cwd: string
 ): Promise<unknown> {
-  // A key's flag is spelled in kebab case (`includeClosed` is `--include-closed`).
-  const given = Object.entries(input).flatMap(([key, flag]) => {
-    const value = flags[kebab(key)];
-    return flag === undefined || value === undefined ? [] : [{ key, flag, value }];
-  });
-  const fromFlags =
-    given.length === 0
-      ? undefined
-      : Object.fromEntries(
-          given.map(({ key, flag, value }) => [
-            key,
-            flag.kind === 'pairs' ? pairsOf(kebab(key), value) : flagValue(key, flag, value),
-          ])
-        );
+  const given: [string, unknown][] = [];
+  for (const [key, flag] of Object.entries(input)) {
+    const value = flag === undefined ? undefined : await inputValue(key, flag, flags, cwd);
+    if (value !== undefined) given.push([key, value]);
+  }
+  const fromFlags = given.length === 0 ? undefined : Object.fromEntries(given);
   const dataFile = string(flags['data-file']);
   if (dataFile === undefined) return fromFlags;
   if (fromFlags !== undefined)
@@ -210,8 +307,9 @@ function namingMeantKeys<R extends Refusal>(
 ): R {
   if (refusal.code !== 'input_invalid' || typeof raw !== 'object' || raw === null) return refusal;
   const given = Object.keys(raw);
-  const meant = Object.keys(input).flatMap(key => {
-    const flag = kebab(key);
+  const meant = Object.entries(input).flatMap(([key, input]) => {
+    if (input === undefined) return [];
+    const flag = inputFlagName(key, input);
     return flag !== key && given.includes(flag) ? [`"${key}", not "${flag}"`] : [];
   });
   if (meant.length === 0) return refusal;
@@ -238,11 +336,12 @@ async function execute<Op extends AnyOperation>(
   store: OperationTextStore,
   flags: OperationFlags,
   json: boolean | undefined,
-  env: NodeJS.ProcessEnv
+  env: NodeJS.ProcessEnv,
+  cwd: string
 ): Promise<number> {
   let raw: unknown;
   try {
-    raw = await readInput(operation.cli.input, flags);
+    raw = await readInput(operation.cli.input, flags, cwd);
     // No input is an empty one for an operation whose every input is optional, and a usage
     // error for any other, naming the flags the call must give; an input that is a choice
     // between flags marks none, and its schema's refusal names the choice.
@@ -263,13 +362,31 @@ async function execute<Op extends AnyOperation>(
     return 1;
   }
   const actor = cliActor(string(flags.as), env);
-  const outcome = await invokeOperation(operation, deps, raw, actor, 'cli', host?.input);
+  const invoked = await invokeOperation(operation, deps, raw, actor, 'cli', host?.input);
+  const outcome =
+    invoked.ok && host?.settle !== undefined ? await host.settle(invoked.result, flags) : invoked;
   if (!outcome.ok) {
     const refusal = namingMeantKeys(outcome.refusal, operation.cli.input, raw);
     return printRefusal(refusal, json, text?.refusal);
   }
-  await printResult(outcome.result, json, text, store);
-  return text?.exitCode?.(outcome.result) ?? 0;
+  return finish(outcome.result, { json, text, host, store, flags });
+}
+
+/** Print a result, then follow it when the host does, and give the command's exit code. */
+async function finish<Op extends AnyOperation>(
+  result: ResultOf<Op>,
+  context: {
+    json: boolean | undefined;
+    text: OperationText<Op> | undefined;
+    host: OperationHost<Op> | undefined;
+    store: OperationTextStore;
+    flags: OperationFlags;
+  }
+): Promise<number> {
+  const { json, text, host, store, flags } = context;
+  await printResult(result, json, text, store);
+  if (host?.follow !== undefined) return host.follow(result, flags, json);
+  return text?.exitCode?.(result) ?? 0;
 }
 
 /** Print an operation's result. */
@@ -291,6 +408,7 @@ async function printResult<Op extends AnyOperation>(
 /**
  * Run operation `name` of `table` from the CLI: 0 when it did what was asked (or the code its
  * text gives the result), 2 for a typed refusal, 1 for a usage error. A failure throws to the CLI's error handler.
+ * `cwd` is the directory a relative path flag resolves against.
  */
 export async function runOperationCommand<T extends OperationTable, N extends keyof T & string>(
   table: T,
@@ -300,7 +418,8 @@ export async function runOperationCommand<T extends OperationTable, N extends ke
   json: boolean | undefined,
   env: NodeJS.ProcessEnv = process.env,
   texts: OperationTexts<T> = {},
-  hosts: OperationHosts<T> = {}
+  hosts: OperationHosts<T> = {},
+  cwd: string = process.cwd()
 ): Promise<number> {
   const operation = table[name];
   return execute(
@@ -311,33 +430,81 @@ export async function runOperationCommand<T extends OperationTable, N extends ke
     deps.store,
     flags,
     json,
-    env
+    env,
+    cwd
   );
 }
 
 /**
  * The CLI host's part in the operator operations. The attention feed, given no `--project`
  * or `--all`, reads the working directory's project, as the attention list does; core takes
- * its scope only from its input.
+ * its scope only from its input. The feed's `project` names only a registered project, so an
+ * unregistered directory's project cannot be passed to it.
  */
 function cliHosts(host: WorkflowHost, cwd: string): OperationHosts<OperatorOperations> {
   return {
+    runStart: {
+      settle: async (result, flags) =>
+        flags['no-queue'] === true && result.status === 'queued'
+          ? await refuseQueuedStart(host, result)
+          : { ok: true, result },
+      // `--json` prints the start alone: a transcript after it would break the one JSON line.
+      follow: async (result, flags, json) =>
+        json || flags['no-follow'] === true
+          ? 0
+          : (await import('./workflow-run-follow')).followStartedRun(host, result, cwd),
+    },
     attentionFeed: {
       input: async input => {
         if (input.project !== undefined || input.all === true) return input;
         const project = await attentionProjectForCwd(host.records.codebases, cwd);
-        return { ...input, project: project.codebaseId ?? project.key };
+        if (project.codebaseId === null)
+          throw new Error(
+            'This directory is not a registered project, so `--wait` has no project to scope to. ' +
+              'Pass --all, or register it with `archon project add --path <dir>`; `archon workflow attention` ' +
+              'without --wait lists its runs from here.'
+          );
+        return { ...input, project: project.codebaseId };
       },
     },
   };
 }
 
 /**
- * Project removal reads and writes the SQL tables directly: on a file store it would find no
- * registration and still delete the managed clone, so that store refuses it before anything.
+ * A start `--no-queue` refuses because it queued: its request withdrawn and its captured source
+ * released, as `refused`. A start admitted before the withdrawal reached it is no longer
+ * queued, so it stands as admitted.
  */
-async function refuseOnFileStore(): Promise<never> {
-  throw new FileStoreUnsupportedError('project removal');
+async function refuseQueuedStart(
+  host: WorkflowHost,
+  start: RunStarted
+): Promise<{ ok: true; result: RunStarted } | { ok: false; refusal: RunStartRefusal }> {
+  const requestId = start.runId ?? '';
+  const withdrawn = await withdrawQueuedStart(host.deps.store, requestId);
+  if (withdrawn === null) return { ok: true, result: { ...start, status: 'admitted' } };
+  const reason = 'its slot is full, and --no-queue refuses to queue it';
+  const left =
+    withdrawn.source === 'left' ? `, but its source was not removed: ${withdrawn.problem}` : '.';
+  return {
+    ok: false,
+    refusal: {
+      code: 'refused',
+      message: `The start of workflow '${start.workflowName}' was refused: ${reason}. Its queued request ${requestId} was withdrawn${left}`,
+      receiptId: start.receiptId,
+      reason,
+    },
+  };
+}
+
+/**
+ * Project rename, move and removal read and write the SQL tables directly: on a file store a
+ * removal would find no registration and still delete the managed clone, and a rename or move
+ * would find no row, so that store refuses them before anything.
+ */
+function refuseOnFileStore(capability: string): () => Promise<never> {
+  return async () => {
+    throw new FileStoreUnsupportedError(capability);
+  };
 }
 
 /**
@@ -373,22 +540,37 @@ export async function cliInstallDeps(): Promise<HomeBackupDeps & PermissionDeps>
  * Start what an operation wrote here, before the operation reads it back, as a settlement's
  * starts are after the close. Their receipts are durable either way: a preparation that refused
  * or failed is recorded on its binding, which the operation reports, so the failure is logged
- * with the receipts rather than thrown over that report.
+ * with the receipts rather than thrown over that report. It is logged at info: the operation's
+ * translated refusal is what the operator reads, and the CLI prints warn and above by default.
  */
 function startedHere(
   host: WorkflowHost,
-  operation: 'trigger_retry' | 'run_restart'
+  operation: 'trigger_retry' | 'run_restart' | 'run_start'
 ): (written: readonly SourceReceiptAcceptance[]) => Promise<void> {
   return async written => {
     const failures = await startWrittenStarts(host, written);
     if (failures.length > 0)
-      createLogger(`cli.${operation}`).warn(
+      createLogger(`cli.${operation}`).info(
         {
           receiptIds: written.map(({ receipt }) => receipt.id),
           reasons: drainFailureReasons(failures),
         },
         `${operation}.start_failed`
       );
+  };
+}
+
+/**
+ * The CLI's projects: registration works on either store; rename, move and removal are SQL-only.
+ * A clone authenticates with the ambient Git credentials, as the CLI has no GitHub App.
+ */
+async function cliProjectDeps(host: WorkflowHost): Promise<OperatorDeps['projects']> {
+  const files = (await loadStoreSelection()) === 'files';
+  return {
+    codebases: host.records.codebases,
+    renameProject: files ? refuseOnFileStore('project rename') : renameCodebase,
+    moveProject: files ? refuseOnFileStore('project move') : moveCodebase,
+    deleteProject: files ? refuseOnFileStore('project removal') : deleteProject,
   };
 }
 
@@ -405,11 +587,16 @@ export async function cliOperatorDeps(
   return {
     queue: operatorAttentionQueue(host.deps.store, host.records.isolation),
     operations: host.operations,
-    projects: {
-      codebases: host.records.codebases,
-      deleteProject: (await loadStoreSelection()) === 'files' ? refuseOnFileStore : deleteProject,
-    },
+    projects: await cliProjectDeps(host),
     runTargets: { store: host.deps.store, codebases: host.records.codebases },
+    endTurns: { store: host.deps.store },
+    // The CLI acts only as the operator, who reaches every conversation, so no conversation
+    // is ever looked up here.
+    nodeSessions: {
+      store: host.deps.store,
+      getConversation: id => host.records.conversations.getConversationById(id),
+      distinctUsers: () => false,
+    },
     // Loaded only when a resume continues a run, so other operations do not load the launch.
     continueRun: async (...args: Parameters<RunOperationDeps['continueRun']>) =>
       (await import('./workflow-detach')).cliContinueRun(cwd)(...args),
@@ -419,7 +606,10 @@ export async function cliOperatorDeps(
       (await import('./workflow-continuations')).continueSignaledWait(host, ref, runId),
     drainQueuedStarts: () => drainInstallStarts(forgeTrustedEnv),
     capacity: { store: host.deps.store },
+    runCleanup: { store: host.deps.store },
+    triggerRepairs: { store: host.deps.store },
     holds: { store: host.deps.store, codebases: host.records.codebases },
+    credentials: { store: namedCredentials, codebases: host.records.codebases },
     itemConfig: { store: host.deps.store },
     items: { store: host.deps.store },
     itemEnds: { store: host.deps.store },
@@ -427,6 +617,7 @@ export async function cliOperatorDeps(
     itemRecords: { store: host.deps.store },
     landings: { store: host.deps.store },
     links: { store: host.deps.store },
+    operatorTokens,
     ...(await cliInstallDeps()),
     // A retry's starts are prepared here, before the operation reads them back.
     ...triggerRetryDeps(host, startedHere(host, 'trigger_retry')),
@@ -436,7 +627,74 @@ export async function cliOperatorDeps(
       hostId: defaultTriggerHost().hostId,
       started: startedHere(host, 'run_restart'),
     }),
+    // A start is recorded and prepared here as a restart is, and runs as the CLI's user.
+    ...runStartDeps(host, {
+      hostId: defaultTriggerHost().hostId,
+      started: startedHere(host, 'run_start'),
+      runAs: async () => (await cliRunAsUser(host.records.users)).runAsUserId,
+      // The CLI acts only as the operator, who reaches every conversation.
+      distinctUsers: () => false,
+    }),
   };
+}
+
+/**
+ * Operator operation `name` from its CLI route (`subcommand` is the command's second word), on
+ * a workflow host of its own. An operation that continues a run in this process (`workflow
+ * signal`) builds a host that executes workflows, and a start this process prepares
+ * (`workflow run`, whose preparation fetches the project's base with the forge credential) one
+ * that prepares only, so a misconfigured GitHub App fails before anything is written.
+ */
+export async function cliOperatorOperation(
+  name: OperatorOperationName,
+  flags: OperationFlags,
+  json: boolean | undefined,
+  context: { forgeTrustedEnv: NodeJS.ProcessEnv; cwd: string; subcommand: string | undefined }
+): Promise<number> {
+  const [{ createCliWorkflowHost }, { isContinueSubcommand }] = await Promise.all([
+    import('../utils/workflow-host'),
+    import('../dispatch-guards'),
+  ]);
+  const { forgeTrustedEnv, cwd, subcommand } = context;
+  const execution = isContinueSubcommand(subcommand)
+    ? { forgeTrustedEnv }
+    : name === 'runStart'
+      ? { forgeTrustedEnv, preparesOnly: true as const }
+      : undefined;
+  const host = await createCliWorkflowHost(execution);
+  return operatorOperationCommand(host, name, flags, json, forgeTrustedEnv, cwd);
+}
+
+/** The operator deps `archon chat`'s operation tools run over, on a workflow host of their own. */
+export async function cliChatOperatorDeps(
+  cwd: string,
+  forgeTrustedEnv: NodeJS.ProcessEnv
+): Promise<OperatorDeps> {
+  const { createCliWorkflowHost } = await import('../utils/workflow-host');
+  return cliOperatorDeps(await createCliWorkflowHost(), cwd, forgeTrustedEnv);
+}
+
+/**
+ * Operator operation `name` called in process by a CLI path that is not its command, such as a
+ * run's `archon forge` call recording the item's change and merge, over a workflow host of its
+ * own and through the same deps and checks as the command. `via` is the surface it records.
+ */
+export async function invokeCliOperation<N extends OperatorOperationName>(
+  name: N,
+  input: InputOf<OperatorOperations[N]>,
+  actor: RunActor,
+  via: RecordSurface,
+  forgeTrustedEnv: NodeJS.ProcessEnv
+) {
+  const { createCliWorkflowHost } = await import('../utils/workflow-host');
+  const deps = await cliOperatorDeps(await createCliWorkflowHost(), process.cwd(), forgeTrustedEnv);
+  return invokeOperation(
+    operatorOperations[name],
+    depsOf(operatorOperations, deps, name),
+    input,
+    actor,
+    via
+  );
 }
 
 /**
@@ -461,6 +719,41 @@ export async function operatorOperationCommand(
     json,
     process.env,
     OPERATOR_TEXT,
-    cliHosts(host, cwd)
+    cliHosts(host, cwd),
+    cwd
+  );
+}
+
+/**
+ * `archon workflow try`: the `runStart` operation, as `workflow run` calls it, on a start that
+ * reads its workflow from the local checkout `source` as it is (`launch.discoveryCwd`) rather
+ * than from the project's. The drain refuses a workflow that does not come from it. Not an
+ * operation of its own: only the CLI starts from a directory on this machine.
+ */
+export async function workflowTryCommand(
+  flags: OperationFlags,
+  json: boolean | undefined,
+  context: { forgeTrustedEnv: NodeJS.ProcessEnv; cwd: string; source: string }
+): Promise<number> {
+  const { createCliWorkflowHost } = await import('../utils/workflow-host');
+  const { forgeTrustedEnv, cwd, source } = context;
+  // As `workflow run`: the start's preparation fetches with the forge credential.
+  const host = await createCliWorkflowHost({ forgeTrustedEnv, preparesOnly: true });
+  const operator = await cliOperatorDeps(host, cwd, forgeTrustedEnv);
+  const deps = {
+    ...operator,
+    runStart: { ...operator.runStart, discoveryCwd: resolve(cwd, source) },
+    store: host.deps.store,
+  };
+  return runOperationCommand(
+    operatorOperations,
+    deps,
+    'runStart',
+    flags,
+    json,
+    process.env,
+    OPERATOR_TEXT,
+    cliHosts(host, cwd),
+    cwd
   );
 }

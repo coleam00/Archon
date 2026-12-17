@@ -1,54 +1,46 @@
 import { buildTierRows, printTierList } from './ai-tier-output';
 import { missingProviderMessage } from '@archon/provider-contract';
 /**
- * `archon ai` — per-user AI-provider credentials AND install-wide model config.
+ * `archon ai` — the install's named AI credentials AND install-wide model config.
  *
- *   archon ai key set <provider>   Connect an API key (read from masked prompt or piped stdin)
- *   archon ai list                 List connected providers (metadata only, no secrets)
- *   archon ai logout <provider>    Disconnect a provider
- *   archon ai login <provider>     Connect a subscription (claude/codex/copilot) via OAuth
+ *   archon ai key set <vendor> --name <n>         Store an API key (masked prompt or piped stdin)
+ *   archon ai login <vendor> --name <n>           Store a subscription (claude/codex/copilot) via OAuth
+ *   archon ai login anthropic --token --name <n>  Import a Claude Code setup token (prompt or stdin)
+ *   archon ai logout <vendor> --name <n>          Remove a stored credential
  *   archon ai tier set|list|unset  Edit small/medium/large tier presets (config, not a credential)
  *   archon ai alias set|list|unset Edit @custom model aliases (config, not a credential)
  *   archon ai default <provider> [<model>]  Set the default assistant + chat model (config, not a credential)
  *
- * The CREDENTIAL commands (key/list/logout/login) require the encryption vault,
- * which is now available by default on every install (the key is auto-provisioned
- * at ~/.archon/credential-key when TOKEN_ENCRYPTION_KEY is not set — see
- * token-crypto.ts). The CONFIG commands (tier/alias/default) write
- * ~/.archon/config.yaml and are ungated — they work on every install. With
- * `--scope user` they instead write the caller's per-user prefs row (Phase 3)
- * resolved via the CLI identity — needs no encryption key (prefs aren't secrets)
- * but does need a resolvable ARCHON_USER_ID/$USER.
+ * Which stored credential the install or a project spends, and the listing, are the operator
+ * table's `archon credential use|list`. The CREDENTIAL commands here belong to the install,
+ * not to a user, and need no CLI identity. They require the encryption vault, which is
+ * available by default on every install (the key is auto-provisioned at
+ * ~/.archon/credential-key when TOKEN_ENCRYPTION_KEY is not set — see token-crypto.ts). The
+ * CONFIG commands (tier/alias/default) write ~/.archon/config.yaml and are ungated. With
+ * `--scope user` they instead write the caller's per-user prefs row (Phase 3) resolved via
+ * the CLI identity (ARCHON_USER_ID, else $USER/$USERNAME) — needs no encryption key (prefs
+ * aren't secrets).
  *
- * The API key is NEVER taken from argv (it would leak into shell history and the
- * process list). It is read from a masked `@clack/prompts` password input on a
- * TTY, or from piped stdin (`echo $KEY | archon ai key set openrouter`).
- *
- * CLI identity mirrors `archon auth github`: ARCHON_USER_ID (explicit) else
- * $USER/$USERNAME, resolved to a stable Archon user via the 'cli' platform
- * identity so a connected key attaches to the same user across invocations.
+ * A secret is NEVER taken from argv (it would leak into shell history and the process list).
+ * It is read from a masked `@clack/prompts` password input on a TTY, or from piped stdin
+ * (`echo $KEY | archon ai key set openrouter --name work`).
  */
 import { providerRegistry } from '@archon/providers';
-import { password, text, isCancel, cancel } from '@clack/prompts';
+import { text, isCancel, cancel } from '@clack/prompts';
+import { readSecret } from './ai-secret';
 import { writeJsonLine } from '../utils/stdout';
 import { createLogger } from '@archon/paths';
+import { credentialUseCommand } from '@archon/workflows/credential-switch';
 import {
-  persistProviderApiKey,
-  listUserProviderKeys,
-  deleteUserProviderKey,
+  listDefaults,
+  credentialNameError,
   listConnectableVendors,
   isConnectableVendor,
   normalizeCredentialVendor,
   LEGACY_VENDOR_ALIASES,
   SUBSCRIPTION_PROVIDERS,
-  startOAuth,
-  pollOAuth,
   loadConfig,
-  updateGlobalConfig,
   getUserAiPrefs,
-  setUserTiers,
-  setUserAliases,
-  setUserDefault,
   isEffortRung,
   type TiersPatch,
   type EffortRung,
@@ -63,13 +55,11 @@ import {
   validEffortsForProvider,
 } from '@archon/workflows/model-validation';
 import type { TierName, RawAliasEntry } from '@archon/workflows/model-validation';
-import * as userDb from '@archon/core/db/users';
-import {
-  listProviderAttemptHolders,
-  releaseProviderAttemptHolder,
-} from '@archon/core/db/provider-attempts';
+import { listProviderAttemptHolders } from '@archon/core/db/provider-attempts';
 import { USER_DEFAULT_COVERAGE } from '../help-table/install';
-import { cliUserOrReport, resolveCliUserId } from '../utils/cli-user';
+import { installOperatorId } from '@archon/core/operations/operator-identity';
+import { cliUserOrReport } from '../utils/cli-user';
+import { cliWriters } from '../utils/cli-writers';
 
 let cachedLog: ReturnType<typeof createLogger> | undefined;
 function getLog(): ReturnType<typeof createLogger> {
@@ -93,35 +83,34 @@ function resolveVendorArg(provider: string): string {
   return vendor;
 }
 
-/**
- * Read the secret from piped stdin (non-TTY) or a masked prompt — never argv.
- * Returns `null` when there is no usable key (prompt cancelled, or empty stdin —
- * the message is printed here); a non-null result is always a non-blank key.
- */
-async function readApiKey(provider: string): Promise<string | null> {
-  if (!process.stdin.isTTY) {
-    const piped = (await Bun.stdin.text()).trim();
-    if (!piped) {
-      console.error('No API key provided on stdin.');
-      return null;
-    }
-    return piped;
-  }
-  const entered = await password({
-    message: `Paste your API key for '${provider}':`,
-    validate: v => (v?.trim() ? undefined : 'API key must not be empty.'),
-  });
-  if (isCancel(entered)) {
-    cancel('Cancelled.');
+/** The credential name `--name` gives, or null (with the message printed) when it is missing or not valid. */
+function credentialName(name: string | undefined, usage: string): string | null {
+  if (name === undefined) {
+    console.error(`Usage: ${usage}`);
+    console.error('Every stored credential has a name, such as --name work.');
     return null;
   }
-  return entered.trim();
+  const error = credentialNameError(name);
+  if (error) {
+    console.error(error);
+    return null;
+  }
+  return name;
 }
 
-export async function aiKeySetCommand(provider: string | undefined): Promise<number> {
+/** How to make a newly stored credential the one runs spend. */
+function useHint(vendor: string, name: string): string {
+  return `Runs spend it once it is a default: archon credential use --vendor ${vendor} --name ${name} [--project <id|name|key>]`;
+}
+
+export async function aiKeySetCommand(
+  provider: string | undefined,
+  nameArg: string | undefined
+): Promise<number> {
+  const usage = 'archon ai key set <vendor> --name <name>';
   if (!provider) {
-    console.error('Usage: archon ai key set <provider>');
-    console.error(`Providers: ${knownProvidersList()}`);
+    console.error(`Usage: ${usage}`);
+    console.error(`Vendors: ${knownProvidersList()}`);
     return 1;
   }
   const vendor = resolveVendorArg(provider);
@@ -129,18 +118,16 @@ export async function aiKeySetCommand(provider: string | undefined): Promise<num
     console.error(`Unknown provider '${provider}'. Known: ${knownProvidersList()}.`);
     return 1;
   }
-  const user = (await cliUserOrReport(userDb))?.user;
-  if (!user) return 1;
+  const name = credentialName(nameArg, usage);
+  if (name === null) return 1;
 
-  const apiKey = await readApiKey(vendor);
+  const apiKey = await readSecret('API key', vendor);
   if (apiKey === null) return 1; // cancelled or empty (message already printed)
 
   try {
-    const result = await persistProviderApiKey(user.id, vendor, apiKey);
-    console.log(
-      `✓ Stored an ${result.kind} for '${result.provider}' (encrypted). ` +
-        'It will be injected into your runs and chats.'
-    );
+    const result = await cliWriters.persistProviderApiKey(vendor, name, apiKey);
+    console.log(`✓ Stored the ${result.vendor} API key '${result.name}' (encrypted).`);
+    console.log(useHint(result.vendor, result.name));
     return 0;
   } catch (err) {
     getLog().error({ err: err as Error, provider }, 'cli.ai_key_set_failed');
@@ -149,51 +136,50 @@ export async function aiKeySetCommand(provider: string | undefined): Promise<num
   }
 }
 
-export async function aiListCommand(): Promise<number> {
-  const user = (await cliUserOrReport(userDb))?.user;
-  if (!user) return 1;
-
-  try {
-    const rows = await listUserProviderKeys(user.id);
-    if (rows.length === 0) {
-      console.log('No AI provider keys connected. Add one with: archon ai key set <provider>');
-      return 0;
-    }
-    console.log('Connected AI provider credentials:');
-    for (const r of rows) {
-      const label = r.label ? ` — ${r.label}` : '';
-      console.log(`  ${r.provider}  (${r.kind})${label}`);
-    }
-    return 0;
-  } catch (err) {
-    getLog().error({ err: err as Error }, 'cli.ai_list_failed');
-    console.error(`✗ Failed to list provider keys: ${(err as Error).message}`);
-    return 1;
-  }
-}
-
-export async function aiLogoutCommand(provider: string | undefined): Promise<number> {
+/**
+ * `archon ai logout <vendor> --name <n>`: remove a stored credential. A default that names it
+ * stays, so the runs it covers refuse rather than fall back; each one is printed.
+ */
+export async function aiLogoutCommand(
+  provider: string | undefined,
+  nameArg: string | undefined
+): Promise<number> {
+  const usage = 'archon ai logout <vendor> --name <name>';
   if (!provider) {
-    console.error('Usage: archon ai logout <provider>');
+    console.error(`Usage: ${usage}`);
     return 1;
   }
   // Guard typos consistently with `key set` — a misspelled provider should be a
-  // visible error, not a no-op that prints "✓ Disconnected".
+  // visible error, not a no-op.
   const vendor = resolveVendorArg(provider);
   if (!isConnectableVendor(vendor)) {
     console.error(`Unknown provider '${provider}'. Known: ${knownProvidersList()}.`);
     return 1;
   }
-  const user = (await cliUserOrReport(userDb))?.user;
-  if (!user) return 1;
-
+  if (nameArg === undefined) {
+    console.error(`Usage: ${usage}`);
+    return 1;
+  }
   try {
-    await deleteUserProviderKey(user.id, vendor);
-    console.log(`✓ Disconnected '${vendor}'.`);
+    if (!(await cliWriters.removeCredential(vendor, nameArg))) {
+      console.error(`No ${vendor} credential is stored as '${nameArg}'.`);
+      return 1;
+    }
+    console.log(`✓ Removed the ${vendor} credential '${nameArg}'.`);
+    const dangling = (await listDefaults()).filter(
+      entry => entry.vendor === vendor && entry.name === nameArg
+    );
+    for (const entry of dangling) {
+      const scope = entry.projectKey === null ? 'install' : 'project';
+      const where = entry.projectKey === null ? 'the install' : `project ${entry.projectKey}`;
+      console.log(
+        `  ${where} still names it as its default, so its ${vendor} runs refuse. Set another: ${credentialUseCommand(vendor, scope)}`
+      );
+    }
     return 0;
   } catch (err) {
     getLog().error({ err: err as Error, provider: vendor }, 'cli.ai_logout_failed');
-    console.error(`✗ Failed to disconnect '${vendor}': ${(err as Error).message}`);
+    console.error(`✗ Failed to remove '${vendor}/${nameArg}': ${(err as Error).message}`);
     return 1;
   }
 }
@@ -206,20 +192,31 @@ function sleep(ms: number): Promise<void> {
   return new Promise(resolve => setTimeout(resolve, ms));
 }
 
+/** The OAuth bridge's owner for a CLI login: the bridge only lets its starter poll it. */
+const CLI_LOGIN_OWNER = 'cli';
+
 /**
- * `archon ai login <provider>` — connect a subscription (Claude Pro/Max,
- * ChatGPT/Codex, GitHub Copilot), driven in-process through the bridge
- * (Pi's OAuth for claude/copilot; Archon's own PKCE flow for codex, #1924).
+ * `archon ai login <vendor> --name <n>` — store a subscription (Claude Pro/Max,
+ * ChatGPT/Codex, GitHub Copilot) as the named credential, driven in-process through the
+ * bridge (Pi's OAuth for claude/copilot; Archon's own PKCE flow for codex, #1924).
  * Manual-code providers (claude/codex) print a URL and prompt for the pasted
- * code or redirect URL; device-code (copilot) prints a user-code and polls.
+ * code or redirect URL; device-code (copilot) prints a user-code and polls. With `--token`,
+ * import a Claude Code setup token instead, with no browser login.
  */
-export async function aiLoginCommand(providerArg: string | undefined): Promise<number> {
+export async function aiLoginCommand(
+  providerArg: string | undefined,
+  options: { name?: string; token?: boolean } = {}
+): Promise<number> {
+  const usage = 'archon ai login <vendor> --name <name> [--token]';
   if (!providerArg) {
-    console.error('Usage: archon ai login <provider>');
+    console.error(`Usage: ${usage}`);
     console.error(`Subscription providers: ${subscriptionProvidersList()}`);
     return 1;
   }
   const provider = resolveVendorArg(providerArg);
+  const name = credentialName(options.name, usage);
+  if (name === null) return 1;
+  if (options.token) return await importSetupToken(provider, name);
   if (!SUBSCRIPTION_PROVIDERS.has(provider)) {
     console.error(
       `Provider '${providerArg}' does not support subscription login. ` +
@@ -227,17 +224,15 @@ export async function aiLoginCommand(providerArg: string | undefined): Promise<n
     );
     return 1;
   }
-  const user = (await cliUserOrReport(userDb))?.user;
-  if (!user) return 1;
 
   try {
-    const start = await startOAuth(user.id, provider);
+    const start = await cliWriters.startProviderOAuth(CLI_LOGIN_OWNER, provider, name);
     if (start.mode === 'device') {
       console.log(
         `\n→ Visit ${start.verificationUri ?? '(pending)'} and enter code: ${start.userCode ?? '(pending)'}`
       );
       console.log('→ Waiting for authorization…');
-      return await pollLoginLoop(start.sessionId, user.id, provider);
+      return await pollLoginLoop(start.sessionId, provider, name);
     }
     // manual-code (Anthropic / Codex)
     if (start.url) console.log(`\n→ Visit: ${start.url}`);
@@ -252,9 +247,37 @@ export async function aiLoginCommand(providerArg: string | undefined): Promise<n
       cancel('Cancelled.');
       return 1;
     }
-    return await pollLoginLoop(start.sessionId, user.id, provider, code.trim());
+    return await pollLoginLoop(start.sessionId, provider, name, code.trim());
   } catch (err) {
     getLog().error({ err: err as Error, provider }, 'cli.ai_login_failed');
+    console.error(`✗ ${(err as Error).message}`);
+    return 1;
+  }
+}
+
+/**
+ * `archon ai login anthropic --token --name <n>`: import a Claude Code setup token
+ * (`claude setup-token`) as the named Anthropic credential, checked with Anthropic first.
+ * The flag, not the token's text, says what the secret is.
+ */
+async function importSetupToken(provider: string, name: string): Promise<number> {
+  if (provider !== 'anthropic') {
+    console.error(
+      '`--token` imports a Claude Code setup token (`claude setup-token`); only `anthropic` accepts one.'
+    );
+    return 1;
+  }
+  const token = await readSecret('setup token', provider);
+  if (token === null) return 1;
+  try {
+    await cliWriters.importSetupToken(name, token);
+    console.log(
+      `✓ Imported the Claude Code setup token as the anthropic credential '${name}' (encrypted).`
+    );
+    console.log(useHint('anthropic', name));
+    return 0;
+  } catch (err) {
+    getLog().error({ err: err as Error, provider }, 'cli.ai_login_token_failed');
     console.error(`✗ ${(err as Error).message}`);
     return 1;
   }
@@ -263,18 +286,19 @@ export async function aiLoginCommand(providerArg: string | undefined): Promise<n
 /** Poll the in-process bridge until the login is connected/failed/timed out. */
 async function pollLoginLoop(
   sessionId: string,
-  userId: string,
   provider: string,
+  name: string,
   code?: string
 ): Promise<number> {
   const MAX_POLLS = 150; // ~5 min at 2s
   // The pasted code is submitted on the first poll only; later polls just check status.
   let pendingCode = code;
   for (let i = 0; i < MAX_POLLS; i++) {
-    const res = pollOAuth(sessionId, userId, pendingCode);
+    const res = cliWriters.pollProviderOAuth(sessionId, CLI_LOGIN_OWNER, pendingCode);
     pendingCode = undefined;
     if (res.status === 'connected') {
-      console.log(`\n✓ Connected '${provider}' subscription. Stored encrypted in Archon's DB.`);
+      console.log(`\n✓ Stored the ${provider} subscription '${name}' (encrypted).`);
+      console.log(useHint(provider, name));
       return 0;
     }
     if (res.status === 'error') {
@@ -378,13 +402,13 @@ export async function aiTierSetCommand(
   let dropped: DroppedUserAiPrefs | undefined;
   try {
     if (resolvedScope === 'user') {
-      const user = (await cliUserOrReport(userDb))?.user;
+      const user = (await cliUserOrReport(cliWriters.findOrCreateCliUser))?.user;
       if (!user) return 1;
-      dropped = await setUserTiers(user.id, { [tier]: entry });
+      dropped = await cliWriters.setUserTiers(user.id, { [tier]: entry });
     } else {
       const tiers: TiersPatch = {};
       tiers[tier] = entry;
-      await updateGlobalConfig({ tiers });
+      await cliWriters.updateGlobalConfig({ tiers });
     }
     const scopeLabel = resolvedScope === 'user' ? ' (just you)' : '';
     console.log(
@@ -412,15 +436,15 @@ export async function aiTierUnsetCommand(
   }
   try {
     if (resolvedScope === 'user') {
-      const user = (await cliUserOrReport(userDb))?.user;
+      const user = (await cliUserOrReport(cliWriters.findOrCreateCliUser))?.user;
       if (!user) return 1;
-      const dropped = await setUserTiers(user.id, { [tier]: null });
+      const dropped = await cliWriters.setUserTiers(user.id, { [tier]: null });
       console.log(`✓ Unset your tier '${tier}' (falls back to the install config).`);
       reportDropped('tiers', dropped);
     } else {
       const tiers: TiersPatch = {};
       tiers[tier] = null;
-      await updateGlobalConfig({ tiers });
+      await cliWriters.updateGlobalConfig({ tiers });
       // Only claude and codex ship built-in tier defaults — for any other
       // default provider an unset install tier resolves to nothing, and
       // claiming a fallback here would hide the very state the tier
@@ -451,10 +475,10 @@ export async function aiTierUnsetCommand(
  * identity resolves or the DB read fails (solo installs just see config).
  */
 async function readUserPrefsBestEffort(): Promise<UserAiPrefs> {
-  const cliId = resolveCliUserId();
+  const cliId = installOperatorId(process.env);
   if (!cliId) return {};
   try {
-    const user = await userDb.findOrCreateUserByPlatformIdentity('cli', cliId, cliId);
+    const user = await cliWriters.findOrCreateCliUser(cliId);
     return await getUserAiPrefs(user.id);
   } catch (err) {
     getLog().warn({ err: err as Error }, 'cli.ai_user_prefs_read_failed');
@@ -527,11 +551,11 @@ export async function aiAliasSetCommand(
   let dropped: DroppedUserAiPrefs | undefined;
   try {
     if (resolvedScope === 'user') {
-      const user = (await cliUserOrReport(userDb))?.user;
+      const user = (await cliUserOrReport(cliWriters.findOrCreateCliUser))?.user;
       if (!user) return 1;
-      dropped = await setUserAliases(user.id, { [name]: entry });
+      dropped = await cliWriters.setUserAliases(user.id, { [name]: entry });
     } else {
-      await updateGlobalConfig({ aliases: { [name]: entry } });
+      await cliWriters.updateGlobalConfig({ aliases: { [name]: entry } });
     }
     const scopeLabel = resolvedScope === 'user' ? ' (just you)' : '';
     console.log(
@@ -559,13 +583,13 @@ export async function aiAliasUnsetCommand(
   }
   try {
     if (resolvedScope === 'user') {
-      const user = (await cliUserOrReport(userDb))?.user;
+      const user = (await cliUserOrReport(cliWriters.findOrCreateCliUser))?.user;
       if (!user) return 1;
-      const dropped = await setUserAliases(user.id, { [name]: null });
+      const dropped = await cliWriters.setUserAliases(user.id, { [name]: null });
       console.log(`✓ Unset your alias '${name}'.`);
       reportDropped('aliases', dropped);
     } else {
-      await updateGlobalConfig({ aliases: { [name]: null } });
+      await cliWriters.updateGlobalConfig({ aliases: { [name]: null } });
       console.log(`✓ Unset alias '${name}'.`);
     }
     return 0;
@@ -631,7 +655,7 @@ export async function aiAliasListCommand(json?: boolean): Promise<number> {
  * and also drives workflow defaults). Caller validates the provider.
  */
 export async function setInstallDefault(provider: string, model?: string): Promise<void> {
-  await updateGlobalConfig({
+  await cliWriters.updateGlobalConfig({
     defaultAssistant: provider,
     ...(model ? { assistants: { [provider]: { model } } } : {}),
   });
@@ -663,9 +687,9 @@ export async function aiDefaultCommand(
   }
   try {
     if (resolvedScope === 'user') {
-      const user = (await cliUserOrReport(userDb))?.user;
+      const user = (await cliUserOrReport(cliWriters.findOrCreateCliUser))?.user;
       if (!user) return 1;
-      await setUserDefault(user.id, provider, model ?? null);
+      await cliWriters.setUserDefault(user.id, provider, model ?? null);
       if (model) {
         console.log(`✓ Your chat default set to '${provider}/${model}' (just you).`);
       } else {
@@ -690,7 +714,7 @@ export async function aiDefaultCommand(
 
 /**
  * List provider-attempt slot holders. A holder whose owner is on another host cannot
- * be proven dead from here, so it stays held until `ai capacity release`.
+ * be proven dead from here, so it stays held until `archon capacity release --attempt <id>`.
  */
 export async function aiCapacityListCommand(json?: boolean): Promise<number> {
   const holders = await listProviderAttemptHolders();
@@ -710,28 +734,6 @@ export async function aiCapacityListCommand(json?: boolean): Promise<number> {
     console.log(`  ${h.provider.padEnd(10)} ${h.attemptId}  ${owner} since ${h.acquiredAt}`);
   }
   return 0;
-}
-
-/** Explicitly release one holder whose owner process the operator has verified is gone. */
-export async function aiCapacityReleaseCommand(attemptId: string | undefined): Promise<number> {
-  if (!attemptId) {
-    console.error('Usage: archon ai capacity release <attempt-id>');
-    return 1;
-  }
-  const outcome = await releaseProviderAttemptHolder(attemptId);
-  switch (outcome) {
-    case 'released':
-      console.log(`Released provider attempt ${attemptId}.`);
-      return 0;
-    case 'not_found':
-      console.error(`No provider attempt ${attemptId} holds capacity.`);
-      return 1;
-    case 'owner_running':
-      console.error(
-        `Provider attempt ${attemptId} belongs to a process still running on this host; it was not released.`
-      );
-      return 1;
-  }
 }
 
 async function setAndReportInstallDefault(

@@ -86,28 +86,25 @@ test(
         join(project, '.archon', 'workflows', `${name}.yaml`),
         `name: ${name}\ndescription: Console cross-process proof\nnodes:\n  - id: hold\n    wait:\n      attention: Rotate then resume\n`
       );
-      const child = Bun.spawn(
-        [
-          process.execPath,
-          resolve(import.meta.dir, '../../../../cli/src/cli.ts'),
-          'workflow',
-          'run',
-          name,
-          '--cwd',
-          project,
-          '--folder',
-          '--json',
-          '--detach',
-          'Verify console attention against a scratch install.',
-        ],
-        {
-          cwd: project,
-          env: { ...process.env, DATABASE_URL: '', ARCHON_DISABLE_TELEMETRY: 'true' },
-          stdin: 'ignore',
-          stdout: 'pipe',
-          stderr: 'pipe',
-        }
-      );
+      // The project is registered first, then started detached: `--no-follow` returns once
+      // the start is admitted, and the run continues in its own executor process.
+      const cli = (args: string[]) =>
+        Bun.spawn(
+          [process.execPath, resolve(import.meta.dir, '../../../../cli/src/cli.ts'), ...args],
+          {
+            cwd: project,
+            env: { ...process.env, DATABASE_URL: '', ARCHON_DISABLE_TELEMETRY: 'true' },
+            stdin: 'ignore',
+            stdout: 'pipe',
+            stderr: 'pipe',
+          }
+        );
+      const added = cli(['project', 'add', '--path', project, '--folder', '--name', name]);
+      expect(await added.exited, await new Response(added.stderr).text()).toBe(0);
+      const child = cli([
+        ...['workflow', 'run', '--workflow', name, '--project', name, '--no-follow', '--json'],
+        ...['--message', 'Verify console attention against a scratch install.'],
+      ]);
       const [exit, stdout, stderr] = await Promise.all([
         child.exited,
         new Response(child.stdout).text(),

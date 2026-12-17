@@ -162,10 +162,19 @@ function cliEnv(env: PluginCommandEnvironment): NodeJS.ProcessEnv {
 /** A real CLI process: the subject is that the process registers its home's providers. */
 async function spawnCli(
   env: PluginCommandEnvironment,
-  args: string[]
+  args: readonly string[]
 ): Promise<{ code: number; output: string }> {
   const child = Bun.spawn([process.execPath, entry, ...args], {
-    env: { ...process.env, ...cliEnv(env), ARCHON_TELEMETRY_DISABLED: '1', DATABASE_URL: '' },
+    env: {
+      ...process.env,
+      ...cliEnv(env),
+      // A suite run inside a workflow node inherits its run identity; no command here is a node.
+      WORKFLOW_ID: '',
+      ARCHON_NODE_EXECUTION: '',
+      ARCHON_TRIGGER_HOST: '',
+      ARCHON_TELEMETRY_DISABLED: '1',
+      DATABASE_URL: '',
+    },
     stdout: 'pipe',
     stderr: 'pipe',
   });
@@ -251,17 +260,24 @@ integration(
       join(workflowDir, 'echo.yaml'),
       'name: echo\ndescription: Provider plugin proof\nprovider: test-provider\nnodes:\n  - id: echo\n    prompt: release-provider-echo\n'
     );
-    const run = await spawnCli(env, [
-      'workflow',
-      'run',
-      'echo',
-      '--cwd',
+    const added = await spawnCli(env, [
+      'project',
+      'add',
+      '--path',
       env.projectDir,
-      '--no-worktree',
+      '--name',
+      'echo',
     ]);
-    expect(run.output).toContain('release-provider-echo');
-    expect(run.code).toBe(0);
+    expect(added.code, added.output).toBe(0);
+    const start = ['workflow', 'run', '--workflow', 'echo', '--project', 'echo', '--no-worktree'];
+    // The start follows its run, which a detached executor runs, to its end; the provider's
+    // reply is read from the run's node output below.
+    const run = await spawnCli(env, start);
+    expect(run.code, run.output).toBe(0);
     const db = new Database(join(dirname(env.pluginsDir), 'archon.db'), { readonly: true });
+    // The run's detached executor may still hold its write lock after the follow exits; wait
+    // on it as Archon's own store does.
+    db.run('PRAGMA busy_timeout = 5000');
     const count = (): number =>
       db.query<{ n: number }, []>('SELECT count(*) as n FROM remote_agent_workflow_runs').get()
         ?.n ?? 0;
@@ -279,15 +295,9 @@ integration(
           join(workflowDir, 'echo.yaml'),
           `name: echo\ndescription: Unsupported capability\nprovider: test-provider\nnodes:\n  - id: echo\n    prompt: never-spend\n    ${field}: ${field === 'mcp' ? 'undeclared' : '[undeclared]'}\n`
         );
-        const rejected = await cli(env, [
-          'workflow',
-          'run',
-          'echo',
-          '--cwd',
-          env.projectDir,
-          '--no-worktree',
-        ]);
-        expect(rejected.code).not.toBe(0);
+        // The executor fails the run before the node spends; the follow prints why.
+        const rejected = await spawnCli(env, start);
+        expect(rejected.code, rejected.output).toBe(1);
         expect(rejected.output).toContain(field);
         expect(rejected.output).toContain('test-provider');
         expect(rejected.output).toContain('cannot honour what the node names');
@@ -304,12 +314,12 @@ integration(
       expect(await pluginCommand('remove', [ID], env)).toBe(0);
       expect(await Bun.file(join(env.pluginsDir, executable)).exists()).toBe(false);
       expect(await loadProviderPlugins(env.pluginsDir)).toEqual([]);
-      // A removed provider is a validate warning and a run refusal.
+      // A removed provider is a validate warning and a start refusal: no run is written.
       for (const [args, refused] of [
-        [['validate', 'workflows', 'echo'], false],
-        [['workflow', 'run', 'echo'], true],
+        [['validate', 'workflows', 'echo', '--cwd', env.projectDir], false],
+        [start, true],
       ] as const) {
-        const removed = await cli(env, [...args, '--cwd', env.projectDir]);
+        const removed = await spawnCli(env, args);
         expect(removed.code === 0, removed.output).toBe(!refused);
         expect(removed.output).toContain('test-provider');
         expect(removed.output.toLowerCase()).toContain('unknown provider');

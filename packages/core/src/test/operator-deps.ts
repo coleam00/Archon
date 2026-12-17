@@ -5,13 +5,18 @@
  */
 import type { OperatorDeps } from '../operations/operator-operations';
 
-export function operatorDepsWith(given: Partial<OperatorDeps>): OperatorDeps {
+/** `given` as a whole `T`; reading a key it lacks throws, naming the key and `what`. */
+export function depsWith<T extends object>(given: Partial<T>, what: string): T {
   return new Proxy(given, {
     get: (target, key) => {
       if (key in target) return target[key as keyof typeof target];
-      throw new Error(`This test set up no operator dep '${String(key)}', but it was read.`);
+      throw new Error(`This test set up no ${what} '${String(key)}', but it was read.`);
     },
-  }) as OperatorDeps;
+  }) as T;
+}
+
+export function operatorDepsWith(given: Partial<OperatorDeps>): OperatorDeps {
+  return depsWith(given, 'operator dep');
 }
 
 /** Deps for a chat test that runs no operator operation. */

@@ -15,6 +15,9 @@ const mockQuery = createMockQuery();
 mock.module('../db/connection', () => ({
   pool: { query: mockQuery },
   getDialect: () => mockPostgresDialect,
+  getDatabase: () => {
+    throw new Error('getDatabase is not used by a credential save');
+  },
 }));
 
 import type { OAuthLoginCallbacks as Callbacks } from './subscription-oauth';
@@ -56,9 +59,24 @@ describe('oauth-bridge', () => {
 
   test("unknown / non-subscription provider → throws before touching the user's session", async () => {
     exchangeImpl = async () => ({ access: 'a', refresh: 'r', expires: 1, id_token: 'idt' });
-    const active = await startOAuth('u1', 'openai');
-    await expect(startOAuth('u1', 'openrouter')).rejects.toThrow(/does not support subscription/);
+    const active = await startOAuth('u1', 'openai', 'work');
+    await expect(startOAuth('u1', 'openrouter', 'work')).rejects.toThrow(
+      /does not support subscription/
+    );
     expect(pollOAuth(active.sessionId, 'u1').status).toBe('pending');
+  });
+
+  test('an invalid credential name throws before the login starts', async () => {
+    let loginStarted = false;
+    loginImpl = async () => {
+      loginStarted = true;
+      return { access: 'a' };
+    };
+    await expect(startOAuth('u1', 'claude', 'Work Account')).rejects.toThrow(
+      /Credential name 'Work Account' is not valid/
+    );
+    expect(loginStarted).toBe(false);
+    expect(mockQuery).not.toHaveBeenCalled();
   });
 
   test('manual flow: start returns url, poll(code) unblocks login → connected', async () => {
@@ -68,12 +86,18 @@ describe('oauth-bridge', () => {
       received = await cb.onManualCodeInput!();
       return { access: 'a', refresh: 'r', expires: 1 };
     };
-    const start = await startOAuth('u1', 'claude');
+    const start = await startOAuth('u1', 'claude', 'work');
     expect(start.mode).toBe('manual');
     expect(start.url).toBe('https://auth.example/login');
     expect(mockLogger.info.mock.calls).toEqual([
       [
-        { userId: 'u1', provider: 'anthropic', sessionId: start.sessionId, mode: 'manual' },
+        {
+          owner: 'u1',
+          provider: 'anthropic',
+          name: 'work',
+          sessionId: start.sessionId,
+          mode: 'manual',
+        },
         'oauth_bridge.login_started',
       ],
     ]);
@@ -92,12 +116,18 @@ describe('oauth-bridge', () => {
       cb.onDeviceCode({ userCode: 'WXYZ', verificationUri: 'https://dev' });
       return { access: 'a', refresh: 'r', expires: 1 };
     };
-    const start = await startOAuth('u1', 'copilot');
+    const start = await startOAuth('u1', 'copilot', 'work');
     expect(start.mode).toBe('device');
     expect(start.userCode).toBe('WXYZ');
     expect(start.verificationUri).toBe('https://dev');
     expect(mockLogger.info).toHaveBeenCalledWith(
-      { userId: 'u1', provider: 'github-copilot', sessionId: start.sessionId, mode: 'device' },
+      {
+        owner: 'u1',
+        provider: 'github-copilot',
+        name: 'work',
+        sessionId: start.sessionId,
+        mode: 'device',
+      },
       'oauth_bridge.login_started'
     );
     await tick();
@@ -115,7 +145,7 @@ describe('oauth-bridge', () => {
       cb.onDeviceCode({ userCode: 'WXYZ', verificationUri: 'https://dev' });
       return { access: 'a', refresh: 'r', expires: 1 };
     };
-    const start = await startOAuth('u1', 'copilot');
+    const start = await startOAuth('u1', 'copilot', 'work');
     expect(promptAnswer).toBe('');
     expect(start.mode).toBe('device');
     expect(start.userCode).toBe('WXYZ');
@@ -129,7 +159,7 @@ describe('oauth-bridge', () => {
       await cb.onManualCodeInput!(); // start returns first; reject only after the code is submitted
       throw new Error('user denied');
     };
-    const start = await startOAuth('u1', 'claude');
+    const start = await startOAuth('u1', 'claude', 'work');
     expect(start.mode).toBe('manual');
     pollOAuth(start.sessionId, 'u1', 'CODE'); // submit → login resumes → throws
     await tick();
@@ -152,7 +182,7 @@ describe('oauth-bridge', () => {
         await cb.onManualCodeInput!();
         throw new Error('failed with entsecret123 and ghs_ABCDEF https://tok@github.com/o/r.git');
       };
-      const start = await startOAuth('u1', 'claude');
+      const start = await startOAuth('u1', 'claude', 'work');
       pollOAuth(start.sessionId, 'u1', 'CODE');
       await tick();
       const res = pollOAuth(start.sessionId, 'u1');
@@ -169,7 +199,7 @@ describe('oauth-bridge', () => {
         await cb.onManualCodeInput!();
         throw new Error('failed with entsecret123 and ghs_ABCDEF');
       };
-      const start = await startOAuth('u1', 'claude');
+      const start = await startOAuth('u1', 'claude', 'work');
       pollOAuth(start.sessionId, 'u1', 'CODE');
       await tick();
       const warning = mockLogger.warn.mock.calls.find(
@@ -199,7 +229,7 @@ describe('oauth-bridge', () => {
       await cb.onManualCodeInput!();
       return { access: 'a' };
     };
-    const start = await startOAuth('alice', 'claude');
+    const start = await startOAuth('alice', 'claude', 'work');
     expect(pollOAuth(start.sessionId, 'mallory').status).toBe('error');
   });
 
@@ -207,7 +237,7 @@ describe('oauth-bridge', () => {
     loginImpl = async () => {
       throw new Error('boom early');
     };
-    await expect(startOAuth('u1', 'claude')).rejects.toThrow(/boom early/);
+    await expect(startOAuth('u1', 'claude', 'work')).rejects.toThrow(/boom early/);
   });
 
   test('a new login for the same user aborts the prior session (I3)', async () => {
@@ -216,15 +246,15 @@ describe('oauth-bridge', () => {
       await cb.onManualCodeInput!();
       return { access: 'a' };
     };
-    const first = await startOAuth('u1', 'claude');
-    const second = await startOAuth('u1', 'claude');
+    const first = await startOAuth('u1', 'claude', 'work');
+    const second = await startOAuth('u1', 'claude', 'work');
     expect(first.sessionId).not.toBe(second.sessionId);
     expect(mockLogger.info).toHaveBeenCalledWith(
       {
-        userId: 'u1',
+        owner: 'u1',
         provider: 'anthropic',
         sessionId: first.sessionId,
-        reason: 'superseded-same-user',
+        reason: 'superseded-same-owner',
       },
       'oauth_bridge.login_aborted'
     );
@@ -233,7 +263,7 @@ describe('oauth-bridge', () => {
 
   for (const trigger of ['poll', 'start'] as const) {
     test(`expiry found by ${trigger} logs the expired session`, async () => {
-      const start = await startOAuth('alice', 'openai');
+      const start = await startOAuth('alice', 'openai', 'work');
       const now = Date.now();
       const clock = spyOn(Date, 'now').mockReturnValue(now + start.expiresIn * 1000 + 1);
       try {
@@ -243,10 +273,10 @@ describe('oauth-bridge', () => {
             detail: 'Login session not found or expired.',
           });
         } else {
-          await startOAuth('bob', 'openai');
+          await startOAuth('bob', 'openai', 'work');
         }
         expect(mockLogger.info).toHaveBeenCalledWith(
-          { userId: 'alice', provider: 'openai', sessionId: start.sessionId, reason: 'expired' },
+          { owner: 'alice', provider: 'openai', sessionId: start.sessionId, reason: 'expired' },
           'oauth_bridge.login_aborted'
         );
       } finally {
@@ -268,7 +298,7 @@ describe('oauth-bridge', () => {
           if (outcome === 'failed') throw new Error('denied');
           return { access: 'a', refresh: 'r', expires: 1 };
         };
-        const start = await startOAuth('u1', 'copilot');
+        const start = await startOAuth('u1', 'copilot', 'work');
         finish();
         await tick();
         if (trigger === 'expiry') {
@@ -279,7 +309,7 @@ describe('oauth-bridge', () => {
             clock.mockRestore();
           }
         } else {
-          await startOAuth('u1', 'copilot');
+          await startOAuth('u1', 'copilot', 'work');
         }
         expect(
           mockLogger.info.mock.calls.filter(call => call[1] === 'oauth_bridge.login_aborted')
@@ -289,7 +319,7 @@ describe('oauth-bridge', () => {
   }
 
   test('test reset stays quiet', async () => {
-    await startOAuth('u1', 'openai');
+    await startOAuth('u1', 'openai', 'work');
     mockLogger.info.mockClear();
     resetOAuthSessionsForTest();
     expect(mockLogger.info).not.toHaveBeenCalled();
@@ -309,19 +339,25 @@ describe('oauth-bridge', () => {
       await gate;
       return { access: 'SECRET-ACCESS', refresh: 'SECRET-REFRESH', id_token: 'SECRET-ID-TOKEN' };
     };
-    const start = await startOAuth('alice', 'copilot');
-    const next = startOAuth('alice', 'copilot');
+    const start = await startOAuth('alice', 'copilot', 'work');
+    const next = startOAuth('alice', 'copilot', 'work');
     expect(mockLogger.info.mock.calls.slice(0, 2)).toEqual([
       [
-        { userId: 'alice', provider: 'github-copilot', sessionId: start.sessionId, mode: 'device' },
+        {
+          owner: 'alice',
+          provider: 'github-copilot',
+          name: 'work',
+          sessionId: start.sessionId,
+          mode: 'device',
+        },
         'oauth_bridge.login_started',
       ],
       [
         {
-          userId: 'alice',
+          owner: 'alice',
           provider: 'github-copilot',
           sessionId: start.sessionId,
-          reason: 'superseded-same-user',
+          reason: 'superseded-same-owner',
         },
         'oauth_bridge.login_aborted',
       ],
@@ -347,18 +383,18 @@ describe('oauth-bridge', () => {
       return { access: 'a' };
     };
     // alice starts an anthropic login and abandons it (no poll, no code).
-    const a = await startOAuth('alice', 'claude');
+    const a = await startOAuth('alice', 'claude', 'work');
     // bob's anthropic login must not 500 on the held port: it cancels alice's
     // flow (releasing the server) and proceeds.
-    const b = await startOAuth('bob', 'claude');
+    const b = await startOAuth('bob', 'claude', 'work');
     expect(serversClosed).toBe(1);
     expect(mockLogger.info).toHaveBeenCalledWith(
       {
-        userId: 'alice',
+        owner: 'alice',
         provider: 'anthropic',
         sessionId: a.sessionId,
         reason: 'superseded-port-conflict',
-        initiatedByUserId: 'bob',
+        initiatedBy: 'bob',
       },
       'oauth_bridge.login_aborted'
     );
@@ -381,16 +417,16 @@ describe('oauth-bridge', () => {
       const code = await cb.onManualCodeInput!();
       return { access: `a-${code}`, refresh: 'r', expires: 1 };
     };
-    const start = await startOAuth('u1', 'claude');
+    const start = await startOAuth('u1', 'claude', 'work');
     mockQuery.mockClear();
     pollOAuth(start.sessionId, 'u1', 'CODE'); // resolves the deferred
-    const next = startOAuth('u1', 'claude'); // the supersede races the in-flight login
+    const next = startOAuth('u1', 'claude', 'work'); // the supersede races the in-flight login
     await tick();
     await next;
-    // persistProviderOAuth → saveUserProviderKey → exactly one INSERT.
+    // persistProviderOAuth → saveCredential → exactly one INSERT.
     expect(mockQuery).toHaveBeenCalledTimes(1);
     const sql = mockQuery.mock.calls[0]?.[0] as string;
-    expect(sql).toContain('INSERT INTO remote_agent_user_provider_keys');
+    expect(sql).toContain('INSERT INTO remote_agent_credentials');
   });
 
   test('superseded while start is still awaiting the first signal → start throws, not a url-less 200 (S4)', async () => {
@@ -400,9 +436,15 @@ describe('oauth-bridge', () => {
       await cb.onManualCodeInput!();
       return { access: 'a' };
     };
-    const first = startOAuth('u1', 'claude');
+    const first = startOAuth('u1', 'claude', 'work');
     expect(mockLogger.info).toHaveBeenCalledWith(
-      { userId: 'u1', provider: 'anthropic', sessionId: expect.any(String), mode: 'pending' },
+      {
+        owner: 'u1',
+        provider: 'anthropic',
+        name: 'work',
+        sessionId: expect.any(String),
+        mode: 'pending',
+      },
       'oauth_bridge.login_started'
     );
     await tick(1); // let the first session register
@@ -411,7 +453,7 @@ describe('oauth-bridge', () => {
       await cb.onManualCodeInput!();
       return { access: 'a' };
     };
-    const second = await startOAuth('u1', 'claude');
+    const second = await startOAuth('u1', 'claude', 'work');
     expect(second.url).toBe('https://second');
     await expect(first).rejects.toThrow(/superseded/i);
     expect(
@@ -432,12 +474,12 @@ describe('oauth-bridge', () => {
       await firstGate;
       return { access: 'a' };
     };
-    const a = await startOAuth('alice', 'copilot');
+    const a = await startOAuth('alice', 'copilot', 'work');
     loginImpl = async cb => {
       cb.onDeviceCode({ userCode: 'BBBB', verificationUri: 'https://dev' });
       return { access: 'b' };
     };
-    const b = await startOAuth('bob', 'copilot');
+    const b = await startOAuth('bob', 'copilot', 'work');
     // alice's pending device login was NOT superseded by bob's.
     expect(pollOAuth(a.sessionId, 'alice').status).toBe('pending');
     resolveFirst();
@@ -457,7 +499,7 @@ describe('oauth-bridge', () => {
         await new Promise<never>(() => {}); // never settles
         return {};
       };
-      const first = await startOAuth('u1', 'claude');
+      const first = await startOAuth('u1', 'claude', 'work');
       expect(first.url).toBe('https://wedged');
 
       let received: string | undefined;
@@ -466,7 +508,7 @@ describe('oauth-bridge', () => {
         received = await cb.onManualCodeInput!();
         return { access: 'a', refresh: 'r', expires: 1 };
       };
-      const second = await startOAuth('u2', 'claude');
+      const second = await startOAuth('u2', 'claude', 'work');
       expect(second.url).toBe('https://fresh');
       pollOAuth(second.sessionId, 'u2', 'CODE');
       await tick();
@@ -484,7 +526,7 @@ describe('oauth-bridge', () => {
       pasted = input;
       return { access: 'at', refresh: 'rt', expires: 9, accountId: 'acct-1', id_token: 'idt' };
     };
-    const start = await startOAuth('u1', 'openai');
+    const start = await startOAuth('u1', 'openai', 'work');
     expect(start.mode).toBe('manual');
     expect(start.url).toBe('https://auth.openai.com/oauth/authorize?mock=1');
 
@@ -507,7 +549,7 @@ describe('oauth-bridge', () => {
 
   test("legacy 'codex' id runs the openai flow (gate lifted, #1924)", async () => {
     exchangeImpl = async () => ({ access: 'a', refresh: 'r', expires: 1, id_token: 'idt' });
-    const start = await startOAuth('u1', 'codex');
+    const start = await startOAuth('u1', 'codex', 'work');
     expect(start.mode).toBe('manual');
     expect(start.url).toContain('auth.openai.com');
   });
@@ -516,7 +558,7 @@ describe('oauth-bridge', () => {
     exchangeImpl = async () => {
       throw new Error('OpenAI token failed (HTTP 400).');
     };
-    const start = await startOAuth('u1', 'openai');
+    const start = await startOAuth('u1', 'openai', 'work');
     pollOAuth(start.sessionId, 'u1', 'BADCODE');
     await tick();
     const res = pollOAuth(start.sessionId, 'u1');
@@ -526,8 +568,8 @@ describe('oauth-bridge', () => {
 
   test('a second openai login for the same user supersedes the first (S1)', async () => {
     exchangeImpl = async () => ({ access: 'a', refresh: 'r', expires: 1, id_token: 'idt' });
-    const first = await startOAuth('u1', 'openai');
-    const second = await startOAuth('u1', 'openai');
+    const first = await startOAuth('u1', 'openai', 'work');
+    const second = await startOAuth('u1', 'openai', 'work');
     expect(first.sessionId).not.toBe(second.sessionId);
     expect(pollOAuth(first.sessionId, 'u1').status).toBe('error'); // dropped
   });

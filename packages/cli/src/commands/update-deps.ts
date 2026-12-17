@@ -6,8 +6,9 @@
  *
  * The store is first opened read-only (`getDatabase({ readOnly: true })`): preflight and a
  * dry run create, migrate and write nothing, and a SQLite file that does not exist yet stays
- * absent. `openForWrites` closes that connection and opens the install for writes, with the
- * execution host a hold write from the CLI uses, only when the update is allowed to write.
+ * absent. `openForWrites` closes that connection and opens the install for writes, with an
+ * executing workflow host (`installUpdateHoldDeps`), only when the update is allowed to write;
+ * its hold is set and withdrawn through the operator table's hold operations, as the operator.
  */
 import { realpathSync } from 'node:fs';
 import { BUNDLED_IS_BINARY, getPluginsPath } from '@archon/paths';
@@ -19,24 +20,20 @@ import { DatabaseAbsentError } from '@archon/core/db/adapters/read-only';
 import { closeDatabase, getDatabase, getSqliteDbPath } from '@archon/core/db/connection';
 import { invokeOperation } from '@archon/core/operations/operation';
 import { operatorOperations } from '@archon/core/operations/operator-operations';
-import { createWorkflowStore } from '@archon/core/workflows/store-adapter';
 import { getTriggersPath, readOnBindings } from '@archon/core/workflows/trigger-files';
 import { INSTALL_HOLD_ID, type Hold } from '@archon/workflows/schemas/hold';
-import { requireCliUserId } from '../utils/cli-user';
+import { cliActor } from '../utils/calling-node';
 import { installationOf } from '../utils/cli-program-arguments';
 import { engineFingerprint } from '../utils/engine-fingerprint';
 import { githubRelease, latestReleaseTag } from '../utils/github-release';
-import { queuedStartDrainOf } from '@archon/core/operations/queued-start-drain';
-import { drainFailureAdvice, drainInstallHosts } from '../utils/install-hosts';
-import { spawnAdmitted } from '../utils/spawn-admitted';
-import { createCliWorkflowHost } from '../utils/workflow-host';
+import type { QueuedStartDrain } from '@archon/core/operations/queued-start-drain';
+import { createCliStoreReader } from '../utils/command-host';
+import { drainFailureAdvice, installUpdateHoldDeps } from '../utils/install-hosts';
 import { cliInstallDeps } from './operator-operations';
 import type { CommandResult, InstallWrites, Store, UpdateDeps, WorkflowSource } from './update';
 import type { InstallHold, Restart } from './update-report';
 import { readWakeJob } from './wake-schedule';
 import { listLiveRuns } from '@archon/core/workflows/live-runs';
-
-const INSTALL = { scope: 'install' } as const;
 
 /** Who set the hold and when, as the report shows it. */
 const installHold = ({ setBy, setAt }: Hold): InstallHold => ({ setBy, setAt });
@@ -124,38 +121,55 @@ export async function connectUpdateDeps(
   const store = await openReadOnly();
   // Every store function reads through whichever connection is open, so the reads below go
   // through the read-only one until `openForWrites` replaces it.
-  const reader = { deps: { store: createWorkflowStore() } };
+  const reader = { deps: { store: await createCliStoreReader() } };
   let database = store.kind === 'sqlite' && !store.exists ? 'absent' : 'open';
 
   const openForWrites = async (): Promise<InstallWrites> => {
     await closeDatabase();
     database = 'open';
-    // As a CLI hold write builds it: records the loaded engine, so a drain after the
-    // code changed leaves a failed preparation for a process on the new code.
-    const host = await createCliWorkflowHost({ forgeTrustedEnv });
+    const deps = {
+      ...(await installUpdateHoldDeps(forgeTrustedEnv, archon)),
+      ...(await cliInstallDeps()),
+    };
+    const actor = cliActor(undefined);
+    // The withdrawal drains what the hold kept; `startHeld` reports that drain's failures.
+    let drainFailures: QueuedStartDrain['failures'] = [];
     return {
       setHold: async () => {
-        const { hold, alreadySet, setId } = await host.deps.store.setHold({
-          target: INSTALL,
-          setBy: requireCliUserId(),
-          reason: 'archon update',
-        });
+        const outcome = await invokeOperation(
+          operatorOperations.holdSet,
+          deps,
+          { reason: 'archon update' },
+          actor,
+          'cli'
+        );
+        if (!outcome.ok) throw new Error(outcome.refusal.message);
+        const { hold, alreadySet } = outcome.result;
         if (alreadySet) return { hold: installHold(hold), alreadySet };
         // This binary wrote the row just now, with a set id.
+        const { setId } = hold;
         if (setId === null) throw new Error('The install hold was set without a set id.');
         return { hold: installHold(hold), alreadySet, setId };
       },
-      withdrawIfSet: async setId =>
-        (await host.deps.store.withdrawHold(INSTALL, { setId })).withdrawn === 'hold',
-      startHeld: async () => {
-        const drained = await drainInstallHosts(host, {
-          // The updated CLI, not this process's own file, which the move may have removed.
-          dispatch: (requestId, hostId) => spawnAdmitted(host, requestId, hostId, archon),
-        });
-        return queuedStartDrainOf(drained).failures.map(failure =>
-          drainFailureAdvice(failure, 'The hold is withdrawn')
+      withdrawIfSet: async setId => {
+        const outcome = await invokeOperation(
+          operatorOperations.holdWithdraw,
+          deps,
+          { setId },
+          actor,
+          'cli'
         );
+        if (!outcome.ok) {
+          // The hold is no longer the update's set: someone withdrew it or set it again.
+          if (outcome.refusal.code === 'nothing_to_withdraw') return false;
+          throw new Error(outcome.refusal.message);
+        }
+        drainFailures = outcome.result.failures;
+        return outcome.result.withdrawn === 'hold';
       },
+      // Called only after `withdrawIfSet` withdrew, whose drain already ran.
+      startHeld: async () =>
+        drainFailures.map(failure => drainFailureAdvice(failure, 'The hold is withdrawn')),
     };
   };
 
