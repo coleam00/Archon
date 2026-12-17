@@ -244,6 +244,13 @@ person's user id and role, never as the operator:
   is capped at 5 KB and 5 seconds. A DCR client unused for 30 days is removed with its grants.
   Registration is a client id, not access: a person still signs in and consents. The consent
   page shows a DCR client's name only as its unverified claim, beside the host the code goes to.
+- DCR is limited to 5 registrations a minute per client address; a refused one answers 429
+  `temporarily_unavailable` with `Retry-After`. At most 1000 DCR clients that nobody ever
+  signed in with are kept: once 1000 newer DCR clients exist, the oldest never-used one is
+  removed. The count is kept in memory, so a restart resets it. The client address is the
+  connection's, or, behind a proxy on a loopback or private address (the same host or Docker
+  network), the rightmost `X-Forwarded-For` entry that is not itself such an address. Web
+  sign-in and the other OAuth endpoints are not rate-limited.
 
 Each sign-in leaves a grant: the person, the client, and the consent and tokens between them.
 An admin lists the grants with `archon operator oauth-grant list` (who, which client, the scopes,

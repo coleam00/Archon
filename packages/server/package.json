@@ -176,6 +176,9 @@
       "src/auth/mcp-oauth.test.ts"
     ],
     [
+      "src/auth/client-address.test.ts"
+    ],
+    [
       "src/auth/mcp-oauth.conformance.test.ts"
     ],
     [

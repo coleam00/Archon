@@ -130,7 +130,10 @@ metadata:
   under any name, so the consent page asks "Allow an unverified client?", quotes the name as the
   client's own claim, and shows the host you are sent back to if you allow it. Once a client has
   expired, sign-in ends on an error page reading `invalid_client` and "client not found": remove
-  the connector in the client and add it again, and it registers anew.
+  the connector in the client and add it again, and it registers anew. Registration is limited
+  to 5 a minute from one address; beyond that the client gets 429 `temporarily_unavailable`
+  with a `Retry-After` in seconds, and can try again then. Archon keeps at most 1000 DCR
+  clients nobody has signed in with, removing the oldest first.
 
 A client id Archon cannot validate is refused. Without web login, or with a public URL that
 carries a path, none of this is served: the 401 asks for an operator token, a registration

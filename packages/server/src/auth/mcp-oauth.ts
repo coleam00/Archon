@@ -17,9 +17,12 @@
  *   auth method are acceptable; 5 KB and 5 s caps). The fetch transport is app-supplied; Archon
  *   passes the package's own Node transport, which resolves DNS once, refuses non-public
  *   addresses, pins the connection and never follows a redirect.
- * - DCR: unauthenticated `/oauth2/register`. Covered. The provider expires only client
- *   *secrets*; Archon adds idle client expiry (./mcp-oauth-client-expiry). Without OAuth,
- *   registration answers 404 with the reason (`mountMcpOAuthDiscovery`).
+ * - DCR: unauthenticated `/oauth2/register`. Covered. Better Auth's rate limiter, which Archon
+ *   turns on and feeds the client address (./client-address), allows 5 registrations a minute
+ *   per address, and a refusal answers in OAuth's shape (`asOAuthRateLimit`). The provider
+ *   expires only client *secrets*; Archon adds idle client expiry and a cap on never-used
+ *   clients (./mcp-oauth-client-expiry). Without OAuth, registration answers 404 with the reason
+ *   (`mountMcpOAuthDiscovery`).
  * - Tokens: access and refresh tokens are opaque, stored only as hashes with their resource and
  *   scopes, and returned with the `archon_at_` / `archon_rt_` prefixes (`MCP_OAUTH_TOKEN_PREFIX`),
  *   so a revoked grant stops on its next request. An access token records the web session it was
@@ -126,6 +129,11 @@ export function resolveMcpOAuth(env: NodeJS.ProcessEnv = process.env): McpOAuth 
 /** The OAuth provider's paths under Better Auth's `/api/auth`: its endpoints and its document. */
 const OAUTH_PROVIDER_PATHS = /^\/api\/auth\/(?:oauth2\/|\.well-known\/oauth-)/;
 
+/** Whether `path` is one of the OAuth provider's paths under `/api/auth`. */
+export function isOAuthProviderPath(path: string): boolean {
+  return OAUTH_PROVIDER_PATHS.test(path);
+}
+
 /**
  * `request` as Better Auth must see it: an OAuth-provider request (the discovery documents,
  * `/api/auth/oauth2/*`) is moved onto the public origin, any other request is returned as it
@@ -136,7 +144,7 @@ const OAUTH_PROVIDER_PATHS = /^\/api\/auth\/(?:oauth2\/|\.well-known\/oauth-)/;
  */
 export function forMcpOAuth(request: Request, oauth: McpOAuth, path: string): Request {
   if (oauth.kind === 'off') return request;
-  if (!path.startsWith('/.well-known/oauth-') && !OAUTH_PROVIDER_PATHS.test(path)) return request;
+  if (!path.startsWith('/.well-known/oauth-') && !isOAuthProviderPath(path)) return request;
   const url = new URL(request.url);
   // An absolute path keeps only the issuer's origin, which resolveMcpOAuth makes the public one.
   return new Request(new URL(url.pathname + url.search, oauth.issuer).href, request);
@@ -179,4 +187,29 @@ export async function withoutWithheldMetadata(response: Response): Promise<Respo
   const headers = new Headers(response.headers);
   headers.delete('Content-Length');
   return new Response(JSON.stringify(document), { status: 200, headers });
+}
+
+/**
+ * A provider response as an OAuth client reads it: Better Auth's rate-limit refusal (429 with
+ * `{message}` and `X-Retry-After`) becomes OAuth's error shape, `temporarily_unavailable` with
+ * the standard `Retry-After`, the code OAuth registers for "try again later". Any other response
+ * passes through.
+ */
+export function asOAuthRateLimit(response: Response): Response {
+  const retryAfter = response.headers.get('X-Retry-After');
+  if (response.status !== 429 || retryAfter === null) return response;
+  return new Response(
+    JSON.stringify({
+      error: 'temporarily_unavailable',
+      error_description: `Too many requests from this address. Try again in ${retryAfter} seconds.`,
+    }),
+    {
+      status: 429,
+      headers: {
+        'Content-Type': 'application/json',
+        'Cache-Control': 'no-store',
+        'Retry-After': retryAfter,
+      },
+    }
+  );
 }

@@ -36,6 +36,7 @@ import {
   type McpOAuthOn,
 } from './mcp-oauth';
 import { mcpOAuthClientExpiry } from './mcp-oauth-client-expiry';
+import { CLIENT_ADDRESS_HEADER } from './client-address';
 
 const log = createLogger('web-auth');
 
@@ -100,8 +101,8 @@ export function getMcpOAuth(): McpOAuth {
  *   refuses any address that is not public-routable, pins the connection to the vetted address
  *   and never follows a redirect; the plugin caps the document at 5 KB and the fetch at 5 s, and
  *   checks that the document names that client id.
- * - DCR: unauthenticated `/oauth2/register`; such a client expires when unused
- *   (./mcp-oauth-client-expiry).
+ * - DCR: unauthenticated `/oauth2/register`, limited to 5 per minute per client address; such a
+ *   client expires when unused, and never-used ones are capped (./mcp-oauth-client-expiry).
  *
  * A client id neither resolves is refused (`invalid_client`), never treated as anonymous.
  *
@@ -272,7 +273,20 @@ function buildAuth(env: NodeJS.ProcessEnv) {
     database: authPool,
     secret,
     ...(trustedOrigins.length ? { trustedOrigins } : {}),
-    ...(secureCookies ? { advanced: { useSecureCookies: true } } : {}),
+    // Better Auth's limiter, on whatever NODE_ENV says (its default is production only, which no
+    // shipped image sets), for anonymous client registration alone: 5 a minute per client
+    // address. Every other path is left unlimited, so web sign-in and the other OAuth endpoints
+    // behave as before. The first matching key wins, so the catch-all comes last. Counts are in
+    // process memory; an install is one process.
+    rateLimit: {
+      enabled: true,
+      customRules: { '/oauth2/register': { window: 60, max: 5 }, '/**': false },
+    },
+    advanced: {
+      // The address Archon resolved from the socket (./client-address), never a client header.
+      ipAddress: { ipAddressHeaders: [CLIENT_ADDRESS_HEADER] },
+      ...(secureCookies ? { useSecureCookies: true } : {}),
+    },
     // requireEmailVerification defaults false → simple flow, no email sender.
     // disableSignUp closes self-serve registration when the posture is
     // `disabled` (no allowlist + no ARCHON_AUTH_OPEN_SIGNUP=true). The allowlist
