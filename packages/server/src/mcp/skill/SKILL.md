@@ -37,8 +37,8 @@ name it claimed with, so one token is one operator: do not share a token between
 
 Every claim, answer, ruling or end you make is recorded as `by: {"declared": "<your token's
 name>"}`, the same shape as any operator's name, and your token proves it. Another operator's
-name in that shape may come from a token, or be self-declared: an `--as` name, or the install
-operator's name when neither names one. Authorization never reads it.
+name in that shape may come from a token, or be self-declared: a name the operator gave for
+themselves (on the CLI: `--as`), or the install operator's name when neither names one. Authorization never reads it.
 
 ## Reading what an item says
 
