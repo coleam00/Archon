@@ -6,9 +6,11 @@ import { canonicalPath } from '@archon/paths/canonical-path';
 import { projectKeyForCodebase } from '@archon/paths/archon-paths';
 import type { LimitBindingsReader } from '@archon/workflows/start-limit';
 import { type AttentionQueueSource } from '@archon/workflows/attention-queue';
+import type { OwnerObserver } from '@archon/workflows/owner-observation';
 import { projectRef, type ProjectRef } from '@archon/workflows/project-ref';
 import {
   noWakerItems,
+  type NoWakerQueueItem,
   overdueWaitItems,
   type WaitItemStore,
   openAskItems,
@@ -40,7 +42,11 @@ import type { TriggerFileReport } from '@archon/workflows/schemas/run-metadata';
 import type { Codebase } from '../schemas/codebase';
 import { resolveCodebaseForPath } from '../services/codebase-checkout-resolver';
 import { resolveProjectReference } from '../services/project-reference';
-import { observeRunOwner, observeStartExecutor } from '../services/run-attention-watch';
+import {
+  observeRunOwner,
+  observeStartExecutor,
+  type RunExecutorReadStore,
+} from '../services/run-attention-watch';
 import {
   awaitingExecution,
   type StartExecutorObserver,
@@ -120,14 +126,7 @@ export function attentionQueueSource<Store extends QueueStore>(
               new Date()
             )
           )?.branch_name ?? null),
-    ownerLost: {
-      runs: () => store.listUnfinishedRuns(),
-      observe: run => observeRunOwner(store, run),
-      awaitingExecution: async run =>
-        awaitingExecution(await store.getResourceStartRequest(run.id), run, {
-          observe: pending => observeStartExecutor(store, pending),
-        }),
-    },
+    ownerLost: hostOwnerObserver(store),
     startExecutor: { observe: run => observeStartExecutor(store, run) },
     // A trigger file that does not read names no limit; the unread_trigger_files item reports it.
     limitBindings: async () =>
@@ -150,11 +149,29 @@ export function attentionQueueSource<Store extends QueueStore>(
 }
 
 /**
+ * What this process observes about each unfinished run's owner, for the queue's `owner_lost`
+ * items and the host's attention observer (`services/attention-observer.ts`).
+ */
+export function hostOwnerObserver(
+  store: Pick<IWorkflowStore, 'listUnfinishedRuns' | 'getResourceStartRequest'> &
+    RunExecutorReadStore
+): OwnerObserver {
+  return {
+    runs: () => store.listUnfinishedRuns(),
+    observe: run => observeRunOwner(store, run),
+    awaitingExecution: async run =>
+      awaitingExecution(await store.getResourceStartRequest(run.id), run, {
+        observe: pending => observeStartExecutor(store, pending),
+      }),
+  };
+}
+
+/**
  * The install's trigger files with `on` that do not read, for its `unread_trigger_files`
  * item. A triggers directory that cannot be listed is itself the one entry: every run end
  * fails on it, and the rest of the queue still reads.
  */
-async function unreadTriggerFiles(): Promise<TriggerFileReport[]> {
+export async function unreadTriggerFiles(): Promise<TriggerFileReport[]> {
   const directory = getTriggersPath();
   try {
     return (await readOnBindings(directory)).unread.map(({ file, reason, fix }) => ({
@@ -190,18 +207,28 @@ export function operatorAttentionQueue<
     ...source,
     itemsWithoutRun: async (scope, reads) => [
       ...((await itemsWithoutRun?.(scope, reads)) ?? []),
-      ...(await noWakerItems(store, {
-        absence: async now => {
-          const verdict = await wakerAbsence(now);
-          return verdict.absent ? { lastPass: verdict.lastPass } : undefined;
-        },
-        // Every due run, not one pass's batch, so each reader can find their own among them.
-        due: now => eligibleDueContinuations(store, now, Number.MAX_SAFE_INTEGER),
-        // Loaded only once no waker passes, so an ordinary read pays nothing for it.
-        storeKind: async () => (await import('../config/store-selection')).loadStoreSelection(),
-      })),
+      ...(await installNoWakerItems(store)),
     ],
   };
+}
+
+/**
+ * The install's `no_waker` item, when it has one: the due continuations a wake pass would
+ * take, while the wakers' records prove none can pass (`wakerAbsence`).
+ */
+export function installNoWakerItems(
+  store: Pick<IWorkflowStore, 'getCodebase' | 'listDueWorkflowContinuations'>
+): Promise<NoWakerQueueItem[]> {
+  return noWakerItems(store, {
+    absence: async now => {
+      const verdict = await wakerAbsence(now);
+      return verdict.absent ? { lastPass: verdict.lastPass } : undefined;
+    },
+    // Every due run, not one pass's batch, so each reader can find their own among them.
+    due: now => eligibleDueContinuations(store, now, Number.MAX_SAFE_INTEGER),
+    // Loaded only once no waker passes, so an ordinary read pays nothing for it.
+    storeKind: async () => (await import('../config/store-selection')).loadStoreSelection(),
+  });
 }
 
 /** What the attention watch takes from a host's queue source: everything but the store. */

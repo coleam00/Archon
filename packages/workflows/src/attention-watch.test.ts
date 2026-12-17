@@ -10,7 +10,6 @@ import * as paths from '@archon/paths';
 import { trackTempRoots } from '@archon/paths/test-utils';
 import { attentionWatchReader } from './attention-needs';
 import {
-  ATTENTION_BACKSTOP_MS,
   listAttentionQueue,
   readAttentionQueueItem,
   readAttentionQueueItemByRef,
@@ -2176,22 +2175,29 @@ describe('items runs stopped', () => {
     let move: () => void = () => undefined;
     store.subscribeAttention = async onMove => {
       move = onMove;
-      return () => undefined;
+      return async () => undefined;
     };
     const source = stoppedSource();
     source.stops = [stop('r1')];
     const stream = await watch(store, {}, source.host);
     try {
-      // The snapshot and the first tick read; later quiet ticks do not.
+      // The snapshot and the first tick read; later quiet ticks do not, however long the
+      // clock runs on between them.
       await ticks(source.scopes, 1);
-      await Bun.sleep(100);
+      await Bun.sleep(50);
+      setSystemTime(new Date(Date.now() + 10_000));
+      try {
+        await Bun.sleep(50);
+      } finally {
+        setSystemTime();
+      }
       expect(source.scopes).toHaveLength(2);
       source.stops = [];
       const movedAt = Date.now();
       move();
       await stream.next(about('stopped:r1', 'resolved'));
-      // Well inside the backstop: the move read it, not the clock.
-      expect(Date.now() - movedAt).toBeLessThan(ATTENTION_BACKSTOP_MS / 4);
+      // The move read it at once.
+      expect(Date.now() - movedAt).toBeLessThan(500);
       expect(source.scopes).toHaveLength(3);
     } finally {
       await stream.close();

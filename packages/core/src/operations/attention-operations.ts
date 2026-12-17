@@ -8,7 +8,6 @@
  * Each operation wraps the one implementation in `./attention-items`; none restates it.
  */
 import {
-  ATTENTION_BACKSTOP_MS,
   attentionQueueItemSchema,
   attentionQueueItemVariants,
   readAttentionList,
@@ -68,6 +67,7 @@ import {
   type RunTargetDeps,
 } from './run-target';
 import { AttentionAnswerInvalidError, type AttentionAnswerRequest } from './workflow-operations';
+import { DEFAULT_ATTENTION_POLL_INTERVAL_MS } from '../services/run-attention-watch';
 
 const refSchema = z.string().min(1);
 // Every input schema is strict: a key an operation does not take is refused as
@@ -754,8 +754,10 @@ const attentionFeed = operationOver<{
       cursor,
       {
         deadlineAt: Date.now() + (cursor === undefined ? 0 : timeout * 1000),
-        backstopMs: ATTENTION_BACKSTOP_MS,
-        signal: deps.queue.store.subscribeAttention,
+        wake:
+          deps.queue.store.subscribeAttention === undefined
+            ? { everyMs: DEFAULT_ATTENTION_POLL_INTERVAL_MS }
+            : { signal: deps.queue.store.subscribeAttention },
       }
     );
     const next = encodeFeedCursor(waited.batch.next, key);

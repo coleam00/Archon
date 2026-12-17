@@ -156,7 +156,7 @@ describe.skipIf(!baseUrl)('workflow runs — real Postgres behavior', () => {
     const { PostgresAdapter } = await import('./adapters/postgres');
     // The watcher listens on a pool of its own, as another process would.
     const listening = new PostgresAdapter(scratchUrl);
-    // Never read on a timer: only the NOTIFY can wake the waiter before its backstop.
+    // Never read on a timer: only the NOTIFY can wake the waiter before its deadline.
     const subscribeAttention = createAttentionSequenceWatcher(
       () => ({ db: listening, listener: listening }),
       { readMs: 60_000 }
@@ -192,7 +192,7 @@ describe.skipIf(!baseUrl)('workflow runs — real Postgres behavior', () => {
       kind: 'attention',
       attention: { kind: 'stalled_tool_calls', runId: id, status: 'running' },
     });
-    // Well inside the 2 s backstop.
+    // Well inside the deadline: the NOTIFY woke it.
     expect(Date.now() - writtenAt).toBeLessThan(1000);
     await listening.close();
   });

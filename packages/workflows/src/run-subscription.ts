@@ -124,7 +124,7 @@ export async function followWorkflowEventFeed(
     }, delayMs);
   }
 
-  let unsubscribeDoorbell: (() => void) | null | undefined;
+  let unsubscribeDoorbell: (() => void | Promise<void>) | null | undefined;
   try {
     unsubscribeDoorbell = await options.doorbell?.(() => {
       if (closing) return;
@@ -150,7 +150,7 @@ export async function followWorkflowEventFeed(
     close(closeOptions = {}): Promise<void> {
       closing ??= (async (): Promise<void> => {
         clearTimeout(timer);
-        unsubscribeDoorbell?.();
+        await unsubscribeDoorbell?.();
         await inFlight;
         if (closeOptions.drain === true) await drainToHead();
       })();
