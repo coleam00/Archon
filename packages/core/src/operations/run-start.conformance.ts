@@ -249,7 +249,7 @@ export function runStartConformance(host: ConformanceHost): void {
         refused('refused', {
           receiptId: expect.any(String),
           reason: expect.stringContaining(
-            `Workflow '${ON_ITEM}' declares returns.asks 'asks', so it runs on an item: start it with --item <key>`
+            `Workflow '${ON_ITEM}' declares returns.asks 'asks', so it runs on an item: start it on an item (on the CLI: \`--item <key>\`)`
           ),
           refusal: expect.objectContaining({ reason: 'item_missing' }),
         })

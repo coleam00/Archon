@@ -2882,8 +2882,8 @@ What the engine does with them:
 
 - **They belong to an item.** A top-level start of a workflow that declares asks, with no item,
   is refused before a run is created, with reason `item_missing`: its caller gets the refusal,
-  which says to start it with `--item <key>` (the CLI exits 2), and `archon trigger inspect
-  <receipt-id>` shows it. The file store holds no items, so it refuses the run before it starts.
+  which says to start it on an item (`--item <key>` on the CLI, which exits 2), and
+  `archon trigger inspect <receipt-id>` shows it. The file store holds no items, so it refuses the run before it starts.
 - **They open with the completion.** When the run completes, its asks open on its item in the
   same write that completes the run. A run that fails or is cancelled opens none, even when its
   returns node ran. A value that is not a list of asks fails the run at its end, naming the

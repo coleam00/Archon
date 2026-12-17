@@ -82,7 +82,7 @@ function itemResultWithoutItem(
   const field = workflow.result?.[key];
   if (field === undefined || start.child || start.hasItem) return undefined;
   return {
-    text: `Workflow '${workflow.name}' declares returns.${key} '${field}', so it runs on an item: start it with --item <key>`,
+    text: `Workflow '${workflow.name}' declares returns.${key} '${field}', so it runs on an item: start it on an item (on the CLI: \`--item <key>\`)`,
     site: `workflow.${key}_without_item_refused`,
   };
 }
@@ -103,7 +103,7 @@ function resultInputWithoutItem(
   if (first === undefined) return undefined;
   const [input, spec] = first;
   return {
-    text: `Workflow '${workflow.name}' reads input '${input}' from ${itemInputKey(spec)} '${spec.workflow}', which resolves from the run's item: start it with --item <key>, or supply '${input}'`,
+    text: `Workflow '${workflow.name}' reads input '${input}' from ${itemInputKey(spec)} '${spec.workflow}', which resolves from the run's item: start it on an item (on the CLI: \`--item <key>\`), or supply '${input}'`,
     site: 'workflow.result_inputs_without_item_refused',
   };
 }
