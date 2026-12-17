@@ -519,15 +519,49 @@ export function parseOperationInput<Schema extends z.ZodType>(
   const parsed = operation.input.safeParse(raw);
   return parsed.success
     ? { ok: true, input: parsed.data }
-    : { ok: false, refusal: inputInvalid(parsed.error) };
+    : { ok: false, refusal: inputInvalid(parsed.error, raw) };
 }
 
-/** The `input_invalid` refusal for what an operation's input schema found wrong. */
-export function inputInvalid(error: z.ZodError): InputInvalidRefusal {
-  const message = error.issues
-    .map(issue => `${issue.path.join('.') || 'input'}: ${issue.message}`)
-    .join('; ');
-  return { code: 'input_invalid', message };
+/** The value at `path` in `raw`, or undefined where any step of it is absent. */
+function valueAt(raw: unknown, path: readonly PropertyKey[]): unknown {
+  let value = raw;
+  for (const key of path) {
+    if (typeof value !== 'object' || value === null) return undefined;
+    value = (value as Record<PropertyKey, unknown>)[key];
+  }
+  return value;
+}
+
+/**
+ * Whether `issue` is a field left out: a type or union mismatch on a key `raw` lacks. A literal
+ * (`yes: true`) reports `invalid_value` instead and keeps its own message, which says what to pass.
+ */
+function missingIssue(issue: z.core.$ZodIssue, raw: unknown): boolean {
+  return (
+    (issue.code === 'invalid_type' || issue.code === 'invalid_union') &&
+    issue.path.length > 0 &&
+    valueAt(raw, issue.path) === undefined
+  );
+}
+
+/**
+ * The `input_invalid` refusal for what an operation's input schema found wrong in `raw`. A
+ * field left out is named once, in one clause listing every missing field, rather than as zod's
+ * "expected string, received undefined" per field; every other issue keeps its own message.
+ * `raw` is read here because zod 4's issues carry no input unless parsed with `reportInput`.
+ */
+export function inputInvalid(error: z.ZodError, raw: unknown): InputInvalidRefusal {
+  const missing: string[] = [];
+  const other: string[] = [];
+  for (const issue of error.issues) {
+    const path = issue.path.join('.');
+    if (missingIssue(issue, raw)) {
+      if (!missing.includes(path)) missing.push(path);
+    } else other.push(`${path || 'input'}: ${issue.message}`);
+  }
+  const clauses =
+    missing.length === 0 ? other : [`missing required input: ${missing.join(', ')}`, ...other];
+  return { code: 'input_invalid', message: clauses.join('; ') };
 }
 
 /**

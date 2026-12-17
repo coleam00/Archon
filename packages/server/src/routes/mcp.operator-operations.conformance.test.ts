@@ -17,6 +17,11 @@ import { modelMayCall } from '@archon/core/operations/model-surfaces';
 import { operationNames } from '@archon/core/operations/operation';
 import { operatorOperations } from '@archon/core/operations/operator-operations';
 import { DEFAULT_WEB_AUTH_HEADER } from '../auth/config';
+import {
+  attentionQueueItemVariants,
+  type AttentionQueueItem,
+} from '@archon/workflows/attention-queue-item';
+import { kindTakesAnswer } from '@archon/core/operations/attention-items';
 import { MCP_SKILL_NAME } from '../mcp/mcp-skill';
 import { mcpAnswer, mcpRequest, mcpSurface, operatorApp } from '../test-support/operation-surface';
 
@@ -63,14 +68,24 @@ function mcpCatalog(host: ConformanceHost): void {
     const tools = (answer.result as { tools: Record<string, unknown>[] }).tools;
     const hints = Object.fromEntries(tools.map(tool => [tool.name, tool.annotations]));
     expect(hints).toEqual({
-      attention_wait: { readOnlyHint: true, destructiveHint: false },
       attention_list: { readOnlyHint: true, destructiveHint: false },
+      attention_wait: { readOnlyHint: true, destructiveHint: false },
       attention_get: { readOnlyHint: true, destructiveHint: false },
       attention_claim: { readOnlyHint: false, destructiveHint: false },
-      attention_release: { readOnlyHint: false, destructiveHint: false },
       attention_answer: { readOnlyHint: false, destructiveHint: true },
+      attention_release: { readOnlyHint: false, destructiveHint: false },
       operate: { readOnlyHint: false, destructiveHint: true },
     });
+    // In the order an operator calls them.
+    expect(Object.keys(hints)).toEqual([
+      'attention_list',
+      'attention_wait',
+      'attention_get',
+      'attention_claim',
+      'attention_answer',
+      'attention_release',
+      'operate',
+    ]);
     const wait = tools.find(tool => tool.name === 'attention_wait');
     expect(wait?.inputSchema).toMatchObject({
       properties: { after: expect.any(Object), timeout: expect.any(Object) },
@@ -138,23 +153,69 @@ function mcpCatalog(host: ConformanceHost): void {
       isError: false,
       structuredContent: { ok: true, cursor: expect.any(String) },
     });
+    // A list is not a wait: it carries no outcome.
+    expect(
+      (listed.result as { structuredContent: Record<string, unknown> }).structuredContent
+    ).not.toHaveProperty('outcome');
   });
 
-  test('the skills extension serves the attention skill and its operations reference', async () => {
+  test('a call without its required input is refused naming each missing field once', async () => {
     const app = operatorApp(host.deps);
-    const listed = await mcpAnswer(await mcpRequest(app, 'skills/list', {}, await bearer()));
-    const skills = (listed.result as { skills: { uri: string; frontmatter: { name: string } }[] })
-      .skills;
+    const call = async (name: string, args: Record<string, unknown>) =>
+      (
+        (
+          await mcpAnswer(
+            await mcpRequest(app, 'tools/call', { name, arguments: args }, await bearer())
+          )
+        ).result as { structuredContent: unknown }
+      ).structuredContent;
+    expect(await call('attention_claim', {})).toEqual({
+      ok: false,
+      refusal: { code: 'input_invalid', message: 'missing required input: ref' },
+    });
+    expect(await call('operate', { name: 'projectRename', input: {} })).toEqual({
+      ok: false,
+      refusal: { code: 'input_invalid', message: 'missing required input: project, name' },
+    });
+  });
+
+  test('resources/list lists the skill and one reference per operation operate runs, each read whole and small', async () => {
+    const app = operatorApp(host.deps);
+    const listedSkills = await mcpAnswer(await mcpRequest(app, 'skills/list', {}, await bearer()));
+    const skills = (listedSkills.result as { skills: { frontmatter: { name: string } }[] }).skills;
     expect(skills.map(skill => skill.frontmatter.name)).toEqual([MCP_SKILL_NAME]);
-    const reference = skills[0]?.uri.replace(/SKILL\.md$/, 'references/operations.md') ?? '';
-    const read = await mcpAnswer(
-      await mcpRequest(app, 'resources/read', { uri: reference }, await bearer())
+
+    const listed = await mcpAnswer(await mcpRequest(app, 'resources/list', {}, await bearer()));
+    const resources = (listed.result as { resources: { uri: string; name: string }[] }).resources;
+    const callable = operationNames(operatorOperations).filter(name =>
+      modelMayCall(operatorOperations[name])
     );
-    const { text } = (read.result as { contents: { text: string }[] }).contents[0] ?? {};
-    for (const name of operationNames(operatorOperations))
-      expect({ name, listed: text?.includes(`## ${name}\n`) }).toEqual({
-        name,
-        listed: modelMayCall(operatorOperations[name]),
+    expect(resources.map(resource => resource.name).sort()).toEqual(
+      ['SKILL.md', ...callable.map(name => `references/operations/${name}.md`)].sort()
+    );
+    const read = async (name: string) => {
+      const uri = resources.find(resource => resource.name === name)?.uri ?? '';
+      const answer = await mcpAnswer(
+        await mcpRequest(app, 'resources/read', { uri }, await bearer())
+      );
+      return (answer.result as { contents: { text: string }[] }).contents[0]?.text ?? '';
+    };
+
+    // One operation's input reads in a small read, whole.
+    const rename = await read('references/operations/projectRename.md');
+    expect(rename).toContain('# projectRename\n');
+    expect(rename).toContain('"required"');
+    expect(rename.length).toBeLessThan(8 * 1024);
+
+    // The skill says what each kind is, and whether it takes an answer, from the rule.
+    const manual = await read('SKILL.md');
+    for (const [kind] of Object.entries(attentionQueueItemVariants))
+      expect({
+        kind,
+        line: manual.match(new RegExp(`^- \`${kind}\`: .*$`, 'm'))?.[0].includes('Takes an answer'),
+      }).toEqual({
+        kind,
+        line: kindTakesAnswer(kind as AttentionQueueItem['kind']),
       });
   });
 }
@@ -181,9 +242,9 @@ function mcpAttentionWalk(host: ConformanceHost): void {
       return (answer.result as { structuredContent: Record<string, unknown> }).structuredContent;
     };
 
-    const { cursor } = (await tool('attention_list', { project: 'conformance' })) as {
-      cursor: string;
-    };
+    const listed = await tool('attention_list', { project: 'conformance' });
+    expect(listed).not.toHaveProperty('outcome');
+    const { cursor } = listed as { cursor: string };
     const run = await host.store.createWorkflowRun({
       workflow_name: 'plan',
       user_message: '',

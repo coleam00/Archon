@@ -7,6 +7,7 @@ import { expect, test } from 'bun:test';
 import { z } from 'zod';
 import { echoRefusals } from './operation.test-fixture';
 import {
+  inputInvalid,
   inputInvalidRefusalSchema,
   invokeOperation,
   operationOver,
@@ -286,4 +287,33 @@ test('an entry that answers with a secret is refused on a model surface before i
       result: { value: via },
     });
   expect(ran).toEqual(['cli', 'http']);
+});
+
+test('a refusal for missing input names each missing field once, and keeps every other issue', () => {
+  const schema = z.strictObject({
+    project: z.string(),
+    item: z.string(),
+    change: z.union([z.string(), z.number()]),
+    limit: z.number().optional(),
+    yes: z.literal(true, { error: 'pass yes: true to confirm' }),
+  });
+  const refusalFor = (raw: unknown) => {
+    const parsed = schema.safeParse(raw);
+    if (parsed.success) throw new Error('the input parsed');
+    return inputInvalid(parsed.error, raw);
+  };
+
+  expect(refusalFor({ yes: true })).toEqual({
+    code: 'input_invalid',
+    message: 'missing required input: project, item, change',
+  });
+  // A wrong type is not a missing field, and a literal keeps its own message even when absent.
+  expect(refusalFor({ project: 'p', item: 'i', change: 'c', limit: 'ten' })).toEqual({
+    code: 'input_invalid',
+    message:
+      'limit: Invalid input: expected number, received string; yes: pass yes: true to confirm',
+  });
+  expect(refusalFor({ project: 1, change: 'c', yes: true }).message).toBe(
+    'missing required input: item; project: Invalid input: expected string, received number'
+  );
 });

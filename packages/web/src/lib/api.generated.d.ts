@@ -11162,6 +11162,7 @@ export interface components {
       | components['schemas']['AttentionQueueNoWakerItem']
       | components['schemas']['AttentionQueueUnreadTriggerFilesItem']
       | components['schemas']['AttentionQueueContainerLeakedItem'];
+    /** @description A question a run or a completed run's stage asks an operator, with its options and context. An answer closes it. */
     AttentionQueueAttentionItem: {
       /**
        * @description discriminator enum property added by openapi-typescript
@@ -11251,6 +11252,7 @@ export interface components {
       /** Format: date-time */
       leaseEnds: string;
     };
+    /** @description A run paused on a provider's usage limit, or on a rate limit that outlasted its retries. It tries again by itself at `resetAt`. */
     AttentionQueueUsageLimitItem: {
       /**
        * @description discriminator enum property added by openapi-typescript
@@ -11314,6 +11316,7 @@ export interface components {
         vendor: string;
       };
     };
+    /** @description A running run whose open tool calls or background work made no progress past the configured threshold. The work goes on and nothing ends it by itself: someone ends the turn, stops the named call, or keeps waiting. */
     AttentionQueueStalledItem: {
       /**
        * @description discriminator enum property added by openapi-typescript
@@ -11369,6 +11372,7 @@ export interface components {
         lastProgressAt: string;
       }[];
     };
+    /** @description A paused run nothing can describe or continue. Someone looks at it and resumes or abandons it (only abandons it, when an older version paused it at a shape this build removed). */
     AttentionQueueUnreadableItem: {
       /**
        * @description discriminator enum property added by openapi-typescript
@@ -11422,6 +11426,7 @@ export interface components {
         | 'continuation_given_up';
       detail: string;
     };
+    /** @description A run, a sub-run or an admitted start that needs a process to move it, and whose owner is provably gone. It still holds what it held, and the engine never ends it by itself: resume or abandon it, or run the start with `archon trigger execute`. A parent paused on an unfinished sub-run is not listed; the sub-run is. */
     AttentionQueueOwnerLostItem: {
       /**
        * @description discriminator enum property added by openapi-typescript
@@ -11470,6 +11475,7 @@ export interface components {
         hostId: string;
       };
     };
+    /** @description An item whose waits a completed run left are still open past their deadline. The awaited event, another run of the waiting workflow on the item, or a withdrawal closes it. */
     AttentionQueueOverdueWaitItem: {
       /**
        * @description discriminator enum property added by openapi-typescript
@@ -11512,6 +11518,7 @@ export interface components {
       /** Format: date-time */
       deadline: string;
     };
+    /** @description An item whose newest step (not one that observes the item) failed after launch, or completed starting no step and ending nothing. A newer step, the item's end or its merge closes it; for a failed run whose outcome is unknown, its resume or abandon. */
     AttentionQueueStoppedItem: {
       /**
        * @description discriminator enum property added by openapi-typescript
@@ -11598,6 +11605,7 @@ export interface components {
       cancelled?: true;
       checkout: string | null;
     };
+    /** @description A failed top-level run that no stop shows: one that observes its item, one that failed at launch, or one on no item. A later run of its workflow in the same place, its resume or abandon, or the item's end or merge closes it. */
     AttentionQueueRunFailedItem: {
       /**
        * @description discriminator enum property added by openapi-typescript
@@ -11638,6 +11646,7 @@ export interface components {
       restart: 'record' | 'binding';
       resumable: boolean;
     };
+    /** @description A start that was refused, with why and the fix, that no step on its item has answered since. A later run on the item, or a later start of the same binding, closes it. */
     AttentionQueueRefusedStartItem: {
       /**
        * @description discriminator enum property added by openapi-typescript
@@ -11724,6 +11733,7 @@ export interface components {
         retryable: boolean;
       };
     };
+    /** @description A binding start whose preparer is provably gone, so nothing prepares it again. `archon trigger recover-preparation` returns it to pending. */
     AttentionQueuePreparationLostItem: {
       /**
        * @description discriminator enum property added by openapi-typescript
@@ -11758,6 +11768,7 @@ export interface components {
         ownerId: string;
       };
     };
+    /** @description A queued start whose stored launch does not read, which holds up the starts queued behind it. Withdrawing it (`archon trigger withdraw --request`) closes it. */
     AttentionQueueUnreadableStartItem: {
       /**
        * @description discriminator enum property added by openapi-typescript
@@ -11790,6 +11801,7 @@ export interface components {
         behind: number;
       };
     };
+    /** @description A queued start on a host no drain of this install covers. It waits until that host drains, or `archon trigger drain --host` admits it. */
     AttentionQueueUndrainedStartItem: {
       /**
        * @description discriminator enum property added by openapi-typescript
@@ -11822,6 +11834,7 @@ export interface components {
         blockerRunId: string | null;
       };
     };
+    /** @description A queued start a provider's usage limit holds. The first drain after `resetAt` decides it again. */
     AttentionQueueUsageLimitedStartItem: {
       /**
        * @description discriminator enum property added by openapi-typescript
@@ -11875,6 +11888,7 @@ export interface components {
       resetAt: string;
       heldBy: string;
     };
+    /** @description Continuations that are due while no waker runs on this install. Starting a waker, with one of the `wakeWith` commands, closes it. */
     AttentionQueueNoWakerItem: {
       /**
        * @description discriminator enum property added by openapi-typescript
@@ -11912,6 +11926,7 @@ export interface components {
       lastPass: string | null;
       wakeWith: string[];
     };
+    /** @description Trigger files with `on` that do not read, each refusing only the starts it would make. It closes once each file is fixed or removed. */
     AttentionQueueUnreadTriggerFilesItem: {
       /**
        * @description discriminator enum property added by openapi-typescript
@@ -11943,6 +11958,7 @@ export interface components {
         fix: string;
       }[];
     };
+    /** @description A managed container an ended run left because its removal failed. `workflow release-container` retries the removal; it closes once the container is removed. */
     AttentionQueueContainerLeakedItem: {
       /**
        * @description discriminator enum property added by openapi-typescript

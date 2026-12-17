@@ -13,6 +13,7 @@ import {
   toolInputSchema,
   type OperationToolReply,
 } from '@archon/core/orchestrator/operation-tools';
+import { kindTakesAnswer } from '@archon/core/operations/attention-items';
 import { inputInvalid } from '@archon/core/operations/operation';
 import {
   operatorOperations,
@@ -21,6 +22,10 @@ import {
 } from '@archon/core/operations/operator-operations';
 import { MODEL_SURFACES } from '@archon/core/operations/model-surfaces';
 import type { RunActor } from '@archon/core/operations/run-authorization';
+import {
+  attentionQueueItemVariants,
+  type AttentionQueueItem,
+} from '@archon/workflows/attention-queue-item';
 
 type JsonSchema = Record<string, unknown>;
 
@@ -51,6 +56,8 @@ export interface McpOperationTool {
   summary?: string;
   /** What the tool says beyond the entry's own description. */
   note?: string;
+  /** The reply as the tool returns it, where it differs from the entry's. */
+  reply?: (reply: OperationToolReply) => OperationToolReply;
 }
 
 /** The required keys of an object schema; zod leaves `required` out when there are none. */
@@ -65,8 +72,33 @@ const withoutKeys = (schema: JsonSchema, keys: readonly string[]): JsonSchema =>
   required: requiredOf(schema).filter(key => !keys.includes(key)),
 });
 
-/** The attention tools, by MCP name. */
+/** The kinds an operator answers, by `kind`, as core's answer rule says. */
+const ANSWERABLE_KINDS = (
+  Object.keys(attentionQueueItemVariants) as AttentionQueueItem['kind'][]
+).filter(kindTakesAnswer);
+
+/**
+ * The attention tools, by MCP name, in the order an operator calls them: `tools/list` keeps
+ * it, and each note names the tool before and after, so the descriptions alone give the order
+ * in a client that shows the skill only as a resource.
+ */
 export const MCP_ATTENTION_TOOLS = {
+  attention_list: {
+    operation: 'attentionFeed',
+    readOnly: true,
+    destructive: false,
+    schema: base => withoutKeys(base, ['after', 'timeout']),
+    summary:
+      'Return the open attention items at once, every open ref and the cursor attention_wait takes',
+    note: `Start here; then attention_wait with the cursor, and attention_get with a ref. ${UNTRUSTED}`,
+    // The feed read without a cursor always answers "changed"; a list is not a wait, so it
+    // carries no outcome. Core's feed keeps it, so the CLI and HTTP replies do not change.
+    reply: reply => {
+      if (!reply.ok) return reply;
+      const { outcome: _outcome, ...listed } = reply;
+      return listed;
+    },
+  },
   attention_wait: {
     operation: 'attentionFeed',
     readOnly: true,
@@ -91,27 +123,32 @@ export const MCP_ATTENTION_TOOLS = {
       };
     },
     defaults: { timeout: MCP_WAIT_SECONDS },
-    note: `Takes the cursor attention_list or the last wait returned, and returns when something changed or the wait ends (outcome "timeout"); either way, wait again with the cursor it returns. ${UNTRUSTED}`,
-  },
-  attention_list: {
-    operation: 'attentionFeed',
-    readOnly: true,
-    destructive: false,
-    schema: base => withoutKeys(base, ['after', 'timeout']),
-    summary:
-      'Return the open attention items at once, every open ref and the cursor attention_wait takes',
-    note: UNTRUSTED,
+    note: `Takes the cursor attention_list or the last wait returned. When something changed it returns outcome "changed" with the changed items, every open ref and a cursor; when the wait ends first it returns only outcome "timeout" and a cursor. Either way, wait again with the cursor it returns, and attention_get a ref you will work. ${UNTRUSTED}`,
   },
   attention_get: {
     operation: 'attentionGet',
     readOnly: true,
     destructive: false,
-    note: UNTRUSTED,
+    note: `Takes a ref from attention_list or attention_wait. Only items of kind ${ANSWERABLE_KINDS.join(', ')} take an answer: attention_claim such an item before you work it. ${UNTRUSTED}`,
   },
-  attention_claim: { operation: 'attentionClaim', readOnly: false, destructive: false },
-  attention_release: { operation: 'attentionRelease', readOnly: false, destructive: false },
-  // An answer cannot be taken back.
-  attention_answer: { operation: 'attentionAnswer', readOnly: false, destructive: true },
+  attention_claim: {
+    operation: 'attentionClaim',
+    readOnly: false,
+    destructive: false,
+    note: 'After attention_get; then attention_answer the item, or attention_release it if you will not answer.',
+  },
+  attention_answer: {
+    operation: 'attentionAnswer',
+    readOnly: false,
+    destructive: true,
+    note: 'Answers an item you claimed with attention_claim; an answer cannot be taken back.',
+  },
+  attention_release: {
+    operation: 'attentionRelease',
+    readOnly: false,
+    destructive: false,
+    note: 'Releases an item you claimed with attention_claim and will not answer, so another operator can take it.',
+  },
 } as const satisfies Record<string, McpOperationTool>;
 
 /** An attention tool's input schema and description, as `tools/list` publishes them. */
@@ -130,13 +167,13 @@ export function attentionToolDefinition(tool: McpOperationTool): {
 }
 
 /** Run an attention tool's entry for `actor`, with the tool's defaults under the caller's input. */
-export function callAttentionTool(
+export async function callAttentionTool(
   tool: McpOperationTool,
   deps: OperatorDeps,
   input: Record<string, unknown>,
   actor: RunActor
 ): Promise<OperationToolReply> {
-  return invokeOperationTool(
+  const reply = await invokeOperationTool(
     operatorOperations,
     deps,
     tool.operation,
@@ -144,17 +181,23 @@ export function callAttentionTool(
     actor,
     MODEL_SURFACES.mcp
   );
+  return tool.reply === undefined ? reply : tool.reply(reply);
 }
 
 /**
  * The operations `operate` runs: every entry a model may call. Its description, its `name`
- * and the skill's operations reference all list these.
+ * and the skill's operation references all list these.
  */
 export const OPERATE_NAMES = modelOperationNames(operatorOperations);
 
+/** Where the skill keeps an operation's reference, under the skill's folder. */
+export function operationReferencePath(name: string): string {
+  return `references/operations/${name}.md`;
+}
+
 /**
- * `operate`'s input: the entry's name, and its input. Each entry's own input schema is in the
- * skill's operations reference, so the tool list does not carry every one.
+ * `operate`'s input: the entry's name, and its input. Each entry's own input schema is in its
+ * reference in the skill, so the tool list does not carry every one.
  */
 const operateInputSchema = z.strictObject({
   // Most of the table is open to a model, so its names are a non-empty tuple.
@@ -165,7 +208,7 @@ const operateInputSchema = z.strictObject({
     .record(z.string(), z.unknown())
     .optional()
     .describe(
-      "The operation's input; the archon-attention skill's operations reference has its schema"
+      `The operation's input. Its schema is the skill resource ${operationReferencePath('<name>')}, listed in resources/list`
     ),
 });
 
@@ -191,7 +234,8 @@ export function callOperate(
   actor: RunActor
 ): Promise<OperationToolReply> {
   const parsed = operateInputSchema.safeParse(raw);
-  if (!parsed.success) return Promise.resolve({ ok: false, refusal: inputInvalid(parsed.error) });
+  if (!parsed.success)
+    return Promise.resolve({ ok: false, refusal: inputInvalid(parsed.error, raw) });
   const { name, input = {} } = parsed.data;
   return invokeOperationTool(operatorOperations, deps, name, input, actor, MODEL_SURFACES.mcp);
 }
