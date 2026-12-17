@@ -14,7 +14,8 @@ import {
   type IDatabase,
 } from './adapters/types';
 import { ATTENTION_SEQUENCE_READ_SQL } from './adapters/attention-sequence-sql';
-import { getDatabase, getDbNotificationListener } from './connection';
+// Through the namespace, so a test's mock of the module need not list every export.
+import * as connection from './connection';
 
 /** How often the sequence is read where no NOTIFY carries the wake. */
 export const ATTENTION_SEQUENCE_READ_MS = 250;
@@ -151,6 +152,6 @@ export function createAttentionSequenceWatcher(
  * hands it to every attention waiter, so a process has one watcher however many wait.
  */
 export const subscribeAttention: AttentionSignal = createAttentionSequenceWatcher(() => ({
-  db: getDatabase(),
-  listener: getDbNotificationListener(),
+  db: connection.getDatabase(),
+  listener: connection.getDbNotificationListener(),
 }));
