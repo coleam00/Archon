@@ -18,7 +18,7 @@ const invoked = (p: string): string[] => [...p.matchAll(/workflow: "([^"]+)"/g)]
 
 describe('buildRoutingRulesWithProject', () => {
   test.each(['tools', 'cli'] as const)('%s gives useful options when no workflow fits', channel => {
-    const rules = buildRoutingRulesWithProject(channel);
+    const rules = buildRoutingRulesWithProject(channel, false);
     expect(rules).toContain('no listed workflow fits');
     if (channel === 'cli') expect(rules).toContain('archon telemetry no-match');
     expect(rules).toContain('Do not report no match for ordinary questions');
@@ -28,7 +28,7 @@ describe('buildRoutingRulesWithProject', () => {
   });
 
   test('CLI launches use complete tasks, inputs and headless semantics once scoped', () => {
-    const rules = buildRoutingRulesWithProject('cli', 'my-project');
+    const rules = buildRoutingRulesWithProject('cli', false, 'my-project');
     expect(rules).toContain('archon workflow run --workflow <workflow> --project');
     expect(rules).toContain('--input name=value');
     expect(rules).toContain('self-contained task description');
@@ -39,7 +39,7 @@ describe('buildRoutingRulesWithProject', () => {
   });
 
   test('projectless CLI chats request selection and explicit user registration', () => {
-    const rules = buildRoutingRulesWithProject('cli');
+    const rules = buildRoutingRulesWithProject('cli', false);
     expect(rules).toContain('Before launching or managing runs, ask the user to select');
     expect(rules).toContain('Displaying a command does not execute it');
     expect(rules).toContain('Registration alone does not bind');
@@ -49,8 +49,8 @@ describe('buildRoutingRulesWithProject', () => {
 
   test('the tools channel teaches the typed tools and no command line the scan would read', () => {
     for (const rules of [
-      buildRoutingRulesWithProject('tools'),
-      buildRoutingRulesWithProject('tools', 'p'),
+      buildRoutingRulesWithProject('tools', false),
+      buildRoutingRulesWithProject('tools', false, 'p'),
     ]) {
       expect(rules).toContain('invoke_workflow');
       expect(rules).toContain('`projectAdd`');
@@ -65,7 +65,7 @@ describe('buildRoutingRulesWithProject', () => {
   ] as const)(
     '%s examples (project %s) invoke only the placeholder and answer questions directly',
     (channel, project, noInvoke) => {
-      const rules = buildRoutingRulesWithProject(channel, project);
+      const rules = buildRoutingRulesWithProject(channel, false, project);
       const routing = rules.split('## Project Setup')[0];
       expect(routing).not.toMatch(/\barchon-[\w-]+\b/);
       const [, action, question] = routing.split(/Example \((?:clear intent|ambiguous[^)]*)\):/);
@@ -212,6 +212,13 @@ describe('buildOrchestratorSystemAppend', () => {
       expect(operator).not.toContain('## Acting for This User');
       expect(member).not.toContain(every);
       expect(member).toContain('acts as the user you are chatting with');
+      // The CLI refuses `telemetry` under a turn credential, and a member's launch runs as them.
+      expect(member).not.toContain('archon telemetry');
+      expect(member).not.toContain('CLI identity');
+      if (channel === 'cli') {
+        expect(operator).toContain('archon telemetry no-match');
+        expect(member).toContain('Detached launches are headless: they run as the user');
+      }
     }
   });
 

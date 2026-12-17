@@ -353,7 +353,7 @@ function memberRefusal(operations: CliOperations, ctx: CliRouteContext): string 
   const reads = MEMBER_OPEN_READS.map(entry => `archon ${entry.join(' ')}`).join(', ');
   return (
     `Error: '${ctx.positionals.join(' ')}' is not available under a chat turn's credential (${TURN_CREDENTIAL_ENV}). ` +
-    `A chat member's assistant may run the operations on the operator table, as that member, and these reads: ${reads}.`
+    `A chat assistant may run the operations on the operator table, as the user it chats with, and these reads: ${reads}.`
   );
 }
 
