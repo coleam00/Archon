@@ -208,7 +208,7 @@ const operateInputSchema = z.strictObject({
     .record(z.string(), z.unknown())
     .optional()
     .describe(
-      `The operation's input. Its schema is the skill resource ${operationReferencePath('<name>')}, listed in resources/list`
+      `The operation's input. Its schema is the skill resource named after the operation, such as ${operationReferencePath('runCancel')}, listed in resources/list`
     ),
 });
 

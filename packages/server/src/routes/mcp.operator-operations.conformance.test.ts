@@ -22,6 +22,7 @@ import {
   type AttentionQueueItem,
 } from '@archon/workflows/attention-queue-item';
 import { kindTakesAnswer } from '@archon/core/operations/attention-items';
+import { offSurfaceCliText } from '@archon/core/orchestrator/operation-tools.test-fixture';
 import { MCP_SKILL_NAME } from '../mcp/mcp-skill';
 import { mcpAnswer, mcpRequest, mcpSurface, operatorApp } from '../test-support/operation-surface';
 
@@ -91,6 +92,10 @@ function mcpCatalog(host: ConformanceHost): void {
       properties: { after: expect.any(Object), timeout: expect.any(Object) },
       required: ['after'],
     });
+    // A model on MCP may have no shell: no description or input schema carries CLI text.
+    expect(tools.filter(tool => offSurfaceCliText(JSON.stringify(tool))).map(t => t.name)).toEqual(
+      []
+    );
     const operate = tools.find(tool => tool.name === 'operate');
     const description = String(operate?.description);
     for (const name of operationNames(operatorOperations))
@@ -206,6 +211,12 @@ function mcpCatalog(host: ConformanceHost): void {
     expect(rename).toContain('# projectRename\n');
     expect(rename).toContain('"required"');
     expect(rename.length).toBeLessThan(8 * 1024);
+
+    // No skill file carries CLI text a model with no shell could not act on.
+    const texts = await Promise.all(
+      resources.map(async ({ name }) => ({ name, text: await read(name) }))
+    );
+    expect(texts.filter(({ text }) => offSurfaceCliText(text)).map(({ name }) => name)).toEqual([]);
 
     // The skill says what each kind is, and whether it takes an answer, from the rule.
     const manual = await read('SKILL.md');

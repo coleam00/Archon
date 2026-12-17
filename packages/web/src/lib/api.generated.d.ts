@@ -11316,7 +11316,7 @@ export interface components {
         vendor: string;
       };
     };
-    /** @description A running run whose open tool calls or background work made no progress past the configured threshold. The work goes on and nothing ends it by itself: someone ends the turn, stops the named call, or keeps waiting. */
+    /** @description A running run whose open tool calls or background work made no progress past the configured threshold. The work goes on and nothing ends it by itself: someone ends the turn (`runEndTurn`), stops the named call, or keeps waiting. */
     AttentionQueueStalledItem: {
       /**
        * @description discriminator enum property added by openapi-typescript
@@ -11372,7 +11372,7 @@ export interface components {
         lastProgressAt: string;
       }[];
     };
-    /** @description A paused run nothing can describe or continue. Someone looks at it and resumes or abandons it (only abandons it, when an older version paused it at a shape this build removed). */
+    /** @description A paused run nothing can describe or continue. Someone looks at it and resumes it (`runResume`) or abandons it (`runAbandon`); only abandons it when an older version paused it at a shape this build removed. */
     AttentionQueueUnreadableItem: {
       /**
        * @description discriminator enum property added by openapi-typescript
@@ -11426,7 +11426,7 @@ export interface components {
         | 'continuation_given_up';
       detail: string;
     };
-    /** @description A run, a sub-run or an admitted start that needs a process to move it, and whose owner is provably gone. It still holds what it held, and the engine never ends it by itself: resume or abandon it, or run the start with `archon trigger execute`. A parent paused on an unfinished sub-run is not listed; the sub-run is. */
+    /** @description A run, a sub-run or an admitted start that needs a process to move it, and whose owner is provably gone. It still holds what it held, and the engine never ends it by itself: resume it (`runResume`) or abandon it (`runAbandon`), or the operator runs the start on the machine (on the CLI: `archon trigger execute`). A parent paused on an unfinished sub-run is not listed; the sub-run is. */
     AttentionQueueOwnerLostItem: {
       /**
        * @description discriminator enum property added by openapi-typescript
@@ -11475,7 +11475,7 @@ export interface components {
         hostId: string;
       };
     };
-    /** @description An item whose waits a completed run left are still open past their deadline. The awaited event, another run of the waiting workflow on the item, or a withdrawal closes it. */
+    /** @description An item whose waits a completed run left are still open past their deadline. The awaited event, another run of the waiting workflow on the item, or a withdrawal (`attentionWithdraw`) closes it. */
     AttentionQueueOverdueWaitItem: {
       /**
        * @description discriminator enum property added by openapi-typescript
@@ -11518,7 +11518,7 @@ export interface components {
       /** Format: date-time */
       deadline: string;
     };
-    /** @description An item whose newest step (not one that observes the item) failed after launch, or completed starting no step and ending nothing. A newer step, the item's end or its merge closes it; for a failed run whose outcome is unknown, its resume or abandon. */
+    /** @description An item whose newest step (not one that observes the item) failed after launch, or completed starting no step and ending nothing. A newer step, the item's end or its merge closes it; for a failed run whose outcome is unknown, its resume (`runResume`) or abandon (`runAbandon`). */
     AttentionQueueStoppedItem: {
       /**
        * @description discriminator enum property added by openapi-typescript
@@ -11605,7 +11605,7 @@ export interface components {
       cancelled?: true;
       checkout: string | null;
     };
-    /** @description A failed top-level run that no stop shows: one that observes its item, one that failed at launch, or one on no item. A later run of its workflow in the same place, its resume or abandon, or the item's end or merge closes it. */
+    /** @description A failed top-level run that no stop shows: one that observes its item, one that failed at launch, or one on no item. A later run of its workflow in the same place, its resume (`runResume`) or abandon (`runAbandon`), or the item's end or merge closes it. */
     AttentionQueueRunFailedItem: {
       /**
        * @description discriminator enum property added by openapi-typescript
@@ -11646,7 +11646,7 @@ export interface components {
       restart: 'record' | 'binding';
       resumable: boolean;
     };
-    /** @description A start that was refused, with why and the fix, that no step on its item has answered since. A later run on the item, or a later start of the same binding, closes it. */
+    /** @description A start that was refused, with why and the fix, that no step on its item has answered since. A later run on the item, or a later start of the same binding, closes it; `triggerRetry` starts it again when it is retryable. */
     AttentionQueueRefusedStartItem: {
       /**
        * @description discriminator enum property added by openapi-typescript
@@ -11733,7 +11733,7 @@ export interface components {
         retryable: boolean;
       };
     };
-    /** @description A binding start whose preparer is provably gone, so nothing prepares it again. `archon trigger recover-preparation` returns it to pending. */
+    /** @description A binding start whose preparer is provably gone, so nothing prepares it again. `triggerRecoverPreparation` returns it to pending. */
     AttentionQueuePreparationLostItem: {
       /**
        * @description discriminator enum property added by openapi-typescript
@@ -11768,7 +11768,7 @@ export interface components {
         ownerId: string;
       };
     };
-    /** @description A queued start whose stored launch does not read, which holds up the starts queued behind it. Withdrawing it (`archon trigger withdraw --request`) closes it. */
+    /** @description A queued start whose stored launch does not read, which holds up the starts queued behind it. Withdrawing it (`triggerWithdraw`) closes it. */
     AttentionQueueUnreadableStartItem: {
       /**
        * @description discriminator enum property added by openapi-typescript
@@ -11801,7 +11801,7 @@ export interface components {
         behind: number;
       };
     };
-    /** @description A queued start on a host no drain of this install covers. It waits until that host drains, or `archon trigger drain --host` admits it. */
+    /** @description A queued start on a host no drain of this install covers. It waits until that host drains, or until the operator drains that host on the machine (on the CLI: `archon trigger drain --host`). */
     AttentionQueueUndrainedStartItem: {
       /**
        * @description discriminator enum property added by openapi-typescript
@@ -11888,7 +11888,7 @@ export interface components {
       resetAt: string;
       heldBy: string;
     };
-    /** @description Continuations that are due while no waker runs on this install. Starting a waker, with one of the `wakeWith` commands, closes it. */
+    /** @description Continuations that are due while no waker runs on this install. Starting a waker closes it: the operator runs one of the `wakeWith` commands on the machine. */
     AttentionQueueNoWakerItem: {
       /**
        * @description discriminator enum property added by openapi-typescript
@@ -11958,7 +11958,7 @@ export interface components {
         fix: string;
       }[];
     };
-    /** @description A managed container an ended run left because its removal failed. `workflow release-container` retries the removal; it closes once the container is removed. */
+    /** @description A managed container an ended run left because its removal failed. `runReleaseContainer` retries the removal; it closes once the container is removed. */
     AttentionQueueContainerLeakedItem: {
       /**
        * @description discriminator enum property added by openapi-typescript

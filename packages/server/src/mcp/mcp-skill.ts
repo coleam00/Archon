@@ -42,7 +42,7 @@ function kindsSection(): string {
       throw new Error(`The attention kind ${kind} has no description.`);
     const answer = kindTakesAnswer(kind as AttentionQueueItem['kind'])
       ? 'Takes an answer: claim it, then answer it or release it, if you may act for the run behind it.'
-      : 'Takes no answer: attention_claim and attention_answer refuse it with `takes_no_answer`; it closes as described.';
+      : 'Takes no answer: attention_claim and attention_answer refuse it with `takes_no_answer`; it closes as this line says.';
     return `- \`${kind}\`: ${description} ${answer}`;
   });
   return ['## The kinds of item', '', ...lines].join('\n');
