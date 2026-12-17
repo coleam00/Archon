@@ -126,7 +126,7 @@ export function mountWebAuth(app: OpenAPIHono): void {
   app.on(['POST', 'GET'], '/api/auth/*', async (c, next) => {
     if (isArchonOwnedAuthPath(c.req.path)) return next();
     const response = await webAuth.handler(forBetterAuth(c, oauth));
-    // An OAuth client reads a refusal in OAuth's error shape; web login keeps Better Auth's.
+    // A refused registration, the only limited path, answers in OAuth's error shape.
     return oauth.kind === 'on' && isOAuthProviderPath(c.req.path)
       ? asOAuthRateLimit(response)
       : response;

@@ -95,7 +95,7 @@ function fetch_(url: string, init?: RequestInit, peer?: string): Promise<Respons
 }
 
 // Better Auth's limiter keeps its counts per address for the whole test process, so every
-// request that is not about the limit comes from an address of its own.
+// registration that is not about the limit comes from an address of its own.
 let peers = 0;
 function freshPeer(): string {
   return `198.51.100.${++peers}`;
@@ -143,15 +143,11 @@ function serveDocument(clientId: string, overrides: Record<string, unknown> = {}
 }
 
 async function signIn(email: string): Promise<string> {
-  const res = await fetch_(
-    `${ISSUER}/sign-up/email`,
-    {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email, password: 'long-enough-password', name: email }),
-    },
-    freshPeer()
-  );
+  const res = await fetch_(`${ISSUER}/sign-up/email`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email, password: 'long-enough-password', name: email }),
+  });
   expect(res.status).toBe(200);
   const cookie = res.headers.get('set-cookie')?.split(';')[0];
   if (!cookie) throw new Error('no session cookie');
@@ -470,19 +466,15 @@ describe('an unused DCR client expires with its grants', () => {
     await seedClient('https://old.example/cimd.json', daysAgo(31), 'cimd');
 
     // Any other OAuth request leaves an expired client in place: there is no per-request sweep.
-    await fetch_(
-      `${ISSUER}/oauth2/token`,
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-        body: new URLSearchParams({
-          grant_type: 'refresh_token',
-          client_id: 'dcr-live',
-          refresh_token: 'archon_rt_unknown',
-        }),
-      },
-      freshPeer()
-    );
+    await fetch_(`${ISSUER}/oauth2/token`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        grant_type: 'refresh_token',
+        client_id: 'dcr-live',
+        refresh_token: 'archon_rt_unknown',
+      }),
+    });
     expect(clientRow('dcr-expired')).toBeDefined();
 
     expectRefused(await authorize('dcr-expired', 'https://seed.example/callback'));

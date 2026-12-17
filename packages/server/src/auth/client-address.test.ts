@@ -21,7 +21,18 @@ describe('withClientAddress', () => {
     }
   });
 
-  test('an IPv4-mapped private peer counts as private', () => {
+  test('trusted hops in the forwarded chain are skipped, entries left of the client are ignored', () => {
+    // A client sent 192.0.2.1; Caddy saw 198.51.100.9; a second proxy at 10.0.0.4 forwarded it.
+    expect(
+      addressOf('172.18.0.2', { 'X-Forwarded-For': '192.0.2.1, 198.51.100.9, 10.0.0.4' })
+    ).toBe('198.51.100.9');
+  });
+
+  test('when every hop is trusted, the leftmost is the address', () => {
+    expect(addressOf('172.18.0.2', { 'X-Forwarded-For': '192.168.1.5' })).toBe('192.168.1.5');
+  });
+
+  test('an IPv4-mapped private peer counts as trusted', () => {
     expect(addressOf('::ffff:172.18.0.3', { 'X-Forwarded-For': '198.51.100.9' })).toBe(
       '198.51.100.9'
     );

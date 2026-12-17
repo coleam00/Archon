@@ -138,26 +138,17 @@ afterAll(async () => {
   await removeTempTree(home);
 });
 
-/** `peer` is the socket address the Bun server would report; without one Better Auth sees none. */
-function fetch_(url: string, init?: RequestInit, peer?: string): Promise<Response> {
-  const env = peer ? { requestIP: () => ({ address: peer, family: 'IPv4', port: 1 }) } : undefined;
-  return Promise.resolve(app.request(url, init, env));
+function fetch_(url: string, init?: RequestInit): Promise<Response> {
+  return Promise.resolve(app.request(url, init));
 }
-
-// Each sign-up comes from its own address: Better Auth allows 3 per 10 s from one.
-let signUps = 0;
 
 /** A person signed up and in; answers their session cookie. */
 async function signIn(email: string): Promise<string> {
-  const res = await fetch_(
-    `${ISSUER}/sign-up/email`,
-    {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email, password: 'long-enough-password', name: email }),
-    },
-    `198.51.100.${++signUps}`
-  );
+  const res = await fetch_(`${ISSUER}/sign-up/email`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email, password: 'long-enough-password', name: email }),
+  });
   expect(res.status).toBe(200);
   const cookie = res.headers.get('set-cookie')?.split(';')[0];
   if (!cookie) throw new Error('no session cookie');
