@@ -484,7 +484,7 @@ is optional.
 
 Write the `archon-attention` skill that an install's `/mcp` server serves into
 `<dir>/archon-attention/`: `SKILL.md` and one `references/operations/<name>.md` per
-operation `operate` runs. The command creates `<dir>` when it is missing and replaces
+operation `operate_read` or `operate_write` runs. The command creates `<dir>` when it is missing and replaces
 `<dir>/archon-attention/` whole. It is for MCP clients that load skills from files rather
 than over MCP; [The attention skill as files](/guides/attention-skill-files/) says where each
 client wants the folder. The files match the `/mcp` server of the same Archon version.
@@ -4358,6 +4358,18 @@ operator or an admin may use them. Chat and MCP do not offer `operatorTokenCreat
 results stay in the transcript and go to the model. A refusal
 exits `2` and writes nothing; `unknown_token` means no live token has the id, and
 `input_invalid` that the input does not fit.
+
+### `operator whoami`
+
+`archon operator whoami` prints who the call acts as: the name every write it makes records.
+Here that is the install operator's name, or the name `--as` gives; over HTTP and MCP it is the
+token's name, or a signed-in user's id. It is the operator operation `operatorWhoami`
+(`GET /api/operator/whoami`, and MCP's `whoami`), and anyone may use it.
+
+```bash
+archon operator whoami                 # by: the install operator's name
+archon operator whoami --as reviewer   # by: reviewer
+```
 
 ## Projects, state and integrations
 

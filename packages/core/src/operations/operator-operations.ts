@@ -26,6 +26,7 @@ import { holdOperationEntries } from './hold-operations';
 import { credentialOperationEntries } from './credential-operations';
 import { nodeSessionOperationEntries } from './node-session-operations';
 import { operatorTokenOperationEntries } from './operator-token-operations';
+import { whoamiOperationEntries } from './whoami-operation';
 import type { AnyOperation, TableDeps } from './operation';
 import type { OperatorDeclarations, OperatorOperationName } from './operator-declarations';
 import { trackerOperationEntries } from './tracker-operations';
@@ -70,6 +71,7 @@ export const operatorOperations = operatorTable({
   ...homeRestoreOperationEntries,
   ...holdOperationEntries,
   ...credentialOperationEntries,
+  ...whoamiOperationEntries,
   ...operatorTokenOperationEntries,
 });
 export type OperatorOperations = typeof operatorOperations;

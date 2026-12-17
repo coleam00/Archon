@@ -2,9 +2,14 @@
  * The `archon-attention` skill: how an agent works an install's attention over MCP, as one
  * in-memory file map. `SKILL.md` is prose, imported as text so a compiled binary embeds it,
  * followed by a section on each kind of attention item generated from the kinds' own
- * descriptions and the answer rule. Each operation `operate` runs has its own reference,
- * generated from the operator table, so one operation's input reads whole in a small read and
- * none drifts.
+ * descriptions and the answer rule. Each operation `operate_read` or `operate_write` runs has
+ * its own reference, generated from the operator table, so one operation's input reads whole in
+ * a small read, names the tool that runs it, and none drifts. An operation with a tool of its own
+ * has no reference: that tool's `inputSchema` in `tools/list` is its input, and a reference would
+ * be a second, disagreeing copy (the wait's bound is the tool's, not core's).
+ *
+ * This module also owns which MCP tool runs each operation a model may call, because the skill
+ * and `/mcp` must agree on it: the server's tools read it, and so do the skill's references.
  *
  * This map is the skill's one source: `/mcp` serves it as skill resources, and
  * `archon skill export` and `GET /mcp/skills/archon-attention.tar.gz` deliver
@@ -21,17 +26,60 @@ import {
   toolInputSchema,
 } from '../orchestrator/operation-tools';
 import { kindTakesAnswer } from './attention-items';
-import { operatorOperations } from './operator-operations';
+import { operatorOperations, type OperatorOperationName } from './operator-operations';
 import skill from './attention-skill/SKILL.md' with { type: 'text' };
 
 /** The skill's name: its folder, its `skill://` URIs and its SKILL.md frontmatter `name`. */
 export const ATTENTION_SKILL_NAME = 'archon-attention';
 
 /**
- * The operations `operate` runs: every entry a model may call. Its description, its `name`
- * and the skill's operation references all list these.
+ * The MCP tools that each run one operation, by tool name, in the order an operator calls them.
+ * The `operate` tools do not run these operations.
  */
-export const OPERATE_NAMES = modelOperationNames(operatorOperations);
+export const OWN_TOOL_OPERATIONS = {
+  attention_list: 'attentionFeed',
+  attention_wait: 'attentionFeed',
+  attention_get: 'attentionGet',
+  attention_claim: 'attentionClaim',
+  attention_answer: 'attentionAnswer',
+  attention_release: 'attentionRelease',
+  whoami: 'operatorWhoami',
+} as const satisfies Readonly<Record<string, OperatorOperationName>>;
+
+/**
+ * The two tools that run every other operation a model may call, by name: each runs the
+ * operations on one side of the table's `readOnly`.
+ */
+export const OPERATE_READS = { operate_read: true, operate_write: false } as const;
+export type OperateToolName = keyof typeof OPERATE_READS;
+
+const ownToolOperations: ReadonlySet<string> = new Set(Object.values(OWN_TOOL_OPERATIONS));
+
+/** The operations a model may call, without a tool of their own, whose `readOnly` is `readOnly`. */
+function operateNames(readOnly: boolean): [OperatorOperationName, ...OperatorOperationName[]] {
+  const [first, ...rest] = modelOperationNames(operatorOperations).filter(
+    name => !ownToolOperations.has(name) && operatorOperations[name].readOnly === readOnly
+  );
+  if (first === undefined)
+    throw new Error(`No operation a model may call has readOnly ${String(readOnly)}.`);
+  return [first, ...rest];
+}
+
+/** The operations each `operate` tool runs. */
+export const OPERATE_NAMES: {
+  readonly [T in OperateToolName]: readonly [OperatorOperationName, ...OperatorOperationName[]];
+} = { operate_read: operateNames(true), operate_write: operateNames(false) };
+
+/** The MCP tools that run operation `name`; none for one a model may not call. */
+export function mcpToolsOf(name: string): string[] {
+  const own = Object.entries(OWN_TOOL_OPERATIONS)
+    .filter(([, operation]) => operation === name)
+    .map(([tool]) => tool);
+  if (own.length > 0) return own;
+  return Object.entries(OPERATE_NAMES)
+    .filter(([, names]) => (names as readonly string[]).includes(name))
+    .map(([tool]) => tool);
+}
 
 /** Where the skill keeps an operation's reference, under the skill's folder. */
 export function operationReferencePath(name: string): string {
@@ -53,13 +101,15 @@ function kindsSection(): string {
   return ['## The kinds of item', '', ...lines].join('\n');
 }
 
-/** One operation's reference: what it does, who may use it, and its input schema. */
-function operationReference(name: (typeof OPERATE_NAMES)[number]): string {
+/** One operation's reference: what it does, who may use it, the tool that runs it, and its input schema. */
+function operationReference(name: OperatorOperationName, tool: OperateToolName): string {
   const operation = operatorOperations[name];
   return [
     `# ${name}`,
     '',
     operationToolDescription(operation),
+    '',
+    `Run it with ${tool}.`,
     '',
     '```json',
     JSON.stringify(toolInputSchema(operation), null, 2),
@@ -79,11 +129,12 @@ export function attentionSkillFiles(): Map<string, { text: string; description: 
       },
     ],
   ]);
-  for (const name of OPERATE_NAMES)
-    files.set(operationReferencePath(name), {
-      text: operationReference(name),
-      description: `The ${name} operation's input schema: ${operatorOperations[name].http.summary}`,
-    });
+  for (const tool of Object.keys(OPERATE_NAMES) as OperateToolName[])
+    for (const name of OPERATE_NAMES[tool])
+      files.set(operationReferencePath(name), {
+        text: operationReference(name, tool),
+        description: `The ${name} operation's input schema: ${operatorOperations[name].http.summary}`,
+      });
   return files;
 }
 

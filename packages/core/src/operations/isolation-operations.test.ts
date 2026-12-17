@@ -633,7 +633,7 @@ describe('completeBranch', () => {
       refusal: {
         code: 'completion_blocked',
         message:
-          'Completing done is blocked:\n- uncommitted changes in worktree\n- 2 commit(s) unique to this branch\nPass force (--force) to remove anyway.',
+          'Completing done is blocked:\n- uncommitted changes in worktree\n- 2 commit(s) unique to this branch\nPass force to remove anyway.',
         blockers: [
           { reason: 'uncommitted_work', message: 'uncommitted changes in worktree' },
           { reason: 'unique_commits', message: '2 commit(s) unique to this branch' },

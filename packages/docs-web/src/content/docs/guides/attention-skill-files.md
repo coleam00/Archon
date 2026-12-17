@@ -12,14 +12,14 @@ sidebar:
 An Archon install's `/mcp` server serves the `archon-attention` skill over MCP
 ([Work attention from an MCP client](/guides/mcp-connector/)). It teaches the order (list,
 wait, get, claim, answer, release on giving up), what each kind of attention item is, and the
-input of every operation `operate` runs. A client that does not load skills over MCP gets only
+input of every operation `operate_read` and `operate_write` run. A client that does not load skills over MCP gets only
 the tool descriptions. ChatGPT, Codex and Grok take skills from plugin packages or skill
 folders, and Hermes Agent from disk, so give them the same skill as files.
 
 ## What you get
 
 A folder named `archon-attention/` holding `SKILL.md` and one
-`references/operations/<name>.md` per operation. The files are built from the same code that
+`references/operations/<name>.md` per operation `operate_read` or `operate_write` runs. The files are built from the same code that
 serves them over `/mcp`, so they match what that Archon version serves. They only help an agent
 that is also connected to `/mcp`, and the references follow the operation table: export them
 again after you upgrade Archon.

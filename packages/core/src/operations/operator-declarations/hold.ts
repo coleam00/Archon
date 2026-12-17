@@ -27,6 +27,7 @@ export const holdDeclarations = declareOperations({
     action: 'set',
     // A hold has no starter: it keeps every run in its scope.
     permission: 'admin',
+    readOnly: false,
     cli: {
       takesAs: true,
       input: { ...HOLD_TARGET, ...HOLD_REASON },
@@ -42,6 +43,7 @@ export const holdDeclarations = declareOperations({
     resource: 'hold',
     action: 'allow',
     permission: 'admin',
+    readOnly: false,
     cli: {
       takesAs: true,
       // An allow names the project it lets through; a set or withdraw with none names the install.
@@ -62,6 +64,7 @@ export const holdDeclarations = declareOperations({
     resource: 'hold',
     action: 'withdraw',
     permission: 'admin',
+    readOnly: false,
     cli: {
       input: {
         ...HOLD_TARGET,
@@ -84,6 +87,7 @@ export const holdDeclarations = declareOperations({
     resource: 'hold',
     action: 'list',
     permission: 'anyone',
+    readOnly: true,
     cli: {
       input: {},
       noProjectScope: HOLD_SCOPE,

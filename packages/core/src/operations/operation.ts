@@ -216,8 +216,8 @@ export interface CliAddress<Input = FlaggedInput> {
    */
   switches?: Readonly<Record<string, string>>;
   /**
-   * Set when the operation records the declared name (`RunActor.declared`), so its command
-   * takes `--as`. Absent: the command refuses `--as` rather than take a name it would drop.
+   * Set when the operation records or answers the declared name (`RunActor.declared`), so its
+   * command takes `--as`. Absent: the command refuses `--as` rather than take a name it would drop.
    */
   takesAs?: true;
   /**
@@ -296,6 +296,12 @@ export interface OperationDeclaration {
    * A surface whose answer a model reads neither offers nor runs it (`modelMayCall`).
    */
   answersWithSecret?: true;
+  /**
+   * True when the operation changes nothing in the install. Model surfaces offer it as a read
+   * (MCP's `operate_read`, `readOnlyHint`). Required, so no operation is a write by omission.
+   * Independent of the HTTP method: a read may need POST for its body, as `attentionFeed` does.
+   */
+  readOnly: boolean;
   cli: CliAddress;
   http: OperationHttp;
 }

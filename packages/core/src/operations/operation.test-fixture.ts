@@ -33,6 +33,7 @@ const declared = declareOperations({
     resource: 'test',
     action: 'echo',
     permission: 'anyone',
+    readOnly: false,
     cli: {
       takesAs: true,
       input: {
@@ -64,6 +65,7 @@ const declared = declareOperations({
     resource: 'test',
     action: 'tally',
     permission: 'anyone',
+    readOnly: false,
     cli: {
       command: ['test', 'tally'],
       input: {
@@ -77,6 +79,7 @@ const declared = declareOperations({
     resource: 'test',
     action: 'tallyEvery',
     permission: 'anyone',
+    readOnly: false,
     cli: {
       command: ['test', 'tally'],
       modeFlag: { flag: 'every', description: 'Tally every item' },

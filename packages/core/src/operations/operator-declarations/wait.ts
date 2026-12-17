@@ -7,6 +7,7 @@ export const waitDeclarations = declareOperations({
     resource: 'wait',
     action: 'signal',
     permission: 'runStarter',
+    readOnly: false,
     cli: {
       command: ['workflow', 'signal'],
       input: {

@@ -52,6 +52,7 @@ import { runStartConformance } from './run-start.conformance';
 import { runCleanupConformance } from './run-cleanup.conformance';
 import { runEndTurnConformance } from './end-turn.conformance';
 import { nodeSessionConformance } from './node-session-operations.conformance';
+import { whoamiConformance } from './whoami-operation.conformance';
 
 /** What a surface answered: the operation's result, or its refusal. */
 export type SurfaceOutcome = { ok: true; result: unknown } | { ok: false; refusal: Refusal };
@@ -139,6 +140,7 @@ const FIXTURES: readonly ((host: ConformanceHost) => void)[] = [
   holdConformance,
   credentialConformance,
   operatorTokenConformance,
+  whoamiConformance,
   permissionConformance,
 ];
 
