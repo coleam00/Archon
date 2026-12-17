@@ -148,8 +148,8 @@ export async function answerRun(
   assertAnswerAdmissible(run, origin);
   const wait = assertAnswerable(run);
   const answer = attentionAnswerFor(run, wait, request);
-  const answeredBy = answererOf(actor);
-  if (answeredBy !== undefined && !attentionAnswererSchema.safeParse(answeredBy).success)
+  const recorded = answererOf(actor);
+  if (recorded !== undefined && !attentionAnswererSchema.safeParse(recorded.by).success)
     throw new Error('The declared answerer name must be 1 to 64 characters on one line.');
   const fromRun = actor.kind === 'operator' ? actor.fromRun : undefined;
   if (fromRun !== undefined && (await ctx.store.getWorkflowRun(fromRun.runId)) === null)
@@ -160,7 +160,8 @@ export async function answerRun(
     pauseId: wait.pauseId,
     answer,
     answeredVia: origin.via,
-    ...(answeredBy === undefined ? {} : { answeredBy }),
+    ...(recorded === undefined ? {} : { answeredBy: recorded.by }),
+    ...(recorded?.byProof ? { answeredByProof: recorded.byProof } : {}),
     ...(fromRun === undefined ? {} : { fromRun }),
     answeredAt: new Date().toISOString(),
   });

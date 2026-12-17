@@ -103,7 +103,13 @@ export function describeSqlAttentionSequenceConformance(makeHarness: () => Promi
       if (first === undefined || isAttentionDegraded(first)) throw new Error('no ask opened');
       expect(
         await advancedBy(() =>
-          store.withdrawItemAsk({ askId: first.id, via: 'cli', by: null, fromRun: null })
+          store.withdrawItemAsk({
+            askId: first.id,
+            via: 'cli',
+            by: null,
+            byProof: null,
+            fromRun: null,
+          })
         )
       ).toBe(true);
       expect(

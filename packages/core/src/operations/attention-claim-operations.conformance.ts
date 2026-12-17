@@ -176,8 +176,14 @@ export function attentionClaimConformance(host: ConformanceHost): void {
       refusal: { code: 'claim_held', message: expect.any(String), claim } as never,
     });
     /** Lapse `holder`'s claim at once, as the end of its lease would. */
-    const lapse = (ref: string, holder: Operator) =>
-      host.store.claimAttentionItem({ ref, by: holder.by, leaseMs: 0 });
+    const lapse = async (ref: string, holder: Operator) =>
+      host.store.claimAttentionItem({
+        ref,
+        by: holder.by,
+        // Keep the proof the surface recorded for the holder: a token or a declared name.
+        byProof: (await host.store.listAttentionClaims()).get(ref)?.byProof ?? null,
+        leaseMs: 0,
+      });
 
     for (const [what, open] of [
       ['an ask', openAsk],
@@ -193,7 +199,8 @@ export function attentionClaimConformance(host: ConformanceHost): void {
             result: {
               ref: question.ref,
               action: 'claim',
-              claim: { by: a.by, leaseEnds: expect.any(String) },
+              // `a` is always an operator; its proof depends on the surface (token or declared).
+              claim: { by: a.by, byProof: expect.any(String), leaseEnds: expect.any(String) },
               renewed: false,
             },
           });

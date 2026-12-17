@@ -89,6 +89,8 @@ export function itemConfigConformance(host: ConformanceHost): void {
                 via: expect.any(String),
                 // The operator unnamed is recorded as the install operator (`itemAct`).
                 by: { declared: expect.any(String) },
+                // Its proof is the surface's: a token on MCP, a declared name elsewhere.
+                byProof: expect.any(String),
                 fromRun: null,
               },
               keeps: {
@@ -158,6 +160,7 @@ export function itemConfigConformance(host: ConformanceHost): void {
         reason: 'done',
         via: 'cli',
         by: null,
+        byProof: null,
         fromRun: null,
       });
       // A merge row that does not read: whether the item is closed is unknown.

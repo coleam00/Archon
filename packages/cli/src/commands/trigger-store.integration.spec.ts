@@ -929,7 +929,9 @@ test.each([true, false])(
       expect(stderr).toContain(request.id);
       await expect(
         triggerCommand(host, 'drain', [], { host: 'host' }, { dispatch: noDispatch })
-      ).rejects.toThrow('resource start operation');
+      ).rejects.toThrow(
+        `The drain of host host failed: Queued request '${request.id}' is invalid; withdraw it: archon trigger withdraw --request ${request.id}`
+      );
     } finally {
       restore();
     }

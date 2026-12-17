@@ -650,7 +650,13 @@ describe('run-ended starts', () => {
   });
 
   test("a binding reading the item's answers gets every settled set on the item, oldest answer first", async () => {
-    const act = (at: string) => ({ at, via: 'cli' as const, by: null, fromRun: null });
+    const act = (at: string) => ({
+      at,
+      via: 'cli' as const,
+      by: null,
+      byProof: null,
+      fromRun: null,
+    });
     const stored = (
       runId: string,
       workflowName: string,

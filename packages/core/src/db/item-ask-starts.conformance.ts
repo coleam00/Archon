@@ -349,7 +349,7 @@ export function describeSqlItemAskStartConformance(makeHarness: () => Promise<Ha
       const item = await harness.store.getItem(
         String((await harness.store.getWorkflowRun(run))?.item_id)
       );
-      const act = { via: 'cli' as const, by: null, fromRun: null };
+      const act = { via: 'cli' as const, by: null, byProof: null, fromRun: null };
       const on = { projectKey: String(item?.projectKey), key: 'issue-1', ...act };
       const deps = itemDeps(harness, store);
       // Close and record times are milliseconds; keep acts apart unless a tie is meant.
@@ -458,6 +458,7 @@ export function describeSqlItemAskStartConformance(makeHarness: () => Promise<Ha
         text: 'Land only with a permission check.',
         via: 'cli',
         by: null,
+        byProof: null,
         fromRun: null,
       });
       // Empty text passes the table's check but not the ruling's schema.
@@ -652,6 +653,7 @@ export function describeSqlItemAskStartConformance(makeHarness: () => Promise<Ha
             answer: { decision: 'keep', text: '' },
             via: 'cli',
             by: null,
+            byProof: null,
             fromRun: null,
           },
           () => ({ receipts: [taken], read: [], unread: [] })

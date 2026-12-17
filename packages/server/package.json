@@ -22,9 +22,11 @@
     "@archon/provider-contract": "workspace:*",
     "@archon/providers": "workspace:*",
     "@archon/workflows": "workspace:*",
+    "@better-auth/mcp": "~1.7.30",
+    "@better-auth/oauth-provider": "~1.7.30",
     "@hono/zod-openapi": "^1.4.0",
     "@modelcontextprotocol/server": "2.5.0",
-    "better-auth": "~1.6.22",
+    "better-auth": "~1.7.30",
     "hono": "^4.12.16",
     "pg": "^8.11.0",
     "web-push": "^3.6.7",
@@ -167,6 +169,12 @@
     ],
     [
       "src/auth/instance.login.test.ts"
+    ],
+    [
+      "src/auth/mcp-oauth.test.ts"
+    ],
+    [
+      "src/auth/mcp-oauth.conformance.test.ts"
     ],
     [
       "src/routes/api.auth.test.ts"

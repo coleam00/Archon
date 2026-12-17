@@ -3,6 +3,7 @@ import { chmod, mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { trackTempRoots } from '@archon/paths/test-utils';
+import type { UnreadableStartQueueItem } from '@archon/workflows/attention-queue';
 import type { TriggerExecutorCommand } from './run-job-escape';
 
 // The launcher is faked: what the hand-off passes it is the subject, not the spawn itself.
@@ -47,6 +48,7 @@ const { loadEngine } = realEngineFingerprint;
 const { createCliWorkflowHost } = await import('./workflow-host');
 const { cliProgramArguments } = await import('./cli-program-arguments');
 const { drainFailedItems } = await import('@archon/workflows/drain-failed-items');
+const { unreadableStartRef } = await import('@archon/workflows/attention-item-refs');
 
 const track = trackTempRoots();
 const testOnPosixHost = test.skipIf(process.platform === 'win32');
@@ -192,7 +194,8 @@ describe('a run end on a replaced engine', () => {
       expect(logged).toEqual([
         { level: 'error', fields: expect.objectContaining({ hostId: 'host' }) },
       ]);
-      expect(await drainFailedItems(store)).toEqual([
+      const failed = await store.listFailedHostDrains();
+      const listed = [
         expect.objectContaining({
           host: { hostId: 'host', cause: 'spawn failed', failedAt: expect.any(String) },
           starts: [
@@ -200,7 +203,26 @@ describe('a run end on a replaced engine', () => {
           ],
           drainWith: 'archon trigger drain --host host',
         }),
-      ]);
+      ];
+      expect(await drainFailedItems(store, failed, [])).toEqual(listed);
+      // An unreadable start that carries the host's failure stands for it: one fault, one item.
+      const unreadable = (hostId: string, carries: boolean): UnreadableStartQueueItem => ({
+        kind: 'unreadable_start',
+        ref: unreadableStartRef('request'),
+        project: null,
+        priority: false,
+        revision: 1,
+        labels: {},
+        pausedAt: null,
+        start: { requestId: 'request', resource: 'resource', hostId, behind: 0 },
+        ...(carries
+          ? { drainFailed: { cause: 'spawn failed', failedAt: new Date().toISOString() } }
+          : {}),
+      });
+      expect(await drainFailedItems(store, failed, [unreadable('host', true)])).toEqual([]);
+      // Once nothing carries it, the still-failing drain lists on its own.
+      expect(await drainFailedItems(store, failed, [unreadable('host', false)])).toEqual(listed);
+      expect(await drainFailedItems(store, failed, [unreadable('other', true)])).toEqual(listed);
     }
   );
 });

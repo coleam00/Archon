@@ -9,9 +9,18 @@ import { drainFailureReasons } from '../operations/queued-start-drain';
 import { storedProblem } from './preparation-refusal';
 
 /**
+ * The cause a failed drain of a host records, from the error it threw: worded as an operation
+ * reports a drain failure (`drainFailureReasons`), redacted, then cut to what a refusal
+ * stores. `archon trigger drain` prints the same text, so the operator's retry says what
+ * attention does.
+ */
+export function hostDrainCause(error: unknown): string {
+  return storedProblem(drainFailureReasons([error]));
+}
+
+/**
  * Record how host `hostId`'s drain ended: `failure` with the error it threw, or null when it
- * succeeded. The cause is worded as an operation reports a drain failure
- * (`drainFailureReasons`): redacted, then cut to what a refusal stores.
+ * succeeded, with its cause as {@link hostDrainCause} words it.
  */
 export async function recordHostDrain(
   store: Pick<IResourceStartStore, 'recordHostDrain'>,
@@ -20,7 +29,6 @@ export async function recordHostDrain(
 ): Promise<void> {
   await store.recordHostDrain({
     hostId,
-    failure:
-      failure === null ? null : { cause: storedProblem(drainFailureReasons([failure.error])) },
+    failure: failure === null ? null : { cause: hostDrainCause(failure.error) },
   });
 }

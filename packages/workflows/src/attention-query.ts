@@ -130,12 +130,14 @@ export function matchesAttentionLabels(
 
 /**
  * The install's own kinds, in every scope: they are about no one project. A host's failed
- * drain holds starts of any project on that host.
+ * drain holds starts of any project on that host. So does an unreadable queued start, which
+ * fails every drain of its host and stands for that host's `drain_failed`.
  */
 const INSTALL_KINDS: ReadonlySet<AttentionQueueItem['kind']> = new Set([
   'no_waker',
   'unread_trigger_files',
   'drain_failed',
+  'unreadable_start',
 ]);
 
 /** True when an item is in the query's scope and carries its labels. */

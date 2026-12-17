@@ -188,6 +188,7 @@ test('each open item is under the stage it stands at, in the order the pack grap
           at: '2026-11-20T09:00:00.000Z',
           via: 'cli',
           by: null,
+          byProof: null,
           fromRun: null,
           ended: null,
         },
@@ -360,6 +361,7 @@ function partOf(key: string, title: string | null): ItemRead['links'][number] {
     at: '2026-11-20T09:00:00.000Z',
     via: 'cli',
     by: null,
+    byProof: null,
     fromRun: null,
     ended: null,
   };

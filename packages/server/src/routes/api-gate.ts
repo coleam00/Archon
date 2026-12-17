@@ -17,8 +17,10 @@
  * not, with `WWW-Authenticate: Bearer error="invalid_token"`, so revoking one takes effect on
  * its next request. /mcp and everything under it, the skill archive
  * (`/mcp/skills/archon-attention.tar.gz`) too, take only a live operator token, on every
- * install: MCP has no session and no unnamed operator, so a request without one gets 401 with
- * `WWW-Authenticate: Bearer`, the challenge an MCP client reads to ask for a token.
+ * install: MCP has no session and no unnamed operator, so a request without one gets 401.
+ * When the install offers OAuth sign-in (`getMcpOAuth`), the challenge carries RFC 9728's
+ * `resource_metadata` and the baseline scope, which a hosted MCP client follows to sign in;
+ * otherwise it is a bare `WWW-Authenticate: Bearer` and the message says why OAuth is off.
  *
  * SECURITY: resolveAuthContext also accepts the trusted reverse-proxy header
  * (`webAuthHeaderName()`) as an identity. That header is only safe to trust when the app is
@@ -27,9 +29,10 @@
  * otherwise a client can forge it and walk straight through this gate.
  */
 import type { OpenAPIHono } from '@hono/zod-openapi';
-import type { MiddlewareHandler } from 'hono';
+import type { Context, MiddlewareHandler } from 'hono';
 import { operatorDeclarations } from '@archon/core/operations/operator-declarations';
-import { isApiGateEnabled } from '../auth';
+import { getMcpOAuth, isApiGateEnabled } from '../auth';
+import { MCP_OAUTH_OFF_HINTS, mcpOAuthChallenge } from '../auth/mcp-oauth';
 import {
   operatorTokenOf,
   operatorTokenRefusal,
@@ -47,6 +50,27 @@ const TOKEN_ROUTES = new Set<string>([
   ...RUN_ATTENTION_PATHS,
 ]);
 
+const OPERATOR_TOKEN_HELP = `a named operator token: Authorization: Bearer archon_op_… (an admin creates one with operatorTokenCreate; on the CLI: \`archon ${operatorDeclarations.operatorTokenCreate.cli.command.join(' ')} --name <name>\`)`;
+
+/**
+ * The /mcp 401: an OAuth challenge when the install offers discovery, else the bare Bearer.
+ * The message names only the operator token while OAuth is on, because no client can register
+ * until client registration (issue 7943) lands; the challenge is the machine channel.
+ */
+function mcpUnauthorized(c: Context): Response {
+  const oauth = getMcpOAuth();
+  if (oauth.kind === 'on') {
+    c.header('WWW-Authenticate', mcpOAuthChallenge(c.req.raw, oauth));
+    return apiError(
+      c,
+      401,
+      `MCP takes ${OPERATOR_TOKEN_HELP}. OAuth sign-in for hosted clients is not available yet.`
+    );
+  }
+  c.header('WWW-Authenticate', 'Bearer');
+  return apiError(c, 401, `MCP takes ${OPERATOR_TOKEN_HELP}. ${MCP_OAUTH_OFF_HINTS[oauth.reason]}`);
+}
+
 const gate: MiddlewareHandler = async (c, next) => {
   const refused = await operatorTokenRefusal(c);
   if (refused) return refused;
@@ -54,12 +78,7 @@ const gate: MiddlewareHandler = async (c, next) => {
   const token = await operatorTokenOf(c);
   if (path === '/mcp' || path.startsWith('/mcp/')) {
     if (token.kind === 'operator') return next();
-    c.header('WWW-Authenticate', 'Bearer');
-    return apiError(
-      c,
-      401,
-      `MCP takes a named operator token: Authorization: Bearer archon_op_… (an admin creates one with operatorTokenCreate; on the CLI: \`archon ${operatorDeclarations.operatorTokenCreate.cli.command.join(' ')} --name <name>\`).`
-    );
+    return mcpUnauthorized(c);
   }
   if (!isApiGateEnabled()) return next();
   if (PUBLIC_API_GATE_PREFIXES.some(p => path === p || path.startsWith(p))) return next();

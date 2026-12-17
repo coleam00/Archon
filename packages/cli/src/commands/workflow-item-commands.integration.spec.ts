@@ -447,6 +447,7 @@ nodes:
       reason,
       via: 'engine',
       by: null,
+      byProof: null,
     });
     const attention = succeeded(
       await invoke(host =>
@@ -856,6 +857,7 @@ test.serial('an item read and --item-of carry the rulings on the item', async ()
       text: 'do not accept an empty outcome',
       via: 'cli',
       by: null,
+      byProof: null,
       fromRun: null,
     });
   });
@@ -1107,6 +1109,7 @@ test.serial(
         reason: 'Folded into item-2.',
         via: 'cli',
         by: null,
+        byProof: null,
         fromRun: null,
       });
     });

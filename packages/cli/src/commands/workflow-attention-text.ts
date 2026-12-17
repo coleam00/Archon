@@ -29,7 +29,10 @@ import {
   spellRunCommand,
 } from '@archon/workflows/deps';
 import { pauseAnswerLines, queueItemPause } from '@archon/workflows/pause-answer';
-import type { AttentionAnswerer } from '@archon/workflows/schemas/workflow-run';
+import type {
+  AttentionAnswerer,
+  AttentionAnswererProof,
+} from '@archon/workflows/schemas/workflow-run';
 import { claimHolderText, claimText } from '@archon/workflows/schemas/attention-claim';
 import type { WorkflowNotice } from '@archon/workflows/workflow-notice';
 
@@ -301,9 +304,12 @@ function terminalText(line: Extract<AttentionStreamLine, { type: 'terminal' }>):
   return `Run ${line.runId} ${line.status}${outcome}${cause}.${runContextText(line)}${more}`;
 }
 
-/** Who answered, as a trailing clause. */
-export function answererText(answeredBy: AttentionAnswerer | null): string {
-  return answeredBy === null ? '' : ` by ${claimHolderText(answeredBy)}`;
+/** Who answered and how their name was established, as a trailing clause. */
+export function answererText(
+  answeredBy: AttentionAnswerer | null,
+  byProof: AttentionAnswererProof | null
+): string {
+  return answeredBy === null ? '' : ` by ${claimHolderText(answeredBy, byProof)}`;
 }
 
 /** A notice as one line short enough to read aloud: when, what it said, its labels. */
@@ -318,7 +324,7 @@ export function noticeText(notice: Pick<WorkflowNotice, 'at' | 'labels' | 'text'
 function closedText(line: Extract<AttentionStreamLine, { type: 'resolved' }>): string {
   switch (line.reason) {
     case 'answered':
-      return `was answered${line.answeredVia === null ? '' : ` via ${line.answeredVia}`}${answererText(line.answeredBy)}${line.answeredFromRun === null ? '' : ` from run ${line.answeredFromRun.runId} (node ${line.answeredFromRun.nodePath})`}.`;
+      return `was answered${line.answeredVia === null ? '' : ` via ${line.answeredVia}`}${answererText(line.answeredBy, line.answeredByProof)}${line.answeredFromRun === null ? '' : ` from run ${line.answeredFromRun.runId} (node ${line.answeredFromRun.nodePath})`}.`;
     case 'withdrawn':
       // A run can hold another item still: a second stall, or the owner that was lost.
       return line.runId === undefined

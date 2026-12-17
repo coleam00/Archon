@@ -27,6 +27,7 @@ mock.module('better-auth', () => ({
         remote_agent_auth_session: [],
         remote_agent_auth_account: [],
         remote_agent_auth_verification: [],
+        remote_agent_auth_oauth_resource: [],
       }),
     }),
 }));

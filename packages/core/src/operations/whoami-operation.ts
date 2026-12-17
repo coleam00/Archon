@@ -7,7 +7,10 @@
  * token can be rotated under the same name, and the id changes with every rotation. So the
  * answer carries no token id.
  */
-import { attentionAnswererSchema } from '@archon/workflows/schemas/workflow-run';
+import {
+  attentionAnswererProofSchema,
+  attentionAnswererSchema,
+} from '@archon/workflows/schemas/workflow-run';
 import { z } from 'zod';
 import {
   inputInvalidRefusalSchema,
@@ -30,6 +33,8 @@ const operatorWhoami = operationOver<PermissionDeps>()(operatorDeclarations.oper
   result: z.object({
     /** Who the caller's writes record; null when the request identifies nobody. */
     by: attentionAnswererSchema.nullable(),
+    /** How that name was established, as the writes record it; null for a user or nobody. */
+    byProof: attentionAnswererProofSchema.nullable(),
     /** The role the caller acts in; null when the request identifies nobody or its user has none. */
     role: actorRoleSchema.nullable(),
   }),
@@ -38,7 +43,7 @@ const operatorWhoami = operationOver<PermissionDeps>()(operatorDeclarations.oper
   run: async (deps, _input, actor) => ({
     ok: true,
     result: {
-      by: answererOf(requireStartActor(actor)) ?? null,
+      ...(answererOf(requireStartActor(actor)) ?? { by: null, byProof: null }),
       role: (await actorRole(actor, deps.roleOf)) ?? null,
     },
   }),

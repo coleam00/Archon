@@ -12,8 +12,10 @@ export function whoamiConformance(host: ConformanceHost): void {
     test('the operator is answered by the name its writes record and the operator role', async () => {
       expect(await host.call('operatorWhoami', {})).toEqual({
         ok: true,
+        // A surface that names its operator with a token records `token`, any other `declared`.
         result: {
           by: { declared: installOperatorId(process.env) ?? 'operator' },
+          byProof: expect.any(String),
           role: 'operator',
         },
       });
@@ -23,7 +25,11 @@ export function whoamiConformance(host: ConformanceHost): void {
       test('a named operator is answered by its name and the operator role', async () => {
         expect(await host.callNamed('whoami agent', 'operatorWhoami', {})).toEqual({
           ok: true,
-          result: { by: { declared: 'whoami agent' }, role: 'operator' },
+          result: {
+            by: { declared: 'whoami agent' },
+            byProof: expect.any(String),
+            role: 'operator',
+          },
         });
       });
 
@@ -36,7 +42,7 @@ export function whoamiConformance(host: ConformanceHost): void {
           if (user === null) throw new Error('the user was not created');
           expect(await host.callAs(identity, 'operatorWhoami', {})).toEqual({
             ok: true,
-            result: { by: { userId: user.id }, role },
+            result: { by: { userId: user.id }, byProof: null, role },
           });
         });
   });

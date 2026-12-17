@@ -40,11 +40,20 @@ export type ChatMatchesRunActor = AssertNever<
 
 test('an answer is recorded as coming from the declared name, the chat user or the install operator', () => {
   expect(answererOf({ kind: 'operator', declared: 'triage-agent' })).toEqual({
-    declared: 'triage-agent',
+    by: { declared: 'triage-agent' },
+    byProof: 'declared',
   });
-  expect(answererOf({ kind: 'user', userId: 'u-1' })).toEqual({ userId: 'u-1' });
+  expect(answererOf({ kind: 'user', userId: 'u-1' })).toEqual({
+    by: { userId: 'u-1' },
+    byProof: null,
+  });
   expect(answererOf({ kind: 'operator' })).toEqual({
-    declared: installOperatorId(process.env) ?? 'operator',
+    by: { declared: installOperatorId(process.env) ?? 'operator' },
+    byProof: 'declared',
+  });
+  expect(answererOf({ kind: 'operator', declared: 'factory-agent', proof: 'token' })).toEqual({
+    by: { declared: 'factory-agent' },
+    byProof: 'token',
   });
   expect(answererOf({ kind: 'unidentified' })).toBeUndefined();
   // The claim never authorizes: an operator is allowed with or without it.

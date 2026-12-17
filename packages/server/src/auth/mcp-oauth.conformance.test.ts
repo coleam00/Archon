@@ -1,0 +1,215 @@
+/**
+ * MCP OAuth discovery as a hosted client sees it, served by a real Better Auth instance with
+ * the `mcp()` plugin: the `/mcp` 401 challenge, then the protected-resource and
+ * authorization-server documents it points to. buildAuth's own options run with a memory
+ * adapter in place of PostgreSQL, as in instance.login.test.ts: the database URL only turns
+ * web login on, and its pg.Pool never connects.
+ */
+import { afterEach, describe, expect, mock, test } from 'bun:test';
+import { OpenAPIHono } from '@hono/zod-openapi';
+
+// Taken before the mock below replaces the module.
+const realModule = await import('better-auth');
+const realBetterAuth = realModule.betterAuth;
+const { memoryAdapter } = await import('better-auth/adapters/memory');
+
+mock.module('better-auth', () => ({
+  ...realModule,
+  betterAuth: (options: Parameters<typeof realBetterAuth>[0]) =>
+    realBetterAuth({
+      ...options,
+      database: memoryAdapter({ remote_agent_auth_oauth_resource: [] }),
+    }),
+}));
+const { registerApiGate } = await import('../routes/api-gate');
+const { mountWebAuth } = await import('../server-routes');
+const { getAuth, resetAuthForTest } = await import('./instance');
+
+const PUBLIC = 'https://archon.example.com';
+const WEB_LOGIN = {
+  DATABASE_URL: 'postgresql://nobody@127.0.0.1:9/never',
+  BETTER_AUTH_SECRET: 'a-secure-better-auth-secret-with-32-characters',
+};
+const ENV_KEYS = ['DATABASE_URL', 'BETTER_AUTH_SECRET', 'ARCHON_PUBLIC_URL'] as const;
+const saved = Object.fromEntries(ENV_KEYS.map(k => [k, process.env[k]]));
+
+/** The server's gate, Better Auth mounts and a 404 fallback, under `env`. */
+function serve(env: Partial<Record<(typeof ENV_KEYS)[number], string>>): OpenAPIHono {
+  for (const k of ENV_KEYS) {
+    if (env[k] === undefined) delete process.env[k];
+    else process.env[k] = env[k];
+  }
+  resetAuthForTest();
+  getAuth();
+  const app = new OpenAPIHono();
+  mountWebAuth(app);
+  registerApiGate(app);
+  return app;
+}
+
+afterEach(() => {
+  for (const k of ENV_KEYS) {
+    if (saved[k] === undefined) delete process.env[k];
+    else process.env[k] = saved[k];
+  }
+  resetAuthForTest();
+});
+
+describe('MCP OAuth discovery on an install with web login and a public URL', () => {
+  test('/mcp without credentials is challenged with the protected-resource metadata and baseline scope', async () => {
+    const res = await serve({ ...WEB_LOGIN, ARCHON_PUBLIC_URL: PUBLIC }).request('/mcp', {
+      method: 'POST',
+    });
+    expect(res.status).toBe(401);
+    expect(res.headers.get('WWW-Authenticate')).toBe(
+      `Bearer resource_metadata="${PUBLIC}/.well-known/oauth-protected-resource/mcp", scope="operator:read"`
+    );
+    // No client can register yet, so the message offers only the operator token.
+    const { error } = (await res.json()) as { error: string };
+    expect(error).toContain('archon_op_');
+    expect(error).toContain('OAuth sign-in for hosted clients is not available yet');
+  });
+
+  test('protected-resource metadata names /mcp and the public URL as its authorization server', async () => {
+    const res = await serve({ ...WEB_LOGIN, ARCHON_PUBLIC_URL: PUBLIC }).request(
+      '/.well-known/oauth-protected-resource/mcp'
+    );
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as Record<string, unknown>;
+    expect(body.resource).toBe(`${PUBLIC}/mcp`);
+    expect(body.authorization_servers).toEqual([PUBLIC]);
+    expect(body.scopes_supported).toEqual(['operator:read', 'operator:write']);
+    // Exactly the fields the coverage record in mcp-oauth.ts lists: no DPoP.
+    expect(Object.keys(body).sort()).toEqual([
+      'authorization_servers',
+      'bearer_methods_supported',
+      'resource',
+      'scopes_supported',
+    ]);
+  });
+
+  test('authorization-server metadata: issuer is the public URL, PKCE S256, iss, and only the honoured auth methods', async () => {
+    const res = await serve({ ...WEB_LOGIN, ARCHON_PUBLIC_URL: PUBLIC }).request(
+      '/.well-known/oauth-authorization-server'
+    );
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as Record<string, unknown>;
+    expect(body.issuer).toBe(PUBLIC);
+    expect(body.code_challenge_methods_supported).toEqual(['S256']);
+    expect(body.authorization_response_iss_parameter_supported).toBe(true);
+    expect(body.token_endpoint_auth_methods_supported).toEqual(['none', 'private_key_jwt']);
+    // Only grants the issuer can complete: a refresh token needs offline_access, not offered yet.
+    expect(body.grant_types_supported).toEqual(['authorization_code']);
+    expect(body.scopes_supported).toEqual(['operator:read', 'operator:write']);
+    // Client registration is closed until issue 7943.
+    // Exactly the fields the coverage record in mcp-oauth.ts lists: no registration (closed
+    // until issue 7943), no DPoP, no back-channel logout.
+    expect(Object.keys(body).sort()).toEqual([
+      'authorization_endpoint',
+      'authorization_response_iss_parameter_supported',
+      'code_challenge_methods_supported',
+      'grant_types_supported',
+      'introspection_endpoint',
+      'introspection_endpoint_auth_methods_supported',
+      'introspection_endpoint_auth_signing_alg_values_supported',
+      'issuer',
+      'jwks_uri',
+      'response_modes_supported',
+      'response_types_supported',
+      'revocation_endpoint',
+      'revocation_endpoint_auth_methods_supported',
+      'revocation_endpoint_auth_signing_alg_values_supported',
+      'scopes_supported',
+      'token_endpoint',
+      'token_endpoint_auth_methods_supported',
+      'token_endpoint_auth_signing_alg_values_supported',
+    ]);
+  });
+});
+
+describe('MCP OAuth addresses come from the public URL, whatever the request names', () => {
+  // A TLS proxy forwards plain http, often to 127.0.0.1, and any client can set Host.
+  const requests: [string, Record<string, string>][] = [
+    ['http://127.0.0.1:3090', {}],
+    ['http://archon.example.com', {}],
+    ['http://127.0.0.1:3090', { Host: 'attacker.example' }],
+  ];
+
+  test('every endpoint in the authorization-server document is under <public>/api/auth', async () => {
+    const app = serve({ ...WEB_LOGIN, ARCHON_PUBLIC_URL: PUBLIC });
+    for (const [origin, headers] of requests) {
+      const res = await app.request(`${origin}/.well-known/oauth-authorization-server`, {
+        headers,
+      });
+      const body = (await res.json()) as Record<string, unknown>;
+      expect(body.issuer).toBe(PUBLIC);
+      for (const key of Object.keys(body).filter(
+        k => k.endsWith('_endpoint') || k === 'jwks_uri'
+      )) {
+        expect({ origin, key, url: body[key] }).toEqual({
+          origin,
+          key,
+          url: expect.stringMatching(new RegExp(`^${PUBLIC}/api/auth/`)),
+        });
+      }
+    }
+  });
+
+  test('the protected-resource document names the public resource and issuer', async () => {
+    const app = serve({ ...WEB_LOGIN, ARCHON_PUBLIC_URL: PUBLIC });
+    for (const [origin, headers] of requests) {
+      const res = await app.request(`${origin}/.well-known/oauth-protected-resource/mcp`, {
+        headers,
+      });
+      const body = (await res.json()) as Record<string, unknown>;
+      expect({ origin, resource: body.resource, servers: body.authorization_servers }).toEqual({
+        origin,
+        resource: `${PUBLIC}/mcp`,
+        servers: [PUBLIC],
+      });
+    }
+  });
+
+  test('the authorize endpoint answers on the public base too', async () => {
+    const app = serve({ ...WEB_LOGIN, ARCHON_PUBLIC_URL: PUBLIC });
+    for (const [origin, headers] of requests) {
+      const res = await app.request(`${origin}/api/auth/oauth2/authorize?client_id=unknown`, {
+        headers,
+      });
+      // An unknown client is sent to Better Auth's error page, built from the base it sees.
+      expect({ origin, location: res.headers.get('Location') }).toEqual({
+        origin,
+        location: expect.stringMatching(new RegExp(`^${PUBLIC}/api/auth/`)),
+      });
+    }
+  });
+});
+
+describe('MCP OAuth discovery is absent where OAuth cannot be honoured', () => {
+  const cases = [
+    { name: 'no web login', env: { ARCHON_PUBLIC_URL: PUBLIC }, hint: /needs web login/ },
+    { name: 'web login without a public URL', env: WEB_LOGIN, hint: /needs ARCHON_PUBLIC_URL;/ },
+    {
+      name: 'a public URL with a path',
+      env: { ...WEB_LOGIN, ARCHON_PUBLIC_URL: `${PUBLIC}/archon` },
+      hint: /at the root of its host/,
+    },
+  ];
+  for (const { name, env, hint } of cases) {
+    test(`${name}: no metadata, and /mcp keeps the bare operator-token challenge`, async () => {
+      const app = serve(env);
+      for (const path of [
+        '/.well-known/oauth-protected-resource/mcp',
+        '/.well-known/oauth-authorization-server',
+      ]) {
+        expect((await app.request(path)).status).toBe(404);
+      }
+      const res = await app.request('/mcp', { method: 'POST' });
+      expect(res.status).toBe(401);
+      expect(res.headers.get('WWW-Authenticate')).toBe('Bearer');
+      const { error } = (await res.json()) as { error: string };
+      expect(error).toContain('archon_op_');
+      expect(error).toMatch(hint);
+    });
+  }
+});

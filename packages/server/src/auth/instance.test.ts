@@ -14,6 +14,8 @@ interface AuthOptions {
   session: { modelName: string };
   account: { modelName: string };
   verification: { modelName: string };
+  plugins?: FakePlugin[];
+  disabledPaths?: string[];
   databaseHooks: {
     user: {
       create: {
@@ -21,6 +23,12 @@ interface AuthOptions {
       };
     };
   };
+}
+
+/** A plugin constructor's options, tagged with which constructor made it. */
+interface FakePlugin {
+  id: 'jwt' | 'mcp';
+  options: Record<string, unknown>;
 }
 
 interface FakeAuth {
@@ -54,15 +62,32 @@ class FakeAPIError extends Error {
   }
 }
 
-mock.module('better-auth', (): { betterAuth: (options: AuthOptions) => FakeAuth } => ({
+// The real modules, loaded before they are mocked: a factory that imports its own
+// specifier deadlocks on these, whose modules import one another.
+const realBetterAuth = await import('better-auth');
+const realBetterAuthApi = await import('better-auth/api');
+const realJwt = await import('better-auth/plugins/jwt');
+const realMcp = await import('@better-auth/mcp');
+
+mock.module('better-auth', () => ({
+  ...realBetterAuth,
   betterAuth: (options: AuthOptions): FakeAuth => {
     capturedOptions = options;
     return { handler: mock((): Response => new Response()), api: {} };
   },
 }));
 
-mock.module('better-auth/api', (): { APIError: typeof FakeAPIError } => ({
+mock.module('better-auth/api', () => ({
+  ...realBetterAuthApi,
   APIError: FakeAPIError,
+}));
+mock.module('better-auth/plugins/jwt', () => ({
+  ...realJwt,
+  jwt: (options: Record<string, unknown>): FakePlugin => ({ id: 'jwt', options }),
+}));
+mock.module('@better-auth/mcp', () => ({
+  ...realMcp,
+  mcp: (options: Record<string, unknown>): FakePlugin => ({ id: 'mcp', options }),
 }));
 mock.module('pg', (): { Pool: typeof FakePool } => ({ Pool: FakePool }));
 mock.module('@archon/paths', (): { createLogger: () => FakeLogger } => ({
@@ -72,7 +97,7 @@ mock.module('@archon/paths', (): { createLogger: () => FakeLogger } => ({
   }),
 }));
 
-const { closeAuth, getAuth, resetAuthForTest } = await import('./instance');
+const { closeAuth, getAuth, getMcpOAuth, resetAuthForTest } = await import('./instance');
 
 const DATABASE_URL = 'postgresql://postgres:postgres@localhost:5432/archon';
 const SECRET = 'a-secure-better-auth-secret-with-32-characters';
@@ -179,5 +204,39 @@ describe('signup hook', (): void => {
     const open = { email: 'anyone@example.test', name: 'Anyone' };
     getAuth(enabledEnv());
     await expect(signupHook()(open)).resolves.toEqual({ data: open });
+  });
+});
+
+describe('MCP OAuth plugins', (): void => {
+  test('are absent, and OAuth is off, without a public URL at the root of its host', (): void => {
+    getAuth(enabledEnv({ ARCHON_PUBLIC_URL: 'https://archon.example.test/tools/archon' }));
+    expect(capturedOptions?.plugins).toBeUndefined();
+    expect(getMcpOAuth()).toEqual({ kind: 'off', reason: 'public_url_has_path' });
+  });
+
+  test('carry the public URL as issuer and <public>/mcp as resource, with client creation closed', (): void => {
+    getAuth(enabledEnv({ ARCHON_PUBLIC_URL: 'https://archon.example.test' }));
+    const plugins = capturedOptions?.plugins ?? [];
+    const jwt = plugins.find(p => p.id === 'jwt');
+    const mcp = plugins.find(p => p.id === 'mcp');
+    expect(jwt?.options).toMatchObject({ jwt: { issuer: 'https://archon.example.test' } });
+    expect(mcp?.options).toMatchObject({
+      resource: 'https://archon.example.test/mcp',
+      scopes: ['operator:read', 'operator:write'],
+    });
+    const clientPrivileges = mcp?.options.clientPrivileges as () => boolean;
+    expect(clientPrivileges()).toBe(false);
+    expect(mcp?.options).not.toHaveProperty('allowDynamicClientRegistration');
+    expect(capturedOptions?.disabledPaths).toEqual(['/token']);
+    expect(getMcpOAuth()).toEqual({
+      kind: 'on',
+      issuer: 'https://archon.example.test',
+      resource: 'https://archon.example.test/mcp',
+    });
+  });
+
+  test('OAuth reads as off without web login, even with a public URL', (): void => {
+    expect(getAuth({ ARCHON_PUBLIC_URL: 'https://archon.example.test' })).toBeNull();
+    expect(getMcpOAuth()).toEqual({ kind: 'off', reason: 'no_web_login' });
   });
 });

@@ -362,6 +362,7 @@ test('a linked refusal with no stored intent is placed in its causing run projec
     reason: 'Landed.',
     via: 'cli',
     by: { declared: 'maintainer' },
+    byProof: 'declared',
     fromRun: null,
   });
   expect(await refused()).toEqual([]);

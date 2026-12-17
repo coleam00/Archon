@@ -23,6 +23,20 @@ if (process.env.CI && process.platform === 'linux') {
   });
 }
 
+/**
+ * The paths Archon authenticates itself, so Caddy's logins must let them through: /mcp, and the
+ * OAuth discovery documents and provider endpoints (packages/server/src/auth/mcp-oauth.ts,
+ * `forMcpOAuth`). The public handle and the Basic Auth exemption must both list exactly these.
+ */
+const ARCHON_GUARDED = [
+  '/mcp',
+  '/mcp/*',
+  '/.well-known/oauth-protected-resource/mcp',
+  '/.well-known/oauth-authorization-server',
+  '/api/auth/oauth2/*',
+  '/api/auth/jwks',
+];
+
 function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
@@ -114,15 +128,16 @@ test.skipIf(!caddyBinary || !composeAvailable)(
         expect(authentication[0]).toMatchObject({
           providers: { http_basic: { accounts: [{ username: 'admin', password: hash }] } },
         });
+        // /mcp and the OAuth paths a hosted client signs in through reach Archon, which answers
+        // with its own Bearer challenge and discovery documents, past either login.
         expect(adapted).toContainEqual(
           expect.objectContaining({
-            match: [{ not: [{ path: ['/webhooks/*', '/api/health', '/mcp', '/mcp/*'] }] }],
+            match: [{ not: [{ path: ['/webhooks/*', '/api/health', ...ARCHON_GUARDED] }] }],
             handle: authentication,
           })
         );
-        // /mcp reaches Archon, which answers with its own Bearer challenge, past either login.
         const mcp = adapted.find(
-          value => JSON.stringify(value.match) === JSON.stringify([{ path: ['/mcp', '/mcp/*'] }])
+          value => JSON.stringify(value.match) === JSON.stringify([{ path: ARCHON_GUARDED }])
         );
         expect(mcp, source.pathname).toBeDefined();
         const mcpHandlers = objects(mcp?.handle);

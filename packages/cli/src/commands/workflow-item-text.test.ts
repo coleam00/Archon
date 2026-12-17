@@ -115,6 +115,7 @@ const read: ItemRead = {
       via: 'cli',
       answer: { decision: 'accept', text: 'scope ok' },
       by: { declared: 'triage-agent' },
+      byProof: 'declared',
       fromRun: null,
     },
     {
@@ -134,8 +135,15 @@ const read: ItemRead = {
       at: '2026-11-01T09:45:00.000Z',
       via: 'cli',
       by: { declared: 'operator-agent' },
+      byProof: 'declared',
       fromRun: null,
-      withdrawn: { at: '2026-11-01T10:05:00.000Z', via: 'api', by: null, fromRun: null },
+      withdrawn: {
+        at: '2026-11-01T10:05:00.000Z',
+        via: 'api',
+        by: null,
+        byProof: null,
+        fromRun: null,
+      },
     },
   ],
   links: [
@@ -147,11 +155,13 @@ const read: ItemRead = {
       at: '2026-11-01T08:00:00.000Z',
       via: 'cli',
       by: null,
+      byProof: null,
       fromRun: null,
       ended: {
         at: '2026-11-01T08:30:00.000Z',
         via: 'cli',
         by: { declared: 'alice' },
+        byProof: 'declared',
         fromRun: null,
       },
     },
@@ -163,6 +173,7 @@ const read: ItemRead = {
       at: '2026-11-01T08:10:00.000Z',
       via: 'cli',
       by: null,
+      byProof: null,
       fromRun: null,
       ended: null,
     },
@@ -174,6 +185,7 @@ const read: ItemRead = {
       at: '2026-11-01T08:20:00.000Z',
       via: 'cli',
       by: null,
+      byProof: null,
       fromRun: null,
       ended: null,
     },
@@ -192,6 +204,7 @@ const read: ItemRead = {
     at: '2026-12-14T10:58:57.685Z',
     via: 'cli',
     by: { declared: 'factory operator' },
+    byProof: 'declared',
     fromRun: null,
   },
   priority: {
@@ -205,6 +218,7 @@ const read: ItemRead = {
     at: '2026-11-01T12:00:00.000Z',
     via: 'cli',
     by: { declared: 'alice' },
+    byProof: 'declared',
     fromRun: null,
   },
   workOrder: null,
@@ -299,7 +313,7 @@ test('an item read prints its runs, open questions and answers', () => {
   expect(text).toContain('Merged 2026-11-01T11:00Z: https://github.com/acme/web/pull/12');
   expect(text).toContain('Lands on: feat/order (part_of WO-12)');
   expect(text).toContain(
-    'Run config: models.yaml (aliases.reviewer), set 2026-12-14T10:58Z via cli by operator factory operator'
+    'Run config: models.yaml (aliases.reviewer), set 2026-12-14T10:58Z via cli by operator factory operator (declared)'
   );
   expect(text).toContain('Priority: part_of WO-12');
   const endLine = lines.find(line => line.includes('Done by hand elsewhere.'));
@@ -312,7 +326,7 @@ test('an item read prints its runs, open questions and answers', () => {
   expect(answerLine).toContain('2026-11-01T09:20Z');
   expect(answerLine).toContain('rejected');
   expect(answerLine).toContain('api');
-  expect(text).toContain('answered accept: scope ok by operator triage-agent');
+  expect(text).toContain('answered accept: scope ok by operator triage-agent (declared)');
   // Answers print oldest first.
   const rejected = lines.findIndex(line => line.includes('needs tests'));
   const answered = lines.findIndex(line => line.includes('scope ok'));
@@ -323,7 +337,7 @@ test('an item read prints its runs, open questions and answers', () => {
   const ruling = lines.findIndex(line => line.includes('leave the chat readers'));
   expect(ruling).toBeGreaterThan(approved);
   expect(lines[ruling]).toContain('ruling ruling-1');
-  expect(lines[ruling]).toContain('by operator operator-agent');
+  expect(lines[ruling]).toContain('by operator operator-agent (declared)');
   expect(lines[ruling]).toContain('(withdrawn 2026-11-01T10:05Z)');
   expect(text).toContain('1 ruling(s) on this item could not be read: ruling-lost');
 });

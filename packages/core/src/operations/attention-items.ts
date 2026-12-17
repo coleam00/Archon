@@ -215,7 +215,7 @@ export async function mayAnswer(
   if (takesNoAnswer(item)) return { kind: 'takes_no_answer', item };
   const permission = await answerPermission(deps, item, actor);
   if (permission.kind !== 'allowed' || item.kind !== 'ask') return permission;
-  return claimBlocks(item.claim, answererOf(actor) ?? null)
+  return claimBlocks(item.claim, answererOf(actor)?.by ?? null)
     ? { kind: 'claim_held', claim: item.claim }
     : permission;
 }
@@ -653,7 +653,7 @@ export async function claimAttentionItem(
 ): Promise<AttentionItemClaimResult> {
   const refused = await claimRefusal(deps, ref, actor);
   if (refused !== undefined) return refused;
-  const written = await deps.queue.store.claimAttentionItem({ ref, by: itemActor(actor), leaseMs });
+  const written = await deps.queue.store.claimAttentionItem({ ref, ...itemActor(actor), leaseMs });
   return written.kind === 'held' ? { kind: 'claim_held', claim: written.claim } : written;
 }
 
@@ -665,6 +665,6 @@ export async function releaseAttentionItem(
 ): Promise<AttentionItemReleaseResult> {
   const refused = await claimRefusal(deps, ref, actor);
   if (refused !== undefined) return refused;
-  const released = await deps.queue.store.releaseAttentionClaim({ ref, by: itemActor(actor) });
+  const released = await deps.queue.store.releaseAttentionClaim({ ref, by: itemActor(actor).by });
   return released.kind === 'held' ? { kind: 'claim_held', claim: released.claim } : released;
 }

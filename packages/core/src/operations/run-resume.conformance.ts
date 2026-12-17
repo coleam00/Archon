@@ -54,6 +54,7 @@ export function runResumeConformance(host: ConformanceHost): void {
         at: '2026-01-01T00:00:00.000Z',
         via: 'cli',
         by: null,
+        byProof: null,
         fromRun: null,
       });
       const run = await host.store.getWorkflowRun(runId);

@@ -13,7 +13,7 @@ import {
 } from './test-harness';
 
 const requested = {
-  requested: { at: '2026-01-01T00:00:00.000Z', via: 'cli', by: null, fromRun: null },
+  requested: { at: '2026-01-01T00:00:00.000Z', via: 'cli', by: null, byProof: null, fromRun: null },
 };
 
 function setup(run: WorkflowRun, owner: { owned?: boolean; answering?: boolean } = {}) {
@@ -65,7 +65,11 @@ describe('pauseWorkflow', () => {
     );
 
     expect(result.alreadyRequested).toBe(false);
-    expect(result.requested).toMatchObject({ via: 'cli', by: { declared: 'ops' } });
+    expect(result.requested).toMatchObject({
+      via: 'cli',
+      by: { declared: 'ops' },
+      byProof: 'declared',
+    });
     expect(write).toHaveBeenCalledWith(run.id, result.requested);
   });
 

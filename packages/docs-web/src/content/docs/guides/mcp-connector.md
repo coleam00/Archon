@@ -80,6 +80,18 @@ The token is printed once. Chat and MCP do not offer `operatorTokenCreate`: the 
 stay in a model's transcript. Revoke a leaked token with
 `archon operator token revoke --id <id>`.
 
+### OAuth sign-in for hosted clients (in progress)
+
+A hosted client that cannot send a custom header (ChatGPT, claude.ai) signs in with OAuth
+instead. That sign-in is arriving in parts; today only discovery is served. On an install with
+[web login](/reference/configuration/#web-ui-login-better-auth-optional) and an `ARCHON_PUBLIC_URL` at the root of its host, an
+unauthenticated call to `/mcp` gets a 401 whose `WWW-Authenticate` names
+`/.well-known/oauth-protected-resource/mcp`, and that document points the client to
+`/.well-known/oauth-authorization-server`. The issuer is the public URL and the resource is
+`<public URL>/mcp`. No client can register yet, so sign-in cannot complete. Without web login,
+or with a public URL that carries a path, these documents are not served, the 401 asks for an
+operator token, and the server logs `mcp_oauth.unavailable` with the reason at startup.
+
 A claim's holder answers under the name it claimed with, so give each operator its own token.
 A claude.ai connector on a Team or Enterprise plan is the exception: everyone in the
 organization shares its one token (see below).
@@ -111,8 +123,9 @@ it behind a reverse proxy with a certificate ([Reverse proxy](/deployment/revers
 tunnel with a fixed hostname, and set `ARCHON_PUBLIC_URL` to that URL
 ([Public URL for hosted AI clients](/deployment/public-url/)).
 
-Archon serves no OAuth, so the connector authenticates with the token as a fixed request
-header. Add a custom connector with the URL `https://<your-host>/mcp`; on a Team or Enterprise
+Archon's OAuth sign-in is not complete yet (see
+[OAuth sign-in for hosted clients](#oauth-sign-in-for-hosted-clients-in-progress)), so the
+connector authenticates with the token as a fixed request header. Add a custom connector with the URL `https://<your-host>/mcp`; on a Team or Enterprise
 plan an organization Owner adds it under Organization settings > Connectors. Anthropic's
 [custom connector guide](https://claude.com/docs/connectors/custom/add-unlisted) describes
 the dialog, which comes in more than one form:
