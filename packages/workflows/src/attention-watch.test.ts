@@ -2085,7 +2085,6 @@ describe('items runs stopped', () => {
     pausedAt: '2026-11-13T00:00:00.000Z',
     stoppedIn: { runId, workflow: 'wf', outcome: null },
     summary: null,
-    checkout: null,
   });
   /**
    * A source that narrows its stops to a scope the way the queue does: the stops of the shown

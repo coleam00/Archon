@@ -623,7 +623,6 @@ const listedStop = {
       pausedAt: null,
       stoppedIn: { runId: 'run-1', workflow: 'stage-build', outcome: null },
       summary: null,
-      checkout: null,
       failed: { error: 'provider stream ended before settled' },
     },
   ],

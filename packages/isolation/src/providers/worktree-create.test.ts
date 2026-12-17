@@ -993,16 +993,32 @@ describe('base branch and remote', () => {
     expect(worktreeAdds()).toEqual([]);
   });
 
-  test('a configured base branch that does not exist reaches the operator unwrapped', async () => {
-    const missing = new git.ConfiguredBaseBranchNotFoundError('does-not-exist', 'origin');
-    syncWorkspaceSpy.mockRejectedValue(missing);
+  test.each([
+    ['worktree.baseBranch', { baseBranch: git.toBranchName('gone') }, {}, 'worktree.baseBranch'],
+    [
+      "the project's base branch",
+      {},
+      { baseBranch: git.toBranchName('gone') },
+      '--clear-base-branch',
+    ],
+    ['a --base override', {}, { baseOverride: git.toBranchName('gone') }, '--base <branch>'],
+  ] as const)(
+    'a base branch the remote lacks, named by %s, fails with the fix for that setting',
+    async (_label, config, request, fix) => {
+      const missing = new git.ConfiguredBaseBranchNotFoundError('gone', 'origin');
+      syncWorkspaceSpy.mockRejectedValue(missing);
 
-    // The config remedy reaches the operator without network advice.
-    const failure = await withConfig({ baseBranch: git.toBranchName('does-not-exist') })
-      .create(issueRequest)
-      .catch((error: unknown) => error);
-    expect(failure).toBe(missing);
-  });
+      const failure = await withConfig(config)
+        .create({ ...issueRequest, ...request })
+        .catch((error: unknown) => error);
+      // Not wrapped in network advice: the branch is proven absent.
+      expect(failure).toBeInstanceOf(git.ConfiguredBaseBranchNotFoundError);
+      expect(failure).toMatchObject({ branch: 'gone', remote: 'origin', cause: missing });
+      const message = (failure as Error).message;
+      expect(message).toContain(fix);
+      if (fix !== 'worktree.baseBranch') expect(message).not.toContain('config.yaml');
+    }
+  );
 
   test('throws with config error details when repo config fails to load', async () => {
     const failing = new WorktreeProvider(async () => {

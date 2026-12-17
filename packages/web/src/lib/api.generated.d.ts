@@ -11899,7 +11899,6 @@ export interface components {
       };
       /** @enum {boolean} */
       cancelled?: true;
-      checkout: string | null;
     };
     /** @description A failed top-level run that no stop shows: one that observes its item, one that failed at launch, or one on no item. A later run of its workflow in the same place, its resume (`runResume`) or abandon (`runAbandon`), or the item's end or merge closes it. */
     AttentionQueueRunFailedItem: {
@@ -11937,7 +11936,6 @@ export interface components {
         /** @enum {boolean} */
         resumeAfterFix?: true;
       };
-      checkout: string | null;
       /** @enum {string} */
       restart: 'record' | 'binding';
       resumable: boolean;

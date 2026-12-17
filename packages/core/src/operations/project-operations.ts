@@ -28,6 +28,7 @@ import {
 } from '../db/codebases';
 import type { Codebase } from '../schemas/codebase';
 import { resolveProjectReference } from '../services/project-reference';
+import { quoteCommandArg } from '../utils/command-args';
 import type { IWorkflowHostStore } from '../workflows/host-store';
 import {
   inputInvalidRefusalSchema,
@@ -247,8 +248,13 @@ const projectSet = operation(operatorDeclarations.projectSet, {
     } catch (error) {
       if (error instanceof ProjectRegistrationError)
         return refuse({ code: 'base_branch_invalid', message: error.message });
-      if (error instanceof ConfiguredBaseBranchNotFoundError)
-        return refuse({ code: 'base_branch_not_found', message: error.message });
+      if (error instanceof ConfiguredBaseBranchNotFoundError) {
+        const set = `archon ${operatorDeclarations.projectSet.cli.command.join(' ')} --project ${quoteCommandArg(input.project)}`;
+        return refuse({
+          code: 'base_branch_not_found',
+          message: `${error.message} Set a branch the remote has with baseBranch, or follow the remote's default branch with clearBaseBranch (on the CLI: \`${set} --base-branch <branch>\` or \`${set} --clear-base-branch\`).`,
+        });
+      }
       throw error;
     }
   },
@@ -402,7 +408,10 @@ const projectAdd = operation(operatorDeclarations.projectAdd, {
       }
     } catch (error) {
       if (error instanceof ConfiguredBaseBranchNotFoundError)
-        return refuse({ code: 'base_branch_not_found', message: error.message });
+        return refuse({
+          code: 'base_branch_not_found',
+          message: `${error.message} Give a branch the remote has as baseBranch, or leave it out to follow the remote's default branch (on the CLI: the \`--base-branch\` flag of \`archon ${operatorDeclarations.projectAdd.cli.command.join(' ')}\`).`,
+        });
       const refused = registrationRefusal(error);
       if (refused) return refused;
       throw error;

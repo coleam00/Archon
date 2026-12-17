@@ -11,6 +11,7 @@ import {
   type WorkflowAttentionWaitContext,
 } from '@archon/workflows/schemas/workflow-run';
 import { validateStructuredOutput } from '@archon/workflows/structured-output';
+import { CallingRunUnknownError } from '../item-act';
 import {
   ResumeRefusedError,
   StalePauseAnswerError,
@@ -219,7 +220,7 @@ describe('answering an attention wait', () => {
       ({ kind: 'operator', fromRun: { runId, nodePath: 'triage.decide' } }) as const;
     await expect(
       operations.answerWorkflow(asked, { choose: ['a'] }, from('no-such-run'), cli)
-    ).rejects.toThrow('which this store does not know');
+    ).rejects.toThrow(CallingRunUnknownError);
     expect(await storedWait(asked)).not.toHaveProperty('answer');
     await operations.answerWorkflow(asked, { choose: ['a'] }, from(outside), cli);
     expect(await answered(asked)).toMatchObject({

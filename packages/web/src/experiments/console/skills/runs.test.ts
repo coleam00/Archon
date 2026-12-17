@@ -196,7 +196,6 @@ describe('an entry no run holds that is not an ask', () => {
     pausedAt: '2026-12-01T10:00:00.000Z',
     stoppedIn: { runId: 'run-9', workflow: 'stage-build', outcome: null },
     summary: null,
-    checkout: null,
     failed: { error: 'provider stream ended before settled' },
   };
   // A start no run caused, refused: an entry that is not a stop.

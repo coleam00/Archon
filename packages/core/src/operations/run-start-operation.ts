@@ -27,6 +27,7 @@ import type { WorkflowHost } from '../workflows/host-store';
 import { adoptionCheckout, operatorStart, type OperatorStart } from '../workflows/operator-start';
 import { resolveProjectRun } from '../workflows/run-id';
 import { INLINE_RUN_CONFIG_SOURCE } from '../workflows/start-configuration';
+import { quoteCommandArg } from '../utils/command-args';
 import { attentionStartSchema } from './attention-operations';
 import { inputInvalidRefusalSchema, operationOver, refusalSet } from './operation';
 import { operatorDeclarations } from './operator-declarations';
@@ -524,7 +525,7 @@ function refusalOfStart(
   return {
     code: 'refused',
     // The cause comes last, so nothing is appended to text that may end in its own period.
-    message: `The start of workflow '${workflow}' was refused. Fix the cause, then start it again with runStart. The cause: ${reason}`,
+    message: `The start of workflow '${workflow}' was refused. Fix the cause, then start it again with ${operatorDeclarations.runStart.name} (on the CLI: \`archon ${operatorDeclarations.runStart.cli.command.join(' ')} --workflow ${quoteCommandArg(workflow)} --project ${quoteCommandArg(projectName)}\`). The cause: ${reason}`,
     receiptId,
     reason,
     ...(refusal === undefined ? {} : { refusal }),
