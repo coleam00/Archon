@@ -6758,7 +6758,7 @@ export interface paths {
     };
     get?: never;
     put?: never;
-    /** Hold new runs on a project, an item in it, or with install the whole install: every new run on it waits */
+    /** Hold new runs on a project, an item in it, or with install the whole install: every new run on it waits. Keep the setId it returns: holdWithdraw with the same scope and that setId removes only this hold */
     post: {
       parameters: {
         query?: never;
@@ -6964,7 +6964,7 @@ export interface paths {
     };
     get?: never;
     put?: never;
-    /** Withdraw the hold, or the allows, set on a project, an item in it, or with install the whole install, then drain the queued starts it lets through on the hosts it can, which can start runs (drainedHosts) */
+    /** Withdraw the hold, or the allows, set on a project, an item in it, or with install the whole install (with setId, only that set of the hold; without it, whoever set it), then drain the queued starts it lets through on the hosts it can, which can start runs (drainedHosts) */
     post: {
       parameters: {
         query?: never;

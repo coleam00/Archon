@@ -108,7 +108,7 @@ const ITEM_NEEDS_PROJECT = {
   path: ['item'],
 };
 const PROJECT_OR_INSTALL = {
-  message: 'Name project (and item), or install: true for the whole install',
+  message: 'Name project (and item), or install for the whole install, not both',
 };
 
 /** An item is named in its project; a target with an item and no project is refused. */
