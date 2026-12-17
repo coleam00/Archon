@@ -210,9 +210,8 @@ export async function recordConversationLaunch(launch: ForegroundLaunch): Promis
   if (conversation === undefined) return;
   const { host } = request;
   try {
-    await host.records.conversations.updateConversation(conversation.id, {
+    await host.records.conversations.bindConversationCheckout(conversation.id, codebase.id, {
       cwd: workspace.workingCwd,
-      codebase_id: codebase.id,
       isolation_env_id: workspace.isolationEnvId ?? null,
     });
   } catch (error) {
