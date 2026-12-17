@@ -1,5 +1,5 @@
 // @archon-test-isolated
-import { unusedOperatorDeps } from '../test/operator-deps';
+import { operatorDepsWith } from '../test/operator-deps';
 import { afterEach, expect, spyOn, test } from 'bun:test';
 import { mkdir, mkdtemp, realpath, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -19,6 +19,8 @@ import { createCodebase } from '../db/codebases';
 import { getOrCreateConversation, updateConversationTitle } from '../db/conversations';
 import { setPlatformPolicies } from '../platforms/registry';
 import type { IPlatformAdapter } from '../types';
+import { runStartDeps, type RunStarted } from '../operations/run-start-operation';
+import { createSqlWorkflowHost } from '../workflows/sql-host';
 import { handleMessage } from './orchestrator-agent';
 
 const originalHome = process.env.ARCHON_HOME;
@@ -35,7 +37,13 @@ afterEach(async () => {
   if (root) await removeTempTree(root);
 });
 
-test('Codex chat launches a persisted workflow through the typed tool and real dispatch', async () => {
+/**
+ * The Codex chat's typed `invoke_workflow` reaches the real dispatch, which writes a persisted
+ * start for this conversation through the operator table's `runStart` on real SQLite. No host
+ * drains it here: admission, the worker and streaming are the server's, proven in its
+ * chat-start integration tests.
+ */
+test('Codex chat starts a persisted workflow through the typed tool and runStart', async () => {
   root = await realpath(await mkdtemp(join(tmpdir(), 'archon-codex-launch-')));
   process.env.ARCHON_HOME = join(root, 'home');
   delete process.env.DATABASE_URL;
@@ -89,35 +97,43 @@ nodes:
   const conversationId = crypto.randomUUID();
   const conversation = await getOrCreateConversation('web', conversationId, codebase.id);
   await updateConversationTitle(conversation.id, 'Launch proof');
-  const backgroundDone = Promise.withResolvers<void>();
   const platform: IPlatformAdapter = {
     capabilities: { messagePersistence: 'adapter' },
     sendMessage: async () => {},
-    prepareBackgroundConversation: async () => async () => {
-      backgroundDone.resolve();
-    },
     ensureThread: async id => id,
     getStreamingMode: () => 'batch',
     getPlatformType: () => 'web',
     start: async () => {},
     stop: () => {},
   };
+  // As the server builds them (`serverOperatorDeps`), with no host draining the start.
+  const host = createSqlWorkflowHost();
+  const operatorDeps = operatorDepsWith({
+    runTargets: { store: host.deps.store, codebases: host.records.codebases },
+    ...runStartDeps(host, {
+      hostId: async () => 'codex-launch-host',
+      started: async () => undefined,
+      runAs: async () => 'operator-user',
+      discoveryCwd: undefined,
+      distinctUsers: () => false,
+    }),
+  });
+  const started: RunStarted[] = [];
   try {
     await handleMessage(platform, conversationId, 'Launch the harmless workflow', {
-      operatorDeps: unusedOperatorDeps,
+      operatorDeps,
       actor: { kind: 'operator' },
+      onRunStarted: start => started.push(start),
     });
     expect(server.processes[0].toolResponses[0].result.success).toBe(true);
-    const { rows } = await getDatabase().query<{ id: string; parent_conversation_id: string }>(
-      "SELECT id, parent_conversation_id FROM remote_agent_workflow_runs WHERE workflow_name = 'chat-launch'"
+    expect(started).toMatchObject([{ workflowName: 'chat-launch', status: 'pending' }]);
+    const { rows } = await getDatabase().query<{ intent: string; start_overrides: string }>(
+      'SELECT intent, start_overrides FROM remote_agent_start_receipt_bindings WHERE receipt_id = $1',
+      [started[0]?.receiptId]
     );
     expect(rows).toHaveLength(1);
-    expect(rows[0].parent_conversation_id).toBe(conversation.id);
-    await backgroundDone.promise;
-    const { getWorkflowRun } = await import('../db/workflows');
-    const run = await getWorkflowRun(rows[0].id);
-    expect(run?.status).toBe('paused');
-    expect(run?.metadata.wait).toMatchObject({ kind: 'attention', nodeId: 'review' });
+    expect(JSON.parse(rows[0].intent).launch.workflowName).toBe('chat-launch');
+    expect(JSON.parse(rows[0].start_overrides).conversation).toBe(conversation.id);
   } finally {
     resolveBinary.mockRestore();
   }

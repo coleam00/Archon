@@ -223,19 +223,19 @@ export interface Chat {
   settled: () => Promise<void>;
 }
 
-export async function openChat(): Promise<Chat> {
-  const codebase = await createCodebase({ name: 'project', default_cwd: project });
-  await getOrCreateConversation('slack', THREAD, codebase.id);
-  await getOrCreateConversation('web', WEB, codebase.id);
-  const { id: userId } = await findOrCreateUserByPlatformIdentity('slack', 'U1');
-  const sent: Sent[] = [];
-  const platforms = {
-    slack: chatPlatform('slack', sent),
-    web: chatPlatform('web', sent),
-  };
-
-  // The real engine, with each submission's result kept, so a test ends only after the
-  // runs it started settled and none outlives its database.
+/**
+ * Operator deps as the server builds them (`serverOperatorDeps`) over real SQLite and the real
+ * engine: a `runStart` is recorded for this server's resource-start host and drained at once,
+ * streaming to `platforms`. `submitted` keeps each run's result, so a test can wait for every
+ * run it started before its database closes.
+ */
+export function drainingOperatorDeps(
+  platforms: Parameters<typeof createServerResourceStartHost>[2]
+): {
+  operatorDeps: OperatorDeps;
+  serverStarts: ServerResourceStartHost;
+  submitted: Promise<WorkflowExecutionResult>[];
+} {
   const sqlHost = createSqlWorkflowHost();
   const submitted: Promise<WorkflowExecutionResult>[] = [];
   const real = sqlHost.engine;
@@ -250,14 +250,7 @@ export async function openChat(): Promise<Chat> {
     watchAttention: (listener, options) => real.watchAttention(listener, options),
   };
   const host = { ...sqlHost, engine };
-  const serverStarts = createServerResourceStartHost(
-    [HOST_ID],
-    host,
-    new Map(Object.entries(platforms))
-  );
-
-  // As the server builds them (`serverOperatorDeps`): what a start and the attention
-  // operations read, with starts recorded for and drained by this host.
+  const serverStarts = createServerResourceStartHost([HOST_ID], host, platforms);
   const operatorDeps = operatorDepsWith({
     queue: operatorAttentionQueue(createWorkflowStore(), host.records.isolation),
     operations: createSqlWorkflowOperations(),
@@ -269,11 +262,28 @@ export async function openChat(): Promise<Chat> {
         await serverStarts.drain();
       },
       runAs: async () => {
-        throw new Error('these tests start as the thread user, never as the operator');
+        throw new Error('these tests start as the chat user, never as the operator');
       },
       distinctUsers: () => false,
     }),
   });
+  return { operatorDeps, serverStarts, submitted };
+}
+
+export async function openChat(): Promise<Chat> {
+  const codebase = await createCodebase({ name: 'project', default_cwd: project });
+  await getOrCreateConversation('slack', THREAD, codebase.id);
+  await getOrCreateConversation('web', WEB, codebase.id);
+  const { id: userId } = await findOrCreateUserByPlatformIdentity('slack', 'U1');
+  const sent: Sent[] = [];
+  const platforms = {
+    slack: chatPlatform('slack', sent),
+    web: chatPlatform('web', sent),
+  };
+
+  const { operatorDeps, serverStarts, submitted } = drainingOperatorDeps(
+    new Map(Object.entries(platforms))
+  );
 
   const started: RunStarted[] = [];
   const locks = new ConversationLockManager();
