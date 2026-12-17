@@ -227,7 +227,7 @@ export function modeOf(
 ): CommandMode | undefined {
   const command = positionals.slice(0, 2).join(' ');
   const flagMode = Object.hasOwn(FLAG_MODES, command) ? FLAG_MODES[command] : undefined;
-  const operation = operationOf(declarations, positionals[0], positionals[1], values);
+  const operation = operationOf(declarations, positionals, values);
   const cli = operation === undefined ? undefined : declarations[operation].cli;
   // A flag-selected operation outranks a flag mode; a flag mode outranks the path's default.
   if (

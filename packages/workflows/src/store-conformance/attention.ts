@@ -24,6 +24,7 @@ import {
 import { selectAttentionQueue } from '../attention-query';
 import { type ProjectRef } from '../project-ref';
 import { watchAttentionQueue, type AttentionStreamLine } from '../attention-watch';
+import { itemAnswer } from '../item-answers';
 import {
   emitWorkflowNotice,
   listWorkflowNotices,
@@ -158,6 +159,7 @@ export function describeAttentionConformance(getHarness: () => WorkflowStoreHarn
         const fromRun = { runId: 'answering-run', nodePath: 'triage.decide' };
         await store.answerAttentionWait(run.id, {
           ...attentionAnswer('use-main', 'ask-1', { declared: 'triage-agent' }),
+          answeredByProof: 'token',
           fromRun,
         });
         expect(await next('resolved')).toMatchObject({
@@ -166,15 +168,24 @@ export function describeAttentionConformance(getHarness: () => WorkflowStoreHarn
           reason: 'answered',
           answeredVia: 'cli',
           answeredBy: { declared: 'triage-agent' },
+          answeredByProof: 'token',
           answeredFromRun: fromRun,
         });
         const answered = (await store.listWorkflowEvents(run.id)).find(
           event => event.event_type === 'wait_answered'
         );
-        expect(answered?.data).toMatchObject({ by: { declared: 'triage-agent' }, fromRun });
-        // The answering run is on the event alone: the stored wait is strict, and a
-        // binary from before the field must still read the row.
-        expect((await store.getWorkflowRun(run.id))?.metadata.wait).not.toHaveProperty('fromRun');
+        expect(answered?.data).toMatchObject({
+          by: { declared: 'triage-agent' },
+          byProof: 'token',
+          fromRun,
+        });
+        if (answered) expect(itemAnswer(answered)).toMatchObject({ byProof: 'token' });
+        // The answering run is on the event alone, and the proof sits beside the answerer:
+        // a binary from before them reads the wait's nested answerer strictly.
+        const wait = (await store.getWorkflowRun(run.id))?.metadata.wait;
+        expect(wait).not.toHaveProperty('fromRun');
+        expect(wait).toMatchObject({ answeredByProof: 'token' });
+        expect(wait).toHaveProperty('answeredBy', { declared: 'triage-agent' });
         await store.resumeWorkflowRun(run.id);
         await store.completeWorkflowRun(run.id, { duration_ms: 1 });
         expect(await next('terminal')).toMatchObject({ runId: run.id, status: 'completed' });

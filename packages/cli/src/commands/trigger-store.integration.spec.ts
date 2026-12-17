@@ -211,7 +211,7 @@ async function runPrinted(
   command: string
 ): Promise<{ exitCode: number; printed: Record<string, unknown> }> {
   const ctx = routeContext(process.cwd(), command.split(' ').slice(1));
-  const name = operationOf(operatorDeclarations, ctx.command, ctx.subcommand, ctx.values);
+  const name = operationOf(operatorDeclarations, ctx.positionals, ctx.values);
   if (name === undefined) throw new Error(`No operation serves '${command}'`);
   // Silent, as the CLI makes every --json command, so a log line cannot reach the payload.
   const level = getLogLevel();

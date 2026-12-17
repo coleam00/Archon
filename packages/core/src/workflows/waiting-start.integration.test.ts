@@ -335,6 +335,7 @@ test("a queued start whose trigger file changed leaves the queue and starts once
     config: sealWorkflowRunConfig({ docsPath: 'docs/stage' }, { kind: 'cli', label: 'test' }),
     via: 'cli',
     by: null,
+    byProof: null,
     fromRun: null,
   });
 
@@ -652,6 +653,7 @@ async function settleAsk(
     askId: ask.id,
     via: 'cli',
     by: { declared: 'maintainer' },
+    byProof: 'declared',
     fromRun: null,
   });
   const receiptId = closed.kind === 'closed' ? closed.startReceipts[0]?.receipt.id : undefined;

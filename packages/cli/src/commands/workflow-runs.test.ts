@@ -184,6 +184,7 @@ describe('workflowRunsCommand', () => {
       at: new Date().toISOString(),
       via: 'cli',
       by: { declared: 'maintainer' },
+      byProof: 'declared',
       fromRun: null,
     });
     const starts = spyOn(host.deps.store, 'listItemStarts').mockResolvedValue([]);

@@ -90,17 +90,17 @@ export const attentionDeclarations = declareOperations({
           kind: 'string',
           required: true,
           value: '<ref>',
-          description: 'The pause or ask to answer, by the ref the attention queue lists',
+          description: 'The attention item to answer, by the ref the attention queue lists',
         },
         choose: {
           kind: 'strings',
           value: '<id>',
           description:
-            'A choice the pause accepts: a declared option; repeat for a multi_select (omit for a message form)',
+            'A choice the item accepts: a declared option; repeat for a multi_select (omit for a message form)',
         },
         recommended: {
           kind: 'boolean',
-          description: 'In place of --choose: the option the wait or ask recommends',
+          description: 'In place of --choose: the option the item recommends',
         },
         text: {
           kind: 'string',
@@ -154,7 +154,7 @@ export const attentionDeclarations = declareOperations({
           required: true,
           value: '<ref>',
           description:
-            'The pause or ask to claim, by the ref the attention queue lists; claiming again as\nthe holder renews the lease from now',
+            'The attention item to claim, by the ref the attention queue lists; claiming again as\nthe holder renews the lease from now',
         },
         minutes: {
           kind: 'integer',
@@ -184,7 +184,7 @@ export const attentionDeclarations = declareOperations({
           required: true,
           value: '<ref>',
           description:
-            'The pause or ask whose claim to let go, by the ref the attention queue lists',
+            'The attention item whose claim to let go, by the ref the attention queue lists',
         },
       },
       noProjectScope: REF_SCOPE,

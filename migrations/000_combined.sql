@@ -520,7 +520,7 @@ INSERT INTO remote_agent_credential_adoptions (source_id)
 SELECT k.id FROM remote_agent_user_provider_keys k WHERE NOT EXISTS (
     SELECT 1 FROM remote_agent_credential_adoptions a WHERE a.source_id = k.id
   );
--- Named operator tokens (`archon operator-token create`): a request that sends one as
+-- Named operator tokens (`archon operator token create`): a request that sends one as
 -- `Authorization: Bearer <token>` acts as the operator under `name`. token_hash is the hex
 -- SHA-256 of the token, never the token itself; revoking a token deletes its row. Names may
 -- repeat, so a token can be rotated under the same name.
@@ -1064,6 +1064,7 @@ CREATE TABLE IF NOT EXISTS remote_agent_item_rulings (
   text TEXT,
   by_declared TEXT,
   by_user_id TEXT,
+  by_proof TEXT,
   via TEXT NOT NULL,
   from_run_id TEXT,
   from_node_path TEXT,
@@ -1082,6 +1083,7 @@ CREATE TABLE IF NOT EXISTS remote_agent_item_ends (
   reason TEXT NOT NULL,
   by_declared TEXT,
   by_user_id TEXT,
+  by_proof TEXT,
   via TEXT NOT NULL,
   from_run_id TEXT,
   from_node_path TEXT,
@@ -1146,6 +1148,7 @@ CREATE TABLE IF NOT EXISTS remote_agent_item_run_configs (
   run_config JSONB NOT NULL,
   by_declared TEXT,
   by_user_id TEXT,
+  by_proof TEXT,
   via TEXT NOT NULL,
   from_run_id TEXT,
   from_node_path TEXT,
@@ -1251,6 +1254,7 @@ CREATE TABLE IF NOT EXISTS remote_agent_item_links (
   kind TEXT NOT NULL,
   by_declared TEXT,
   by_user_id TEXT,
+  by_proof TEXT,
   via TEXT NOT NULL,
   from_run_id TEXT,
   from_node_path TEXT,
@@ -1258,6 +1262,7 @@ CREATE TABLE IF NOT EXISTS remote_agent_item_links (
   ended_at TIMESTAMP WITH TIME ZONE,
   ended_by_declared TEXT,
   ended_by_user_id TEXT,
+  ended_by_proof TEXT,
   ended_via TEXT,
   ended_from_run_id TEXT,
   ended_from_node_path TEXT,
@@ -1287,6 +1292,7 @@ CREATE TABLE IF NOT EXISTS remote_agent_item_asks (
   closed_via TEXT,
   closed_by_declared TEXT,
   closed_by_user_id TEXT,
+  closed_by_proof TEXT,
   closed_from_run_id TEXT,
   closed_from_node_path TEXT,
   replaced_by_run_id TEXT
@@ -1302,6 +1308,7 @@ CREATE TABLE IF NOT EXISTS remote_agent_attention_claims (
   ref TEXT PRIMARY KEY,
   by_declared TEXT,
   by_user_id TEXT,
+  by_proof TEXT,
   lease_ends_at TIMESTAMP WITH TIME ZONE NOT NULL
 );
 
@@ -1382,6 +1389,18 @@ ALTER TABLE remote_agent_state_revisions ADD COLUMN IF NOT EXISTS lease_taken_at
 -- none. A `context: same` node does not continue a session from another model. Rows
 -- written before the column existed read as NULL.
 ALTER TABLE remote_agent_workflow_node_sessions ADD COLUMN IF NOT EXISTS model TEXT;
+
+-- How a recorded answerer's name was established, beside the name: 'token' when an operator
+-- token named it, 'declared' when `--as` or the install operator did. NULL when the row does
+-- not say: a row written before the column existed, or a user answerer, whom Archon resolved
+-- itself. Beside the name rather than in it, so a binary that reads only the name is unaffected.
+ALTER TABLE remote_agent_item_rulings ADD COLUMN IF NOT EXISTS by_proof TEXT;
+ALTER TABLE remote_agent_item_ends ADD COLUMN IF NOT EXISTS by_proof TEXT;
+ALTER TABLE remote_agent_item_links ADD COLUMN IF NOT EXISTS by_proof TEXT;
+ALTER TABLE remote_agent_item_links ADD COLUMN IF NOT EXISTS ended_by_proof TEXT;
+ALTER TABLE remote_agent_item_run_configs ADD COLUMN IF NOT EXISTS by_proof TEXT;
+ALTER TABLE remote_agent_item_asks ADD COLUMN IF NOT EXISTS closed_by_proof TEXT;
+ALTER TABLE remote_agent_attention_claims ADD COLUMN IF NOT EXISTS by_proof TEXT;
 
 -- ============================================================================
 -- Indexes and column comments

@@ -1,6 +1,7 @@
 import type { Context } from 'hono';
 import type { Conversation, RunActor, StartActor, User } from '@archon/core';
 import * as conversationDb from '@archon/core/db/conversations';
+import { operatorDeclarations } from '@archon/core/operations/operator-declarations';
 import { OPERATOR_TOKEN_PREFIX, operatorTokenName } from '@archon/core/db/operator-tokens';
 import {
   isConversationVisible,
@@ -182,8 +183,7 @@ const BEARER_NAME = {
   oauth: 'OAuth access token',
 } as const satisfies Record<BearerKind, string>;
 const BEARER_REFUSED: Record<BearerKind, string> = {
-  operator:
-    'This operator token is unknown or revoked. An admin creates one with operatorTokenCreate (on the CLI: `archon operator-token create --name <name>`).',
+  operator: `This operator token is unknown or revoked. An admin creates one with operatorTokenCreate (on the CLI: \`archon ${operatorDeclarations.operatorTokenCreate.cli.command.join(' ')} --name <name>\`).`,
   oauth: `This OAuth access token is expired, revoked, for another resource, or lacks the ${MCP_OAUTH_SCOPES.join(' and ')} scopes; sign in again from your MCP client.`,
 };
 
@@ -210,14 +210,15 @@ export async function bearerRefusal(c: Context): Promise<Response | undefined> {
  */
 export async function resolveRunActor(c: Context): Promise<RunActor> {
   const bearer = await bearerOf(c);
-  if (bearer.kind === 'operator') return { kind: 'operator', declared: bearer.declared };
+  if (bearer.kind === 'operator')
+    return { kind: 'operator', declared: bearer.declared, proof: 'token' };
   if (bearer.kind === 'oauth') return { kind: 'user', userId: bearer.userId };
   if (bearer.kind === 'failed') return { kind: 'unresolved', error: bearer.error };
   if (bearer.kind === 'refused') return { kind: 'unidentified' };
   const lookup = await lookUpWebUser(c);
   if (lookup.kind === 'user') return { kind: 'user', userId: lookup.user.userId };
   if (lookup.kind === 'failed') return { kind: 'unresolved', error: lookup.error };
-  return { kind: installHasDistinctUsers() ? 'unidentified' : 'operator' };
+  return installHasDistinctUsers() ? { kind: 'unidentified' } : { kind: 'operator' };
 }
 
 /** The 503 of a route that needs the caller and could not look them up. */

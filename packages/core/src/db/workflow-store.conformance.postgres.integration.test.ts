@@ -403,9 +403,11 @@ describe.skipIf(!baseUrl)('scratch PostgreSQL', () => {
       interception.mockRestore();
       interception = undefined;
       let ended = false;
-      unlink = store.withdrawItemLink({ linkId, via: 'cli', by: null, fromRun: null }).then(() => {
-        ended = true;
-      });
+      unlink = store
+        .withdrawItemLink({ linkId, via: 'cli', by: null, byProof: null, fromRun: null })
+        .then(() => {
+          ended = true;
+        });
       let waiting = false;
       for (let attempt = 0; attempt < 200 && !waiting && !ended; attempt++) {
         const result = await db.query<{ waiting: boolean }>(

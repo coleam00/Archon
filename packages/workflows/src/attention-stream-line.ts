@@ -9,8 +9,9 @@ import { attentionDegradedBaseSchema } from './schemas/attention-degraded';
 import { nodeFailureKindSchema } from './schemas/node-execution';
 import { recordSurfaceSchema } from './schemas/record-surface';
 import {
-  attentionAnswererSchema,
+  attentionAnswererProofSchema,
   attentionAnsweringRunSchema,
+  storedAttentionAnswererSchema,
   terminalWorkflowRunStatusSchema,
   workflowRunStatusSchema,
 } from './schemas/workflow-run';
@@ -64,7 +65,9 @@ export const attentionStreamLineSchema = z.discriminatedUnion('type', [
       reason: z.literal('answered'),
       answeredVia: recordSurfaceSchema.nullable(),
       /** Who answered an attention wait, when the answer recorded it (`attentionAnswererSchema`). */
-      answeredBy: attentionAnswererSchema.nullable(),
+      answeredBy: storedAttentionAnswererSchema.nullable(),
+      /** How `answeredBy`'s name was established; null when the record does not say. */
+      answeredByProof: attentionAnswererProofSchema.nullable(),
       /** Null outside a run and for a gate. Reported by the run's environment, not verified. */
       answeredFromRun: attentionAnsweringRunSchema.nullable(),
       /** Null when the row had already moved past the answer when the stream read it. */

@@ -56,8 +56,7 @@ const TOKEN_ROUTES = new Set<string>([
   ...RUN_ATTENTION_PATHS,
 ]);
 
-const OPERATOR_TOKEN_HELP =
-  'a named operator token: Authorization: Bearer archon_op_… (an admin creates one with operatorTokenCreate; on the CLI: `archon operator-token create --name <name>`)';
+const OPERATOR_TOKEN_HELP = `a named operator token: Authorization: Bearer archon_op_… (an admin creates one with operatorTokenCreate; on the CLI: \`archon ${operatorDeclarations.operatorTokenCreate.cli.command.join(' ')} --name <name>\`)`;
 
 /** The /mcp 401: an OAuth challenge when the install offers discovery, else the bare Bearer. */
 function mcpUnauthorized(c: Context): Response {

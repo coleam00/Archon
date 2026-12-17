@@ -170,6 +170,7 @@ export function describeSqlRunFailureConformance(makeHarness: () => Promise<Harn
       reason: 'Not needed.',
       via: 'cli',
       by: { declared: 'maintainer' },
+      byProof: 'declared',
       fromRun: null,
     });
     expect(await failures(harness)).toEqual([]);
@@ -214,6 +215,7 @@ export function describeSqlRunFailureConformance(makeHarness: () => Promise<Harn
         reason: 'Not needed.',
         via: 'cli',
         by: { declared: 'maintainer' },
+        byProof: 'declared',
         fromRun: null,
       });
       const failedByRef = async () =>

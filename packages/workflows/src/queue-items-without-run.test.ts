@@ -372,6 +372,7 @@ describe('a refused start on an ended item', () => {
     at: '2026-12-14T11:00:00.000Z',
     via: 'cli',
     by: { declared: 'ops' },
+    byProof: 'declared',
     fromRun: null,
   };
   const step: ItemStart = {

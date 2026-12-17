@@ -15,7 +15,10 @@ import { ask, completeWithAsks, type Harness } from './item-asks.conformance';
 const A = { declared: 'a' };
 const B = { userId: 'user-b' };
 const MINUTE = 60_000;
-const act = (by: ClaimHolder) => ({ via: 'cli' as const, by, fromRun: null });
+// A declared name is recorded with its proof; a signed-in user carries none.
+const proofOf = (by: ClaimHolder) =>
+  by !== null && 'declared' in by ? ('declared' as const) : null;
+const act = (by: ClaimHolder) => ({ via: 'cli' as const, by, byProof: proofOf(by), fromRun: null });
 
 async function openAskId(harness: Harness): Promise<string> {
   const runId = await completeWithAsks(harness, [ask('Keep the flag?')]);
@@ -58,8 +61,8 @@ export function describeSqlAttentionClaimConformance(makeHarness: () => Promise<
       const { store } = harness;
       const ref = 'ask:raced';
       const raced = await Promise.all([
-        store.claimAttentionItem({ ref, by: A, leaseMs: MINUTE }),
-        store.claimAttentionItem({ ref, by: B, leaseMs: MINUTE }),
+        store.claimAttentionItem({ ref, by: A, byProof: proofOf(A), leaseMs: MINUTE }),
+        store.claimAttentionItem({ ref, by: B, byProof: proofOf(B), leaseMs: MINUTE }),
       ]);
       expect(raced.map(result => result.kind).sort()).toEqual(['claimed', 'held']);
       const won = raced.find(result => result.kind === 'claimed');
@@ -68,7 +71,12 @@ export function describeSqlAttentionClaimConformance(makeHarness: () => Promise<
       expect(raced.find(result => result.kind === 'held')?.claim).toEqual(won.claim);
       expect((await store.listAttentionClaims()).get(ref)).toEqual(won.claim);
 
-      const renewed = await store.claimAttentionItem({ ref, by: holder, leaseMs: 2 * MINUTE });
+      const renewed = await store.claimAttentionItem({
+        ref,
+        by: holder,
+        byProof: proofOf(holder),
+        leaseMs: 2 * MINUTE,
+      });
       expect(renewed).toMatchObject({ kind: 'claimed', renewed: true });
       expect(await store.releaseAttentionClaim({ ref, by: other })).toEqual({
         kind: 'held',
@@ -76,7 +84,9 @@ export function describeSqlAttentionClaimConformance(makeHarness: () => Promise<
       });
       expect(await store.releaseAttentionClaim({ ref, by: holder })).toEqual({ kind: 'released' });
       expect(await store.releaseAttentionClaim({ ref, by: holder })).toEqual({ kind: 'not_held' });
-      expect(await store.claimAttentionItem({ ref, by: other, leaseMs: MINUTE })).toMatchObject({
+      expect(
+        await store.claimAttentionItem({ ref, by: other, byProof: proofOf(other), leaseMs: MINUTE })
+      ).toMatchObject({
         kind: 'claimed',
         renewed: false,
       });
@@ -90,10 +100,12 @@ export function describeSqlAttentionClaimConformance(makeHarness: () => Promise<
     try {
       const { store } = harness;
       const ref = 'ask:lapsed';
-      await store.claimAttentionItem({ ref, by: A, leaseMs: 0 });
+      await store.claimAttentionItem({ ref, by: A, byProof: proofOf(A), leaseMs: 0 });
       expect((await store.listAttentionClaims()).has(ref)).toBe(false);
       expect(await store.releaseAttentionClaim({ ref, by: A })).toEqual({ kind: 'not_held' });
-      expect(await store.claimAttentionItem({ ref, by: B, leaseMs: MINUTE })).toMatchObject({
+      expect(
+        await store.claimAttentionItem({ ref, by: B, byProof: proofOf(B), leaseMs: MINUTE })
+      ).toMatchObject({
         kind: 'claimed',
         claim: { by: B },
         renewed: false,
@@ -111,6 +123,7 @@ export function describeSqlAttentionClaimConformance(makeHarness: () => Promise<
       const claimed = await store.claimAttentionItem({
         ref: askItemRef(askId),
         by: A,
+        byProof: proofOf(A),
         leaseMs: MINUTE,
       });
       const answer = { decision: 'keep', text: '' };
@@ -148,6 +161,7 @@ export function describeSqlAttentionClaimConformance(makeHarness: () => Promise<
       const claimed = await store.claimAttentionItem({
         ref: runItemRef(runId, 'decide-1'),
         by: A,
+        byProof: proofOf(A),
         leaseMs: MINUTE,
       });
       const write = {

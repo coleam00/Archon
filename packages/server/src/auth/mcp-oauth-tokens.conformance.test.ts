@@ -275,6 +275,9 @@ describe('an OAuth access token on /mcp', () => {
     const canonical = await users.findOrCreateUserByPlatformIdentity('web', String(person?.id));
     expect(userId).toBe(canonical.id);
     await users.setUserRole(userId, 'admin');
+    expect((await callTool(String(body.access_token), 'whoami')).content).toMatchObject({
+      role: 'admin',
+    });
     const listed = await callTool(String(body.access_token), 'operate_read', {
       name: 'operatorTokenList',
       input: {},
@@ -285,6 +288,7 @@ describe('an OAuth access token on /mcp', () => {
     const member = await tokensFor('member@example.test');
     const memberWho = await callTool(member.access, 'whoami');
     expect((memberWho.content as { by: { userId: string } }).by.userId).not.toBe(userId);
+    expect(memberWho.content).toMatchObject({ role: 'member' });
     const refused = await callTool(member.access, 'operate_read', {
       name: 'operatorTokenList',
       input: {},

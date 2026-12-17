@@ -9,6 +9,7 @@ const end = {
   at: '2026-12-15T10:00:00.000Z',
   via: 'cli' as const,
   by: { declared: 'ops' },
+  byProof: 'declared' as const,
   fromRun: null,
 };
 const item = { projectKey: 'acme/widgets', key: 'issue-1' };

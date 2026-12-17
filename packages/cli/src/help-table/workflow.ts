@@ -238,11 +238,11 @@ export const workflowHelp: HelpGroup = {
     ),
     operationEntry(
       'attentionClaim',
-      "Claim a pause or ask by its ref before working it: another operator's answer is refused\n(claim_held) until the lease ends (--minutes, default 15, at most 120) or you release it.\nClaiming again renews it; --as names who holds it"
+      "Claim an attention item by its ref before working it: another operator's answer is refused\n(claim_held) until the lease ends (--minutes, default 15, at most 120) or you release it.\nClaiming again renews it; --as names who holds it"
     ),
     operationEntry(
       'attentionRelease',
-      'Release your claim on a pause or ask by its ref, so another operator can claim it'
+      'Release your claim on an attention item by its ref, so another operator can claim it'
     ),
     operationEntry(
       'attentionLabel',

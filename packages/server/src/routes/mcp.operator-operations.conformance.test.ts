@@ -438,7 +438,7 @@ function mcpAttentionWalk(host: ConformanceHost): void {
     expect(waited).toMatchObject({
       ok: true,
       outcome: 'changed',
-      next: 'Call attention_wait again with after set to this cursor.',
+      next: 'Work the changed items, then call attention_wait again with after set to this cursor.',
     });
     expect((waited.open as string[]).includes(ref)).toBe(true);
 

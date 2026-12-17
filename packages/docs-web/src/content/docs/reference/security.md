@@ -201,7 +201,7 @@ Put install credentials such as `GH_TOKEN` in `~/.archon/.env`. Archon's own env
 
 ## Operator tokens
 
-An [operator token](/reference/api/#operator-tokens) (`archon operator-token create`) makes an
+An [operator token](/reference/api/#operator-tokens) (`archon operator token create`) makes an
 HTTP or MCP request the local operator under the token's name. It identifies the caller; it
 grants nothing beyond what the operator may already do. Treat it as a credential all the same:
 
@@ -215,7 +215,7 @@ grants nothing beyond what the operator may already do. Treat it as a credential
   the token names.
 - Archon stores only the SHA-256 hash of a token and never logs a token. The token is shown once,
   when it is created.
-- If a token leaks, revoke it with `archon operator-token revoke --id <id>`. Its next request is
+- If a token leaks, revoke it with `archon operator token revoke --id <id>`. Its next request is
   refused with 401.
 
 On an install without web login, anyone who reaches the server URL already acts as the operator;
@@ -319,6 +319,6 @@ A caller who may not is refused with `not_permitted` and nothing is written (for
 | `credentialUse` | `archon credential use` | `POST /api/credential/use` | Admin only |
 | `credentialList` | `archon credential list` | `GET /api/credential/list` | Anyone who reaches the install |
 | `operatorWhoami` | `archon operator whoami` | `GET /api/operator/whoami` | Anyone who reaches the install |
-| `operatorTokenCreate` | `archon operator-token create` | `POST /api/operator-token/create` | Admin only |
-| `operatorTokenList` | `archon operator-token list` | `GET /api/operator-token/list` | Admin only |
-| `operatorTokenRevoke` | `archon operator-token revoke` | `POST /api/operator-token/revoke` | Admin only |
+| `operatorTokenCreate` | `archon operator token create` | `POST /api/operator-token/create` | Admin only |
+| `operatorTokenList` | `archon operator token list` | `GET /api/operator-token/list` | Admin only |
+| `operatorTokenRevoke` | `archon operator token revoke` | `POST /api/operator-token/revoke` | Admin only |
