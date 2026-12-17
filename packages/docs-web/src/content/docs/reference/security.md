@@ -211,7 +211,8 @@ grants nothing beyond what the operator may already do. Treat it as a credential
   other tokens. Conversation, message and credential routes still need a signed-in user.
 - Only the operator or an admin creates, lists or revokes tokens, and never through chat or MCP,
   whose tool results go to the model.
-- `/mcp` takes nothing but a token: every MCP call acts as the operator the token names.
+- `/mcp` takes nothing but a token: an MCP call with an operator token acts as the operator
+  the token names.
 - Archon stores only the SHA-256 hash of a token and never logs a token. The token is shown once,
   when it is created.
 - If a token leaks, revoke it with `archon operator-token revoke --id <id>`. Its next request is
@@ -219,6 +220,21 @@ grants nothing beyond what the operator may already do. Treat it as a credential
 
 On an install without web login, anyone who reaches the server URL already acts as the operator;
 a token only adds a name to what they write.
+
+## MCP OAuth access tokens
+
+A hosted MCP client that signs in through
+[OAuth](/guides/mcp-connector/#oauth-sign-in-for-hosted-clients-in-progress) gets an access token
+(`archon_at_…`) that acts on `/mcp` as the person who signed in and allowed it, with that
+person's user id and role, never as the operator:
+
+- It is valid only for `<ARCHON_PUBLIC_URL>/mcp`, and only with both `operator:read` and
+  `operator:write`; a token for another resource or with fewer scopes is refused with 401.
+- It is no identity on `/api`: there the request is its session or proxy header, or nobody.
+- Archon stores access and refresh tokens only as hashes and never logs them. The client gets
+  them once, from the token endpoint.
+- Each refresh issues a new refresh token, and a used one is refused. Signing out of the web
+  console ends the access token at once.
 
 ## Who can act on a run
 

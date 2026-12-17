@@ -32,9 +32,8 @@ const ARCHON_GUARDED = [
   '/mcp',
   '/mcp/*',
   '/.well-known/oauth-protected-resource/mcp',
-  '/.well-known/oauth-authorization-server',
+  '/.well-known/oauth-authorization-server/api/auth',
   '/api/auth/oauth2/*',
-  '/api/auth/jwks',
 ];
 
 function isObject(value: unknown): value is Record<string, unknown> {

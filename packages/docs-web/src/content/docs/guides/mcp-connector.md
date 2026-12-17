@@ -68,9 +68,12 @@ ChatGPT shows no more.
 
 ## Create a token
 
-Every MCP call acts as the operator a named [operator token](/reference/api/#operator-tokens)
-names, and every write it makes records that name. A request without a valid token is refused
-with 401, as is one with a revoked token. Create one per operator on the machine, or over HTTP:
+An MCP call acts as whoever its bearer token names: the operator a named
+[operator token](/reference/api/#operator-tokens) names, or the person who signed in through
+[OAuth](#oauth-sign-in-for-hosted-clients-in-progress). Every write it makes records that
+operator's name or that person's user id. A request without a valid token is refused with 401,
+as is one with a revoked token. Create an operator token per operator on the machine, or over
+HTTP:
 
 ```bash
 archon operator-token create --name factory-agent
@@ -83,14 +86,27 @@ stay in a model's transcript. Revoke a leaked token with
 ### OAuth sign-in for hosted clients (in progress)
 
 A hosted client that cannot send a custom header (ChatGPT, claude.ai) signs in with OAuth
-instead. That sign-in is arriving in parts; today only discovery is served. On an install with
+instead, and then acts as the person who signed in. On an install with
 [web login](/reference/configuration/#web-ui-login-better-auth-optional) and an `ARCHON_PUBLIC_URL` at the root of its host, an
 unauthenticated call to `/mcp` gets a 401 whose `WWW-Authenticate` names
-`/.well-known/oauth-protected-resource/mcp`, and that document points the client to
-`/.well-known/oauth-authorization-server`. The issuer is the public URL and the resource is
-`<public URL>/mcp`. No client can register yet, so sign-in cannot complete. Without web login,
-or with a public URL that carries a path, these documents are not served, the 401 asks for an
-operator token, and the server logs `mcp_oauth.unavailable` with the reason at startup.
+`/.well-known/oauth-protected-resource/mcp`. That document names the authorization server
+`<public URL>/api/auth`, whose metadata is at `/.well-known/oauth-authorization-server/api/auth`
+(RFC 8414). The resource is `<public URL>/mcp`.
+
+The client sends the person to Archon's login page, then to a consent page that names the
+client and says what it may do. Once they allow it, the client gets an access token
+(`archon_at_…`) and a refresh token (`archon_rt_…`). Archon stores both only as hashes, and
+they are valid only for `<public URL>/mcp`. A call with the access token acts as that person,
+with their role, and `whoami` answers their user id. The token must carry both `operator:read`
+and `operator:write`; a token with fewer scopes is refused until per-operation scopes arrive.
+Every refresh issues a new refresh token, and the old one is refused. Signing out of the web
+console ends the access token; the client's refresh token gets it a new one. An OAuth token is
+accepted only on `/mcp`, never on `/api`.
+
+Sign-in is still arriving in parts: no client can register yet, so a hosted client cannot
+complete it until client registration lands. Without web login, or with a public URL that
+carries a path, none of this is served, the 401 asks for an operator token, and the server logs
+`mcp_oauth.unavailable` with the reason at startup.
 
 A claim's holder answers under the name it claimed with, so give each operator its own token.
 A claude.ai connector on a Team or Enterprise plan is the exception: everyone in the

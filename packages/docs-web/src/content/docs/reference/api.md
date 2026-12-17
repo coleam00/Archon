@@ -1050,7 +1050,8 @@ Authorization: Bearer archon_op_…
 The request then acts as the operator, and every write it makes (an item end, a ruling, a link,
 an answer) records the token's name as `by: { declared: "<name>" }`, as `--as <name>` does on
 the CLI. No body takes an `as` of its own. An `Authorization` value that is not an operator
-token is not read, so a proxy's own credential can sit beside it on another header.
+token is not read on `/api` (an [OAuth access token](#mcp) counts only on `/mcp`), so a proxy's
+own credential can sit beside it on another header.
 
 | Method | Path | Description |
 |--------|------|-------------|
@@ -1086,9 +1087,16 @@ conversations, messages and credentials, answers 401 to a token: sign in for tho
 | POST | `/mcp` | The MCP server (Streamable HTTP, protocol revision 2026-07-28, stateless, with a fallback for clients that send `initialize`): the `attention_*` tools, `whoami`, `operate_read`, `operate_write` and the `archon-attention` skill |
 | GET | `/mcp/skills/archon-attention.tar.gz` | The `archon-attention` skill as a gzipped tar of the `archon-attention/` folder, the same files `/mcp` serves, for [clients that load skills from files](/guides/attention-skill-files/) |
 
-`/mcp` and the archive take only an operator token, on every install: a request without one, including a
-signed-in or proxy-identified user's, is refused with **401** and `WWW-Authenticate: Bearer`.
-An unknown or revoked token gets `WWW-Authenticate: Bearer error="invalid_token"`.
+`/mcp` and the archive take an operator token, on every install, or an OAuth access token
+(`Authorization: Bearer archon_at_…`) on an install that offers
+[OAuth sign-in](/guides/mcp-connector/#oauth-sign-in-for-hosted-clients-in-progress). An OAuth
+token acts as the person who signed in and granted it, with their role; it must be for
+`<ARCHON_PUBLIC_URL>/mcp` and carry both `operator:read` and `operator:write`. A request without
+a token, including a signed-in or proxy-identified user's, is refused with **401**: with OAuth
+sign-in on, its `WWW-Authenticate` names the protected-resource metadata
+(`resource_metadata`) and the `operator:read` scope; otherwise it is `Bearer`. An unknown,
+revoked or expired token, or an OAuth token for another resource or with fewer scopes, gets
+`WWW-Authenticate: Bearer error="invalid_token"`.
 `operate_read` runs every operator operation that changes nothing, and `operate_write` every
 other one, except `operatorTokenCreate` and the operations with a tool of their own (the
 attention tools and `whoami`). `attention_wait` waits at most 30 seconds, its default. Neither

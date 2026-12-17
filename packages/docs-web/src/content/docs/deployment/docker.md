@@ -188,7 +188,7 @@ A Web UI on a public domain needs a login. Choose one of these:
 - **Caddy basic auth:** the browser's own login prompt, with no extra container.
 - **Form login sidecar:** a styled login page and a session cookie, served by the `auth-service` container.
 
-Use one Caddy option at a time, not both. Caddy always leaves `/webhooks/*`, `/api/health`, `/mcp` and the MCP OAuth paths open: webhooks verify their own signatures, `/mcp` takes only Archon's own [operator token](/deployment/public-url/#do-not-put-an-oauth-proxy-in-front-of-mcp), and a hosted MCP client discovers and signs in through `/.well-known/oauth-protected-resource/mcp`, `/.well-known/oauth-authorization-server`, `/api/auth/oauth2/*` and `/api/auth/jwks`. A proxy login in front of any of them would block the client.
+Use one Caddy option at a time, not both. Caddy always leaves `/webhooks/*`, `/api/health`, `/mcp` and the MCP OAuth paths open: webhooks verify their own signatures, `/mcp` takes only Archon's own [operator token or OAuth access token](/deployment/public-url/#do-not-put-an-oauth-proxy-in-front-of-mcp), and a hosted MCP client discovers and signs in through `/.well-known/oauth-protected-resource/mcp`, `/.well-known/oauth-authorization-server/api/auth` and `/api/auth/oauth2/*`. A proxy login in front of any of them would block the client.
 
 A Caddy login protects only requests that pass through Caddy. The base Compose file publishes the app port on every interface, so before you start the stack with either Caddy option, replace that mapping with the loopback-only one in [Upstream and route contract](/deployment/reverse-proxy/#upstream-and-route-contract). Otherwise clients can reach the app port directly and skip the login.
 

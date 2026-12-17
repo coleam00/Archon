@@ -461,8 +461,11 @@ The tables defined in `migrations/000_combined.sql` are prefixed with `remote_ag
   - **PostgreSQL only.** Always created on Postgres via the idempotent schema apply, but populated only when web auth is enabled (`DATABASE_URL` + `BETTER_AUTH_SECRET`)
   - Owned and shaped by Better Auth (text ids, camelCase columns); Archon never queries them directly — a session maps to the canonical `users` row via `user_identities('web', <betterAuthUserId>)`
 
-- **`remote_agent_auth_jwks` / `remote_agent_auth_oauth_client` / `remote_agent_auth_oauth_resource` / `remote_agent_auth_oauth_client_resource` / `remote_agent_auth_oauth_access_token` / `remote_agent_auth_oauth_refresh_token` / `remote_agent_auth_oauth_consent` / `remote_agent_auth_oauth_client_assertion`** - Better Auth JWT signing keys and OAuth-provider records for MCP OAuth sign-in
+- **`remote_agent_auth_oauth_client` / `remote_agent_auth_oauth_resource` / `remote_agent_auth_oauth_client_resource` / `remote_agent_auth_oauth_access_token` / `remote_agent_auth_oauth_refresh_token` / `remote_agent_auth_oauth_consent` / `remote_agent_auth_oauth_client_assertion`** - Better Auth OAuth-provider records for MCP OAuth sign-in
   - **PostgreSQL only**, same treatment as the web-login tables. Populated only when `/mcp` offers OAuth (web login plus an `ARCHON_PUBLIC_URL` at the root of its host)
+  - Access and refresh tokens are opaque and stored only as hashes, with the resource and scopes they were granted for; the issued values (`archon_at_…`, `archon_rt_…`) are never stored
+
+- **`remote_agent_auth_jwks`** - Better Auth JWT signing keys, written by no current build: MCP OAuth tokens are opaque, so no keys are made. The table stays, empty or with keys an earlier build wrote, because schema changes are additive-only
 
 ## Schema initialization and upgrades
 

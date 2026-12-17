@@ -45,6 +45,7 @@ mock.module('../auth', () => ({
   isApiGateEnabled: () => apiGateEnabled,
   installHasDistinctUsers: () => ownershipEnforced,
   getMcpOAuth: () => ({ kind: 'off', reason: 'no_web_login' }),
+  verifyMcpAccessToken: async () => null,
 }));
 
 // `X-Archon-User: alice` resolves to `user-alice`. `usersDown` simulates the

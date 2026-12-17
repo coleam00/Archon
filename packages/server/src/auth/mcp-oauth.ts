@@ -1,48 +1,52 @@
 /**
  * Whether `/mcp` offers OAuth sign-in to hosted MCP clients, and with what issuer, resource
  * and scopes. Better Auth's `mcp()` plugin (which wraps `@better-auth/oauth-provider`) serves
- * the discovery documents and formats the challenge; this module only decides when it is on
- * and fixes the identifiers it publishes, so `buildAuth`, the `/mcp` gate and the well-known
- * mounts all read one answer.
+ * the discovery documents, the authorization and token endpoints, and formats the challenge;
+ * this module only decides when it is on and fixes the identifiers it publishes, so
+ * `buildAuth`, the `/mcp` gate, the bearer lookup and the well-known mounts all read one answer.
  *
  * What Better Auth 1.7 covers of the MCP 2026-07-28 authorization profile, and what the later
  * parts of issue 7934 owe:
  * - Protected-resource metadata (RFC 9728): `mcp()`. Covered.
  * - Authorization-server metadata (RFC 8414), PKCE S256, `iss` response parameter:
- *   `oauthProvider`. Covered.
+ *   `oauthProvider`. Covered. The issuer is `<public URL>/api/auth`, Better Auth's base, because
+ *   tokens are opaque (`disableJwtPlugin`); RFC 8414 path insertion puts its document at
+ *   `/.well-known/oauth-authorization-server/api/auth`.
  * - CIMD: `@better-auth/cimd` with `metadataProfile: 'mcp-2026-07-28'`. Its fetch transport is
  *   app-supplied, so redirect, private-address and size limits are owed by 7943.
  * - DCR: `/oauth2/register` behind `allowDynamicClientRegistration` (off here). Only client
  *   *secret* expiry exists; client expiry is owed by 7943.
- * - Hashed tokens: opaque tokens are stored hashed, but with `jwt()` on, access tokens bound to
- *   the resource are signed JWTs that are not stored. 7942 decides; `disableJwtPlugin` would
- *   move the issuer to `<origin>/api/auth`, so it is not an option.
- * - Refresh rotation: the provider rotates, but issues a refresh token only to a grant
- *   holding `offline_access`, so `refresh_token` is not advertised yet. 7942 adds the grant
- *   and `offline_access`, and sets `refreshTokenReuseInterval: 0` (`mcp()` allows 30 s of
- *   reuse by default) so reuse fails.
+ * - Tokens: access and refresh tokens are opaque, stored only as hashes with their resource and
+ *   scopes, and returned with the `archon_at_` / `archon_rt_` prefixes (`MCP_OAUTH_TOKEN_PREFIX`),
+ *   so a revoked grant stops on its next request. An access token records the web session it was
+ *   granted from, and the provider treats it as inactive once that session ends; the refresh
+ *   token (granted with `offline_access`) mints a new one.
+ * - Refresh rotation: every refresh issues a new refresh token, and with
+ *   `refreshTokenReuseInterval: 0` (`mcp()` allows 30 s by default) reusing an old one fails.
  * - Revocation: `/oauth2/revoke` (RFC 7009). Covered. Grant listing as operator operations is
  *   owed by 7940.
- * - Token verification on `/mcp`: `requireMcpAuth` defaults issuer and resource to the auth
- *   base URL, so 7942 passes both from here.
+ * - Token verification on `/mcp`: the bearer lookup (`routes/api-request-auth.ts`) asks the
+ *   provider's own validator (`verifyMcpAccessToken` in ./instance), then checks the audience
+ *   and the scopes. `requireMcpAuth` verifies JWTs only, so it is not used.
  * - Scope step-up: the 403 `insufficient_scope` challenge is covered;
  *   `_meta["mcp/www_authenticate"]` is owed by 7944.
  *
  * What the two documents advertise, exactly (mcp-oauth.conformance.test.ts pins the keys):
- * - Protected resource: `resource`, `authorization_servers`, `bearer_methods_supported`
- *   (header), `scopes_supported` (operator:read, operator:write).
- * - Authorization server: `issuer`; `authorization_endpoint`, `token_endpoint`, `jwks_uri`,
- *   `introspection_endpoint` and `revocation_endpoint` under `<public URL>/api/auth`, whatever
- *   host or scheme the request named (`forMcpOAuth`);
- *   `scopes_supported`; `response_types_supported` (code); `response_modes_supported` (query);
- *   `grant_types_supported` (authorization_code); `token_endpoint_auth_methods_supported`
- *   (none, private_key_jwt); the introspection and revocation auth methods and every
- *   `*_auth_signing_alg_values_supported` as the provider sets them;
- *   `code_challenge_methods_supported` (S256); `authorization_response_iss_parameter_supported`.
- * - Withheld: the provider always adds DPoP (`dpop_signing_alg_values_supported`) and, with
- *   `jwt()` on, back-channel logout. Archon neither configures nor tests either, and the
- *   provider has no option to leave them out, so `MCP_OAUTH_WITHHELD_METADATA` strips them
- *   from both documents. A later part that tests one removes it from that list.
+ * - Protected resource: `resource`, `authorization_servers` (the issuer),
+ *   `bearer_methods_supported` (header), `scopes_supported` (operator:read, operator:write).
+ * - Authorization server: `issuer`; `authorization_endpoint`, `token_endpoint`,
+ *   `introspection_endpoint` and `revocation_endpoint` under the issuer, whatever host or scheme
+ *   the request named (`forMcpOAuth`); `scopes_supported` (the two operator scopes and
+ *   `offline_access`); `response_types_supported` (code); `response_modes_supported` (query);
+ *   `grant_types_supported` (authorization_code, refresh_token);
+ *   `token_endpoint_auth_methods_supported` (none, private_key_jwt); the introspection and
+ *   revocation auth methods and every `*_auth_signing_alg_values_supported` as the provider sets
+ *   them; `code_challenge_methods_supported` (S256); `authorization_response_iss_parameter_supported`.
+ * - Withheld: the provider always adds DPoP (`dpop_signing_alg_values_supported`) and
+ *   back-channel logout, which it advertises even with `disableJwtPlugin`, where it cannot sign a
+ *   logout token. Archon neither configures nor tests either, and the provider has no option to
+ *   leave them out, so `MCP_OAUTH_WITHHELD_METADATA` strips them from both documents. A later
+ *   part that tests one removes it from that list.
  */
 import { createResourceServerChallenge } from '@better-auth/oauth-provider';
 import { APIError } from 'better-auth/api';
@@ -53,6 +57,14 @@ import { isWebAuthEnabled } from './config';
 export const MCP_OAUTH_SCOPES = ['operator:read', 'operator:write'] as const;
 /** The scope an unauthenticated `/mcp` call is challenged for. */
 export const MCP_BASELINE_SCOPE = 'operator:read';
+/**
+ * What the issued tokens start with, so an OAuth token reads differently from an operator token
+ * (`archon_op_`) and the bearer lookup knows which store to ask. The prefix is not stored.
+ */
+export const MCP_OAUTH_TOKEN_PREFIX = {
+  opaqueAccessToken: 'archon_at_',
+  refreshToken: 'archon_rt_',
+};
 
 export type McpOAuthOn = { kind: 'on'; issuer: string; resource: string };
 export type McpOAuthOffReason = 'no_web_login' | 'no_public_url' | 'public_url_has_path';
@@ -70,8 +82,8 @@ export const MCP_OAUTH_OFF_HINTS: Record<McpOAuthOffReason, string> = {
 
 /**
  * OAuth needs web login (Better Auth is the provider) and `ARCHON_PUBLIC_URL` at the root of
- * its host: the issuer is the public base URL and the resource is `<base>/mcp`. Throws what
- * `publicUrl` throws; boot has already refused such a value.
+ * its host: the issuer is Better Auth's base under it, `<base>/api/auth`, and the resource is
+ * `<base>/mcp`. Throws what `publicUrl` throws; boot has already refused such a value.
  */
 export function resolveMcpOAuth(env: NodeJS.ProcessEnv = process.env): McpOAuth {
   if (!isWebAuthEnabled(env)) return { kind: 'off', reason: 'no_web_login' };
@@ -81,24 +93,25 @@ export function resolveMcpOAuth(env: NodeJS.ProcessEnv = process.env): McpOAuth 
   // (`<origin>/api/auth/oauth2/...`) and the RFC 8414 / 9728 well-known URLs at the origin
   // root would not reach this server. Advertising them would promise what it cannot honour.
   if (url.base !== url.origin) return { kind: 'off', reason: 'public_url_has_path' };
-  return { kind: 'on', issuer: url.base, resource: `${url.base}/mcp` };
+  return { kind: 'on', issuer: `${url.base}/api/auth`, resource: `${url.base}/mcp` };
 }
 
-/** The OAuth provider's paths under Better Auth's `/api/auth`: its endpoints and `jwt()`'s JWKS. */
-const OAUTH_PROVIDER_PATHS = /^\/api\/auth\/(?:oauth2\/|jwks$)/;
+/** The OAuth provider's paths under Better Auth's `/api/auth`: its endpoints and its document. */
+const OAUTH_PROVIDER_PATHS = /^\/api\/auth\/(?:oauth2\/|\.well-known\/oauth-)/;
 
 /**
  * `request` as Better Auth must see it: an OAuth-provider request (the discovery documents,
- * `/api/auth/oauth2/*`, `/api/auth/jwks`) is moved onto the public origin, any other request
- * is returned as it came. Better Auth derives every endpoint URL, `jwks_uri` and the base its
- * handlers check against from the request, because web login leaves its baseURL unset so a
- * browser on localhost still signs in. Without this, a TLS proxy forwarding plain http, or a
- * client-chosen Host, would put addresses beside the public issuer that do not reach it.
+ * `/api/auth/oauth2/*`) is moved onto the public origin, any other request is returned as it
+ * came. Better Auth derives the issuer, every endpoint URL and the base its handlers check
+ * against from the request, because web login leaves its baseURL unset so a browser on
+ * localhost still signs in. Without this, a TLS proxy forwarding plain http, or a client-chosen
+ * Host, would put an issuer and addresses on the wire that do not reach this server.
  */
 export function forMcpOAuth(request: Request, oauth: McpOAuth, path: string): Request {
   if (oauth.kind === 'off') return request;
   if (!path.startsWith('/.well-known/oauth-') && !OAUTH_PROVIDER_PATHS.test(path)) return request;
   const url = new URL(request.url);
+  // An absolute path keeps only the issuer's origin, which resolveMcpOAuth makes the public one.
   return new Request(new URL(url.pathname + url.search, oauth.issuer).href, request);
 }
 

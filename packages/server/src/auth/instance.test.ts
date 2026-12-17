@@ -15,7 +15,6 @@ interface AuthOptions {
   account: { modelName: string };
   verification: { modelName: string };
   plugins?: FakePlugin[];
-  disabledPaths?: string[];
   databaseHooks: {
     user: {
       create: {
@@ -25,10 +24,10 @@ interface AuthOptions {
   };
 }
 
-/** A plugin constructor's options, tagged with which constructor made it. */
+/** A plugin: the mocked `mcp()`'s options, or Archon's own token check. */
 interface FakePlugin {
-  id: 'jwt' | 'mcp';
-  options: Record<string, unknown>;
+  id: string;
+  options?: Record<string, unknown>;
 }
 
 interface FakeAuth {
@@ -66,7 +65,6 @@ class FakeAPIError extends Error {
 // specifier deadlocks on these, whose modules import one another.
 const realBetterAuth = await import('better-auth');
 const realBetterAuthApi = await import('better-auth/api');
-const realJwt = await import('better-auth/plugins/jwt');
 const realMcp = await import('@better-auth/mcp');
 
 mock.module('better-auth', () => ({
@@ -80,10 +78,6 @@ mock.module('better-auth', () => ({
 mock.module('better-auth/api', () => ({
   ...realBetterAuthApi,
   APIError: FakeAPIError,
-}));
-mock.module('better-auth/plugins/jwt', () => ({
-  ...realJwt,
-  jwt: (options: Record<string, unknown>): FakePlugin => ({ id: 'jwt', options }),
 }));
 mock.module('@better-auth/mcp', () => ({
   ...realMcp,
@@ -210,27 +204,30 @@ describe('signup hook', (): void => {
 describe('MCP OAuth plugins', (): void => {
   test('are absent, and OAuth is off, without a public URL at the root of its host', (): void => {
     getAuth(enabledEnv({ ARCHON_PUBLIC_URL: 'https://archon.example.test/tools/archon' }));
-    expect(capturedOptions?.plugins).toBeUndefined();
+    expect(capturedOptions?.plugins).toEqual([]);
     expect(getMcpOAuth()).toEqual({ kind: 'off', reason: 'public_url_has_path' });
   });
 
-  test('carry the public URL as issuer and <public>/mcp as resource, with client creation closed', (): void => {
+  test('issue opaque hashed tokens for <public>/mcp under the issuer <public>/api/auth, with client creation closed', (): void => {
     getAuth(enabledEnv({ ARCHON_PUBLIC_URL: 'https://archon.example.test' }));
     const plugins = capturedOptions?.plugins ?? [];
-    const jwt = plugins.find(p => p.id === 'jwt');
+    expect(plugins.map(p => p.id)).toEqual(['mcp', 'archon-mcp-access-token']);
     const mcp = plugins.find(p => p.id === 'mcp');
-    expect(jwt?.options).toMatchObject({ jwt: { issuer: 'https://archon.example.test' } });
     expect(mcp?.options).toMatchObject({
       resource: 'https://archon.example.test/mcp',
-      scopes: ['operator:read', 'operator:write'],
+      scopes: ['operator:read', 'operator:write', 'offline_access'],
+      disableJwtPlugin: true,
+      storeTokens: 'hashed',
+      prefix: { opaqueAccessToken: 'archon_at_', refreshToken: 'archon_rt_' },
+      grantTypes: ['authorization_code', 'refresh_token'],
+      refreshTokenReuseInterval: 0,
     });
-    const clientPrivileges = mcp?.options.clientPrivileges as () => boolean;
+    const clientPrivileges = mcp?.options?.clientPrivileges as () => boolean;
     expect(clientPrivileges()).toBe(false);
     expect(mcp?.options).not.toHaveProperty('allowDynamicClientRegistration');
-    expect(capturedOptions?.disabledPaths).toEqual(['/token']);
     expect(getMcpOAuth()).toEqual({
       kind: 'on',
-      issuer: 'https://archon.example.test',
+      issuer: 'https://archon.example.test/api/auth',
       resource: 'https://archon.example.test/mcp',
     });
   });

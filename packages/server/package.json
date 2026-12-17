@@ -33,6 +33,7 @@
     "zod": "^4.4.3"
   },
   "devDependencies": {
+    "@modelcontextprotocol/client": "2.5.0",
     "@types/node": "^22.0.0",
     "@types/pg": "^8.11.0",
     "@types/web-push": "^3.6.4"
@@ -175,6 +176,9 @@
     ],
     [
       "src/auth/mcp-oauth.conformance.test.ts"
+    ],
+    [
+      "src/auth/mcp-oauth-tokens.conformance.test.ts"
     ],
     [
       "src/routes/api.auth.test.ts"
