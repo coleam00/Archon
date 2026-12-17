@@ -774,12 +774,12 @@ function undrainedStartLines(item: ItemOf<'undrained_start'>): string[] {
   ];
 }
 
-/** A host whose last drain failed: since when, why, what waits on it, and the drain to run now. */
+/** A host whose last drain failed: since when, why (and what fixes it), what waits, and the drain to run after. */
 function drainFailedLines({ host, starts, drainWith }: ItemOf<'drain_failed'>): string[] {
   const waits = starts.length === 1 ? '1 start waits' : `${String(starts.length)} starts wait`;
   return [
     `the drain of host ${host.hostId} has failed since ${host.failedAt}: ${host.cause}`,
-    `${waits} on it for the next drain or wake pass; drain it now: ${drainWith}`,
+    `${waits} on it for the next drain or wake pass; once what the cause names is fixed, drain it again: ${drainWith}`,
   ];
 }
 

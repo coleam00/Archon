@@ -85,6 +85,7 @@ import { startRunLiveOwner, type RunLiveOwner } from '../services/run-live-owner
 import { handOffAdmitted, type StartedExecutor } from './start-executor';
 import { leaveForInstalledEngine } from './installed-engine-preparation';
 import { recordHostDrain } from './host-drain-record';
+import { withdrawCommand } from '@archon/workflows/trigger-commands';
 import { releaseQueuedLaunchSource } from './queued-launch-source';
 import { bindingSource, type BindingSource, type StartFiles } from './trigger-files';
 import { getTriggersPath, readStartFiles, type RebuiltStart } from './run-ended';
@@ -773,9 +774,11 @@ function queuedDrainResources(
     if (!('error' in request)) continue;
     failures.push({
       receiptId: request.receiptId,
-      error: new Error(`Queued request '${request.id}' is invalid`, {
-        cause: request.error,
-      }),
+      // It fails every drain of its host until it leaves the queue, so the text names how.
+      error: new Error(
+        `Queued request '${request.id}' is invalid; withdraw it: ${withdrawCommand(request.id)}`,
+        { cause: request.error }
+      ),
     });
   }
   return [...new Set(queued.flatMap(request => ('error' in request ? [] : [request.resource])))];

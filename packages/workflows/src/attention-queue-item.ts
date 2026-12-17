@@ -451,8 +451,11 @@ const drainFailedItemSchema = z
     /**
      * A host whose last drain failed (`recordHostDrain`). `starts` are the starts waiting on
      * it, at least one: binding starts not yet prepared (what a run end on a replaced engine
-     * leaves) and queued requests. They wait for the next drain or wake pass, or for
-     * `drainWith`, which drains the host now. `pausedAt` is when the host started failing.
+     * leaves) and queued requests. They wait for the next drain or wake pass. `cause` is the
+     * failure as the drain reported it; one that fails every drain until a start is acted on
+     * names that action (a queued request whose launch does not read names its withdrawal).
+     * `drainWith` drains the host again once the cause is fixed. `pausedAt` is when the host
+     * started failing.
      */
     host: z.object({ hostId: z.string(), cause: z.string(), failedAt: z.string().datetime() }),
     starts: z.array(drainFailedStartSchema).min(1),
@@ -461,7 +464,7 @@ const drainFailedItemSchema = z
   .meta({
     id: 'AttentionQueueDrainFailedItem',
     description:
-      'A host whose last drain failed while starts wait on it, shown in every scope. Unlike `undrained_start`, this host is drained: its starts wait for the next drain, or for the operator to drain the host now (on the CLI: `archon trigger drain --host`). It takes no answer and closes once a drain of the host does not fail or nothing waits there. Nothing marks a start failed for it.',
+      'A host whose last drain failed while starts wait on it, shown in every scope. Unlike `undrained_start`, this host is drained: its starts wait for the next drain. Its cause names the failure and, when it fails every drain until a start is acted on, that action (such as withdrawing a queued start whose launch does not read); once that is done, the operator drains the host again (on the CLI: `archon trigger drain --host`). It takes no answer and closes once a drain of the host does not fail or nothing waits there. Nothing marks a start failed for it.',
   });
 
 const usageLimitedStartItemSchema = z

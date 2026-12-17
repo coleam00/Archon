@@ -164,9 +164,15 @@ describe('a run end on a trigger host', () => {
     expect(await listed(fixture, 'drain_failed')).toEqual(failed);
     // A host is the install's, so a project's own list shows it too.
     expect(await listed(fixture, 'drain_failed', {}, ['--project', PROJECT])).toEqual(failed);
-    expect(
-      await fixture.cli(route.attention, ['workflow', 'attention', '--project', PROJECT])
-    ).toContain(drainWith);
+    // The cause names what clears it, since a drain alone would fail again the same way.
+    const scoped = await fixture.cli(route.attention, [
+      'workflow',
+      'attention',
+      '--project',
+      PROJECT,
+    ]);
+    expect(scoped).toContain(`withdraw it: archon trigger withdraw --request ${queued.id}`);
+    expect(scoped).toContain(drainWith);
 
     // Once its launch reads again, the drain attention names admits it and the item closes.
     setLaunch(queued.id, queued.launch);
