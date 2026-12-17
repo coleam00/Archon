@@ -671,6 +671,12 @@ export interface BackendPrepareRequest {
    * backends that do not isolate the filesystem.
    */
   artifactsMount?: string;
+  /**
+   * The run the environment is prepared for. The container backend records it on its
+   * tracking row, so a container whose removal failed names its run
+   * (`readContainerTeardownFailure`). Ignored by backends that create no row.
+   */
+  runId?: string;
 }
 
 /**

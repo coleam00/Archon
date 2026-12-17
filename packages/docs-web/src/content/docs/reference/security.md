@@ -272,6 +272,7 @@ A caller who may not is refused with `not_permitted` and nothing is written (for
 | `runResume` | `archon workflow resume` | `POST /api/run/resume` | The run's starter or an admin |
 | `runRestart` | `archon workflow restart` | `POST /api/run/restart` | The run's starter or an admin |
 | `runEndTurn` | `archon workflow end-turn` | `POST /api/run/end-turn` | The run's starter or an admin |
+| `runReleaseContainer` | `archon workflow release-container` | `POST /api/run/release-container` | The run's starter or an admin |
 | `nodeSessionReset` | `archon workflow reset-sessions` | `POST /api/node-session/reset` | Whoever may reach the conversation |
 | `runDeleteOld` | `archon workflow cleanup` | `POST /api/run/delete-old` | Admin only |
 | `runRemoveOrphanFiles` | `archon workflow cleanup` | `POST /api/run/remove-orphan-files` | Admin only |

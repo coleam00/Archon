@@ -276,6 +276,7 @@ export function describeSqlStartLimitConformance(makeHarness: () => Promise<Harn
         expect(readItemStopped(run?.metadata ?? {})?.limit).toEqual(stopped);
         const source = attentionQueueSource(store, {
           findLatestByCodebaseAndWorkingPath: async () => null,
+          listActive: async () => [],
         });
         const stops = async () =>
           (await listAttentionQueue(source)).filter(

@@ -42,6 +42,7 @@ export function itemDeps(harness: Harness, store: IWorkflowStore = harness.store
   return {
     queue: attentionQueueSource(store, {
       findLatestByCodebaseAndWorkingPath: async () => null,
+      listActive: async () => [],
     }),
     operations: {
       answerWorkflow: notUsed,
@@ -217,6 +218,7 @@ export function describeSqlItemAskConformance(makeHarness: () => Promise<Harness
       // their answers as before.
       const source = attentionQueueSource(harness.store, {
         findLatestByCodebaseAndWorkingPath: async () => null,
+        listActive: async () => [],
       });
       const itemId = (await harness.store.getWorkflowRun(runId))?.item_id ?? '';
       const before = {
@@ -257,6 +259,7 @@ export function describeSqlItemAskConformance(makeHarness: () => Promise<Harness
 
       const source = attentionQueueSource(harness.store, {
         findLatestByCodebaseAndWorkingPath: async () => null,
+        listActive: async () => [],
       });
       const before = await readItemOfRun(source, latest);
       const answersOf = (read: typeof before) =>

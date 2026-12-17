@@ -556,6 +556,12 @@ export function hasUnresolvedWriteback(metadata: Record<string, unknown> | undef
 }
 
 /**
+ * How long teardown waits before each retry of a failed removal: cleanup of an ended run's
+ * data, so a timer is safe. A daemon blip or a volume still in use usually clears in seconds.
+ */
+export const CONTAINER_TEARDOWN_RETRY_DELAYS_MS = [1_000, 4_000] as const;
+
+/**
  * Tear down a container run's container and volume when the run ends. The one decider of
  * teardown: the executor calls it before each terminal write of the run it executes
  * (`ending`), and on exit for a run another writer ended (`if-ended`). A preparation that
@@ -563,8 +569,11 @@ export function hasUnresolvedWriteback(metadata: Record<string, unknown> | undef
  *
  * It keeps the container when the run is paused (it continues in it), when its write-back
  * never resolved, or when the run cannot be read (fail closed). `if-ended` also keeps it
- * while the run is not terminal. A destroy failure is recorded on the run as a
- * `workflow_cleanup_warning`; it never throws, so the terminal write still happens.
+ * while the run is not terminal. A failed removal is retried with backoff; one that still
+ * fails is left recorded on the container's environment, which attention lists as
+ * `container_leaked` until `workflow release-container` or a cleanup removes it, and on the
+ * run as a `workflow_cleanup_warning`. It never throws, so the terminal write still happens
+ * and the run keeps its own outcome.
  */
 export async function releaseRunContainer(
   deps: Pick<WorkflowDeps, 'store'>,
@@ -587,30 +596,44 @@ export async function releaseRunContainer(
     );
     return;
   }
-  try {
-    await backend.destroy(envId);
-  } catch (err) {
-    getLog().error({ err, envId, workflowRunId: runId }, 'workflow.container_destroy_failed');
-    const warning =
-      `Could not remove the run's isolation container and volume: ${err instanceof Error ? err.message : String(err)}. ` +
-      'Remove them by hand: find it with `docker ps -a --filter label=diy.archon.managed=true`, ' +
-      'then `docker rm -f <name>` and `docker volume rm <name>-upper`.';
-    await deps.store
-      .createWorkflowEvent({
-        workflow_run_id: runId,
-        event_type: 'workflow_cleanup_warning',
-        step_name: 'container',
-        data: { warnings: [warning] },
-      })
-      .catch((persistError: unknown) => {
-        getLog().error(
-          { err: persistError, workflowRunId: runId },
-          'workflow.container_destroy_warning_persist_failed'
-        );
-      });
-    return;
+  for (const delayMs of [...CONTAINER_TEARDOWN_RETRY_DELAYS_MS, undefined]) {
+    try {
+      await backend.destroy(envId);
+      emitContainerLifecycleEvent(deps, runId, 'destroyed', 'container_destroyed');
+      return;
+    } catch (err) {
+      getLog().error({ err, envId, workflowRunId: runId }, 'workflow.container_destroy_failed');
+      if (delayMs === undefined) {
+        await recordTeardownWarning(deps, runId, err);
+        return;
+      }
+      await new Promise(resolve => setTimeout(resolve, delayMs));
+    }
   }
-  emitContainerLifecycleEvent(deps, runId, 'destroyed', 'container_destroyed');
+}
+
+/** The run's record of a removal that failed after its retries, which attention lists too. */
+async function recordTeardownWarning(
+  deps: Pick<WorkflowDeps, 'store'>,
+  runId: string,
+  err: unknown
+): Promise<void> {
+  const warning =
+    `Could not remove the run's isolation container and volume: ${err instanceof Error ? err.message : String(err)}. ` +
+    `Attention lists it as a leaked container; retry the removal with \`${spellRunCommand(CLI_WORKFLOW_SURFACE, 'release-container', runId)}\`.`;
+  await deps.store
+    .createWorkflowEvent({
+      workflow_run_id: runId,
+      event_type: 'workflow_cleanup_warning',
+      step_name: 'container',
+      data: { warnings: [warning] },
+    })
+    .catch((persistError: unknown) => {
+      getLog().error(
+        { err: persistError, workflowRunId: runId },
+        'workflow.container_destroy_warning_persist_failed'
+      );
+    });
 }
 
 /**

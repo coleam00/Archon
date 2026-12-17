@@ -117,6 +117,7 @@ export async function prepareRunContainer(
   try {
     const prepared = await backend.prepare({
       codebase: folder,
+      runId: run.runId,
       ...(await containerMounts(host, codebase, run)),
     });
     return { backend, prepared };

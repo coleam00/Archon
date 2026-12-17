@@ -24,6 +24,7 @@ import {
 } from './workflow/abandon';
 import { cancelWorkflow, type CancelWorkflowResult } from './workflow/cancel';
 import { pauseWorkflow, type PauseWorkflowResult } from './workflow/pause';
+import { releaseRunContainer } from './workflow/release-container';
 import type { AbandonOwnerOutcome, AbandonWorkflowResult } from './workflow/teardown';
 import { getWorkflowStatus, resumeWorkflow, type WorkflowStatusData } from './workflow/run-actions';
 
@@ -61,6 +62,10 @@ export {
 } from './workflow/abandon';
 export { CancelRefusedError, isCancellableRun, type CancelWorkflowResult } from './workflow/cancel';
 export { PauseRefusedError, type PauseWorkflowResult } from './workflow/pause';
+export {
+  ReleaseContainerRefusedError,
+  type ReleaseContainerRefusal,
+} from './workflow/release-container';
 export { restartCommandFor, type WorkflowStatusData } from './workflow/run-actions';
 export { ResumeRefusedError, resumeRefusalOf, type ResumeRefusal } from './workflow/resume-refusal';
 
@@ -84,6 +89,8 @@ export interface WorkflowOperations {
     actor: RunActor,
     via: RecordSurface
   ) => Promise<PauseWorkflowResult>;
+  /** Retry the removal of an ended run's managed container; refused with its reason. */
+  releaseRunContainer: (runId: string, actor: RunActor) => Promise<{ envId: string }>;
   abandonResumableRunsForConversation: (
     conversationId: string,
     actor: RunActor
@@ -108,6 +115,7 @@ export function createWorkflowOperations(deps: WorkflowOperationsDeps): Workflow
     abandonWorkflow: (runId, actor) => abandonWorkflow(ctx, runId, actor),
     cancelWorkflow: (runId, actor) => cancelWorkflow(ctx, runId, actor),
     pauseWorkflow: (runId, actor, via) => pauseWorkflow(ctx, runId, actor, via),
+    releaseRunContainer: (runId, actor) => releaseRunContainer(ctx, runId, actor),
     abandonResumableRunsForConversation: (conversationId, actor) =>
       abandonResumableRunsForConversation(ctx, conversationId, actor),
     answerWorkflow: (runId, request, actor, origin) =>

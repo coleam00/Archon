@@ -331,6 +331,30 @@ export const runDeclarations = declareOperations({
       failure: 'Failed to restart the run',
     },
   },
+  runReleaseContainer: {
+    resource: 'run',
+    action: 'releaseContainer',
+    permission: 'runStarter',
+    cli: {
+      command: ['workflow', 'release-container'],
+      input: {
+        run: {
+          kind: 'string',
+          value: '<run-id>',
+          required: true,
+          description:
+            'The ended run whose managed container to remove again, by its full id, as attention lists it',
+        },
+      },
+      noProjectScope: RUN_TARGET_SCOPE,
+    },
+    http: {
+      method: 'post',
+      summary:
+        "Retry the removal of an ended run's managed container that its own teardown left behind",
+      failure: "Failed to release the run's container",
+    },
+  },
   // Run cleanup removes run records and files across the install, and a run cleanup has no
   // starter, so each needs an admin. The three modes share one command, as the isolation
   // cleanups do; each lists what it would remove unless `yes` is given.

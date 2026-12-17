@@ -1045,22 +1045,6 @@ describe("a container run's container when the run ends", () => {
     expect(recordedEvents(store, 'container_destroyed')).toHaveLength(1);
   });
 
-  it('records a failed removal on the run and still completes it', async () => {
-    const { store, backend, calls, execute } = drained();
-    mocked(backend.destroy).mockRejectedValue(new Error('docker daemon gone'));
-    mockExecuteDagWorkflow.mockImplementationOnce(async ({ deps, workflowRun }) => {
-      await deps.store.completeWorkflowRun(workflowRun.id, { duration_ms: 1 });
-      return undefined;
-    });
-    expect(await execute()).toMatchObject({ success: true });
-    expect(calls).toEqual(['complete:boxed-run']);
-    const [warning] = recordedEvents(store, 'workflow_cleanup_warning');
-    expect(warning?.data).toEqual({
-      warnings: [expect.stringContaining('docker daemon gone')],
-    });
-    expect(recordedEvents(store, 'container_destroyed')).toHaveLength(0);
-  });
-
   it('is kept when the run fails with its write-back unresolved', async () => {
     const { backend, calls, execute } = drained({ pending_writeback: { envId: 'env-boxed' } });
     mockExecuteDagWorkflow.mockImplementationOnce(async ({ deps, workflowRun }) => {

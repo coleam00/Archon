@@ -212,6 +212,10 @@ export const workflowHelp: HelpGroup = {
       "Mark a run cancelled, stopping a live owner first, and release its worktrees\nWith --item: the item's pending, running or paused run; refuses when several are\nA refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }"
     ),
     operationEntry(
+      'runReleaseContainer',
+      "Remove again an ended container run's managed container that its own teardown left behind,\nas a container_leaked attention item names it\nA refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }"
+    ),
+    operationEntry(
       'runDeleteOld',
       'List ended runs started more than n days ago (default: 7), and state revisions older than that;\nwith --yes, delete them with their artifacts, logs and frozen sources\nA refusal exits 2; with --json it prints { ok: false, refusal: { code, message } }'
     ),

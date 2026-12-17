@@ -17,6 +17,7 @@ import { isLiveRunStatus, type WorkflowRun } from '@archon/workflows/schemas/wor
 import { z } from 'zod';
 import { inputInvalidRefusalSchema, operationOver, refusalSet } from './operation';
 import { runEndTurnEntries } from './end-turn';
+import { runReleaseContainerEntries } from './run-release-container-operation';
 import { runRestartEntries } from './run-restart-operation';
 import { runStartEntries } from './run-start-operation';
 import { operatorDeclarations } from './operator-declarations';
@@ -759,4 +760,5 @@ export const runOperationEntries = {
   ...runRestartEntries,
   ...runStartEntries,
   ...runEndTurnEntries,
+  ...runReleaseContainerEntries,
 } as const;

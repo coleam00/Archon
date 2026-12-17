@@ -4084,6 +4084,109 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/api/run/release-container': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Retry the removal of an ended run's managed container that its own teardown left behind */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          'application/json': components['schemas']['RunReleaseContainerInput'];
+        };
+      };
+      responses: {
+        /** @description Done, or nothing changed because it already was */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['RunReleaseContainerResult'];
+          };
+        };
+        /** @description The target is not one run id */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['RunReleaseContainerRefusalError'];
+          };
+        };
+        /** @description The caller may not release the run's container */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['RunReleaseContainerRefusalError'];
+          };
+        };
+        /** @description No run has the id */
+        404: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['RunReleaseContainerRefusalError'];
+          };
+        };
+        /** @description The run has not ended, has no container left, has an unresolved write-back, or the removal failed again */
+        409: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['RunReleaseContainerRefusalError'];
+          };
+        };
+        /** @description The body is not a JSON document */
+        415: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description Server error */
+        500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description The caller could not be looked up */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/api/run/delete-old': {
     parameters: {
       query?: never;
@@ -11050,7 +11153,8 @@ export interface components {
       | components['schemas']['AttentionQueueUnreadableStartItem']
       | components['schemas']['AttentionQueueUsageLimitedStartItem']
       | components['schemas']['AttentionQueueNoWakerItem']
-      | components['schemas']['AttentionQueueUnreadTriggerFilesItem'];
+      | components['schemas']['AttentionQueueUnreadTriggerFilesItem']
+      | components['schemas']['AttentionQueueContainerLeakedItem'];
     AttentionQueueAttentionItem: {
       /**
        * @description discriminator enum property added by openapi-typescript
@@ -11798,6 +11902,41 @@ export interface components {
         fix: string;
       }[];
     };
+    AttentionQueueContainerLeakedItem: {
+      /**
+       * @description discriminator enum property added by openapi-typescript
+       * @enum {string}
+       */
+      kind: 'container_leaked';
+      ref: string;
+      project: {
+        key: string;
+        codebaseId: string | null;
+        name: string;
+      } | null;
+      item?: {
+        id: string;
+        projectKey: string;
+        key: string;
+        title?: string | null;
+      };
+      priority: boolean;
+      revision: number;
+      labels: {
+        [key: string]: string;
+      };
+      /** Format: date-time */
+      pausedAt: string | null;
+      leakedBy: {
+        runId: string;
+        workflow: string;
+      } | null;
+      container: {
+        envId: string;
+        name: string | null;
+      };
+      error: string;
+    };
     AttentionQueueCountsResponse: {
       counts: components['schemas']['AttentionQueueCounts'];
       degraded?: {
@@ -11893,7 +12032,8 @@ export interface components {
             | components['schemas']['AttentionQueueUnreadableStartItem']
             | components['schemas']['AttentionQueueUsageLimitedStartItem']
             | components['schemas']['AttentionQueueNoWakerItem']
-            | components['schemas']['AttentionQueueUnreadTriggerFilesItem'];
+            | components['schemas']['AttentionQueueUnreadTriggerFilesItem']
+            | components['schemas']['AttentionQueueContainerLeakedItem'];
         }
       | {
           /** @enum {string} */
@@ -14387,6 +14527,53 @@ export interface components {
             raisedAt: string;
           }[];
         };
+    RunReleaseContainerResult: {
+      runId: string;
+      envId: string;
+    };
+    RunReleaseContainerRefusalError: {
+      error: string;
+      refusal: components['schemas']['RunReleaseContainerRefusal'];
+    };
+    RunReleaseContainerRefusal:
+      | {
+          /** @enum {string} */
+          code: 'unknown_run';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'not_permitted';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'not_ended';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'no_container';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'writeback_unresolved';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'not_released';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'input_invalid';
+          message: string;
+        };
+    RunReleaseContainerInput: {
+      run: string;
+    };
     RunDeleteOldResult:
       | {
           days: number;

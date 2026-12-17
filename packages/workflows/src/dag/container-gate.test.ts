@@ -25,7 +25,11 @@ import {
   withProviderCapabilities,
 } from './test-utils';
 import { executeDagWorkflow } from '../dag-executor';
-import { hasUnresolvedWriteback, releaseRunContainer } from './container-gate';
+import {
+  CONTAINER_TEARDOWN_RETRY_DELAYS_MS,
+  hasUnresolvedWriteback,
+  releaseRunContainer,
+} from './container-gate';
 import type { IWorkflowStore } from '../store';
 import type { WorkflowRun } from '../schemas/workflow-run';
 import { createFileWorkflowStore } from '../file-store/store';
@@ -1335,10 +1339,13 @@ describe('executeDagWorkflow -- container write-back gate', () => {
 });
 
 describe('releaseRunContainer', () => {
-  function release(run: Promise<WorkflowRun>, ended: 'ending' | 'if-ended') {
+  function release(
+    run: Promise<WorkflowRun>,
+    ended: 'ending' | 'if-ended',
+    destroy = mock(async (_envId: string) => undefined)
+  ) {
     const store = createMockStore();
     store.getWorkflowRun = mock(() => run);
-    const destroy = mock(async () => undefined);
     const backend = {
       suspend: mock(async () => undefined),
       prepareSuspend: mock(async () => async () => undefined),
@@ -1347,23 +1354,76 @@ describe('releaseRunContainer', () => {
       discardChanges: mock(async () => undefined),
       destroy,
     };
-    return releaseRunContainer({ store }, 'run-1', { envId: 'env-1', backend }, ended).then(
-      () => destroy
-    );
+    const done = releaseRunContainer({ store }, 'run-1', { envId: 'env-1', backend }, ended);
+    return { done: done.then(() => destroy), store };
   }
+  const running = () => Promise.resolve(makeWorkflowRun('run-1', { status: 'running' }));
 
   it('keeps the container when the run cannot be read', async () => {
-    expect(await release(Promise.reject(new Error('store gone')), 'ending')).not.toHaveBeenCalled();
+    const { done } = release(Promise.reject(new Error('store gone')), 'ending');
+    expect(await done).not.toHaveBeenCalled();
   });
 
   it('keeps the container of a paused run, which continues in it', async () => {
     const paused = Promise.resolve(makeWorkflowRun('run-1', { status: 'paused' }));
-    expect(await release(paused, 'ending')).not.toHaveBeenCalled();
+    expect(await release(paused, 'ending').done).not.toHaveBeenCalled();
   });
 
   it('removes it for a run about to end, and only once ended for if-ended', async () => {
-    const running = () => Promise.resolve(makeWorkflowRun('run-1', { status: 'running' }));
-    expect(await release(running(), 'ending')).toHaveBeenCalledWith('env-1');
-    expect(await release(running(), 'if-ended')).not.toHaveBeenCalled();
+    expect(await release(running(), 'ending').done).toHaveBeenCalledWith('env-1');
+    expect(await release(running(), 'if-ended').done).not.toHaveBeenCalled();
+  });
+
+  describe('a failed removal', () => {
+    /** Each backoff the release waited, run at once rather than waited out. */
+    let delays: number[];
+    let timer: { mockRestore(): void };
+    beforeEach(() => {
+      delays = [];
+      timer = spyOn(globalThis, 'setTimeout').mockImplementation(((
+        callback: () => void,
+        ms?: number
+      ) => {
+        delays.push(ms ?? 0);
+        callback();
+        return 0;
+      }) as unknown as typeof setTimeout);
+    });
+    afterEach(() => timer.mockRestore());
+
+    it('is retried with backoff, then recorded on the run, and never throws', async () => {
+      const destroy = mock(async (_envId: string): Promise<undefined> => {
+        throw new Error('docker daemon gone');
+      });
+      const { done, store } = release(running(), 'ending', destroy);
+      await done;
+      expect(destroy).toHaveBeenCalledTimes(CONTAINER_TEARDOWN_RETRY_DELAYS_MS.length + 1);
+      expect(delays).toEqual([...CONTAINER_TEARDOWN_RETRY_DELAYS_MS]);
+      const warnings = persistedEvents(store).filter(
+        event => event.event_type === 'workflow_cleanup_warning'
+      );
+      expect(warnings).toHaveLength(1);
+      expect(warnings[0]?.data).toEqual({
+        warnings: [expect.stringContaining('docker daemon gone')],
+      });
+      expect(JSON.stringify(warnings[0]?.data)).toContain(
+        'archon workflow release-container --run run-1'
+      );
+    });
+
+    it('that succeeds on a retry records the removal and no warning', async () => {
+      let attempts = 0;
+      const destroy = mock(async (_envId: string): Promise<undefined> => {
+        if (++attempts === 1) throw new Error('volume busy');
+        return undefined;
+      });
+      const { done, store } = release(running(), 'ending', destroy);
+      await done;
+      expect(delays).toEqual([CONTAINER_TEARDOWN_RETRY_DELAYS_MS[0]]);
+      expect(destroy).toHaveBeenCalledTimes(2);
+      const types = persistedEvents(store).map(event => event.event_type);
+      expect(types).toContain('container_destroyed');
+      expect(types).not.toContain('workflow_cleanup_warning');
+    });
   });
 });

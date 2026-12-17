@@ -407,7 +407,10 @@ export function describeSqlItemAskStartConformance(makeHarness: () => Promise<Ha
       // The item read (`runs --item --json`) lists the same asks and standing rulings, in the
       // same order. This holds `itemAnswers` in core to the read's own `answers` merge.
       const read = await readItem(
-        attentionQueueSource(store, { findLatestByCodebaseAndWorkingPath: async () => null }),
+        attentionQueueSource(store, {
+          findLatestByCodebaseAndWorkingPath: async () => null,
+          listActive: async () => [],
+        }),
         on.projectKey,
         'issue-1'
       );

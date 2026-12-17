@@ -134,6 +134,22 @@ export interface ContainerRunContext {
   overlayMode?: OverlayMode;
 }
 
+/**
+ * A container environment whose removal failed and that is still recorded active: what its
+ * tracking row records (`readContainerTeardownFailure` in `@archon/isolation`), and what
+ * attention lists as a `container_leaked` item.
+ */
+export interface ContainerTeardownFailure {
+  envId: string;
+  codebaseId: string;
+  /** The run it was prepared for; null for an environment that recorded none. */
+  runId: string | null;
+  containerName: string | null;
+  /** The last removal failure, as the backend reported it. */
+  error: string;
+  failedAt: string;
+}
+
 /** Synthetic node id owning the engine-raised write-back wait (there is no DAG node). */
 export const WRITEBACK_GATE_NODE_ID = '__writeback__';
 
