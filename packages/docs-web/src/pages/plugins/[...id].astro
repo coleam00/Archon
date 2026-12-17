@@ -1,17 +1,48 @@
 ---
-import StarlightPage from '@astrojs/starlight/components/StarlightPage.astro';
-import PluginMetadata from '../../components/PluginMetadata.astro';
+import MarketplaceShell from '../../components/MarketplaceShell.astro';
+import { kindLabel, OFFICIAL_NOTICE, UNVETTED_NOTICE } from '../../data/plugin-labels';
 import { getPluginIndex, type ListedPlugin } from '../../data/plugins';
 export async function getStaticPaths() {
   return (await getPluginIndex()).map(plugin => ({ params: { id: plugin.id }, props: { plugin } }));
 }
 interface Props { plugin: ListedPlugin }
 const { plugin } = Astro.props;
+const { manifest } = plugin;
 ---
-<StarlightPage frontmatter={{ title: plugin.manifest.name, description: plugin.manifest.description }}>
-  <p><a href="/plugins/">All plugins</a></p>
-  <PluginMetadata plugin={plugin} />
-  <p>This manifest was read at the indexed commit. Install resolves the current default branch for workflow packs, or the latest GitHub release for forge, provider, and chat plugins. Use <code>@tag</code> to choose a version.</p>
-  <p>Stars and last push belong to the GitHub repository as of this build; plugins in the same repository share them.</p>
-  <p>Listing does not execute or review plugin code. Inspect the source and README before installing.</p>
-</StarlightPage>
+<MarketplaceShell title={manifest.name} description={manifest.description}>
+  <div class="page detail">
+    <a class="back" href="/plugins/">← All plugins</a>
+    <div class="tags">
+      {plugin.official
+        ? <span class="tag tag-official">Official</span>
+        : <span class="tag tag-unvetted">Community · unvetted</span>}
+      <span class="tag">{kindLabel(manifest.kind)}</span>
+      {plugin.archived && <span class="tag tag-archived">Archived</span>}
+    </div>
+    <h1 class="detail-title">{manifest.name}</h1>
+    <p class="detail-desc">{manifest.description}</p>
+    {plugin.official
+      ? <p class="notice notice-official" role="note"><span aria-hidden="true">✓</span><span>{OFFICIAL_NOTICE}</span></p>
+      : <p class="notice" role="note"><span aria-hidden="true">⚠</span><span>{UNVETTED_NOTICE}</span></p>}
+    <div class="install">
+      <code>{plugin.installCommand}</code>
+      <button type="button" data-copy={plugin.installCommand}>Copy</button>
+    </div>
+    <dl class="facts">
+      <dt>Source</dt><dd><a href={plugin.sourceUrl}>{plugin.id}</a></dd>
+      <dt>README</dt><dd><a href={plugin.readmeUrl}>Read on GitHub</a></dd>
+      <dt>Repository stars</dt><dd>{plugin.stars}</dd>
+      <dt>Repository last push</dt><dd><time datetime={plugin.pushedAt}>{plugin.pushedAt.slice(0, 10)}</time></dd>
+      <dt>Latest tag</dt><dd>{plugin.latestTag ?? 'No tags published'}</dd>
+      <dt>Archon compatibility</dt><dd>{manifest.compatibility?.archon ?? 'Not declared'}</dd>
+      <dt>Indexed commit</dt><dd><code>{plugin.commit}</code></dd>
+      <dt>{manifest.kind === 'workflow-pack' ? 'Workflows' : 'Executable'}</dt>
+      <dd>
+        {manifest.kind === 'workflow-pack'
+          ? <ul>{Object.entries(manifest.entrypoints).map(([name, path]) => <li><code>{name}</code> <span class="fineprint">{path}</span></li>)}</ul>
+          : <code>{manifest.executable}</code>}
+      </dd>
+    </dl>
+    <p class="fineprint">This manifest was read at the indexed commit. Install resolves the current default branch for workflow packs, or the latest GitHub release for forge, provider and chat plugins. Use <code>@tag</code> to choose a version. Stars and last push belong to the GitHub repository as of this build; plugins in the same repository share them.</p>
+  </div>
+</MarketplaceShell>

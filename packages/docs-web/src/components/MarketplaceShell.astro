@@ -1,0 +1,201 @@
+---
+// The plugin marketplace's own frame: the site's standalone look (as /roadmap/), not a
+// docs page. Both marketplace pages render inside it, so its styles are global to them.
+interface Props {
+  title: string;
+  description: string;
+}
+const { title, description } = Astro.props;
+const REPO = 'https://github.com/coleam00/Archon';
+---
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>{title} — Archon</title>
+  <meta name="description" content={description} />
+  <link rel="icon" href="/favicon.png" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
+</head>
+<body>
+<nav class="nav">
+  <div class="nav-inner">
+    <a href="/" class="nav-logo">
+      <img src="/favicon.png" alt="" width="28" height="28" />
+      <span>Archon</span>
+    </a>
+    <div class="nav-links">
+      <a href="/docs/">Docs</a>
+      <a href="/roadmap/">Roadmap</a>
+      <a href="/plugins/" class="active">Plugins</a>
+      <a href={REPO} target="_blank" rel="noopener">GitHub</a>
+    </div>
+  </div>
+</nav>
+<main>
+  <slot />
+  <footer class="footer">
+    <span>© 2026 Archon · MIT License</span>
+    <div class="footer-links">
+      <a href="/guides/publishing-plugins/">Publish a plugin</a>
+      <a href="/reference/cli/#plugin">Plugin commands</a>
+      <a href="/docs/">Docs</a>
+    </div>
+  </footer>
+</main>
+<script>
+  // Copy an install command. The button says so for a moment; nothing else changes.
+  for (const button of document.querySelectorAll<HTMLButtonElement>('[data-copy]')) {
+    button.addEventListener('click', async () => {
+      await navigator.clipboard.writeText(button.dataset.copy ?? '');
+      const label = button.textContent;
+      button.textContent = 'Copied';
+      setTimeout(() => (button.textContent = label), 1500);
+    });
+  }
+</script>
+</body>
+</html>
+
+<style is:global>
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    background: #0f1219; color: #e2e8f0;
+    font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+    line-height: 1.6; min-height: 100vh; -webkit-font-smoothing: antialiased;
+  }
+  .mono, code, pre { font-family: 'JetBrains Mono', ui-monospace, monospace; }
+  a { color: #c4b5fd; }
+  main { display: flex; flex-direction: column; min-height: 100vh; }
+  .page { width: 100%; max-width: 1120px; margin: 0 auto; padding: 0 1.5rem; }
+
+  .nav {
+    position: sticky; top: 0; z-index: 100;
+    background: rgba(15, 18, 25, 0.92);
+    backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
+    border-bottom: 1px solid #1e293b;
+  }
+  .nav-inner {
+    max-width: 1120px; margin: 0 auto; height: 64px; padding: 0 1.5rem;
+    display: flex; align-items: center; justify-content: space-between;
+  }
+  .nav-logo {
+    display: flex; align-items: center; gap: 0.625rem;
+    font-weight: 700; font-size: 1.0625rem; color: #f1f5f9; text-decoration: none;
+  }
+  .nav-logo img { border-radius: 6px; }
+  .nav-links { display: flex; align-items: center; gap: 0.375rem; }
+  .nav-links a {
+    padding: 0.5rem 0.875rem; border-radius: 8px;
+    font-size: 0.875rem; font-weight: 500; color: #94a3b8; text-decoration: none;
+  }
+  .nav-links a:hover { color: #f1f5f9; background: rgba(255,255,255,0.05); }
+  .nav-links a.active { color: #f1f5f9; font-weight: 600; background: rgba(255,255,255,0.06); }
+
+  .hero { position: relative; padding: 4.5rem 1.5rem 2.25rem; text-align: center; }
+  .hero-glow {
+    position: absolute; top: -220px; left: 50%; width: min(900px, 120vw); height: 520px;
+    transform: translateX(-50%); border-radius: 999px; pointer-events: none;
+    background: radial-gradient(closest-side, rgba(168,85,247,0.16), rgba(15,18,25,0));
+  }
+  .hero-eyebrow {
+    position: relative; font-size: 0.75rem; letter-spacing: 0.14em;
+    text-transform: uppercase; color: #94a3b8;
+  }
+  .hero-title {
+    position: relative; margin: 0.75rem 0 1rem;
+    font-size: clamp(2.5rem, 7vw, 4.25rem); line-height: 1.05;
+    font-weight: 800; letter-spacing: -0.03em;
+    background: linear-gradient(90deg, #ffffff 30%, #a855f7 100%);
+    -webkit-background-clip: text; background-clip: text; color: transparent;
+  }
+  .hero-sub { position: relative; margin: 0 auto; max-width: 38rem; font-size: 1.125rem; color: #94a3b8; }
+  .hero-actions { position: relative; margin-top: 1.5rem; display: flex; justify-content: center; gap: 0.75rem; flex-wrap: wrap; }
+  .button {
+    display: inline-flex; align-items: center; padding: 0.625rem 1.125rem; border-radius: 10px;
+    font-size: 0.9375rem; font-weight: 600; text-decoration: none;
+    color: #e2e8f0; border: 1px solid #334155; background: rgba(255,255,255,0.03);
+  }
+  .button:hover { border-color: #475569; }
+  .button-primary { color: #0f1219; border-color: transparent; background: linear-gradient(90deg, #c084fc, #34d399); }
+
+  /* The trust boundary, stated once per page where it cannot be scrolled past unread. */
+  .notice {
+    display: flex; gap: 0.75rem; align-items: flex-start;
+    border: 1px solid rgba(245,158,11,0.35); background: rgba(245,158,11,0.07);
+    color: #fcd34d; border-radius: 12px; padding: 0.875rem 1rem; font-size: 0.9375rem;
+  }
+  .notice-official { border-color: rgba(168,85,247,0.4); background: rgba(168,85,247,0.08); color: #ddd6fe; }
+
+  .controls { display: flex; flex-wrap: wrap; gap: 0.625rem; align-items: center; margin: 1.5rem 0 0.5rem; }
+  .controls input, .controls select {
+    font: inherit; font-size: 0.9375rem; color: #e2e8f0; background: #131824;
+    border: 1px solid #1e293b; border-radius: 10px; padding: 0.5625rem 0.75rem;
+  }
+  .controls input { flex: 1; min-width: 12rem; }
+  .chips { display: flex; flex-wrap: wrap; gap: 0.375rem; }
+  .chip {
+    font: inherit; font-size: 0.8125rem; font-weight: 500; cursor: pointer;
+    color: #cbd5e1; background: transparent; border: 1px solid #1e293b;
+    border-radius: 999px; padding: 0.4375rem 0.875rem;
+  }
+  .chip[aria-pressed='true'] { color: #0f1219; background: #f1f5f9; border-color: #f1f5f9; font-weight: 600; }
+
+  .shelf { margin-top: 2.25rem; }
+  .shelf-head { display: flex; align-items: baseline; justify-content: space-between; gap: 1rem; margin-bottom: 0.875rem; }
+  .shelf-title { font-size: 1.375rem; font-weight: 700; color: #f1f5f9; }
+  .shelf-note { font-size: 0.875rem; color: #94a3b8; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 1rem; }
+  .empty { color: #94a3b8; padding: 1.5rem 0; }
+
+  .card {
+    display: flex; flex-direction: column; gap: 0.625rem;
+    border: 1px solid #1e293b; border-radius: 14px; background: rgba(255,255,255,0.03); padding: 1.125rem;
+  }
+  .card[data-official='true'] { border-color: rgba(168,85,247,0.45); background: linear-gradient(180deg, rgba(168,85,247,0.09), rgba(255,255,255,0.03)); }
+  .card-name { font-size: 1.125rem; font-weight: 700; }
+  .card-name a { color: #f1f5f9; text-decoration: none; }
+  .card-name a:hover { text-decoration: underline; }
+  .card-source { font-size: 0.8125rem; color: #94a3b8; overflow-wrap: anywhere; }
+  .card-desc { font-size: 0.9375rem; color: #cbd5e1; flex: 1; }
+  .tags { display: flex; flex-wrap: wrap; gap: 0.375rem; }
+  .tag { font-size: 0.6875rem; font-weight: 600; letter-spacing: 0.02em; border-radius: 999px; padding: 0.125rem 0.5rem; border: 1px solid #334155; color: #cbd5e1; }
+  .tag-official { color: #0f1219; border-color: transparent; background: linear-gradient(90deg, #c084fc, #34d399); }
+  .tag-unvetted { color: #fcd34d; border-color: rgba(245,158,11,0.4); }
+  .tag-archived { color: #fca5a5; border-color: rgba(239,68,68,0.4); }
+  .signals { display: flex; flex-wrap: wrap; gap: 0.25rem 1rem; font-size: 0.8125rem; color: #94a3b8; }
+  .signals b { color: #e2e8f0; font-weight: 600; }
+  .install { display: flex; align-items: stretch; border: 1px solid #1e293b; border-radius: 10px; background: #0b0e14; overflow: hidden; }
+  .install code { flex: 1; padding: 0.5625rem 0.75rem; font-size: 0.8125rem; color: #cbd5e1; white-space: nowrap; overflow-x: auto; }
+  .install button {
+    font: inherit; font-size: 0.75rem; font-weight: 600; cursor: pointer;
+    color: #cbd5e1; background: #131824; border: 0; border-left: 1px solid #1e293b; padding: 0 0.75rem;
+  }
+  .install button:hover { color: #f1f5f9; }
+
+  .detail { padding-top: 3rem; padding-bottom: 1rem; display: grid; gap: 1.25rem; }
+  .back { font-size: 0.875rem; color: #94a3b8; text-decoration: none; }
+  .back:hover { color: #f1f5f9; }
+  .detail-title { font-size: clamp(2rem, 5vw, 3rem); font-weight: 800; letter-spacing: -0.02em; color: #f1f5f9; line-height: 1.1; }
+  .detail-desc { font-size: 1.125rem; color: #cbd5e1; max-width: 46rem; }
+  .facts { display: grid; grid-template-columns: minmax(9rem, 14rem) minmax(0, 1fr); gap: 0.625rem 1.5rem; border: 1px solid #1e293b; border-radius: 14px; padding: 1.25rem; background: rgba(255,255,255,0.03); }
+  .facts dt { color: #94a3b8; font-size: 0.875rem; }
+  .facts dd { overflow-wrap: anywhere; }
+  .facts ul { list-style: none; display: grid; gap: 0.25rem; }
+  .facts code { font-size: 0.8125rem; color: #cbd5e1; }
+  .fineprint { font-size: 0.875rem; color: #94a3b8; max-width: 46rem; }
+
+  .footer {
+    margin-top: auto; width: 100%; max-width: 1120px; margin-inline: auto; padding: 3rem 1.5rem 2rem;
+    display: flex; justify-content: space-between; flex-wrap: wrap; gap: 1rem;
+    font-size: 0.8125rem; color: #64748b;
+  }
+  .footer-links { display: flex; gap: 1.25rem; }
+  .footer-links a { color: #94a3b8; text-decoration: none; }
+  .footer-links a:hover { color: #f1f5f9; }
+  [hidden] { display: none !important; }
+  @media (max-width: 640px) { .nav-links a:nth-child(2) { display: none; } .facts { grid-template-columns: 1fr; gap: 0.125rem; } .facts dd { margin-bottom: 0.625rem; } }
+</style>

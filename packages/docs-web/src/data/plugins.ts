@@ -6,6 +6,7 @@ import {
   type PluginManifest,
 } from '@archon/plugin-manifest';
 import denylist from '../../plugin-denylist.json';
+import officialList from '../../plugin-official.json';
 
 const repositorySchema = z.object({
   full_name: z.string().regex(/^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+$/),
@@ -44,7 +45,12 @@ export interface ListedPlugin {
   sourceUrl: string;
   readmeUrl: string;
   installCommand: string;
+  /** Named in `plugin-official.json`: the Archon team publishes or maintains it. */
+  official: boolean;
 }
+
+/** `owner/repo` of a plugin id, which may continue with the plugin's folder. */
+const repositoryOf = (id: string): string => id.split('/').slice(0, 2).join('/');
 
 type Fetch = (url: string, init?: RequestInit) => Promise<Response>;
 
@@ -52,11 +58,13 @@ export async function discoverPlugins({
   fetch: request = globalThis.fetch,
   token = process.env.GITHUB_TOKEN,
   deniedRepositories = denylist.repositories,
+  officialPlugins = [],
   log = console.warn,
 }: {
   fetch?: Fetch;
   token?: string;
   deniedRepositories?: readonly string[];
+  officialPlugins?: readonly string[];
   log?: (message: string) => void;
 } = {}): Promise<ListedPlugin[]> {
   const denied = new Set(deniedRepositories.map(repository => repository.toLowerCase()));
@@ -65,7 +73,11 @@ export async function discoverPlugins({
     'X-GitHub-Api-Version': '2022-11-28',
     ...(token ? { Authorization: `Bearer ${token}` } : {}),
   };
-  async function github(path: string, { emptyRepository = false } = {}): Promise<unknown> {
+  const officialIds = new Set(officialPlugins.map(id => id.toLowerCase()));
+  async function github(
+    path: string,
+    { emptyRepository = false, missingRepository = false } = {}
+  ): Promise<unknown> {
     const response = await request(`https://api.github.com${path}`, {
       headers,
       signal: AbortSignal.timeout(30_000),
@@ -73,6 +85,7 @@ export async function discoverPlugins({
     });
     // GitHub answers 409 for a commit lookup in a repository with no commits yet.
     if (emptyRepository && response.status === 409) return null;
+    if (missingRepository && response.status === 404) return null;
     if (!response.ok) throw new Error(`GitHub ${path}: HTTP ${response.status}`);
     return response.json();
   }
@@ -91,6 +104,19 @@ export async function discoverPlugins({
     }
     for (const repository of result.items) repositories.set(repository.full_name, repository);
     if (page * 100 >= result.total_count) break;
+  }
+
+  // An official plugin is listed whether or not its repository carries the topic. Such a
+  // repository did not ask to be listed, so it contributes its official plugins only.
+  const officialOnly = new Set<string>();
+  const listed = new Set([...repositories.keys()].map(name => name.toLowerCase()));
+  for (const repo of new Set(officialPlugins.map(repositoryOf))) {
+    if (listed.has(repo.toLowerCase())) continue;
+    const found = await github(`/repos/${repo}`, { missingRepository: true });
+    if (found === null) continue;
+    const repository = repositorySchema.parse(found);
+    repositories.set(repository.full_name, repository);
+    officialOnly.add(repository.full_name.toLowerCase());
   }
 
   const plugins: ListedPlugin[] = [];
@@ -117,6 +143,8 @@ export async function discoverPlugins({
       if (file.path.split('/').at(-1) !== PLUGIN_MANIFEST_FILE) continue;
       const directory = file.path.slice(0, -PLUGIN_MANIFEST_FILE.length).replace(/\/$/, '');
       const id = directory ? `${repo}/${directory}` : repo;
+      const official = officialIds.has(id.toLowerCase());
+      if (officialOnly.has(repo.toLowerCase()) && !official) continue;
       if (
         file.type !== 'blob' ||
         (file.mode !== '100644' && file.mode !== '100755') ||
@@ -157,8 +185,15 @@ export async function discoverPlugins({
           ? `https://github.com/${repo}/blob/${commit}/${readme.path.split('/').map(encodeURIComponent).join('/')}`
           : `${sourceUrl}#readme`,
         installCommand: `archon plugin add ${id}`,
+        official,
       });
     }
+  }
+  // A stale entry must not stop the daily build, and must not pass unseen either.
+  const found = new Set(plugins.map(plugin => plugin.id.toLowerCase()));
+  for (const id of officialPlugins) {
+    if (!found.has(id.toLowerCase()))
+      log(`[plugins] Official plugin ${id} is not listed: no valid manifest was found for it`);
   }
   // Catalog order: the name printed on each card, then id for plugins that share a name.
   return plugins.sort(
@@ -168,5 +203,5 @@ export async function discoverPlugins({
 
 let index: Promise<ListedPlugin[]> | undefined;
 export function getPluginIndex(): Promise<ListedPlugin[]> {
-  return (index ??= discoverPlugins());
+  return (index ??= discoverPlugins({ officialPlugins: officialList.plugins }));
 }

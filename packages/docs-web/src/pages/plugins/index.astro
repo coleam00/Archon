@@ -1,32 +1,68 @@
 ---
-import StarlightPage from '@astrojs/starlight/components/StarlightPage.astro';
-import PluginMetadata from '../../components/PluginMetadata.astro';
+import MarketplaceShell from '../../components/MarketplaceShell.astro';
+import PluginCard from '../../components/PluginCard.astro';
+import { kindLabel, kindsIn, OFFICIAL_NOTICE, UNVETTED_NOTICE } from '../../data/plugin-labels';
 import { getPluginIndex } from '../../data/plugins';
 const plugins = await getPluginIndex();
+const official = plugins.filter(plugin => plugin.official);
+const community = plugins.filter(plugin => !plugin.official);
+const kinds = kindsIn(plugins);
 ---
-<StarlightPage frontmatter={{ title: 'Plugins', description: 'Discover Archon plugins published on GitHub.' }}>
-  <p>Plugins published by their GitHub owners, discovered from the <code>archon-plugin</code> topic at build time. Listings refresh daily. Stars and last push are read from GitHub during the build and belong to the plugin's repository.</p>
-  <p>Listing validates the manifest and does not execute or review plugin code. Inspect the source before installing. You can install any public plugin even if it is not listed here.</p>
-  <p><a href="/guides/publishing-plugins/">Publish a plugin</a> · <a href="/reference/cli/#plugin">Plugin commands</a></p>
-  {plugins.length === 0 ? <p>No plugins are currently listed.</p> : (
-    <label>Sort by <select id="plugin-sort">
-      <option value="name">Name</option>
-      <option value="stars">Stars</option>
-      <option value="pushed">Last push</option>
-    </select></label>
-  )}
-  <div id="plugin-list">
-    {plugins.map(plugin => (
-      <article data-stars={plugin.stars} data-pushed={plugin.pushedAt}>
-        <h2><a href={`/plugins/${plugin.id}/`}>{plugin.manifest.name}</a></h2>
-        <PluginMetadata plugin={plugin} />
-      </article>
-    ))}
+<MarketplaceShell title="Plugins" description="Workflow packs, agent providers and forges for Archon, published by the community on GitHub.">
+  <section class="hero">
+    <div class="hero-glow" aria-hidden="true"></div>
+    <div class="hero-eyebrow mono">{plugins.length} plugins · refreshed daily</div>
+    <h1 class="hero-title">Plugins for Archon</h1>
+    <p class="hero-sub">Workflow packs, agent providers and forges, shared on GitHub by the people who built them. One command installs one.</p>
+    <div class="hero-actions">
+      <a class="button button-primary" href="/guides/publishing-plugins/">Publish yours</a>
+      <a class="button" href="/reference/cli/#plugin">Plugin commands</a>
+    </div>
+  </section>
+
+  <div class="page">
+    <p class="notice" role="note"><span aria-hidden="true">⚠</span><span>{UNVETTED_NOTICE} Listing checks a plugin's manifest and nothing more.</span></p>
+
+    <div class="controls">
+      <input id="plugin-search" type="search" placeholder="Search plugins" aria-label="Search plugins" />
+      <div class="chips" role="group" aria-label="Filter by kind">
+        <button type="button" class="chip" data-kind-filter="" aria-pressed="true">All</button>
+        {kinds.map(kind => (
+          <button type="button" class="chip" data-kind-filter={kind} aria-pressed="false">{kindLabel(kind)}</button>
+        ))}
+      </div>
+      <label class="shelf-note">Sort <select id="plugin-sort">
+        <option value="name">Name</option>
+        <option value="stars">Stars</option>
+        <option value="pushed">Last push</option>
+      </select></label>
+    </div>
+
+    {official.length > 0 && (
+      <section class="shelf" data-shelf>
+        <div class="shelf-head">
+          <h2 class="shelf-title">Official Archon plugins</h2>
+          <span class="shelf-note">{OFFICIAL_NOTICE}</span>
+        </div>
+        <div class="grid">{official.map(plugin => <PluginCard plugin={plugin} />)}</div>
+      </section>
+    )}
+
+    <section class="shelf" data-shelf>
+      <div class="shelf-head">
+        <h2 class="shelf-title">Community</h2>
+        <span class="shelf-note">Found by the <code>archon-plugin</code> topic on GitHub. Nobody approves a listing.</span>
+      </div>
+      {community.length === 0 && <p class="empty">No community plugins are listed yet.</p>}
+      <div class="grid" id="plugin-list">{community.map(plugin => <PluginCard plugin={plugin} />)}</div>
+    </section>
+    <p class="empty" id="plugin-none" hidden>No plugin matches.</p>
   </div>
+
   <script>
-    // The build renders the catalog in name order (discoverPlugins owns it), so Name restores the
-    // rendered order. Stars and Last push sort a copy of it by the article's data attributes; the
-    // sort is stable, so ties keep name order.
+    // The build renders the community shelf in name order (discoverPlugins owns it), so Name
+    // restores the rendered order. Stars and Last push sort a copy of it by the card's data
+    // attributes; the sort is stable, so ties keep name order.
     const select = document.querySelector<HTMLSelectElement>('#plugin-sort');
     const list = document.querySelector<HTMLElement>('#plugin-list');
     if (select && list) {
@@ -42,4 +78,30 @@ const plugins = await getPluginIndex();
       });
     }
   </script>
-</StarlightPage>
+  <script>
+    // Search and the kind filter hide cards on both shelves; a shelf with none left hides too.
+    const search = document.querySelector<HTMLInputElement>('#plugin-search');
+    const chips = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-kind-filter]'));
+    const cards = Array.from(document.querySelectorAll<HTMLElement>('article[data-kind]'));
+    const shelves = Array.from(document.querySelectorAll<HTMLElement>('[data-shelf]'));
+    const none = document.querySelector<HTMLElement>('#plugin-none');
+    let kind = '';
+    const apply = (): void => {
+      const words = (search?.value ?? '').toLowerCase().split(/\s+/).filter(Boolean);
+      for (const card of cards) {
+        const text = (card.textContent ?? '').toLowerCase();
+        card.hidden = (kind !== '' && card.dataset.kind !== kind) || !words.every(word => text.includes(word));
+      }
+      for (const shelf of shelves) shelf.hidden = !shelf.querySelector('article:not([hidden])');
+      if (none) none.hidden = cards.some(card => !card.hidden);
+    };
+    search?.addEventListener('input', apply);
+    for (const chip of chips) {
+      chip.addEventListener('click', () => {
+        kind = chip.dataset.kindFilter ?? '';
+        for (const other of chips) other.setAttribute('aria-pressed', String(other === chip));
+        apply();
+      });
+    }
+  </script>
+</MarketplaceShell>
