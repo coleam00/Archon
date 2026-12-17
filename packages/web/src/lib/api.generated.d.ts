@@ -4143,7 +4143,7 @@ export interface paths {
             'application/json': components['schemas']['RunReleaseContainerRefusalError'];
           };
         };
-        /** @description The run has not ended, has no container left, has an unresolved write-back, or the removal failed again */
+        /** @description The run has not ended, has no container left, its container is kept on purpose, or the removal failed again */
         409: {
           headers: {
             [name: string]: unknown;
@@ -14558,7 +14558,7 @@ export interface components {
         }
       | {
           /** @enum {string} */
-          code: 'writeback_unresolved';
+          code: 'not_leaked';
           message: string;
         }
       | {

@@ -3428,9 +3428,11 @@ the same entry. `--run` takes the run's full id. Only the user who started the r
 may release its container; the CLI acts as the operator. It is refused with `unknown_run`;
 `not_permitted`; `not_ended` while the run is pending, running or paused (its owner removes the
 container when it ends); `no_container` when the run ran in no managed container or it is
-already removed; `writeback_unresolved` when its write-back never resolved, so the overlay may
-hold the only copy of its changes (reconcile them, then [`workflow abandon`](#workflow-abandon)
-discards it); and `not_released` when the removal failed again, which keeps the item open.
+already removed; `not_leaked` when no removal of its container has failed, so the container is
+kept on purpose, such as the overlay of a write-back that never resolved; and `not_released` when
+the removal failed again, which keeps the item open. It acts only on a container whose removal
+already failed, so it never decides on its own to discard an overlay: the engine, abandon,
+cancel or isolation cleanup made that decision when it first tried.
 
 ### `workflow wake`
 

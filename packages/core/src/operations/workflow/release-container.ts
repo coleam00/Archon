@@ -4,8 +4,14 @@
  * failed after its retries. It removes the container through the same reclaim abandon and
  * cancel use (`reclaimContainerEnv`), so a removal has one path, and a successful one marks
  * the environment destroyed, which closes the item.
+ *
+ * It acts only on an environment that carries a recorded removal failure. That failure is
+ * written only after an owner (the engine at the run's end, abandon, cancel, isolation
+ * cleanup) already decided to remove the container, so retrying it never decides anything
+ * new: an overlay that was kept on purpose, such as an unresolved write-back's, records no
+ * failure and is refused.
  */
-import { hasUnresolvedWriteback } from '@archon/workflows/container-gate';
+import { readContainerTeardownFailure } from '@archon/isolation/container-metadata';
 import { ISOLATION_ENV_ID_METADATA_KEY } from '@archon/workflows/schemas/run-metadata';
 import { isTerminalRunStatus } from '@archon/workflows/schemas/run-status';
 import { isContainerRun } from '@archon/workflows/schemas/workflow-run';
@@ -17,8 +23,8 @@ export type ReleaseContainerRefusal =
   | 'not_ended'
   /** The run ran in no container, or its container is already removed. */
   | 'no_container'
-  /** Its write-back never resolved, so the overlay may hold the only copy of its changes. */
-  | 'writeback_unresolved'
+  /** Its container is kept on purpose: no removal of it has failed. */
+  | 'not_leaked'
   /** The removal failed again; the failure stays on attention. */
   | 'not_released';
 
@@ -51,16 +57,17 @@ export async function releaseRunContainer(
       'no_container',
       `Run ${runId} ran in no managed container.`
     );
-  if ((await ctx.hostStore.isolation.getById(envId))?.status !== 'active')
+  const env = await ctx.hostStore.isolation.getById(envId);
+  if (env?.status !== 'active')
     throw new ReleaseContainerRefusedError(
       'no_container',
       `The container of run ${runId} (environment ${envId}) is already removed.`
     );
-  if (hasUnresolvedWriteback(run.metadata))
+  if (readContainerTeardownFailure(env) === undefined)
     throw new ReleaseContainerRefusedError(
-      'writeback_unresolved',
-      `Run ${runId}'s write-back never resolved, so its overlay may hold the only copy of its changes. ` +
-        'Reconcile them as its failure says, then abandon the run, which discards the overlay.'
+      'not_leaked',
+      `The container of run ${runId} (environment ${envId}) was not left behind by a failed removal; ` +
+        'it is kept on purpose, as the run says.'
     );
   try {
     await ctx.reclaimContainerEnv(envId, ctx.hostStore.isolation);

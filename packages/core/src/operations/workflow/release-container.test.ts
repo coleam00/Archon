@@ -13,17 +13,28 @@ import {
 } from './test-harness';
 
 const containerMetadata = { isolation: 'container', isolation_env_id: 'env-1' };
+const leaked = { teardownFailure: { error: 'daemon down', at: '2026-12-17T00:00:00.000Z' } };
 
-/** A run with `status` and container metadata, and an environment row with `envStatus`. */
+/**
+ * A run with `status` and container metadata, and its container environment row with
+ * `envStatus` and `envMetadata` (by default, one whose removal failed).
+ */
 function arrange(
   status: WorkflowRunStatus,
   metadata: Record<string, unknown> = containerMetadata,
-  envStatus: IsolationEnvironmentRow['status'] = 'active'
+  envStatus: IsolationEnvironmentRow['status'] = 'active',
+  envMetadata: Record<string, unknown> = leaked
 ) {
   mockGetWorkflowRun.mockImplementation(async () => makePausedRun({ status, metadata }));
   const getById = mock(
     async (): Promise<IsolationEnvironmentRow> =>
-      ({ id: 'env-1', status: envStatus }) as IsolationEnvironmentRow
+      ({
+        id: 'env-1',
+        codebase_id: 'cb-1',
+        provider: 'container',
+        status: envStatus,
+        metadata: envMetadata,
+      }) as IsolationEnvironmentRow
   );
   return createWorkflowOperations({
     ...operationsDeps,
@@ -43,14 +54,31 @@ describe('releaseRunContainer', () => {
     expect(mockReclaimContainerEnv).toHaveBeenCalledWith('env-1', expect.anything());
   });
 
+  test('a container abandon failed to remove is released despite its unresolved write-back', async () => {
+    // Abandon already decided to discard the overlay; the recorded failure is that decision.
+    const operations = arrange('cancelled', {
+      ...containerMetadata,
+      pending_writeback: { envId: 'env-1' },
+    });
+    expect(await operations.releaseRunContainer('run-1', operator)).toEqual({ envId: 'env-1' });
+    expect(mockReclaimContainerEnv).toHaveBeenCalledWith('env-1', expect.anything());
+  });
+
   test.each([
     ['not_ended', () => arrange('running')],
     ['not_ended', () => arrange('paused')],
     ['no_container', () => arrange('completed', {})],
     ['no_container', () => arrange('completed', containerMetadata, 'destroyed')],
     [
-      'writeback_unresolved',
-      () => arrange('failed', { ...containerMetadata, pending_writeback: { envId: 'env-1' } }),
+      // A failed run whose write-back never resolved keeps its overlay: no removal failed.
+      'not_leaked',
+      () =>
+        arrange(
+          'failed',
+          { ...containerMetadata, pending_writeback: { envId: 'env-1' } },
+          'active',
+          {}
+        ),
     ],
   ] as const)('is refused as %s and removes nothing', async (reason, operations) => {
     await expect(operations().releaseRunContainer('run-1', operator)).rejects.toMatchObject({
