@@ -32,15 +32,10 @@ interface CountedTable {
  * The tables the attention readers read: the queue (`listAttentionQueue` in
  * `@archon/workflows/attention-queue`), the items no run holds
  * (`@archon/workflows/queue-items-without-run`) and the host's source
- * (`operations/attention-queue.ts`). The readers decide what counts: a new attention reader
- * that reads another table adds it here. The holds tables count because a usage-limited
- * start is read through the hold that covers it (`readHoldCover`).
- *
- * Not counted, though read:
- * - `remote_agent_workflow_events`: the events a reader takes commit with, or before, a
- *   counted run write (a failure with its status, a usage-limited node's failure before its
- *   pause), and counting every node event would wake every waiter on each one.
- * - `remote_agent_conversations`: only its platform id and type are read, which never change.
+ * (`operations/attention-queue.ts`). A table an attention reader reads is either here or in
+ * {@link ATTENTION_SEQUENCE_EXCLUDED_TABLES}; the read-tables conformance test
+ * (`describeSqliteAttentionReadTablesConformance`) fails on any other. The holds tables count
+ * because a usage-limited start is read through the hold that covers it (`readHoldCover`).
  *
  * A run's `last_activity_at` is its heartbeat (`updateWorkflowActivity`), which no item shows.
  */
@@ -67,6 +62,24 @@ export const ATTENTION_SEQUENCE_TABLES: readonly CountedTable[] = [
   { table: 'remote_agent_credential_defaults' },
   { table: 'remote_agent_codebases' },
   { table: 'remote_agent_isolation_environments' },
+];
+
+/** A table an attention reader reads that no trigger counts, and why a write to it needs no wake. */
+interface UncountedTable {
+  table: string;
+  reason: string;
+}
+
+export const ATTENTION_SEQUENCE_EXCLUDED_TABLES: readonly UncountedTable[] = [
+  {
+    table: 'remote_agent_workflow_events',
+    reason:
+      'the events a reader takes commit with, or before, a counted run write (a failure with its status, a usage-limited node failing before its pause), and counting every node event would wake every waiter on each one',
+  },
+  {
+    table: 'remote_agent_conversations',
+    reason: 'only its platform id and type are read, which never change',
+  },
 ];
 
 /** The statement the watcher reads, per dialect: the value alone, never the list. */

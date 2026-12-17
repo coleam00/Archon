@@ -2,11 +2,20 @@
  * Conformance for the attention sequence on the SQL stores, run by the SQLite and PostgreSQL
  * integration tests: every counted table carries its triggers, a committed write advances the
  * sequence, a heartbeat and an update that changes nothing do not, and a rolled-back write
- * wakes nobody (SQLite's row rolls back with it; PostgreSQL drops its NOTIFY).
+ * wakes nobody (SQLite's row rolls back with it; PostgreSQL drops its NOTIFY). On SQLite alone,
+ * the tables the attention readers read are exactly the counted and the excluded ones.
  */
+import { Database } from 'bun:sqlite';
 import { expect, test } from 'bun:test';
-import { CONFORMANCE_CODEBASE_ID } from '@archon/workflows/store-conformance';
+import { readAttentionList } from '@archon/workflows/attention-queue';
 import {
+  CONFORMANCE_CODEBASE_ID,
+  CONFORMANCE_CONVERSATION_ID,
+} from '@archon/workflows/store-conformance';
+import { operatorAttentionQueue } from '../operations/attention-queue';
+import { createWorkflowHostStore } from '../workflows/sql-host';
+import {
+  ATTENTION_SEQUENCE_EXCLUDED_TABLES,
   ATTENTION_SEQUENCE_READ_SQL,
   ATTENTION_SEQUENCE_TABLES,
 } from './adapters/attention-sequence-sql';
@@ -15,6 +24,8 @@ import type { DbNotificationListener } from './adapters/types';
 import { isAttentionDegraded } from '@archon/workflows/schemas/attention-degraded';
 import { ask, completeWithAsks, type Harness } from './item-asks.conformance';
 import { checks, completeWithWaits, HEAD } from './item-waits.conformance';
+import { completeOnItem, createOnItem, failOnItem } from './item-stops.conformance';
+import { starts } from './start-limits.conformance';
 
 async function sequence(harness: Harness): Promise<number> {
   const { rows } = await harness.db.query<{ value: string | number }>(
@@ -176,4 +187,169 @@ export function describeSqlAttentionSequenceConformance(makeHarness: () => Promi
       await harness.close();
     }
   });
+}
+
+/**
+ * SQLite only: the tables a statement reads, from its bytecode. bun:sqlite has no authorizer
+ * hook, so each statement is compiled with `EXPLAIN` on a handle of its own and every
+ * `OpenRead` of the main schema is mapped through `sqlite_master` to its table; an index
+ * maps to the table it indexes, a view to its base tables. Parameters stay unbound: the
+ * plan does not depend on their values.
+ */
+function tablesRead(file: string, statements: readonly string[]): Map<string, string> {
+  const db = new Database(file, { readonly: true });
+  try {
+    const tables = new Map(
+      db
+        .query<{ rootpage: number; tbl_name: string }, []>(
+          'SELECT rootpage, tbl_name FROM sqlite_master WHERE rootpage > 0'
+        )
+        .all()
+        .map(row => [row.rootpage, row.tbl_name])
+    );
+    const read = new Map<string, string>();
+    for (const sql of statements)
+      for (const op of db
+        .query<{ opcode: string; p2: number; p3: number }, []>(`EXPLAIN ${sql}`)
+        .all())
+        if (op.opcode === 'OpenRead' && op.p3 === 0) {
+          const table = tables.get(op.p2);
+          if (table === undefined) throw new Error(`root page ${op.p2} names no table: ${sql}`);
+          if (!read.has(table)) read.set(table, sql);
+        }
+    return read;
+  } finally {
+    db.close();
+  }
+}
+
+/** The SQL every query `harness.db` runs while `read` runs, in or out of a transaction. */
+async function recorded(harness: Harness, read: () => Promise<unknown>): Promise<string[]> {
+  const { db } = harness;
+  const statements: string[] = [];
+  // The unbound methods, to put back; the bound ones, to forward to.
+  const { query: ownQuery, withTransaction: ownTransaction } = db;
+  const query = ownQuery.bind(db);
+  const withTransaction = ownTransaction.bind(db);
+  db.query = <T>(sql: string, params?: unknown[]) => {
+    statements.push(sql);
+    return query<T>(sql, params);
+  };
+  db.withTransaction = (fn, options) =>
+    withTransaction(
+      inner =>
+        fn(<U>(sql: string, params?: unknown[]) => {
+          statements.push(sql);
+          return inner<U>(sql, params);
+        }),
+      options
+    );
+  try {
+    await read();
+    return statements;
+  } finally {
+    db.query = ownQuery;
+    db.withTransaction = ownTransaction;
+  }
+}
+
+export function describeSqliteAttentionReadTablesConformance(
+  makeHarness: () => Promise<Harness>
+): void {
+  test('every table the attention readers read is counted by the attention sequence or excluded', async () => {
+    const harness = await makeHarness();
+    try {
+      // A scratch home: the host's source reads and writes trigger and waker files there.
+      await harness.setResourceCapacity('resource', 1);
+      const seeded = await seedEveryReader(harness);
+      const [main] = (
+        await harness.db.query<{ file: string }>(
+          "SELECT file FROM pragma_database_list WHERE name = 'main'"
+        )
+      ).rows;
+      if (main === undefined) throw new Error('no main database file');
+
+      const source = operatorAttentionQueue(harness.store, createWorkflowHostStore().isolation);
+      const statements = await recorded(harness, async () => {
+        await readAttentionList(source, {
+          scope: { kind: 'all' },
+          labels: {},
+          order: { by: 'age' },
+        });
+        // The watch's scoped read of the items no run holds reads stops its own way.
+        await source.itemsWithoutRun?.({ shown: seeded, changed: seeded });
+      });
+      const read = tablesRead(main.file, [...new Set(statements)]);
+      const classified = [...ATTENTION_SEQUENCE_TABLES, ...ATTENTION_SEQUENCE_EXCLUDED_TABLES].map(
+        ({ table }) => table
+      );
+      expect(
+        [...read].flatMap(([table, sql]) => (classified.includes(table) ? [] : [{ table, sql }]))
+      ).toEqual([]);
+      // And every classified table is read: the fixture reaches each reader, so a recording that
+      // saw nothing fails, and so does a table no reader reads any more.
+      expect(classified.filter(table => !read.has(table))).toEqual([]);
+    } finally {
+      await harness.close();
+    }
+  });
+}
+
+/**
+ * Something for each attention reader to find, so each issues its statements: a run paused
+ * for an answer in a checkout, an ask and a wait a completed run left, a stopped and a failed
+ * step, a failed run that observes its item, a start refused at its limit and a start queued
+ * behind a running one. Returns the runs, for the watch's scoped read.
+ */
+async function seedEveryReader(harness: Harness): Promise<string[]> {
+  const { store } = harness;
+  const paused = await store.createWorkflowRun({
+    workflow_name: 'plan',
+    user_message: '',
+    codebase_id: CONFORMANCE_CODEBASE_ID,
+    origin: { conversationId: CONFORMANCE_CONVERSATION_ID },
+    item_key: 'issue-2',
+    working_path: '/conformance/issue-2',
+  });
+  await store.claimPendingWorkflowRun(paused.id);
+  await store.pauseWorkflowRunForWait(
+    paused.id,
+    {
+      owner: 'node',
+      nodeId: 'decide',
+      kind: 'attention',
+      form: 'select',
+      options: [{ id: 'apply' }, { id: 'discard' }],
+      pauseId: 'decide-1',
+      waitingSince: new Date().toISOString(),
+      message: 'Apply the changes?',
+    },
+    { kind: 'started', stepName: 'decide' }
+  );
+  const observing = await createOnItem(harness, 'watch', 'pr-9', true);
+  await store.claimPendingWorkflowRun(observing);
+  await store.failWorkflowRun(observing, 'the watch failed');
+  const { start } = starts(harness);
+  const once = { limit: { name: 'once', starts: 1 } };
+  const admitted = (await start('pr-10', once)).result;
+  if (admitted?.status !== 'admitted') throw new Error(`Expected admitted: ${admitted?.status}`);
+  await store.claimPendingWorkflowRun(admitted.runId);
+  await store.completeWorkflowRun(admitted.runId, { duration_ms: 1 });
+  const refused = (await start('pr-10', once)).result;
+  if (refused?.status !== 'refused') throw new Error(`Expected refused: ${refused?.status}`);
+  // A start held running and one queued behind it: the drain decision reads the slot.
+  const running = (await start('pr-12', {})).result;
+  if (running?.status !== 'admitted') throw new Error(`Expected admitted: ${running?.status}`);
+  const queued = (await start('pr-13', {})).result;
+  if (queued?.status !== 'queued') throw new Error(`Expected queued: ${queued?.status}`);
+  return [
+    paused.id,
+    running.runId,
+    await completeWithAsks(harness, [ask('Keep the flag?')]),
+    await completeWithWaits(harness, [checks(HEAD)]),
+    await completeOnItem(harness, 'review', 'blocked', 'needs a human', 'pr-8'),
+    await failOnItem(harness, 'build', 'pr-11'),
+    observing,
+    admitted.runId,
+  ];
 }
