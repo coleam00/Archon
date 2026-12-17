@@ -24,7 +24,7 @@ mock.module('better-auth', () => ({
       ...options,
       database: memoryAdapter({
         remote_agent_auth_oauth_resource: [],
-        // Read by the DCR expiry sweep before every /oauth2/* request.
+        // Read by the DCR expiry check before /oauth2/authorize.
         remote_agent_auth_oauth_client: [],
       }),
     }),

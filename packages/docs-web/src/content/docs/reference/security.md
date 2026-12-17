@@ -244,6 +244,13 @@ person's user id and role, never as the operator:
   is capped at 5 KB and 5 seconds. A DCR client unused for 30 days is removed with its grants.
   Registration is a client id, not access: a person still signs in and consents. The consent
   page shows a DCR client's name only as its unverified claim, beside the host the code goes to.
+- DCR is limited to 5 registrations a minute per client address; a refused one answers 429
+  `temporarily_unavailable` with `Retry-After`. At most 1000 DCR clients that nobody ever
+  signed in with are kept: once 1000 newer DCR clients exist, the oldest never-used one is
+  removed. Archon rate-limits every web login and OAuth endpoint by client address (sign-in
+  and sign-up 3 per 10 seconds, for example), counting in memory, so a restart resets the
+  counts. It reads the address from the connection, and takes `X-Forwarded-For` only from a
+  loopback or private peer, such as a proxy on the same host or Docker network.
 
 ## Who can act on a run
 

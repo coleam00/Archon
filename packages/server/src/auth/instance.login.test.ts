@@ -7,6 +7,7 @@
  * show; the pull request records a Chrome probe of it.
  */
 import { afterEach, beforeEach, describe, expect, mock, test } from 'bun:test';
+import { CLIENT_ADDRESS_HEADER } from './client-address';
 
 // Taken before the mock below replaces the module.
 const realModule = await import('better-auth');
@@ -45,6 +46,9 @@ function env(overrides: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv {
   };
 }
 
+// Each sign-up comes from its own address: Better Auth allows 3 per 10 s from one.
+let signUps = 0;
+
 /** Signs up through the handler as a browser on `origin` would, reaching the server at `url`. */
 async function signUp(
   auth: NonNullable<ReturnType<typeof getAuth>>,
@@ -55,7 +59,12 @@ async function signUp(
     new Request(`${url}/api/auth/sign-up/email`, {
       method: 'POST',
       // A browser that already holds a cookie for the host, which makes Better Auth check Origin.
-      headers: { 'Content-Type': 'application/json', Origin: origin, Cookie: 'seen=1' },
+      headers: {
+        'Content-Type': 'application/json',
+        Origin: origin,
+        Cookie: 'seen=1',
+        [CLIENT_ADDRESS_HEADER]: `198.51.100.${++signUps}`,
+      },
       body: JSON.stringify({
         email: 'person@example.test',
         password: 'long-enough-password',

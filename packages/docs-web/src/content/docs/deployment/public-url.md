@@ -70,7 +70,9 @@ For a machine without a public address, an outbound tunnel with a fixed hostname
 - [Tailscale Funnel](https://tailscale.com/kb/1223/funnel) on port 443, which publishes the
   machine at its fixed `<machine>.<tailnet>.ts.net` name.
 
-Either way, `ARCHON_PUBLIC_URL` is the tunnel's `https` hostname.
+Either way, `ARCHON_PUBLIC_URL` is the tunnel's `https` hostname. Archon rate-limits login and
+OAuth requests per client address, and behind a proxy or tunnel on the same machine it learns
+that address from `X-Forwarded-For` ([how it reads it](/deployment/reverse-proxy/#authentication-and-headers)).
 
 ### The vendors' own tunnels
 

@@ -35,6 +35,7 @@ import {
   type McpOAuthOn,
 } from './mcp-oauth';
 import { mcpOAuthClientExpiry } from './mcp-oauth-client-expiry';
+import { CLIENT_ADDRESS_HEADER } from './client-address';
 
 const log = createLogger('web-auth');
 
@@ -99,8 +100,8 @@ export function getMcpOAuth(): McpOAuth {
  *   refuses any address that is not public-routable, pins the connection to the vetted address
  *   and never follows a redirect; the plugin caps the document at 5 KB and the fetch at 5 s, and
  *   checks that the document names that client id.
- * - DCR: unauthenticated `/oauth2/register`; such a client expires when unused
- *   (./mcp-oauth-client-expiry).
+ * - DCR: unauthenticated `/oauth2/register`, limited to 5 per minute per client address; such a
+ *   client expires when unused, and never-used ones are capped (./mcp-oauth-client-expiry).
  *
  * A client id neither resolves is refused (`invalid_client`), never treated as anonymous.
  *
@@ -136,6 +137,8 @@ function mcpOAuthPlugins(
     clientPrivileges: () => false,
     allowDynamicClientRegistration: true,
     allowUnauthenticatedClientRegistration: true,
+    // The provider's own default, pinned so the documented registration rate is owned here.
+    rateLimit: { register: { window: 60, max: 5 } },
     schema: {
       oauthClient: { modelName: 'remote_agent_auth_oauth_client' },
       oauthResource: { modelName: 'remote_agent_auth_oauth_resource' },
@@ -237,7 +240,15 @@ function buildAuth(env: NodeJS.ProcessEnv) {
     database: authPool,
     secret,
     ...(trustedOrigins.length ? { trustedOrigins } : {}),
-    ...(secureCookies ? { advanced: { useSecureCookies: true } } : {}),
+    // On whatever NODE_ENV says (Better Auth enables it only in production, which no shipped
+    // image sets): its default limits, plus the provider's per-path rules such as registration.
+    // Counts are in process memory; an install is one process.
+    rateLimit: { enabled: true },
+    advanced: {
+      // The address Archon resolved from the socket (./client-address), never a client header.
+      ipAddress: { ipAddressHeaders: [CLIENT_ADDRESS_HEADER] },
+      ...(secureCookies ? { useSecureCookies: true } : {}),
+    },
     // requireEmailVerification defaults false → simple flow, no email sender.
     // disableSignUp closes self-serve registration when the posture is
     // `disabled` (no allowlist + no ARCHON_AUTH_OPEN_SIGNUP=true). The allowlist
