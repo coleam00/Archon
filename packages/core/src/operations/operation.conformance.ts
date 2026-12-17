@@ -298,7 +298,7 @@ export function runOperatorConformance(
         ...runRestartDeps(
           { deps: { ...createWorkflowDeps(), store }, records },
           {
-            hostId: CONFORMANCE_HOST_ID,
+            hostId: async () => CONFORMANCE_HOST_ID,
             started: async written =>
               startReceiptBindings(
                 { ...workflowHost, hostId: CONFORMANCE_HOST_ID, startAdmitted: async () => null },
@@ -312,7 +312,7 @@ export function runOperatorConformance(
         ...runStartDeps(
           { deps: { ...createWorkflowDeps(), store }, records },
           {
-            hostId: CONFORMANCE_HOST_ID,
+            hostId: async () => CONFORMANCE_HOST_ID,
             started: async written =>
               startReceiptBindings(
                 { ...workflowHost, hostId: CONFORMANCE_HOST_ID, startAdmitted: async () => null },

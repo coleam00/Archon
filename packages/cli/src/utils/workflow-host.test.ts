@@ -51,6 +51,7 @@ const testOnPosixHost = test.skipIf(process.platform === 'win32');
 const saved = {
   ARCHON_HOME: process.env.ARCHON_HOME,
   DATABASE_URL: process.env.DATABASE_URL,
+  ARCHON_TRIGGER_HOST: process.env.ARCHON_TRIGGER_HOST,
   PATH: process.env.PATH,
 };
 afterAll(() => {
@@ -92,9 +93,11 @@ beforeEach(async () => {
   launched.length = 0;
   logged.length = 0;
   launchFails = false;
-  // A scratch home on the file store, with no trigger files: the run end drains only `host`.
+  // A scratch home on the file store, with no trigger files and `host` as the install's own
+  // trigger host, never this machine's name: the run end drains only `host`.
   process.env.ARCHON_HOME = await scratch();
   process.env.DATABASE_URL = '';
+  process.env.ARCHON_TRIGGER_HOST = 'host';
   await writeFile(realPaths.getArchonConfigPath(), 'store: files\n');
 });
 

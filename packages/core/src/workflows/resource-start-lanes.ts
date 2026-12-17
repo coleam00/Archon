@@ -448,7 +448,7 @@ export interface ExecutionLane {
   cutFromCommit?: string;
   resolvedBaseBranch?: string;
   ownedWorktree?: OwnedWorktree;
-  /** The container a container lane runs in; the start tears it down once the run ends. */
+  /** The container a container lane runs in; the engine tears it down when the run ends. */
   container?: { backend: ContainerBackend; envId: string } & Pick<
     PreparedEnv,
     'execContext' | 'overlayMode'

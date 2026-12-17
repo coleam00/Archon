@@ -341,6 +341,7 @@ export function createWorkflowStore(): IWorkflowStore {
     readItemStartLimits: resourceStarts.readItemStartLimits,
     withdrawQueuedResourceStart: resourceStarts.withdrawQueuedResourceStart,
     listUnreadableQueuedStarts: resourceStarts.listUnreadableQueuedStarts,
+    listQueuedStartsOffHosts: resourceStarts.listQueuedStartsOffHosts,
     claimStartBindingPreparation: resourceStarts.claimStartBindingPreparation,
     completeStartBindingPreparation: resourceStarts.completeStartBindingPreparation,
     failStartBindingPreparation: resourceStarts.failStartBindingPreparation,

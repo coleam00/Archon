@@ -54,6 +54,8 @@ export function webOnlyOperatorRoutes(
       platforms: new Map([['web', webAdapter]]),
       webAdapter,
       drainQueuedStarts: async () => ({ hostIds: [], failures: [] }),
+      // Nothing here drains, so a start recorded through these routes waits for its host.
+      triggerHostId: 'web-only',
       wakes: false,
       appVersion,
       githubAppAuth: registration.githubAppAuth,

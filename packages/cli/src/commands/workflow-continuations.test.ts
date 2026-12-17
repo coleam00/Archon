@@ -1,4 +1,4 @@
-import { beforeEach, expect, mock, spyOn, test } from 'bun:test';
+import { afterAll, beforeEach, expect, mock, spyOn, test } from 'bun:test';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import {
   mkdir,
@@ -170,6 +170,20 @@ import {
 } from './wake-schedule';
 import { isolationCleanupScheduleCommand } from './isolation-schedule';
 
+// Every pass drains the install's trigger host before the hosts it observed; pinned, so the
+// observation tests can leave it out of the drains they count.
+const INSTALL_HOST = 'install-host';
+const savedTriggerHost = process.env.ARCHON_TRIGGER_HOST;
+process.env.ARCHON_TRIGGER_HOST = INSTALL_HOST;
+afterAll(() => {
+  if (savedTriggerHost === undefined) delete process.env.ARCHON_TRIGGER_HOST;
+  else process.env.ARCHON_TRIGGER_HOST = savedTriggerHost;
+});
+
+/** The hosts drained other than the install's own, in order. */
+const observedDrains = (): string[] =>
+  drain.mock.calls.map(([drained]) => drained.hostId).filter(hostId => hostId !== INSTALL_HOST);
+
 beforeEach(() => {
   output.length = 0;
   fingerprint = 'engine';
@@ -190,9 +204,9 @@ beforeEach(() => {
   // No launch key: a watch is started by hand unless a test says otherwise.
   process.env[SCHEDULE_KEY_ENV] = '';
   drain.mockReset();
-  // The real drain by default, so a pass's own drain of the install's hosts reaches the
-  // store; the observation tests stub it where they hand starts on.
-  drain.mockImplementation(realDrain);
+  // Every pass drains the install's trigger host, which this stub store cannot serve; the test
+  // of a real drain sets it.
+  drain.mockResolvedValue(undefined);
 });
 
 test('empty wake succeeds', async () => {
@@ -1286,7 +1300,7 @@ test('watch says what it observes, and starts what an observed wait admitted on 
     unserved: observed.unserved,
     unservedBindings: observed.unservedBindings,
   });
-  expect(drain.mock.calls.map(([drained]) => drained.hostId)).toEqual(['build-host']);
+  expect(observedDrains()).toEqual(['build-host']);
   expect(observed.dispatch).toHaveBeenCalledWith('request-1', 'build-host');
 });
 
@@ -1332,10 +1346,7 @@ test('a host whose drain failed is drained again on the next pass, with no new o
       error: "host 'build-host' drain failed: database unavailable",
       hint: 'A running watch retries it on its next pass; otherwise run archon trigger drain --host build-host.',
     });
-    expect(drain.mock.calls.map(([drained]) => drained.hostId)).toEqual([
-      'build-host',
-      'build-host',
-    ]);
+    expect(observedDrains()).toEqual(['build-host', 'build-host']);
   });
 });
 
@@ -1373,10 +1384,7 @@ test('a host whose start is still queued is drained again while its label is obs
         async () => observed.value
       )
     ).toBe(0);
-    expect(drain.mock.calls.map(([drained]) => drained.hostId)).toEqual([
-      'build-host',
-      'build-host',
-    ]);
+    expect(observedDrains()).toEqual(['build-host', 'build-host']);
     // The replay starts nothing new, so it is not counted as a start.
     expect(
       output
@@ -1509,6 +1517,7 @@ test('a pass drains the install hosts without waiting for a resumed run to finis
     ],
     allows: [],
   }));
+  drain.mockImplementation(realDrain);
   const drainingHost = {
     ...host,
     deps: { store: { getWorkflowRun: getRun, listHolds: drained } },

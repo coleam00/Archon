@@ -100,13 +100,7 @@ describe('refusals before any side effect', () => {
 
   // The guard keys on "is this a fresh dispatch", not on who wrote the row: a row
   // pre-created by admission before its executor starts (#2872) is still a fresh dispatch.
-  it.each([
-    ['a fresh run', {}],
-    [
-      'a pre-created fresh row',
-      { preCreatedRun: makeRun({ id: 'pending-run', status: 'pending' }) },
-    ],
-  ])('refuses a container durable wait on %s before creating a run', async (_label, options) => {
+  it('refuses a container durable wait on a pre-created fresh row before running it', async () => {
     const store = makeStore();
     await expect(
       startWorkflow({
@@ -118,7 +112,7 @@ describe('refusals before any side effect', () => {
           nodes: [{ id: 'delay', wait: { duration_ms: 1000 } }],
         }),
         options: {
-          ...options,
+          preCreatedRun: makeRun({ id: 'pending-run', status: 'pending' }),
           execContext: { kind: 'container', containerId: 'cid' },
           container: { envId: 'env', writeBack: 'approve', backend: containerBackend() },
         },
@@ -159,7 +153,7 @@ describe('container resume guard', () => {
   describe.each([undefined, { kind: 'host' }] as const)(
     'container backend with execution context %j',
     execContext => {
-      it.each(['fresh', 'pending', 'resumed'] as const)(
+      it.each(['pending', 'resumed'] as const)(
         'rejects a %s dispatch before admission or source release',
         async phase => {
           const store = makeStore();
@@ -170,11 +164,7 @@ describe('container resume guard', () => {
             startWorkflow({
               store,
               options: {
-                ...(phase === 'resumed'
-                  ? resumeOf(run)
-                  : phase === 'pending'
-                    ? { preCreatedRun: run }
-                    : {}),
+                ...(phase === 'resumed' ? resumeOf(run) : { preCreatedRun: run }),
                 container: inContainer().container,
                 execContext,
               },

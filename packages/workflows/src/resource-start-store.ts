@@ -252,6 +252,18 @@ export interface UnreadableQueuedStart {
   behind: number;
 }
 
+/** A queued request on a host outside the set a reader drains (`listQueuedStartsOffHosts`). */
+export interface OffHostQueuedStart {
+  requestId: string;
+  resource: string;
+  hostId: string;
+  itemId: string | null;
+  /** Null in a store that records no time a request was queued. */
+  queuedAt: string | null;
+  /** The run it was queued behind, when a run held it; null when a request did. */
+  blockerRunId: string | null;
+}
+
 /**
  * A queued start its drain put back to preparation instead of admitting, as
  * `returnQueuedStartToPreparation` does: the worktree its branch names was promised to another
@@ -695,6 +707,11 @@ export interface IResourceStartStore extends IHandOffStore {
    * it is withdrawn. A store that parses every request when it reads it has none.
    */
   listUnreadableQueuedStarts(): Promise<UnreadableQueuedStart[]>;
+  /**
+   * The queued requests on a host not in `hostIds`, in queue order: only a drain of its own
+   * host admits each. A store with no queue has none.
+   */
+  listQueuedStartsOffHosts(hostIds: readonly string[]): Promise<OffHostQueuedStart[]>;
   claimStartBindingPreparation(input: {
     receiptId: string;
     bindingId: string;

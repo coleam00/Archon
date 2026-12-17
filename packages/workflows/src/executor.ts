@@ -37,6 +37,7 @@ import type { IWorkflowPlatform, ReleaseVerificationImages, WorkflowDeps } from 
 import type { RunPhase } from './executor-shared';
 import { runWithAdoptedRunDir, runWithRunRepository } from './workflow-variables';
 import { withContainerArtifactsRoot } from './artifact-writes';
+import { withContainerRelease } from './dag/container-gate';
 import { announceRunStart } from './run-start';
 import { WorkflowExecutionHandoffError } from './engine-port';
 import { recordUnhandledRunFailure, settleRunOutcome, type RunExitState } from './run-outcome';
@@ -194,8 +195,9 @@ export type ExecuteWorkflowOptions = ResumePayload & {
   /**
    * Container run context (folder-project container backend, Phase C). Present
    * only when `execContext.kind === 'container'`; carries the prepared env id, the
-   * write-back policy, and the backend port the engine drives for suspend +
-   * write-back. Absent for host runs.
+   * write-back policy, and the backend port the engine drives for suspend,
+   * write-back and teardown. Absent for host runs. A container run executes a
+   * `preCreatedRun`: the engine releases its container before the run's terminal write.
    */
   container?: ContainerRunContext;
   /**
@@ -284,7 +286,7 @@ export type ExecuteWorkflowOptions = ResumePayload & {
  * the executor does not perform resume detection on its own.
  */
 export async function executeWorkflow(
-  deps: WorkflowDeps,
+  callerDeps: WorkflowDeps,
   platform: IWorkflowPlatform,
   conversationId: string,
   cwd: string,
@@ -293,6 +295,11 @@ export async function executeWorkflow(
   origin?: WorkflowRunOrigin,
   opts: ExecuteWorkflowOptions = {}
 ): Promise<WorkflowExecutionResult> {
+  const { deps, releaseContainerIfEnded } = withContainerRelease(
+    callerDeps,
+    opts.container,
+    opts.preCreatedRun?.id
+  );
   if (opts.preCreatedRun?.status === 'running')
     opts.onExecutionClaimed?.(executionClaim(opts.preCreatedRun.metadata));
 
@@ -439,6 +446,7 @@ export async function executeWorkflow(
     leaveRunExecution();
     if (!exit.terminalStatusWriteFailed) {
       if (!exit.executionStopped) await failRunLeftRunning(deps, workflowRun.id);
+      await releaseContainerIfEnded?.();
       if (!exit.executionStopped && observeMerge)
         await observeMergeAfterEnd(deps, workflowRun.id, observeMerge);
       await releaseScratchOnExit(deps, workflowRun, opts.deferScratchCleanup);
