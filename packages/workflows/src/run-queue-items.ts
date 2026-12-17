@@ -154,7 +154,7 @@ function pausedRunItem(
   switch (attention.kind) {
     case 'attention':
       return {
-        kind: 'attention',
+        kind: 'ask',
         ref: attention.ref,
         ...base,
         run: { ...held, node: attention.nodeId, occurrence: attention.occurrence },

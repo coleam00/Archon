@@ -74,7 +74,7 @@ const read: ItemRead = {
   waits: [],
   questions: [
     {
-      kind: 'attention',
+      kind: 'ask',
       project: null,
       priority: false,
       revision: 1,

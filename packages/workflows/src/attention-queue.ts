@@ -62,7 +62,7 @@ import type { AttentionQueueItem } from './attention-queue-item';
 /** An item a run holds. */
 export type RunAttentionQueueItem = Exclude<
   AttentionQueueItem,
-  { kind: Exclude<AttentionQueueItemWithoutRun['kind'], 'attention'> }
+  { kind: Exclude<AttentionQueueItemWithoutRun['kind'], 'ask'> }
 > & {
   run: object;
 };
@@ -83,14 +83,14 @@ export function itemOccurrence(item: AttentionQueueItem): string | null {
 export function leftByRun(
   item: AttentionQueueItem
 ): { runId: string; workflow: string } | undefined {
-  if (item.kind === 'attention') return item.askedIn;
+  if (item.kind === 'ask') return item.askedIn;
   if (item.kind === 'stopped')
     return { runId: item.stoppedIn.runId, workflow: item.stoppedIn.workflow };
   if (item.kind === 'run_failed') return item.failedIn;
   return item.kind === 'overdue_wait' ? item.waitingIn : undefined;
 }
 /** An ask a completed run left: a question no run holds. */
-export type AskQueueItem = Extract<AttentionQueueItem, { kind: 'attention' }> & {
+export type AskQueueItem = Extract<AttentionQueueItem, { kind: 'ask' }> & {
   run?: undefined;
 };
 /** An item no run holds. */
@@ -199,7 +199,7 @@ function withClaim<T extends AttentionRead<AttentionQueueItem>>(
   claims: ReadonlyMap<string, AttentionClaim>,
   item: T
 ): T {
-  if (isAttentionDegraded(item) || item.kind !== 'attention') return item;
+  if (isAttentionDegraded(item) || item.kind !== 'ask') return item;
   const claim = claims.get(item.ref);
   return claim === undefined ? item : { ...item, claim };
 }

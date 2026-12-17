@@ -27,9 +27,9 @@ const held = {
   fanOut: null,
   context: { artifactsDir: null, transcript: null, workingPath: null, branch: null },
 };
-const ask: Extract<AttentionQueueItem, { kind: 'attention' }> = {
+const ask: Extract<AttentionQueueItem, { kind: 'ask' }> = {
   ...base,
-  kind: 'attention',
+  kind: 'ask',
   ref: 'run-1:occ-7',
   run: { ...held, node: 'decide', occurrence: 'occ-7' },
   message: '\nMerge pull request 42?\n\nEvidence: three paragraphs nobody reads in a watch line.',

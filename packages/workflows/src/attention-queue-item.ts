@@ -96,9 +96,9 @@ const failedRunSchema = z.object({
 /** The project's checkout a start on the item runs from (`--cwd`), or null with no project. */
 const startCheckoutSchema = z.string().nullable();
 
-const attentionItemSchema = z
+const askItemSchema = z
   .object({
-    kind: z.literal('attention'),
+    kind: z.literal('ask'),
     ...itemBase,
     run: answerableRunSchema.optional(),
     message: z.string(),
@@ -119,7 +119,7 @@ const attentionItemSchema = z
     /** Set while an operator holds the item; it lapses at `leaseEnds` with nothing acting. */
     claim: attentionClaimSchema.optional(),
   })
-  .meta({ id: 'AttentionQueueAttentionItem' });
+  .meta({ id: 'AttentionQueueAskItem' });
 
 /**
  * Which credential ran out, by name and never by value, and the operation that switches its
@@ -454,9 +454,9 @@ const containerLeakedItemSchema = z
   .meta({ id: 'AttentionQueueContainerLeakedItem' });
 
 /**
- * One queue item. `kind` says what it asks: `attention` is a question, answered with
- * `answer`; `usage_limit` is a run waiting for a provider usage limit, or a rate limit that outlasted
- * its retries, that tries again by itself at `resetAt` (the provider's reported reset, or a
+ * One queue item. `kind` says what it asks: `ask` is a question or approval a run holds, or
+ * an ask a completed run left, answered with `answer`; `usage_limit` is a run waiting for a
+ * provider usage limit, or a rate limit that outlasted its retries, that tries again by itself at `resetAt` (the provider's reported reset, or a
  * computed backoff for a rate limit) and needs no answer; `stalled`, which takes no answer,
  * is one provider stream of a running run whose open tool calls or background work made no
  * progress past the configured threshold: the work goes on, and nothing ends it by itself,
@@ -494,11 +494,11 @@ const containerLeakedItemSchema = z
  * `workflow release-container` retries and which closes once the container is removed.
  *
  * `run` is the run that holds the item. A usage-limit wait, a stall and an
- * unreadable pause are always a run. A question may have none: then nothing is paused on
+ * unreadable pause are always a run. An ask may have none: then nothing is paused on
  * it, and its `ref` is all that names it.
  */
 const attentionQueueItemKinds = z.discriminatedUnion('kind', [
-  attentionItemSchema,
+  askItemSchema,
   usageLimitItemSchema,
   stalledItemSchema,
   unreadableItemSchema,
@@ -525,7 +525,7 @@ export type AttentionQueueItem = z.infer<typeof attentionQueueItemSchema>;
  * wrong kind fails the type-check.
  */
 export const attentionQueueItemVariants = {
-  attention: attentionItemSchema,
+  ask: askItemSchema,
   usage_limit: usageLimitItemSchema,
   stalled: stalledItemSchema,
   unreadable: unreadableItemSchema,

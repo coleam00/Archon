@@ -4,7 +4,7 @@ import type { AttentionQueueItem } from '@archon/workflows/attention-queue';
 import { settlementText, startsText } from './attention-operation-text';
 
 const ITEM = {
-  kind: 'attention',
+  kind: 'ask',
   ref: 'ask:a1',
   item: { id: 'item-1', projectKey: 'acme/widgets', key: 'issue-7' },
 } as AttentionQueueItem;

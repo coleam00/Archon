@@ -219,7 +219,7 @@ async function checkoutRecovery(
   store: OperationTextStore,
   itemKey: string
 ): Promise<string> {
-  const askingId = item.kind === 'attention' ? item.askedIn?.runId : undefined;
+  const askingId = item.kind === 'ask' ? item.askedIn?.runId : undefined;
   const asking = askingId === undefined ? null : await store.getWorkflowRun(askingId);
   const recorded = asking ? readAsksCheckout(asking) : undefined;
   if (recorded === undefined || !('handoff' in recorded) || !existsSync(recorded.worktree))

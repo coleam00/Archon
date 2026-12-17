@@ -1977,7 +1977,7 @@ test('an item no run holds is listed, read by its ref, streamed and resolved, wi
   const paused = await pausedAtAsk(store);
   const project = { key: '_cwd/alpha', codebaseId: null, name: 'alpha' };
   const ask: AttentionQueueItemWithoutRun = {
-    kind: 'attention',
+    kind: 'ask',
     ref: 'ask:1',
     priority: false,
     project,
@@ -2044,7 +2044,7 @@ test('an open ask whose row turns unreadable stays open, with one degraded line'
   const store = await makeStore();
   const project = { key: '_cwd/alpha', codebaseId: null, name: 'alpha' };
   const ask: AttentionQueueItemWithoutRun = {
-    kind: 'attention',
+    kind: 'ask',
     ref: 'ask:1',
     priority: false,
     project,

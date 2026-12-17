@@ -689,7 +689,7 @@ Healthy responses omit `degraded`.
 Queue items include answerable pauses, `usage_limit` waits that continue automatically
 when a provider usage limit resets or a rate limit's wait ends (its reported reset, else a backoff), `stalled` running runs whose open tool calls made no
 progress, and `unreadable` pauses needing inspection. Branch on `kind` before acting:
-only `attention` accepts answers. An `unreadable` item's `reason` says why: among them
+only `ask` accepts answers. An `unreadable` item's `reason` says why: among them
 `removed_approval_gate` (an older version paused it at an approval gate, interactive loop
 gate, or old sub-run or write-back gate) and `wait_without_pause_id` (an older version
 paused it at an event or attention wait recorded without a pause identity). Nothing

@@ -211,7 +211,7 @@ describe('the attention queue over HTTP', () => {
       // A paused run's item is answered through its run, so it carries no lines.
       expect(body.lines).toEqual({});
       expect(body.items[0]).toMatchObject({
-        kind: 'attention',
+        kind: 'ask',
         ref: 'run-other:pause-run-other',
         form: 'approval',
         labels: { ci: 'other' },
@@ -311,7 +311,7 @@ describe('the attention queue over HTTP', () => {
         }))
       );
       for (const item of items) {
-        expect(item.kind).toBe('attention');
+        expect(item.kind).toBe('ask');
         // Each child reads by its own ref, the one read of a single item.
         const read = await app.request(`/api/attention/get?ref=${encodeURIComponent(item.ref)}`);
         expect(read.status).toBe(200);

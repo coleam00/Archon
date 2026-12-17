@@ -127,7 +127,7 @@ test('an Overview whose asks could not be read says so once, and its need-you ti
 test('a failed re-read of the asks keeps the asks read before on the Overview, with no alert (#258)', async () => {
   seedPack();
   const ask: ItemAsk = {
-    kind: 'attention',
+    kind: 'ask',
     ref: 'ask:a1',
     project: { key: 'acme/p1', codebaseId: 'p1', name: 'p1' },
     item: { id: 'item-a1', projectKey: 'acme/p', key: 'issue-a1' },
