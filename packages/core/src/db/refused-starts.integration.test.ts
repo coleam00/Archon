@@ -320,6 +320,53 @@ test('a linked refusal outlives the causing stop, keeps no cause once that run i
   expect(await refused()).toEqual([]);
 });
 
+test('a linked refusal with no stored intent is placed in its causing run project, and leaves when its item ends', async () => {
+  const runOn = async (workflow: string, itemKey: string) => {
+    const run = await store().createWorkflowRun({
+      workflow_name: workflow,
+      user_message: '',
+      codebase_id: CODEBASE_ID,
+      item_key: itemKey,
+    });
+    await store().claimPendingWorkflowRun(run.id);
+    await store().completeWorkflowRun(run.id, { duration_ms: 1 });
+    return run;
+  };
+  const plan = await runOn('plan', 'issue-1');
+  const causing = await runOn('deliver', 'issue-0');
+  const linked = await claimed(intent(), { source: RUN_ENDED_SOURCE_ACTOR, id: causing.id });
+  await store().failStartBindingPreparation({
+    ...linked,
+    error: 'launch_preparation_failed',
+    retryable: false,
+    refusal: 'checkout_refused',
+  });
+  // An older binary recorded a hand-off refusal with no intent, so no checkout to place it by.
+  await getDatabase().query(
+    'UPDATE remote_agent_start_receipt_bindings SET intent = NULL WHERE receipt_id = $1',
+    [linked.receiptId]
+  );
+
+  // While its item is live it stays, in the causing run's project and on its item.
+  expect(await refused()).toEqual([
+    expect.objectContaining({
+      ref: `refused:${linked.receiptId}:build`,
+      project: expect.objectContaining({ codebaseId: CODEBASE_ID }),
+      item: expect.objectContaining({ key: 'issue-1' }),
+    }),
+  ]);
+
+  await store().recordItemEnd({
+    itemId: plan.item_id ?? '',
+    key: 'issue-1',
+    reason: 'Landed.',
+    via: 'cli',
+    by: { declared: 'maintainer' },
+    fromRun: null,
+  });
+  expect(await refused()).toEqual([]);
+});
+
 test('a corrupt stored intent rolls back, while a schema fault still records the rejection', async () => {
   const failed = await claimed(intent());
   const writeIntent = (stored: string) =>

@@ -324,12 +324,12 @@ function storedActor(stored: unknown) {
  * has no such run, and is listed on its own item instead. Any other refusal is shown on the
  * run that caused it, whichever item the start was for. The one reader of where a refusal belongs, for the stop written here
  * and the refused starts listed without one. With the run come its workflow and the key of
- * the item it is on (null for none).
+ * the item it is on and its codebase (null for none).
  */
 export async function causingRunOf(
   query: Query,
   start: { receiptId: string; bindingId: string; atLimit: boolean }
-): Promise<(RefusalCause & { itemKey: string | null }) | undefined> {
+): Promise<(RefusalCause & { itemKey: string | null; codebaseId: string | null }) | undefined> {
   const row = (
     await query<{ source_actor: unknown; item_key: string | null }>(
       `SELECT r.source_actor, COALESCE(b.item_key, r.item_key) AS item_key
@@ -345,8 +345,8 @@ export async function causingRunOf(
   if (runId === undefined) return undefined;
   // A deleted run has no stop to show the refusal on.
   const found = (
-    await query<{ workflow_name: string; key: string | null }>(
-      `SELECT w.workflow_name, i.key FROM remote_agent_workflow_runs w
+    await query<{ workflow_name: string; key: string | null; codebase_id: string | null }>(
+      `SELECT w.workflow_name, i.key, w.codebase_id FROM remote_agent_workflow_runs w
          LEFT JOIN remote_agent_items i ON i.id = w.item_id
         WHERE w.id = $1${atLimit ? ' AND i.key = $2' : ''}`,
       atLimit ? [runId, row?.item_key ?? null] : [runId]
@@ -354,7 +354,12 @@ export async function causingRunOf(
   ).rows[0];
   return found === undefined
     ? undefined
-    : { runId, workflow: found.workflow_name, itemKey: found.key };
+    : {
+        runId,
+        workflow: found.workflow_name,
+        itemKey: found.key,
+        codebaseId: found.codebase_id,
+      };
 }
 
 /**

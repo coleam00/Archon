@@ -41,6 +41,12 @@ export interface StoredRefusedStart {
   refusedAt: string;
   /** The run on another item whose end or settled asks caused the start, or null. */
   causedBy: RefusalCause | null;
+  /**
+   * The codebase of that causing run, or null. `store-adapter` places the start by its `cwd`,
+   * or by this when the cwd gives none: an older binary stored no intent for a hand-off
+   * refusal, and a run-caused start is in its causing run's project by construction.
+   */
+  causeCodebaseId: string | null;
   /** The run the start restarts, when `archon workflow restart` recorded it, or null. */
   restartOf: string | null;
   /** `archon trigger retry` can start it again: it recorded its start (`refusedStartRetryable`). */
@@ -130,6 +136,7 @@ export async function listStoredRefusedStarts(): Promise<StoredRefusedStart[]> {
       refusedAt: toIsoTimestamp(row.updated_at),
       causedBy:
         causedBy === undefined ? null : { runId: causedBy.runId, workflow: causedBy.workflow },
+      causeCodebaseId: causedBy?.codebaseId ?? null,
       restartOf: cause?.kind === 'restart' ? cause.runId : null,
       retryable: refusedStartRetryable(row.intent, refusal.data),
     });
