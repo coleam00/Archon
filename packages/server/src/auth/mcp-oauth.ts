@@ -32,7 +32,8 @@
  * - Protected resource: `resource`, `authorization_servers`, `bearer_methods_supported`
  *   (header), `scopes_supported` (operator:read, operator:write).
  * - Authorization server: `issuer`; `authorization_endpoint`, `token_endpoint`, `jwks_uri`,
- *   `introspection_endpoint` and `revocation_endpoint` under `<origin>/api/auth`;
+ *   `introspection_endpoint` and `revocation_endpoint` under `<public URL>/api/auth`, whatever
+ *   host or scheme the request named (`forMcpOAuth`);
  *   `scopes_supported`; `response_types_supported` (code); `response_modes_supported` (query);
  *   `grant_types_supported` (authorization_code); `token_endpoint_auth_methods_supported`
  *   (none, private_key_jwt); the introspection and revocation auth methods and every
@@ -81,6 +82,24 @@ export function resolveMcpOAuth(env: NodeJS.ProcessEnv = process.env): McpOAuth 
   // root would not reach this server. Advertising them would promise what it cannot honour.
   if (url.base !== url.origin) return { kind: 'off', reason: 'public_url_has_path' };
   return { kind: 'on', issuer: url.base, resource: `${url.base}/mcp` };
+}
+
+/** The OAuth provider's paths under Better Auth's `/api/auth`: its endpoints and `jwt()`'s JWKS. */
+const OAUTH_PROVIDER_PATHS = /^\/api\/auth\/(?:oauth2\/|jwks$)/;
+
+/**
+ * `request` as Better Auth must see it: an OAuth-provider request (the discovery documents,
+ * `/api/auth/oauth2/*`, `/api/auth/jwks`) is moved onto the public origin, any other request
+ * is returned as it came. Better Auth derives every endpoint URL, `jwks_uri` and the base its
+ * handlers check against from the request, because web login leaves its baseURL unset so a
+ * browser on localhost still signs in. Without this, a TLS proxy forwarding plain http, or a
+ * client-chosen Host, would put addresses beside the public issuer that do not reach it.
+ */
+export function forMcpOAuth(request: Request, oauth: McpOAuth, path: string): Request {
+  if (oauth.kind === 'off') return request;
+  if (!path.startsWith('/.well-known/oauth-') && !OAUTH_PROVIDER_PATHS.test(path)) return request;
+  const url = new URL(request.url);
+  return new Request(new URL(url.pathname + url.search, oauth.issuer).href, request);
 }
 
 /**

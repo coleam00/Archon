@@ -16,7 +16,7 @@ import type { WebhookSourcePluginHost } from '@archon/core/workflows/source-plug
 import type { QueuedStartDrain } from '@archon/core/operations/queued-start-drain';
 import type { OperatorDeps } from '@archon/core/operations/operator-operations';
 import { getAuth, getMcpOAuth, getSignupMode, isArchonOwnedAuthPath } from './auth';
-import { MCP_OAUTH_OFF_HINTS, withoutWithheldMetadata } from './auth/mcp-oauth';
+import { forMcpOAuth, MCP_OAUTH_OFF_HINTS, withoutWithheldMetadata } from './auth/mcp-oauth';
 import type { PlatformAdapters } from './platform-adapters';
 import { operatorRoutes } from './services/operator-routes';
 import { getLog } from './server-log';
@@ -111,9 +111,10 @@ export function mountWebAuth(app: OpenAPIHono): void {
   // which /api/auth/* paths fall through to Archon's own handlers vs. Better
   // Auth. A guard test asserts every Archon-registered /api/auth/* route is in
   // it, so adding a route without exempting it fails CI rather than 404ing live.
+  const oauth = getMcpOAuth();
   app.on(['POST', 'GET'], '/api/auth/*', (c, next) => {
     if (isArchonOwnedAuthPath(c.req.path)) return next();
-    return webAuth.handler(c.req.raw);
+    return webAuth.handler(forMcpOAuth(c.req.raw, oauth, c.req.path));
   });
   getLog().info('web_auth.handler_registered');
   // Safe-default signal: web auth is on but no allowlist + no open-signup flag
@@ -149,7 +150,8 @@ function mountMcpOAuthDiscovery(app: OpenAPIHono): void {
   app.on(
     'GET',
     ['/.well-known/oauth-protected-resource/mcp', '/.well-known/oauth-authorization-server'],
-    async c => withoutWithheldMetadata(await webAuth.handler(c.req.raw))
+    async c =>
+      withoutWithheldMetadata(await webAuth.handler(forMcpOAuth(c.req.raw, oauth, c.req.path)))
   );
   getLog().info({ issuer: oauth.issuer, resource: oauth.resource }, 'mcp_oauth.enabled');
 }

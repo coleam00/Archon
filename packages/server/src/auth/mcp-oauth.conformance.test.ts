@@ -127,6 +127,64 @@ describe('MCP OAuth discovery on an install with web login and a public URL', ()
   });
 });
 
+describe('MCP OAuth addresses come from the public URL, whatever the request names', () => {
+  // A TLS proxy forwards plain http, often to 127.0.0.1, and any client can set Host.
+  const requests: [string, Record<string, string>][] = [
+    ['http://127.0.0.1:3090', {}],
+    ['http://archon.example.com', {}],
+    ['http://127.0.0.1:3090', { Host: 'attacker.example' }],
+  ];
+
+  test('every endpoint in the authorization-server document is under <public>/api/auth', async () => {
+    const app = serve({ ...WEB_LOGIN, ARCHON_PUBLIC_URL: PUBLIC });
+    for (const [origin, headers] of requests) {
+      const res = await app.request(`${origin}/.well-known/oauth-authorization-server`, {
+        headers,
+      });
+      const body = (await res.json()) as Record<string, unknown>;
+      expect(body.issuer).toBe(PUBLIC);
+      for (const key of Object.keys(body).filter(
+        k => k.endsWith('_endpoint') || k === 'jwks_uri'
+      )) {
+        expect({ origin, key, url: body[key] }).toEqual({
+          origin,
+          key,
+          url: expect.stringMatching(new RegExp(`^${PUBLIC}/api/auth/`)),
+        });
+      }
+    }
+  });
+
+  test('the protected-resource document names the public resource and issuer', async () => {
+    const app = serve({ ...WEB_LOGIN, ARCHON_PUBLIC_URL: PUBLIC });
+    for (const [origin, headers] of requests) {
+      const res = await app.request(`${origin}/.well-known/oauth-protected-resource/mcp`, {
+        headers,
+      });
+      const body = (await res.json()) as Record<string, unknown>;
+      expect({ origin, resource: body.resource, servers: body.authorization_servers }).toEqual({
+        origin,
+        resource: `${PUBLIC}/mcp`,
+        servers: [PUBLIC],
+      });
+    }
+  });
+
+  test('the authorize endpoint answers on the public base too', async () => {
+    const app = serve({ ...WEB_LOGIN, ARCHON_PUBLIC_URL: PUBLIC });
+    for (const [origin, headers] of requests) {
+      const res = await app.request(`${origin}/api/auth/oauth2/authorize?client_id=unknown`, {
+        headers,
+      });
+      // An unknown client is sent to Better Auth's error page, built from the base it sees.
+      expect({ origin, location: res.headers.get('Location') }).toEqual({
+        origin,
+        location: expect.stringMatching(new RegExp(`^${PUBLIC}/api/auth/`)),
+      });
+    }
+  });
+});
+
 describe('MCP OAuth discovery is absent where OAuth cannot be honoured', () => {
   const cases = [
     { name: 'no web login', env: { ARCHON_PUBLIC_URL: PUBLIC }, hint: /needs web login/ },
