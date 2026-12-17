@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
-import { mkdtemp, writeFile } from 'node:fs/promises';
+import { copyFile, mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -116,12 +116,53 @@ test.skipIf(!caddyBinary || !composeAvailable)(
         });
         expect(adapted).toContainEqual(
           expect.objectContaining({
-            match: [{ not: [{ path: ['/webhooks/*', '/api/health'] }] }],
+            match: [{ not: [{ path: ['/webhooks/*', '/api/health', '/mcp', '/mcp/*'] }] }],
             handle: authentication,
           })
         );
+        // /mcp reaches Archon, which answers with its own Bearer challenge, past either login.
+        const mcp = adapted.find(
+          value => JSON.stringify(value.match) === JSON.stringify([{ path: ['/mcp', '/mcp/*'] }])
+        );
+        expect(mcp, source.pathname).toBeDefined();
+        const mcpHandlers = objects(mcp?.handle);
+        expect(mcpHandlers.some(value => value.handler === 'reverse_proxy')).toBe(true);
+        expect(mcpHandlers.some(value => value.handler === 'authentication')).toBe(false);
       }
     }
+  },
+  30000
+);
+
+test.skipIf(!composeAvailable)(
+  'Compose derives the app public URL from DOMAIN, and an explicit value wins',
+  async () => {
+    if (!dockerBinary) throw new Error('Compose is required');
+    const root = trackTempRoot(await mkdtemp(join(tmpdir(), 'compose-public-url-')));
+    const composePath = join(root, 'docker-compose.yml');
+    await copyFile(fileURLToPath(new URL('../docker-compose.yml', import.meta.url)), composePath);
+    async function publicUrl(dotenv: string): Promise<unknown> {
+      await writeFile(join(root, '.env'), dotenv);
+      const config: unknown = JSON.parse(
+        run([dockerBinary as string, 'compose', '-f', composePath, 'config', '--format', 'json'], {
+          ...process.env,
+          DOMAIN: undefined,
+          ARCHON_PUBLIC_URL: undefined,
+        })
+      );
+      const services = isObject(config) ? config.services : undefined;
+      const app = isObject(services) ? services.app : undefined;
+      if (!isObject(app) || !isObject(app.environment)) throw new Error('No app environment');
+      return app.environment.ARCHON_PUBLIC_URL;
+    }
+    expect(await publicUrl('DOMAIN=archon.example.com\n')).toBe('https://archon.example.com');
+    // A compose install without the cloud profile's DOMAIN gets no https URL it cannot serve.
+    expect(await publicUrl('PORT=3000\n')).toBeOneOf(['', null, undefined]);
+    expect(
+      await publicUrl(
+        'DOMAIN=archon.example.com\nARCHON_PUBLIC_URL=https://example.com/tools/archon\n'
+      )
+    ).toBe('https://example.com/tools/archon');
   },
   30000
 );
