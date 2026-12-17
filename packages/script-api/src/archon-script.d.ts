@@ -3109,7 +3109,6 @@ declare module 'archon:script' {
         readonly resumeAfterFix?: true;
       };
       readonly cancelled?: true;
-      readonly checkout: string | null;
     } | {
       readonly kind: 'run_failed';
       readonly ref: string;
@@ -3137,7 +3136,6 @@ declare module 'archon:script' {
         readonly outcomeUnknown?: ReadonlyArray<string>;
         readonly resumeAfterFix?: true;
       };
-      readonly checkout: string | null;
       readonly restart: 'record' | 'binding';
       readonly resumable: boolean;
     } | {
@@ -4330,7 +4328,6 @@ declare module 'archon:script' {
           readonly resumeAfterFix?: true;
         };
         readonly cancelled?: true;
-        readonly checkout: string | null;
       } | {
         readonly kind: 'run_failed';
         readonly ref: string;
@@ -4358,7 +4355,6 @@ declare module 'archon:script' {
           readonly outcomeUnknown?: ReadonlyArray<string>;
           readonly resumeAfterFix?: true;
         };
-        readonly checkout: string | null;
         readonly restart: 'record' | 'binding';
         readonly resumable: boolean;
       } | {
