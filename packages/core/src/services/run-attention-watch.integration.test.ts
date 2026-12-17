@@ -483,6 +483,7 @@ describe('the list, the single read and the watch name the same runs for a gone 
       const { id, nameOf } = await createTree(files, tree);
       const source = attentionQueueSource(files, {
         findLatestByCodebaseAndWorkingPath: async () => null,
+        listActive: async () => [],
       });
       const listed = async (kind: 'owner_lost' | 'stalled'): Promise<string[]> =>
         (await listAttentionQueue(source))

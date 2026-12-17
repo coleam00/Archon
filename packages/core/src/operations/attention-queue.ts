@@ -27,6 +27,11 @@ import {
   type UsageLimitedStartItemStore,
   unreadTriggerFilesItems,
 } from '@archon/workflows/queue-items-without-run';
+import {
+  containerLeakedItems,
+  type ContainerLeakedItemStore,
+} from '@archon/workflows/container-leaked-item';
+import { readContainerTeardownFailure } from '@archon/isolation/container-metadata';
 import type { TriggerFileReport } from '@archon/workflows/schemas/run-metadata';
 import type { Codebase } from '../schemas/codebase';
 import { resolveCodebaseForPath } from '../services/codebase-checkout-resolver';
@@ -52,9 +57,13 @@ type QueueStore = AttentionQueueSource['store'] &
   RefusedStartItemStore &
   UnreadableStartItemStore &
   UsageLimitedStartItemStore &
+  ContainerLeakedItemStore &
   Pick<IWorkflowStore, 'listUnfinishedRuns' | 'getResourceStartRequest' | 'findChildRuns'>;
 
-type QueueIsolation = Pick<IWorkflowHostStore['isolation'], 'findLatestByCodebaseAndWorkingPath'>;
+type QueueIsolation = Pick<
+  IWorkflowHostStore['isolation'],
+  'findLatestByCodebaseAndWorkingPath' | 'listActive'
+>;
 
 /** A host's queue source: the queue's, keeping the store's type, with what item reads add. */
 type HostQueueSource<Store> = AttentionQueueSource & {
@@ -89,6 +98,10 @@ export function attentionQueueSource<Store extends QueueStore>(
       ...(await unreadableStartItems(store)),
       ...(await usageLimitedStartItems(store)),
       ...unreadTriggerFilesItems(await unreadTriggerFiles()),
+      ...(await containerLeakedItems(
+        store,
+        (await isolation.listActive()).flatMap(row => readContainerTeardownFailure(row) ?? [])
+      )),
     ],
     branchOf: async run =>
       run.codebase_id === null || run.working_path === null

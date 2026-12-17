@@ -40,6 +40,7 @@ const KIND_LABELS: Record<AttentionEntry['kind'], string> = {
   usage_limited_start: 'Held for a usage limit',
   no_waker: 'No waker',
   unread_trigger_files: 'Unread trigger files',
+  container_leaked: 'Container left behind',
 };
 
 /** Where a run stalled, what is still open, and the action that ends its stalled turns. */

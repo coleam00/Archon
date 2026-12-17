@@ -123,6 +123,7 @@ describe('an asks-settled binding', () => {
       const deps = {
         queue: attentionQueueSource(createWorkflowStore(), {
           findLatestByCodebaseAndWorkingPath: async () => null,
+          listActive: async () => [],
         }),
         operations: {
           answerWorkflow: notUsed,
