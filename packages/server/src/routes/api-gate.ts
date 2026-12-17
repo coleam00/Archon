@@ -58,7 +58,7 @@ const gate: MiddlewareHandler = async (c, next) => {
     return apiError(
       c,
       401,
-      'MCP takes a named operator token: Authorization: Bearer archon_op_… (an admin creates one with operatorTokenCreate; on the CLI: `archon operator-token create --name <name>`).'
+      `MCP takes a named operator token: Authorization: Bearer archon_op_… (an admin creates one with operatorTokenCreate; on the CLI: \`archon ${operatorDeclarations.operatorTokenCreate.cli.command.join(' ')} --name <name>\`).`
     );
   }
   if (!isApiGateEnabled()) return next();

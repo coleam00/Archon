@@ -192,8 +192,8 @@ type Requires<I, K extends string> = [
  * entry from this address, so neither is written beside it.
  */
 export interface CliAddress<Input = FlaggedInput> {
-  /** The words after `archon` that name the command. */
-  command: readonly [string, string];
+  /** The words after `archon` that name the command: a group, then one or two words under it. */
+  command: readonly [string, string] | readonly [string, string, string];
   /**
    * The flags that carry the input, each keyed by the input key it fills, with the kind its
    * value's type allows and its help. The CLI spells a key's flag in kebab case
