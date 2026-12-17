@@ -721,9 +721,9 @@ export async function watchAttentionQueue(
       attentionMoved = true;
       ring();
     });
-    return () => {
+    return async () => {
       unsubscribeEvents?.();
-      unsubscribeAttention?.();
+      await unsubscribeAttention?.();
     };
   };
 

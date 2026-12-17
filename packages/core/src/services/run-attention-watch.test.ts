@@ -892,7 +892,7 @@ describe('waitForRunAttention', () => {
     /** A signal the test moves by hand; `unsubscribe` counts the waits that left. */
     function handSignal() {
       let move: (() => void) | undefined;
-      const unsubscribe = mock(() => undefined);
+      const unsubscribe = mock(async () => undefined);
       subscribeAttention = async onMove => {
         move = onMove;
         return unsubscribe;

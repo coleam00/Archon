@@ -188,7 +188,7 @@ export async function waitForAttentionChange(
       await sleep(Math.min(everyMs, left), wake.signal);
     }
   } finally {
-    unsubscribe?.();
+    await unsubscribe?.();
   }
 }
 

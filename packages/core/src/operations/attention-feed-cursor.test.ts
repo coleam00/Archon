@@ -152,7 +152,9 @@ describe('waiting for a change', () => {
       },
       signal: async (onMove: () => void) => {
         moves.add(onMove);
-        return () => moves.delete(onMove);
+        return async () => {
+          moves.delete(onMove);
+        };
       },
     };
   }

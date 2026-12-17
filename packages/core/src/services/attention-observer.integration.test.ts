@@ -59,7 +59,7 @@ test('a changed observation moves the sequence within a cadence; an unchanged on
     observed = 'owner gone';
     await within(WITHIN_CADENCE_MS, async () => (await sequence()) === before + 2);
   } finally {
-    stop();
+    await stop();
   }
 });
 
@@ -82,10 +82,10 @@ test('two contenders on one host leave one probing; a stop hands the lease to th
     await Bun.sleep(CADENCE_MS * 4);
     const [holding, waiting] = probes.a > 0 ? (['a', 'b'] as const) : (['b', 'a'] as const);
     expect(probes[waiting]).toBe(0);
-    stops[holding]();
+    await stops[holding]();
     await within(WITHIN_CADENCE_MS, () => probes[waiting] > 0);
   } finally {
-    stops.a();
-    stops.b();
+    await stops.a();
+    await stops.b();
   }
 });

@@ -166,8 +166,10 @@ export interface IWorkflowRunNodeSessionStore {
  * Subscribe to the install's attention signal: `onMove` runs after a committed write that may
  * have opened, changed or closed an attention item, from any process. Resolves once every later
  * commit would wake it, with the unsubscribe. A wake carries nothing, and may find nothing new.
+ * The unsubscribe resolves once everything the subscription started has stopped, so a caller
+ * that awaits it leaves nothing running that could still use the database.
  */
-export type AttentionSignal = (onMove: () => void) => Promise<() => void>;
+export type AttentionSignal = (onMove: () => void) => Promise<() => Promise<void>>;
 
 export interface IWorkflowStore
   extends IRunTreeStore,

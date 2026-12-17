@@ -10,9 +10,9 @@
  * contends while it has an attention waiter: the process's attention watcher holds the
  * observer while it has a subscriber (`workflows/store-adapter.ts`). So a host where anyone
  * waits has an observer, and an idle install probes nothing. With no server, a blocked CLI
- * waiter holds it itself. A holder releases the lease when its last waiter leaves; one whose
- * process exits before the release commits, or is killed, is taken over by the next contender
- * on its machine, which can prove its pid gone. Only a holder no contender can judge (another
+ * waiter holds it itself. A holder releases the lease before its last waiter returns; one
+ * whose process is killed is taken over by the next contender on its machine, which can prove
+ * its pid gone. Only a holder no contender can judge (another
  * machine sharing the host id) waits for its lease to lapse ({@link ATTENTION_OBSERVER_LEASE_MS});
  * until then an observed item waits, and a waiter's timeout still returns the current list, so
  * a missed observation delays an item and never loses it.
@@ -109,7 +109,7 @@ export interface AttentionObserverOptions {
  * last one ended, on a timer that keeps no process alive. It never throws: a failure is
  * logged and the next tick tries again.
  */
-export function holdAttentionObserver(options: AttentionObserverOptions): () => void {
+export function holdAttentionObserver(options: AttentionObserverOptions): () => Promise<void> {
   const {
     store,
     holder = PROCESS_HOLDER,
@@ -122,13 +122,8 @@ export function holdAttentionObserver(options: AttentionObserverOptions): () => 
   let holding = false;
   let stopped = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
-
-  const release = (): void => {
-    if (lease === undefined) return;
-    releaseAttentionObserverLease(lease).catch((err: unknown) => {
-      getLog().warn({ err, hostId: lease?.hostId }, 'attention.observer_release_failed');
-    });
-  };
+  /** The host lookup or the tick now running; the stop waits for it. */
+  let inFlight: Promise<void> = Promise.resolve();
 
   const tick = async (held: { hostId: string; holder: string }): Promise<void> => {
     let current = await takeAttentionObserverLease({ ...held, leaseMs });
@@ -143,12 +138,7 @@ export function holdAttentionObserver(options: AttentionObserverOptions): () => 
         taken ? 'attention.observer_taken' : 'attention.observer_lost'
       );
     }
-    // Stopped while taking: give back what the take may have renewed.
-    if (stopped) {
-      if (taken) release();
-      return;
-    }
-    if (!taken) return;
+    if (!taken || stopped) return;
     const observed = await observe();
     if (!stopped) await recordAttentionObservation({ ...held, observed });
   };
@@ -160,11 +150,13 @@ export function holdAttentionObserver(options: AttentionObserverOptions): () => 
       getLog().warn({ err, hostId: held.hostId }, 'attention.observer_tick_failed');
     }
     if (stopped) return;
-    timer = setTimeout(() => void loop(held), cadenceMs);
+    timer = setTimeout(() => {
+      inFlight = loop(held);
+    }, cadenceMs);
     timer.unref?.();
   };
 
-  void (async (): Promise<void> => {
+  inFlight = (async (): Promise<void> => {
     try {
       lease = { hostId: await hostId(), holder };
     } catch (err) {
@@ -175,9 +167,15 @@ export function holdAttentionObserver(options: AttentionObserverOptions): () => 
     if (!stopped) await loop(lease);
   })();
 
-  return () => {
+  // Resolves once no tick runs and the lease is released, so nothing of this observer
+  // touches the database after its caller goes on (a CLI command closing it, or exiting).
+  return async () => {
     stopped = true;
     clearTimeout(timer);
-    if (holding) release();
+    await inFlight;
+    if (!holding || lease === undefined) return;
+    await releaseAttentionObserverLease(lease).catch((err: unknown) => {
+      getLog().warn({ err, hostId: lease?.hostId }, 'attention.observer_release_failed');
+    });
   };
 }

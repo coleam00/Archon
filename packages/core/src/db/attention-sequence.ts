@@ -45,8 +45,11 @@ export interface AttentionWatcherOptions {
   readMs?: number;
   /** The next moment after `now`, in epoch ms, at which the list changes with no write. */
   nextDeadline?: (now: Date) => Promise<number | undefined>;
-  /** Started with the first subscriber, without delaying it; its stop runs after the last leaves. */
-  whileWatched?: () => () => void;
+  /**
+   * Started with the first subscriber, without delaying it; its stop runs after the last
+   * leaves, and that subscriber's unsubscribe resolves once it has.
+   */
+  whileWatched?: () => () => Promise<void>;
   now?: () => number;
   /** Runs `fn` after `ms`, without keeping the process alive; returns its cancel. */
   setTimer?: (fn: () => void, ms: number) => () => void;
@@ -76,7 +79,7 @@ export function createAttentionSequenceWatcher(
     setTimer = unrefTimer,
   } = options;
   const subscribers = new Set<{ onMove: () => void }>();
-  let running: { ready: Promise<void>; stop: () => void } | undefined;
+  let running: { ready: Promise<void>; stop: () => Promise<void> } | undefined;
 
   const fanOut = (): void => {
     for (const subscriber of [...subscribers]) {
@@ -88,7 +91,7 @@ export function createAttentionSequenceWatcher(
     }
   };
 
-  const start = (): { ready: Promise<void>; stop: () => void } => {
+  const start = (): { ready: Promise<void>; stop: () => Promise<void> } => {
     const { db, listener } = connect();
     const stopWatched = whileWatched?.();
     let stopped = false;
@@ -98,6 +101,15 @@ export function createAttentionSequenceWatcher(
     let cancelDeadline: (() => void) | undefined;
     let rearming = false;
     let rearmAgain = false;
+    /** Reads still running; the stop waits for them, so none reopens a database closed after it. */
+    const inFlight = new Set<Promise<void>>();
+    const track = (work: Promise<void>): void => {
+      inFlight.add(work);
+      const done = (): void => {
+        inFlight.delete(work);
+      };
+      work.then(done, done);
+    };
 
     /** Arm one timer at the next deadline; calls during a read run it once more after. */
     const rearm = async (): Promise<void> => {
@@ -114,8 +126,8 @@ export function createAttentionSequenceWatcher(
           try {
             deadline = await nextDeadline(new Date(now()));
           } catch (err) {
-            // Arms nothing: the next wake reads again, and each waiter still reads on its own
-            // timer, so a missed deadline delays an item and never loses it.
+            // Arms nothing: the next wake reads again, and each waiter's timeout returns the
+            // current list, so a missed deadline delays an item and never loses it.
             getLog().warn({ err }, 'db.attention_deadline_read_failed');
             continue;
           }
@@ -129,7 +141,7 @@ export function createAttentionSequenceWatcher(
               cancelDeadline = undefined;
               // An early fire, or the clamp on a far deadline, only re-arms.
               if (now() >= at) moved();
-              else void rearm();
+              else track(rearm());
             },
             Math.min(Math.max(at - now(), 0), MAX_TIMER_MS)
           );
@@ -141,7 +153,7 @@ export function createAttentionSequenceWatcher(
     /** Wake every subscriber, then find the next deadline: a wake may have moved it. */
     const moved = (): void => {
       fanOut();
-      void rearm();
+      track(rearm());
     };
 
     const read = async (): Promise<string | undefined> => {
@@ -158,14 +170,16 @@ export function createAttentionSequenceWatcher(
         seen = value;
         if (wake) moved();
       } catch (err) {
-        // A failed read wakes nothing; each waiter still reads on its own timer.
+        // A failed read wakes nothing; the next read or each waiter's timeout covers it.
         getLog().warn({ err }, 'db.attention_sequence_read_failed');
       }
     };
     const poll = (): void => {
       if (stopped) return;
       timer = setTimeout(() => {
-        void observe(true).then(poll);
+        const reading = observe(true);
+        track(reading);
+        void reading.then(poll);
       }, readMs);
       timer.unref?.();
     };
@@ -184,7 +198,9 @@ export function createAttentionSequenceWatcher(
             unlisten = undefined;
             if (stopped) return;
             moved();
-            void observe(false).then(poll);
+            const reading = observe(false);
+            track(reading);
+            void reading.then(poll);
           }
         );
         if (stopped) unsubscribe();
@@ -207,12 +223,13 @@ export function createAttentionSequenceWatcher(
     })();
     return {
       ready,
-      stop: () => {
+      stop: async () => {
         stopped = true;
         clearTimeout(timer);
         cancelDeadline?.();
         unlisten?.();
-        stopWatched?.();
+        await Promise.all(inFlight);
+        await stopWatched?.();
       },
     };
   };
@@ -227,10 +244,11 @@ export function createAttentionSequenceWatcher(
       throw err;
     }
     await running.ready;
-    return () => {
+    return async () => {
       if (!subscribers.delete(subscriber) || subscribers.size > 0) return;
-      running?.stop();
+      const stopping = running;
       running = undefined;
+      await stopping?.stop();
     };
   };
 }

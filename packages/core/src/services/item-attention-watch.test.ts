@@ -85,7 +85,7 @@ describe('waitForItemAttention', () => {
         ...store,
         subscribeAttention: async onMove => {
           move = onMove;
-          return () => undefined;
+          return async () => undefined;
         },
       },
       [rows.get('first') as WorkflowRun],
@@ -123,7 +123,7 @@ describe('waitForItemAttention', () => {
     jest.useFakeTimers();
     try {
       const waiting = waitForItemAttention(
-        { ...store, subscribeAttention: async () => () => undefined },
+        { ...store, subscribeAttention: async () => async () => undefined },
         [rows.get('first') as WorkflowRun],
         () => {
           rereads += 1;

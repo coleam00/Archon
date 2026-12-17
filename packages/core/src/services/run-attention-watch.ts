@@ -174,7 +174,7 @@ export async function waitForRunAttention(
       wakeSource = await wait.nextWake();
     }
   } finally {
-    wait.close();
+    await wait.close();
   }
 }
 
@@ -192,7 +192,7 @@ function openAttentionWait(
   subscribe: () => Promise<void>;
   settle: (wakeSource: WakeSource) => Promise<Settled>;
   nextWake: () => Promise<WakeSource>;
-  close: () => void;
+  close: () => Promise<void>;
 } {
   const pollIntervalMs = opts.pollIntervalMs ?? DEFAULT_ATTENTION_POLL_INTERVAL_MS;
   const signal = opts.signal;
@@ -203,7 +203,7 @@ function openAttentionWait(
   let ownerWatchEnded = false;
   let controlHandoffUntil: number | undefined;
   let attached = false;
-  let unsubscribeSignal: (() => void) | undefined;
+  let unsubscribeSignal: (() => Promise<void>) | undefined;
 
   const queueWake = (source: WakeSource): void => {
     if (wake) wake(source);
@@ -379,9 +379,9 @@ function openAttentionWait(
     return { kind: 'waiting', observedStatus: run.status };
   };
 
-  const close = (): void => {
+  const close = async (): Promise<void> => {
     discardOwnerWatch();
-    unsubscribeSignal?.();
+    await unsubscribeSignal?.();
   };
 
   return { subscribe, settle, nextWake, close };

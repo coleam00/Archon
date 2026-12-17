@@ -2175,7 +2175,7 @@ describe('items runs stopped', () => {
     let move: () => void = () => undefined;
     store.subscribeAttention = async onMove => {
       move = onMove;
-      return () => undefined;
+      return async () => undefined;
     };
     const source = stoppedSource();
     source.stops = [stop('r1')];

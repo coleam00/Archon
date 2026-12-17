@@ -57,7 +57,7 @@ async function observed(store: ReturnType<typeof createWorkflowStore>): Promise<
     }
     throw new Error('the observer did not record');
   } finally {
-    unsubscribe?.();
+    await unsubscribe?.();
   }
 }
 

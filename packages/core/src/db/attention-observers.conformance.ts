@@ -93,8 +93,7 @@ export function describeSqlAttentionObserverConformance(makeHarness: () => Promi
         await Bun.sleep(5);
       expect(probes).toBeGreaterThan(0);
     } finally {
-      stop();
-      await Bun.sleep(20);
+      await stop();
       await harness.close();
     }
   });

@@ -100,7 +100,7 @@ export async function waitForItemAttention(
     if (!alreadyReported) throw error;
     return reported(settled);
   } finally {
-    unsubscribe?.();
+    await unsubscribe?.();
   }
   return reported(await Promise.all(watches));
 }
