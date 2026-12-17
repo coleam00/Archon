@@ -9,18 +9,23 @@
  * /webhooks/* (HMAC-verified) is outside both and untouched. Without the gate (solo/local),
  * every request passes as before.
  *
- * An identity is one of three: a Better Auth session, the trusted proxy header, or a named
- * operator token (`Authorization: Bearer archon_op_…`). A token passes only on
+ * An identity on /api is one of three: a Better Auth session, the trusted proxy header, or a
+ * named operator token (`Authorization: Bearer archon_op_…`). A token passes only on
  * `TOKEN_ROUTES`: the operator table and the attention queue, where it acts as the operator.
  * Conversation, message and credential routes stay sign-in only, by the maintainer ruling of
- * 2026-12-16 (issue 6028). An unknown or revoked token is refused on every install, gated or
- * not, with `WWW-Authenticate: Bearer error="invalid_token"`, so revoking one takes effect on
- * its next request. /mcp and everything under it, the skill archive
- * (`/mcp/skills/archon-attention.tar.gz`) too, take only a live operator token, on every
- * install: MCP has no session and no unnamed operator, so a request without one gets 401.
- * When the install offers OAuth sign-in (`getMcpOAuth`), the challenge carries RFC 9728's
- * `resource_metadata` and the baseline scope, which a hosted MCP client follows to sign in;
- * otherwise it is a bare `WWW-Authenticate: Bearer` and the message says why OAuth is off.
+ * 2026-12-16 (issue 6028). An OAuth access token is never an identity on /api: `bearerOf` reads
+ * it as none there, so the request falls to its session or header. An unknown or revoked token
+ * of either kind is refused on every install, gated or not, with
+ * `WWW-Authenticate: Bearer error="invalid_token"`, so revoking one takes effect on its next
+ * request. Who a token acts as is decided once, by `bearerOf`.
+ *
+ * /mcp and everything under it, the skill archive (`/mcp/skills/archon-attention.tar.gz`) too,
+ * take a live operator token or, when the install offers OAuth sign-in (`getMcpOAuth`), an
+ * OAuth access token for `<public URL>/mcp` (`Bearer archon_at_…`), on every install: MCP has
+ * no session and no unnamed operator, so a request without one gets 401. With OAuth on, the
+ * challenge carries RFC 9728's `resource_metadata` and the operator scopes, which a hosted MCP
+ * client follows to sign in; otherwise it is a bare `WWW-Authenticate: Bearer` and the message
+ * says why OAuth is off.
  *
  * SECURITY: resolveAuthContext also accepts the trusted reverse-proxy header
  * (`webAuthHeaderName()`) as an identity. That header is only safe to trust when the app is
@@ -34,8 +39,9 @@ import { operatorDeclarations } from '@archon/core/operations/operator-declarati
 import { getMcpOAuth, isApiGateEnabled } from '../auth';
 import { MCP_OAUTH_OFF_HINTS, mcpOAuthChallenge } from '../auth/mcp-oauth';
 import {
-  operatorTokenOf,
-  operatorTokenRefusal,
+  bearerOf,
+  bearerRefusal,
+  isMcpPath,
   requireWebUser,
   resolveAuthContext,
 } from './api-request-auth';
@@ -52,11 +58,7 @@ const TOKEN_ROUTES = new Set<string>([
 
 const OPERATOR_TOKEN_HELP = `a named operator token: Authorization: Bearer archon_op_… (an admin creates one with operatorTokenCreate; on the CLI: \`archon ${operatorDeclarations.operatorTokenCreate.cli.command.join(' ')} --name <name>\`)`;
 
-/**
- * The /mcp 401: an OAuth challenge when the install offers discovery, else the bare Bearer.
- * The message names only the operator token while OAuth is on, because no client can register
- * until client registration (issue 7943) lands; the challenge is the machine channel.
- */
+/** The /mcp 401: an OAuth challenge when the install offers discovery, else the bare Bearer. */
 function mcpUnauthorized(c: Context): Response {
   const oauth = getMcpOAuth();
   if (oauth.kind === 'on') {
@@ -64,7 +66,7 @@ function mcpUnauthorized(c: Context): Response {
     return apiError(
       c,
       401,
-      `MCP takes ${OPERATOR_TOKEN_HELP}. OAuth sign-in for hosted clients is not available yet.`
+      `MCP takes ${OPERATOR_TOKEN_HELP}, or an OAuth access token your MCP client gets when you sign in through its OAuth flow.`
     );
   }
   c.header('WWW-Authenticate', 'Bearer');
@@ -72,12 +74,12 @@ function mcpUnauthorized(c: Context): Response {
 }
 
 const gate: MiddlewareHandler = async (c, next) => {
-  const refused = await operatorTokenRefusal(c);
+  const refused = await bearerRefusal(c);
   if (refused) return refused;
   const path = c.req.path;
-  const token = await operatorTokenOf(c);
-  if (path === '/mcp' || path.startsWith('/mcp/')) {
-    if (token.kind === 'operator') return next();
+  const token = await bearerOf(c);
+  if (isMcpPath(path)) {
+    if (token.kind === 'operator' || token.kind === 'oauth') return next();
     return mcpUnauthorized(c);
   }
   if (!isApiGateEnabled()) return next();

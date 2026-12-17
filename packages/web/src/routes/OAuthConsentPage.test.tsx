@@ -1,0 +1,121 @@
+import { afterAll, afterEach, describe, expect, test } from 'bun:test';
+import { Window } from 'happy-dom';
+import { act } from 'react';
+import { MemoryRouter } from 'react-router';
+
+// The page as the server's authorization endpoint sends a person to it: the client, the scopes
+// it asks for, and the signature over them.
+const SIGNED = new URLSearchParams([
+  ['client_id', 'hosted-client'],
+  ['scope', 'operator:read operator:write offline_access'],
+  ['exp', '9999999999'],
+  ['ba_param', 'client_id'],
+  ['ba_param', 'exp'],
+  ['ba_param', 'scope'],
+  ['sig', 'signature'],
+]).toString();
+
+const dom = new Window({ url: `https://archon.example.com/oauth/consent?${SIGNED}` });
+const globals = { window: dom, document: dom.document, IS_REACT_ACT_ENVIRONMENT: true };
+const saved = new Map(
+  Object.keys(globals).map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)])
+);
+const originalFetch = globalThis.fetch;
+/** Each request the page sends, and what the fake server answers it. */
+const sent: { url: string; method: string; body: unknown }[] = [];
+let clientName: string | undefined;
+const assigned: string[] = [];
+
+// Set before the page loads: the auth client takes its origin from the window it finds.
+for (const [key, value] of Object.entries(globals)) {
+  Object.defineProperty(globalThis, key, { configurable: true, writable: true, value });
+}
+dom.location.assign = (url: string | URL) => {
+  assigned.push(String(url));
+};
+globalThis.fetch = Object.assign(
+  async (input: string | URL | Request, init?: RequestInit) => {
+    const request = new Request(input, init);
+    const body = request.method === 'POST' ? await request.json() : undefined;
+    sent.push({ url: request.url, method: request.method, body });
+    if (request.url.includes('/oauth2/public-client'))
+      return Response.json({ client_id: 'hosted-client', client_name: clientName });
+    return Response.json({ redirect: true, url: 'https://client.example/callback?code=c' });
+  },
+  { preconnect: originalFetch.preconnect }
+);
+
+afterAll(() => {
+  globalThis.fetch = originalFetch;
+  for (const [key, descriptor] of saved) {
+    if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+    else Reflect.deleteProperty(globalThis, key);
+  }
+});
+
+const { OAuthConsentPage } = await import('./OAuthConsentPage');
+let container: ReturnType<typeof dom.document.createElement>;
+let unmount: () => Promise<void> = async () => undefined;
+
+afterEach(async () => {
+  await unmount();
+  // Better Auth's own redirect plugin follows the answer too, which moves the window.
+  dom.happyDOM.setURL(`https://archon.example.com/oauth/consent?${SIGNED}`);
+  sent.length = 0;
+  assigned.length = 0;
+});
+
+async function visit(): Promise<void> {
+  const { createRoot } = await import('react-dom/client');
+  container = dom.document.createElement('div');
+  const root = createRoot(container as unknown as HTMLElement);
+  unmount = async () => {
+    await act(async () => root.unmount());
+  };
+  await act(async () => {
+    root.render(
+      <MemoryRouter initialEntries={[`/oauth/consent?${SIGNED}`]}>
+        <OAuthConsentPage />
+      </MemoryRouter>
+    );
+  });
+}
+
+function button(label: string) {
+  return [...container.querySelectorAll('button')].find(b => b.textContent === label) ?? null;
+}
+
+describe('the OAuth consent page', () => {
+  test('names the client and says in plain words what each scope lets it do', async () => {
+    clientName = 'Hosted Client';
+    await visit();
+    const text = container.textContent ?? '';
+    expect(text).toContain('Allow Hosted Client?');
+    expect(text).toContain('See runs, attention and state on this install as you.');
+    expect(text).toContain('Act on this install as you: answer, approve, start and cancel.');
+    expect(text).toContain('Stay signed in until you revoke it.');
+  });
+
+  test('shows the client id where the client has no name', async () => {
+    clientName = undefined;
+    await visit();
+    expect(container.textContent).toContain('Allow hosted-client?');
+  });
+
+  for (const [label, accept] of [
+    ['Allow', true],
+    ['Deny', false],
+  ] as const) {
+    test(`${label} posts the answer with the signed query and follows the redirect`, async () => {
+      await visit();
+      await act(async () => button(label)?.click());
+      const consent = sent.find(r => r.url.endsWith('/api/auth/oauth2/consent'));
+      expect(consent?.method).toBe('POST');
+      expect(consent?.body).toMatchObject({ accept });
+      expect(
+        new URLSearchParams((consent?.body as { oauth_query: string }).oauth_query).get('sig')
+      ).toBe('signature');
+      expect(assigned).toEqual(['https://client.example/callback?code=c']);
+    });
+  }
+});

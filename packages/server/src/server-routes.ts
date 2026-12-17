@@ -134,7 +134,10 @@ export function mountWebAuth(app: OpenAPIHono): void {
  * The OAuth discovery documents a hosted MCP client reads after `/mcp`'s 401: RFC 9728
  * protected-resource metadata for `/mcp` and RFC 8414 authorization-server metadata. Better
  * Auth's `mcp()` plugin serves both from its handler, less the fields Archon withholds
- * (`MCP_OAUTH_WITHHELD_METADATA`). They sit at the origin root, outside `/api/*`, so they are
+ * (`MCP_OAUTH_WITHHELD_METADATA`). The issuer is `<public>/api/auth`, so its document is at
+ * the RFC 8414 path-inserted `/.well-known/oauth-authorization-server/api/auth`; the provider
+ * also answers `/api/auth/.well-known/oauth-authorization-server`, mounted here too so both
+ * get the same public issuer and withholding before the `/api/auth/*` catch-all. They are
  * public, and before the SPA fallback. Without OAuth they are not mounted, and the log line
  * says why.
  */
@@ -149,7 +152,11 @@ function mountMcpOAuthDiscovery(app: OpenAPIHono): void {
   // Hono answers HEAD through the GET route; the plugin sees the raw method.
   app.on(
     'GET',
-    ['/.well-known/oauth-protected-resource/mcp', '/.well-known/oauth-authorization-server'],
+    [
+      '/.well-known/oauth-protected-resource/mcp',
+      '/.well-known/oauth-authorization-server/api/auth',
+      '/api/auth/.well-known/oauth-authorization-server',
+    ],
     async c =>
       withoutWithheldMetadata(await webAuth.handler(forMcpOAuth(c.req.raw, oauth, c.req.path)))
   );

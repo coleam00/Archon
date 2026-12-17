@@ -32,12 +32,14 @@ build one yourself.
 
 ## Who you are
 
-Every call acts as the operator your token names. The holder of a claim answers under the
-name it claimed with, so one token is one name: do not share a token between people or agents.
+Every call acts as whoever your token names: the operator an operator token names, or, when
+your client signed in with OAuth, the person who signed in. The holder of a claim answers under
+the name it claimed with, so one token is one name: do not share a token between people or agents.
 
-Every claim, answer, ruling or end you make is recorded as `by: {"declared": "<your token's
-name>"}`, and your token proves it. Someone else's name in that shape may come from a token,
-or be self-declared: a name given for itself (on the CLI: `--as`), or, when neither names
+Every claim, answer, ruling or end you make is recorded under that identity: as
+`by: {"declared": "<your token's name>"}`, which your token proves, or, for a person who signed
+in, as `by: {"userId": "<the person's user id>"}`. Someone else's `declared` name may come from
+a token, or be self-declared: a name given for itself (on the CLI: `--as`), or, when neither names
 one, the name of the account the install runs as. Authorization never reads it.
 
 Call `whoami` before you act: it answers the name your calls record and your `role`. Each

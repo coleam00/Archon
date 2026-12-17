@@ -9,22 +9,29 @@
  *
  * Better Auth owns its tables, renamed to the `remote_agent_auth_*` prefix via
  * `modelName` so they sit alongside Archon's other `remote_agent_*` tables: four for
- * web login, and the JWT and OAuth-provider tables when MCP OAuth is on (./mcp-oauth). The
+ * web login, and the OAuth-provider tables when MCP OAuth is on (./mcp-oauth). The
  * CANONICAL Archon user stays `remote_agent_users`; a Better Auth session is
  * mapped to it elsewhere via `findOrCreateUserByPlatformIdentity('web', …)`.
  *
  * Module-singleton pattern mirrors `registeredGitHubAppAuthProvider`.
  */
 import { mcp } from '@better-auth/mcp';
+import { getOAuthProviderApi, type ActiveAccessTokenPayload } from '@better-auth/oauth-provider';
 import { betterAuth } from 'better-auth';
 import type { BetterAuthPlugin, User } from 'better-auth';
-import { APIError } from 'better-auth/api';
-import { jwt } from 'better-auth/plugins/jwt';
+import { APIError, createAuthEndpoint, isAPIError } from 'better-auth/api';
 import { Pool } from 'pg';
+import { z } from 'zod';
 import { createLogger } from '@archon/paths';
 import { publicUrl } from '@archon/paths/public-url';
 import { isWebAuthEnabled, parseAllowedEmails, isEmailAllowed, getSignupMode } from './config';
-import { MCP_OAUTH_SCOPES, resolveMcpOAuth, type McpOAuth, type McpOAuthOn } from './mcp-oauth';
+import {
+  MCP_OAUTH_SCOPES,
+  MCP_OAUTH_TOKEN_PREFIX,
+  resolveMcpOAuth,
+  type McpOAuth,
+  type McpOAuthOn,
+} from './mcp-oauth';
 
 const log = createLogger('web-auth');
 
@@ -80,46 +87,84 @@ export function getMcpOAuth(): McpOAuth {
 }
 
 /**
- * Better Auth's OAuth provider for hosted MCP clients. `jwt()` sets the issuer to the
- * public base URL; without it the issuer would be `<origin>/api/auth`. Client creation
- * is closed until client registration (issue 7943): `clientPrivileges` denies every
- * client CRUD call and dynamic registration stays off, so no client reaches the
- * consent page yet.
+ * Better Auth's OAuth provider for hosted MCP clients, and the endpoint that checks its access
+ * tokens for the bearer lookup. Tokens are opaque and stored hashed (`disableJwtPlugin`), so the
+ * issuer is Better Auth's base, `<public URL>/api/auth`. Client creation is closed until client
+ * registration (issue 7943): `clientPrivileges` denies every client CRUD call and dynamic
+ * registration stays off, so no hosted client can reach the consent page yet.
  *
- * Typed as `BetterAuthPlugin[]` on purpose: the plugins' own endpoint types reference
- * better-auth's nested zod (4.6, the workspace pins 4.4), which the exported
- * `AuthInstance` type could not name. Archon calls none of those endpoints through `api`.
+ * The provider is typed as `BetterAuthPlugin` on purpose: its endpoint types reference
+ * better-auth's nested zod (4.6, the workspace pins 4.4), which the exported `AuthInstance` type
+ * could not name. Archon calls none of them through `api`. The token check is typed precisely,
+ * so `verifyMcpAccessToken` calls it through `api`.
  */
-function mcpOAuthPlugins(oauth: McpOAuthOn): BetterAuthPlugin[] {
-  return [
-    jwt({
-      jwt: { issuer: oauth.issuer },
-      // The session JWT (`/token`, `set-auth-jwt`) is not part of OAuth; see disabledPaths.
-      disableSettingJwtHeader: true,
-      schema: { jwks: { modelName: 'remote_agent_auth_jwks' } },
-    }),
-    mcp({
-      resource: oauth.resource,
-      loginPage: '/login',
-      // The consent route arrives with sign-in tokens (issue 7942).
-      consentPage: '/oauth/consent',
-      scopes: [...MCP_OAUTH_SCOPES],
-      // No refresh_token yet: Better Auth issues one only for a grant holding offline_access,
-      // which these scopes do not offer. Refresh arrives with sign-in tokens (issue 7942).
-      grantTypes: ['authorization_code'],
-      advertisedMetadata: { token_endpoint_auth_methods_supported: ['none', 'private_key_jwt'] },
-      clientPrivileges: () => false,
-      schema: {
-        oauthClient: { modelName: 'remote_agent_auth_oauth_client' },
-        oauthResource: { modelName: 'remote_agent_auth_oauth_resource' },
-        oauthClientResource: { modelName: 'remote_agent_auth_oauth_client_resource' },
-        oauthRefreshToken: { modelName: 'remote_agent_auth_oauth_refresh_token' },
-        oauthAccessToken: { modelName: 'remote_agent_auth_oauth_access_token' },
-        oauthConsent: { modelName: 'remote_agent_auth_oauth_consent' },
-        oauthClientAssertion: { modelName: 'remote_agent_auth_oauth_client_assertion' },
-      },
-    }),
-  ];
+function mcpOAuthPlugins(
+  oauth: McpOAuthOn
+): [BetterAuthPlugin, ReturnType<typeof mcpAccessTokenVerifier>] {
+  const provider = mcp({
+    resource: oauth.resource,
+    loginPage: '/login',
+    consentPage: '/oauth/consent',
+    disableJwtPlugin: true,
+    storeTokens: 'hashed',
+    prefix: MCP_OAUTH_TOKEN_PREFIX,
+    // A refresh token is issued only to a grant holding offline_access.
+    scopes: [...MCP_OAUTH_SCOPES, 'offline_access'],
+    grantTypes: ['authorization_code', 'refresh_token'],
+    // Every refresh rotates, and an old refresh token fails at once.
+    refreshTokenReuseInterval: 0,
+    advertisedMetadata: { token_endpoint_auth_methods_supported: ['none', 'private_key_jwt'] },
+    clientPrivileges: () => false,
+    schema: {
+      oauthClient: { modelName: 'remote_agent_auth_oauth_client' },
+      oauthResource: { modelName: 'remote_agent_auth_oauth_resource' },
+      oauthClientResource: { modelName: 'remote_agent_auth_oauth_client_resource' },
+      oauthRefreshToken: { modelName: 'remote_agent_auth_oauth_refresh_token' },
+      oauthAccessToken: { modelName: 'remote_agent_auth_oauth_access_token' },
+      oauthConsent: { modelName: 'remote_agent_auth_oauth_consent' },
+      oauthClientAssertion: { modelName: 'remote_agent_auth_oauth_client_assertion' },
+    },
+  });
+  const providerPlugin: BetterAuthPlugin = provider;
+  return [providerPlugin, mcpAccessTokenVerifier(provider.options)];
+}
+
+/**
+ * The server-only endpoint behind `verifyMcpAccessToken`, never reachable over HTTP. The
+ * provider's own validator decides whether a token is active (hash lookup, expiry, revocation,
+ * disabled client, ended session, audience), so that rule keeps one owner.
+ */
+function mcpAccessTokenVerifier(providerOptions: ReturnType<typeof mcp>['options']) {
+  return {
+    id: 'archon-mcp-access-token',
+    endpoints: {
+      verifyMcpAccessToken: createAuthEndpoint(
+        '/archon/mcp-access-token',
+        { method: 'POST', body: z.object({ token: z.string() }), metadata: { SERVER_ONLY: true } },
+        async ctx =>
+          getOAuthProviderApi(ctx, providerOptions).requireActiveAccessToken(ctx.body.token)
+      ),
+    },
+  } satisfies BetterAuthPlugin;
+}
+
+/**
+ * The claims of an active MCP access token (`archon_at_…`), or null when the token is unknown,
+ * expired, revoked, its client is disabled or its session has ended. Throws when the store could
+ * not answer. Null without OAuth. The token is never logged.
+ */
+export async function verifyMcpAccessToken(
+  token: string
+): Promise<ActiveAccessTokenPayload | null> {
+  const auth = getAuth();
+  if (!auth || mcpOAuth.kind === 'off') return null;
+  try {
+    return await auth.api.verifyMcpAccessToken({ body: { token } });
+  } catch (err) {
+    // The provider's answer for every inactive or unknown token; anything else is a failure.
+    if (isAPIError(err) && err.body?.error === 'invalid_token') return null;
+    throw err;
+  }
 }
 
 // Better Auth makes Auth<Options> invariant, so an explicit broad return type
@@ -172,7 +217,7 @@ function buildAuth(env: NodeJS.ProcessEnv) {
     session: { modelName: 'remote_agent_auth_session' },
     account: { modelName: 'remote_agent_auth_account' },
     verification: { modelName: 'remote_agent_auth_verification' },
-    ...(oauth.kind === 'on' ? { plugins: mcpOAuthPlugins(oauth), disabledPaths: ['/token'] } : {}),
+    plugins: oauth.kind === 'on' ? mcpOAuthPlugins(oauth) : [],
     databaseHooks: {
       user: {
         create: {

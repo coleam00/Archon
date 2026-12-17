@@ -77,6 +77,7 @@ mock.module('../auth', () => ({
   // Every /api/auth/* path stays with Archon's routes: Better Auth is not under test here.
   isArchonOwnedAuthPath: () => true,
   getMcpOAuth: () => ({ kind: 'off', reason: 'no_web_login' }),
+  verifyMcpAccessToken: async () => null,
 }));
 export function makeUser(id: string): User {
   return {

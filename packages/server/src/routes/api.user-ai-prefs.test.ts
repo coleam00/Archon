@@ -35,6 +35,7 @@ mock.module('../auth', () => ({
   isApiGateEnabled: () => false,
   installHasDistinctUsers: () => false,
   getMcpOAuth: () => ({ kind: 'off', reason: 'no_web_login' }),
+  verifyMcpAccessToken: async () => null,
 }));
 
 // --- Identity resolution (X-Archon-User → user) ---

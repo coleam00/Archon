@@ -31,7 +31,7 @@ The `!override` tag replaces the base file's `ports` list instead of merging wit
 | `GET /api/health` | Forward without interactive authentication for load-balancer and uptime checks. This is the Docker/production health endpoint. |
 | `/webhooks/*` | Forward without interactive authentication. Preserve the raw body and the provider's signature, secret, event, and delivery headers. |
 | `/api/stream/*` | Forward with response buffering off and timeouts that allow long-lived SSE connections. Apply the same access boundary as other protected API routes. |
-| `/mcp`, `/.well-known/oauth-protected-resource/mcp`, `/.well-known/oauth-authorization-server`, `/api/auth/oauth2/*`, `/api/auth/jwks` | Forward without interactive authentication. Archon checks `/mcp` credentials itself, and hosted MCP clients read the OAuth discovery documents and call the OAuth endpoints before they hold any. |
+| `/mcp`, `/.well-known/oauth-protected-resource/mcp`, `/.well-known/oauth-authorization-server/api/auth`, `/api/auth/oauth2/*` | Forward without interactive authentication. Archon checks `/mcp` credentials itself, and hosted MCP clients read the OAuth discovery documents and call the OAuth endpoints before they hold any. |
 | `/api/auth/*` | Forward login/session requests and cookies to Archon when using web auth; do not put them behind a proxy login that prevents users reaching Archon's login. |
 | Other `/api/*`, UI pages, and assets | Forward normally, with the authentication posture described below. |
 

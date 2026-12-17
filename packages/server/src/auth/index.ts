@@ -19,6 +19,7 @@ export {
 export {
   getAuth,
   getMcpOAuth,
+  verifyMcpAccessToken,
   closeAuth,
   resetAuthForTest,
   type AuthInstance,

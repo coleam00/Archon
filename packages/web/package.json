@@ -11,6 +11,7 @@
     "generate:types": "bun --cwd=../server run generate:api-types"
   },
   "dependencies": {
+    "@better-auth/oauth-provider": "~1.7.30",
     "@dagrejs/dagre": "^2.0.4",
     "better-auth": "~1.7.30",
     "escape-string-regexp": "^5.0.0",

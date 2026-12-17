@@ -24,12 +24,12 @@ describe('resolveMcpOAuth', () => {
     ).toEqual({ kind: 'off', reason: 'public_url_has_path' });
   });
 
-  test('issuer is the public URL and the resource is <public>/mcp', () => {
+  test('issuer is <public>/api/auth and the resource is <public>/mcp', () => {
     expect(
       resolveMcpOAuth({ ...WEB_LOGIN, ARCHON_PUBLIC_URL: 'https://archon.example.com/' })
     ).toEqual({
       kind: 'on',
-      issuer: 'https://archon.example.com',
+      issuer: 'https://archon.example.com/api/auth',
       resource: 'https://archon.example.com/mcp',
     });
   });
@@ -37,7 +37,7 @@ describe('resolveMcpOAuth', () => {
   test('http is accepted on loopback and refused off it', () => {
     expect(
       resolveMcpOAuth({ ...WEB_LOGIN, ARCHON_PUBLIC_URL: 'http://127.0.0.1:3090' })
-    ).toMatchObject({ kind: 'on', issuer: 'http://127.0.0.1:3090' });
+    ).toMatchObject({ kind: 'on', issuer: 'http://127.0.0.1:3090/api/auth' });
     expect(() =>
       resolveMcpOAuth({ ...WEB_LOGIN, ARCHON_PUBLIC_URL: 'http://192.168.1.10:3090' })
     ).toThrow(/ARCHON_PUBLIC_URL must be an https URL/);
