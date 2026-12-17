@@ -19,7 +19,7 @@ folders, and Hermes Agent from disk, so give them the same skill as files.
 ## What you get
 
 A folder named `archon-attention/` holding `SKILL.md` and one
-`references/operations/<name>.md` per operation. The files are built from the same code that
+`references/operations/<name>.md` per operation `operate_read` or `operate_write` runs. The files are built from the same code that
 serves them over `/mcp`, so they match what that Archon version serves. They only help an agent
 that is also connected to `/mcp`, and the references follow the operation table: export them
 again after you upgrade Archon.
