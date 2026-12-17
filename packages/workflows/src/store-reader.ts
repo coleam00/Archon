@@ -69,7 +69,8 @@ export type WorkflowStoreReadMethod =
   | 'listWorkflowNoticeRows'
   | 'listWorkflowRuns'
   | 'readItemStartLimits'
-  | 'readWorkflowEventsAfter';
+  | 'readWorkflowEventsAfter'
+  | 'subscribeAttention';
 
 /** The store as a reader holds it: its read methods only (`WorkflowStoreReadMethod`). */
 export type WorkflowStoreReader = Pick<IWorkflowStore, WorkflowStoreReadMethod>;

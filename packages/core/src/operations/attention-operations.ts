@@ -8,6 +8,7 @@
  * Each operation wraps the one implementation in `./attention-items`; none restates it.
  */
 import {
+  ATTENTION_BACKSTOP_MS,
   attentionQueueItemSchema,
   attentionQueueItemVariants,
   readAttentionList,
@@ -669,8 +670,6 @@ export const attentionFeedRefusals = refusalSet({
  * a request that sends nothing for longer, so a wait stays under it.
  */
 const FEED_MAX_WAIT_SECONDS = 240;
-/** How long a waiting feed sleeps between two reads of the queue. */
-export const ATTENTION_FEED_INTERVAL_MS = 2000;
 
 /**
  * The feed's input. Its scope is `project`, or the whole install; `all` says the install
@@ -755,7 +754,8 @@ const attentionFeed = operationOver<{
       cursor,
       {
         deadlineAt: Date.now() + (cursor === undefined ? 0 : timeout * 1000),
-        intervalMs: ATTENTION_FEED_INTERVAL_MS,
+        backstopMs: ATTENTION_BACKSTOP_MS,
+        signal: deps.queue.store.subscribeAttention,
       }
     );
     const next = encodeFeedCursor(waited.batch.next, key);

@@ -45,6 +45,7 @@ describe.skipIf(!baseUrl)('workflow runs — real Postgres behavior', () => {
   let db: import('./adapters/postgres').PostgresAdapter;
   let workflows: typeof import('./workflows');
   let conversationId: string;
+  let scratchUrl: string;
 
   beforeAll(async () => {
     const { Pool } = await import('pg');
@@ -52,11 +53,12 @@ describe.skipIf(!baseUrl)('workflow runs — real Postgres behavior', () => {
     // SCRATCH_DB is a compile-time constant, safe to inline as an identifier.
     await admin.query(`DROP DATABASE IF EXISTS "${SCRATCH_DB}" WITH (FORCE)`);
     await admin.query(`CREATE DATABASE "${SCRATCH_DB}"`);
-    const scratchUrl = new URL(baseUrl!);
-    scratchUrl.pathname = `/${SCRATCH_DB}`;
+    const scratch = new URL(baseUrl!);
+    scratch.pathname = `/${SCRATCH_DB}`;
+    scratchUrl = scratch.toString();
 
     const { PostgresAdapter, postgresDialect } = await import('./adapters/postgres');
-    db = new PostgresAdapter(scratchUrl.toString());
+    db = new PostgresAdapter(scratchUrl);
 
     mock.module('./connection', () => ({
       pool: db,
@@ -142,7 +144,7 @@ describe.skipIf(!baseUrl)('workflow runs — real Postgres behavior', () => {
     }
   );
 
-  test('a durable attention notification wakes an attached waiter before its poll', async () => {
+  test('an attention write from another connection wakes an attached waiter through NOTIFY', async () => {
     const realRunLiveOwner = { ...(await import('../services/run-live-owner')) };
     mock.module('../services/run-live-owner', () => ({
       ...realRunLiveOwner,
@@ -150,21 +152,21 @@ describe.skipIf(!baseUrl)('workflow runs — real Postgres behavior', () => {
       watchRunLiveOwner: async () => ({ kind: 'attached', handle: { unsubscribe() {} } }),
     }));
     const { waitForRunAttention } = await import('../services/run-attention-watch');
-    const { WORKFLOW_EVENT_NOTIFY_CHANNEL } = await import('./adapters/types');
+    const { createAttentionSequenceWatcher } = await import('./attention-sequence');
+    const { PostgresAdapter } = await import('./adapters/postgres');
+    // The watcher listens on a pool of its own, as another process would.
+    const listening = new PostgresAdapter(scratchUrl);
+    // Never read on a timer: only the NOTIFY can wake the waiter before its backstop.
+    const subscribeAttention = createAttentionSequenceWatcher(
+      () => ({ db: listening, listener: listening }),
+      60_000
+    );
     const id = await seed('running', {});
     let attached: (() => void) | undefined;
     const ready = new Promise<void>(resolve => {
       attached = resolve;
     });
-    const waiting = waitForRunAttention(workflows, id, {
-      doorbell: (runId, onDoorbell) =>
-        db.listen(
-          WORKFLOW_EVENT_NOTIFY_CHANNEL,
-          payload => {
-            if (payload === runId) onDoorbell();
-          },
-          () => undefined
-        ),
+    const waiting = waitForRunAttention({ ...workflows, subscribeAttention }, id, {
       deadlineMs: 3000,
       pollIntervalMs: 60000,
       onAttached: () => {
@@ -172,6 +174,7 @@ describe.skipIf(!baseUrl)('workflow runs — real Postgres behavior', () => {
       },
     });
     await ready;
+    const writtenAt = Date.now();
     await workflows.setToolCallAttention(id, 's', [
       {
         streamId: 's',
@@ -189,6 +192,9 @@ describe.skipIf(!baseUrl)('workflow runs — real Postgres behavior', () => {
       kind: 'attention',
       attention: { kind: 'stalled_tool_calls', runId: id, status: 'running' },
     });
+    // Well inside the 2 s backstop.
+    expect(Date.now() - writtenAt).toBeLessThan(1000);
+    await listening.close();
   });
 
   async function seed(status: string, metadata: Record<string, unknown>): Promise<string> {

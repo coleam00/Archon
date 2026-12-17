@@ -162,6 +162,13 @@ export interface IWorkflowRunNodeSessionStore {
   }): Promise<void>;
 }
 
+/**
+ * Subscribe to the install's attention signal: `onMove` runs after a committed write that may
+ * have opened, changed or closed an attention item, from any process. Resolves once every later
+ * commit would wake it, with the unsubscribe. A wake carries nothing, and may find nothing new.
+ */
+export type AttentionSignal = (onMove: () => void) => Promise<() => void>;
+
 export interface IWorkflowStore
   extends IRunTreeStore,
     IRunResumeStore,
@@ -592,6 +599,8 @@ export interface IWorkflowStore
   ): Promise<{ labeled: true; wait: WorkflowAttentionWaitContext } | { labeled: false }>;
   /** Point read for attention: unreadable rows become safe reports; query failures still reject. */
   getWorkflowRunForAttention(id: string): Promise<AttentionRead<WorkflowRun> | null>;
+  /** Absent where the store cannot tell; its waiters then read on their backstop. */
+  subscribeAttention?: AttentionSignal;
   /**
    * Every row the attention queue reads (`isAttentionQueueRow`), most recently started
    * first, with a degraded report for each unreadable row.

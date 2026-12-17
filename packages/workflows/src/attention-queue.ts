@@ -130,6 +130,15 @@ export type UnreadableStartQueueItem = Extract<AttentionQueueItem, { kind: 'unre
 /** The queue item of a queued request on a host this install does not drain. */
 export type UndrainedStartQueueItem = Extract<AttentionQueueItem, { kind: 'undrained_start' }>;
 
+/**
+ * How long an attention waiter goes without reading the list when no wake comes. Temporary:
+ * some items open with no write to wake a waiter, and only a read finds them. These are the
+ * clock-opened kinds (an overdue wait, a claim's lease ending, a usage limit resetting, a due
+ * continuation) and the observed ones (`owner_lost`, `no_waker`, unread trigger files, a start
+ * nobody executes). It goes once those raise wakes of their own (#7901, #7902).
+ */
+export const ATTENTION_BACKSTOP_MS = 2000;
+
 /** What the queue reads: the store, and the host's record of each checkout's branch. */
 export interface AttentionQueueSource {
   store: Pick<
@@ -142,6 +151,7 @@ export interface AttentionQueueSource {
     | 'getItemPriority'
     | 'listEventsForRuns'
     | 'listAttentionClaims'
+    | 'subscribeAttention'
   >;
   /** The branch of a run's checkout; null when the host has no record of one. */
   branchOf(run: WorkflowRun): Promise<string | null>;

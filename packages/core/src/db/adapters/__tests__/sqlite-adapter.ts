@@ -271,6 +271,27 @@ export function registerAdapterTests(shared: ReturnType<typeof setupSqliteTests>
        */
       const PARITY_EXCEPTIONS: readonly ParityException[] = [
         {
+          object: 'column remote_agent_attention_sequence.id',
+          sqlite: 'not null',
+          postgres: 'absent',
+          reason:
+            'The attention sequence is a one-row table on SQLite and a sequence on PostgreSQL, where a row counter would lock every attention writer until commit (attention-sequence-sql.ts).',
+        },
+        {
+          object: 'column remote_agent_attention_sequence.value',
+          sqlite: 'not null default 0',
+          postgres: 'absent',
+          reason:
+            'The attention sequence is a one-row table on SQLite and a sequence on PostgreSQL, where a row counter would lock every attention writer until commit (attention-sequence-sql.ts).',
+        },
+        {
+          object: 'index unique remote_agent_attention_sequence(id)',
+          sqlite: 'present',
+          postgres: 'absent',
+          reason:
+            'The attention sequence is a one-row table on SQLite and a sequence on PostgreSQL, where a row counter would lock every attention writer until commit (attention-sequence-sql.ts).',
+        },
+        {
           object: 'column remote_agent_codebases.allow_env_keys',
           sqlite: 'absent',
           postgres: 'not null default 0',

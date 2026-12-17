@@ -8,6 +8,7 @@ import { createRunResourceRelease } from '../services/cleanup/run-verification-i
  */
 import { createSqlStateDocumentStore } from '../db/state-documents';
 import { getDatabase } from '../db/connection';
+import { subscribeAttention } from '../db/attention-sequence';
 import { providerRegistry } from '@archon/providers';
 import { readRecordedRunDefaults } from '@archon/providers/recorded-config';
 import {
@@ -306,6 +307,7 @@ export function createWorkflowStore(): IWorkflowStore {
   });
   return {
     ...createSqlStateDocumentStore(getDatabase),
+    subscribeAttention,
     setToolCallAttention: workflowDb.setToolCallAttention,
     listHolds: holdsDb.listHolds,
     setHold: holdsDb.setHold,

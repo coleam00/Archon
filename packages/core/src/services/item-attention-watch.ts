@@ -10,17 +10,18 @@ import {
   type WorkflowRun,
   type WorkflowRunStatus,
 } from '@archon/workflows/schemas/workflow-run';
+import { ATTENTION_BACKSTOP_MS } from '@archon/workflows/attention-queue';
 import {
   DEFAULT_ATTENTION_POLL_INTERVAL_MS,
   waitForRunAttention,
-  type RunExecutorReadStore,
+  type RunAttentionWaitStore,
   type RunAttentionWaitOptions,
   type RunWaitResult,
   type UnknownOwnerLiveness,
 } from './run-attention-watch';
 
 export interface ItemAttentionWaitOptions
-  extends Pick<RunAttentionWaitOptions, 'doorbell' | 'deadlineMs' | 'pollIntervalMs'> {
+  extends Pick<RunAttentionWaitOptions, 'deadlineMs' | 'pollIntervalMs'> {
   /** Called once per watched run, after its watches are attached. */
   onAttached?: (
     runId: string,
@@ -51,7 +52,7 @@ export interface ItemRunWait {
  * a `reread` still pending when the wait stops or reaches the deadline is dropped.
  */
 export async function waitForItemAttention(
-  store: RunExecutorReadStore,
+  store: RunAttentionWaitStore,
   initial: readonly WorkflowRun[],
   reread: () => Promise<readonly WorkflowRun[]>,
   opts: ItemAttentionWaitOptions = {}
@@ -73,8 +74,21 @@ export async function waitForItemAttention(
   };
 
   for (const run of initial) watchUnlessHistory(run);
+  // A new run on the item is a written row, so the attention signal wakes the reread; a move
+  // during a reread wakes the next one at once.
+  let moved = new AbortController();
+  const unsubscribe = await store.subscribeAttention?.(() => moved.abort());
+  const rereadMs = unsubscribe === undefined ? pollIntervalMs : ATTENTION_BACKSTOP_MS;
   try {
-    while (await nextPoll(stop.signal, pollIntervalMs, deadlineAt)) {
+    while (
+      await nextPoll(
+        AbortSignal.any([stop.signal, moved.signal]),
+        stop.signal,
+        rereadMs,
+        deadlineAt
+      )
+    ) {
+      moved = new AbortController();
       const runs = await unlessStopped(reread(), stop.signal, deadlineAt);
       if (runs === undefined) break;
       for (const run of runs) watchUnlessHistory(run);
@@ -85,6 +99,8 @@ export async function waitForItemAttention(
     const settled = await Promise.all(watches);
     if (!alreadyReported) throw error;
     return reported(settled);
+  } finally {
+    unsubscribe?.();
   }
   return reported(await Promise.all(watches));
 }
@@ -98,7 +114,7 @@ type Watched = { runId: string; result: RunWaitResult } | { error: unknown };
 
 /** Watch one run; a result other than a deadline, or a failure, stops every other watch. */
 async function watchRun(
-  store: RunExecutorReadStore,
+  store: RunAttentionWaitStore,
   runId: string,
   stop: AbortController,
   opts: ItemAttentionWaitOptions & { pollIntervalMs: number },
@@ -106,7 +122,6 @@ async function watchRun(
 ): Promise<Watched> {
   try {
     const result = await waitForRunAttention(store, runId, {
-      doorbell: opts.doorbell,
       signal: stop.signal,
       pollIntervalMs: opts.pollIntervalMs,
       ...(deadlineAt === undefined ? {} : { deadlineMs: Math.max(0, deadlineAt - Date.now()) }),
@@ -149,18 +164,19 @@ async function unlessStopped<T>(
   }
 }
 
-/** Sleep one poll interval; false once stopped or past the deadline. */
+/** Sleep one poll interval or until `wake`; false once stopped or past the deadline. */
 async function nextPoll(
-  signal: AbortSignal,
+  wake: AbortSignal,
+  stopped: AbortSignal,
   pollIntervalMs: number,
   deadlineAt: number | undefined
 ): Promise<boolean> {
-  if (signal.aborted) return false;
+  if (stopped.aborted) return false;
   const delay =
     deadlineAt === undefined ? pollIntervalMs : Math.min(pollIntervalMs, deadlineAt - Date.now());
   if (delay <= 0) return false;
-  await giveWay(signal, delay).done;
-  return !signal.aborted && (deadlineAt === undefined || Date.now() < deadlineAt);
+  await giveWay(wake, delay).done;
+  return !stopped.aborted && (deadlineAt === undefined || Date.now() < deadlineAt);
 }
 
 /** Settles `done` after `delayMs` (never, when undefined) or on abort, whichever comes first. */

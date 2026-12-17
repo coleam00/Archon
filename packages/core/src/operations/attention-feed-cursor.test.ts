@@ -112,13 +112,13 @@ describe('waiting for a change', () => {
     };
   }
 
-  test('reads every interval until the list differs', async () => {
+  test('without a wake, reads at each backstop until the list differs', async () => {
     const time = clock();
     const reads = [list([]), list([]), list([ask('ask:a', 'run-a')])];
     let read = 0;
     const waited = await waitForAttentionChange(async () => reads[read++] ?? list([]), [], {
       deadlineAt: 10_000,
-      intervalMs: 2000,
+      backstopMs: 2000,
       ...time,
     });
     expect(waited.kind).toBe('changed');
@@ -135,18 +135,92 @@ describe('waiting for a change', () => {
         return list([]);
       },
       [],
-      { deadlineAt: 5000, intervalMs: 2000, ...time }
+      { deadlineAt: 5000, backstopMs: 2000, ...time }
     );
     expect(waited).toMatchObject({ kind: 'timeout', batch: { differs: false, next: [] } });
     expect(time.sleeps).toEqual([2000, 2000, 1000]);
     expect(read).toBe(4);
   });
 
+  /** A signal the test moves by hand, and how many subscribe. */
+  function handSignal() {
+    const moves = new Set<() => void>();
+    return {
+      subscribed: () => moves.size,
+      move: () => {
+        for (const onMove of moves) onMove();
+      },
+      signal: async (onMove: () => void) => {
+        moves.add(onMove);
+        return () => moves.delete(onMove);
+      },
+    };
+  }
+
+  test('a wake reads at once, without waiting for the backstop', async () => {
+    const hand = handSignal();
+    const reads = [list([]), list([ask('ask:a', 'run-a')])];
+    let read = 0;
+    const waiting = waitForAttentionChange(async () => reads[read++] ?? list([]), [], {
+      deadlineAt: Date.now() + 60_000,
+      backstopMs: 60_000,
+      signal: hand.signal,
+    });
+    await Bun.sleep(10);
+    expect(read).toBe(1);
+    hand.move();
+    expect((await waiting).kind).toBe('changed');
+    expect(read).toBe(2);
+    expect(hand.subscribed()).toBe(0);
+  });
+
+  test('a wake during a read runs the next read without sleeping', async () => {
+    const hand = handSignal();
+    const time = clock();
+    let read = 0;
+    const waited = await waitForAttentionChange(
+      async () => {
+        read += 1;
+        if (read === 1) hand.move();
+        return read === 2 ? list([ask('ask:a', 'run-a')]) : list([]);
+      },
+      [],
+      {
+        deadlineAt: 10_000,
+        backstopMs: 2000,
+        signal: hand.signal,
+        now: time.now,
+        sleep: async (ms, wake) => {
+          if (!wake.aborted) await time.sleep(ms);
+        },
+      }
+    );
+    expect(waited.kind).toBe('changed');
+    expect(time.sleeps).toEqual([]);
+  });
+
+  test('an idle wait with a signal reads only at the backstop, and the deadline', async () => {
+    const hand = handSignal();
+    const time = clock();
+    let read = 0;
+    const waited = await waitForAttentionChange(
+      async () => {
+        read += 1;
+        return list([]);
+      },
+      [],
+      { deadlineAt: 5000, backstopMs: 2000, signal: hand.signal, ...time }
+    );
+    expect(waited.kind).toBe('timeout');
+    expect(read).toBe(4);
+    expect(time.sleeps).toEqual([2000, 2000, 1000]);
+  });
+
   test('a deadline already passed reads once', async () => {
     const time = clock();
     const waited = await waitForAttentionChange(async () => list([]), [], {
       deadlineAt: 0,
-      intervalMs: 2000,
+      backstopMs: 2000,
       ...time,
     });
     expect(waited.kind).toBe('timeout');
