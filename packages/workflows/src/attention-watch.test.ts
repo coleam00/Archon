@@ -2204,6 +2204,25 @@ describe('items runs stopped', () => {
     }
   });
 
+  test('with an attention signal, a tick that delivers events reads their runs without a move', async () => {
+    // The move an event's commit rings can be consumed by a read that ran before the event
+    // committed; the page that delivers it must still read its run.
+    const store = await makeStore();
+    store.subscribeAttention = async () => async () => undefined;
+    const source = stoppedSource();
+    const stream = await watch(store, {}, source.host);
+    try {
+      await ticks(source.scopes, 1);
+      const runId = await running(store);
+      source.stops = [stop(runId)];
+      await event(store, runId);
+      await stream.next(about(`stopped:${runId}`, 'attention'));
+      expect(source.scopes).toContainEqual({ shown: [], changed: [runId] });
+    } finally {
+      await stream.close();
+    }
+  });
+
   test("a tick with events reads the stops a change to their runs' items can show", async () => {
     const store = await makeStore();
     const source = stoppedSource();
