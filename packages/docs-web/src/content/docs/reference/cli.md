@@ -4363,6 +4363,30 @@ results stay in the transcript and go to the model. A refusal
 exits `2` and writes nothing; `unknown_token` means no live token has the id, and
 `input_invalid` that the input does not fit.
 
+### `operator oauth-grant`
+
+`archon operator oauth-grant` lists and revokes the OAuth grants hosted MCP clients hold: each
+person who [signed a client in](/guides/mcp-connector/#oauth-sign-in-for-hosted-clients-in-progress),
+with the consent and tokens between them. OAuth needs PostgreSQL, so on SQLite the list is
+always empty.
+
+```bash
+archon operator oauth-grant list                                  # Who, which client, scopes and times
+archon operator oauth-grant revoke --client-id <id> --user-id <id> # Its tokens are refused next
+```
+
+`list` shows, per grant, the client's name and id, the person's name and Better Auth user id,
+the scopes, when it was granted, and when its newest token was issued (a sign-in or a refresh);
+never a token. `revoke` deletes the grant's consent and every access and refresh token from it,
+so the client's next call to `/mcp` and its next refresh are refused, and it has to ask the
+person again. Operator tokens are not grants and are not touched.
+
+These are operator operations: the CLI, the HTTP API (`GET /api/oauth-grant/list`,
+`POST /api/oauth-grant/revoke`), chat and MCP reach the same `oauthGrantList` and
+`oauthGrantRevoke` entries, and only the operator or an admin may use them. A refusal exits `2`
+and writes nothing; `unknown_grant` means the client holds no grant for the user, and
+`input_invalid` that the input does not fit.
+
 ### `operator whoami`
 
 `archon operator whoami` prints who the call acts as: the name every write it makes records,

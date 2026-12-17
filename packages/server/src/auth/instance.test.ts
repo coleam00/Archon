@@ -84,6 +84,12 @@ mock.module('@better-auth/mcp', () => ({
   mcp: (options: Record<string, unknown>): FakePlugin => ({ id: 'mcp', options }),
 }));
 mock.module('pg', (): { Pool: typeof FakePool } => ({ Pool: FakePool }));
+// The grant store opens core's database; these tests build the instance and serve no request.
+mock.module('@archon/core/db/oauth-grants', () => ({
+  listOAuthGrants: mock(async () => []),
+  revokeOAuthGrant: mock(async () => false),
+  endRevokedOAuthGrants: mock(async () => 0),
+}));
 mock.module('@archon/paths', (): { createLogger: () => FakeLogger } => ({
   createLogger: (): FakeLogger => ({
     info: mock((): undefined => undefined),
@@ -215,7 +221,7 @@ describe('MCP OAuth plugins', (): void => {
       'mcp',
       'cimd',
       'archon-mcp-client-expiry',
-      'archon-mcp-access-token',
+      'archon-mcp-oauth',
     ]);
     const mcp = plugins.find(p => p.id === 'mcp');
     expect(mcp?.options).toMatchObject({

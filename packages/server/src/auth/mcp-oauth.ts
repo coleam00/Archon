@@ -27,8 +27,11 @@
  *   token (granted with `offline_access`) mints a new one.
  * - Refresh rotation: every refresh issues a new refresh token, and with
  *   `refreshTokenReuseInterval: 0` (`mcp()` allows 30 s by default) reusing an old one fails.
- * - Revocation: `/oauth2/revoke` (RFC 7009). Covered. Grant listing as operator operations is
- *   owed by 7940.
+ * - Revocation: `/oauth2/revoke` (RFC 7009). Covered, with two corrections in Archon's plugin
+ *   (`archonMcpOAuthPlugin` in ./instance): a revoked refresh token ends its whole grant, and a
+ *   token the provider does not hold answers 200. An admin lists and revokes grants through the
+ *   operator operations `oauthGrantList` and `oauthGrantRevoke`, over the grant store in
+ *   `@archon/core/db/oauth-grants`.
  * - Token verification on `/mcp`: the bearer lookup (`routes/api-request-auth.ts`) asks the
  *   provider's own validator (`verifyMcpAccessToken` in ./instance), then checks the audience
  *   and that the token holds an operator scope. `requireMcpAuth` verifies JWTs only, so it is

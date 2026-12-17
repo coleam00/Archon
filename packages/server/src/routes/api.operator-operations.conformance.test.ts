@@ -144,6 +144,7 @@ const REFUSAL_STATUS = {
   removal_incomplete: 500,
   surface_unsupported: 400,
   unknown_token: 404,
+  unknown_grant: 404,
 };
 
 let operatorDeps: OperatorDeps | undefined;

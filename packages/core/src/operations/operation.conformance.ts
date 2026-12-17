@@ -43,6 +43,7 @@ import {
 } from './operation';
 import { projectConformance } from './project-operations.conformance';
 import { operatorTokenConformance } from './operator-token-operations.conformance';
+import { oauthGrantConformance } from './oauth-grant-operations.conformance';
 import { permissionConformance } from './operator-permissions.conformance';
 import type { OperatorDeps, OperatorOperationName } from './operator-operations';
 import { runOperationsConformance } from './run-operations.conformance';
@@ -140,6 +141,7 @@ const FIXTURES: readonly ((host: ConformanceHost) => void)[] = [
   holdConformance,
   credentialConformance,
   operatorTokenConformance,
+  oauthGrantConformance,
   whoamiConformance,
   permissionConformance,
 ];
@@ -267,6 +269,7 @@ export function runOperatorConformance(
       const { runRestartDeps } = await import('./run-restart-operation');
       const { runStartDeps } = await import('./run-start-operation');
       const operatorTokens = await import('../db/operator-tokens');
+      const oauthGrants = await import('../db/oauth-grants');
       const store = createWorkflowStore();
       const records = createWorkflowHostStore();
       const workflowHost = createSqlWorkflowHost();
@@ -367,6 +370,7 @@ export function runOperatorConformance(
           now: () => new Date(Date.UTC(2026, 0, 1) + 1000 * tick++),
         },
         operatorTokens,
+        oauthGrants,
       };
       const connected = await connect({ home, deps, store, users: records.users });
       // Through JSON, so every surface is compared as it would be read on the wire.

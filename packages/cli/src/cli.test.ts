@@ -1083,6 +1083,7 @@ describe('a three-word operation command', () => {
     expect(operationSubcommands(operatorDeclarations, ['operator', 'nope'])?.next).toEqual([
       'whoami',
       'token',
+      'oauth-grant',
     ]);
     expect(operationSubcommands(operatorDeclarations, ['nope'])).toBeUndefined();
   });
