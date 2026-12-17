@@ -12,6 +12,7 @@ import { attachmentCommands, attachmentUsage, isAttachmentVerb } from '../attach
 import { type CliRouteContext, fail, isPathDirectory, printUsageFor } from './context';
 import { loadRoute, markDatabaseRouteLoaded, usesDatabaseStore } from './route-loader';
 import { operationUsage } from './operator-operations';
+import { unknownCommand } from '../dispatch-guards';
 import { readInstallUserAiPrefs } from '../utils/install-user-ai-prefs';
 import type { PackBindingsOptions } from '../commands/pack-target';
 import type { NativeScheduleOptions } from '../triggers/native-schedule';
@@ -728,7 +729,8 @@ export async function runSkill({
 }
 
 export async function runUnknownCommand({ command, json }: CliRouteContext): Promise<number> {
-  const problem = command === undefined ? 'Missing command' : `Unknown command: ${command}`;
+  // A declared command no route serves: the pre-dispatch guard refuses undeclared words.
+  const problem = unknownCommand(command);
   // Help text goes to stdout, which would corrupt the
   // machine-readable payload under --json.
   if (json) {

@@ -9,7 +9,7 @@
  * undefined when the invocation is allowed.
  */
 import { CHAT_PROJECT_ID_ARG } from '@archon/paths/workflow-scope';
-import { DID_YOU_MEAN, modeOf, workflowSubcommands } from './accepted-flags';
+import { DID_YOU_MEAN, commandWords, modeOf, workflowSubcommands } from './accepted-flags';
 import type { CliFlag } from './args';
 import { type Declarations, operationUsage } from './routes/operator-operations';
 
@@ -80,6 +80,24 @@ export function rejectUndeclaredFlag(
   return `Error: --${stray} does not apply to archon ${mode.path}.${hint}`;
 }
 
+/** What `archon <command>` prints when the CLI declares no such command. */
+export function unknownCommand(command: string | undefined): string {
+  return command === undefined ? 'Missing command' : `Unknown command: ${command}`;
+}
+
+/**
+ * The refusal of a command the CLI does not declare, before anything opens: a mistyped word
+ * is reported as unknown wherever it is typed, not as the project gate's refusal.
+ */
+function rejectUnknownCommand(
+  positionals: readonly string[],
+  declarations: Declarations | undefined
+): string | undefined {
+  const command = positionals[0];
+  if (command !== undefined && commandWords(declarations).has(command)) return undefined;
+  return unknownCommand(command);
+}
+
 /** What `archon workflow <subcommand>` prints when the CLI declares no such subcommand. */
 export function unknownWorkflowSubcommand(
   subcommand: string | undefined,
@@ -109,7 +127,7 @@ function rejectUnknownWorkflowSubcommand(
 }
 
 /**
- * The refusal of an unknown `workflow` subcommand, or of a flag the command does not read. A
+ * The refusal of an unknown command or `workflow` subcommand, or of a flag the command does not read. A
  * continuation's run flags are refused before other flags, with what the run keeps instead.
  */
 export function rejectFlags(
@@ -119,6 +137,7 @@ export function rejectFlags(
 ): string | undefined {
   const continuation = positionals[0] === 'workflow' ? positionals[1] : undefined;
   return (
+    rejectUnknownCommand(positionals, declarations) ??
     rejectUnknownWorkflowSubcommand(positionals, declarations) ??
     rejectRunFlagsOnContinue(continuation, values) ??
     rejectUndeclaredFlag(positionals, values, declarations)

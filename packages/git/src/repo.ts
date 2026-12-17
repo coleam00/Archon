@@ -71,13 +71,12 @@ export async function findRepoRoot(startPath: string): Promise<RepoPath | null> 
     return toRepoPath(stdout.trim());
   } catch (error) {
     const err = error as Error & { stderr?: string };
+    const missing = !existsSync(startPath);
     // A missing start path also reads as no repository; callers rely on this
-    // function to refuse it rather than treat it as a folder.
-    if (error instanceof GitFailure && error.kind === 'not_repository' && existsSync(startPath))
-      return null;
-
-    // Unexpected error - surface it
-    getLog().error({ startPath, err, stderr: err.stderr }, 'find_repo_root_failed');
+    // function to refuse it rather than treat it as a folder. That refusal is
+    // expected, so only a failure on an existing path is logged as unexpected.
+    if (error instanceof GitFailure && error.kind === 'not_repository' && !missing) return null;
+    if (!missing) getLog().error({ startPath, err, stderr: err.stderr }, 'find_repo_root_failed');
     throw new Error(`Failed to find repo root for ${startPath}: ${err.message}`, { cause: error });
   }
 }

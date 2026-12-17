@@ -9,7 +9,7 @@
  */
 import { createLogger } from '@archon/paths';
 import { isPerUserGitHubEnabled, DeviceFlowError, GithubIdentityConflictError } from '@archon/core';
-import { cliUserOrReport } from '../utils/cli-user';
+import { requireCliUser } from '../utils/cli-user';
 import { cliWriters } from '../utils/cli-writers';
 
 let cachedLog: ReturnType<typeof createLogger> | undefined;
@@ -28,9 +28,7 @@ export async function authGithubCommand(): Promise<number> {
     return 1;
   }
 
-  const resolved = await cliUserOrReport(cliWriters.findOrCreateCliUser);
-  if (!resolved) return 1;
-  const { cliId, user } = resolved;
+  const { cliId, user } = await requireCliUser(cliWriters.findOrCreateCliUser);
   console.log(`Opening device flow for user_id: ${cliId}`);
 
   try {
