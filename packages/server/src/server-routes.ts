@@ -16,7 +16,7 @@ import type { WebhookSourcePluginHost } from '@archon/core/workflows/source-plug
 import type { QueuedStartDrain } from '@archon/core/operations/queued-start-drain';
 import type { OperatorDeps } from '@archon/core/operations/operator-operations';
 import { getAuth, getMcpOAuth, getSignupMode, isArchonOwnedAuthPath } from './auth';
-import { MCP_OAUTH_OFF_HINTS } from './auth/mcp-oauth';
+import { MCP_OAUTH_OFF_HINTS, withoutWithheldMetadata } from './auth/mcp-oauth';
 import type { PlatformAdapters } from './platform-adapters';
 import { operatorRoutes } from './services/operator-routes';
 import { getLog } from './server-log';
@@ -132,9 +132,10 @@ export function mountWebAuth(app: OpenAPIHono): void {
 /**
  * The OAuth discovery documents a hosted MCP client reads after `/mcp`'s 401: RFC 9728
  * protected-resource metadata for `/mcp` and RFC 8414 authorization-server metadata. Better
- * Auth's `mcp()` plugin serves both from its handler; they sit at the origin root, outside
- * `/api/*`, so they are public, and before the SPA fallback. Without OAuth they are not
- * mounted, and the log line says why.
+ * Auth's `mcp()` plugin serves both from its handler, less the fields Archon withholds
+ * (`MCP_OAUTH_WITHHELD_METADATA`). They sit at the origin root, outside `/api/*`, so they are
+ * public, and before the SPA fallback. Without OAuth they are not mounted, and the log line
+ * says why.
  */
 function mountMcpOAuthDiscovery(app: OpenAPIHono): void {
   const webAuth = getAuth();
@@ -148,7 +149,7 @@ function mountMcpOAuthDiscovery(app: OpenAPIHono): void {
   app.on(
     'GET',
     ['/.well-known/oauth-protected-resource/mcp', '/.well-known/oauth-authorization-server'],
-    c => webAuth.handler(c.req.raw)
+    async c => withoutWithheldMetadata(await webAuth.handler(c.req.raw))
   );
   getLog().info({ issuer: oauth.issuer, resource: oauth.resource }, 'mcp_oauth.enabled');
 }

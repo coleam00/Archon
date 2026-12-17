@@ -18,7 +18,6 @@
 import { mcp } from '@better-auth/mcp';
 import { betterAuth } from 'better-auth';
 import type { BetterAuthPlugin, User } from 'better-auth';
-import type { memoryAdapter } from 'better-auth/adapters/memory';
 import { APIError } from 'better-auth/api';
 import { jwt } from 'better-auth/plugins/jwt';
 import { Pool } from 'pg';
@@ -39,11 +38,6 @@ let cached: AuthInstance | null | undefined;
 // The dedicated pg.Pool owned by the Better Auth instance, retained so
 // closeAuth() can release it on shutdown. Null when web auth is disabled.
 let authPool: Pool | null = null;
-
-// Test-only stand-in for the pg.Pool (set through resetAuthForTest), so a test can
-// serve a real instance without PostgreSQL: Better Auth checks the schema of its
-// database before answering any request.
-let testDatabase: ReturnType<typeof memoryAdapter> | undefined;
 
 // The MCP OAuth resolution the built instance was configured with.
 let mcpOAuth: McpOAuth = { kind: 'off', reason: 'no_web_login' };
@@ -162,14 +156,10 @@ function buildAuth(env: NodeJS.ProcessEnv) {
 
   // Dedicated small pool; Better Auth requires a real pg.Pool. Retained at module
   // scope so closeAuth() can end it on shutdown.
-  let database: Pool | ReturnType<typeof memoryAdapter> | undefined = testDatabase;
-  if (!database) {
-    authPool = new Pool({ connectionString, max: 5 });
-    database = authPool;
-  }
+  authPool = new Pool({ connectionString, max: 5 });
 
   const auth = betterAuth({
-    database,
+    database: authPool,
     secret,
     ...(trustedOrigins.length ? { trustedOrigins } : {}),
     ...(secureCookies ? { advanced: { useSecureCookies: true } } : {}),
@@ -230,13 +220,9 @@ export async function closeAuth(): Promise<void> {
   }
 }
 
-/**
- * Test-only: clear the cached instance so env changes take effect. `database` replaces
- * the pg.Pool for the next build.
- */
-export function resetAuthForTest(database?: ReturnType<typeof memoryAdapter>): void {
+/** Test-only: clear the cached instance so env changes take effect. */
+export function resetAuthForTest(): void {
   cached = undefined;
   authPool = null;
-  testDatabase = database;
   mcpOAuth = { kind: 'off', reason: 'no_web_login' };
 }

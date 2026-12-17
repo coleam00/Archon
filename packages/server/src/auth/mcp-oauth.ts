@@ -27,6 +27,21 @@
  *   base URL, so 7942 passes both from here.
  * - Scope step-up: the 403 `insufficient_scope` challenge is covered;
  *   `_meta["mcp/www_authenticate"]` is owed by 7944.
+ *
+ * What the two documents advertise, exactly (mcp-oauth.conformance.test.ts pins the keys):
+ * - Protected resource: `resource`, `authorization_servers`, `bearer_methods_supported`
+ *   (header), `scopes_supported` (operator:read, operator:write).
+ * - Authorization server: `issuer`; `authorization_endpoint`, `token_endpoint`, `jwks_uri`,
+ *   `introspection_endpoint` and `revocation_endpoint` under `<origin>/api/auth`;
+ *   `scopes_supported`; `response_types_supported` (code); `response_modes_supported` (query);
+ *   `grant_types_supported` (authorization_code); `token_endpoint_auth_methods_supported`
+ *   (none, private_key_jwt); the introspection and revocation auth methods and every
+ *   `*_auth_signing_alg_values_supported` as the provider sets them;
+ *   `code_challenge_methods_supported` (S256); `authorization_response_iss_parameter_supported`.
+ * - Withheld: the provider always adds DPoP (`dpop_signing_alg_values_supported`) and, with
+ *   `jwt()` on, back-channel logout. Archon neither configures nor tests either, and the
+ *   provider has no option to leave them out, so `MCP_OAUTH_WITHHELD_METADATA` strips them
+ *   from both documents. A later part that tests one removes it from that list.
  */
 import { createResourceServerChallenge } from '@better-auth/oauth-provider';
 import { APIError } from 'better-auth/api';
@@ -82,4 +97,25 @@ export function mcpOAuthChallenge(request: Request, oauth: McpOAuthOn): string {
   // A 401 always yields a challenge; a missing one is a plugin contract break, not a state.
   if (!value) throw new Error('createResourceServerChallenge returned no WWW-Authenticate');
   return value;
+}
+
+/**
+ * Discovery fields the provider writes that Archon does not offer (see the record above).
+ * Removed from both documents, so the metadata advertises only what this install tests.
+ */
+export const MCP_OAUTH_WITHHELD_METADATA = [
+  'dpop_signing_alg_values_supported',
+  'backchannel_logout_supported',
+  'backchannel_logout_session_supported',
+] as const;
+
+/** A discovery document from the provider, without `MCP_OAUTH_WITHHELD_METADATA`. */
+export async function withoutWithheldMetadata(response: Response): Promise<Response> {
+  // HEAD and refusals carry no document to edit.
+  if (response.status !== 200 || !response.body) return response;
+  const document = (await response.json()) as Record<string, unknown>;
+  for (const key of MCP_OAUTH_WITHHELD_METADATA) delete document[key];
+  const headers = new Headers(response.headers);
+  headers.delete('Content-Length');
+  return new Response(JSON.stringify(document), { status: 200, headers });
 }

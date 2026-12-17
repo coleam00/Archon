@@ -53,12 +53,20 @@ const TOKEN_ROUTES = new Set<string>([
 const OPERATOR_TOKEN_HELP =
   'a named operator token: Authorization: Bearer archon_op_… (an admin creates one with operatorTokenCreate; on the CLI: `archon operator-token create --name <name>`)';
 
-/** The /mcp 401: an OAuth challenge when the install offers sign-in, else the bare Bearer. */
+/**
+ * The /mcp 401: an OAuth challenge when the install offers discovery, else the bare Bearer.
+ * The message names only the operator token while OAuth is on, because no client can register
+ * until client registration (issue 7943) lands; the challenge is the machine channel.
+ */
 function mcpUnauthorized(c: Context): Response {
   const oauth = getMcpOAuth();
   if (oauth.kind === 'on') {
     c.header('WWW-Authenticate', mcpOAuthChallenge(c.req.raw, oauth));
-    return apiError(c, 401, `MCP takes an OAuth sign-in or ${OPERATOR_TOKEN_HELP}.`);
+    return apiError(
+      c,
+      401,
+      `MCP takes ${OPERATOR_TOKEN_HELP}. OAuth sign-in for hosted clients is not available yet.`
+    );
   }
   c.header('WWW-Authenticate', 'Bearer');
   return apiError(c, 401, `MCP takes ${OPERATOR_TOKEN_HELP}. ${MCP_OAUTH_OFF_HINTS[oauth.reason]}`);
