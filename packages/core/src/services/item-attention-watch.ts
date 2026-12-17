@@ -10,7 +10,6 @@ import {
   type WorkflowRun,
   type WorkflowRunStatus,
 } from '@archon/workflows/schemas/workflow-run';
-import { ATTENTION_BACKSTOP_MS } from '@archon/workflows/attention-queue';
 import {
   DEFAULT_ATTENTION_POLL_INTERVAL_MS,
   waitForRunAttention,
@@ -78,7 +77,8 @@ export async function waitForItemAttention(
   // during a reread wakes the next one at once.
   let moved = new AbortController();
   const unsubscribe = await store.subscribeAttention?.(() => moved.abort());
-  const rereadMs = unsubscribe === undefined ? pollIntervalMs : ATTENTION_BACKSTOP_MS;
+  // With a signal, a reread waits for it alone; a store with none is reread on the interval.
+  const rereadMs = unsubscribe === undefined ? pollIntervalMs : undefined;
   try {
     while (
       await nextPoll(
@@ -164,18 +164,23 @@ async function unlessStopped<T>(
   }
 }
 
-/** Sleep one poll interval or until `wake`; false once stopped or past the deadline. */
+/**
+ * Sleep one poll interval (none: until woken) or until `wake`; false once stopped or past the
+ * deadline.
+ */
 async function nextPoll(
   wake: AbortSignal,
   stopped: AbortSignal,
-  pollIntervalMs: number,
+  pollIntervalMs: number | undefined,
   deadlineAt: number | undefined
 ): Promise<boolean> {
   if (stopped.aborted) return false;
-  const delay =
-    deadlineAt === undefined ? pollIntervalMs : Math.min(pollIntervalMs, deadlineAt - Date.now());
+  const delay = Math.min(
+    pollIntervalMs ?? Number.POSITIVE_INFINITY,
+    (deadlineAt ?? Number.POSITIVE_INFINITY) - Date.now()
+  );
   if (delay <= 0) return false;
-  await giveWay(wake, delay).done;
+  await giveWay(wake, Number.isFinite(delay) ? delay : undefined).done;
   return !stopped.aborted && (deadlineAt === undefined || Date.now() < deadlineAt);
 }
 

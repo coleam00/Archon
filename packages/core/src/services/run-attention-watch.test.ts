@@ -1,5 +1,5 @@
 // @archon-test-isolated
-import { describe, test, expect, mock, beforeEach } from 'bun:test';
+import { describe, test, expect, mock, beforeEach, jest } from 'bun:test';
 import { hostname } from 'node:os';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import type { RunLiveOwnerWatchEvent, RunLiveOwnerWatchResult } from './run-live-owner';
@@ -935,20 +935,43 @@ describe('waitForRunAttention', () => {
       expect(hand.unsubscribe).toHaveBeenCalledTimes(1);
     });
 
-    test('a run whose owner no watch observes is re-read on the poll, signal or not', async () => {
-      handSignal();
+    test('a run whose owner no watch observes is re-read when the signal moves, not on the poll', async () => {
+      const hand = handSignal();
       reachableOwners = new Set();
       putRun('r1', { status: 'running', metadata: foreignOwner });
-      let attachedAt = 0;
-      const pending = wait('r1', {
-        onAttached: () => {
-          attachedAt = Date.now();
-          putRun('r1', { status: 'completed', completed_at: new Date() });
-        },
+      let attached: () => void = () => undefined;
+      const ready = new Promise<void>(resolve => {
+        attached = resolve;
       });
+      const pending = wait('r1', { onAttached: () => attached() });
+      await ready;
+      const reads = mockGetWorkflowRun.mock.calls.length;
+      putRun('r1', { status: 'completed', completed_at: new Date() });
+      // The poll is 5 ms: the host's observer, through the signal, finds this owner instead.
+      await Bun.sleep(50);
+      expect(mockGetWorkflowRun.mock.calls.length).toBe(reads);
+      hand.move();
       expect(await pending).toMatchObject({ attention: { kind: 'terminal' } });
-      // Well inside the backstop: the 5 ms poll found it.
-      expect(Date.now() - attachedAt).toBeLessThan(500);
+    });
+
+    test('a stop handoff ends its grace with no move, and reports the owner lost', async () => {
+      handSignal();
+      putRun('r1', { status: 'running' });
+      const pending = wait('r1', { deadlineMs: undefined });
+      await waitForOwner('r1');
+      ownerEvents.get('r1')?.('control_handoff');
+      reachableOwners = new Set();
+      await Bun.sleep(20);
+      jest.useFakeTimers();
+      try {
+        ownerEvents.get('r1')?.('disconnected');
+        // The disconnect's re-read arms the grace timer, on the fake clock.
+        for (let turn = 0; turn < 50; turn += 1) await Promise.resolve();
+        jest.advanceTimersByTime(DETACHED_RUN_STOP_HANDOFF_GRACE_MS + 1);
+      } finally {
+        jest.useRealTimers();
+      }
+      expect(await pending).toEqual({ kind: 'owner_lost', runId: 'r1', observedStatus: 'running' });
     });
 
     test('unsubscribes on abort', async () => {

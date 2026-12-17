@@ -12,7 +12,6 @@ import { splitAttentionRead } from './schemas/attention-degraded';
 import { isDeepStrictEqual } from 'node:util';
 import { createLogger } from '@archon/paths';
 import {
-  ATTENTION_BACKSTOP_MS,
   attentionQueueItemsForRun,
   withAttentionClaims,
   isHeldByRun,
@@ -705,18 +704,14 @@ export async function watchAttentionQueue(
   };
 
   /**
-   * Whether the tail reaching the head reads what commits no event: first, then after the
-   * attention signal moved or the backstop passed; on every tick for a store with no signal.
-   * The flag clears before the read, so a move during it is kept for the next.
+   * Whether the tail reaching the head reads what commits no event: first, then only after
+   * the attention signal moved; on every tick for a store with no signal. The flag clears
+   * before the read, so a move during it is kept for the next.
    */
   let attentionMoved = true;
-  let attentionReadAt = 0;
   const readsAttention = (): boolean => {
-    const now = Date.now();
-    const quiet = !attentionMoved && now - attentionReadAt < ATTENTION_BACKSTOP_MS;
-    if (store.subscribeAttention !== undefined && quiet) return false;
+    if (store.subscribeAttention !== undefined && !attentionMoved) return false;
     attentionMoved = false;
-    attentionReadAt = now;
     return true;
   };
   // A move also ticks the tail, so the read runs without waiting for the next poll.

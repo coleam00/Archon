@@ -599,7 +599,7 @@ export interface IWorkflowStore
   ): Promise<{ labeled: true; wait: WorkflowAttentionWaitContext } | { labeled: false }>;
   /** Point read for attention: unreadable rows become safe reports; query failures still reject. */
   getWorkflowRunForAttention(id: string): Promise<AttentionRead<WorkflowRun> | null>;
-  /** Absent where the store cannot tell; its waiters then read on their backstop. */
+  /** Absent where the store cannot tell; its waiters then read on their own interval. */
   subscribeAttention?: AttentionSignal;
   /**
    * Every row the attention queue reads (`isAttentionQueueRow`), most recently started

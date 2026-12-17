@@ -743,7 +743,7 @@ export interface NoWakerSource {
 }
 
 /** The install's due continuations no waker passes, as one queue item. */
-type NoWakerQueueItem = Extract<AttentionQueueItem, { kind: 'no_waker' }>;
+export type NoWakerQueueItem = Extract<AttentionQueueItem, { kind: 'no_waker' }>;
 
 /**
  * The due continuations no waker resumes, as the install's one queue item, for

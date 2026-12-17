@@ -1158,6 +1158,19 @@ CREATE TABLE IF NOT EXISTS remote_agent_attention_claims (
   lease_ends_at TIMESTAMP WITH TIME ZONE NOT NULL
 );
 
+-- Attention observers (#7902): one row per host, naming the process that observes the kinds
+-- of attention no write opens (an owner gone, no_waker, unread trigger files). Held while
+-- lease_ends_at is after now, as a claim is: a lapsed lease is taken over, the holder renews.
+-- observed is a digest of the holder's last observation; when it changes, the same
+-- transaction advances the attention sequence. No attention reader reads this table, so no
+-- trigger counts it.
+CREATE TABLE IF NOT EXISTS remote_agent_attention_observers (
+  host_id TEXT PRIMARY KEY,
+  holder TEXT NOT NULL,
+  lease_ends_at TIMESTAMP WITH TIME ZONE NOT NULL,
+  observed TEXT
+);
+
 -- Start-limit resets (#6109): a run completed on an item that has a start limit or a grant,
 -- recorded under the admission lock in the write that completes it. A limit whose resetOn
 -- names the workflow counts only the starts after it: requests with a queue_position above

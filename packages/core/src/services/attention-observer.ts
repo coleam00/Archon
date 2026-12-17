@@ -1,0 +1,168 @@
+/**
+ * The host's attention observer. Some attention items open with no write and no deadline:
+ * a run whose owner process is gone (`owner_lost`, including a start nobody executes), the
+ * install's `no_waker` while no waker passes, and trigger files that do not read. Only a
+ * probe finds them. One process per host probes them, at {@link ATTENTION_OBSERVER_CADENCE_MS},
+ * and advances the attention sequence when what it finds changes, so every waiter in every
+ * process wakes on the sequence as it does for a write, and none re-reads the list on a timer.
+ *
+ * Which process probes is a lease per host (`db/attention-observers.ts`). Every process
+ * contends while it has an attention waiter: the process's attention watcher holds the
+ * observer while it has a subscriber (`workflows/store-adapter.ts`). So a host where anyone
+ * waits has an observer, and an idle install probes nothing. With no server, a blocked CLI
+ * waiter holds it itself. A holder that dies leaves its lease to lapse
+ * ({@link ATTENTION_OBSERVER_LEASE_MS}); until another takes it, an observed item waits, and a
+ * waiter's timeout still returns the current list, so a missed observation delays an item and
+ * never loses it.
+ *
+ * It probes only its own host: an owner on another host or user reads as `unknown`
+ * (`observeRunOwner`), and the waker and trigger files are this home's. It never changes a
+ * run: its only writes are its own lease row and the sequence advance.
+ */
+import { createHash, randomUUID } from 'node:crypto';
+import { createLogger } from '@archon/paths';
+import { splitAttentionRead } from '@archon/workflows/schemas/attention-degraded';
+import { observeLostOwners } from '@archon/workflows/owner-observation';
+import { executionClaim } from '@archon/workflows/store';
+import {
+  recordAttentionObservation,
+  releaseAttentionObserverLease,
+  takeAttentionObserverLease,
+} from '../db/attention-observers';
+import {
+  hostOwnerObserver,
+  installNoWakerItems,
+  unreadTriggerFiles,
+} from '../operations/attention-queue';
+import { installTriggerHost, type RecordedHostsStore } from '../workflows/trigger-host';
+
+/** How often the holder probes: the re-read every waiter made before, so no faster. */
+export const ATTENTION_OBSERVER_CADENCE_MS = 2000;
+/** How long a lease runs unrenewed: longer than a slow owner probe, so holders do not thrash. */
+export const ATTENTION_OBSERVER_LEASE_MS = 30_000;
+
+let cachedLog: ReturnType<typeof createLogger> | undefined;
+function getLog(): ReturnType<typeof createLogger> {
+  if (!cachedLog) cachedLog = createLogger('attention.observer');
+  return cachedLog;
+}
+
+/** What the observer reads: the probes' stores, and the host id's. */
+export type ObservedStore = Parameters<typeof hostOwnerObserver>[0] &
+  Parameters<typeof installNoWakerItems>[0] &
+  RecordedHostsStore;
+
+/**
+ * A digest of what this host observes now: the runs whose owner is proven gone, the install's
+ * `no_waker` item and the unread trigger files, by the probes the attention list runs. Only
+ * the digest is stored.
+ */
+export async function observeHostAttention(store: ObservedStore): Promise<string> {
+  const owners = hostOwnerObserver(store);
+  const runs = splitAttentionRead(await owners.runs()).values;
+  const lost = await observeLostOwners(owners, runs);
+  const observation = {
+    lost: runs.flatMap((run, index) => {
+      const owner = lost[index];
+      return owner == null
+        ? []
+        : [[run.id, executionClaim(run.metadata), owner.start?.requestId ?? null]];
+    }),
+    noWaker: await installNoWakerItems(store),
+    unread: await unreadTriggerFiles(),
+  };
+  return createHash('sha256').update(JSON.stringify(observation)).digest('hex');
+}
+
+/**
+ * This process's name on a lease: one per process, so a watcher that stops and starts again
+ * renews the lease it held rather than waiting for it to lapse.
+ */
+const PROCESS_HOLDER = `${String(process.pid)}:${randomUUID()}`;
+
+export interface AttentionObserverOptions {
+  store: ObservedStore;
+  /** The name this observer holds the lease under; this process's by default. */
+  holder?: string;
+  /** The host the lease is keyed on; the install's trigger host by default. */
+  hostId?: () => Promise<string>;
+  /** What is observed, as a digest; {@link observeHostAttention} by default. */
+  observe?: () => Promise<string>;
+  cadenceMs?: number;
+  leaseMs?: number;
+}
+
+/**
+ * Contend for this host's observer lease until the returned stop is called; while it holds
+ * the lease, probe every cadence and record the result. A tick starts `cadenceMs` after the
+ * last one ended, on a timer that keeps no process alive. It never throws: a failure is
+ * logged and the next tick tries again.
+ */
+export function holdAttentionObserver(options: AttentionObserverOptions): () => void {
+  const {
+    store,
+    holder = PROCESS_HOLDER,
+    hostId = async (): Promise<string> => (await installTriggerHost(store)).hostId,
+    observe = (): Promise<string> => observeHostAttention(store),
+    cadenceMs = ATTENTION_OBSERVER_CADENCE_MS,
+    leaseMs = ATTENTION_OBSERVER_LEASE_MS,
+  } = options;
+  let lease: { hostId: string; holder: string } | undefined;
+  let holding = false;
+  let stopped = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+
+  const release = (): void => {
+    if (lease === undefined) return;
+    releaseAttentionObserverLease(lease).catch((err: unknown) => {
+      getLog().warn({ err, hostId: lease?.hostId }, 'attention.observer_release_failed');
+    });
+  };
+
+  const tick = async (held: { hostId: string; holder: string }): Promise<void> => {
+    const taken = await takeAttentionObserverLease({ ...held, leaseMs });
+    if (taken !== holding) {
+      holding = taken;
+      getLog().info(
+        { hostId: held.hostId, pid: process.pid },
+        taken ? 'attention.observer_taken' : 'attention.observer_lost'
+      );
+    }
+    // Stopped while taking: give back what the take may have renewed.
+    if (stopped) {
+      if (taken) release();
+      return;
+    }
+    if (!taken) return;
+    const observed = await observe();
+    if (!stopped) await recordAttentionObservation({ ...held, observed });
+  };
+
+  const loop = async (held: { hostId: string; holder: string }): Promise<void> => {
+    try {
+      await tick(held);
+    } catch (err) {
+      getLog().warn({ err, hostId: held.hostId }, 'attention.observer_tick_failed');
+    }
+    if (stopped) return;
+    timer = setTimeout(() => void loop(held), cadenceMs);
+    timer.unref?.();
+  };
+
+  void (async (): Promise<void> => {
+    try {
+      lease = { hostId: await hostId(), holder };
+    } catch (err) {
+      // This process does not contend; another waiting process on the host may.
+      getLog().warn({ err }, 'attention.observer_host_unresolved');
+      return;
+    }
+    if (!stopped) await loop(lease);
+  })();
+
+  return () => {
+    stopped = true;
+    clearTimeout(timer);
+    if (holding) release();
+  };
+}

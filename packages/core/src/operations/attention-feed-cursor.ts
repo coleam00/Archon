@@ -144,13 +144,13 @@ export function feedBatch(
 }
 
 /**
- * How long a wait lasts, how long it goes without a read when no wake comes, and what wakes
- * it; `now` and `sleep` are a test's to replace. `sleep` resolves early when `wake` aborts.
+ * How long a wait lasts and what wakes it; `now` and `sleep` are a test's to replace. `sleep`
+ * resolves early when `wake` aborts. A store with an attention signal wakes the wait on it
+ * alone; one with none (`everyMs`) is read again on that interval.
  */
 export interface FeedWaitTiming {
   deadlineAt: number;
-  backstopMs: number;
-  signal?: AttentionSignal;
+  wake: { signal: AttentionSignal } | { everyMs: number };
   now?: () => number;
   sleep?: (ms: number, wake: AbortSignal) => Promise<void>;
 }
@@ -158,11 +158,11 @@ export interface FeedWaitTiming {
 /**
  * Read until the list differs from `cursor`, then return that read and its batch, as
  * `changed`; or as `timeout` once a read at the deadline still shows nothing new. After a read
- * that shows nothing new, the next one runs when `signal` wakes the wait, `backstopMs` after
- * the read, or at the deadline, whichever comes first; a wake during a read runs the next read
- * at once. A wait that may block subscribes before its first read, so a change committed
- * after that read wakes it. The signal also wakes it when a deadline opens an item with no
- * write; the backstop finds the kinds a process observes (`ATTENTION_BACKSTOP_MS`).
+ * that shows nothing new, the next one runs when the signal wakes the wait or at the deadline,
+ * whichever comes first; a wake during a read runs the next read at once. A wait that may
+ * block subscribes before its first read, so a change committed after that read wakes it.
+ * The signal carries every kind: a write, a deadline that opens an item with no write, and
+ * what the host's observer finds (`services/attention-observer.ts`).
  */
 export async function waitForAttentionChange(
   read: () => Promise<AttentionList>,
@@ -173,7 +173,10 @@ export async function waitForAttentionChange(
   const sleep = timing.sleep ?? sleepUnlessWoken;
   let wake = new AbortController();
   const unsubscribe =
-    timing.deadlineAt > now() ? await timing.signal?.(() => wake.abort()) : undefined;
+    timing.deadlineAt > now() && 'signal' in timing.wake
+      ? await timing.wake.signal(() => wake.abort())
+      : undefined;
+  const everyMs = 'everyMs' in timing.wake ? timing.wake.everyMs : Number.POSITIVE_INFINITY;
   try {
     for (;;) {
       wake = new AbortController();
@@ -182,7 +185,7 @@ export async function waitForAttentionChange(
       if (batch.differs) return { kind: 'changed', list, batch };
       const left = timing.deadlineAt - now();
       if (left <= 0) return { kind: 'timeout', list, batch };
-      await sleep(Math.min(timing.backstopMs, left), wake.signal);
+      await sleep(Math.min(everyMs, left), wake.signal);
     }
   } finally {
     unsubscribe?.();

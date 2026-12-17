@@ -2,29 +2,64 @@
 /**
  * The attention feed across two handles on one SQLite file, as two processes hold it: the feed
  * runs over the SQL store as every surface builds it (`createWorkflowStore`,
- * `attentionQueueSource`), and a write through the other handle wakes it well inside the
- * backstop, after one read when it starts and one when it is woken. A wait going overdue, with
- * no write at all, wakes it the same way at its deadline.
+ * `attentionQueueSource`), and a write through the other handle wakes it at once, after one
+ * read when it starts and one when it is woken. A wait going overdue, with no write at all,
+ * wakes it the same way at its deadline. What only a probe finds (an unread trigger file, an
+ * owner gone) reaches a blocked feed within one cadence of the host's observer, which the
+ * waiting process runs.
  */
 import { afterAll, expect, test } from 'bun:test';
-import { mkdtemp } from 'node:fs/promises';
+import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { removeTempTree } from '@archon/paths/test-utils';
-import { ATTENTION_BACKSTOP_MS, readAttentionQueueItem } from '@archon/workflows/attention-queue';
+import { readAttentionQueueItem } from '@archon/workflows/attention-queue';
 import { SqliteAdapter } from './adapters/sqlite';
 
 // The process's database is a scratch home's, opened by the store the surfaces use.
 const home = await mkdtemp(join(tmpdir(), 'attention-sequence-'));
 process.env.ARCHON_HOME = home;
 delete process.env.DATABASE_URL;
+delete process.env.ARCHON_TRIGGER_HOST;
 const { closeDatabase, getDatabase, getSqliteDbPath } = await import('./connection');
 const { createWorkflowStore } = await import('../workflows/store-adapter');
 const { createWorkflowHostStore } = await import('../workflows/sql-host');
-const { attentionQueueSource } = await import('../operations/attention-queue');
+const { attentionQueueSource, operatorAttentionQueue } = await import(
+  '../operations/attention-queue'
+);
 const { attentionOperationEntries } = await import('../operations/attention-operations');
 const { invokeOperation } = await import('../operations/operation');
 const { nextAttentionDeadline } = await import('./attention-deadlines');
+const { ATTENTION_OBSERVER_CADENCE_MS, observeHostAttention } = await import(
+  '../services/attention-observer'
+);
+const { installTriggerHost } = await import('../workflows/trigger-host');
+const { startRunLiveOwner } = await import('../services/run-live-owner');
+
+/** Well inside a cadence: a woken wait reads at once. */
+const AT_ONCE_MS = 500;
+
+/**
+ * Hold the signal until this host's observer has recorded what it sees now, so its first
+ * record does not wake a wait a test counts the reads of.
+ */
+async function observed(store: ReturnType<typeof createWorkflowStore>): Promise<void> {
+  const { hostId } = await installTriggerHost(store);
+  const expected = await observeHostAttention(store);
+  const unsubscribe = await store.subscribeAttention?.(() => undefined);
+  try {
+    for (const deadline = Date.now() + 10_000; Date.now() < deadline; await Bun.sleep(20)) {
+      const { rows } = await getDatabase().query<{ observed: string | null }>(
+        'SELECT observed FROM remote_agent_attention_observers WHERE host_id = $1',
+        [hostId]
+      );
+      if (rows[0]?.observed === expected) return;
+    }
+    throw new Error('the observer did not record');
+  } finally {
+    unsubscribe?.();
+  }
+}
 
 const operator = { kind: 'operator', declared: 'maintainer' } as const;
 
@@ -82,6 +117,7 @@ test('a write through another handle wakes the attention feed at once, after one
   const item = await readAttentionQueueItem(queue, run.id);
   if (item === null || item === undefined) throw new Error('the wait is not in the queue');
 
+  await observed(store);
   reads = 0;
   const waiting = feed({ after: first.result.cursor, timeout: 60 });
   await Bun.sleep(600);
@@ -96,7 +132,7 @@ test('a write through another handle wakes the attention feed at once, after one
       [item.ref]
     );
     const waited = await waiting;
-    expect(Date.now() - writtenAt).toBeLessThan(ATTENTION_BACKSTOP_MS / 4);
+    expect(Date.now() - writtenAt).toBeLessThan(AT_ONCE_MS);
     expect(waited).toMatchObject({
       ok: true,
       result: {
@@ -141,6 +177,7 @@ async function openWait(runId: string, deadlineAt: Date): Promise<void> {
 test('a wait going overdue wakes the attention feed at its deadline, with no write', async () => {
   const store = createWorkflowStore();
   const run = await seedRun(store, 'issue-2');
+  await observed(store);
   const deadline = Date.now() + 400;
   await openWait(run.id, new Date(deadline));
 
@@ -165,12 +202,12 @@ test('a wait going overdue wakes the attention feed at its deadline, with no wri
 
   reads = 0;
   const waited = await feed({ after: first.result.cursor, timeout: 60 });
-  expect(Date.now() - deadline).toBeLessThan(ATTENTION_BACKSTOP_MS / 4);
+  expect(Date.now() - deadline).toBeLessThan(AT_ONCE_MS);
   expect(waited).toMatchObject({
     ok: true,
     result: { outcome: 'changed', items: [{ kind: 'overdue_wait', waitingIn: { runId: run.id } }] },
   });
-  // One read when the wait starts, one at the deadline: no backstop read came between.
+  // One read when the wait starts, one at the deadline: no interval read came between.
   expect(reads).toBe(2);
 });
 
@@ -203,4 +240,57 @@ test('the next attention deadline is the earliest of a wait, a claim and a usage
   expect(await nextAttentionDeadline(new Date(base + 1000))).toBe(base + 2000);
   expect(await nextAttentionDeadline(new Date(base + 2000))).toBe(base + 3000);
   expect(await nextAttentionDeadline(new Date(base + 3000))).toBeUndefined();
+});
+
+/** The operator feed every surface runs, over the production store and its signal. */
+function operatorFeed(store: ReturnType<typeof createWorkflowStore>) {
+  const queue = operatorAttentionQueue(store, {
+    findLatestByCodebaseAndWorkingPath: async () => null,
+    listActive: async () => [],
+  });
+  const deps = { queue, runTargets: { codebases: createWorkflowHostStore().codebases } };
+  return (input: Record<string, unknown>) =>
+    invokeOperation(attentionOperationEntries.attentionFeed, deps, input, operator, 'cli');
+}
+
+/** Block a feed wait on the current list, run `happen`, and time the wait's answer. */
+async function blockedThen(
+  store: ReturnType<typeof createWorkflowStore>,
+  happen: () => Promise<void>
+) {
+  const feed = operatorFeed(store);
+  await observed(store);
+  const first = await feed({ all: true });
+  if (!first.ok) throw new Error('the feed refused');
+  const waiting = feed({ after: first.result.cursor, timeout: 30, all: true });
+  await Bun.sleep(100);
+  await happen();
+  const at = Date.now();
+  const waited = await waiting;
+  return { waited, tookMs: Date.now() - at };
+}
+
+test('an unreadable trigger file reaches a blocked feed within one observer cadence', async () => {
+  const store = createWorkflowStore();
+  const { waited, tookMs } = await blockedThen(store, async () => {
+    await mkdir(join(home, 'triggers'), { recursive: true });
+    await writeFile(join(home, 'triggers', 'broken.json'), '{ not json');
+  });
+  expect(waited).toMatchObject({
+    ok: true,
+    result: { outcome: 'changed', items: [{ kind: 'unread_trigger_files' }] },
+  });
+  expect(tookMs).toBeLessThan(ATTENTION_OBSERVER_CADENCE_MS + AT_ONCE_MS);
+});
+
+test('an owner gone reaches a blocked feed within one observer cadence, with no write', async () => {
+  const store = createWorkflowStore();
+  const run = await seedRun(store, 'issue-5');
+  const owner = await startRunLiveOwner(run.id);
+  const { waited, tookMs } = await blockedThen(store, () => owner.close());
+  expect(waited).toMatchObject({
+    ok: true,
+    result: { outcome: 'changed', items: [{ kind: 'owner_lost', ref: run.id }] },
+  });
+  expect(tookMs).toBeLessThan(ATTENTION_OBSERVER_CADENCE_MS + AT_ONCE_MS);
 });

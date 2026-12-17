@@ -7,8 +7,11 @@ import { createRunResourceRelease } from '../services/cleanup/run-verification-i
  * IWorkflowStore trait defined in @archon/workflows.
  */
 import { createSqlStateDocumentStore } from '../db/state-documents';
-import { getDatabase } from '../db/connection';
-import { subscribeAttention } from '../db/attention-sequence';
+import { getDatabase, getDbNotificationListener } from '../db/connection';
+import { createAttentionSequenceWatcher } from '../db/attention-sequence';
+import { nextAttentionDeadline } from '../db/attention-deadlines';
+import { holdAttentionObserver } from '../services/attention-observer';
+import type { AttentionSignal } from '@archon/workflows/store';
 import { providerRegistry } from '@archon/providers';
 import { readRecordedRunDefaults } from '@archon/providers/recorded-config';
 import {
@@ -296,6 +299,19 @@ function onBindingDeps(
     projectKeyOf: launchProjectKeyOf,
   };
 }
+
+/**
+ * This process's attention signal, over the process's database. Every SQL store hands it to
+ * its attention waiters, so a process has one watcher however many wait, and while any wait,
+ * the process contends to be its host's attention observer.
+ */
+const subscribeAttention: AttentionSignal = createAttentionSequenceWatcher(
+  () => ({ db: getDatabase(), listener: getDbNotificationListener() }),
+  {
+    nextDeadline: nextAttentionDeadline,
+    whileWatched: () => holdAttentionObserver({ store: createWorkflowStore() }),
+  }
+);
 
 export function createWorkflowStore(): IWorkflowStore {
   // A wake binding's carried inputs are checked against the waiting run's own definitions.

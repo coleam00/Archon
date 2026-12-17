@@ -1893,8 +1893,13 @@ unregistered directory it needs `--all`. With `--after <cursor>` it waits until 
 from what the cursor describes, then prints one batch. A write that opens, changes or closes
 an item, from any process, wakes the wait at once on PostgreSQL and within about a quarter of
 a second on SQLite. An item that opens or closes when a clock passes (a wait going overdue, a
-claim's lease ending, a usage limit resetting) wakes the wait at that moment. The kinds a
-process observes (an owner gone, `no_waker`) are found by a read every two seconds:
+claim's lease ending, a usage limit resetting) wakes the wait at that moment. The kinds only
+a probe finds (an owner gone on this host, `no_waker`, a trigger file that does not read) wake
+it within about two seconds: while any process on a host waits on attention, one of them
+probes these every two seconds and wakes every waiter when the result changes. A waiting
+process takes that turn itself, so no server is needed. If the prober dies, another waiting
+process on the host takes over within 30 seconds; until then those kinds show at the next
+wake or at the timeout. A wait reads the list only when woken or at its timeout:
 
 ```json
 { "ok": true, "outcome": "changed", "cursor": "af1.…", "items": [ … ], "open": ["<ref>", …] }

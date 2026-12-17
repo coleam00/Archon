@@ -6,7 +6,10 @@
  * Some items open or close by the clock alone, with no write to move the sequence
  * (`attention-deadlines.ts`); the watcher also wakes at the earliest such deadline and reads it
  * again after every wake. It writes nothing, so each process wakes only its own subscribers,
- * and a deadline costs each waiter one read. It never reads the attention list.
+ * and a deadline costs each waiter one read. It never reads the attention list. The kinds
+ * that open with neither a write nor a deadline are probed by the host's observer, which
+ * advances the sequence (`services/attention-observer.ts`); the process's watcher holds it
+ * while it has a subscriber (`whileWatched`).
  */
 import { createLogger } from '@archon/paths';
 import type { AttentionSignal } from '@archon/workflows/store';
@@ -17,9 +20,6 @@ import {
   type IDatabase,
 } from './adapters/types';
 import { ATTENTION_SEQUENCE_READ_SQL } from './adapters/attention-sequence-sql';
-import { nextAttentionDeadline } from './attention-deadlines';
-// Through the namespace, so a test's mock of the module need not list every export.
-import * as connection from './connection';
 
 /** How often the sequence is read where no NOTIFY carries the wake. */
 export const ATTENTION_SEQUENCE_READ_MS = 250;
@@ -45,6 +45,8 @@ export interface AttentionWatcherOptions {
   readMs?: number;
   /** The next moment after `now`, in epoch ms, at which the list changes with no write. */
   nextDeadline?: (now: Date) => Promise<number | undefined>;
+  /** Started with the first subscriber, without delaying it; its stop runs after the last leaves. */
+  whileWatched?: () => () => void;
   now?: () => number;
   /** Runs `fn` after `ms`, without keeping the process alive; returns its cancel. */
   setTimer?: (fn: () => void, ms: number) => () => void;
@@ -69,6 +71,7 @@ export function createAttentionSequenceWatcher(
   const {
     readMs = ATTENTION_SEQUENCE_READ_MS,
     nextDeadline,
+    whileWatched,
     now = Date.now,
     setTimer = unrefTimer,
   } = options;
@@ -87,6 +90,7 @@ export function createAttentionSequenceWatcher(
 
   const start = (): { ready: Promise<void>; stop: () => void } => {
     const { db, listener } = connect();
+    const stopWatched = whileWatched?.();
     let stopped = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let unlisten: (() => void) | undefined;
@@ -208,6 +212,7 @@ export function createAttentionSequenceWatcher(
         clearTimeout(timer);
         cancelDeadline?.();
         unlisten?.();
+        stopWatched?.();
       },
     };
   };
@@ -229,15 +234,3 @@ export function createAttentionSequenceWatcher(
     };
   };
 }
-
-/**
- * This process's attention signal, over the process's database. The SQL workflow store
- * hands it to every attention waiter, so a process has one watcher however many wait.
- */
-export const subscribeAttention: AttentionSignal = createAttentionSequenceWatcher(
-  () => ({
-    db: connection.getDatabase(),
-    listener: connection.getDbNotificationListener(),
-  }),
-  { nextDeadline: nextAttentionDeadline }
-);

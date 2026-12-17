@@ -1,7 +1,9 @@
 /**
  * The install's attention sequence: a value that every write to a row an attention reader
  * reads advances, from any process and any binary that writes the database. The triggers here
- * are its only writers; the watcher in `../attention-sequence.ts` is its only reader. It carries
+ * are its writers, with one more: a host's attention observer advances it when what it
+ * observes changes (`../attention-observers.ts`, through {@link ATTENTION_SEQUENCE_ADVANCE_SQL}).
+ * The watcher in `../attention-sequence.ts` is its only reader. It carries
  * no item content: it only says that the attention list may have changed, and the list read
  * says what did.
  *
@@ -86,6 +88,17 @@ export const ATTENTION_SEQUENCE_EXCLUDED_TABLES: readonly UncountedTable[] = [
 export const ATTENTION_SEQUENCE_READ_SQL: Record<IDatabase['dialect'], string> = {
   sqlite: `SELECT value FROM ${ATTENTION_SEQUENCE} WHERE id = 1`,
   postgres: `SELECT CASE WHEN is_called THEN last_value ELSE 0 END AS value FROM ${ATTENTION_SEQUENCE}`,
+};
+
+/**
+ * The one statement that advances the sequence outside the triggers, per dialect: a host's
+ * observer runs it in the transaction that records a changed observation, so its owner gone,
+ * `no_waker` and unread trigger files wake waiters as a counted write does. PostgreSQL
+ * announces it as the trigger function does; NOTIFY is delivered only if the writer commits.
+ */
+export const ATTENTION_SEQUENCE_ADVANCE_SQL: Record<IDatabase['dialect'], string> = {
+  sqlite: `UPDATE ${ATTENTION_SEQUENCE} SET value = value + 1 WHERE id = 1`,
+  postgres: `SELECT nextval('${ATTENTION_SEQUENCE}'), pg_notify('${WORKFLOW_EVENT_NOTIFY_CHANNEL}', '${ATTENTION_NOTIFY_PAYLOAD}')`,
 };
 
 /*
