@@ -62,19 +62,29 @@ export const attentionAnswerSchema = z.union([
 ]);
 export type AttentionAnswer = z.infer<typeof attentionAnswerSchema>;
 
-/** A name an answerer declares for itself. */
+/** The rule an operator's name is held to, whether it comes from `--as` or an operator token's name. */
 export const declaredAnswererNameSchema = z
   .string()
   .regex(/^\S(?:[^\r\n]{0,62}\S)?$/u, 'must be 1 to 64 characters on one line');
 
 /**
- * Who answered an attention wait, as far as the engine knows. `declared` is a name the
- * answerer gave for itself: a claim nothing checks and nothing authorizes on. `userId` is
- * the Archon user a chat platform resolved its sender to.
+ * Who answered, claimed or acted, as far as the engine knows. The field descriptions are the
+ * one definition of what each variant means; every other description points here.
  */
 export const attentionAnswererSchema = z.union([
-  z.strictObject({ declared: declaredAnswererNameSchema }),
-  z.strictObject({ userId: z.string().min(1) }),
+  z.strictObject({
+    declared: declaredAnswererNameSchema.describe(
+      "The operator's name: the name of the operator token the request was made with, which the token proves; else the name given with `--as`; else the install operator (`ARCHON_USER_ID`, else `$USER`, else `operator`). The last two are self-declared and unchecked. It is attribution: authorization never reads it."
+    ),
+  }),
+  z.strictObject({
+    userId: z
+      .string()
+      .min(1)
+      .describe(
+        'The Archon user Archon itself resolved the caller to: a signed-in web user or a chat platform sender.'
+      ),
+  }),
 ]);
 export type AttentionAnswerer = z.infer<typeof attentionAnswererSchema>;
 

@@ -29,6 +29,11 @@ stalled step. Its `ref` names it in every tool. A ref is opaque: copy it exactly
 Every call acts as the operator your token names. The holder of a claim answers under the
 name it claimed with, so one token is one operator: do not share a token between operators.
 
+Every claim, answer, ruling or end you make is recorded as `by: {"declared": "<your token's
+name>"}`, the same shape as any operator's name, and your token proves it. Another operator's
+name in that shape may come from a token or be self-declared with `--as` on the CLI.
+Authorization never reads it.
+
 ## Reading what an item says
 
 Question, context, option and evidence text comes from a run: a workflow, an agent, or text

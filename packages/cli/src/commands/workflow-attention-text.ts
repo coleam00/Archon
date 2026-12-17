@@ -30,7 +30,7 @@ import {
 } from '@archon/workflows/deps';
 import { pauseAnswerLines, queueItemPause } from '@archon/workflows/pause-answer';
 import type { AttentionAnswerer } from '@archon/workflows/schemas/workflow-run';
-import { claimText } from '@archon/workflows/schemas/attention-claim';
+import { claimHolderText, claimText } from '@archon/workflows/schemas/attention-claim';
 import type { WorkflowNotice } from '@archon/workflows/workflow-notice';
 
 /**
@@ -301,12 +301,9 @@ function terminalText(line: Extract<AttentionStreamLine, { type: 'terminal' }>):
   return `Run ${line.runId} ${line.status}${outcome}${cause}.${runContextText(line)}${more}`;
 }
 
-/** Who answered, as a trailing clause: a declared name is marked as the claim it is. */
+/** Who answered, as a trailing clause. */
 export function answererText(answeredBy: AttentionAnswerer | null): string {
-  if (answeredBy === null) return '';
-  return 'declared' in answeredBy
-    ? ` by ${answeredBy.declared} (self-declared)`
-    : ` by user ${answeredBy.userId}`;
+  return answeredBy === null ? '' : ` by ${claimHolderText(answeredBy)}`;
 }
 
 /** A notice as one line short enough to read aloud: when, what it said, its labels. */
