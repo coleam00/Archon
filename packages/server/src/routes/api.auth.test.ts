@@ -49,6 +49,8 @@ mock.module('../auth', () => ({
   getSignupMode: () => signupMode,
   isApiGateEnabled: () => apiGateEnabled,
   installHasDistinctUsers: () => distinctUsers,
+  // OAuth discovery has its own suite (auth/mcp-oauth.conformance.test.ts).
+  getMcpOAuth: () => ({ kind: 'off', reason: 'no_web_login' }),
 }));
 
 // --- Identity resolution ---

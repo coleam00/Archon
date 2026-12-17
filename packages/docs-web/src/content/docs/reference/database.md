@@ -461,6 +461,9 @@ The tables defined in `migrations/000_combined.sql` are prefixed with `remote_ag
   - **PostgreSQL only.** Always created on Postgres via the idempotent schema apply, but populated only when web auth is enabled (`DATABASE_URL` + `BETTER_AUTH_SECRET`)
   - Owned and shaped by Better Auth (text ids, camelCase columns); Archon never queries them directly — a session maps to the canonical `users` row via `user_identities('web', <betterAuthUserId>)`
 
+- **`remote_agent_auth_jwks` and `remote_agent_auth_oauth_*`** (client, resource, client_resource, access_token, refresh_token, consent, client_assertion) - Better Auth JWT signing keys and OAuth-provider records for MCP OAuth sign-in
+  - **PostgreSQL only**, same treatment as the web-login tables. Populated only when `/mcp` offers OAuth (web login plus an `ARCHON_PUBLIC_URL` at the root of its host)
+
 ## Schema initialization and upgrades
 
 The PostgreSQL adapter applies `migrations/000_combined.sql` idempotently on startup

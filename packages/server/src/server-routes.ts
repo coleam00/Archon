@@ -15,7 +15,8 @@ import { registerGithubWebhookRoute, registerWebhookSourceRoutes } from './route
 import type { WebhookSourcePluginHost } from '@archon/core/workflows/source-plugins';
 import type { QueuedStartDrain } from '@archon/core/operations/queued-start-drain';
 import type { OperatorDeps } from '@archon/core/operations/operator-operations';
-import { getAuth, getSignupMode, isArchonOwnedAuthPath } from './auth';
+import { getAuth, getMcpOAuth, getSignupMode, isArchonOwnedAuthPath } from './auth';
+import { MCP_OAUTH_OFF_HINTS } from './auth/mcp-oauth';
 import type { PlatformAdapters } from './platform-adapters';
 import { operatorRoutes } from './services/operator-routes';
 import { getLog } from './server-log';
@@ -102,7 +103,8 @@ export function registerServerRoutes(app: OpenAPIHono, deps: ServerRouteDeps): A
  * intercepted either. (Raw app.on, not registerOpenApiRoute: Better Auth is
  * an external handler serving its own non-OpenAPI surface, like the webhooks.)
  */
-function mountWebAuth(app: OpenAPIHono): void {
+export function mountWebAuth(app: OpenAPIHono): void {
+  mountMcpOAuthDiscovery(app);
   const webAuth = getAuth();
   if (!webAuth) return;
   // isArchonOwnedAuthPath (in ./auth/config) is the single source of truth for
@@ -125,4 +127,28 @@ function mountWebAuth(app: OpenAPIHono): void {
       'web_auth.signup_disabled_no_allowlist'
     );
   }
+}
+
+/**
+ * The OAuth discovery documents a hosted MCP client reads after `/mcp`'s 401: RFC 9728
+ * protected-resource metadata for `/mcp` and RFC 8414 authorization-server metadata. Better
+ * Auth's `mcp()` plugin serves both from its handler; they sit at the origin root, outside
+ * `/api/*`, so they are public, and before the SPA fallback. Without OAuth they are not
+ * mounted, and the log line says why.
+ */
+function mountMcpOAuthDiscovery(app: OpenAPIHono): void {
+  const webAuth = getAuth();
+  const oauth = getMcpOAuth();
+  if (!webAuth || oauth.kind === 'off') {
+    const reason = oauth.kind === 'off' ? oauth.reason : 'no_web_login';
+    getLog().info({ reason, hint: MCP_OAUTH_OFF_HINTS[reason] }, 'mcp_oauth.unavailable');
+    return;
+  }
+  // Hono answers HEAD through the GET route; the plugin sees the raw method.
+  app.on(
+    'GET',
+    ['/.well-known/oauth-protected-resource/mcp', '/.well-known/oauth-authorization-server'],
+    c => webAuth.handler(c.req.raw)
+  );
+  getLog().info({ issuer: oauth.issuer, resource: oauth.resource }, 'mcp_oauth.enabled');
 }

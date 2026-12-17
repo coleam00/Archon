@@ -37,6 +37,7 @@ mock.module('../auth', () => ({
   getSignupMode: () => 'disabled',
   isApiGateEnabled: () => false,
   installHasDistinctUsers: () => distinctUsers,
+  getMcpOAuth: () => ({ kind: 'off', reason: 'no_web_login' }),
 }));
 
 // --- Identity resolution (X-Archon-User → user); alice is an admin, bob a member ---

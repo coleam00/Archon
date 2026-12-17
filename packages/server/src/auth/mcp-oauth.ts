@@ -1,0 +1,83 @@
+/**
+ * Whether `/mcp` offers OAuth sign-in to hosted MCP clients, and with what issuer, resource
+ * and scopes. Better Auth's `mcp()` plugin (which wraps `@better-auth/oauth-provider`) serves
+ * the discovery documents and formats the challenge; this module only decides when it is on
+ * and fixes the identifiers it publishes, so `buildAuth`, the `/mcp` gate and the well-known
+ * mounts all read one answer.
+ *
+ * What Better Auth 1.7 covers of the MCP 2026-07-28 authorization profile, and what the later
+ * parts of issue 7934 owe:
+ * - Protected-resource metadata (RFC 9728): `mcp()`. Covered.
+ * - Authorization-server metadata (RFC 8414), PKCE S256, `iss` response parameter:
+ *   `oauthProvider`. Covered.
+ * - CIMD: `@better-auth/cimd` with `metadataProfile: 'mcp-2026-07-28'`. Its fetch transport is
+ *   app-supplied, so redirect, private-address and size limits are owed by 7943.
+ * - DCR: `/oauth2/register` behind `allowDynamicClientRegistration` (off here). Only client
+ *   *secret* expiry exists; client expiry is owed by 7943.
+ * - Hashed tokens: opaque tokens are stored hashed, but with `jwt()` on, access tokens bound to
+ *   the resource are signed JWTs that are not stored. 7942 decides; `disableJwtPlugin` would
+ *   move the issuer to `<origin>/api/auth`, so it is not an option.
+ * - Refresh rotation: covered, but `mcp()` allows reuse for 30 s by default; 7942 sets
+ *   `refreshTokenReuseInterval: 0` so reuse fails.
+ * - Revocation: `/oauth2/revoke` (RFC 7009). Covered. Grant listing as operator operations is
+ *   owed by 7940.
+ * - Token verification on `/mcp`: `requireMcpAuth` defaults issuer and resource to the auth
+ *   base URL, so 7942 passes both from here.
+ * - Scope step-up: the 403 `insufficient_scope` challenge is covered;
+ *   `_meta["mcp/www_authenticate"]` is owed by 7944.
+ */
+import { createResourceServerChallenge } from '@better-auth/oauth-provider';
+import { APIError } from 'better-auth/api';
+import { publicUrl } from '@archon/paths/public-url';
+import { isWebAuthEnabled } from './config';
+
+/** The scopes the token issuer uses for `/mcp`; names fixed with issue 7944 (scope step-up). */
+export const MCP_OAUTH_SCOPES = ['operator:read', 'operator:write'] as const;
+/** The scope an unauthenticated `/mcp` call is challenged for. */
+export const MCP_BASELINE_SCOPE = 'operator:read';
+
+export type McpOAuthOn = { kind: 'on'; issuer: string; resource: string };
+export type McpOAuthOffReason = 'no_web_login' | 'no_public_url' | 'public_url_has_path';
+export type McpOAuth = McpOAuthOn | { kind: 'off'; reason: McpOAuthOffReason };
+
+/** What an operator does to turn OAuth sign-in on, per reason it is off. */
+export const MCP_OAUTH_OFF_HINTS: Record<McpOAuthOffReason, string> = {
+  no_web_login:
+    'OAuth sign-in for hosted MCP clients needs web login (DATABASE_URL and BETTER_AUTH_SECRET); until then /mcp takes operator tokens only.',
+  no_public_url:
+    'OAuth sign-in for hosted MCP clients needs ARCHON_PUBLIC_URL; until then /mcp takes operator tokens only.',
+  public_url_has_path:
+    'OAuth sign-in for hosted MCP clients needs ARCHON_PUBLIC_URL at the root of its host, without a path; until then /mcp takes operator tokens only.',
+};
+
+/**
+ * OAuth needs web login (Better Auth is the provider) and `ARCHON_PUBLIC_URL` at the root of
+ * its host: the issuer is the public base URL and the resource is `<base>/mcp`. Throws what
+ * `publicUrl` throws; boot has already refused such a value.
+ */
+export function resolveMcpOAuth(env: NodeJS.ProcessEnv = process.env): McpOAuth {
+  if (!isWebAuthEnabled(env)) return { kind: 'off', reason: 'no_web_login' };
+  const url = publicUrl(env);
+  if (!url) return { kind: 'off', reason: 'no_public_url' };
+  // Behind a base path the proxy strips the prefix, so Better Auth's endpoint URLs
+  // (`<origin>/api/auth/oauth2/...`) and the RFC 8414 / 9728 well-known URLs at the origin
+  // root would not reach this server. Advertising them would promise what it cannot honour.
+  if (url.base !== url.origin) return { kind: 'off', reason: 'public_url_has_path' };
+  return { kind: 'on', issuer: url.base, resource: `${url.base}/mcp` };
+}
+
+/**
+ * The `WWW-Authenticate` value for an unauthenticated `/mcp` call: RFC 9728's
+ * `resource_metadata` pointer plus the baseline scope. The plugin owns the format.
+ */
+export function mcpOAuthChallenge(request: Request, oauth: McpOAuthOn): string {
+  const challenge = createResourceServerChallenge(
+    new APIError('UNAUTHORIZED', { message: 'MCP sign-in required' }),
+    oauth.resource,
+    { challengeScopes: [MCP_BASELINE_SCOPE], request }
+  );
+  const value = challenge && new Headers(challenge.headers).get('WWW-Authenticate');
+  // A 401 always yields a challenge; a missing one is a plugin contract break, not a state.
+  if (!value) throw new Error('createResourceServerChallenge returned no WWW-Authenticate');
+  return value;
+}
