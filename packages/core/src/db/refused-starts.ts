@@ -12,6 +12,12 @@
  * its kind never depends on whether a sibling started. A run restarted and refused several
  * times is listed once, as its newest refusal: restarting it again is the one action, and the
  * newest refusal holds the current cause.
+ *
+ * Whether a refused start still stops its item is decided in one place, `refusalStanding`,
+ * by the runs-seen model item ends use (`item-runs-seen.ts`): the write that records a
+ * refusal copies the runs on its item (`recordRefusalRunsSeen`), and the refusal stops the
+ * item until work it did not see starts there. Where a refusal shows (here, or on its causing
+ * run's stop) is the run-stop rule's (`causingRunOf`, `steppedPast`), not this one's.
  */
 import {
   storedBindingRefusalSchema,
@@ -19,11 +25,15 @@ import {
   type RefusalCause,
   refusedStartRetryable,
 } from '@archon/workflows/schemas/binding-refusal';
+import type { ItemEndBlocker } from '@archon/workflows/schemas/item-end';
 import { RESOURCE_START_METADATA_KEY } from '@archon/workflows/schemas/resource-start';
 import { getDatabase, getDialect } from './connection';
 import { heldIntent } from './install-hold';
-import { launchRunsStep, stepRun, storedStartCause } from './item-step';
+import { blockerOf, holdingItemEnd } from './item-ends';
+import { copySeenRunsSql, runTree, unseenRuns } from './item-runs-seen';
+import { queuedItemStarts, storedStartCause } from './item-step';
 import { causingRunOf, steppedPast } from './item-stops';
+import { liveRunCondition } from './workflow-run-reads';
 import type { TransactionQuery } from './resource-slots';
 import { parseStoredJson } from './stored-intent';
 import { toIsoTimestamp } from './timestamps';
@@ -54,12 +64,10 @@ export interface StoredRefusedStart {
 }
 
 /**
- * The rejected binding starts on an item that recorded why (`refusal`) and that no run
- * caused, unless the same binding has since started a step on the same item key: its
- * prepared launch runs a step (`launchRunsStep`), so a start of an observing workflow under
- * the binding clears nothing. A rejection with no item key (the source could not map one)
- * names nothing to list it on, and one an older binary wrote has no `refusal`; both stay in
- * `archon trigger list` only. A refusal a retry receipt retries is listed as that retry.
+ * The rejected binding starts on an item that recorded why (`refusal`), whatever their
+ * standing on the item (`refusalStanding`). A rejection with no item key (the source could not
+ * map one) names nothing to list it on, and one an older binary wrote has no `refusal`; both
+ * stay in `archon trigger list` only. A refusal a retry receipt retries is listed as that retry.
  * Oldest refusal first, as `listStoredRefusedStarts` reads it, so a later row of the same
  * restart replaces an earlier one; SQLite records seconds, so of two refusals in one second
  * either may be the one listed.
@@ -92,10 +100,8 @@ export async function listStoredRefusedStarts(): Promise<StoredRefusedStart[]> {
   }>(refusedStartBindingsSql);
   const db = getDatabase();
   const query: TransactionQuery = (sql, params) => db.query(sql, params);
-  const steppedSince = await laterStepStarts();
   const starts: StoredRefusedStart[] = [];
   for (const row of rows.rows) {
-    if (steppedSince.has(JSON.stringify([String(row.receipt_id), row.binding_id]))) continue;
     const refusal = storedBindingRefusalSchema.safeParse(parseStoredJson(row.refusal));
     if (!refusal.success) {
       getLog().warn(
@@ -149,57 +155,125 @@ export async function listStoredRefusedStarts(): Promise<StoredRefusedStart[]> {
 }
 
 /**
- * The refused binding starts, as `[receiptId, bindingId]` keys, whose binding has since
- * completed a preparation on the same item key whose launch runs a step.
+ * Whether a refused start still stops its item (`refusalStanding`). `outstanding`: nothing on
+ * the item has answered it. `unrecorded`: an older binary refused it and recorded no runs it
+ * saw. `moved_on`: a step it did not see started on the item, or a run it saw was resumed.
+ * `held`: something on the item is active or waiting, as an end is refused on, or a run or
+ * queued start of its own workflow, observing ones included. `ended`: an end holds on the item.
  */
-async function laterStepStarts(): Promise<Set<string>> {
-  const later = await getDatabase().query<{
-    receipt_id: string;
-    binding_id: string;
-    launch: unknown;
-  }>(
-    `SELECT b.receipt_id, b.binding_id, q.launch
+export type RefusalStanding =
+  | { state: 'outstanding' }
+  | { state: 'unrecorded' }
+  | { state: 'moved_on'; runId: string }
+  | {
+      state: 'held';
+      blocker:
+        | ItemEndBlocker
+        | { kind: 'same_workflow_run'; runId: string; status: string }
+        | { kind: 'same_workflow_queued'; requestId: string };
+    }
+  | { state: 'ended'; endId: string };
+
+/** The runs refusal `$2`/`$3` saw, in `remote_agent_refused_start_runs`. */
+const REFUSAL_SAW = {
+  table: 'remote_agent_refused_start_runs',
+  of: 'k.receipt_id = $2 AND k.binding_id = $3',
+} as const;
+
+/**
+ * Record, in the transaction that writes the refusal of binding `bindingId` on receipt
+ * `receiptId`, the runs on the items with its key and every run below them, and mark the copy
+ * made. The refusal may come before its item row exists, or before its project is resolved,
+ * so it copies the runs of every item with its key: run ids are unique, so another project's
+ * runs never match one on this item. A binding row with no refusal, or no item key, records
+ * nothing.
+ */
+export async function recordRefusalRunsSeen(
+  query: TransactionQuery,
+  { receiptId, bindingId }: { receiptId: string; bindingId: string }
+): Promise<void> {
+  const keyed = await query<{ item_key: string | null }>(
+    `SELECT COALESCE(b.item_key, r.item_key) AS item_key
        FROM remote_agent_start_receipt_bindings b
        JOIN remote_agent_start_receipts r ON r.id = b.receipt_id
-       JOIN remote_agent_start_receipt_bindings l
-         ON l.binding_id = b.binding_id AND l.preparation_status = 'complete'
-        AND l.updated_at > b.updated_at
-       JOIN remote_agent_start_receipts lr ON lr.id = l.receipt_id
-        AND COALESCE(l.item_key, lr.item_key) = COALESCE(b.item_key, r.item_key)
-       LEFT JOIN remote_agent_resource_start_requests q
-         ON q.receipt_id = l.receipt_id AND q.binding_id = l.binding_id
-      WHERE b.preparation_status = 'rejected' AND b.refusal IS NOT NULL`
+      WHERE b.receipt_id = $1 AND b.binding_id = $2 AND b.refusal IS NOT NULL`,
+    [receiptId, bindingId]
   );
-  return new Set(
-    later.rows
-      .filter(row => launchRunsStep(row.launch ?? null) === 'step')
-      .map(row => JSON.stringify([String(row.receipt_id), row.binding_id]))
+  const itemKey = keyed.rows[0]?.item_key ?? null;
+  if (itemKey === null) return;
+  await query(
+    copySeenRunsSql(
+      'remote_agent_refused_start_runs',
+      runTree('SELECT id FROM remote_agent_items WHERE key = $3')
+    ),
+    [receiptId, bindingId, itemKey]
+  );
+  await query(
+    'UPDATE remote_agent_start_receipt_bindings SET runs_seen_recorded = TRUE WHERE receipt_id = $1 AND binding_id = $2',
+    [receiptId, bindingId]
   );
 }
 
 /**
- * True when a top-level step started on item `itemId` after the start was refused: the item
- * moved on. A run that observes the item (`stepRun`) moves nothing on, and neither does a
- * start of the same delivery, such as a sibling binding of the run end that caused it, which
- * is no answer to this refusal. Compared with the binding's own timestamp in SQL, so both sides
- * share a format; SQLite records seconds, so a run in the refusal's second leaves it listed.
+ * Whether the refusal of binding `bindingId` on receipt `receiptId` still stops item
+ * `itemId`: the one decision every reader of a refused start takes from here. Reads only
+ * through `query`, so a caller's transaction can ask it. In order:
+ * - no runs recorded (an older binary refused it): `unrecorded`;
+ * - a step on the item the refusal did not see, or a run it saw resumed since: `moved_on`. A
+ *   step started by the same receipt or one of the same delivery, such as a sibling binding of
+ *   the run end that caused it, is no answer to this refusal and does not count, nor does
+ *   anything below it;
+ * - a live run or a queued start of its own `workflow`, observing ones included, or anything
+ *   on the item that is active or waiting, as an end is refused on (`blockerOf`): `held`;
+ * - an end that holds on the item: `ended`;
+ * - otherwise `outstanding`.
  */
-export async function itemRanSince(
-  itemId: string,
-  start: Pick<StoredRefusedStart, 'receiptId' | 'bindingId'>
-): Promise<boolean> {
-  const receiptOf = getDialect().jsonText('w.metadata', `${RESOURCE_START_METADATA_KEY}.receiptId`);
-  const result = await getDatabase().query(
-    `SELECT 1 FROM remote_agent_workflow_runs w
-      WHERE w.item_id = $1 AND w.parent_run_id IS NULL AND ${stepRun('w')}
-        AND w.started_at > (SELECT b.updated_at FROM remote_agent_start_receipt_bindings b
-                             WHERE b.receipt_id = $2 AND b.binding_id = $3)
-        AND NOT EXISTS (SELECT 1 FROM remote_agent_start_receipts sibling
+export async function refusalStanding(
+  query: TransactionQuery,
+  start: { receiptId: string; bindingId: string; itemId: string; workflow: string | null }
+): Promise<RefusalStanding> {
+  const { receiptId, bindingId, itemId, workflow } = start;
+  const marked = await query<{ runs_seen_recorded: unknown }>(
+    'SELECT runs_seen_recorded FROM remote_agent_start_receipt_bindings WHERE receipt_id = $1 AND binding_id = $2',
+    [receiptId, bindingId]
+  );
+  if ((marked.rows[0]?.runs_seen_recorded ?? null) === null) return { state: 'unrecorded' };
+  const receiptOf = getDialect().jsonText('s.metadata', `${RESOURCE_START_METADATA_KEY}.receiptId`);
+  const sibling = `NOT EXISTS (SELECT 1 FROM remote_agent_start_receipts sibling
                           JOIN remote_agent_start_receipts refused ON refused.id = $2
                          WHERE CAST(sibling.id AS TEXT) = ${receiptOf}
-                           AND sibling.delivery_id = refused.delivery_id)
-      LIMIT 1`,
-    [itemId, start.receiptId, start.bindingId]
+                           AND (sibling.id = refused.id OR sibling.delivery_id = refused.delivery_id))`;
+  const unseen = await query<{ id: string }>(
+    `${unseenRuns(REFUSAL_SAW, runTree('$1', { steps: sibling }))} LIMIT 1`,
+    [itemId, receiptId, bindingId]
   );
-  return result.rows.length > 0;
+  const opened = unseen.rows[0];
+  if (opened !== undefined) return { state: 'moved_on', runId: opened.id };
+  if (workflow !== null) {
+    const run = await query<{ id: string; status: string }>(
+      `SELECT CAST(r.id AS TEXT) AS id, r.status FROM remote_agent_workflow_runs r
+        WHERE r.item_id = $1 AND r.workflow_name = $2 AND ${liveRunCondition('r')}
+        ORDER BY r.started_at LIMIT 1`,
+      [itemId, workflow]
+    );
+    const live = run.rows[0];
+    if (live !== undefined)
+      return {
+        state: 'held',
+        blocker: { kind: 'same_workflow_run', runId: live.id, status: live.status },
+      };
+    const queued = (await queuedItemStarts(query, itemId)).find(
+      queuedStart => queuedStart.workflow === workflow
+    );
+    if (queued !== undefined)
+      return {
+        state: 'held',
+        blocker: { kind: 'same_workflow_queued', requestId: queued.requestId },
+      };
+  }
+  const blocker = await blockerOf(query, itemId);
+  if (blocker !== null) return { state: 'held', blocker };
+  const end = await holdingItemEnd(query, itemId);
+  if (end !== null) return { state: 'ended', endId: 'type' in end ? end.endId : end.id };
+  return { state: 'outstanding' };
 }

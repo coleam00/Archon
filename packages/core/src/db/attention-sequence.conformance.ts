@@ -6,6 +6,7 @@
  * the tables the attention readers read are exactly the counted and the excluded ones.
  */
 import { Database } from 'bun:sqlite';
+import { randomUUID } from 'node:crypto';
 import { expect, test } from 'bun:test';
 import { readAttentionList } from '@archon/workflows/attention-queue';
 import {
@@ -22,6 +23,7 @@ import {
 import { ATTENTION_NOTIFY_PAYLOAD, WORKFLOW_EVENT_NOTIFY_CHANNEL } from './adapters/types';
 import type { DbNotificationListener } from './adapters/types';
 import { isAttentionDegraded } from '@archon/workflows/schemas/attention-degraded';
+import { RUN_ENDED_SOURCE_ACTOR } from '@archon/workflows/schemas/resource-start';
 import { ask, completeWithAsks, type Harness } from './item-asks.conformance';
 import { checks, completeWithWaits, HEAD } from './item-waits.conformance';
 import { completeOnItem, createOnItem, failOnItem } from './item-stops.conformance';
@@ -304,8 +306,9 @@ export function describeSqliteAttentionReadTablesConformance(
 /**
  * Something for each attention reader to find, so each issues its statements: a run paused
  * for an answer in a checkout, an ask and a wait a completed run left, a stopped and a failed
- * step, a failed run that observes its item, a start refused at its limit and a start queued
- * behind a running one. Returns the runs, for the watch's scoped read.
+ * step, a failed run that observes its item, a start refused at its limit, a start a run's end
+ * refused because its binding cannot start (listed on its item, with its standing there) and
+ * a start queued behind a running one. Returns the runs, for the watch's scoped read.
  */
 async function seedEveryReader(harness: Harness): Promise<string[]> {
   const { store } = harness;
@@ -348,13 +351,42 @@ async function seedEveryReader(harness: Harness): Promise<string[]> {
   if (running?.status !== 'admitted') throw new Error(`Expected admitted: ${running?.status}`);
   const queued = (await start('pr-13', {})).result;
   if (queued?.status !== 'queued') throw new Error(`Expected queued: ${queued?.status}`);
+  const failed = await failOnItem(harness, 'build', 'pr-11');
+  const handedOff = randomUUID();
+  await store.acceptStartReceipt({
+    receipt: {
+      id: handedOff,
+      sourceInstanceId: 'run-ended',
+      deliveryId: failed,
+      contentDigest: handedOff,
+      receivedAt: new Date().toISOString(),
+      occurredAt: null,
+      sourceActor: { source: RUN_ENDED_SOURCE_ACTOR, id: failed },
+      itemKey: 'pr-11',
+    },
+    outcome: 'unmatched',
+    bindings: [],
+    evaluatedBindings: [
+      {
+        bindingId: 'next',
+        bindingRevision: null,
+        status: 'rejected',
+        reason: 'the binding cannot start',
+        refused: {
+          workflow: 'next',
+          reason: 'inputs_unmapped',
+          binding: { file: 'next.json', reason: 'reads an undeclared input', fix: 'declare it' },
+        },
+      },
+    ],
+  });
   return [
     paused.id,
     running.runId,
     await completeWithAsks(harness, [ask('Keep the flag?')]),
     await completeWithWaits(harness, [checks(HEAD)]),
     await completeOnItem(harness, 'review', 'blocked', 'needs a human', 'pr-8'),
-    await failOnItem(harness, 'build', 'pr-11'),
+    failed,
     observing,
     admitted.runId,
   ];

@@ -98,19 +98,13 @@ const refused = async () =>
     )
   ).filter(item => 'kind' in item && item.kind === 'refused_start');
 
-/** Move every run's start a minute later, so it follows a refusal in the same second. */
-async function runsLater(): Promise<void> {
-  await getDatabase().query(
-    "UPDATE remote_agent_workflow_runs SET started_at = datetime(started_at, '+1 minute')"
-  );
-}
-
-test('a start refused at its limit lists its item with the limit until a run starts on it', async () => {
+test('a start refused at its limit lists its item with the limit until a step starts on it, in the same second too', async () => {
   const limit = { limit: { name: 'rounds', starts: 1 } };
   const first = await claimed(intent(limit));
-  expect(
-    await store().completeStartBindingPreparation({ ...first, launch: launch() })
-  ).toMatchObject({ status: 'admitted' });
+  const admitted = await store().completeStartBindingPreparation({ ...first, launch: launch() });
+  if (admitted?.status !== 'admitted') throw new Error('the first round was not admitted');
+  await store().claimPendingWorkflowRun(admitted.runId);
+  await store().completeWorkflowRun(admitted.runId, { duration_ms: 1 });
   const second = await claimed(intent(limit));
   expect(
     await store().completeStartBindingPreparation({ ...second, launch: launch() })
@@ -131,25 +125,33 @@ test('a start refused at its limit lists its item with the limit until a run sta
   ]);
 
   // A run that observes the item after the refusal moves nothing on; a step does.
-  const shadow = await store().createWorkflowRun({
+  await store().createWorkflowRun({
     workflow_name: 'shadow',
     user_message: '',
     codebase_id: CODEBASE_ID,
     item_key: 'issue-1',
     metadata: observesItemMetadata({ observes: true }),
   });
-  await getDatabase().query(
-    "UPDATE remote_agent_workflow_runs SET started_at = datetime(started_at, '+1 minute') WHERE id = $1",
-    [shadow.id]
-  );
   expect(await refused()).toHaveLength(1);
+  // One of its own workflow holds it back while live, as work on the item does, and moves
+  // nothing on once it ends.
+  const same = await store().createWorkflowRun({
+    workflow_name: 'build',
+    user_message: '',
+    codebase_id: CODEBASE_ID,
+    item_key: 'issue-1',
+    metadata: observesItemMetadata({ observes: true }),
+  });
+  expect(await refused()).toEqual([]);
+  await store().cancelWorkflowRun(same.id);
+  expect(await refused()).toHaveLength(1);
+  // No clock decides: a step created in the refusal's own second is work it did not see.
   await store().createWorkflowRun({
     workflow_name: 'build',
     user_message: '',
     codebase_id: CODEBASE_ID,
     item_key: 'issue-1',
   });
-  await runsLater();
   expect(await refused()).toEqual([]);
 });
 
@@ -177,9 +179,6 @@ test('a start refused in preparation names its reason and detail until the bindi
 
   // The same binding starting a workflow that observes the item leaves it listed; starting a
   // step on the item later closes it.
-  await getDatabase().query(
-    "UPDATE remote_agent_start_receipt_bindings SET updated_at = datetime(updated_at, '-1 minute')"
-  );
   const observer = await claimed(intent());
   const base = launch();
   await store().completeStartBindingPreparation({
@@ -246,17 +245,12 @@ test('a linked start refused before launch also stops its own item, naming the r
 
   // A step started on issue-1 since the refusal clears it there; the causing run's own stop
   // on issue-0 is not what clears it.
-  const step = await store().createWorkflowRun({
+  await store().createWorkflowRun({
     workflow_name: 'build',
     user_message: '',
     codebase_id: CODEBASE_ID,
     item_key: 'issue-1',
   });
-  // The refusal and the step share a second on SQLite; the step follows it.
-  await getDatabase().query(
-    "UPDATE remote_agent_workflow_runs SET started_at = datetime(started_at, '+1 minute') WHERE id = $1",
-    [step.id]
-  );
   expect(await refused()).toEqual([]);
 });
 
@@ -306,17 +300,10 @@ test('a linked refusal outlives the causing stop, keeps no cause once that run i
   expect((await store().deleteOldWorkflowRuns(7)).runs.map(run => run.id)).toEqual([causing.id]);
   expect(await refused()).toEqual([listed()]);
 
-  // The same binding preparing a step on the item later clears it by itself: the run it
-  // launched is dated before the refusal, so no step started on the item since.
-  await getDatabase().query(
-    "UPDATE remote_agent_start_receipt_bindings SET updated_at = datetime(updated_at, '-1 minute') WHERE receipt_id = $1",
-    [linked.receiptId]
-  );
+  // The same binding preparing a step on the item later clears it: its run is work the
+  // refusal did not see.
   const next = await claimed(intent());
   await store().completeStartBindingPreparation({ ...next, launch: launch() });
-  await getDatabase().query(
-    "UPDATE remote_agent_workflow_runs SET started_at = datetime(started_at, '-1 hour')"
-  );
   expect(await refused()).toEqual([]);
 });
 

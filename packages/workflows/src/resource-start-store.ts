@@ -604,10 +604,10 @@ export interface IResourceStartStore extends IHandOffStore {
   /** Every binding a process is preparing now. A store that records no preparer returns none. */
   listPreparingStarts(): Promise<PreparingStart[]>;
   /**
-   * The refused starts listed on their own item (`RefusedStart`) that no step answered: neither
-   * the same binding nor a run other than a sibling start of the same end has started on the
-   * item since. One a run on its own item caused is that run's stop while the run is the item's
-   * newest step, unless the binding itself cannot start. A store without items has none.
+   * The refused starts listed on their own item (`RefusedStart`) that still stop it, as the SQL
+   * store's `refusalStanding` decides. One a run on its own item caused is that run's stop
+   * while the run is the item's newest step, unless the binding itself cannot start. A store
+   * without items has none.
    */
   listRefusedStarts(): Promise<RefusedStart[]>;
   /**

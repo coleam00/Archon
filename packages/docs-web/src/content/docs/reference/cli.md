@@ -2091,8 +2091,9 @@ the item lets the end hold again. Ending the item again records a new end.
 
 While the end holds, the [refused starts](#workflow-attention) (`refused_start`) on the item
 that were refused before it leave attention: those are the ones the end names. The end hides
-them and does not clear them: once a step, start or resume opens the item, any refused start
-that step does not itself clear shows again. A start refused after the end is listed as usual,
+them and does not clear them, but the work that opens the item does: a step or a resume is work
+those refusals did not see either, so it clears them, and a queued start of a step holds them
+back until its run starts. A start refused after the end is listed as usual,
 since the end did not see it; ending the item again hides it too. A refused start whose key
 names no item has no end to hide it.
 

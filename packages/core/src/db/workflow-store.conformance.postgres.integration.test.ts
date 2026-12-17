@@ -57,6 +57,7 @@ import {
   describeSqlItemEndConformance,
 } from './item-ends.conformance';
 import { describeSqlStartLimitConformance } from './start-limits.conformance';
+import { describeRefusalStandingConformance } from './refused-starts.conformance';
 import { describeSqlLaunchRecordConformance } from './launch-records.conformance';
 import { describeSqlAdmissionOrderConformance } from './admission-order.conformance';
 import { describeEngineResumeCheckoutConformance } from '../workflows/engine-resume-checkout.conformance';
@@ -453,6 +454,7 @@ describe.skipIf(!baseUrl)('scratch PostgreSQL', () => {
   describeSqlRunEventRetentionConformance(makeHarness);
   describeSqlUsageHistoryConformance(makeHarness);
   describeSqlStartLimitConformance(makeHarness);
+  describeRefusalStandingConformance(makeHarness);
   test('a hand start release counts from its commit: a poll during it reads the last commit', async () => {
     const harness = await makeHarness();
     const other = new Pool({ connectionString: harness.url, max: 1 });

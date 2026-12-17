@@ -649,9 +649,9 @@ export type RefusedStartItemStore = Pick<IWorkflowStore, 'listRefusedStarts' | '
   ItemEndStore;
 
 /**
- * The refused starts listed on their own item (`RefusedStart`) that no step on it has answered
- * since, as queue items, for `AttentionQueueSource.itemsWithoutRun`. The store decides which
- * those are; nothing here changes them. Those refused before the end that holds on their item,
+ * The refused starts listed on their own item (`RefusedStart`) that still stop it, as queue
+ * items, for `AttentionQueueSource.itemsWithoutRun`. The store decides which those are;
+ * nothing here changes them. Those refused before the end that holds on their item,
  * which that end named (`itemEnd`'s `refusedStarts`), are left out until work opens the item;
  * one refused after it is news the end did not see.
  */

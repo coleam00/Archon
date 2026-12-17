@@ -273,10 +273,14 @@ async function bindingProject(cwd: string | null): Promise<Codebase | null> {
 
 /**
  * The refused starts listed on their own item, each placed in its project and on its item
- * when those resolve, less those whose item has had a step since: the item moved on. The
+ * when those resolve, less those that no longer stop it (`refusalStanding`): the item moved
+ * on, or work on it is active or waiting, as a run's stop is held back. One an end holds over
+ * stays, for the end's report; the attention queue leaves it out while the end holds. The
  * project is the binding's checkout's, or, when that gives none, its causing run's.
  */
 async function listRefusedStarts(): Promise<RefusedStart[]> {
+  const db = getDatabase();
+  const query = db.query.bind(db);
   const starts: RefusedStart[] = [];
   for (const {
     cwd,
@@ -293,7 +297,11 @@ async function listRefusedStarts(): Promise<RefusedStart[]> {
             projectKeyForCodebase(codebase, codebase.default_cwd),
             start.itemKey
           );
-    if (item !== null && (await refusedStartsDb.itemRanSince(item.id, start))) continue;
+    const standing =
+      item === null
+        ? null
+        : await refusedStartsDb.refusalStanding(query, { ...start, itemId: item.id });
+    if (standing?.state === 'moved_on' || standing?.state === 'held') continue;
     starts.push({ ...start, codebase, item });
   }
   return starts;

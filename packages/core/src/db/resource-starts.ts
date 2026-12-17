@@ -73,6 +73,7 @@ import {
 import { insertWorkflowRun } from './workflows';
 import { ensureItem } from './items';
 import { launchRunsStep } from './item-step';
+import { recordRefusalRunsSeen } from './refused-starts';
 import { currentProcessOwner } from '@archon/paths/process-owner';
 import { readableLaunch, unreadableQueued } from './unreadable-queue';
 import { storableIntent } from './start-receipt-writes';
@@ -636,6 +637,7 @@ export async function completeStartBindingPreparation(
           storedBindingRefusal('start_limit', { limit: counted.limit }),
         ]
       );
+      await recordRefusalRunsSeen(query, input);
       return { status: 'refused', reason: counted.refused };
     }
     const disposition = await admitResourceStartWithQuery(

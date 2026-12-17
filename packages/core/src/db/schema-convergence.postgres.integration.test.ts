@@ -306,6 +306,77 @@ describe.skipIf(!baseUrl)('PostgreSQL schema convergence and conflict retry', ()
     expect(await present('idx_workflow_runs_item')).toBe(false);
   });
 
+  test('the upgrade that adds refused start runs backfills each stored refusal once, with the steps that started no later than it', async () => {
+    const item = crypto.randomUUID();
+    const [refused, started] = [crypto.randomUUID(), crypto.randomUUID()];
+    const [before, child, after] = [crypto.randomUUID(), crypto.randomUUID(), crypto.randomUUID()];
+    // The database as a binary before the snapshot left it.
+    await scratch.query('DROP TABLE remote_agent_refused_start_runs');
+    await scratch.query(
+      'ALTER TABLE remote_agent_start_receipt_bindings DROP COLUMN runs_seen_recorded'
+    );
+    await scratch.query(
+      "INSERT INTO remote_agent_items (id, project_key, key) VALUES ($1, 'p', 'refused-a')",
+      [item]
+    );
+    for (const id of [refused, started])
+      await scratch.query(
+        "INSERT INTO remote_agent_start_receipts (id, source_instance_id, content_digest, received_at, outcome, item_key) VALUES ($1, 's', $2, NOW(), 'matched', 'refused-a')",
+        [id, id]
+      );
+    for (const [id, refusal] of [
+      [refused, '{"reason":"start_limit"}'],
+      [started, null],
+    ] as const)
+      await scratch.query(
+        "INSERT INTO remote_agent_start_receipt_bindings (receipt_id, binding_id, preparation_status, refusal, updated_at) VALUES ($1, 'build', $2, $3, '2026-12-02 10:00:00+00')",
+        [id, refusal === null ? 'complete' : 'rejected', refusal]
+      );
+    const run = (id: string, at: string, metadata: object, parent: string | null) =>
+      scratch.query(
+        "INSERT INTO remote_agent_workflow_runs (id, workflow_name, user_message, item_id, started_at, metadata, parent_run_id) VALUES ($1, 'w', '', $2, $3, $4, $5)",
+        [id, item, at, JSON.stringify(metadata), parent]
+      );
+    await run(before, '2026-12-01 10:00:00+00', { execution_claim: 'claim-1' }, null);
+    // A run below a step the refusal saw is in its tree, whenever it started; a later step is not.
+    await run(child, '2026-12-03 10:00:00+00', {}, before);
+    await run(after, '2026-12-03 10:00:00+00', {}, null);
+    await scratch.query('UPDATE remote_agent_schema_version SET schema_fingerprint = NULL');
+
+    await boot();
+
+    const seen = async () =>
+      (
+        await scratch.query<{ run_id: string; execution_claim: string | null }>(
+          'SELECT run_id, execution_claim FROM remote_agent_refused_start_runs WHERE receipt_id = $1 ORDER BY run_id',
+          [refused]
+        )
+      ).rows;
+    const upgraded = [
+      { run_id: before, execution_claim: 'claim-1' },
+      { run_id: child, execution_claim: null },
+    ].sort((a, b) => a.run_id.localeCompare(b.run_id));
+    expect(await seen()).toEqual(upgraded);
+    const marks = await scratch.query<{ receipt_id: string; runs_seen_recorded: boolean | null }>(
+      'SELECT CAST(receipt_id AS TEXT) AS receipt_id, runs_seen_recorded FROM remote_agent_start_receipt_bindings WHERE receipt_id IN ($1, $2)',
+      [refused, started]
+    );
+    expect(
+      Object.fromEntries(marks.rows.map(row => [row.receipt_id, row.runs_seen_recorded]))
+    ).toEqual({
+      [refused]: true,
+      [started]: null,
+    });
+
+    // A later convergence copies nothing again: the marker column already exists.
+    await scratch.query('DELETE FROM remote_agent_refused_start_runs WHERE receipt_id = $1', [
+      refused,
+    ]);
+    await scratch.query('UPDATE remote_agent_schema_version SET schema_fingerprint = NULL');
+    await boot();
+    expect(await seen()).toEqual([]);
+  });
+
   test('the victim of a real deadlock reruns its transaction and both commit', async () => {
     const db = new PostgresAdapter(scratchUrl);
     try {
