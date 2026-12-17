@@ -45,6 +45,7 @@ test('hold list names the project of each item hold so equal item keys read apar
     setBy: 'operator',
     setAt: '2026-12-14T00:00:00.000Z',
     reason: null,
+    setId: null,
   }));
 
   const text = await HOLD_OPERATION_TEXT['holdList'].text({ holds, allows: [] }, store);
