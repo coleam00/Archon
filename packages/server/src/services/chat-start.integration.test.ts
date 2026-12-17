@@ -13,6 +13,8 @@ import { join } from 'node:path';
 import { createCodebase } from '@archon/core/db/codebases';
 import { getDatabase } from '@archon/core/db/connection';
 import { createSqlWorkflowOperations } from '@archon/core/workflows/sql-host';
+import { invokeOperation } from '@archon/core/operations/operation';
+import { operatorOperations } from '@archon/core/operations/operator-operations';
 import {
   chatStartPaths,
   conversationRow,
@@ -144,13 +146,39 @@ test('a web start runs in a worker conversation with its own worktree, announced
   const [env] = await isolationEnvs();
   expect(env?.working_path).toBe(run.working_path ?? 'none');
   expect(run.working_path).not.toBe(chatStartPaths().project);
-  expect(worker?.isolation_env_id).toBe(env?.id ?? 'none');
+  // A worker's worktree is its run's, not a conversation's: completion releases it.
+  expect(worker?.isolation_env_id).toBeNull();
 
   const announcement = await posted(chat, WEB, `run \`${run.id}\``);
   expect(announcement.metadata?.workflowDispatch?.workerConversationId).toBe(
     worker?.platform_conversation_id ?? 'none'
   );
   expect(parent.isolation_env_id).toBeNull();
+}, 60_000);
+
+test('a web start that leaves its worktree clean has it released at completion', async () => {
+  const chat = await openChat();
+  await chat.type('/workflow run clean-wt', 'web');
+  await chat.settled();
+  expect((await runOf('clean-wt')).status).toBe('completed');
+  expect((await isolationEnvs()).map(row => row.status)).toEqual(['destroyed']);
+}, 60_000);
+
+test('a start that names no conversation binds none, so completion releases its clean worktree', async () => {
+  const chat = await openChat();
+  const outcome = await invokeOperation(
+    operatorOperations.runStart,
+    chat.operatorDeps,
+    { workflow: 'clean-wt', project: chat.codebaseId },
+    { kind: 'user', userId: chat.userId },
+    'cli'
+  );
+  expect(outcome.ok).toBe(true);
+  await waitFor(
+    async () => (await isolationEnvs()).some(row => row.status === 'destroyed'),
+    'the clean worktree to be released'
+  );
+  expect((await runOf('clean-wt')).status).toBe('completed');
 }, 60_000);
 
 test("a project switch typed while the thread's worktree is set up keeps the switch's binding", async () => {

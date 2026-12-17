@@ -20,6 +20,7 @@ import { runStartDeps, type RunStarted } from '@archon/core/operations/run-start
 import { setPlatformPolicies } from '@archon/core/platforms/registry';
 import { probeRunOwner } from '@archon/core/services/run-live-owner';
 import { operatorDepsWith } from '@archon/core/test/operator-deps';
+import type { OperatorDeps } from '@archon/core/operations/operator-operations';
 import type { MessageMetadata } from '@archon/core/types';
 import {
   createSqlWorkflowHost,
@@ -214,6 +215,8 @@ export interface Chat {
   codebaseId: string;
   /** The server's resource-start host, whose `drain` the continuation tick calls. */
   serverStarts: ServerResourceStartHost;
+  /** The operator deps chat starts over, for a start made outside chat. */
+  operatorDeps: OperatorDeps;
   /** Type `text` in the Slack thread, or in the web conversation; resolves once handled. */
   type: (text: string, where?: 'slack' | 'web') => Promise<void>;
   /** Every run the host started has settled: its executor ended and its end was delivered. */
@@ -310,7 +313,16 @@ export async function openChat(): Promise<Chat> {
     }
   };
 
-  return { sent, started, userId, codebaseId: codebase.id, serverStarts, type, settled };
+  return {
+    sent,
+    started,
+    userId,
+    codebaseId: codebase.id,
+    serverStarts,
+    operatorDeps,
+    type,
+    settled,
+  };
 }
 
 /** The result card posted for `runId`. */

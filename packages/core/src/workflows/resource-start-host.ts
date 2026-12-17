@@ -896,8 +896,8 @@ async function prepareAdmittedResourceSubmission(
     setupExecutor: createRunWorktreeSetupExecutor(host.deps, run, preparedAiConfiguration.config),
   });
   if (execution.container) onContainer(execution.container);
-  // A named conversation (or its web worker) keeps a worktree run's checkout (`isConversationCheckout`).
-  if (run.origin?.conversationId && run.conversation_id && execution.envId)
+  // The conversation a start named keeps its worktree (`isConversationCheckout`); a web worker does not.
+  if (run.conversation_id && run.parent_conversation_id === null && execution.envId)
     await host.records.conversations.bindConversationCheckout(run.conversation_id, codebase.id, {
       cwd: execution.cwd,
       isolation_env_id: execution.envId,

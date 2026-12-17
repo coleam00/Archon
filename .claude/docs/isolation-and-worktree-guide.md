@@ -48,7 +48,7 @@ The drain decides a start's lane when it prepares the start, and lays it out whe
 ### Execution: `executionLane`
 - A named branch reuses the healthy active worktree on it, whichever start created it (`reusableBranchWorktree` → `findActiveByBranchName`), after refusing one promised to another start or whose HEAD is not that branch.
 - Otherwise `createRegisteredWorktree` cuts one; it registers through `registerWorktree`, which rolls back a failed insert and keeps an adopted worktree on disk.
-- After the lane is laid out, a worktree run of a start that names a conversation binds its checkout to the run's conversation (the named one, or its web worker; `bindConversationCheckout`, guarded by project), which is what step 3 reads next time. A checkout a conversation is bound to is the conversation's: neither run completion (`assessCompletedRunWorktree`) nor the on-remote sweep (`checkOnRemoteRemoval`) removes it (`isConversationCheckout`); conversation cleanup and the merged and stale sweeps still do.
+- After the lane is laid out, a worktree run whose start named a conversation (only such a run has `conversation_id`) binds its checkout to that conversation (`bindConversationCheckout`, guarded by project; a web run's hidden worker is not bound, so completion releases its worktree as any run's), which is what step 3 reads next time. A checkout a conversation is bound to is the conversation's: neither run completion (`assessCompletedRunWorktree`) nor the on-remote sweep (`checkOnRemoteRemoval`) removes it (`isConversationCheckout`); conversation cleanup and the merged and stale sweeps still do.
 
 ---
 
