@@ -91,8 +91,12 @@ function limitBinding(fixture: Fixture, name: string, fields: Record<string, unk
 
 /** The limit and grant the admitted or queued request of a receipt carries. */
 const requestLimits = (fixture: Fixture, receiptId: string) =>
-  fixture.rows<{ start_limit: string | null; grants_limit: string | null }>(
-    `SELECT start_limit, grants_limit FROM remote_agent_resource_start_requests
+  fixture.rows<{
+    start_limit: string | null;
+    grants_limit: string | null;
+    granted_by: string | null;
+  }>(
+    `SELECT start_limit, grants_limit, granted_by FROM remote_agent_resource_start_requests
       WHERE receipt_id = '${receiptId}'`
   );
 
@@ -197,7 +201,11 @@ describe('a start refused at the hand-off, retried from its receipt', () => {
     const third = receipts(fixture)[2];
     expect(third).toMatchObject({ retries_receipt_id: second.id, status: 'complete' });
     expect(requestLimits(fixture, third?.id ?? '')).toEqual([
-      { start_limit: expect.stringContaining('carry-rounds'), grants_limit: 'build-rounds' },
+      {
+        start_limit: expect.stringContaining('carry-rounds'),
+        grants_limit: 'build-rounds',
+        granted_by: null,
+      },
     ]);
 
     // One retry prepares at most one start: retrying the same receipt replays it.
@@ -345,7 +353,8 @@ describe('a linked start refused for a missing link, retried once the link exist
     );
     expect(attention).not.toContain('by hand');
 
-    // The operator grants one more start: admitted at the limit, counted as granted and used.
+    // The operator grants one more start: admitted at the limit, counted as granted and used
+    // under the limit it counts under, as granted by the install operator.
     const granted = await retry(fixture, limitAgain?.id ?? '', undefined, true);
     expect(granted.exitCode, granted.stderr).toBe(0);
     expect(granted.stdout).toContain("Granted one more start of start limit 'land-rounds'");
@@ -353,11 +362,15 @@ describe('a linked start refused for a missing link, retried once the link exist
     const grantedRow = fixture.rows<{ id: string; granted_by: string | null }>(
       `SELECT r.id, b.granted_by FROM remote_agent_start_receipts r
          JOIN remote_agent_start_receipt_bindings b ON b.receipt_id = r.id
-        WHERE r.retries_receipt_id = '${limitAgain?.id ?? ''}' AND b.grants_limit IS NOT NULL`
+        WHERE r.retries_receipt_id = '${limitAgain?.id ?? ''}' AND b.granted_by IS NOT NULL`
     );
     expect(grantedRow).toEqual([{ id: expect.any(String), granted_by: expect.any(String) }]);
     expect(requestLimits(fixture, grantedRow[0]?.id ?? '')).toEqual([
-      { start_limit: expect.stringContaining('land-rounds'), grants_limit: 'land-rounds' },
+      {
+        start_limit: expect.stringContaining('land-rounds'),
+        grants_limit: null,
+        granted_by: grantedRow[0]?.granted_by,
+      },
     ]);
     // A second granted retry of the same refusal replays it and grants nothing more.
     const twice = await retry(fixture, limitAgain?.id ?? '', undefined, true);
@@ -377,7 +390,7 @@ describe('a linked start refused for a missing link, retried once the link exist
       .at(-1);
     expect(landed?.status).toBe('complete');
     expect(requestLimits(fixture, landed?.id ?? '')).toEqual([
-      { start_limit: expect.stringContaining('land-rounds'), grants_limit: null },
+      { start_limit: expect.stringContaining('land-rounds'), grants_limit: null, granted_by: null },
     ]);
     const lands = fixture.rows<{ status: string }>(
       `SELECT status FROM remote_agent_workflow_runs WHERE workflow_name = 'land'`

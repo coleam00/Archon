@@ -117,7 +117,7 @@ async function admitResourceStartWithQuery(
   query: Query,
   intent: ResourceStartIntent,
   itemId: string | null = null,
-  limits: StartLimitColumns = { startLimit: null, grantsLimit: null }
+  limits: StartLimitColumns = { startLimit: null, grantsLimit: null, grantedBy: null }
 ): Promise<ResourceStartDisposition> {
   await lockAdmission(query);
   const { capacity } = await lockResourceSlotForAdmission(query, intent.resource, intent.capacity);
@@ -145,8 +145,8 @@ async function admitResourceStartWithQuery(
   const status = held && blocker ? heldRequestStatus(held, intent.overlap) : 'queued';
   await query(
     `INSERT INTO remote_agent_resource_start_requests
-       (id, resource_key, host_id, overlap_policy, status, blocker_run_id, blocker_kind, launch, receipt_id, binding_id, item_id, start_limit, grants_limit)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
+       (id, resource_key, host_id, overlap_policy, status, blocker_run_id, blocker_kind, launch, receipt_id, binding_id, item_id, start_limit, grants_limit, granted_by)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`,
     [
       intent.launch.run.id,
       intent.resource,
@@ -161,6 +161,7 @@ async function admitResourceStartWithQuery(
       itemId,
       limits.startLimit,
       limits.grantsLimit,
+      limits.grantedBy,
     ]
   );
   const row: RequestRow = {
@@ -619,10 +620,7 @@ export async function completeStartBindingPreparation(
     if (promised) throw new PromisedCheckoutError(promised);
     const persisted = readStoredIntent(row);
     const item = await namedItem(query, input, row.item_key);
-    const counted = await countStartLimits(query, item, persisted.limit, persisted.grants, {
-      ...input,
-      persisted,
-    });
+    const counted = await countStartLimits(query, item, { ...input, persisted });
     if ('refused' in counted) {
       await query(
         `UPDATE remote_agent_start_receipt_bindings SET preparation_status = 'rejected', preparation_error = $4, forge_refusal = NULL, refusal = $5, updated_at = ${getDialect().now()}

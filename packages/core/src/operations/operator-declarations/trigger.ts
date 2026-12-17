@@ -8,6 +8,8 @@ export const triggerDeclarations = declareOperations({
     // A refused start has no starter.
     permission: 'admin',
     cli: {
+      // A grant records who granted it.
+      takesAs: true,
       input: {
         receipt: {
           kind: 'string',

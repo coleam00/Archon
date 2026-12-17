@@ -254,6 +254,8 @@ export interface IWorkflowStore
   ): Promise<
     import('./schemas/item-end').ItemEnd | import('./schemas/item-end').ItemEndDegraded | null
   >;
+  /** The first active or waiting work on an item, or null: what `recordItemEnd` refuses on. */
+  getItemBlocker(itemId: string): Promise<import('./schemas/item-end').ItemEndBlocker | null>;
   /**
    * Record an end on item `itemId` (named `key` in the refusal), naming its latest run.
    * Throws `ItemEndRefusedError` and writes nothing while a run on the item or below one of

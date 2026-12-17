@@ -23,7 +23,10 @@ import { withdrawQueuedStart } from '../workflows/queued-launch-source';
 import { attentionStartSchema } from './attention-operations';
 import { inputInvalidRefusalSchema, operationOver, refusalSet } from './operation';
 import { operatorDeclarations } from './operator-declarations';
-import { notPermittedRefusalSchema, recordedActorName } from './run-authorization';
+import { itemActor } from './item-act';
+import { notPermittedRefusalSchema, type RunActor } from './run-authorization';
+import { itemEndBlockerSchema } from '@archon/workflows/schemas/item-end';
+import type { StartReceiptInspection } from '@archon/workflows/resource-start-store';
 import { readStartBack } from './start-read-back';
 import { snapshotNote, type TriggerRetryDeps } from './trigger-retry';
 
@@ -59,6 +62,14 @@ export const triggerRetryRefusalSchema = z.discriminatedUnion('code', [
    * another limit: a grant raises only the limit the start was refused at.
    */
   z.object({ code: z.literal('not_grantable'), message: z.string() }),
+  /**
+   * A grant was asked while the item is not stopped: `blocker` is what is active or waiting on
+   * it (a live run, a queued start of a step, an open ask or wait), as an end is refused on.
+   * Nothing was written.
+   */
+  z.object({ code: z.literal('item_active'), message: z.string(), blocker: itemEndBlockerSchema }),
+  /** A grant was asked while an end holds on the item (`endId`). Nothing was written. */
+  z.object({ code: z.literal('item_ended'), message: z.string(), endId: z.string() }),
   /**
    * The retry was written and refused again, with the current reason. `receiptId` is the
    * retry's receipt, linked to the refused one; retry that one once the cause is fixed.
@@ -106,6 +117,8 @@ export const triggerRetryRefusals = refusalSet({
     binding_required: 'invalid',
     not_retryable: 'conflict',
     not_grantable: 'conflict',
+    item_active: 'conflict',
+    item_ended: 'conflict',
     refused_again: 'conflict',
     unknown_ref: 'unknown',
     not_incomplete: 'conflict',
@@ -118,7 +131,7 @@ export const triggerRetryRefusals = refusalSet({
     unknown: 'No receipt has this id, or the ref names no stopped item',
     forbidden: 'Only the operator side or an admin may retry a refused start',
     conflict:
-      'The binding was not refused, cannot be retried, was not refused at its start limit when a grant was asked, or its retry was refused again with the current reason; or the hand-off is complete or none of its files can be handed on yet',
+      'The binding was not refused, cannot be retried, was not refused at its start limit or its item is not stopped when a grant was asked, or its retry was refused again with the current reason; or the hand-off is complete or none of its files can be handed on yet',
     invalid: 'The request does not name one refused start or one stopped item',
   },
 });
@@ -222,6 +235,8 @@ const triggerRetry = operation(operatorDeclarations.triggerRetry, {
       'binding_required',
       'not_retryable',
       'not_grantable',
+      'item_active',
+      'item_ended',
       'refused_again',
       'unknown_ref',
       'not_incomplete',
@@ -229,12 +244,12 @@ const triggerRetry = operation(operatorDeclarations.triggerRetry, {
       'end_unreadable',
     ],
   },
-  run: async (deps, input, actor, via) => {
+  run: async (deps, input, actor) => {
     if ('ref' in input) return retryHandOffOf(deps, input.ref);
     const result = await deps.triggerRetry.retry(
       input.receipt,
       input.binding,
-      input.grant === true ? { by: recordedActorName(actor, via) } : undefined
+      input.grant === true ? { by: grantorOf(actor) } : undefined
     );
     switch (result.kind) {
       case 'unknown_receipt':
@@ -244,9 +259,17 @@ const triggerRetry = operation(operatorDeclarations.triggerRetry, {
         return refuse({ code: result.kind, message: result.message });
       case 'binding_required':
         return refuse({ code: result.kind, message: result.message, refused: result.refused });
+      case 'item_active':
+        return refuse({ code: result.kind, message: result.message, blocker: result.blocker });
+      case 'item_ended':
+        return refuse({ code: result.kind, message: result.message, endId: result.endId });
       case 'retried': {
         // The retry's start, as its receipt reads once the surface started it.
-        const { start, refused: refusedAgain } = await readStartBack(
+        const {
+          start,
+          inspected,
+          refused: refusedAgain,
+        } = await readStartBack(
           deps.triggerRetry.getStartReceipt,
           result.receiptId,
           result.acceptance
@@ -271,7 +294,7 @@ const triggerRetry = operation(operatorDeclarations.triggerRetry, {
             replay: result.replay,
             bindingRevision: result.bindingRevision,
             snapshot: result.snapshot,
-            granted: result.granted,
+            granted: grantedIn(inspected, result.bindingId),
             start,
           },
         };
@@ -279,6 +302,28 @@ const triggerRetry = operation(operatorDeclarations.triggerRetry, {
     }
   },
 });
+
+/**
+ * Who a grant is recorded as from, as an answer or an end names its actor (`itemActor`): the
+ * operator by its token's or declared name, else the install operator; a user by id. The
+ * table lets only the operator or an admin through, so the caller is known.
+ */
+function grantorOf(actor: RunActor): string {
+  const by = itemActor(actor);
+  if (by === null) throw new Error('A grant needs a caller the operator table identified.');
+  return 'declared' in by ? by.declared : by.userId;
+}
+
+/** The grant the retry's binding records, as stored: on a replay, the first caller's. */
+function grantedIn(
+  inspected: StartReceiptInspection | null,
+  bindingId: string
+): { limit: string; by: string } | null {
+  const intent = inspected?.bindings.find(binding => binding.bindingId === bindingId)?.intent;
+  return intent?.limit === undefined || intent.grantedBy === undefined
+    ? null
+    : { limit: intent.limit.name, by: intent.grantedBy };
+}
 
 /** The hand-off retry of the stopped item `ref` names, each start read back once started. */
 async function retryHandOffOf(deps: TriggerRetryDeps, ref: string) {

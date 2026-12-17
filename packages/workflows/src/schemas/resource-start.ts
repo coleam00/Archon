@@ -467,9 +467,9 @@ export const resourceStartBindingIntentSchema = z
      */
     limit: startLimitSchema.optional(),
     /**
-     * A `limit` this start raises by one on its item once admitted. Only an operator grants: by
-     * an asks-settled binding's answer, or by `trigger retry --grant` on the start's own limit,
-     * which records `grantedBy` (`recordedActorName`). Both kept out of the `intent` column.
+     * A `limit` this start raises by one on its item once admitted, by an asks-settled binding's
+     * answer. `grantedBy`: who granted this start past its own `limit` (`trigger retry --grant`),
+     * which admission then admits at that limit. Both kept out of the `intent` column.
      */
     grants: z.string().min(1).optional(),
     grantedBy: z.string().min(1).optional(),

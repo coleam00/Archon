@@ -218,7 +218,7 @@ export function describeSqlStartLimitConformance(makeHarness: () => Promise<Harn
     }
   });
 
-  test('a start that grants its own limit is admitted at the limit, as one more granted and used, and the next is refused', async () => {
+  test('an operator-granted start is admitted at its limit as one more granted and used, keeping its own grant; a declared self-grant is not', async () => {
     const harness = await makeHarness();
     try {
       const { store } = harness;
@@ -226,14 +226,16 @@ export function describeSqlStartLimitConformance(makeHarness: () => Promise<Harn
       const limit = { name: 'check', starts: 1, resetOn: 'plan' };
       await admitted('g', { limit });
       expect((await start('g', { limit })).result?.status).toBe('refused');
-      // An operator's granted retry: the start carries its own limit and grants it.
-      const granted = { limit, grants: 'check', grantedBy: 'operator-1' };
+      // A binding that declares a grant of its own limit is still capped: no operator granted it.
+      expect((await start('g', { limit, grants: 'check' })).result?.status).toBe('refused');
+      // An operator's granted retry of a binding that grants another limit keeps that grant.
+      const granted = { limit, grants: 'other', grantedBy: 'operator-1' };
       const { result, receiptId } = await start('g', granted);
       if (result?.status !== 'admitted')
         throw new Error(`Expected admitted, got ${result?.status}`);
       const itemId = (await store.getWorkflowRun(result.runId))?.item_id ?? '';
       expect(await standing(itemId)).toMatchObject({ granted: 1, used: 2, left: 0 });
-      // Who granted it reads back on the binding, beside the limit it raised.
+      // Who granted it reads back on the binding, beside the grant it declared.
       expect((await store.getStartReceipt(receiptId))?.bindings[0]?.intent).toMatchObject(granted);
       expect((await start('g', { limit })).result?.status).toBe('refused');
       // A reset clears it like any grant.

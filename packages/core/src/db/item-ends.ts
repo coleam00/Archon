@@ -134,6 +134,11 @@ async function blockerOf(query: TransactionQuery, itemId: string): Promise<ItemE
   return null;
 }
 
+/** See `IWorkflowStore.getItemBlocker`. */
+export async function getItemBlocker(itemId: string): Promise<ItemEndBlocker | null> {
+  return blockerOf((sql, params) => pool.query(sql, params), itemId);
+}
+
 /**
  * Write an end on item `itemId` and copy the runs it sees on the item and below its steps,
  * inside the caller's transaction. Refuses nothing: the operator's end checks the item after

@@ -139,11 +139,15 @@ export function refusedStartRetryable<T>(
 
 /**
  * Whether `archon trigger retry --grant` applies to a refusal: only a start refused at its
- * start limit, which the grant admits as one more, granted start of that limit. Every other
- * refusal has a cause to fix, which a grant does not.
+ * start limit on an item, which recorded the limit's standing (`limit`) and which the grant
+ * admits as one more, granted start of that limit. A limited start on no item records no
+ * standing: its cause is the missing item, which a grant does not fix, nor does it fix any
+ * other refusal. The one rule: every surface offers the grant by it, and the retry refuses by it.
  */
-export function refusalGrantable(refusal: { reason: string } | null | undefined): boolean {
-  return refusal?.reason === 'start_limit';
+export function refusalGrantable(
+  refusal: { reason: string; limit?: unknown } | null | undefined
+): boolean {
+  return refusal?.reason === 'start_limit' && refusal.limit !== undefined;
 }
 
 /**
@@ -153,7 +157,7 @@ export function refusalGrantable(refusal: { reason: string } | null | undefined)
 export function refusedRetryCommand(
   receipt: string,
   binding: string | undefined,
-  refusal: { reason: string } | null | undefined
+  refusal: { reason: string; limit?: unknown } | null | undefined
 ): string {
   return retryCommand({
     receipt,
@@ -178,10 +182,8 @@ export function retryLine(
   const command = refusedRetryCommand(receiptId, bindingId, refusal);
   const unchanged =
     'a start a run caused starts again only while its trigger file is unchanged since the refusal';
-  if (refusalGrantable(refusal)) {
-    const limit = refusal?.limit === undefined ? 'the limit' : `'${refusal.limit.name}'`;
-    return `one more start: ${command} (recorded as your grant; an asks-settled binding that grants ${limit} allows one too; ${unchanged})`;
-  }
+  if (refusal?.limit !== undefined && refusalGrantable(refusal))
+    return `one more start: ${command} (recorded as your grant; an asks-settled binding that grants '${refusal.limit.name}' allows one too; ${unchanged})`;
   return `once that is fixed, start it again from its recorded start: ${command} (${unchanged})`;
 }
 

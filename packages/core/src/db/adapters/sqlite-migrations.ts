@@ -636,7 +636,7 @@ function addStartLimitColumns(db: Database): void {
     if (!bindings.has(column))
       db.run(`ALTER TABLE remote_agent_start_receipt_bindings ADD COLUMN ${column} TEXT`);
   const requests = columnNames(db, 'remote_agent_resource_start_requests');
-  for (const column of ['start_limit', 'grants_limit'])
+  for (const column of ['start_limit', 'grants_limit', 'granted_by'])
     if (!requests.has(column))
       db.run(`ALTER TABLE remote_agent_resource_start_requests ADD COLUMN ${column} TEXT`);
 }

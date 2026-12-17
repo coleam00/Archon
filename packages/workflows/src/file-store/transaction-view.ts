@@ -94,6 +94,7 @@ export type TransactionView = Omit<
   | 'recordItemRuling'
   | 'withdrawItemRuling'
   | 'getHoldingItemEnd'
+  | 'getItemBlocker'
   | 'recordItemEnd'
   | 'listItemsInWindow'
   | 'getItemMerge'

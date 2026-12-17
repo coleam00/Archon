@@ -13,8 +13,9 @@
  *
  * Queued and admitted starts count; a queued start is a start already promised, and the
  * queue admits it later without asking again. A grant counts once its start is admitted.
- * A start that grants its own limit (an operator's `archon trigger retry --grant`) is
- * admitted even when none is left: it raises the allowance by the one start it makes.
+ * An operator's `archon trigger retry --grant` grants the limit its own start counts under
+ * (`grantedBy` on the request): admission admits it even when none is left, since it raises
+ * the allowance by the one start it makes, and it keeps any grant its binding makes.
  */
 import { z } from 'zod';
 import { startLimitSchema, type StartLimit } from './schemas/resource-start';
@@ -40,6 +41,8 @@ export interface StartLimitRow {
   counted: StartLimit | null;
   /** The name of the limit this start raised, or null. */
   grant: string | null;
+  /** Who granted this start past the limit it counted under, or null (`trigger retry --grant`). */
+  grantedBy: string | null;
 }
 
 /**
@@ -87,7 +90,10 @@ export function startLimitStanding(
       afterReset(row, reset)
   ).length;
   const granted = rows.filter(
-    row => row.grant === limit.name && row.status === 'admitted' && afterReset(row, reset)
+    row =>
+      (row.grant === limit.name || (row.grantedBy !== null && row.counted?.name === limit.name)) &&
+      row.status === 'admitted' &&
+      afterReset(row, reset)
   ).length;
   return {
     name: limit.name,

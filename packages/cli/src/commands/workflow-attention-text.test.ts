@@ -427,6 +427,10 @@ test('a refused start names its item, its reason and what moves it on', () => {
   );
   expect(grantable).not.toContain('by hand');
   expect(grantable).not.toContain('once that is fixed');
+  // A limited start on no item recorded no standing: its cause is the missing item, not the limit.
+  const itemless = lines('start_limit', undefined, true);
+  expect(itemless).toContain('once that is fixed, start it again from its recorded start');
+  expect(itemless).not.toContain('--grant');
   // A code a newer binary wrote reads as it is.
   expect(lines('a_newer_code')).toContain('a_newer_code');
   // A linked start names the run on another item that caused it.

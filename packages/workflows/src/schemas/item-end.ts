@@ -45,16 +45,31 @@ export const itemEndBlockerSchema = z.discriminatedUnion('kind', [
 ]);
 export type ItemEndBlocker = z.infer<typeof itemEndBlockerSchema>;
 
-function blockerText(key: string, blocker: ItemEndBlocker): string {
+/** What the blocker is, as one clause naming item `key`: `Run r on item k is running`. */
+export function blockerSubject(key: string, blocker: ItemEndBlocker): string {
   switch (blocker.kind) {
     case 'run':
-      return `Run ${blocker.runId} on item ${key} is ${blocker.status}; let it end, or cancel or abandon it first.`;
+      return `Run ${blocker.runId} on item ${key} is ${blocker.status}`;
     case 'queued_start':
-      return `Start ${blocker.requestId} on item ${key} is queued; \`${withdrawCommand(blocker.requestId)}\` withdraws it.`;
+      return `Start ${blocker.requestId} on item ${key} is queued`;
     case 'open_ask':
-      return `Ask ${blocker.ref} on item ${key} is open; answer or withdraw it in \`archon workflow attention\`.`;
+      return `Ask ${blocker.ref} on item ${key} is open`;
     case 'open_wait':
-      return `Run ${blocker.runId} left an open wait on item ${key}; withdraw it in \`archon workflow attention\`.`;
+      return `Run ${blocker.runId} left an open wait on item ${key}`;
+  }
+}
+
+function blockerText(key: string, blocker: ItemEndBlocker): string {
+  const subject = blockerSubject(key, blocker);
+  switch (blocker.kind) {
+    case 'run':
+      return `${subject}; let it end, or cancel or abandon it first.`;
+    case 'queued_start':
+      return `${subject}; \`${withdrawCommand(blocker.requestId)}\` withdraws it.`;
+    case 'open_ask':
+      return `${subject}; answer or withdraw it in \`archon workflow attention\`.`;
+    case 'open_wait':
+      return `${subject}; withdraw it in \`archon workflow attention\`.`;
   }
 }
 

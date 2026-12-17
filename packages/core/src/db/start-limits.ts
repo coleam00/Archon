@@ -43,6 +43,7 @@ function parseStoredJson(value: unknown): unknown {
 export interface StartLimitColumns {
   startLimit: string | null;
   grantsLimit: string | null;
+  grantedBy: string | null;
 }
 
 /**
@@ -155,6 +156,7 @@ interface StartLimitRequestRow {
   ended_unstarted: boolean | number;
   start_limit: unknown;
   grants_limit: unknown;
+  granted_by: unknown;
 }
 
 /**
@@ -164,7 +166,7 @@ interface StartLimitRequestRow {
  * whose run row is gone keeps counting.
  */
 const startLimitRowsSql =
-  (): string => `SELECT q.id, q.queue_position, q.status, q.start_limit, q.grants_limit,
+  (): string => `SELECT q.id, q.queue_position, q.status, q.start_limit, q.grants_limit, q.granted_by,
        CASE WHEN q.status = 'admitted' AND w.status IN (${TERMINAL_WORKFLOW_STATUSES.map(status => `'${status}'`).join(', ')})
              AND ${getDialect().jsonText('w.metadata', EXECUTION_OWNER_METADATA_KEY)} IS NULL
             THEN 1 ELSE 0 END AS ended_unstarted
@@ -185,6 +187,7 @@ function startLimitRow(row: StartLimitRequestRow): StartLimitRow {
         ? null
         : storedStartLimitSchema.parse(parseStoredJson(row.start_limit)),
     grant: typeof row.grants_limit === 'string' ? row.grants_limit : null,
+    grantedBy: typeof row.granted_by === 'string' ? row.granted_by : null,
   };
 }
 
@@ -193,21 +196,21 @@ function startLimitRow(row: StartLimitRequestRow): StartLimitRow {
  * transaction after `lockAdmission`, so two starts cannot both take the last one. Returns
  * what the start's request records, or why it is refused. A limited start on no item is
  * refused: the count is per item, and letting it through would start it without a limit.
- * A grant on no item raises nothing. A start that grants its own limit (an operator's
- * `archon trigger retry --grant`) raises the allowance by the one start it makes, so it is
- * admitted at the limit and counts as one more granted and one more used. A start refused at
- * its limit may stop its item (`recordRefusedStartStop`). `start` names the receipt, the
- * binding and the refused start's stored intent.
+ * A grant on no item raises nothing. A start an operator granted (`grantedBy`, by
+ * `archon trigger retry --grant`) raises the limit it counts under by the one start it makes,
+ * so it is admitted at the limit and counts as one more granted and one more used; a grant its
+ * binding declares (`grants`) never lifts that binding's own cap. A start refused at its limit
+ * may stop its item (`recordRefusedStartStop`). `start` names the receipt, the binding and the
+ * start's stored intent.
  */
 export async function countStartLimits(
   query: Query,
   item: { id: string; key: string } | null,
-  limit: StartLimit | undefined,
-  grants: string | undefined,
   start: { receiptId: string; bindingId: string; persisted: ResourceStartBindingIntent }
 ): Promise<StartLimitColumns | { refused: string; limit?: StoppedLimit }> {
+  const { limit, grants, grantedBy } = start.persisted;
   const grantsLimit = item === null ? null : (grants ?? null);
-  if (limit === undefined) return { startLimit: null, grantsLimit };
+  if (limit === undefined) return { startLimit: null, grantsLimit, grantedBy: null };
   if (item === null)
     return {
       refused: `Start limit '${limit.name}' counts starts per item, and this start names no item.`,
@@ -220,7 +223,7 @@ export async function countStartLimits(
     rows,
     await lastStartLimitReset(query, item.id, limit.resetOn)
   );
-  if (standing.left === 0 && grants !== limit.name) {
+  if (standing.left === 0 && grantedBy === undefined) {
     const { name, starts, granted, used } = standing;
     const { bindingId, persisted } = start;
     const stop = {
@@ -242,7 +245,7 @@ export async function countStartLimits(
       limit: stop,
     };
   }
-  return { startLimit: JSON.stringify(limit), grantsLimit };
+  return { startLimit: JSON.stringify(limit), grantsLimit, grantedBy: grantedBy ?? null };
 }
 
 /** See `IResourceStartStore.readItemStartLimits`. Each limit stands by its latest recorded spec. */
