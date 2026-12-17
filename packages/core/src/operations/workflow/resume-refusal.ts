@@ -1,4 +1,4 @@
-import type { Hold } from '@archon/workflows/schemas/hold';
+import { holdScopeFlags, type Hold } from '@archon/workflows/schemas/hold';
 import { RunFilesRetiredError } from '@archon/workflows/schemas/workflow-run';
 import {
   StartHeldError,
@@ -118,7 +118,7 @@ export function resumeRefusalOf(error: unknown): ResumeRefusal | undefined {
   if (error instanceof StartHeldError)
     return {
       kind: 'held',
-      message: `${error.message} The run stays failed; resume it once no hold keeps it: holdWithdraw or holdAllow (on the CLI: \`archon hold withdraw\` or \`archon hold allow\`).`,
+      message: `${error.message} The run stays failed; resume it once no hold keeps it: holdWithdraw or holdAllow (on the CLI: ${error.holds.map(hold => `\`archon hold withdraw ${holdScopeFlags(hold.target)}\``).join(', ')} or \`archon hold allow --project <p>\`).`,
       holds: error.holds,
     };
   if (error instanceof RunFilesRetiredError)

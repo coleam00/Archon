@@ -54,7 +54,9 @@ with `input_invalid`, naming each missing field once.
 The server also serves the `archon-attention` skill through the MCP skills extension
 (`io.modelcontextprotocol/skills`). It teaches the order (list, then work each open item: get,
 claim, answer or release on giving up, and only then wait with the list's cursor), says for each kind of attention item what it is and whether it takes
-an answer, and carries one reference per operation `operate_read` or `operate_write` runs,
+an answer, says when to leave a decision to a person, how to name a project (`projectList`
+through `operate_read` lists them, and a refusal for an unknown project names it) and how to
+set and withdraw only its own hold, and carries one reference per operation `operate_read` or `operate_write` runs,
 with its input schema and the tool that runs it. The other tools publish their input in
 `tools/list`.
 `resources/list` lists the skill and every reference, so a client without skills support
@@ -173,8 +175,8 @@ shorter wait but not a longer one: a `timeout` over 30 is refused with `input_in
 tightest documented client limit is Claude Code's, which waits 60 seconds for a response to
 start; OpenAI's tunnel closes a request after 120 seconds including queueing, and ChatGPT's own
 limit is not documented. 30 seconds leaves half the tightest limit for queueing and the network.
-A wait that ends returns `outcome: "timeout"` with a cursor, and every wait reply says to wait
-again with it. Waiting again loses nothing: the cursor is the whole resume, and a new session
+A wait that ends returns `outcome: "timeout"` with a cursor, and its `next` says nothing
+changed and to wait again with it; a reply with changes says to work them first. Waiting again loses nothing: the cursor is the whole resume, and a new session
 continues from the last cursor the client kept. The CLI's `--wait` and the HTTP feed still take
 up to 240 seconds.
 

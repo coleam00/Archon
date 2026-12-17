@@ -336,10 +336,10 @@ platform and GitHub the only supported forge; others need a community plugin.
 ## Update Archon
 
 Follow the update guide at https://archon.diy/getting-started/updating/. It updates
-without breaking running work: hold new runs (`archon hold set`), wait until no run
+without breaking running work: hold new runs (`archon hold set --install`), wait until no run
 is live, update with the method Archon was installed with, update the packs and
 re-apply their bindings, check the install with `archon doctor` and `archon trigger
-check`, withdraw the hold (`archon hold withdraw`), and resume the runs that stopped. A
+check`, withdraw the hold (`archon hold withdraw --install`), and resume the runs that stopped. A
 release binary also needs its providers added again (`archon provider add <ids>`)
 and its forge plugin updated (`archon plugin update <id>`); the guide says when.
 

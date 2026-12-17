@@ -273,6 +273,7 @@ A caller who may not is refused with `not_permitted` and nothing is written (for
 | `attentionRelease` | `archon workflow release` | `POST /api/attention/release` | The run's starter or an admin |
 | `attentionLabel` | `archon workflow label` | `POST /api/attention/label` | The run's starter or an admin |
 | `waitSignal` | `archon workflow signal` | `POST /api/wait/signal` | The run's starter or an admin |
+| `projectList` | `archon project list` | `GET /api/project/list` | Anyone who reaches the install |
 | `projectAdd` | `archon project add` | `POST /api/project/add` | Admin only |
 | `projectRename` | `archon project rename` | `POST /api/project/rename` | Admin only |
 | `projectMove` | `archon project move` | `POST /api/project/move` | Admin only |

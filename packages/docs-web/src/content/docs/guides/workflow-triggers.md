@@ -1020,8 +1020,8 @@ A sub-run of a workflow that declares a resource waits for its item the same way
 To stop new work from starting without cancelling anything, for maintenance, a restart, a full disk, a spending limit or a machine you need for something else, set the install hold:
 
 ```bash
-archon hold set    # nothing new starts
-archon hold withdraw   # start what was held
+archon hold set --install       # nothing new starts
+archon hold withdraw --install  # start what was held
 ```
 
 To hold only part of the install, name a project or an item. An item hold also holds every item `part_of` it, so holding a work order holds its members:

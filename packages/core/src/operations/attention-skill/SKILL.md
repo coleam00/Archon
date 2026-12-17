@@ -16,8 +16,9 @@ build one yourself.
 ## The order
 
 1. `attention_list` once: the open `items` now, every `open` ref, and a `cursor`.
-2. Work each open item before you wait. `attention_get` its ref: what the item says, and for
-   a question its options, context and evidence. For a kind that takes an answer,
+2. Work or leave each open item before you wait. `attention_get` its ref: what the item says,
+   and for a question its options, context and evidence. Decide first whether the decision is
+   yours ("Leaving a decision to a person" below). For a kind that takes an answer,
    `attention_claim` the ref first, so nobody else works or answers the same item; a claim
    held by someone else is refused with `claim_held`, so leave that item. Then
    `attention_answer` with the ref and your answer, which cannot be taken back, or
@@ -45,6 +46,39 @@ one, the name of the account the install runs as. Authorization never reads it.
 Call `whoami` before you act: it answers the name your calls record and your `role`. Each
 tool's description and each operation's reference say which roles may use it, so you know
 before you call it whether it will be refused.
+
+## Leaving a decision to a person
+
+An answer, and an `operate_write` that ends, abandons, cancels or removes something, cannot be
+undone. Act only when your task covers that decision and the item's evidence settles it.
+Otherwise leave the item: `attention_release` it if you claimed it, and report it to whoever
+you work for, with its ref and what you would choose.
+
+## Acting beside others
+
+Only kinds that take an answer can be claimed; "The kinds of item" says which. For every other
+kind nothing stops another agent or a person acting on the same item while you do. Call
+`attention_get` again right before you act on one, and read a refusal of your write (the run
+already ended, nothing left to withdraw) as someone else having acted, not as an error to work
+around.
+
+## Naming a project
+
+An operation that names a project takes its id or name, and the hold, attention and state
+operations also take its project key. `projectList` (through `operate_read`) lists every
+registered project with all three. When a project you were given is not found, list the
+projects; never widen what you act on because a name did not match.
+
+## Holds
+
+`holdSet` stops new runs from starting until the hold is withdrawn. Name the `project` (and
+`item` for one item in it). `install: true` holds the whole install, every new run on it: set
+it only when your task says to stop new runs everywhere. Keep the `setId` that `holdSet`
+returns, and withdraw with `holdWithdraw` and that `setId`, so you remove only your own hold.
+When `holdSet` answers `alreadySet: true`, the scope was already held: the hold and its `setId`
+belong to whoever set it, so do not withdraw it; tell whoever you work for that the hold you
+needed was someone else's. A withdrawal without a `setId` removes the scope's hold whoever set
+it; its result then says so with `setByOther: true`, and you tell whoever you work for.
 
 ## Reading what an item says
 

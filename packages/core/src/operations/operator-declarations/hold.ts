@@ -2,7 +2,7 @@
 import { declareOperations } from '../operation-names';
 
 /** Why `--chat-project-id` does not apply to a hold operation. */
-const HOLD_SCOPE = 'a hold: its scope is its --project and --item.';
+const HOLD_SCOPE = 'a hold: its scope is its --project and --item, or --install.';
 
 /** The flags that name a hold's scope. */
 const HOLD_TARGET = {
@@ -17,10 +17,15 @@ const HOLD_TARGET = {
     description: 'With --project: the item in it, and the items part_of it',
   },
 } as const;
-/** A set's or withdrawal's project, which it may leave out to name the whole install. */
-const HOLD_PROJECT_OR_INSTALL = {
-  ...HOLD_TARGET.project,
-  description: `${HOLD_TARGET.project.description}; without it, the whole install`,
+/**
+ * A set's or withdrawal's other scope. The whole install is named, never left as the default of
+ * a missing project: one forgotten flag would stop every new run.
+ */
+const HOLD_INSTALL = {
+  install: {
+    kind: 'boolean',
+    description: 'The whole install, every new run on it, instead of a --project',
+  },
 } as const;
 /** What an allow or withdrawal does once it lets starts through, as its summary says it. */
 const DRAINS =
@@ -38,13 +43,13 @@ export const holdDeclarations = declareOperations({
     readOnly: false,
     cli: {
       takesAs: true,
-      input: { ...HOLD_TARGET, project: HOLD_PROJECT_OR_INSTALL, ...HOLD_REASON },
+      input: { ...HOLD_TARGET, ...HOLD_INSTALL, ...HOLD_REASON },
       noProjectScope: HOLD_SCOPE,
     },
     http: {
       method: 'post',
       summary:
-        'Hold new runs on a project, an item, or with no project the whole install: every new run on it waits',
+        'Hold new runs on a project, an item in it, or with install the whole install: every new run on it waits. Keep the setId it returns: holdWithdraw with the same scope and that setId removes only this hold. With alreadySet true the hold, and its setId, are whoever set it first: do not withdraw it',
       failure: 'Failed to set the hold',
     },
   },
@@ -76,7 +81,7 @@ export const holdDeclarations = declareOperations({
     cli: {
       input: {
         ...HOLD_TARGET,
-        project: HOLD_PROJECT_OR_INSTALL,
+        ...HOLD_INSTALL,
         setId: {
           kind: 'string',
           value: '<id>',
@@ -88,7 +93,7 @@ export const holdDeclarations = declareOperations({
     },
     http: {
       method: 'post',
-      summary: `Withdraw the hold, or the allows, set on a project, an item, or with no project the whole install, ${DRAINS}`,
+      summary: `Withdraw the hold, or the allows, set on a project, an item in it, or with install the whole install (with setId, only that set of the hold; without it, whoever set it), ${DRAINS}`,
       failure: 'Failed to withdraw the hold',
     },
   },

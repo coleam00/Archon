@@ -23,10 +23,11 @@ import {
   operationReferencePath,
   OWN_TOOL_OPERATIONS,
 } from '@archon/core/operations/attention-skill';
-import { inputInvalid } from '@archon/core/operations/operation';
+import { inputInvalid, type ResultOf } from '@archon/core/operations/operation';
 import {
   operatorOperations,
   type OperatorDeps,
+  type OperatorOperations,
   type OperatorOperationName,
 } from '@archon/core/operations/operator-operations';
 import { MODEL_SURFACES } from '@archon/core/operations/model-surfaces';
@@ -118,9 +119,15 @@ const ANSWERABLE_KINDS = (
 
 type OwnToolName = keyof typeof OWN_TOOL_OPERATIONS;
 
-/** What `attention_wait` adds to its reply, so a model that reads only the reply waits again. */
-const WAIT_AGAIN =
-  'Work the changed items, then call attention_wait again with after set to this cursor.';
+/**
+ * What `attention_wait` adds to its reply, by its outcome, so a model that reads only the reply
+ * waits again, and does not look for changed items after a timeout returned none.
+ */
+const WAIT_NEXT: Record<ResultOf<OperatorOperations['attentionFeed']>['outcome'], string> = {
+  changed: 'Work the changed items, then call attention_wait again with after set to this cursor.',
+  timeout:
+    'Nothing changed before the wait ended. Call attention_wait again with after set to this cursor.',
+};
 
 /**
  * The tools over one entry each, by MCP name; which entry each runs is core's
@@ -165,7 +172,13 @@ export const MCP_OPERATION_TOOLS = {
     },
     bound: WAIT_BOUND,
     // MCP only, like attention_list's missing outcome: core's feed result does not change.
-    reply: reply => (reply.ok ? { ...reply, next: WAIT_AGAIN } : reply),
+    reply: reply =>
+      reply.ok
+        ? {
+            ...reply,
+            next: WAIT_NEXT[operatorOperations.attentionFeed.result.parse(reply).outcome],
+          }
+        : reply,
     note: `Call it once the items you hold are worked, with the cursor attention_list or the last wait returned. When something changed it returns outcome "changed" with the changed items, every open ref and a cursor; when the wait ends first it returns only outcome "timeout" and a cursor. Work the changed items (attention_get a ref), then wait again with the cursor it returns. ${UNTRUSTED}`,
   },
   attention_get: {
