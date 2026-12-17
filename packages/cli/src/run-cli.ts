@@ -335,8 +335,9 @@ export const MEMBER_OPEN_READS: readonly (readonly [string, string?])[] = [
   ['help'],
 ];
 
-/** Why a chat member may not run this command, or undefined when it may. */
+/** Why this invocation may not run its command, or undefined when it may: the operator may. */
 function memberRefusal(operations: CliOperations, ctx: CliRouteContext): string | undefined {
+  if (ctx.caller.kind === 'operator') return undefined;
   // An operation counts only where dispatch routes to it: `workflow run --internal-resume-run`
   // names `runStart` but runs a resume's owner, which continues any run it names unchecked.
   if (
@@ -396,10 +397,8 @@ async function assertFileStoreIfNeeded({
 async function dispatchCommand(operations: CliOperations, ctx: CliRouteContext): Promise<number> {
   const { command, subcommand } = ctx;
   // First: every route below, the early ones included, is one a member may not reach.
-  if (ctx.caller.kind === 'member') {
-    const refusal = memberRefusal(operations, ctx);
-    if (refusal !== undefined) return await fail(ctx.json, refusal);
-  }
+  const refusal = memberRefusal(operations, ctx);
+  if (refusal !== undefined) return await fail(ctx.json, refusal);
   await assertFileStoreIfNeeded(ctx);
 
   if (command === 'forge') return await routes.runForge(ctx);

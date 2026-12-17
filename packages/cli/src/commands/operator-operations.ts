@@ -594,15 +594,13 @@ async function cliProjectDeps(host: WorkflowHost): Promise<OperatorDeps['project
  * What the operator operations read from the CLI, over the CLI's workflow host: the deps an
  * operation command and `archon chat`'s operation tools run over. `cwd` is the directory the
  * CLI runs in; a resumed run continues in a detached owner process started there. A chat
- * member's `caller` exists only on an install with distinct users (the chat turn mints its
- * credential only there), so the operations read the install's conversations as private.
- * For the operator the answer is never read: the operator reaches every conversation.
+ * member exists only where distinct users do (only there is a turn credential minted).
  */
 export async function cliOperatorDeps(
   host: WorkflowHost,
   cwd: string,
   forgeTrustedEnv: NodeJS.ProcessEnv,
-  caller: CliCaller
+  caller: CliCaller = OPERATOR_CALLER
 ): Promise<OperatorDeps> {
   const distinctUsers = () => caller.kind === 'member';
   // Resolved only when a start is written: most operations never read it, and choosing it
@@ -704,7 +702,7 @@ export async function cliChatOperatorDeps(
 ): Promise<{ host: WorkflowHost; operatorDeps: OperatorDeps }> {
   const { createCliWorkflowHost } = await import('../utils/workflow-host');
   const host = await createCliWorkflowHost({ forgeTrustedEnv, preparesOnly: true });
-  return { host, operatorDeps: await cliOperatorDeps(host, cwd, forgeTrustedEnv, OPERATOR_CALLER) };
+  return { host, operatorDeps: await cliOperatorDeps(host, cwd, forgeTrustedEnv) };
 }
 
 /**
@@ -720,12 +718,7 @@ export async function invokeCliOperation<N extends OperatorOperationName>(
   forgeTrustedEnv: NodeJS.ProcessEnv
 ) {
   const { createCliWorkflowHost } = await import('../utils/workflow-host');
-  const deps = await cliOperatorDeps(
-    await createCliWorkflowHost(),
-    process.cwd(),
-    forgeTrustedEnv,
-    OPERATOR_CALLER
-  );
+  const deps = await cliOperatorDeps(await createCliWorkflowHost(), process.cwd(), forgeTrustedEnv);
   return invokeOperation(
     operatorOperations[name],
     depsOf(operatorOperations, deps, name),
@@ -783,7 +776,7 @@ export async function workflowTryCommand(
   // As `workflow run`: the start's preparation fetches with the forge credential.
   const host = await createCliWorkflowHost({ forgeTrustedEnv, preparesOnly: true });
   // `workflow try` is not on the table, so a chat member never reaches it.
-  const operator = await cliOperatorDeps(host, cwd, forgeTrustedEnv, OPERATOR_CALLER);
+  const operator = await cliOperatorDeps(host, cwd, forgeTrustedEnv);
   const deps = {
     ...operator,
     runStart: { ...operator.runStart, discoveryCwd: resolve(cwd, source) },
