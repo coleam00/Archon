@@ -29,7 +29,7 @@ import {
 import { readItemStopped } from '@archon/workflows/schemas/run-metadata';
 import { cancelledByNodeLabel } from '@archon/workflows/schemas/run-terminal-reason';
 import { formatSkipCause } from './workflow-node-summaries';
-import { getLog, NAME_ITEM_HINT, type RunDestination } from './workflow-shared';
+import { getLog, NAME_ITEM_HINT } from './workflow-shared';
 import { pendingDurableWait, type PendingWaitContinuation } from './workflow-wait-continuation';
 
 /**
@@ -179,7 +179,6 @@ export interface RunResultPresentation {
   result: WorkflowExecutionResult;
   adapter: CLIAdapter;
   conversationId: string;
-  destination: RunDestination;
   detachedProcessOwner: boolean;
 }
 
@@ -191,8 +190,7 @@ export interface RunResultPresentation {
 export async function presentRunResult(
   input: RunResultPresentation
 ): Promise<PendingWaitContinuation | undefined> {
-  const { host, workflow, result, adapter, conversationId, destination, detachedProcessOwner } =
-    input;
+  const { host, workflow, result, adapter, conversationId, detachedProcessOwner } = input;
   if ('handedOff' in result) return presentHandoff(result, detachedProcessOwner);
   const run = await readRunForPresentation(host, result);
 
@@ -201,7 +199,7 @@ export async function presentRunResult(
     // A durable wait with a deadline (time, event or usage limit) is this process's own
     // cursor to wake; an `attention` pause has no deadline and stays with whoever answers it.
     if (result.waitCursor !== undefined) {
-      return presentDurableWait(host, result.workflowRunId, result.waitCursor, destination);
+      return presentDurableWait(host, result.workflowRunId, result.waitCursor);
     }
     // A paused run has no outcome: it is written only when the run completes.
     if (result.byOperator)
@@ -336,8 +334,7 @@ export function printRefusedStart(run: WorkflowRun | null): void {
 async function presentDurableWait(
   host: CliReaders,
   runId: string,
-  waitCursor: ReturnType<typeof deadlineWaitCursor>,
-  destination: RunDestination
+  waitCursor: ReturnType<typeof deadlineWaitCursor>
 ): Promise<PendingWaitContinuation | undefined> {
   const pausedRun = await host.deps.store.getWorkflowRun(runId);
   if (pausedRun === null || !resumeCursorMatches(pausedRun, waitCursor)) return;
@@ -349,7 +346,7 @@ async function presentDurableWait(
   );
   const signal = eventWaitLine(pausedRun);
   if (signal !== undefined) console.log(signal);
-  return { run: pausedRun, wait: { ...wait, cursor: waitCursor }, destination };
+  return { run: pausedRun, wait: { ...wait, cursor: waitCursor } };
 }
 
 async function sendResultCard(

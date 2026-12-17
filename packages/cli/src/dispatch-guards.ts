@@ -13,8 +13,6 @@ import { DID_YOU_MEAN, modeOf, workflowSubcommands } from './accepted-flags';
 import type { CliFlag } from './args';
 import { type Declarations, operationUsage } from './routes/operator-operations';
 
-export const RUN_PROJECT_CONFLICT_FLAGS = ['folder', 'base-branch', 'dry-run'] as const;
-
 /**
  * `workflow signal` continues an existing run in this process: the run it recorded on
  * (`continueSignaledWait`). A continuation keeps its model bindings and needs an

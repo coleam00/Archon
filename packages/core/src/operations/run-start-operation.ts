@@ -20,6 +20,7 @@ import type { StartReceiptInspection } from '@archon/workflows/resource-start-st
 import type { IWorkflowStore } from '@archon/workflows/store';
 import { z } from 'zod';
 import { parseWorkflowRunConfig } from '../config/run-config';
+import { isConversationVisible } from '../db/conversation-visibility';
 import type { Codebase } from '../schemas/codebase';
 import type { WorkflowHost } from '../workflows/host-store';
 import { adoptionCheckout, operatorStart, type OperatorStart } from '../workflows/operator-start';
@@ -29,6 +30,7 @@ import { attentionStartSchema } from './attention-operations';
 import { inputInvalidRefusalSchema, operationOver, refusalSet } from './operation';
 import { operatorDeclarations } from './operator-declarations';
 import {
+  conversationVisibilityOf,
   notPermittedRefusal,
   notPermittedRefusalSchema,
   requireStartActor,
@@ -71,10 +73,19 @@ export interface RunStartDeps extends RunTargetDeps {
     >;
     codebases: Pick<WorkflowHost['records']['codebases'], 'getCodebase'>;
     isolation: Pick<WorkflowHost['records']['isolation'], 'findLatestByCodebaseAndWorkingPath'>;
+    /** The conversation a start names, read to check the caller may reach it. */
+    conversations: Pick<WorkflowHost['records']['conversations'], 'getConversationById'>;
+    /** Whether the install has distinct users, whose web and CLI conversations are private. */
+    distinctUsers(): boolean;
     /** The host the start is recorded for: the one this surface drains. */
     hostId: string;
     /** How the surface starts the start it wrote, before the operation reads it back. */
     started(written: readonly SourceReceiptAcceptance[]): Promise<void>;
+    /**
+     * A local checkout the surface starts workflows from, as it is, instead of the project's
+     * (`launch.discoveryCwd`): only the CLI's `archon workflow try` names one.
+     */
+    discoveryCwd?: string;
     /**
      * The user an operator's start runs as: the install operator user the host finds or
      * creates. A signed-in user's start runs as that user, without asking.
@@ -86,13 +97,17 @@ export interface RunStartDeps extends RunTargetDeps {
 /** The deps over `host`, starting what a start writes on host `hostId` with `started`. */
 export function runStartDeps(
   host: Pick<WorkflowHost, 'deps' | 'records'>,
-  surface: Pick<RunStartDeps['runStart'], 'hostId' | 'started' | 'runAs'>
+  surface: Pick<
+    RunStartDeps['runStart'],
+    'hostId' | 'started' | 'runAs' | 'discoveryCwd' | 'distinctUsers'
+  >
 ): Pick<RunStartDeps, 'runStart'> {
   return {
     runStart: {
       store: host.deps.store,
       codebases: host.records.codebases,
       isolation: host.records.isolation,
+      conversations: host.records.conversations,
       ...surface,
     },
   };
@@ -371,8 +386,33 @@ async function configRun(
 }
 
 /**
- * What the start records, once its project, continuation, caller, item, config run and lane
- * are resolved; or the refusal of the first that is not. Nothing is written before it.
+ * The conversation a start names, when the caller may reach it; the run records it and streams
+ * there. A missing and an unreachable conversation are refused alike, as on every conversation
+ * route: an id is guessable, so the refusal must not say that it exists.
+ */
+async function startConversation(
+  runStart: RunStartDeps['runStart'],
+  named: string | undefined,
+  actor: RunActor
+): Promise<Resolved<undefined>> {
+  if (named === undefined) return { ok: true, value: undefined };
+  const visibility = conversationVisibilityOf(actor, runStart.distinctUsers());
+  const conversation = visibility && (await runStart.conversations.getConversationById(named));
+  if (conversation && isConversationVisible(conversation, visibility))
+    return { ok: true, value: undefined };
+  return {
+    ok: false,
+    refusal: {
+      code: 'not_permitted',
+      message: `No conversation you can reach has the record id '${named}'. Name the conversation by its record id: the \`id\` that GET /api/conversations lists, not its platform conversation id.`,
+    },
+  };
+}
+
+/**
+ * What the start records, once its project, continuation, caller, conversation, item, config
+ * run and lane are resolved; or the refusal of the first that is not. Nothing is written
+ * before it.
  */
 async function resolveStart(
   deps: RunStartDeps,
@@ -400,6 +440,8 @@ async function resolveStart(
   }
   const runAs = await runAsUser(deps, actor, declared?.run);
   if (!runAs.ok) return runAs;
+  const conversation = await startConversation(runStart, input.conversation, actor);
+  if (!conversation.ok) return conversation;
   const item = await startItem(runStart.store, input.item, declared?.run, target.project.key);
   if (!item.ok)
     return { ok: false, refusal: { code: 'continuation_refused', message: item.message } };
@@ -412,6 +454,7 @@ async function resolveStart(
     hostId: runStart.hostId,
     runAsUserId: runAs.userId,
     cwd: codebase.default_cwd,
+    discoveryCwd: runStart.discoveryCwd,
     workflowName: input.workflow,
     inputs: input.inputs ?? {},
     ...lane.value,
@@ -423,18 +466,23 @@ async function resolveStart(
 
 /**
  * The refusal a written start's recorded refusal reads as: an unknown workflow and missing
- * inputs by their typed reasons, anything else as `refused` with its cause.
+ * inputs by their typed reasons, anything else as `refused` with its cause. A start from a
+ * workflow source (`discoveryCwd`) misses the workflow in that source, which the problem
+ * names, so it is not sent to the project's workflow list.
  */
 function refusalOfStart(
   workflow: string,
-  projectName: string,
+  { projectName, discoveryCwd }: { projectName: string; discoveryCwd: string | undefined },
   receiptId: string,
   { reason, refusal }: RefusedStart
 ): Refusal {
   if (refusal?.reason === 'workflow_unknown')
     return {
       code: 'unknown_workflow',
-      message: `Project ${projectName} cannot start it: ${refusal.problem ?? reason}. List the project's workflows (on the CLI: \`archon workflow list\`).`,
+      message:
+        discoveryCwd === undefined
+          ? `Project ${projectName} cannot start it: ${refusal.problem ?? reason}. List the project's workflows (on the CLI: \`archon workflow list\`).`
+          : `The workflow source cannot start it: ${refusal.problem ?? reason}`,
       receiptId,
     };
   if (refusal?.reason === 'inputs_missing')
@@ -495,7 +543,14 @@ const runStart = operation(operatorDeclarations.runStart, {
     await deps.runStart.started([acceptance]);
     const read = await readStartBack(deps.runStart.store.getStartReceipt, receiptId, acceptance);
     if (read.refused !== undefined)
-      return refuse(refusalOfStart(input.workflow, projectName, receiptId, read.refused));
+      return refuse(
+        refusalOfStart(
+          input.workflow,
+          { projectName, discoveryCwd: start.discoveryCwd },
+          receiptId,
+          read.refused
+        )
+      );
     return {
       ok: true,
       result: {

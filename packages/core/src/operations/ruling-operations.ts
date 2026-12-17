@@ -92,8 +92,8 @@ export const rulingWithdrawRefusals = refusalSet({
  * binding input (`{item: answers}`) runs on them, unless its trigger file changes first,
  * which rebuilds it from the item as it then stands. A stage that reads the item live
  * (`item()` in `archon:script`) sees the change. A queued start is stopped with
- * `archon trigger withdraw <requestId>`. Nothing withdraws an unprepared one: a hold on the
- * item (`archon hold set --project --item`) keeps it from starting.
+ * `archon trigger withdraw --request <requestId>`. Nothing withdraws an unprepared one: a hold
+ * on the item (`archon hold set --project --item`) keeps it from starting.
  */
 export const unreachedStartSchema = z.discriminatedUnion('phase', [
   z.object({

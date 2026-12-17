@@ -11,15 +11,17 @@ import {
   mockExecuteWorkflow,
   mockFailPreparedRun,
   mockListResumableRunsByParentConversation,
+  mockDiscoverWorkflowsWithConfig,
   mockGetCodebase,
   mockGetOrCreateConversation,
   mockHandleCommand,
-  mockHydrateResumableRun,
   mockStartRunLiveOwner,
   mockValidateAndResolveIsolation,
   operator,
   resetDispatchMocks,
 } from '../../test/orchestrator-agent-harness';
+import { resumeOperatorDeps } from '../../test/resume-operator-deps';
+import type { OperatorDeps } from '../../operations/operator-operations';
 import { handleMessage } from '../orchestrator-agent';
 import { handleWorkflowRunCommand } from '../workflow-dispatch';
 
@@ -70,7 +72,8 @@ export function setupRoutingTests() {
   async function dispatchWithInputs(
     platform: ReturnType<typeof makePlatform>,
     inputs: Record<string, string>,
-    result: ReturnType<typeof makeWorkflowResult> = makeWorkflowResult()
+    result: ReturnType<typeof makeWorkflowResult> = makeWorkflowResult(),
+    operatorDeps: OperatorDeps = unusedOperatorDeps
   ): Promise<void> {
     await handleWorkflowRunCommand(
       platform,
@@ -79,48 +82,53 @@ export function setupRoutingTests() {
       result.workflow,
       operator,
       undefined,
-      { inputs }
+      { inputs, operatorDeps }
     );
   }
 
-  /** Drive a refused resume (a lost race by default) with an optional supplied-input map. */
-  async function dispatchLosingResumeRace(
+  /**
+   * Drive a resume the table refuses (the run raced to running by default), with an optional
+   * supplied-input map. The host's `continueRun` throws the refusal, as the engine's claim does.
+   */
+  async function dispatchRefusedResume(
     platform: ReturnType<typeof makePlatform>,
     workflowInputs?: Record<string, string>,
-    refusal?: Error,
-    /** Where the run is lost: at the store's claim, or when taking its live-owner endpoint. */
-    at: 'claim' | 'owner' = 'claim'
-  ): Promise<void> {
+    refusal?: Error
+  ): Promise<ReturnType<typeof resumeOperatorDeps>> {
     // `mock.module` MERGES, so `WorkflowNotResumableError` is the real class here.
     const { WorkflowNotResumableError } = await import('../../db/workflows');
     const result = makeWorkflowResult({ inputs: { diff: { required: true } } });
+    const run = makeResumableRun({
+      id: 'raced-run-1',
+      working_path: '/repos/test-repo/worktrees/paused',
+      status: 'paused',
+    });
     mockGetCodebase.mockReturnValueOnce(Promise.resolve(makeCodebase()));
-    mockListResumableRunsByParentConversation.mockReturnValueOnce(
-      Promise.resolve([
-        makeResumableRun({
-          id: 'raced-run-1',
-          working_path: '/repos/test-repo/worktrees/paused',
-          status: 'paused',
-        }),
-      ])
+    mockListResumableRunsByParentConversation.mockReturnValueOnce(Promise.resolve([run]));
+    // The run's own definition requires `diff`, so the gate defers that error for the refusal.
+    mockDiscoverWorkflowsWithConfig.mockResolvedValueOnce({
+      workflows: [{ workflow: result.workflow.definition, source: 'project' }],
+      errors: [],
+    });
+    const resume = resumeOperatorDeps(run);
+    resume.continueRun.mockRejectedValueOnce(
+      refusal ?? new WorkflowNotResumableError('raced-run-1', 'running')
     );
-    const lost = refusal ?? new WorkflowNotResumableError('raced-run-1', 'running');
-    if (at === 'owner') mockStartRunLiveOwner.mockRejectedValueOnce(lost);
-    else mockHydrateResumableRun.mockRejectedValueOnce(lost);
     if (workflowInputs) {
-      await dispatchWithInputs(platform, workflowInputs, result);
-      return;
+      await dispatchWithInputs(platform, workflowInputs, result, resume.deps);
+      return resume;
     }
     mockGetOrCreateConversation.mockReturnValueOnce(Promise.resolve(makeDispatchConversation()));
     mockHandleCommand.mockReturnValueOnce(Promise.resolve(result));
     await handleMessage(platform, 'conv-1', '/workflow run test-workflow', {
-      operatorDeps: unusedOperatorDeps,
+      operatorDeps: resume.deps,
       actor: operator,
     });
+    return resume;
   }
   return {
     makeWorkflowResult,
-    dispatchLosingResumeRace,
+    dispatchRefusedResume,
     dispatchWithInputs,
   };
 }

@@ -1,6 +1,20 @@
 import * as hostPath from 'node:path';
 import type { PlatformPath } from 'node:path';
+import { operatorDeclarations } from '../operations/operator-declarations';
 import { quoteCommandArg } from '../utils/command-args';
+
+/**
+ * How an operator is told to move a project to another checkout path: the `projectMove`
+ * operation, by its name and input keys, with the CLI spelling beside it. Every refusal and
+ * warning that offers a move names it through here.
+ */
+export function moveProjectRemedy(project = '<id|name>', path = '<absolute-path>'): string {
+  const { name, cli } = operatorDeclarations.projectMove;
+  return (
+    `${name} with project ${quoteCommandArg(project)} and path ${quoteCommandArg(path)} ` +
+    `(on the CLI: \`archon ${cli.command.join(' ')} --project ${quoteCommandArg(project)} --path ${quoteCommandArg(path)}\`)`
+  );
+}
 
 export class InvalidCodebaseDefaultCwdError extends Error {
   constructor(
@@ -9,7 +23,7 @@ export class InvalidCodebaseDefaultCwdError extends Error {
   ) {
     super(
       `Project ${quoteCommandArg(project)} has a stored default_cwd that is not absolute: ${defaultCwd}. ` +
-        `Repair it in Archon chat with /update-project ${quoteCommandArg(project)} <absolute-path>.`
+        `Repair it by moving the project to its checkout: ${moveProjectRemedy(project)}.`
     );
     this.name = 'InvalidCodebaseDefaultCwdError';
   }

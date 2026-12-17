@@ -1,7 +1,7 @@
 /**
  * The operator token operations' conformance fixtures: every surface (core called directly, the
- * CLI, HTTP, chat) runs them through its own transport, from `runOperatorConformance`. Who may
- * manage tokens is the table's admin check, proven for every admin entry by
+ * CLI, HTTP, chat, MCP) runs them through its own transport, from `runOperatorConformance`. Who
+ * may manage tokens is the table's admin check, proven for every admin entry by
  * `operator-permissions.conformance`; that a token names its caller over HTTP is the HTTP
  * surface's `callNamed`, which every fixture recording a declared name runs through. A token
  * the list and revoke cases need is created through the store, so they run on every surface.
@@ -11,16 +11,8 @@ import type { ConformanceHost } from './operation.conformance';
 
 export function operatorTokenConformance(host: ConformanceHost): void {
   describe('operator token operations', () => {
-    if (host.transcribed)
-      test('a surface whose answers go into a transcript does not create a token', async () => {
-        expect(await host.call('operatorTokenCreate', { name: 'transcribed' })).toMatchObject({
-          ok: false,
-          refusal: { code: 'surface_unsupported' },
-        });
-        const listed = await host.deps.operatorTokens.listOperatorTokens();
-        expect(listed.map(({ name }) => name)).not.toContain('transcribed');
-      });
-    else
+    // A surface a model reads does not offer create: its answer is the token itself.
+    if (!host.transcribed) {
       test('create shows the token once, as a token that names its operator', async () => {
         const created = await host.call('operatorTokenCreate', { name: 'factory agent' });
         if (!created.ok) throw new Error(created.refusal.message);
@@ -36,6 +28,15 @@ export function operatorTokenConformance(host: ConformanceHost): void {
         const { operatorTokenName } = await import('../db/operator-tokens');
         expect(await operatorTokenName(token.token)).toBe('factory agent');
       });
+
+      test('a name is held to the declared-name rule: 1 to 64 characters on one line', async () => {
+        for (const name of ['x'.repeat(65), 'two\nlines', ''])
+          expect(await host.call('operatorTokenCreate', { name })).toMatchObject({
+            ok: false,
+            refusal: { code: 'input_invalid' },
+          });
+      });
+    }
 
     test('list shows each live token by id and name, never the token', async () => {
       const { token, ...shown } = await host.deps.operatorTokens.createOperatorToken('listed');
@@ -57,14 +58,6 @@ export function operatorTokenConformance(host: ConformanceHost): void {
         ok: false,
         refusal: { code: 'unknown_token' },
       });
-    });
-
-    test('a name is held to the declared-name rule: 1 to 64 characters on one line', async () => {
-      for (const name of ['x'.repeat(65), 'two\nlines', ''])
-        expect(await host.call('operatorTokenCreate', { name })).toMatchObject({
-          ok: false,
-          refusal: { code: 'input_invalid' },
-        });
     });
   });
 }

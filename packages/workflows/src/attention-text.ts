@@ -9,6 +9,8 @@
  */
 import { formatAge } from '@archon/paths/duration';
 import type { AttentionQueueItem, RunAttentionQueueItem } from './attention-queue';
+import { limitCredentialLabel } from './attention-queue-item';
+import { credentialSwitchLine, storeCredentialLine } from './credential-switch';
 import { stoppedItemRef } from './attention-item-refs';
 import {
   CLI_WORKFLOW_SURFACE,
@@ -40,6 +42,7 @@ import {
 import type { StoppedRefusal, TriggerFileReport } from './schemas/run-metadata';
 import { describeAttentionRecommendation } from './schemas/workflow-run';
 import { shellWord } from './shell-word';
+import { recoverPreparationCommand, retryCommand, withdrawCommand } from './trigger-commands';
 
 const command = (text: string): string => spellWorkflowCommand(CLI_WORKFLOW_SURFACE, text);
 
@@ -167,19 +170,6 @@ export function refusedStartLines(refused: readonly StoppedRefusal[]): string[] 
     ...(refusalRecordsStart(start.reason) ? [retryLine(start.receiptId, start.bindingId)] : []),
     `see the refusal: archon trigger inspect ${start.receiptId}`,
   ]);
-}
-
-/**
- * `archon trigger retry`, by its two targets: a refused start, by the receipt that recorded it
- * (and its binding when the receipt refused several), or a stopped item whose hand-off is
- * incomplete, by its ref. One spelling for attention, the causing stage's output and the
- * operation's own messages.
- */
-export function retryCommand(
-  target: { receipt: string; binding?: string } | { ref: string }
-): string {
-  if ('ref' in target) return `archon trigger retry --ref ${target.ref}`;
-  return `archon trigger retry --receipt ${target.receipt}${target.binding === undefined ? '' : ` --binding ${target.binding}`}`;
 }
 
 /**
@@ -387,7 +377,7 @@ function stoppedLines(item: StoppedItem): string[] {
   // would have passed.
   const next = item.limit?.workflow;
   const start = command(
-    `run ${next === undefined ? '<workflow>' : shellWord(next)} --item ${shellWord(item.item.key)}${checkoutFlag(item)}`
+    `run --workflow ${next === undefined ? '<workflow>' : shellWord(next)} --project <project> --item ${shellWord(item.item.key)}${checkoutFlag(item)}`
   );
   lines.push(
     `run a step on it, which closes this (a workflow that observes the item does not): ${start}${fromProject(item)}`,
@@ -469,7 +459,7 @@ function failedLines(
   return [
     failed,
     ...(resumeAfterFix ? [resumeAfterFixLine(runId), `or ${again}`] : [again]),
-    `or with other inputs: ${command(`run ${shellWord(workflow)} --supersedes ${runId} --input <name>=<value>`)}`,
+    `or with other inputs: ${command(`run --workflow ${shellWord(workflow)} --project <project> --supersedes ${runId} --input <name>=<value>`)}`,
     show,
     readItem,
   ];
@@ -677,7 +667,7 @@ function refusedStartItemLines(
   // starting one there. The causing run's own stop is that run's, and closing it clears nothing.
   if (limit === undefined)
     lines.push(
-      `this clears when a step starts on item ${itemKey}: ${command(`run ${shellWord(workflow ?? '<workflow>')} --item ${shellWord(itemKey)}`)}, with the inputs that workflow requires`,
+      `this clears when a step starts on item ${itemKey}: ${command(`run --workflow ${shellWord(workflow ?? '<workflow>')} --project <project> --item ${shellWord(itemKey)}`)}, with the inputs that workflow requires`,
       causedBy === undefined
         ? `or when binding ${bindingId} fires again and starts it`
         : `or when binding ${bindingId} fires again and starts it; closing run ${causedBy.runId}'s stop does not clear this`
@@ -747,7 +737,7 @@ function preparationLostLines(
   const on = itemKey === null ? '' : ` on item ${itemKey}`;
   return [
     `the start of ${workflow ?? 'its workflow'}${on} (binding ${bindingId}) is still preparing, and the process preparing it is gone`,
-    `return it to pending: archon trigger recover-preparation ${receiptId} ${bindingId} --owner ${ownerId} --yes`,
+    `return it to pending: ${recoverPreparationCommand({ receipt: receiptId, binding: bindingId, owner: ownerId })}`,
     `then prepare it: archon trigger drain --host ${hostId ?? '<host-id>'}`,
     `show the receipt: archon trigger inspect ${receiptId}`,
   ];
@@ -765,17 +755,21 @@ function unreadableStartLines(
     behind === 0
       ? `a start queued on ${resource} (host ${hostId}) cannot be read; nothing is queued behind it yet`
       : `a start queued on ${resource} (host ${hostId}) cannot be read, so ${behind === 1 ? 'the start queued behind it waits' : `the ${String(behind)} starts queued behind it wait`}`,
-    `withdraw it: archon trigger withdraw ${requestId}`,
+    `withdraw it: ${withdrawCommand(requestId)}`,
   ];
 }
 
-/** A queued start a provider's usage limit holds: the limit, its reset and the waiting run. */
+/** A queued start a usage limit holds: the limit, its credential, its reset and the waiting run. */
 function usageLimitedStartLines(
   item: Extract<AttentionQueueItem, { kind: 'usage_limited_start' }>
 ): string[] {
   const { requestId, resource, hostId, workflow } = item.start;
+  const { credential, switchWith: to } = item;
+  const on = credential === undefined ? '' : ` on ${limitCredentialLabel(credential)}`;
   return [
-    `${workflow} queued on ${resource} (host ${hostId}) waits for ${item.provider}'s usage limit, which resets ${item.resetAt}; run ${item.heldBy} waits for it`,
+    `${workflow} queued on ${resource} (host ${hostId}) waits for ${item.provider}'s usage limit${on}, which resets ${item.resetAt}; run ${item.heldBy} waits for it`,
+    ...(credential?.source === 'native' ? [storeCredentialLine(credential.vendor)] : []),
+    ...(to === undefined ? [] : [credentialSwitchLine(to.vendor, 'the next drain retries it')]),
     `the first drain after the reset decides it again in queue order; show it: archon trigger inspect ${requestId}`,
   ];
 }

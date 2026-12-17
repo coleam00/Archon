@@ -225,5 +225,5 @@ async function checkoutRecovery(
   if (recorded === undefined || !('handoff' in recorded) || !existsSync(recorded.worktree))
     return `the checkout it left is gone or was never recorded, so run ${asking ? `'${asking.workflow_name}'` : 'the asking workflow'} again on the item.`;
   const holder = recorded.handoff.runId;
-  return `run archon workflow run <stage> --adopt ${holder} --item ${itemKey} with an --input <name>=<value> for each input the binding maps, since --adopt carries the checkout and not the answers. Run ${holder} holds the checkout${holder === asking?.id ? '' : `, which the read-only asking run ${asking?.id ?? ''} was given`}; adoption continues its branch as it is now.`;
+  return `run archon workflow run --workflow <stage> --project <project> --adopt ${holder} --item ${itemKey} with an --input <name>=<value> for each input the binding maps, since --adopt carries the checkout and not the answers. Run ${holder} holds the checkout${holder === asking?.id ? '' : `, which the read-only asking run ${asking?.id ?? ''} was given`}; adoption continues its branch as it is now.`;
 }

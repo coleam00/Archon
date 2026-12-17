@@ -1,10 +1,10 @@
 // @archon-test-isolated
 import { afterAll, beforeEach, expect, mock, test } from 'bun:test';
 import type { SendQueryOptions, MessageChunk } from '@archon/providers';
-import type { StoredCredential } from '../db/user-provider-key-store';
+import type { StoredCredential } from '../db/named-credentials';
+import type { CredentialSelection } from '../credentials/selection';
 import { registerInProcessProviders, registerProvider } from '@archon/providers/in-process';
 import { getRegistration } from '@archon/providers';
-import { resolveUserProviderCredentials } from '../credentials/user-provider-resolution';
 
 registerInProcessProviders();
 // A provider plugin may resolve its own credentials: a dynamic catalog stores none.
@@ -13,30 +13,39 @@ registerProvider({
   id: 'dynamic-agent',
   credentials: { kind: 'dynamic', vendorFor: () => undefined },
 });
-const list = mock(
-  async (
-    _user: string
-  ): Promise<{ provider: string; kind: 'api_key' | 'oauth'; label: null }[]> => []
+
+// The project key is the codebase id with a prefix, so a test can tell which project chose.
+const projectKey = mock(async (codebaseId: string | null | undefined) =>
+  codebaseId ? `project-${codebaseId}` : null
 );
-const read = mock(
-  async (_user: string, _provider: string): Promise<StoredCredential> => ({
-    state: 'not_connected',
-    source: 'archon',
+const select = mock(
+  async (vendor: string, _projectKey: string | null): Promise<CredentialSelection> => ({
+    state: 'native',
+    vendor,
   })
 );
-mock.module('../db/user-provider-key-store', () => ({
-  listUserProviderKeys: list,
-  getDecryptedProviderCredential: read,
+const selection = await import('../credentials/selection');
+mock.module('../credentials/selection', () => ({
+  ...selection,
+  projectKeyOfCodebase: projectKey,
+  selectCredential: select,
+}));
+const read = mock(
+  async (_id: string): Promise<StoredCredential> => ({ state: 'not_connected', source: 'archon' })
+);
+const store = await import('../db/named-credentials');
+mock.module('../db/named-credentials', () => ({
+  ...store,
+  readCredential: read,
   storedCredentialReader: () => async () => {
     throw new Error('no test reads the stored credential again');
   },
 }));
 const update = mock(async (_id: string, _title: string) => {});
+const conversations = await import('../db/conversations');
 mock.module('../db/conversations', () => ({
+  ...conversations,
   updateConversationTitle: update,
-  bindConversationCheckout: mock(async () => true),
-  getConversationCheckoutFor: mock(async () => null),
-  selectConversationProject: mock(() => Promise.resolve()),
 }));
 const send = mock(async function* (
   _prompt: string,
@@ -47,14 +56,14 @@ const send = mock(async function* (
   yield { type: 'agent_message_chunk', text: 'Generated title' };
   yield { type: 'result' };
 });
-mock.module('./provider-admission', () => ({ getAgentProvider: () => ({ sendQuery: send }) }));
-import { generateTitleForUser } from './user-title-generator';
-const keys = [
-  'GITHUB_APP_ID',
-  'TOKEN_ENCRYPTION_KEY',
-  'TITLE_GENERATION_MODEL',
-  'ANTHROPIC_API_KEY',
-] as const;
+const providerAdmission = await import('./provider-admission');
+mock.module('./provider-admission', () => ({
+  ...providerAdmission,
+  getAgentProvider: () => ({ sendQuery: send }),
+}));
+const { generateTitle } = await import('./title-credential');
+
+const keys = ['TOKEN_ENCRYPTION_KEY', 'TITLE_GENERATION_MODEL', 'ANTHROPIC_API_KEY'] as const;
 const previous = Object.fromEntries(keys.map(key => [key, process.env[key]]));
 afterAll(() => {
   for (const key of keys) {
@@ -64,12 +73,12 @@ afterAll(() => {
   }
 });
 beforeEach(() => {
-  process.env.GITHUB_APP_ID = '123';
   process.env.TOKEN_ENCRYPTION_KEY = 'a'.repeat(64);
   process.env.ANTHROPIC_API_KEY = 'host-sentinel';
   delete process.env.TITLE_GENERATION_MODEL;
-  list.mockReset();
-  list.mockResolvedValue([]);
+  projectKey.mockClear();
+  select.mockReset();
+  select.mockImplementation(async vendor => ({ state: 'native', vendor }));
   read.mockReset();
   read.mockResolvedValue({ state: 'not_connected', source: 'archon' });
   update.mockClear();
@@ -79,157 +88,166 @@ beforeEach(() => {
     yield { type: 'result' };
   });
 });
+
 const request = { provider: 'claude', options: { model: 'small-model' } };
-const run = (user: string | undefined = 'user-a') =>
-  generateTitleForUser('conv', 'Private message', request, '/tmp', user);
-function connected(provider = 'anthropic'): void {
-  list.mockResolvedValue([{ provider, kind: 'api_key', label: null }]);
-  read.mockResolvedValue({
+const run = (codebaseId: string | null = 'cb-1') =>
+  generateTitle('conv', 'Private message', request, '/tmp', codebaseId);
+
+/** The project (or install) chose the vendor's credential `work`, which reads as `stored`. */
+function chosen(
+  vendor = 'anthropic',
+  kind: 'api_key' | 'oauth' = 'api_key',
+  stored: StoredCredential = {
     state: 'usable',
     source: 'archon',
-    credential: { kind: 'api_key', apiKey: 'user-key' },
+    credential: { kind: 'api_key', apiKey: 'stored-key' },
+  }
+): void {
+  select.mockResolvedValue({
+    state: 'named',
+    vendor,
+    name: 'work',
+    scope: 'project',
+    id: `id-${vendor}`,
+    kind,
   });
+  read.mockResolvedValue(stored);
 }
-test('missing identity, absent connection and dynamic vendors never send or change the title', async () => {
-  await generateTitleForUser('conv', 'Private', request, '/tmp');
+
+test('a native selection runs on the host login without reading a stored credential', async () => {
   await run();
-  await generateTitleForUser(
-    'conv',
-    'Private',
-    { provider: 'dynamic-agent', options: {} },
-    '/tmp',
-    'user-a'
-  );
-  await generateTitleForUser(
-    'conv',
-    'Private',
-    { provider: 'unknown', options: {} },
-    '/tmp',
-    'user-a'
-  );
+  expect(select).toHaveBeenCalledWith('anthropic', 'project-cb-1');
+  expect(read).not.toHaveBeenCalled();
+  expect(send).toHaveBeenCalledTimes(1);
+  expect(send.mock.calls[0]?.[3]?.env).toBeUndefined();
+  expect(update).toHaveBeenCalledWith('conv', 'Generated title');
+});
+
+test('a conversation outside a project selects with the install', async () => {
+  await run(null);
+  expect(select).toHaveBeenCalledWith('anthropic', null);
+});
+
+test('a dynamic vendor selects nothing and runs on the host login', async () => {
+  await generateTitle('conv', 'Private', { provider: 'dynamic-agent', options: {} }, '/tmp');
+  expect(select).not.toHaveBeenCalled();
+  expect(send).toHaveBeenCalledTimes(1);
+});
+
+test('a refused selection skips the title rather than spend another account', async () => {
+  select.mockResolvedValue({
+    state: 'refused',
+    vendor: 'anthropic',
+    scope: 'install',
+    message: 'No default anthropic credential is set.',
+  });
+  await run();
+  expect(read).not.toHaveBeenCalled();
   expect(send).not.toHaveBeenCalled();
   expect(update).not.toHaveBeenCalled();
 });
+
 for (const stored of [
   { state: 'not_connected', source: 'archon' },
   { state: 'unusable', source: 'archon', evidence: 'rejected' },
   { state: 'check_failed', source: 'archon', evidence: 'offline' },
 ] satisfies StoredCredential[]) {
-  test(`a listed credential in ${stored.state} skips`, async () => {
-    connected();
-    read.mockResolvedValue(stored);
+  test(`a chosen credential in ${stored.state} skips`, async () => {
+    chosen('anthropic', 'api_key', stored);
     await run();
     expect(send).not.toHaveBeenCalled();
     expect(update).not.toHaveBeenCalled();
   });
 }
-test('listing, refresh and delivery errors never reject or send', async () => {
-  list.mockRejectedValueOnce(new Error('list failed'));
+
+test('selection and read errors never reject or send', async () => {
+  select.mockRejectedValueOnce(new Error('selection failed'));
   await run();
-  connected();
+  projectKey.mockRejectedValueOnce(new Error('Codebase cb-1 not found'));
+  await run();
+  chosen();
   read.mockRejectedValueOnce(new Error('refresh failed'));
   await run();
-  connected('openai');
-  read.mockResolvedValue({
-    state: 'usable',
-    source: 'archon',
-    credential: { kind: 'oauth', oauthApiKey: 'token', rawCreds: {} },
-  });
-  await generateTitleForUser(
-    'conv',
-    'Private',
-    { provider: 'codex', options: {} },
-    '/tmp',
-    'user-a'
-  );
   expect(send).not.toHaveBeenCalled();
   expect(update).not.toHaveBeenCalled();
 });
+
 test('a delivered credential replaces same-name project env and carries protection', async () => {
-  connected();
-  await generateTitleForUser(
+  chosen();
+  await generateTitle(
     'conv',
     'Private',
     { provider: 'claude', options: { env: { ANTHROPIC_API_KEY: 'project-key', OTHER: 'kept' } } },
     '/tmp',
-    'user-a'
+    'cb-1'
   );
+  expect(read).toHaveBeenCalledWith('id-anthropic');
   expect(send.mock.calls[0]?.[3]?.env).toMatchObject({
-    ANTHROPIC_API_KEY: 'user-key',
+    ANTHROPIC_API_KEY: 'stored-key',
     OTHER: 'kept',
   });
   expect(send.mock.calls[0]?.[3]?.protectedEnvKeys).toContain('ANTHROPIC_API_KEY');
   expect(send.mock.calls[0]?.[3]?.userCredentialEnvKeys).toContain('ANTHROPIC_API_KEY');
   expect(send.mock.calls[0]?.[3]?.userCredentialEnvKeys).not.toContain('CLAUDE_API_KEY');
-  expect(read).toHaveBeenCalledWith('user-a', 'anthropic');
 });
-test('native solo titles do not look up the vault, even with an authenticated user', async () => {
-  delete process.env.GITHUB_APP_ID;
-  await run();
-  expect(list).not.toHaveBeenCalled();
-  expect(send).toHaveBeenCalledTimes(1);
-  expect(send.mock.calls[0]?.[3]?.env).toBeUndefined();
-});
-test('canonical vendor rows take precedence over aliases without duplicate refresh', async () => {
-  list.mockResolvedValue([
-    { provider: 'claude', kind: 'api_key', label: null },
-    { provider: 'anthropic', kind: 'api_key', label: null },
-  ]);
-  const records = await resolveUserProviderCredentials('user-a', vendor => vendor === 'anthropic');
-  expect(records.map(r => r.provider)).toEqual(['anthropic']);
-  expect(read).toHaveBeenCalledTimes(1);
-  expect(read).toHaveBeenCalledWith('user-a', 'anthropic');
-});
-test('literal override selects the actual Pi vendor before any vault read', async () => {
-  connected('openai');
+
+test('literal override selects the actual Pi vendor before any read', async () => {
+  chosen('openai');
   process.env.TITLE_GENERATION_MODEL = 'openai/gpt-5.5';
-  await generateTitleForUser(
+  await generateTitle(
     'conv',
     'Private',
     { provider: 'pi', options: { model: 'anthropic/claude-sonnet-4-6' } },
     '/tmp',
-    'user-a'
+    'cb-1'
   );
-  expect(read).toHaveBeenCalledWith('user-a', 'openai');
+  expect(select).toHaveBeenCalledWith('openai', 'project-cb-1');
+  expect(read).toHaveBeenCalledWith('id-openai');
   expect(send.mock.calls[0]?.[3]?.model).toBe('openai/gpt-5.5');
 });
+
 test('the authorized model stays fixed while credentials are prepared', async () => {
-  connected('openai');
+  chosen('openai');
   process.env.TITLE_GENERATION_MODEL = 'openai/gpt-5.5';
   read.mockImplementation(async () => {
     process.env.TITLE_GENERATION_MODEL = 'anthropic/claude-sonnet-4-6';
     return {
       state: 'usable',
       source: 'archon',
-      credential: { kind: 'api_key', apiKey: 'user-key' },
+      credential: { kind: 'api_key', apiKey: 'stored-key' },
     };
   });
-  await generateTitleForUser('conv', 'Private', { provider: 'pi', options: {} }, '/tmp', 'user-a');
+  await generateTitle('conv', 'Private', { provider: 'pi', options: {} }, '/tmp', 'cb-1');
   expect(send.mock.calls[0]?.[3]?.model).toBe('openai/gpt-5.5');
 });
 
-test('Pi cannot consume a Claude subscription', async () => {
-  connected();
-  read.mockResolvedValue({
-    state: 'usable',
-    source: 'archon',
-    credential: { kind: 'oauth', oauthApiKey: 'token', rawCreds: {} },
-  });
-  await generateTitleForUser(
+test('a chosen Claude subscription Pi cannot consume is not read, and the title runs on the host login', async () => {
+  chosen('anthropic', 'oauth');
+  await generateTitle(
     'conv',
     'Private',
     { provider: 'pi', options: { model: 'anthropic/claude-sonnet-4-6' } },
     '/tmp',
-    'user-a'
+    'cb-1'
   );
-  expect(send).not.toHaveBeenCalled();
+  expect(read).not.toHaveBeenCalled();
+  expect(send).toHaveBeenCalledTimes(1);
+  expect(send.mock.calls[0]?.[3]?.userCredentials).toBeUndefined();
 });
-test('concurrent Pi deliveries each carry their own user credential', async () => {
-  connected('openai');
-  read.mockImplementation(async user => ({
+
+test("concurrent Pi titles in two projects each carry their own project's credential", async () => {
+  select.mockImplementation(async (vendor, key) => ({
+    state: 'named',
+    vendor,
+    name: String(key),
+    scope: 'project',
+    id: String(key),
+    kind: 'api_key',
+  }));
+  read.mockImplementation(async id => ({
     state: 'usable',
     source: 'archon',
-    credential: { kind: 'api_key', apiKey: user },
+    credential: { kind: 'api_key', apiKey: id },
   }));
   const deliveredKeys: string[] = [];
   send.mockImplementation(async function* (_prompt, _cwd, _session, options) {
@@ -239,17 +257,17 @@ test('concurrent Pi deliveries each carry their own user credential', async () =
     throw new Error('provider failure');
   });
   await Promise.all(
-    ['user-a', 'user-b'].map(user =>
-      generateTitleForUser(
-        user,
+    ['a', 'b'].map(codebase =>
+      generateTitle(
+        `conv-${codebase}`,
         'Private',
         { provider: 'pi', options: { model: 'openai/gpt-5.5' } },
         '/tmp',
-        user
+        codebase
       )
     )
   );
-  expect(deliveredKeys.sort()).toEqual(['user-a', 'user-b']);
+  expect(deliveredKeys.sort()).toEqual(['project-a', 'project-b']);
   expect(update).toHaveBeenCalledTimes(2);
   expect(process.env.ANTHROPIC_API_KEY).toBe('host-sentinel');
 });
@@ -257,24 +275,20 @@ test('concurrent Pi deliveries each carry their own user credential', async () =
 for (const provider of ['claude', 'codex', 'pi']) {
   test(`${provider} delivers only the selected subscription`, async () => {
     const vendor = provider === 'claude' ? 'anthropic' : 'openai';
-    list.mockResolvedValue([
-      { provider: vendor, kind: 'oauth', label: null },
-      { provider: 'unrelated-vendor', kind: 'api_key', label: null },
-    ]);
     const rawCreds = {
-      access: 'user-token',
+      access: 'stored-token',
       refresh: 'refresh',
       expires: Date.now() + 3600000,
-      accountId: 'user-account',
+      accountId: 'stored-account',
     };
-    read.mockResolvedValue({
+    chosen(vendor, 'oauth', {
       state: 'usable',
       source: 'archon',
-      credential: { kind: 'oauth', oauthApiKey: 'user-token', rawCreds },
+      credential: { kind: 'oauth', oauthApiKey: 'stored-token', rawCreds },
     });
     send.mockImplementation(async function* (_prompt, _cwd, _session, options) {
       if (provider === 'pi') {
-        // Request data only: no user credential reaches Pi's env.
+        // Request data only: no stored credential reaches Pi's env.
         expect(options?.userCredentialEnvKeys).toEqual([]);
         expect(options?.userCredentials).toEqual([
           { vendor: 'openai', kind: 'oauth', grant: rawCreds },
@@ -282,7 +296,7 @@ for (const provider of ['claude', 'codex', 'pi']) {
       } else {
         const key =
           provider === 'claude' ? 'CLAUDE_CODE_OAUTH_TOKEN' : 'ARCHON_CODEX_CHATGPT_ACCESS_TOKEN';
-        expect(options?.env?.[key]).toBe('user-token');
+        expect(options?.env?.[key]).toBe('stored-token');
         expect(options?.protectedEnvKeys).toContain(key);
         expect(options?.userCredentialEnvKeys).toContain(key);
         // The raw grant goes only to Pi, the one provider that reads it.
@@ -291,15 +305,17 @@ for (const provider of ['claude', 'codex', 'pi']) {
       yield { type: 'agent_message_chunk', text: 'Generated title' };
       yield { type: 'result' };
     });
-    await generateTitleForUser(
+    await generateTitle(
       'conv',
       'Private',
       { provider, options: { model: provider === 'pi' ? 'openai-codex/gpt-5.5' : undefined } },
       '/tmp',
-      'user-a'
+      'cb-1'
     );
+    expect(select).toHaveBeenCalledTimes(1);
+    expect(select).toHaveBeenCalledWith(vendor, 'project-cb-1');
     expect(read).toHaveBeenCalledTimes(1);
-    expect(read).toHaveBeenCalledWith('user-a', vendor);
+    expect(read).toHaveBeenCalledWith(`id-${vendor}`);
     expect(send).toHaveBeenCalledTimes(1);
     expect(update).toHaveBeenCalledWith('conv', 'Generated title');
   });

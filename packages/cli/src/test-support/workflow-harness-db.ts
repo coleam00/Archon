@@ -64,11 +64,8 @@ mock.module('@archon/core/db/messages', () => ({
   addMessage: mock(() => Promise.resolve()),
 }));
 
-/**
- * The row a `--detach` parent writes before forking (#2872). Only `id` is read by the
- * launch path; the child hands the whole row to `executeWorkflow` as `preCreatedRun`.
- */
-export const mockCreateWorkflowRun = mock(
+/** A created run row, pending, as the store returns it. */
+const mockCreateWorkflowRun = mock(
   (data: {
     workflow_name: string;
     id?: string;
@@ -126,6 +123,7 @@ mock.module('@archon/core/db/workflows', () => ({
   requestOperatorPause: mock(async () => undefined),
   updateWorkflowRunMetadataIfRunning: mock(async () => true),
   updateWorkflowRunMetadataIfPending: mock(async () => true),
+  recordPendingRunConversation: mock(async () => true),
   getRunIdsByIsolationEnvId: mock(async (): Promise<string[]> => []),
   getWorkflowRunsByIds: mock(async () => []),
   insertWorkflowRun: async (): Promise<never> => {

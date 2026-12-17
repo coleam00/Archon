@@ -347,7 +347,7 @@ describe('archon project add, rename, set and remove through the CLI', () => {
     ).toEqual([]);
   });
 
-  it('refuses rename and removal on the file store, which they cannot read, and keeps the project', async () => {
+  it('refuses rename, move and removal on the file store, which they cannot read, and keeps the project', async () => {
     const dir = trackTempRoot(mkdtempSync(join(tmpdir(), 'archon-remove-folder-')));
     const home = trackTempRoot(mkdtempSync(join(tmpdir(), 'archon-home-')));
     writeFileSync(join(home, 'config.yaml'), 'store: files\n');
@@ -372,6 +372,16 @@ describe('archon project add, rename, set and remove through the CLI', () => {
     );
     expect(renamed.status).toBe(1);
     expect(JSON.stringify(renamed.body)).toContain('files');
+    const moved = await cli(
+      'project',
+      'move',
+      '--project',
+      (added.body as { project: Codebase }).project.id,
+      '--path',
+      home
+    );
+    expect(moved.status).toBe(1);
+    expect(JSON.stringify(moved.body)).toContain('files');
     expect(((await cli('project', 'list')).body as { projects: unknown[] }).projects).toHaveLength(
       1
     );

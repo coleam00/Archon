@@ -2,9 +2,9 @@
 /**
  * A connected ChatGPT subscription survives every refresh a run needs. OpenAI invalidates a
  * refresh token once it is used, so one owner must refresh it: when a Pi turn would refresh
- * its delivered grant, it asks the key store for the current one instead, and the store
+ * its delivered grant, it asks the credential store for the current one instead, and the store
  * refreshes once and saves the rotation once. Sequential nodes, concurrent nodes and later
- * turns then all hold the one current grant. Turns run through the real key store
+ * turns then all hold the one current grant. Turns run through the real credential store
  * (encrypted, in a scratch database), the real delivery and the real Pi SDK in-process;
  * only OpenAI's token endpoint and the model backend are stubs.
  */
@@ -32,7 +32,7 @@ mock.module('../db/connection', () => ({
   getDialect: () => sqliteDialect,
   getDatabaseType: () => 'sqlite',
 }));
-const keys = await import('../db/user-provider-key-store');
+const store = await import('../db/named-credentials');
 
 const root = await mkdtemp(join(tmpdir(), 'archon-pi-grant-rotation-'));
 const saved = {
@@ -72,7 +72,6 @@ const backend = Bun.serve({
 
 // Shared by every test, so each also runs alone.
 registerInProcessProviders();
-await db.query('INSERT INTO remote_agent_users (id) VALUES ($1)', ['u-1']);
 
 afterAll(async () => {
   setLogLevel(logLevel);
@@ -127,11 +126,11 @@ function stubTokenEndpoint(): { used: string[]; restore(): void } {
   return { used, restore: () => fetchSpy.mockRestore() };
 }
 
-/** Saves the user's ChatGPT grant with `refresh-1`, valid for an hour from `start`. */
+/** Saves the ChatGPT grant `work` with `refresh-1`, valid for an hour from `start`. */
 async function connect(start: number): Promise<void> {
-  await keys.saveUserProviderKey({
-    userId: 'u-1',
-    provider: 'openai',
+  await store.saveCredential({
+    vendor: 'openai',
+    name: 'work',
     kind: 'oauth',
     oauthCreds: {
       access: access('access-1'),
@@ -145,14 +144,22 @@ async function connect(start: number): Promise<void> {
 
 /** A run's delivery of the stored grant to `destinations`, as the workflow store adapter makes it. */
 async function deliverStored(destinations: string[]): Promise<CredentialDelivery> {
-  const read = await keys.getDecryptedProviderCredential('u-1', 'openai');
+  const read = await readStored();
   if (read.state !== 'usable') throw new Error(`credential is ${read.state}`);
-  const delivered = [{ provider: 'openai', cred: read.credential }];
-  return deliverUserCredentials(
-    delivered,
-    destinations,
-    keys.storedCredentialReader('u-1', delivered)
-  );
+  const id = await storedId();
+  const delivered = [{ id, name: 'work', provider: 'openai', cred: read.credential }];
+  return deliverUserCredentials(delivered, destinations, store.storedCredentialReader(delivered));
+}
+
+async function storedId(): Promise<string> {
+  const credential = await store.findCredential('openai', 'work');
+  if (!credential) throw new Error('the openai credential is not stored');
+  return credential.id;
+}
+
+/** A later turn's read of the stored grant. */
+async function readStored(): Promise<Awaited<ReturnType<typeof store.readCredential>>> {
+  return store.readCredential(await storedId());
 }
 
 /** One Pi node's turn from `delivery`, as each node of a workflow run is built; its result chunk. */
@@ -210,7 +217,7 @@ test('sequential Pi nodes that outlive the grant each get it refreshed once by t
     // A later turn reads the stored grant the run refreshed last. Once it expires too, the
     // store refreshes it with the refresh token it was issued.
     now += 2 * 3_600_000;
-    const second = await keys.getDecryptedProviderCredential('u-1', 'openai');
+    const second = await readStored();
     expect(endpoint.used).toEqual(['refresh-1', 'refresh-2', 'refresh-3']);
     expect(second).toMatchObject({
       state: 'usable',
@@ -233,7 +240,7 @@ test('two Pi nodes running at once on one delivered grant both complete, and the
   const clock = spyOn(Date, 'now').mockImplementation(() => now);
   const endpoint = stubTokenEndpoint();
   // Everything the refresh path prints, at the most verbose log level: log lines, console
-  // calls and direct stdout and stderr writes, from the key store, the delivery and Pi.
+  // calls and direct stdout and stderr writes, from the credential store, the delivery and Pi.
   const output = captureOutput();
   try {
     await connect(start);
@@ -245,7 +252,7 @@ test('two Pi nodes running at once on one delivered grant both complete, and the
       { type: 'result', stopReason: 'end_turn' },
     ]);
     expect(endpoint.used).toEqual(['refresh-1']);
-    expect(await keys.getDecryptedProviderCredential('u-1', 'openai')).toMatchObject({
+    expect(await readStored()).toMatchObject({
       credential: { rawCreds: { refresh: 'refresh-2' } },
     });
   } finally {
@@ -263,9 +270,9 @@ test('a credential reconnected during the run is the one the next refresh return
   const start = Date.now();
   await connect(start);
   const delivery = await deliverStored(['pi']);
-  await keys.saveUserProviderKey({
-    userId: 'u-1',
-    provider: 'openai',
+  await store.saveCredential({
+    vendor: 'openai',
+    name: 'work',
     kind: 'oauth',
     oauthCreds: {
       access: access('reconnected'),

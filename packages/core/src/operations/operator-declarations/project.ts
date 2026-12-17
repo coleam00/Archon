@@ -5,7 +5,7 @@ export const projectDeclarations = declareOperations({
   projectAdd: {
     resource: 'project',
     action: 'add',
-    // A project has no starter: registering, renaming, changing or removing one reaches
+    // A project has no starter: registering, renaming, moving, changing or removing one reaches
     // every run in it.
     permission: 'admin',
     cli: {
@@ -68,6 +68,33 @@ export const projectDeclarations = declareOperations({
       method: 'post',
       summary: 'Rename a registered project',
       failure: 'Failed to rename the project',
+    },
+  },
+  projectMove: {
+    resource: 'project',
+    action: 'move',
+    permission: 'admin',
+    cli: {
+      input: {
+        project: {
+          kind: 'string',
+          required: true,
+          value: '<id|name>',
+          description: 'The project, by ID or exact name',
+        },
+        path: {
+          kind: 'path',
+          required: true,
+          value: '<path>',
+          description:
+            'The directory to move it to: absolute, or starting with ~ (the CLI resolves a\nrelative one against its working directory); a path in a git repository moves it\nto the repository root',
+        },
+      },
+    },
+    http: {
+      method: 'post',
+      summary: 'Move a registered project to another checkout path',
+      failure: 'Failed to move the project',
     },
   },
   projectSet: {

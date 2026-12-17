@@ -2725,6 +2725,7 @@ declare module 'archon:script' {
       readonly setBy: string;
       readonly setAt: string;
       readonly reason: string | null;
+      readonly setId: string | null;
     }>;
     readonly held: ReadonlyArray<{
       readonly receiptId: string;
@@ -2884,6 +2885,18 @@ declare module 'archon:script' {
       };
       readonly resetAt: string;
       readonly provider?: string;
+      readonly credential?: {
+        readonly vendor: string;
+        readonly source: 'archon';
+        readonly name: string;
+      } | {
+        readonly vendor: string;
+        readonly source: 'native';
+      };
+      readonly switchWith?: {
+        readonly operation: 'credentialUse';
+        readonly vendor: string;
+      };
     } | {
       readonly kind: 'stalled';
       readonly ref: string;
@@ -3270,6 +3283,18 @@ declare module 'archon:script' {
         readonly workflow: string;
       };
       readonly provider: string;
+      readonly credential?: {
+        readonly vendor: string;
+        readonly source: 'archon';
+        readonly name: string;
+      } | {
+        readonly vendor: string;
+        readonly source: 'native';
+      };
+      readonly switchWith?: {
+        readonly operation: 'credentialUse';
+        readonly vendor: string;
+      };
       readonly resetAt: string;
       readonly heldBy: string;
     } | {
@@ -3822,6 +3847,7 @@ declare module 'archon:script' {
         readonly setBy: string;
         readonly setAt: string;
         readonly reason: string | null;
+        readonly setId: string | null;
       }>;
       readonly held: ReadonlyArray<{
         readonly receiptId: string;
@@ -3981,6 +4007,18 @@ declare module 'archon:script' {
         };
         readonly resetAt: string;
         readonly provider?: string;
+        readonly credential?: {
+          readonly vendor: string;
+          readonly source: 'archon';
+          readonly name: string;
+        } | {
+          readonly vendor: string;
+          readonly source: 'native';
+        };
+        readonly switchWith?: {
+          readonly operation: 'credentialUse';
+          readonly vendor: string;
+        };
       } | {
         readonly kind: 'stalled';
         readonly ref: string;
@@ -4367,6 +4405,18 @@ declare module 'archon:script' {
           readonly workflow: string;
         };
         readonly provider: string;
+        readonly credential?: {
+          readonly vendor: string;
+          readonly source: 'archon';
+          readonly name: string;
+        } | {
+          readonly vendor: string;
+          readonly source: 'native';
+        };
+        readonly switchWith?: {
+          readonly operation: 'credentialUse';
+          readonly vendor: string;
+        };
         readonly resetAt: string;
         readonly heldBy: string;
       } | {

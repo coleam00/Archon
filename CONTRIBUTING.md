@@ -356,16 +356,18 @@ exempt from the store and writer rules, and never hand a `WorkflowHost`, a store
 `WorkflowDeps` to a command module. A route whose command runs on the engine calls an
 engine-host function that builds its own host (`cliTriggerCommand`, `cliOperatorOperation`)
 rather than build one itself. A module joins the engine host only when it holds the full host
-because it runs the engine or is the table's path; that is a change to the check, read in
-review. An engine-host entry whose file is gone fails the check.
+because it runs the engine or is the table's path, or when it is an engine job the OS runs on a
+schedule the operator set up once: the scheduled home backup (`commands/home-backup-job.ts`), which
+holds no host and reaches the backup operation's code directly. That is a change to the check,
+read in review. An engine-host entry whose file is gone fails the check.
 
 The chat host holds no workflow host: it reads the database modules and writes through
 `chatWriters`. Its run start (`orchestrator/dispatch`), which builds the full store, is on the
-closed list under #7808.
+closed list under #7877, which moves it onto `runStart` and `runResume`.
 
 What still goes around the table is on one closed list, `scripts/operator-surface-paths.ts`:
 each import, writer and Web route with its reason. A writer's entry names its surface and key
-(`writer cli setInstallHold`), so the same key on two surfaces is two entries. The reason is typed, so an entry without one
+(`writer cli putStateDocument`), so the same key on two surfaces is two entries. The reason is typed, so an entry without one
 does not compile. It is out of scope under the operator-operations lane rule (#7511), or a
 leftover that names the open issue moving it onto the table. To add a path, add its entry with
 the reason that is true of it; a new leftover needs an open issue first. To remove one, delete

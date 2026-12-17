@@ -2,12 +2,17 @@ import type { createProviderLimitDeadlineResolver } from '../executor-shared';
 import { nodeInvocationKey } from '../node-record-reader';
 import type { ContainerPauseBoundary } from './pause';
 import type { InteractionAdmission } from '../interaction-admission';
-import { newNodeInvocation, startNodeExecution } from '../node-execution';
+import { newNodeInvocation, nodeCredentialOf, startNodeExecution } from '../node-execution';
 import { observeCheckout } from '../checkout-observation';
 import { buildAiNodeEnvironment, hostCliEnvironment } from '../exec-environment';
 import { agentArchonHomeEnv } from '@archon/paths/archon-paths';
 import type { NodeExecutionResult } from '../node-record-serialization';
-import type { FanOutFrame, NodeExecutionRecord, NodeInvocation } from '../schemas/node-execution';
+import type {
+  FanOutFrame,
+  NodeCredential,
+  NodeExecutionRecord,
+  NodeInvocation,
+} from '../schemas/node-execution';
 import type { CheckoutObservation } from '../schemas/checkout-observation';
 import type { ReturnsCheckout } from '../run-result';
 import type { createRunToolCallAttention } from '../tool-call-attention';
@@ -325,15 +330,37 @@ export function beginExecution(
     invocation = { ...invocation, checkoutStart: options.checkoutStart };
   }
   ctx.nodeInvocation = invocation;
+  const credential =
+    options.provider === undefined
+      ? undefined
+      : spentCredential(ctx, options.provider, options.model);
   const execution = startNodeExecution({
     runId: ctx.workflowRun.id,
     path: ctx.stepNamePrefix + node.id,
     node,
     invocation,
     ...options,
+    ...(credential !== undefined ? { credential } : {}),
   });
   ctx.currentExecution = execution;
   return execution;
+}
+
+/**
+ * The credential `provider` spends for the vendor `model` names, as this execution's preflight
+ * chose it (`WorkflowConfig.credentialSources`). None when the provider names no vendor.
+ */
+function spentCredential(
+  ctx: Pick<RunLayersContext, 'deps' | 'config'>,
+  provider: string,
+  model: string | undefined
+): NodeCredential | undefined {
+  const vendor = ctx.deps.providers.get(provider)?.credentials.vendorFor(model);
+  if (vendor === undefined) return undefined;
+  const source = ctx.config.credentialSources?.find(
+    entry => entry.provider === provider && entry.vendor === vendor
+  );
+  return source && nodeCredentialOf(source);
 }
 
 /** A new invocation of a node in this walk, naming the loop frames and instances it runs in. */

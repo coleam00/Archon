@@ -1,5 +1,5 @@
 // @archon-test-isolated
-import { unusedOperatorDeps } from '../test/operator-deps';
+import { operatorDepsWith } from '../test/operator-deps';
 import { test, mock, expect, beforeEach, afterAll } from 'bun:test';
 import { mkdtemp, mkdir, realpath, writeFile, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -12,8 +12,6 @@ import { getProjectStoragePaths, resolveProjectStorageKey } from '@archon/paths'
 import { canonicalPath } from '@archon/paths/canonical-path';
 import { getWorktreeBase, toRepoPath } from '@archon/git';
 import { removeTempTree } from '@archon/paths/test-utils';
-import { createMockPlatform } from '../test/mocks/platform';
-import { quoteCommandArg } from '../utils/command-args';
 import { SqliteAdapter, sqliteDialect } from './adapters/sqlite';
 import { verifyCodebasePathContract } from '../test/codebase-path-contract';
 
@@ -46,20 +44,39 @@ beforeEach(async () => {
     await codebases.deleteCodebase(id);
 });
 
+/** `projectMove` on this SQLite store, as the operator calls it. */
+async function move(project: string, path: string) {
+  const codebases = await import('./codebases');
+  const { invokeOperation } = await import('../operations/operation');
+  const { operatorOperations } = await import('../operations/operator-operations');
+  const deps = operatorDepsWith({
+    projects: {
+      codebases,
+      renameProject: codebases.renameCodebase,
+      moveProject: codebases.moveCodebase,
+      deleteProject: () => Promise.reject(new Error('No project is removed here')),
+    },
+    roleOf: async () => undefined,
+  });
+  return invokeOperation(
+    operatorOperations.projectMove,
+    deps,
+    { project, path },
+    { kind: 'operator' },
+    'cli'
+  );
+}
+
 test('SQLite rejects legacy paths, and an absolute path repoints a legacy row', async () => {
   await verifyCodebasePathContract(db);
 });
 
-test('/update-project repairs a legacy repository row from a subdirectory to its root and keeps its storage', async () => {
+test('projectMove repairs a legacy repository row from a subdirectory to its root and keeps its storage', async () => {
   await verifyCodebasePathContract(db);
   const codebases = await import('./codebases');
-  const conversations = await import('./conversations');
-  const { handleMessage } = await import('../orchestrator/orchestrator-agent');
   const { resolveProjectPaths } = await import('@archon/workflows/run-paths');
   const project = (await codebases.listCodebases()).find(row => row.name === 'Client "Ops"');
   if (!project) throw new Error('Missing contract project');
-  const conversation = await conversations.getOrCreateConversation('mock', 'subdir-repair');
-  await conversations.updateConversation(conversation.id, { codebase_id: project.id });
   // A repository root named like the legacy path, so the repair keeps its storage.
   const repoPath = await canonicalPath(join(root, 'subdir-repair', 'db'));
   await mkdir(join(repoPath, 'pkg'), { recursive: true });
@@ -73,14 +90,14 @@ test('/update-project repairs a legacy repository row from a subdirectory to its
   const storage = getProjectStoragePaths(resolveProjectStorageKey(legacy, legacy.default_cwd));
   await mkdir(storage.stateRoot, { recursive: true });
   await writeFile(join(storage.stateRoot, 'saved.txt'), 'kept');
-  const platform = createMockPlatform();
-  await handleMessage(
-    platform,
-    'subdir-repair',
-    `/update-project ${quoteCommandArg(project.name)} ${quoteCommandArg(join(repoPath, 'pkg'))}`,
-    { operatorDeps: unusedOperatorDeps, actor: { kind: 'operator' } }
-  );
-  expect(platform.sendMessage.mock.calls[0]?.[1]).toContain('repaired.');
+  expect(await move(project.name, join(repoPath, 'pkg'))).toEqual({
+    ok: true,
+    result: {
+      project: { id: project.id, name: project.name, path: repoPath },
+      previousPath: 'projects/db',
+      moved: true,
+    },
+  });
   expect(await codebases.listCodebaseRegistrations()).toEqual([
     { id: project.id, name: project.name, kind: 'repo', stored_default_cwd: repoPath },
   ]);
@@ -94,10 +111,9 @@ test('/update-project repairs a legacy repository row from a subdirectory to its
   expect(await readFile(join(nextRun.stateDir, 'saved.txt'), 'utf8')).toBe('kept');
 });
 
-test('/update-project repair refuses a checkout another project already holds', async () => {
+test('projectMove refuses to repair a legacy row onto a checkout another project already holds', async () => {
   await verifyCodebasePathContract(db);
   const codebases = await import('./codebases');
-  const { handleMessage } = await import('../orchestrator/orchestrator-agent');
   const project = (await codebases.listCodebases()).find(row => row.name === 'Client "Ops"');
   if (!project) throw new Error('Missing contract project');
   const repoPath = await canonicalPath(join(root, 'held-repair', 'db'));
@@ -106,7 +122,7 @@ test('/update-project repair refuses a checkout another project already holds', 
   const holder = await codebases.createCodebase({
     name: 'holder',
     default_cwd: repoPath,
-    kind: 'folder',
+    kind: 'repo',
   });
   await db.query('UPDATE remote_agent_codebases SET kind = $1, default_cwd = $2 WHERE id = $3', [
     'repo',
@@ -114,14 +130,9 @@ test('/update-project repair refuses a checkout another project already holds', 
     project.id,
   ]);
   const before = await codebases.listCodebaseRegistrations();
-  const platform = createMockPlatform();
-  await handleMessage(
-    platform,
-    'held-repair',
-    `/update-project ${quoteCommandArg(project.name)} ${quoteCommandArg(join(repoPath, 'pkg'))}`,
-    { operatorDeps: unusedOperatorDeps, actor: { kind: 'operator' } }
-  );
-  expect(platform.sendMessage.mock.calls[0]?.[1]).toContain(`"${holder.name}"`);
+  const refused = await move(project.name, join(repoPath, 'pkg'));
+  expect(refused).toMatchObject({ ok: false, refusal: { code: 'path_held' } });
+  expect(refused.ok ? '' : refused.refusal.message).toContain(`"${holder.name}"`);
   expect(await codebases.listCodebaseRegistrations()).toEqual(before);
 });
 
@@ -130,15 +141,15 @@ afterAll(async () => {
   await removeTempTree(root);
 });
 
-for (const configured of ['both', 'current', 'replacement', 'unchanged'] as const) {
-  test(`legacy repair respects repo-local configuration on ${configured} paths`, async () => {
+for (const [stored, configured] of (['legacy', 'absolute'] as const).flatMap(stored =>
+  (['both', 'current', 'replacement', 'unchanged'] as const).map(c => [stored, c] as const)
+)) {
+  test(`a ${stored} row's move respects repo-local configuration on ${configured} paths`, async () => {
     const codebases = await import('./codebases');
-    const { handleMessage } = await import('../orchestrator/orchestrator-agent');
     const provider = new WorktreeProvider();
-    const platform = createMockPlatform();
-    const currentPath = join(root, configured, 'old', 'db');
+    const currentPath = join(root, stored, configured, 'old', 'db');
     const replacementPath =
-      configured === 'unchanged' ? currentPath : join(root, configured, 'new', 'db');
+      configured === 'unchanged' ? currentPath : join(root, stored, configured, 'new', 'db');
     for (const path of new Set([currentPath, replacementPath])) {
       await mkdir(path, { recursive: true });
       const init = Bun.spawn(['git', '-C', path, 'init'], { stdout: 'ignore', stderr: 'pipe' });
@@ -156,11 +167,13 @@ for (const configured of ['both', 'current', 'replacement', 'unchanged'] as cons
       if (configured === 'unchanged') break;
     }
     const project = await codebases.createCodebase({
-      name: `configured ${configured}`,
+      name: `configured ${stored} ${configured}`,
       kind: 'repo',
       default_cwd: currentPath,
     });
-    const storedPath = relative(process.cwd(), currentPath);
+    const storedPath = { legacy: relative(process.cwd(), currentPath), absolute: currentPath }[
+      stored
+    ];
     const request = {
       codebaseId: project.id,
       codebaseName: project.name,
@@ -194,15 +207,10 @@ for (const configured of ['both', 'current', 'replacement', 'unchanged'] as cons
       storedPath,
       project.id,
     ]);
-    platform.sendMessage.mockClear();
-    await handleMessage(
-      platform,
-      `configured-${configured}`,
-      `/update-project ${quoteCommandArg(project.name)} ${quoteCommandArg(replacementPath)}`,
-      { operatorDeps: unusedOperatorDeps, actor: { kind: 'operator' } }
-    );
-    expect(platform.sendMessage.mock.calls[0]?.[1]).toContain(
-      configured === 'unchanged' ? 'repaired.' : 'would move its Archon storage'
+    expect(await move(project.id, replacementPath)).toMatchObject(
+      configured === 'unchanged'
+        ? { ok: true, result: { moved: stored === 'legacy' } }
+        : { ok: false, refusal: { code: 'storage_would_move' } }
     );
     expect(
       (await codebases.listCodebaseRegistrations()).filter(row => row.id === project.id)
@@ -287,7 +295,6 @@ test('rename preserves the primary checkout worktree base as well as the registe
 
 test('legacy repair preserves worktrees anchored to each primary checkout', async () => {
   const codebases = await import('./codebases');
-  const { handleMessage } = await import('../orchestrator/orchestrator-agent');
   const current = join(root, 'linked-repair', 'old', 'db');
   const replacement = join(root, 'linked-repair', 'new', 'db');
   for (const linked of [current, replacement]) {
@@ -302,14 +309,10 @@ test('legacy repair preserves worktrees anchored to each primary checkout', asyn
     stored,
     project.id,
   ]);
-  const platform = createMockPlatform();
-  await handleMessage(
-    platform,
-    'linked-repair',
-    `/update-project ${quoteCommandArg(project.name)} ${quoteCommandArg(replacement)}`,
-    { operatorDeps: unusedOperatorDeps, actor: { kind: 'operator' } }
-  );
-  expect(platform.sendMessage.mock.calls[0]?.[1]).toContain('would move its Archon storage');
+  expect(await move(project.name, replacement)).toMatchObject({
+    ok: false,
+    refusal: { code: 'storage_would_move' },
+  });
   expect(
     (await codebases.listCodebaseRegistrations()).find(row => row.id === project.id)
       ?.stored_default_cwd
@@ -332,9 +335,7 @@ test('legacy repair refuses malformed config on a linked checkout primary before
     stored,
     project.id,
   ]);
-  await expect(
-    codebases.repairCodebaseRegistration(project.id, { default_cwd: linked, kind: 'repo' })
-  ).rejects.toThrow();
+  await expect(codebases.moveCodebase(project.id, linked)).rejects.toThrow();
   expect(
     (await codebases.listCodebaseRegistrations()).find(row => row.id === project.id)
       ?.stored_default_cwd
@@ -343,7 +344,7 @@ test('legacy repair refuses malformed config on a linked checkout primary before
 
 for (const invalid of ['malformed', 'unreadable'] as const) {
   for (const side of ['current', 'replacement'] as const) {
-    test(`repair refuses ${invalid} config on ${side} checkout`, async () => {
+    test(`a move refuses ${invalid} config on ${side} checkout`, async () => {
       const codebases = await import('./codebases');
       const current = join(root, invalid, side, 'old', 'db');
       const replacement = join(root, invalid, side, 'new', 'db');
@@ -357,12 +358,7 @@ for (const invalid of ['malformed', 'unreadable'] as const) {
         name: `${invalid} ${side}`,
         default_cwd: current,
       });
-      await expect(
-        codebases.repairCodebaseRegistration(project.id, {
-          default_cwd: replacement,
-          kind: 'repo',
-        })
-      ).rejects.toThrow();
+      await expect(codebases.moveCodebase(project.id, replacement)).rejects.toThrow();
       expect((await codebases.getCodebase(project.id))?.default_cwd).toBe(current);
       if (side === 'current') {
         await expect(codebases.renameCodebase(project.id, '_local/db')).rejects.toThrow();

@@ -160,7 +160,7 @@ The GitHub adapter verifies webhook signatures to ensure payloads originate from
 - Archon's `.gitignore` excludes `.env` files. `<cwd>/.archon/.env` should also be gitignored (project-local secrets).
 
 **Subprocess env isolation:**
-- At startup, `stripCwdEnv()` removes **all** keys named in the CWD project env files (`.env`, `.env.local`, `.env.development`, `.env.production`), whatever their value or source, including shell exports and direnv. Selected chat scope comes from the explicit `--chat-project-id` CLI argument, independent of env loading. It also strips nested Claude Code session markers (`CLAUDECODE`, `CLAUDE_CODE_*` except auth vars) and debugger vars (`NODE_OPTIONS`, `VSCODE_INSPECTOR_OPTIONS`). This runs before any module reads `process.env`. A detached child (`--internal-detached-run-config`) then restores Archon's own install-context keys (`TOKEN_ENCRYPTION_KEY`, `ARCHON_HOME`, `ARCHON_INSTALL_HOME`, `ARCHON_DOCKER`, `WORKSPACE_PATH`, `HOME`, and `USERPROFILE`) from the trusted detached config, never from the project `.env`.
+- At startup, `stripCwdEnv()` removes **all** keys named in the CWD project env files (`.env`, `.env.local`, `.env.development`, `.env.production`), whatever their value or source, including shell exports and direnv. Selected chat scope comes from the explicit `--chat-project-id` CLI argument, independent of env loading. It also strips nested Claude Code session markers (`CLAUDECODE`, `CLAUDE_CODE_*` except auth vars) and debugger vars (`NODE_OPTIONS`, `VSCODE_INSPECTOR_OPTIONS`). This runs before any module reads `process.env`.
 - A source-checkout server then loads `<archon-checkout>/.env`, resolved from the server source location rather than CWD, without `override`: values remaining in the process environment win. This is Archon's own configuration, not a separate target repository's `.env`. The CLI and compiled server skip this step.
 - Then `loadArchonEnv(cwd)` loads archon-owned env from `~/.archon/.env` (user scope) and `<cwd>/.archon/.env` (repo scope) with `override: true`. Repository env normally overrides user env. The CLI's `loadCliEnv` wrapper preserves the user-scope `GH_CONFIG_DIR` (including its absence), preventing repository env from redirecting the stored gh login. Inside a workflow, and in the start-time forge check of a pack that declares `forge:`, the CLI preserves inherited GitHub identity values over both env files, including empty values that disable host credentials. The standalone server follows the general load order, so repository env can override its `GH_CONFIG_DIR`. See [forge plugin configuration](/reference/forge/#plugin-configuration). The repo scope cannot set `ARCHON_HOME`, `ARCHON_INSTALL_HOME`, `HOME`, `USERPROFILE`, `ARCHON_DOCKER`, `WORKSPACE_PATH` or `PATH`; Archon refuses to start if it does, so a repository cannot choose which Archon home or plugin executables are used.
 - Per-codebase env vars configured via `codebase_env_vars` or `.archon/config.yaml` `env:` are merged on top at workflow execution time.
@@ -170,16 +170,16 @@ The GitHub adapter verifies webhook signatures to ensure payloads originate from
 - In GitHub App mode, the git credential helper and the `gh` shim fetch installation tokens from a git credential source the server, or the CLI process that executes the run, runs on `127.0.0.1` only, never on the server's public port. The source answers only a process that presents an Archon git credential. A run gets its own credential each time it starts or resumes. The credential reaches only the repositories of the run's project and stops working when the run ends. Archon's own git uses a credential that process holds in memory. A plain shell in a managed clone gets no token from Archon (the helper says why on stderr); use your own `gh auth login` or an SSH remote there. See [who the credential source answers](/adapters/github-app-setup/#who-the-credential-source-answers).
 - This binds a token request to the run that makes it. It is not isolation: agents run as the same operating-system user as the server, and a process of that user can read another process's environment. Only [container isolation](/guides/container-isolation/) separates processes.
 
-**Per-user provider credentials:**
-- In per-user GitHub mode, conversation titles use the requesting user's credential for the title model. If that credential is absent or unusable, title generation is skipped. Delivered per-user credentials take precedence over installation and project authentication settings; requests without a per-user delivery keep native provider precedence.
-- Each user can connect their own provider API key or subscription. Credentials are encrypted at rest with **AES-256-GCM** using an auto-provisioned key (`~/.archon/credential-key`) or an explicit `TOKEN_ENCRYPTION_KEY` on managed installs. Credentials are never logged and **never returned by any endpoint** — responses carry only `provider`/`kind`/`label` metadata. See [AI Provider Credentials](/reference/api/#ai-provider-credentials).
-- The credential routes (`/api/auth/providers*`) require a resolved identity (the `X-Archon-User` header or a Better Auth session). One exception: on a solo install (no Better Auth and no `ARCHON_WEB_AUTH_HEADER`), `GET /api/auth/providers` answers a request without an identity with install-level status only: which agents have an env or ambient credential, no stored connections and no values. The model-config routes (`/api/config/*`, including `tiers`) carry no secrets and work without an identity on solo installs. They follow the general API authentication gate when it is enabled. Credential routes require identity even when that gate is off.
+**Stored AI credentials:**
+- AI credentials belong to the install, stored by vendor and name. Runs, chat turns and conversation titles spend their project's default for the vendor, else the install's; the user who starts them does not choose. A default whose credential was removed, or stored credentials with no default, refuse rather than fall back; a title is then skipped. A delivered stored credential takes precedence over installation and project authentication settings; with nothing stored for a vendor, the provider's native precedence applies.
+- Credentials are encrypted at rest with **AES-256-GCM** using an auto-provisioned key (`~/.archon/credential-key`) or an explicit `TOKEN_ENCRYPTION_KEY` on managed installs. They are never logged and **never returned by any endpoint**: responses carry only vendor, name and kind. See [AI Provider Credentials](/reference/api/#ai-provider-credentials).
+- Storing and removing a credential (`/api/auth/providers/*`) and setting a default (`credentialUse`) are open only to the operator or an admin: a non-admin user gets `403`, and a caller without an identity on an install that distinct users reach gets `401`. Reading the catalog (`GET /api/auth/providers`) and the list of credentials and defaults (`credentialList`) is open to anyone who reaches the install. The model-config routes (`/api/config/*`, including `tiers`) carry no secrets and work without an identity on solo installs. They follow the general API authentication gate when it is enabled. Credential routes require identity even when that gate is off.
 
 ### Target repo `.env` isolation
 
 Archon prevents target repo `.env` from leaking into subprocesses through structural protection:
 
-1. **Boot cleanup:** `stripCwdEnv()` removes from `process.env` every key named in the CWD project env files, regardless of value or source, before any application code runs. A detached child (`--internal-detached-run-config`) then restores Archon's own install-context keys (`TOKEN_ENCRYPTION_KEY`, `ARCHON_HOME`, `ARCHON_INSTALL_HOME`, `ARCHON_DOCKER`, `WORKSPACE_PATH`, `HOME`, and `USERPROFILE`) from the trusted detached config, never from the project `.env`. **This is the primary guard** — every subprocess Archon spawns inherits from the already-cleaned `process.env`.
+1. **Boot cleanup:** `stripCwdEnv()` removes from `process.env` every key named in the CWD project env files, regardless of value or source, before any application code runs. **This is the primary guard** — every subprocess Archon spawns inherits from the already-cleaned `process.env`.
 2. **Claude Code subprocess:** when the SDK is configured to spawn a Bun-runnable JS entry point (legacy npm-installed `cli.js`/`cli.mjs`/`cli.cjs`), Archon also passes `executableArgs: ['--no-env-file']` so Bun skips its env autoload inside the spawned process. SDK 0.2.x ships per-platform native binaries instead — those don't auto-load `.env` from cwd, so the flag is unnecessary and is omitted.
 3. **Bun script nodes:** `bun --no-env-file` prevents script node subprocesses from loading target repo `.env`.
 4. **Bash nodes:** Not affected — bash does not auto-load `.env` files.
@@ -209,8 +209,9 @@ grants nothing beyond what the operator may already do. Treat it as a credential
   signing in, its holder passes the API gate on the operator operations, the attention queue
   and `/mcp`, and may do there everything the operator may, including creating or revoking
   other tokens. Conversation, message and credential routes still need a signed-in user.
-- Only the operator or an admin creates, lists or revokes tokens, and never through chat, whose
-  tool results go to the model.
+- Only the operator or an admin creates, lists or revokes tokens, and never through chat or MCP,
+  whose tool results go to the model.
+- `/mcp` takes nothing but a token: every MCP call acts as the operator the token names.
 - Archon stores only the SHA-256 hash of a token and never logs a token. The token is shown once,
   when it is created.
 - If a token leaks, revoke it with `archon operator-token revoke --id <id>`. Its next request is
@@ -254,6 +255,7 @@ A caller who may not is refused with `not_permitted` and nothing is written (for
 | `waitSignal` | `archon workflow signal` | `POST /api/wait/signal` | The run's starter or an admin |
 | `projectAdd` | `archon project add` | `POST /api/project/add` | Admin only |
 | `projectRename` | `archon project rename` | `POST /api/project/rename` | Admin only |
+| `projectMove` | `archon project move` | `POST /api/project/move` | Admin only |
 | `projectSet` | `archon project set` | `POST /api/project/set` | Admin only |
 | `projectRemove` | `archon project remove` | `POST /api/project/remove` | Admin only |
 | `isolationList` | `archon isolation list` | `GET /api/isolation/list` | Anyone who reaches the install |
@@ -261,6 +263,8 @@ A caller who may not is refused with `not_permitted` and nothing is written (for
 | `isolationCleanupMerged` | `archon isolation cleanup` | `POST /api/isolation/cleanup-merged` | Admin only |
 | `isolationComplete` | `archon isolation complete` | `POST /api/isolation/complete` | Admin only |
 | `triggerRetry` | `archon trigger retry` | `POST /api/trigger/retry` | Admin only |
+| `triggerWithdraw` | `archon trigger withdraw` | `POST /api/trigger/withdraw` | Admin only |
+| `triggerRecoverPreparation` | `archon trigger recover-preparation` | `POST /api/trigger/recover-preparation` | Admin only |
 | `runStart` | `archon workflow run` | `POST /api/run/start` | Anyone identified; continuing a run needs its starter or an admin |
 | `runCancel` | `archon workflow cancel` | `POST /api/run/cancel` | The run's starter or an admin |
 | `runAbandon` | `archon workflow abandon` | `POST /api/run/abandon` | The run's starter or an admin |
@@ -295,6 +299,8 @@ A caller who may not is refused with `not_permitted` and nothing is written (for
 | `holdAllow` | `archon hold allow` | `POST /api/hold/allow` | Admin only |
 | `holdWithdraw` | `archon hold withdraw` | `POST /api/hold/withdraw` | Admin only |
 | `holdList` | `archon hold list` | `GET /api/hold/list` | Anyone who reaches the install |
+| `credentialUse` | `archon credential use` | `POST /api/credential/use` | Admin only |
+| `credentialList` | `archon credential list` | `GET /api/credential/list` | Anyone who reaches the install |
 | `operatorTokenCreate` | `archon operator-token create` | `POST /api/operator-token/create` | Admin only |
 | `operatorTokenList` | `archon operator-token list` | `GET /api/operator-token/list` | Admin only |
 | `operatorTokenRevoke` | `archon operator-token revoke` | `POST /api/operator-token/revoke` | Admin only |

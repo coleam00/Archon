@@ -1,14 +1,34 @@
 /**
  * The base a bound start takes when it runs: the item's landing branch, which outranks the
- * trigger file's static `baseOverride` (the same for every item the file starts).
+ * trigger file's static `baseOverride` (the same for every item the file starts). An
+ * operator's explicit base (`runStart`'s `base`) names this one start's base, so it outranks
+ * the landing branch (`operatorBase`).
  */
-import type { PreparedWorkflowLaunch } from '@archon/workflows/schemas/resource-start';
+import {
+  OPERATOR_START_BINDING_ID,
+  readResourceStartOrigin,
+  type PreparedWorkflowLaunch,
+  type ResourceStartBindingIntent,
+} from '@archon/workflows/schemas/resource-start';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import type { Codebase } from '../schemas/codebase';
 import type { WorkflowHost } from './host-store';
 import { prepareLaunchBase, remoteReadEnv } from './launch-base';
 
 type Lane = PreparedWorkflowLaunch['execution']['isolation'];
+
+/**
+ * The base an operator named for this start, which outranks the item's landing branch. Only
+ * an operator start's: a binding's `baseOverride` is the trigger file's static base and a
+ * restart's is the base its run read, so for those the landing branch still wins.
+ */
+export function operatorBase(
+  bindingId: string | undefined,
+  lane: Lane | ResourceStartBindingIntent['launch']['isolation']
+): string | undefined {
+  if (bindingId !== OPERATOR_START_BINDING_ID || lane.kind !== 'worktree') return undefined;
+  return lane.baseOverride;
+}
 
 /**
  * The prepared lane with the base the run takes.
@@ -25,9 +45,11 @@ type Lane = PreparedWorkflowLaunch['execution']['isolation'];
 export async function landingLane(
   host: WorkflowHost,
   codebase: Codebase,
-  run: Pick<WorkflowRun, 'item_id' | 'user_id'>,
+  run: Pick<WorkflowRun, 'item_id' | 'user_id' | 'metadata'>,
   prepared: Lane
 ): Promise<{ lane: Lane; baseOverride?: string }> {
+  const explicit = operatorBase(readResourceStartOrigin(run.metadata)?.bindingId, prepared);
+  if (explicit) return { lane: prepared, baseOverride: explicit };
   let landing: string | undefined;
   if (run.item_id) {
     const item = await host.deps.store.getItem(run.item_id);

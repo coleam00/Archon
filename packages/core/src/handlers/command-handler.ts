@@ -13,7 +13,6 @@ import {
   handleDetachProject,
   handleRemoveProject,
   handleSetProject,
-  handleUpdateProject,
 } from '../orchestrator/project-commands';
 import { createSqlWorkflowOperations } from '../workflows/sql-host';
 import { helpCommand, listRegisteredCommands, type ChatCommandHelp } from './commands/help';
@@ -85,14 +84,6 @@ export const CHAT_COMMANDS: readonly ChatCommand[] = [
     phase: 'conversation',
     handler: ({ conversation, args, surface }) =>
       handleWorkflowCommand(conversation, args, surface),
-  },
-  {
-    name: 'update-project',
-    args: '<id|name> <new-path>',
-    summary: "Update a project's path",
-    group: 'projects',
-    phase: 'conversation',
-    handler: ({ message }) => projectReply(handleUpdateProject(message)),
   },
   {
     name: 'remove-project',

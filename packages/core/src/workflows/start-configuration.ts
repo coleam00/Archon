@@ -172,7 +172,8 @@ export async function startConfiguration(
  * `startOverrides`: the run's message (a trigger supplies none; provenance is
  * `metadata.resource_start`), the run it is recorded as continuing with its continuation stamp,
  * the hand-off lane that gives (`adopt` continues the checkout, `supersede` works on a copy), and
- * the conversation id: the one an operator named, else one named by the cause.
+ * the conversation: the one an operator named is recorded as the run's (`origin`), so the run
+ * streams there; a start that names none executes under a correlation id named by its cause.
  */
 export function startLaunchFields(
   intent: Pick<ResourceStartBindingIntent, 'bindingId' | 'startOverrides'>,
@@ -182,6 +183,7 @@ export function startLaunchFields(
   metadata: Record<string, JsonValue>;
   lane: CheckoutHandoffRunMetadata['lane'] | undefined;
   conversationId: string;
+  origin: { conversationId?: string };
 } {
   const overrides = intent.startOverrides;
   const cause = overrides?.restart
@@ -189,11 +191,13 @@ export function startLaunchFields(
     : intent.bindingId === OPERATOR_START_BINDING_ID
       ? 'start'
       : 'trigger';
-  const conversationId = overrides?.conversation ?? `${cause}-${runId}`;
+  const named = overrides?.conversation;
+  const conversationId = named ?? `${cause}-${runId}`;
+  const origin = named === undefined ? {} : { conversationId: named };
   const user_message = overrides?.message ?? '';
   const continuation = overrides?.continuation;
   if (continuation === undefined)
-    return { run: { user_message }, metadata: {}, lane: undefined, conversationId };
+    return { run: { user_message }, metadata: {}, lane: undefined, conversationId, origin };
   const { runId: continued, mode } = continuation;
   return {
     run: { user_message, adopted_from_run_id: continued },
@@ -201,5 +205,6 @@ export function startLaunchFields(
     metadata: { [CONTINUATION_METADATA_KEY]: { mode } },
     lane: mode === 'adopt' ? 'continue' : 'copy',
     conversationId,
+    origin,
   };
 }

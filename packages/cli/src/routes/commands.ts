@@ -58,7 +58,7 @@ export async function runRemovedContinue({ json }: CliRouteContext): Promise<num
   return await fail(
     json,
     "Removed: 'archon continue' inferred a run from a branch name.\n" +
-      'Use: archon workflow run <name> --adopt <run-id> <input>\n' +
+      'Use: archon workflow run --workflow <name> --project <project> --adopt <run-id> --message <input>\n' +
       'Find a prior run id with: archon workflow runs --open (or workflow get <run-id>)'
   );
 }
@@ -514,7 +514,7 @@ export async function runValidate({
   );
   switch (subcommand) {
     case 'workflows': {
-      // Resolved against the process cwd, not --cwd, as `workflow run` resolves it.
+      // Resolved against the process cwd, not --cwd.
       const flag = values['workflow-source'];
       const source = typeof flag === 'string' ? resolve(flag) : undefined;
       if (source !== undefined && !(await isPathDirectory(source))) {
@@ -582,19 +582,18 @@ type AiCommands = typeof import('../commands/ai');
 export async function runAi(ctx: CliRouteContext): Promise<number> {
   const { subcommand, positionals, values, json } = ctx;
   const ai = await loadRoute(() => import('../commands/ai'), { database: true });
+  const name = typeof values.name === 'string' ? values.name : undefined;
   switch (subcommand) {
     case 'key': {
       if (positionals[2] !== 'set') {
-        return await fail(json, 'Usage: archon ai key set <provider>');
+        return await fail(json, 'Usage: archon ai key set <vendor> --name <name>');
       }
-      return await ai.aiKeySetCommand(positionals[3]);
+      return await ai.aiKeySetCommand(positionals[3], name);
     }
-    case 'list':
-      return await ai.aiListCommand();
     case 'logout':
-      return await ai.aiLogoutCommand(positionals[2]);
+      return await ai.aiLogoutCommand(positionals[2], name);
     case 'login':
-      return await ai.aiLoginCommand(positionals[2]);
+      return await ai.aiLoginCommand(positionals[2], { name, token: values.token === true });
     case 'tier':
       return await runAiTier(ctx, ai);
     case 'alias':
@@ -615,7 +614,7 @@ export async function runAi(ctx: CliRouteContext): Promise<number> {
         subcommand === undefined ? 'Missing ai subcommand' : `Unknown ai subcommand: ${subcommand}`;
       return await fail(
         json,
-        `${problem}\nAvailable: key set <provider>, login <provider>, list, logout <provider>, tier set|list|unset, alias set|list|unset, capacity [list], default <provider> [<model>]`
+        `${problem}\nAvailable: key set <vendor> --name <n>, login <vendor> --name <n> [--token], logout <vendor> --name <n> (list them with: archon credential list), tier set|list|unset, alias set|list|unset, capacity [list], default <provider> [<model>]`
       );
     }
   }

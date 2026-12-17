@@ -24,6 +24,7 @@ import type { ItemHeldStart, ItemPreparingStart } from '@archon/workflows/schema
 import { landingSourceText } from '@archon/workflows/item-landing';
 import { formatUsageReport } from '@archon/workflows/run-usage-format';
 import { handOffIncompleteLines } from '@archon/workflows/attention-text';
+import { recoverPreparationCommand, withdrawCommand } from '@archon/workflows/trigger-commands';
 import type { ItemRunConfigView } from '@archon/workflows/schemas/item-run-config';
 import type { ItemPriority } from '@archon/workflows/schemas/item-priority';
 import { answererText, attentionItemLines } from './workflow-attention-text';
@@ -202,7 +203,7 @@ export function admittedByText(hostId: string, served: ReadonlySet<string>): str
 
 /**
  * One start waiting for capacity. The request id prints in full: it is what
- * `archon trigger inspect` and `archon trigger withdraw` take. Under the install hold
+ * `archon trigger inspect` and `archon trigger withdraw --request` take. Under the install hold
  * nothing is admitted, which the section already says, so no admitter is named.
  */
 function queuedLines(
@@ -224,7 +225,7 @@ function queuedLines(
   // Admission keeps queue order: nothing admits it while an unreadable request is ahead.
   if (start.blockedBy !== null)
     lines.push(
-      `            not admitted while request ${start.blockedBy} ahead of it cannot be read; withdraw that one: archon trigger withdraw ${start.blockedBy}`
+      `            not admitted while request ${start.blockedBy} ahead of it cannot be read; withdraw that one: ${withdrawCommand(start.blockedBy)}`
     );
   else if (!held) lines.push(`            ${admittedByText(start.hostId, served)}`);
   return lines;
@@ -249,7 +250,7 @@ function heldLines(start: ItemHeldStart, served: ReadonlySet<string>, held: bool
 function preparingLines(start: ItemPreparingStart): string[] {
   return [
     `  receipt ${start.receiptId}  ${start.workflow ?? '(binding unreadable)'}  binding ${start.bindingId}, preparing since ${minute(start.claimedAt)} (owner ${start.ownerId})`,
-    `            If that process has stopped: archon trigger recover-preparation ${start.receiptId} ${start.bindingId} --owner ${start.ownerId} --yes, then drain the host.`,
+    `            If that process has stopped: ${recoverPreparationCommand({ receipt: start.receiptId, binding: start.bindingId, owner: start.ownerId })}, then drain the host.`,
   ];
 }
 

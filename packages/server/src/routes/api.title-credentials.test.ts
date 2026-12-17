@@ -23,7 +23,7 @@ const mockFindConversationByPlatformId = mock(
 const mockSoftDeleteConversation = mock(async (_id: string) => {});
 const mockUpdateConversationTitle = mock(async (_id: string, _title: string) => {});
 
-import { generateTitleForUser } from '../../../core/src/services/user-title-generator';
+import { generateTitle } from '../../../core/src/services/title-credential';
 import { resolveTitleRequest } from '../../../core/src/orchestrator/chat-request';
 mock.module('@archon/core', () => ({
   handleMessage: mock(async () => {}),
@@ -47,7 +47,7 @@ mock.module('@archon/core', () => ({
       this.name = 'ConversationNotFoundError';
     }
   },
-  generateTitleForUser,
+  generateTitle,
   resolveTitleRequest,
   getArchonWorkspacesPath: () => '/tmp/.archon/workspaces',
   createLogger: () => ({
@@ -125,10 +125,23 @@ mock.module('../../../core/src/db/user-ai-prefs-store', () => ({
   getUserAiPrefsWithProblems: async () => ({}),
   requireUserAiPrefs,
 }));
-const listCredentials = mock(async (_userId: string) => []);
-mock.module('../../../core/src/db/user-provider-key-store', () => ({
-  listUserProviderKeys: listCredentials,
-  getDecryptedProviderCredential: async () => ({ state: 'not_connected', source: 'archon' }),
+// The install stores an anthropic credential and chose none: selection refuses.
+const listCredentials = mock(async () => [
+  { id: '1', vendor: 'anthropic', name: 'work', kind: 'api_key' as const },
+]);
+mock.module('../../../core/src/db/named-credentials', () => ({
+  saveCredential: async () => {},
+  removeCredential: async () => false,
+  listCredentials,
+  findCredential: async () => null,
+  findDefault: async () => null,
+  listDefaults: async () => [],
+  setDefault: async () => {},
+  clearDefault: async () => false,
+  readCredential: async () => {
+    throw new Error('no test reads a stored credential');
+  },
+  getCredentialStatus: async () => ({ state: 'not_connected', source: 'archon' }),
   storedCredentialReader: () => async () => {
     throw new Error('no test reads the stored credential again');
   },
@@ -147,16 +160,10 @@ mock.module('../../../core/src/services/provider-admission', () => ({
 import { registerInProcessProviders } from '@archon/providers/in-process';
 registerInProcessProviders();
 import { registerApiRoutes } from './api';
-const previous = {
-  GITHUB_APP_ID: process.env.GITHUB_APP_ID,
-  TOKEN_ENCRYPTION_KEY: process.env.TOKEN_ENCRYPTION_KEY,
-  ANTHROPIC_API_KEY: process.env.ANTHROPIC_API_KEY,
-};
+const previousHostKey = process.env.ANTHROPIC_API_KEY;
 afterAll(() => {
-  for (const [key, value] of Object.entries(previous)) {
-    if (value === undefined) delete process.env[key];
-    else process.env[key] = value;
-  }
+  if (previousHostKey === undefined) delete process.env.ANTHROPIC_API_KEY;
+  else process.env.ANTHROPIC_API_KEY = previousHostKey;
 });
 const untitledConversation = {
   id: 'workflow-conversation',
@@ -189,22 +196,22 @@ function createTitleApp(): OpenAPIHono {
 }
 
 describe('Web title credential isolation', () => {
-  test('skips a per-user title with no connection despite a host login', async () => {
+  test('a conversation gets no title on the host login when the install stores a credential but chose none', async () => {
     listCredentials.mockClear();
-    process.env.GITHUB_APP_ID = '123';
-    process.env.TOKEN_ENCRYPTION_KEY = 'a'.repeat(64);
+    send.mockClear();
     process.env.ANTHROPIC_API_KEY = 'host-sentinel';
-    const app = createTitleApp();
-    const response = await app.request('/api/conversations', {
+    mockFindConversationByPlatformId.mockResolvedValueOnce(untitledConversation);
+    const response = await createTitleApp().request('/api/conversations', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'X-Archon-User': 'requesting-user' },
       body: JSON.stringify({ message: 'Explain the project' }),
     });
     expect(response.status).toBe(200);
     await new Promise(resolve => setTimeout(resolve, 10));
+    expect(listCredentials).toHaveBeenCalled();
     expect(send).not.toHaveBeenCalled();
-    expect(listCredentials).toHaveBeenCalledWith('requesting-user');
   });
+
   test('a conversation gets no title when the AI preferences cannot be used', async () => {
     const path = '/api/conversations';
     const body = { message: 'Explain the project' };

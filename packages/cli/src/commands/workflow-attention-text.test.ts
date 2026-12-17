@@ -125,6 +125,62 @@ test('the list shows one entry per provider limit, naming each run it holds and 
   );
 });
 
+test('a limit is one per credential, names the credential that ran out and how to switch it', () => {
+  const limited = (
+    id: string,
+    name: string
+  ): Extract<AttentionQueueItem, { kind: 'usage_limit' }> => ({
+    ...base,
+    labels: {},
+    kind: 'usage_limit',
+    ref: id,
+    run: { ...held, id, node: `node-${id}` },
+    resetAt: `2026-11-27T10:00:00.000Z`,
+    provider: 'claude',
+    credential: { vendor: 'anthropic', source: 'archon', name },
+    switchWith: { operation: 'credentialUse', vendor: 'anthropic' },
+  });
+  const blocks = attentionListBlocks([
+    limited('a', 'work'),
+    limited('b', 'personal'),
+    limited('c', 'work'),
+  ]).map(block => block.join('\n'));
+  expect(blocks).toHaveLength(2);
+  const [work, personal] = blocks;
+  expect(work).toContain(
+    "claude usage or rate limit on anthropic credential 'work', holding 2 runs"
+  );
+  expect(personal).toContain("on anthropic credential 'personal', holding 1 run");
+  for (const block of blocks)
+    expect(block).toContain('archon credential use --vendor anthropic --name <name>');
+  expect(attentionItemLines(limited('a', 'work'), 'full').join('\n')).toContain(
+    'archon credential use --vendor anthropic --name <name>'
+  );
+});
+
+test("a limit on the provider's own login says to store a credential before switching", () => {
+  const item: Extract<AttentionQueueItem, { kind: 'usage_limit' }> = {
+    ...base,
+    labels: {},
+    kind: 'usage_limit',
+    ref: 'a',
+    run: { ...held, id: 'a', node: 'node-a' },
+    resetAt: '2026-11-27T10:00:00.000Z',
+    provider: 'claude',
+    credential: { vendor: 'anthropic', source: 'native' },
+    switchWith: { operation: 'credentialUse', vendor: 'anthropic' },
+  };
+  for (const text of [
+    attentionItemLines(item, 'full').join('\n'),
+    attentionListBlocks([item]).join('\n'),
+  ]) {
+    const store = text.indexOf('archon ai key set anthropic --name <name>');
+    expect(store).toBeGreaterThan(-1);
+    expect(text).toContain('archon ai login anthropic --name <name>');
+    expect(text.indexOf('archon credential use --vendor anthropic')).toBeGreaterThan(store);
+  }
+});
+
 test('an unreadable item, a failed run and a lost owner say which run and what shows more', () => {
   const more = 'archon workflow get run-1';
   const unreadable = (reason: 'paused_without_wait' | 'removed_approval_gate') =>
@@ -342,7 +398,7 @@ test('a refused start names its item, its reason and what moves it on', () => {
   expect(provider).toContain('archon trigger inspect r-1');
   // It says how it clears: a step on the item, or its binding firing again.
   expect(provider).toContain(
-    'this clears when a step starts on item issue-1: archon workflow run build --item issue-1'
+    'this clears when a step starts on item issue-1: archon workflow run --workflow build --project <project> --item issue-1'
   );
   expect(provider).toContain('or when binding build fires again and starts it');
   // A start refused while mapping recorded none to start again, and the text says so.
@@ -388,7 +444,9 @@ test('a refused start names its item, its reason and what moves it on', () => {
   expect(linked.split('\n')).toContainEqual(
     expect.stringMatching(/^\s*caused by the end of run run-7 \(deliver\)$/)
   );
-  expect(linked).toContain('archon workflow run build --item issue-1');
+  expect(linked).toContain(
+    'archon workflow run --workflow build --project <project> --item issue-1'
+  );
   expect(linked).toContain("closing run run-7's stop does not clear this");
   // A start a run caused is retried from its receipt once its cause is fixed.
   expect(linked).toContain(
@@ -415,7 +473,9 @@ test('a lost preparation names its start and the recovery that returns it to pen
   ).join('\n');
   expect(block).toContain('preparer gone');
   expect(block).toContain('on item issue-1');
-  expect(block).toContain('archon trigger recover-preparation r-1 build --owner o-1 --yes');
+  expect(block).toContain(
+    'archon trigger recover-preparation --receipt r-1 --binding build --owner o-1 --yes'
+  );
   expect(block).toContain('archon trigger drain --host h1');
 });
 
@@ -431,7 +491,7 @@ test('an unreadable queued start names what it holds and the withdrawal that fre
   ).join('\n');
   expect(block).toContain('unreadable start');
   expect(block).toContain('the 2 starts queued behind it wait');
-  expect(block).toContain('archon trigger withdraw q-1');
+  expect(block).toContain('archon trigger withdraw --request q-1');
 });
 
 test('a failed observing run names its reason and each way to clear it', () => {
@@ -516,7 +576,7 @@ test('a stopped item names its stage and outcome, and its commands work from any
   expect(block).toContain('archon workflow runs --item-of run-9');
   // Each value one shell word, whatever it holds.
   expect(block).toContain(
-    "archon workflow run <workflow> --item 'release 1' --cwd '/srv/acme web'"
+    "archon workflow run --workflow <workflow> --project <project> --item 'release 1' --cwd '/srv/acme web'"
   );
   // Or the operator ends it, which is the other decision that closes it, naming its project.
   expect(block).toContain(
@@ -556,7 +616,9 @@ test('a stopped item names its stage and outcome, and its commands work from any
   ).join('\n');
   expect(failed).toContain('check failed: (exec_failed) no pr input given');
   expect(failed).toContain('archon workflow restart --run run-9');
-  expect(failed).toContain('archon workflow run check --supersedes run-9 --input');
+  expect(failed).toContain(
+    'archon workflow run --workflow check --project <project> --supersedes run-9 --input'
+  );
   // One that failed with an unknown outcome names the nodes and is resumed or abandoned: a
   // restart would not close it, and with no item there is no item to read.
   const { item: _item, ...withoutItem } = stopped;
@@ -595,7 +657,9 @@ test('a stopped item names its stage and outcome, and its commands work from any
   // A start refused onto a stop was caused by its run, so retry accepts it.
   expect(limited).toContain('archon trigger retry --receipt r-limit');
   expect(limited).toContain('3 of 3');
-  expect(limited).toContain("archon workflow run build --item 'release 1' --cwd '/srv/acme web'");
+  expect(limited).toContain(
+    "archon workflow run --workflow build --project <project> --item 'release 1' --cwd '/srv/acme web'"
+  );
 
   // A refused start says what was refused, never that nothing started: a sibling may have.
   const refusal = (bindingId: string) => ({

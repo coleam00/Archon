@@ -33,7 +33,6 @@ describe('CommandHandler', () => {
       'reset',
       'setproject',
       'status',
-      'update-project',
       'workflow',
     ]);
   });

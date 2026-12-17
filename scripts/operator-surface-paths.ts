@@ -52,28 +52,19 @@ export type OperatorSurfacePath = (
 const INSTALL_CONFIG = { outOfScope: 'install-config' } as const;
 const CHAT_TRANSPORT = { outOfScope: 'chat-transport' } as const;
 const READS = { outOfScope: 'reads' } as const;
-/** #7808: starting a run moves onto the table; the chat dispatch's starts remain. */
-const RUN_START = { leftover: 7808 } as const;
-/** #7818: `archon workflow run` records its start through `runStart`. */
-const CLI_RUN_START = { leftover: 7818 } as const;
+/** #7877: chat's own dispatch starts and resumes runs around the table; it moves onto runStart and runResume (#7879, #7880, #7881). */
+const RUN_START = { leftover: 7877 } as const;
 const INTERNAL_ENGINE = { outOfScope: 'internal-engine' } as const;
 const EVENT_EMIT = { outOfScope: 'workflow-event-emit' } as const;
-/** #7843: `archon update` holds the install through the hold operations. */
-const UPDATE_HOLD = { leftover: 7843 } as const;
-/** #7844: a forge call's item records go through the item operations. */
-const FORGE_ITEM_RECORDS = { leftover: 7844 } as const;
-/** #7853: trigger withdraw and recover-preparation become operations on the table. */
-const TRIGGER_REPAIR = { leftover: 7853 } as const;
-/** #7845: moving a project to another path becomes a project operation (chat's /update-project). */
-const PROJECT_MOVE = { leftover: 7845 } as const;
 
 export const operatorSurfacePaths: readonly OperatorSurfacePath[] = [
-  // The OS-timer backup calls the backup operation's internals instead of its table entry.
+  // The OS timer's backup job: the engine on a schedule the operator set up once. It takes its
+  // backup with the code `backupCreate` runs, and prunes only its own backups.
   {
     kind: 'import',
-    file: 'packages/cli/src/commands/home-backup-schedule.ts',
+    file: 'packages/cli/src/commands/home-backup-job.ts',
     module: 'packages/core/src/operations/home-backup.ts',
-    reason: { leftover: 7826 },
+    reason: INTERNAL_ENGINE,
   },
 
   // Server route writes, by writer.
@@ -91,20 +82,12 @@ export const operatorSurfacePaths: readonly OperatorSurfacePath[] = [
   { kind: 'writer', surface: 'server', name: 'setUserDefault', reason: INSTALL_CONFIG },
   { kind: 'writer', surface: 'server', name: 'updateGlobalConfig', reason: INSTALL_CONFIG },
   { kind: 'writer', surface: 'server', name: 'persistProviderApiKey', reason: INSTALL_CONFIG },
-  { kind: 'writer', surface: 'server', name: 'deleteUserProviderKey', reason: INSTALL_CONFIG },
+  { kind: 'writer', surface: 'server', name: 'removeCredential', reason: INSTALL_CONFIG },
   { kind: 'writer', surface: 'server', name: 'startProviderOAuth', reason: INSTALL_CONFIG },
   { kind: 'writer', surface: 'server', name: 'persistGithubConnection', reason: INSTALL_CONFIG },
   { kind: 'writer', surface: 'server', name: 'deleteUserGithubToken', reason: INSTALL_CONFIG },
   { kind: 'writer', surface: 'server', name: 'subscribeWebPush', reason: INSTALL_CONFIG },
   { kind: 'writer', surface: 'server', name: 'deleteWebPushSubscription', reason: INSTALL_CONFIG },
-
-  // `workflow run` starts its run on the engine in this process, on the full host its route builds.
-  {
-    kind: 'import',
-    file: 'packages/cli/src/routes/workflow-run.ts',
-    module: 'packages/cli/src/utils/workflow-host.ts',
-    reason: CLI_RUN_START,
-  },
 
   // CLI writes, by writer.
   // Resolving who a CLI identity is creates its user on first sight, as a run start does.
@@ -118,7 +101,8 @@ export const operatorSurfacePaths: readonly OperatorSurfacePath[] = [
   { kind: 'writer', surface: 'cli', name: 'setUserAliases', reason: INSTALL_CONFIG },
   { kind: 'writer', surface: 'cli', name: 'setUserDefault', reason: INSTALL_CONFIG },
   { kind: 'writer', surface: 'cli', name: 'persistProviderApiKey', reason: INSTALL_CONFIG },
-  { kind: 'writer', surface: 'cli', name: 'deleteUserProviderKey', reason: INSTALL_CONFIG },
+  { kind: 'writer', surface: 'cli', name: 'removeCredential', reason: INSTALL_CONFIG },
+  { kind: 'writer', surface: 'cli', name: 'importSetupToken', reason: INSTALL_CONFIG },
   { kind: 'writer', surface: 'cli', name: 'startProviderOAuth', reason: INSTALL_CONFIG },
   { kind: 'writer', surface: 'cli', name: 'pollProviderOAuth', reason: INSTALL_CONFIG },
   { kind: 'writer', surface: 'cli', name: 'connectGithub', reason: INSTALL_CONFIG },
@@ -133,22 +117,9 @@ export const operatorSurfacePaths: readonly OperatorSurfacePath[] = [
   { kind: 'writer', surface: 'cli', name: 'emitWorkflowNotice', reason: EVENT_EMIT },
   // `archon state` on an unregistered repository registers it, as a first run there does.
   { kind: 'writer', surface: 'cli', name: 'registerRepository', reason: INTERNAL_ENGINE },
-  { kind: 'writer', surface: 'cli', name: 'recordItemChange', reason: FORGE_ITEM_RECORDS },
-  { kind: 'writer', surface: 'cli', name: 'recordForgeMerge', reason: FORGE_ITEM_RECORDS },
-  { kind: 'writer', surface: 'cli', name: 'withdrawQueuedStart', reason: TRIGGER_REPAIR },
-  { kind: 'writer', surface: 'cli', name: 'resetTriggerPreparation', reason: TRIGGER_REPAIR },
-  { kind: 'writer', surface: 'cli', name: 'setInstallHold', reason: UPDATE_HOLD },
-  { kind: 'writer', surface: 'cli', name: 'withdrawInstallHold', reason: UPDATE_HOLD },
 
-  // The chat host's run start: its dispatch builds the full store to start, resume or detach a run.
-  ...[
-    'detached-run.ts',
-    'launch.ts',
-    'owned-dispatch.ts',
-    'resume.ts',
-    'scope.ts',
-    'source.ts',
-  ].map(
+  // The chat host's run start: its dispatch builds the full store to start or detach a run.
+  ...['detached-run.ts', 'launch.ts', 'owned-dispatch.ts', 'scope.ts', 'source.ts'].map(
     (file): OperatorSurfacePath => ({
       kind: 'import',
       file: `packages/core/src/orchestrator/dispatch/${file}`,
@@ -156,13 +127,6 @@ export const operatorSurfacePaths: readonly OperatorSurfacePath[] = [
       reason: RUN_START,
     })
   ),
-  // A chat dispatch that finds the run it names resumable resumes it instead of starting one.
-  {
-    kind: 'import',
-    file: 'packages/core/src/orchestrator/dispatch/request.ts',
-    module: 'packages/core/src/workflows/sql-host.ts',
-    reason: RUN_START,
-  },
 
   // Chat host writes, by writer.
   { kind: 'writer', surface: 'chat', name: 'getOrCreateConversation', reason: CHAT_TRANSPORT },
@@ -175,8 +139,6 @@ export const operatorSurfacePaths: readonly OperatorSurfacePath[] = [
   { kind: 'writer', surface: 'chat', name: 'updateSession', reason: CHAT_TRANSPORT },
   { kind: 'writer', surface: 'chat', name: 'transitionSession', reason: CHAT_TRANSPORT },
   { kind: 'writer', surface: 'chat', name: 'deactivateSession', reason: CHAT_TRANSPORT },
-  { kind: 'writer', surface: 'chat', name: 'repairProjectRegistration', reason: PROJECT_MOVE },
-  { kind: 'writer', surface: 'chat', name: 'updateProject', reason: PROJECT_MOVE },
 
   // Web client calls, by route.
   { kind: 'web', method: 'post', path: '/api/conversations', reason: CHAT_TRANSPORT },
@@ -201,8 +163,18 @@ export const operatorSurfacePaths: readonly OperatorSurfacePath[] = [
     path: '/api/auth/providers/{provider}/oauth/poll',
     reason: INSTALL_CONFIG,
   },
-  { kind: 'web', method: 'put', path: '/api/auth/providers/{provider}', reason: INSTALL_CONFIG },
-  { kind: 'web', method: 'delete', path: '/api/auth/providers/{provider}', reason: INSTALL_CONFIG },
+  {
+    kind: 'web',
+    method: 'put',
+    path: '/api/auth/providers/{provider}/{name}',
+    reason: INSTALL_CONFIG,
+  },
+  {
+    kind: 'web',
+    method: 'delete',
+    path: '/api/auth/providers/{provider}/{name}',
+    reason: INSTALL_CONFIG,
+  },
   // Checks that a provider's credential works; writes nothing.
   { kind: 'web', method: 'post', path: '/api/providers/{id}/credential-check', reason: READS },
   { kind: 'web', method: 'patch', path: '/api/config/assistants', reason: INSTALL_CONFIG },

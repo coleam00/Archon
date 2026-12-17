@@ -11,8 +11,8 @@
  */
 import {
   deleteUserGithubToken,
-  deleteUserProviderKey,
-  generateTitleForUser,
+  removeCredential,
+  generateTitle,
   persistGithubConnection,
   persistProviderApiKey,
   startOAuth,
@@ -37,8 +37,7 @@ export const routeWriters = {
   setConversationTitle: (...args: Parameters<typeof conversationDb.updateConversationTitle>) =>
     conversationDb.updateConversationTitle(...args),
   /** Generate a conversation's title from its first message and store it. */
-  generateConversationTitle: (...args: Parameters<typeof generateTitleForUser>) =>
-    generateTitleForUser(...args),
+  generateConversationTitle: (...args: Parameters<typeof generateTitle>) => generateTitle(...args),
   deleteConversation: (...args: Parameters<typeof conversationDb.softDeleteConversation>) =>
     conversationDb.softDeleteConversation(...args),
   addMessage: (...args: Parameters<typeof messageDb.addMessage>) => messageDb.addMessage(...args),
@@ -55,8 +54,8 @@ export const routeWriters = {
     updateGlobalConfig(...args),
   persistProviderApiKey: (...args: Parameters<typeof persistProviderApiKey>) =>
     persistProviderApiKey(...args),
-  deleteUserProviderKey: (...args: Parameters<typeof deleteUserProviderKey>) =>
-    deleteUserProviderKey(...args),
+  /** Remove a named AI credential of the install. */
+  removeCredential: (...args: Parameters<typeof removeCredential>) => removeCredential(...args),
   /** Start a provider's OAuth login, which stores the credential once the login completes. */
   startProviderOAuth: (...args: Parameters<typeof startOAuth>) => startOAuth(...args),
   persistGithubConnection: (...args: Parameters<typeof persistGithubConnection>) =>

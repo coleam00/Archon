@@ -19,7 +19,8 @@ import * as sessionDb from '../db/sessions';
 import * as commandHandler from '../handlers/command-handler';
 import { classifyAndFormatError } from '../utils/error-formatter';
 import { toError } from '../utils/error';
-import { parseSlashCommand, quoteCommandArg } from '../utils/command-args';
+import { parseSlashCommand } from '../utils/command-args';
+import { moveProjectRemedy } from '../utils/codebase-path';
 import { getAgentProvider } from '../services/provider-admission';
 import { operationTools } from './operation-tools';
 import { operatorOperations } from '../operations/operator-operations';
@@ -47,6 +48,7 @@ import {
 } from './chat-context';
 import { dispatchOrchestratorWorkflow, handleWorkflowRunCommand } from './workflow-dispatch';
 import { chatWriters } from './chat-writers';
+import { MODEL_SURFACES } from '../operations/model-surfaces';
 
 /** A message whose sender is known, or who has none by design. */
 type MessageContext = HandleMessageContext & { readonly actor: StartActor };
@@ -316,7 +318,7 @@ async function dispatchPendingLaunch(
       context.actor,
       context.isolationHints,
       entry.source,
-      { inputs, onRunDetached: context.onRunDetached }
+      { inputs, operatorDeps: context.operatorDeps, onRunDetached: context.onRunDetached }
     );
   }
 }
@@ -441,7 +443,7 @@ async function handleDeterministicCommand(
     result.workflow,
     actor,
     isolationHints,
-    { onRunDetached: context.onRunDetached }
+    { operatorDeps: context.operatorDeps, onRunDetached: context.onRunDetached }
   );
   return true;
 }
@@ -504,7 +506,7 @@ async function refuseMissingCwdOverride(
 // `&& conversation.cwd === null` is load-bearing. Dropping it while leaving the
 // target as `default_cwd` refuses a healthy turn: a conversation working in a
 // live worktree, whose project root happens to be gone, would be told its
-// project directory no longer exists and offered `/update-project` for a
+// project directory no longer exists and offered `projectMove` for a
 // directory that turn never touches. Covered by `runs the turn when the cwd
 // override is healthy but default_cwd is gone`.
 //
@@ -537,8 +539,7 @@ async function refuseMissingProjectDirectory(
           `The project "${scoped.name}" is still registered, but its folder is gone — ` +
           'deleted, moved, or on a volume that is no longer mounted.\n\n' +
           // By id: the row is already known, and a name another project shares is refused.
-          `- \`/update-project ${quoteCommandArg(scoped.id)} <new-path>\` ` +
-          'to point it at the new location\n' +
+          `- Move it to the new location: ${moveProjectRemedy(scoped.id, '<new-path>')}\n` +
           '- `/setproject <name>` to switch this conversation to a different project'
       );
       return true;
@@ -579,7 +580,12 @@ function attachNativeTools(
           return null;
         },
       }),
-      ...operationTools(operatorOperations, context.operatorDeps, context.actor, 'chat_tool'),
+      ...operationTools(
+        operatorOperations,
+        context.operatorDeps,
+        context.actor,
+        MODEL_SURFACES.chat
+      ),
     ];
   }
   return { pendingLaunch };

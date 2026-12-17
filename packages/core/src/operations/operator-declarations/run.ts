@@ -15,8 +15,6 @@ export const runDeclarations = declareOperations({
     permission: 'identified',
     cli: {
       command: ['workflow', 'run'],
-      // `archon workflow run <name>` stays the CLI's own launch until it moves onto the table.
-      selectedBy: 'workflow',
       input: {
         workflow: {
           kind: 'string',
@@ -39,6 +37,23 @@ export const runDeclarations = declareOperations({
           kind: 'string',
           value: '<text>',
           description: "The run's message, its $ARGUMENTS",
+        },
+        inputs: {
+          kind: 'pairs',
+          flag: 'input',
+          value: '<name=value>',
+          description: "A value for one of the workflow's declared inputs; repeatable",
+          files: {
+            flag: 'input-file',
+            value: '<name=path>',
+            description:
+              "A declared input whose value is the file's exact content, read by the CLI; repeatable",
+          },
+        },
+        config: {
+          kind: 'document',
+          value: '<path>',
+          description: 'A run config layer for this run, from a YAML or JSON file',
         },
         model: {
           kind: 'pairs',
@@ -86,8 +101,14 @@ export const runDeclarations = declareOperations({
         conversation: {
           kind: 'string',
           value: '<id>',
-          description: "The run's conversation id, to correlate it with the caller's own",
+          description:
+            'An Archon conversation, by record id, that the run is recorded on and streams into; one you cannot reach is refused',
         },
+      },
+      switches: {
+        'no-follow':
+          'Return once the start is admitted or queued, instead of following the run to its end',
+        'no-queue': 'Refuse the start rather than queue it behind the runs holding its slot',
       },
     },
     http: {

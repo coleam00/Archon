@@ -127,12 +127,12 @@ mock.module('@archon/workflows/run-resume', () => ({
 import { TerminalStatusWriteError } from '@archon/workflows/terminal-status-write';
 import { HeadlessPlatform } from '@archon/core/workflows/headless-platform';
 
+import { resumeWorkflowRunFromServer } from './workflow-resume-service';
 import {
-  resumeWorkflowRunFromServer,
-  workflowResumeConversationId,
-  workflowResumeTargetForConversation,
-  workflowResumeTargetForRun,
-} from './workflow-resume-service';
+  deliveryForConversation,
+  runDeliveryTarget,
+  runHistoryConversationId,
+} from './run-delivery';
 
 /** A directory that exists, for a run's worktree; execution is mocked, so nothing writes to it. */
 const TEST_WORKTREE = import.meta.dir;
@@ -397,11 +397,11 @@ describe('workflow continuation scanner', () => {
       conversation_id: 'worker-conv',
       parent_conversation_id: 'visible-conv',
     };
-    expect(workflowResumeConversationId(background)).toBe('worker-conv');
+    expect(runHistoryConversationId(background)).toBe('worker-conv');
 
     const webPlatform = testPlatform();
     expect(
-      workflowResumeTargetForConversation(
+      deliveryForConversation(
         { platform_type: 'web', platform_conversation_id: 'web-worker-123' },
         new Map([['web', webPlatform]]),
         'web-worker-123',
@@ -417,7 +417,7 @@ describe('workflow continuation scanner', () => {
     });
 
     expect(
-      workflowResumeTargetForConversation(
+      deliveryForConversation(
         { platform_type: 'matrix', platform_conversation_id: 'chat-1' },
         new Map()
       )
@@ -427,7 +427,7 @@ describe('workflow continuation scanner', () => {
     });
     // A run from a removed bundled adapter says the adapter was removed.
     expect(
-      workflowResumeTargetForConversation(
+      deliveryForConversation(
         { platform_type: 'gitlab', platform_conversation_id: 'owner/repo#1' },
         new Map()
       )
@@ -436,7 +436,7 @@ describe('workflow continuation scanner', () => {
       reason: expect.stringContaining('The bundled GitLab adapter was removed from Archon'),
     });
     expect(
-      workflowResumeTargetForConversation(
+      deliveryForConversation(
         { platform_type: 'cli', platform_conversation_id: 'cli-1' },
         new Map()
       )
@@ -452,7 +452,7 @@ describe('workflow continuation scanner', () => {
       return null;
     });
     await expect(
-      workflowResumeTargetForRun(background, new Map([['web', webPlatform]]))
+      runDeliveryTarget(host.records.conversations, background, new Map([['web', webPlatform]]))
     ).resolves.toEqual({
       kind: 'platform',
       destination: {
@@ -471,7 +471,8 @@ describe('workflow continuation scanner', () => {
     });
 
     await expect(
-      workflowResumeTargetForRun(
+      runDeliveryTarget(
+        host.records.conversations,
         run('slack-gate', 'paused', {}),
         new Map([['slack', slackPlatform]])
       )
@@ -500,7 +501,7 @@ describe('workflow continuation scanner', () => {
     };
 
     await expect(
-      workflowResumeTargetForRun(threadRun, new Map([['slack', slackPlatform]]))
+      runDeliveryTarget(host.records.conversations, threadRun, new Map([['slack', slackPlatform]]))
     ).resolves.toEqual({
       kind: 'platform',
       destination: {
@@ -1045,8 +1046,10 @@ describe('workflow continuation scanner', () => {
 test('origin-free runs route headlessly without a conversation lookup', async () => {
   mockGetConversationById.mockClear();
   const originless = { ...run('local', 'paused', {}), origin: null, conversation_id: null };
-  expect(workflowResumeConversationId(originless)).toBeNull();
-  expect(await workflowResumeTargetForRun(originless, new Map())).toEqual({ kind: 'headless' });
+  expect(runHistoryConversationId(originless)).toBeNull();
+  expect(await runDeliveryTarget(host.records.conversations, originless, new Map())).toEqual({
+    kind: 'headless',
+  });
   expect(mockGetConversationById).not.toHaveBeenCalled();
 });
 
@@ -1062,12 +1065,14 @@ test('a parent-only chat origin routes to its parent and fails if the parent is 
     platform_conversation_id: 'parent-platform',
   });
   const platform = { getPlatformType: () => 'web' } as IWorkflowPlatform;
-  expect(await workflowResumeTargetForRun(parentOnly, new Map([['web', platform]]))).toMatchObject({
+  expect(
+    await runDeliveryTarget(host.records.conversations, parentOnly, new Map([['web', platform]]))
+  ).toMatchObject({
     kind: 'platform',
     destination: { platform, conversationId: 'parent-platform' },
   });
   mockGetConversationById.mockResolvedValueOnce(null);
-  expect(await workflowResumeTargetForRun(parentOnly, new Map())).toEqual({
+  expect(await runDeliveryTarget(host.records.conversations, parentOnly, new Map())).toEqual({
     kind: 'unavailable',
     reason: 'origin conversation no longer exists',
   });

@@ -28,10 +28,15 @@ type ResultModule = typeof import('./workflow-result');
 type OperatorOperationsModule = typeof import('./operator-operations');
 type ControlModule = typeof import('./workflow-control');
 
-export async function workflowRunCommand(
-  ...args: Parameters<RunOwnedModule['workflowRunCommand']>
-): ReturnType<RunOwnedModule['workflowRunCommand']> {
-  return (await import('./workflow-run-owned')).workflowRunCommand(...args);
+export async function workflowDryRunCommand(
+  ...args: Parameters<RunOwnedModule['workflowDryRunCommand']>
+): ReturnType<RunOwnedModule['workflowDryRunCommand']> {
+  return (await import('./workflow-run-owned')).workflowDryRunCommand(...args);
+}
+export async function workflowTryCommand(
+  ...args: Parameters<OperatorOperationsModule['workflowTryCommand']>
+): ReturnType<OperatorOperationsModule['workflowTryCommand']> {
+  return (await import('./operator-operations')).workflowTryCommand(...args);
 }
 export async function workflowGetCommand(
   ...args: Parameters<GetModule['workflowGetCommand']>

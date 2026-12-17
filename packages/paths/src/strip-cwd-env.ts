@@ -10,9 +10,6 @@
  *    ANTHROPIC_API_KEY can override Claude subscription auth and incur API
  *    billing; other project keys can override Archon's defaults/environment.
  *    Install credentials belong in ~/.archon/.env, loaded after this strip.
- *    Exception: a detached child (--internal-detached-run-config) gets the six
- *    DETACHED_INSTALL_CONTEXT_KEYS restored afterwards from the trusted detached
- *    config, never from the project .env.
  *
  * 2. Nested Claude Code session markers: When archon is launched from inside a
  *    Claude Code terminal, the parent shell exports CLAUDECODE=1 and several
@@ -25,10 +22,6 @@
  */
 import { config } from 'dotenv';
 import { resolve } from 'path';
-import {
-  captureDetachedInstallContext,
-  restoreDetachedInstallContext,
-} from './detached-install-context';
 
 /** Project env filenames parsed for key-name isolation. */
 const BUN_AUTO_LOADED_ENV_FILES = ['.env', '.env.local', '.env.development', '.env.production'];
@@ -48,8 +41,8 @@ export interface CwdEnvStrip {
 }
 
 /**
- * Strip every key named in CWD .env files, whatever its value or source
- * (detached children then restore DETACHED_INSTALL_CONTEXT_KEYS), and nested Claude Code session markers from process.env.
+ * Strip every key named in CWD .env files, whatever its value or source, and nested Claude
+ * Code session markers from process.env.
  * Keys in ~/.archon/.env (loaded afterward by each entry point) are unaffected.
  * Safe to call even when no CWD .env files exist.
  *
@@ -57,23 +50,9 @@ export interface CwdEnvStrip {
  * and `archon doctor` shows it.
  */
 export function stripCwdEnv(cwd: string = process.cwd()): CwdEnvStrip {
-  const preserveDetachedInstallContext = process.argv
-    .slice(2)
-    .includes('--internal-detached-run-config');
-  const inheritedInstallContext = preserveDetachedInstallContext
-    ? captureDetachedInstallContext()
-    : undefined;
-
   const { files, keys } = readCwdEnvKeys(cwd);
   for (const key of keys) {
     Reflect.deleteProperty(process.env, key);
-  }
-
-  // A detached parent already sealed the run config with this install context.
-  // Bun's target-repo .env stripping must not delete it before CLI boot can
-  // protect it from the later Archon-owned env layers too.
-  if (inheritedInstallContext) {
-    restoreDetachedInstallContext(inheritedInstallContext);
   }
 
   stripNestedSessionMarkers();

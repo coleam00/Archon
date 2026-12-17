@@ -21,9 +21,9 @@ A run that changes its checkout must end with its worktree on the run's own bran
 
 | Command | Behavior |
 |---|---|
-| `archon workflow run <name> "..."` | New worktree on a generated branch |
-| `archon workflow run <name> --branch fix/login "..."` | Reuses a healthy Archon registration for the branch, otherwise creates or reuses a worktree at the configured target path |
-| `archon workflow run <name> --no-worktree "..."` | Runs in your current checkout |
+| `archon workflow run --workflow <name> --project <project> --message "..."` | New worktree on a generated branch |
+| `archon workflow run --workflow <name> --project <project> --branch fix/login --message "..."` | Reuses a healthy Archon registration for the branch, otherwise creates or reuses a worktree at the configured target path |
+| `archon workflow run --workflow <name> --project <project> --no-worktree --message "..."` | Runs in the project's registered checkout |
 
 Use `--branch` with a descriptive name for work that changes code; it makes worktrees and pull requests easy to identify. Use `--no-worktree` only for read-only work. A workflow can pin the choice with `worktree.enabled` in its YAML. Don't start two runs on the same branch at once: one branch maps to one worktree.
 

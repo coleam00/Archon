@@ -15,7 +15,7 @@ import {
   type OperatorDeclarations,
 } from '@archon/core/operations/operator-declarations';
 import { kebab } from '@archon/core/operations/operation-names';
-import { type CliFlag, declaredFlags } from '../args';
+import { type CliFlag, declaredFlags, inputFlagName } from '../args';
 import { fail } from './context';
 import type { WorkflowCommandRoute } from './workflow';
 
@@ -71,7 +71,8 @@ export function operationFlags(cli: CliAddress): readonly string[] {
 
 /** How the input flag of `key` is written with its value placeholder: `--ref <ref>`, or `--all`. */
 export function inputFlagSpec(key: string, input: CliInputFlag): string {
-  return 'value' in input ? `--${kebab(key)} ${input.value}` : `--${kebab(key)}`;
+  const flag = inputFlagName(key, input);
+  return 'value' in input ? `--${flag} ${input.value}` : `--${flag}`;
 }
 
 /** The input flags declared for `cli`, in declaration order. */
@@ -90,9 +91,9 @@ export function requiredFlagSpecs(cli: CliAddress): string[] {
 
 /**
  * The command line of `cli`'s operation, as usage and help show it: its command, its mode
- * flag, then its input flags in declaration order, bare when the call must give it (marked
+ * flag, then its input flags in declaration order (a pairs flag's `files` flag after it), bare when the call must give it (marked
  * `required`) or it selects the operation (`selectedBy`), else in brackets, a repeatable one
- * marked `...`; then the operation flags and `--json`. The list is flat: inputs that go
+ * marked `...`; then its switches, the operation flags and `--json`. The list is flat: inputs that go
  * together (`--run`, or `--project` with `--item`) are named by the schema's `input_invalid`.
  */
 export function operationSpec(cli: CliAddress): string {
@@ -101,11 +102,14 @@ export function operationSpec(cli: CliAddress): string {
   return [
     ...cli.command,
     ...(cli.modeFlag === undefined ? [] : [`--${cli.modeFlag.flag}`]),
-    ...inputFlags(cli).map(({ key, input }) => {
+    ...inputFlags(cli).flatMap(({ key, input }) => {
       const spec = inputFlagSpec(key, input);
       const shown = input.required || key === cli.selectedBy ? spec : `[${spec}]`;
-      return repeatable(input) ? `${shown}...` : shown;
+      const files =
+        input.files !== undefined ? [`[--${input.files.flag} ${input.files.value}]...`] : [];
+      return [repeatable(input) ? `${shown}...` : shown, ...files];
     }),
+    ...Object.keys(cli.switches ?? {}).map(flag => `[--${flag}]`),
     ...takenOperationFlags(cli).map(flag => `[--${flag} ${OPERATION_FLAG_VALUES[flag]}]`),
     '[--json]',
   ].join(' ');

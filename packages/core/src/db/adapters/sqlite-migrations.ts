@@ -7,6 +7,7 @@
 import type { Database } from 'bun:sqlite';
 import { createLogger } from '@archon/paths';
 import { LEGACY_VENDOR_ALIASES } from '@archon/providers/credential-catalog';
+import { ADOPT_USER_PROVIDER_KEYS_SQL, PENDING_ADOPTION_SQL } from '../credential-adoption';
 import { isSqliteBusy } from './sqlite-busy';
 import { prepareAll, prepareGet } from './sqlite-statements';
 
@@ -135,6 +136,13 @@ const sqliteMigrations: readonly Migration[] = [
     pending: hasLegacyProviderKeys,
     failureEvent: 'db.sqlite_migration_provider_key_vendor_ids_failed',
     apply: renameProviderKeysToVendorIds,
+  },
+  {
+    kind: 'tolerated',
+    scope: 'data',
+    pending: hasUnadoptedProviderKeys,
+    failureEvent: 'db.sqlite_migration_credential_adoption_failed',
+    apply: adoptUserProviderKeys,
   },
   {
     kind: 'tolerated',
@@ -505,6 +513,15 @@ function hasPendingEventSequence(db: Database): boolean {
     `SELECT 1 FROM remote_agent_workflow_event_sequence
     WHERE id = 1 AND value >= (SELECT COALESCE(MAX(event_order), 0) FROM remote_agent_workflow_events)`
   );
+}
+
+function hasUnadoptedProviderKeys(db: Database): boolean {
+  return !!prepareGet(db, `${PENDING_ADOPTION_SQL} LIMIT 1`);
+}
+
+/** Adopt per-user credentials as named ones, once each (see `../credential-adoption`). */
+function adoptUserProviderKeys(db: Database): void {
+  db.transaction(() => db.exec(ADOPT_USER_PROVIDER_KEYS_SQL))();
 }
 
 // Vendor rows win conflicts with legacy rows. The SQL counterpart is checked

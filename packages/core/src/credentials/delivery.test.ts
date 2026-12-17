@@ -303,7 +303,7 @@ describe('credentials/delivery', () => {
       const piAnthropic = reconnect.providers.pi;
       if (!piAnthropic || !('current' in piAnthropic)) throw new Error('Pi has no owner to ask');
       await expect(piAnthropic.current('anthropic')).rejects.toThrow(
-        "The connected 'anthropic' credential changed to a kind this provider does not take."
+        "The stored 'anthropic' credential changed to a kind this provider does not take."
       );
       expect(piAnthropic.userCredentials).toEqual([]);
       expect(reconnect.providers.claude?.env).toEqual({ CLAUDE_CODE_OAUTH_TOKEN: 'cl-tok-2' });

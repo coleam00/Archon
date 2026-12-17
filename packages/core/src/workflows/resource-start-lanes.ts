@@ -4,13 +4,22 @@
  * checkout another run handed it (`checkout_handoff`). Preparation picks the lane and
  * admission keys it; this lays it out when the run starts.
  */
-import { execFileAsync, toBranchName, toRepoPath, type BranchName } from '@archon/git';
+import {
+  execFileAsync,
+  getCurrentBranchStrict,
+  toBranchName,
+  toRepoPath,
+  toWorktreePath,
+  type BranchName,
+} from '@archon/git';
 import { refusePromisedCheckout, type IsolationEnvironmentRow } from '@archon/isolation/types';
 import {
   checkWorktreeStartable,
   dockerPreflight,
   getIsolationProvider,
+  IsolationFailure,
   readWorktreeBaseBranch,
+  refuseUnappliedStartPoint,
   recordWorktreeAdoption,
   type ContainerBackend,
   type PreparedEnv,
@@ -161,13 +170,17 @@ export async function assertLaneStartable(
 }
 
 /**
- * The healthy registered worktree a named branch would reuse, or undefined. Refuses one
- * the checkout lease says is promised to another start (open asks or waits, or a start
- * handed it), read on the hand-off arm alone so a run also holding it does not hide it.
+ * The healthy registered worktree a named branch reuses, or undefined when there is none and
+ * the lane cuts one. Refuses one the checkout lease says is promised to another start (open
+ * asks or waits, or a start handed it), read on the hand-off arm alone so a run also holding
+ * it does not hide it. Refuses one whose HEAD is not that branch (another branch, detached,
+ * or a ref outside refs/heads), and one whose history lacks the lane's `fromBranch`: nodes
+ * would otherwise run on the wrong branch or base. Only reads; the operator owns the checkout.
  */
-async function promisedBranchWorktree(
+async function reusableBranchWorktree(
   host: WorkflowHost,
   branch: string,
+  fromBranch: string | undefined,
   codebase: Codebase
 ): Promise<IsolationEnvironmentRow | undefined> {
   const existing = await host.records.isolation.findActiveByWorkflow(codebase.id, 'task', branch);
@@ -177,6 +190,23 @@ async function promisedBranchWorktree(
     existing.working_path,
     await host.records.isolation.readCheckoutHolder(existing.id, { handoffOnly: true })
   );
+  const worktreePath = toWorktreePath(existing.working_path);
+  const actualBranch = await getCurrentBranchStrict(worktreePath);
+  if (actualBranch !== branch) {
+    throw new IsolationFailure(
+      'adoption_refused',
+      `Cannot reuse worktree at '${existing.working_path}': expected branch ` +
+        `'${branch}', found '${actualBranch ?? 'detached HEAD'}'.`
+    );
+  }
+  if (fromBranch) {
+    await refuseUnappliedStartPoint(
+      toRepoPath(codebase.default_cwd),
+      worktreePath,
+      branch,
+      fromBranch
+    );
+  }
   return existing;
 }
 
@@ -201,7 +231,7 @@ async function adoptBranchWorktree(
 ): Promise<WorktreeLane | undefined> {
   if (!lane.branch) return undefined;
   // Read again at execution: the hand-off may have been promised after admission.
-  const existing = await promisedBranchWorktree(host, lane.branch, codebase);
+  const existing = await reusableBranchWorktree(host, lane.branch, lane.fromBranch, codebase);
   if (!existing) return undefined;
   await recordWorktreeAdoption(host.records.isolation, existing, codebase.default_cwd);
   const resolvedBaseBranch = readWorktreeBaseBranch(existing.metadata);

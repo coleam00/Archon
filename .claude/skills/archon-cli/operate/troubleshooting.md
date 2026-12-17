@@ -122,7 +122,7 @@ archon workflow resume --run <run-id>
 archon workflow logs <run-id> --follow
 ```
 
-`archon workflow resume --run <run-id>` targets that exact run, by its full id, and reuses its recorded working path/worktree. It takes a failed or paused run, or a run its killed process left `running` when no owner answers for it. A bare `archon workflow run my-workflow` starts a fresh run.
+`archon workflow resume --run <run-id>` targets that exact run, by its full id, and reuses its recorded working path/worktree. It takes a failed or paused run, or a run its killed process left `running` when no owner answers for it. `archon workflow run --workflow my-workflow --project <project>` always starts a fresh run.
 
 **Session caveat:** A cold resume does not reconstruct the ambient sequential
 `context: shared` cursor. Explicit `context: { resume: node-id }` ancestry is
@@ -212,8 +212,8 @@ archon validate commands my-command
 # Dump the last 50 lines of a workflow's log
 archon workflow logs <run-id> | tail -n 50 | jq .
 
-# Increase log verbosity (workflow run)
-archon workflow run my-workflow --verbose "..."
+# Increase the CLI's own log verbosity; the run's output is in `workflow logs <run-id>`
+archon workflow run --workflow my-workflow --project <project> --message "..." --verbose
 
 # Increase server log verbosity
 LOG_LEVEL=debug archon serve

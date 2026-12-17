@@ -29,7 +29,12 @@ const reads: Record<string, () => unknown> = {
     await readGate;
     return prefs;
   },
-  '/api/auth/providers': () => ({ connections: [], agents: [] }),
+  '/api/auth/providers': () => ({
+    manage: false,
+    available: [],
+    subscriptionAvailable: [],
+    agents: [],
+  }),
 };
 
 globalThis.fetch = Object.assign(

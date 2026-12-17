@@ -5,6 +5,7 @@
  * same way.
  */
 import * as codebaseDb from '@archon/core/db/codebases';
+import * as namedCredentials from '@archon/core/db/named-credentials';
 import * as operatorTokens from '@archon/core/db/operator-tokens';
 import { findOrCreateUserByPlatformIdentity, getUserById } from '@archon/core/db/users';
 import { operatorAttentionQueue } from '@archon/core/operations/attention-queue';
@@ -25,11 +26,12 @@ import { defaultTriggerHost } from '@archon/core/workflows/trigger-host';
 import type { CloneOptions } from '@archon/core/handlers/clone';
 import type { WebAdapter } from '../adapters/web';
 import { installHasDistinctUsers } from '../auth';
-import { serverContinueRun, type WorkflowResumePlatforms } from './workflow-resume-service';
+import type { RunDeliveryPlatforms } from './run-delivery';
+import { serverContinueRun } from './workflow-resume-service';
 
 export interface ServerOperatorHost {
   /** The platforms this server hosts, read when a run continues: a resumed run continues in its own. */
-  platforms: WorkflowResumePlatforms;
+  platforms: RunDeliveryPlatforms;
   /** Told when a run started from Web chat resumes. */
   webAdapter: WebAdapter;
   /**
@@ -57,6 +59,7 @@ export function serverOperatorDeps(host: ServerOperatorHost): OperatorDeps {
     projects: {
       codebases: codebaseDb,
       renameProject: codebaseDb.renameCodebase,
+      moveProject: codebaseDb.moveCodebase,
       deleteProject,
       githubAppAuth: host.githubAppAuth,
     },
@@ -90,6 +93,7 @@ export function serverOperatorDeps(host: ServerOperatorHost): OperatorDeps {
           const id = installOperatorId(process.env) ?? 'operator';
           return (await findOrCreateUserByPlatformIdentity('cli', id, id)).id;
         },
+        distinctUsers: () => installHasDistinctUsers(),
       }
     ),
     runTargets: { store, codebases: records.codebases },
@@ -109,6 +113,7 @@ export function serverOperatorDeps(host: ServerOperatorHost): OperatorDeps {
     drainQueuedStarts,
     capacity: { store },
     runCleanup: { store },
+    triggerRepairs: { store },
     itemConfig: { store },
     items: { store },
     itemRecords: { store },
@@ -117,6 +122,7 @@ export function serverOperatorDeps(host: ServerOperatorHost): OperatorDeps {
     itemEnds: { store },
     rulings: { store },
     holds: { store, codebases: records.codebases },
+    credentials: { store: namedCredentials, codebases: records.codebases },
     install: homeBackupInstall(host.appVersion),
     operatorTokens,
   };

@@ -50,7 +50,9 @@ function mountLogin(onDone: () => void): void {
     writable: true,
   });
 
-  renderToStaticMarkup(React.createElement(loginFlowComponent, { provider: 'claude', onDone }));
+  renderToStaticMarkup(
+    React.createElement(loginFlowComponent, { provider: 'claude', name: 'work', onDone })
+  );
   for (const effect of effects.splice(0)) {
     const cleanup = effect();
     if (cleanup) cleanups.push(cleanup);
@@ -58,7 +60,7 @@ function mountLogin(onDone: () => void): void {
 }
 
 test('connected login invalidates and completes once, then stops polling', async () => {
-  const request = mock((input: RequestInfo | URL) => {
+  const request = mock((input: RequestInfo | URL, _init?: RequestInit) => {
     const url = String(input);
     return Promise.resolve(
       Response.json(
@@ -81,6 +83,8 @@ test('connected login invalidates and completes once, then stops polling', async
     '/api/auth/providers/claude/oauth/start',
     '/api/auth/providers/claude/oauth/poll',
   ]);
+  // The login is stored under the name the operator gave it.
+  expect(JSON.parse(String(request.mock.calls[0]?.[1]?.body))).toEqual({ name: 'work' });
   expect(invalidate.mock.calls).toEqual([[K.providerConnections]]);
   expect(onDone).toHaveBeenCalledTimes(1);
 

@@ -61,7 +61,7 @@ function resolveInvocationInputs(
   willContinueExistingRun: boolean
 ): SignatureGates {
   try {
-    return { ok: true, resolvedInputs: resolveTopLevelInputs(definition, options?.inputs) };
+    return { ok: true, resolvedInputs: resolveTopLevelInputs(definition, options.inputs) };
   } catch (err) {
     // Both are user-facing contract violations: a missing required input, and — now
     // that a caller can supply values — a key the workflow does not declare.
@@ -72,7 +72,7 @@ function resolveInvocationInputs(
         workflowName: definition.name,
         // Names only, never values — a supplied value is user content (logging rules).
         missing: err instanceof WorkflowMissingInputsError ? err.missing : undefined,
-        suppliedKeys: options?.inputs ? Object.keys(options.inputs) : [],
+        suppliedKeys: options.inputs ? Object.keys(options.inputs) : [],
         deferred: willContinueExistingRun,
       },
       'workflow.required_inputs_unsatisfiable'

@@ -1,13 +1,13 @@
 /**
- * The operator operations as chat tools: one native tool per table entry, named as the table
- * names it, with the entry's input schema, run through `invokeOperation` like the CLI and the
- * HTTP API run it. This module owns only the chat transport: the tool's JSON Schema, its
- * description and the reply envelope. A new table entry is a chat tool with no change here.
+ * How an operator operation becomes a model's tool, for every tool surface: the chat tools
+ * here and the MCP tools the server serves. This module owns the translation: the tool's JSON
+ * Schema, its description, the reply envelope, and the call by name through `invokeOperation`,
+ * as the CLI and the HTTP API call it. A new table entry is a chat tool with no change here.
  *
- * Every entry is offered to every actor. The table refuses a caller who may not use an entry
- * (`not_permitted`) when the tool is called, before it reads the input; a per-actor catalog
- * would protect nothing more, and would change a Codex thread's fixed catalog whenever a
- * different user spoke in a shared thread.
+ * Every entry a model may call (`modelMayCall`) is offered to every actor. The table refuses a
+ * caller who may not use an entry (`not_permitted`) when the tool is called, before it reads
+ * the input; a per-actor catalog would protect nothing more, and would change a Codex thread's
+ * fixed catalog whenever a different user spoke in a shared thread.
  */
 import type { NativeTool } from '@archon/providers/types';
 import { createLogger } from '@archon/paths';
@@ -20,8 +20,10 @@ import {
   type AnyOperation,
   type OperationPermission,
   type OperationTable,
+  type Refusal,
   type TableDeps,
 } from '../operations/operation';
+import { modelMayCall } from '../operations/model-surfaces';
 import type { RunActor } from '../operations/run-authorization';
 import { toError } from '../utils/error';
 
@@ -103,9 +105,53 @@ export function toolInputSchema(operation: AnyOperation): JsonSchema {
 }
 
 /**
- * Every entry of `table` as a chat tool for `actor`, run over `deps` and recorded as coming
- * through `via`. A refusal is the tool's reply; an unexpected failure is thrown, which the
- * provider reports to the model as a failed tool call.
+ * What a tool says `operation` does, who may use it, and how it replies. `summary` replaces the
+ * entry's own for a tool that does less than the entry, such as a feed tool that never waits.
+ */
+export function operationToolDescription(
+  operation: AnyOperation,
+  summary: string = operation.http.summary
+): string {
+  return `${summary}. ${MAY_USE[operation.permission]} ${REPLY}`;
+}
+
+/** The names of `table`'s entries a model may call: what every tool surface offers. */
+export function modelOperationNames<T extends OperationTable>(table: T): (keyof T & string)[] {
+  return operationNames(table).filter(name => modelMayCall(table[name]));
+}
+
+/** The reply every operation tool gives, on every tool surface: the envelope `--json` prints. */
+export type OperationToolReply =
+  | { readonly ok: true; readonly [key: string]: unknown }
+  | { readonly ok: false; readonly refusal: Refusal };
+
+/**
+ * Run entry `name` of `table` as a tool call for `actor`, recorded as coming through `via`,
+ * and answer with the reply envelope. A refusal is the reply; an unexpected failure is logged and thrown, which the tool surface
+ * reports to the model as a failed call.
+ */
+export async function invokeOperationTool<T extends OperationTable, N extends keyof T & string>(
+  table: T,
+  deps: TableDeps<T>,
+  name: N,
+  raw: unknown,
+  actor: RunActor,
+  via: RecordSurface
+): Promise<OperationToolReply> {
+  try {
+    const outcome = await invokeOperation(table[name], depsOf(table, deps, name), raw, actor, via);
+    return outcome.ok ? { ok: true, ...outcome.result } : { ok: false, refusal: outcome.refusal };
+  } catch (e: unknown) {
+    const err = toError(e);
+    // The operation's name and surface only: the input may carry the user's own words.
+    getLog().error({ err, operation: name, via }, 'operation_tool.failed');
+    throw err;
+  }
+}
+
+/**
+ * Every entry of `table` a model may call as a chat tool for `actor`, run over `deps` and
+ * recorded as coming through `via`.
  */
 export function operationTools<T extends OperationTable>(
   table: T,
@@ -113,33 +159,16 @@ export function operationTools<T extends OperationTable>(
   actor: RunActor,
   via: RecordSurface
 ): NativeTool[] {
-  return operationNames(table).map(name => {
+  return modelOperationNames(table).map(name => {
     const operation = table[name];
     return {
       name,
-      description: `${operation.http.summary}. ${MAY_USE[operation.permission]} ${REPLY}`,
+      description: operationToolDescription(operation),
       inputSchema: {
         jsonSchema: toolInputSchema(operation) as Record<string, z.core.util.JSONType>,
       },
-      handler: async (input): Promise<string> => {
-        try {
-          const outcome = await invokeOperation(
-            operation,
-            depsOf(table, deps, name),
-            input,
-            actor,
-            via
-          );
-          return JSON.stringify(
-            outcome.ok ? { ok: true, ...outcome.result } : { ok: false, refusal: outcome.refusal }
-          );
-        } catch (e: unknown) {
-          const err = toError(e);
-          // The operation's name only: the input may carry the user's own words.
-          getLog().error({ err, operation: name }, 'chat.operation_tool_failed');
-          throw err;
-        }
-      },
+      handler: async (input): Promise<string> =>
+        JSON.stringify(await invokeOperationTool(table, deps, name, input, actor, via)),
     };
   });
 }

@@ -1,8 +1,8 @@
 /**
  * One conformance suite for every surface of the operator operations. Each surface (core
- * called directly, the CLI, HTTP) carries the same fixtures through its own transport and
- * must return the same result, or the same refusal, for the same input. Each operation
- * family registers its fixtures in `FIXTURES`.
+ * called directly, the CLI, HTTP, the chat tools, MCP) carries the same fixtures through its
+ * own transport and must return the same result, or the same refusal, for the same input. Each
+ * operation family registers its fixtures in `FIXTURES`.
  *
  * The suite writes its fixtures to the SQL store of `ARCHON_HOME`, which it points at a
  * scratch home before anything opens the database; a test file that runs it must be
@@ -29,6 +29,7 @@ import { itemConfigConformance } from './item-config-operations.conformance';
 import { itemConformance } from './item-operations.conformance';
 import { itemRecordConformance } from './item-record-operations.conformance';
 import { holdConformance } from './hold-operations.conformance';
+import { credentialConformance } from './credential-operations.conformance';
 import { itemEndConformance } from './item-end-operations.conformance';
 import { rulingConformance } from './ruling-operations.conformance';
 import { landingConformance } from './landing-operations.conformance';
@@ -60,7 +61,7 @@ export type SurfaceOutcome = { ok: true; result: unknown } | { ok: false; refusa
  * as the operator. A surface that can also carry a signed-in user (`callAs`, named by the
  * user's `web` platform identity) runs the fixtures that judge who asks; the CLI cannot, as
  * it always acts as the operator. A surface whose operator can declare a name (`callNamed`:
- * the CLI's `--as`, an operator token over HTTP) runs the fixtures that need one.
+ * the CLI's `--as`, an operator token over HTTP or MCP) runs the fixtures that need one.
  */
 export interface OperationSurface<Name extends string> {
   call(name: Name, input: Record<string, unknown>): Promise<SurfaceOutcome>;
@@ -100,7 +101,7 @@ export interface ConformanceHost extends ConformanceInstall {
   callNamed: NonNullable<OperationSurface<OperatorOperationName>['callNamed']>;
   /**
    * Whether what the surface answers goes into a model's transcript, as a chat's tool results
-   * do, so an operation that answers with a secret refuses there.
+   * do, so it offers no operation that answers with a secret (`modelMayCall`).
    */
   transcribed: boolean;
 }
@@ -136,6 +137,7 @@ const FIXTURES: readonly ((host: ConformanceHost) => void)[] = [
   linkConformance,
   homeBackupConformance,
   holdConformance,
+  credentialConformance,
   operatorTokenConformance,
   permissionConformance,
 ];
@@ -253,8 +255,9 @@ export function runOperatorConformance(
         '../workflows/store-adapter'
       );
       const { triggerRetryDeps } = await import('./trigger-retry');
-      const { createCodebase, renameCodebase } = await import('../db/codebases');
+      const { createCodebase, moveCodebase, renameCodebase } = await import('../db/codebases');
       const { deleteProject } = await import('./project-delete');
+      const namedCredentials = await import('../db/named-credentials');
       const { createSqlWorkflowHost } = await import('../workflows/sql-host');
       const { drainResourceStartHost, startReceiptBindings } = await import(
         '../workflows/resource-start-host'
@@ -272,7 +275,12 @@ export function runOperatorConformance(
         queue: operatorAttentionQueue(store, records.isolation),
         operations: createSqlWorkflowOperations(store, records),
         roleOf: async userId => (await records.users.getUserById(userId))?.role,
-        projects: { codebases: records.codebases, renameProject: renameCodebase, deleteProject },
+        projects: {
+          codebases: records.codebases,
+          renameProject: renameCodebase,
+          moveProject: moveCodebase,
+          deleteProject,
+        },
         // No surface starts what a retry writes here; its host's drain would.
         ...triggerRetryDeps({ deps: { ...createWorkflowDeps(), store }, records }),
         runTargets: { store, codebases: records.codebases },
@@ -318,6 +326,7 @@ export function runOperatorConformance(
               if (user === null) throw new Error('The conformance operator was not created.');
               return user.id;
             },
+            distinctUsers: () => true,
           }
         ),
         // The store's real claim of the run, so a lost claim is a real conflict; nothing
@@ -340,6 +349,7 @@ export function runOperatorConformance(
         },
         capacity: { store },
         runCleanup: { store },
+        triggerRepairs: { store },
         itemConfig: { store },
         items: { store },
         itemEnds: { store },
@@ -348,6 +358,7 @@ export function runOperatorConformance(
         landings: { store },
         links: { store },
         holds: { store, codebases: records.codebases },
+        credentials: { store: namedCredentials, codebases: records.codebases },
         install: {
           engineVersion: 'conformance',
           storeKind: async () => 'sqlite',

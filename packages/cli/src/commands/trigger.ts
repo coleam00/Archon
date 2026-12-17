@@ -9,7 +9,8 @@ import {
   startAdmittedResourceStart,
 } from '@archon/core/workflows/resource-start-host';
 import { type BindingSource, firedSource } from '@archon/core/workflows/trigger-files';
-import { checkoutHeldText, retryCommand } from '@archon/workflows/attention-text';
+import { checkoutHeldText } from '@archon/workflows/attention-text';
+import { retryCommand } from '@archon/workflows/trigger-commands';
 import type { StartedExecutor } from '@archon/core/workflows/start-executor';
 import { getTriggersPath, triggerRevision } from '@archon/core/workflows/run-ended';
 import { registeredProjectKeyForPath } from '@archon/core/services/codebase-checkout-resolver';
@@ -63,8 +64,6 @@ import {
 import { spellRunCommand, CLI_WORKFLOW_SURFACE } from '@archon/workflows/deps';
 
 import { spawnAdmitted } from '../utils/spawn-admitted';
-import { commandHostOf } from '../utils/command-host';
-import { recoverTriggerPreparation, withdrawTrigger } from './trigger-repair';
 
 /** The input names a binding maps, for a message that tells the operator what to pass. */
 function mappedNames(inputs: Readonly<Record<string, unknown>> | undefined): string {
@@ -307,11 +306,11 @@ async function triggerFire(
   // cut it from the base branch, which is the one place this binding must never run.
   if (config.on?.runEnded?.checkout !== undefined)
     throw new Error(
-      `${bindingFile} takes its checkout from the run that ended (on.runEnded.checkout), so a fire has none to give it. To start '${config.binding.launch.workflowName}' on a run's checkout by hand, run archon workflow run ${config.binding.launch.workflowName} --adopt <run-id> --item <key>, naming the run that holds the branch: after a read-only check, the run in the check's metadata.checkout_handoff.runId (archon workflow get <check-run-id> --json), not the check.`
+      `${bindingFile} takes its checkout from the run that ended (on.runEnded.checkout), so a fire has none to give it. To start '${config.binding.launch.workflowName}' on a run's checkout by hand, run archon workflow run --workflow ${config.binding.launch.workflowName} --project <project> --adopt <run-id> --item <key>, naming the run that holds the branch: after a read-only check, the run in the check's metadata.checkout_handoff.runId (archon workflow get <check-run-id> --json), not the check.`
     );
   if (config.on?.asksSettled?.checkout !== undefined)
     throw new Error(
-      `${bindingFile} takes its checkout from the run that left the asks (on.asksSettled.checkout), so a fire has none to give it. To start '${config.binding.launch.workflowName}' on that checkout by hand, run archon workflow run ${config.binding.launch.workflowName} --adopt <holder-run-id> --item <key>, naming the run that holds the checkout: metadata.asks_checkout.handoff.runId in archon workflow get <asking-run-id> --json, which after a read-only asking stage is the run it was given, not the asking run. When asks_checkout records a refusal, or none, no checkout is left: run the asking workflow again on the item. Pass an --input <name>=<value> for each input the file maps (${mappedNames(config.on.asksSettled.inputs)}): --adopt carries the checkout, not the answers. Read the answers from archon workflow runs --item <key> --json (its answers of kind 'ask': the asking run's for an input read from { answers: true }; for { item: answers }, all of them and its rulings whose withdrawn is null) and the asking run's inputs from archon workflow get <asking-run-id> --json.`
+      `${bindingFile} takes its checkout from the run that left the asks (on.asksSettled.checkout), so a fire has none to give it. To start '${config.binding.launch.workflowName}' on that checkout by hand, run archon workflow run --workflow ${config.binding.launch.workflowName} --project <project> --adopt <holder-run-id> --item <key>, naming the run that holds the checkout: metadata.asks_checkout.handoff.runId in archon workflow get <asking-run-id> --json, which after a read-only asking stage is the run it was given, not the asking run. When asks_checkout records a refusal, or none, no checkout is left: run the asking workflow again on the item. Pass an --input <name>=<value> for each input the file maps (${mappedNames(config.on.asksSettled.inputs)}): --adopt carries the checkout, not the answers. Read the answers from archon workflow runs --item <key> --json (its answers of kind 'ask': the asking run's for an input read from { answers: true }; for { item: answers }, all of them and its rulings whose withdrawn is null) and the asking run's inputs from archon workflow get <asking-run-id> --json.`
     );
   const sourceActor = await requestingSourceActor(host, env);
   // A redelivery keeps the binding snapshot of its first acceptance, so today's users
@@ -410,9 +409,11 @@ async function triggerExecute(
     requestId: args[0],
     hostId: options.host,
     host,
-    createPlatform: ({ origin }) => {
-      const conversationDbId = origin?.conversationId;
-      return new CLIAdapter({
+    // The CLI's own drain prints to the terminal and keeps the run's messages in the
+    // conversation it names, whatever platform that conversation is on.
+    createDelivery: async (run, conversationId) => {
+      const conversationDbId = run.conversation_id;
+      const platform = new CLIAdapter({
         recordMessage: conversationDbId
           ? async (_id, message, metadata): Promise<void> => {
               await host.records.messages.addMessage(
@@ -424,6 +425,7 @@ async function triggerExecute(
             }
           : undefined,
       });
+      return { platform, conversationId, run };
     },
     guardOwnedRun: owned =>
       registerOwnedRunTermination({
@@ -644,10 +646,6 @@ export async function triggerCommand(
       return triggerExecute(host, args, options);
     case 'inspect':
       return triggerInspect(host, args);
-    case 'recover-preparation':
-      return recoverTriggerPreparation(commandHostOf(host), args, options);
-    case 'withdraw':
-      return withdrawTrigger(commandHostOf(host), args);
     case 'schedule':
       return scheduleTrigger(host, args, options, dependencies.schedules ?? {});
     default:

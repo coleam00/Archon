@@ -11,7 +11,7 @@ description: |
   Worth running once with a required input REMOVED, to confirm it fails the LOAD
   rather than reaching a model.
 
-  Usage: archon workflow run t2-fix-issue-include "<issue-number>"
+  Usage: archon workflow run --workflow t2-fix-issue-include --project <project> --message "<issue-number>"
 model: '@mini'
 
 nodes:

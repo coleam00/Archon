@@ -1,19 +1,23 @@
 /**
  * The trigger operations: `archon trigger retry`, which starts a refused binding start again
  * (by its receipt) or finishes a hand-off trigger files that did not read left incomplete (by
- * the stopped item's ref). Each is the implementation of its declaration in
- * `./operator-declarations`; the operator table (`./operator-operations`) holds them, and every
- * surface reaches them through it.
+ * the stopped item's ref); and the repairs of a stuck start, `trigger withdraw` (an untouched
+ * queued request leaves its queue, its captured source with it) and `trigger
+ * recover-preparation` (a binding whose preparation owner stopped is pending again). Each is
+ * the implementation of its declaration in `./operator-declarations`; the operator table
+ * (`./operator-operations`) holds them, and every surface reaches them through it.
  *
  * Core records the retry (`retryRefusedStart`, `retryHandOff`); starting what it wrote is the
  * surface's, as for the starts an answer's settlement writes: the CLI prepares it before the
  * operation reads it back, and a server's drain prepares it on its host.
  */
-import { retryCommand } from '@archon/workflows/attention-text';
+import { retryCommand } from '@archon/workflows/trigger-commands';
+import type { IWorkflowStore } from '@archon/workflows/store';
 import { stoppedRunIdOfRef } from '@archon/workflows/attention-item-refs';
 import { bindingRefusalSchema } from '@archon/workflows/schemas/binding-refusal';
 import { z } from 'zod';
 import type { HandOffFile } from '../workflows/retry-handoff';
+import { withdrawQueuedStart } from '../workflows/queued-launch-source';
 import { attentionStartSchema } from './attention-operations';
 import { inputInvalidRefusalSchema, operationOver, refusalSet } from './operation';
 import { operatorDeclarations } from './operator-declarations';
@@ -296,5 +300,129 @@ async function handOffFileOf(
   return { file: file.file, status: 'handed_on', starts };
 }
 
+/** What the repairs of a stuck start write. */
+export interface TriggerRepairDeps {
+  triggerRepairs: {
+    store: Pick<IWorkflowStore, 'withdrawQueuedResourceStart' | 'resetStartBindingPreparation'>;
+  };
+}
+
+const repair = operationOver<TriggerRepairDeps>();
+
+const triggerWithdrawRefusalSchema = z.discriminatedUnion('code', [
+  /** No untouched queued request has this id: it was admitted, started or already withdrawn. */
+  z.object({ code: z.literal('not_queued'), message: z.string() }),
+  /** Only the operator side or an admin may withdraw a start: a stuck start has no starter. */
+  notPermittedRefusalSchema,
+  inputInvalidRefusalSchema,
+]);
+
+const triggerWithdrawRefusals = refusalSet({
+  name: 'TriggerWithdrawRefusal',
+  schema: triggerWithdrawRefusalSchema,
+  kinds: { not_queued: 'conflict', not_permitted: 'forbidden', input_invalid: 'invalid' },
+  described: {
+    conflict: 'No untouched queued request has this id',
+    forbidden: 'Only the operator side or an admin may withdraw a queued start',
+    invalid: 'The request does not name one queued request',
+  },
+});
+
+/**
+ * A withdrawn request, and what became of the source its launch captured: `released` (or it
+ * captured none), `unreadable_launch` when its stored launch did not read so no source could be
+ * found, or `left` with why its removal failed, so storage needs inspecting.
+ */
+const triggerWithdrawResultSchema = z.discriminatedUnion('source', [
+  z.object({ requestId: z.string(), source: z.literal('released') }),
+  z.object({ requestId: z.string(), source: z.literal('unreadable_launch') }),
+  z.object({ requestId: z.string(), source: z.literal('left'), problem: z.string() }),
+]);
+export type TriggerWithdrawResult = z.infer<typeof triggerWithdrawResultSchema>;
+
+/** Withdraw an untouched queued start request and release the source its launch captured. */
+const triggerWithdraw = repair(operatorDeclarations.triggerWithdraw, {
+  input: z.strictObject({
+    request: z.string().min(1).describe('The queued request, as `trigger inspect` names it'),
+  }),
+  result: triggerWithdrawResultSchema,
+  refusals: { set: triggerWithdrawRefusals, codes: ['not_queued'] },
+  run: async (deps, input) => {
+    const withdrawn = await withdrawQueuedStart(deps.triggerRepairs.store, input.request);
+    if (withdrawn === null)
+      return triggerWithdrawRefusals.refuse({
+        code: 'not_queued',
+        message: `No untouched queued request has id ${input.request}: it was admitted, started or already withdrawn. Read where it stands (on the CLI: archon trigger inspect ${input.request}).`,
+      });
+    return { ok: true, result: { requestId: input.request, ...withdrawn } };
+  },
+});
+
+const triggerRecoverPreparationRefusalSchema = z.discriminatedUnion('code', [
+  /**
+   * The binding is not preparing under the owner named: another process claimed it since,
+   * its preparation ended, or the receipt has no such binding. Nothing was reset.
+   */
+  z.object({ code: z.literal('owner_changed'), message: z.string() }),
+  /** Only the operator side or an admin may recover a preparation: a stuck start has no starter. */
+  notPermittedRefusalSchema,
+  inputInvalidRefusalSchema,
+]);
+
+const triggerRecoverPreparationRefusals = refusalSet({
+  name: 'TriggerRecoverPreparationRefusal',
+  schema: triggerRecoverPreparationRefusalSchema,
+  kinds: { owner_changed: 'conflict', not_permitted: 'forbidden', input_invalid: 'invalid' },
+  described: {
+    conflict: 'The binding is not preparing under the owner named',
+    forbidden: 'Only the operator side or an admin may recover a preparation',
+    invalid: 'The request does not name one binding and its owner, or does not confirm with yes',
+  },
+});
+
+const triggerRecoverPreparationResultSchema = z.object({
+  receiptId: z.string(),
+  bindingId: z.string(),
+});
+
+/**
+ * Put a binding whose preparation owner stopped back to pending, so its host's next drain
+ * prepares it. `owner` is compared and set in one write: a binding another process claimed
+ * since is left alone. `yes` is the caller's confirmation that the owner has stopped, which
+ * nothing here can prove.
+ */
+const triggerRecoverPreparation = repair(operatorDeclarations.triggerRecoverPreparation, {
+  input: z.strictObject({
+    receipt: z.string().min(1).describe('The receipt whose binding is stuck in preparation'),
+    binding: z.string().min(1).describe('The binding stuck in preparation'),
+    owner: z.string().min(1).describe('The preparation owner the receipt records'),
+    yes: z
+      .literal(true, { error: 'Confirm the recorded owner process has stopped: yes' })
+      .describe('Confirm the recorded owner process has stopped'),
+  }),
+  result: triggerRecoverPreparationResultSchema,
+  refusals: { set: triggerRecoverPreparationRefusals, codes: ['owner_changed'] },
+  run: async (deps, input) => {
+    const reset = await deps.triggerRepairs.store.resetStartBindingPreparation({
+      receiptId: input.receipt,
+      bindingId: input.binding,
+      ownerId: input.owner,
+    });
+    if (!reset)
+      return triggerRecoverPreparationRefusals.refuse({
+        code: 'owner_changed',
+        message: `Binding ${input.binding} of receipt ${input.receipt} is not preparing under owner ${input.owner}; nothing was reset. Read the receipt again for who prepares it now (on the CLI: archon trigger inspect ${input.receipt}).`,
+      });
+    return {
+      ok: true,
+      result: { receiptId: input.receipt, bindingId: input.binding },
+    };
+  },
+});
+
 /** The trigger operations; each is an entry on the operator table. */
-export const triggerOperationEntries = { triggerRetry } as const;
+export const triggerOperationEntries = {
+  triggerRetry,
+  triggerWithdraw,
+  triggerRecoverPreparation,
+} as const;

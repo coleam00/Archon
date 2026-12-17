@@ -14,16 +14,17 @@ import { writeStderr, writeStdout } from './stdout';
  * The way a detached launch made inside a Windows run leaves that run's job object.
  *
  * A detached owner's job holds every process the run starts and grants no breakaway
- * (`windows-run-job.ts` in core), so `workflow run --detach` from a node would put the new
+ * (`windows-run-job.ts` in core), so `workflow resume` from a node would put the resumed
  * run's owner in the launching run's job, and cancelling the launching run would kill a
  * run it does not own. So before the owner joins its job, it starts a broker, which stays
  * outside the job, and names the broker's pipe in the environment its descendants inherit.
- * A `--detach` command that finds the pipe sends its whole invocation there instead of
+ * A `workflow resume` that finds the pipe sends its whole invocation there instead of
  * running it. The broker runs it outside the job and relays its output and exit status, so
  * the detached owner it launches starts outside the launching run's job and claims its own.
  *
  * A trigger executor (`trigger execute`) is the other detached owner a run starts: the
- * owner starts one for each follow-up its end admits, and a node can fire a trigger. The
+ * owner starts one for each follow-up its end admits, and a node can fire a trigger or start
+ * a run (`workflow run`, whose start the CLI drains into an executor). The
  * job is kill-on-close, so an executor started inside it would die when its launcher's
  * owner exits. {@link startTriggerExecutor} hands it to the broker, which starts it
  * detached outside the job and answers once it has started.
@@ -125,11 +126,12 @@ export function isTriggerExecutor(args: readonly string[]): boolean {
 }
 
 /**
- * Start a detached trigger executor appending its output to `log`, and resolve with its pid
- * once it has started. It does not wait for the executor, which runs a whole workflow. It
- * rejects only before the executor starts.
+ * Start a detached Archon process (a trigger executor, or the wake pass a followed run's wait
+ * needs) appending its output to `log`, and resolve with its pid once it has started. It does
+ * not wait for the process, which may run a whole workflow. It rejects only before the process
+ * starts.
  */
-async function spawnTriggerExecutor(
+export async function spawnDetachedCli(
   [command, ...args]: readonly [string, ...string[]],
   cwd: string,
   env: Readonly<Record<string, string | undefined>>,
@@ -210,12 +212,7 @@ export async function startTriggerExecutor(
 ): Promise<number | undefined> {
   const pipe = process.env[RUN_JOB_ESCAPE_ENV];
   if (pipe === undefined)
-    return spawnTriggerExecutor(
-      [...localProgram, ...launch.args],
-      launch.cwd,
-      launch.env,
-      launch.log
-    );
+    return spawnDetachedCli([...localProgram, ...launch.args], launch.cwd, launch.env, launch.log);
   const discard = async (): Promise<void> => undefined;
   let code: number;
   try {
@@ -231,7 +228,7 @@ export async function startTriggerExecutor(
     );
   } catch (error) {
     // For an executor the broker sends an error frame only before it spawns one: it refused
-    // the invocation, or `spawnTriggerExecutor` rejected, which it does only before the
+    // the invocation, or `spawnDetachedCli` rejected, which it does only before the
     // executor starts. So this rejection means nothing started.
     if (error instanceof BrokerRefusedError) throw error;
     throw new TriggerExecutorRelayError({ cause: error });
@@ -267,7 +264,7 @@ function runInvocation(
     ...(BUNDLED_IS_BINARY ? args : [RUN_JOB_ESCAPE_BUN_CONFIG_ARG, ...args]),
   ];
   if (invocation.log !== undefined) {
-    spawnTriggerExecutor(argv, invocation.cwd, env, invocation.log).then(
+    spawnDetachedCli(argv, invocation.cwd, env, invocation.log).then(
       () => {
         sendFrame(socket, { exit: 0 });
         socket.end();
@@ -316,7 +313,7 @@ export function acceptRelayConnection(
   program: readonly [string, ...string[]] = brokerProgram()
 ): void {
   // A launcher killed mid-invocation breaks only its own connection. Unhandled, the error
-  // would end the broker and every later --detach launch of the run. The relayed command
+  // would end the broker and every later detached launch of the run. The relayed command
   // keeps running: it may already have started a detached owner.
   socket.on('error', () => {
     socket.destroy();
@@ -438,7 +435,7 @@ async function serveUntilOwnerExits(pipe: string): Promise<number> {
 
 /**
  * The CLI's entry into this escape, before `main`, so telemetry counts a relayed invocation
- * once, in the relayed process. A broker serves and a `--detach` launch inside a Windows run
+ * once, in the relayed process. A broker serves and a `workflow resume` inside a Windows run
  * relays; either exits the process here. Anything else returns and runs as usual.
  */
 export async function escapeRunJobIfRequested(
@@ -458,20 +455,17 @@ export async function escapeRunJobIfRequested(
   );
 }
 
-/**
- * Whether `args` launch a detached run owner: `workflow run --detach`, or `workflow resume`,
- * whose run always continues in one.
- */
+/** Whether `args` launch a detached run owner: `workflow resume`, whose run continues in one. */
 export function isDetachedLaunch(args: readonly string[]): boolean {
   // Lenient: the strict parse in the relayed process reports a malformed command.
-  const { values, positionals } = parseArgs({
+  const { positionals } = parseArgs({
     args: [...args],
     options: cliArgOptions,
     allowPositionals: true,
     strict: false,
   });
   if (positionals[0] !== 'workflow') return false;
-  return positionals[1] === 'resume' || (positionals[1] === 'run' && values.detach === true);
+  return positionals[1] === 'resume';
 }
 
 interface RelayOutput {

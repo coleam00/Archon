@@ -260,7 +260,7 @@ function claimAdmissionHeld(): string {
  * that is being removed.
  *
  * `workingPath` is stamped by the claim itself on a row created without one
- * (`run --detach`), so the check and the claimant lookup see the checkout the
+ * (an admitted start, whose executor resolves the checkout), so the check and the claimant lookup see the checkout the
  * run is about to use. An existing path is never replaced. The same update records
  * this process as the run's execution owner (`currentExecutionOwner`).
  */

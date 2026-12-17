@@ -98,15 +98,13 @@ export const READER_SURFACES: readonly ReaderSurface[] = [
       'packages/cli/src/utils/owned-run-termination.ts',
       // The table's CLI path and its deps, as the server's operator deps and routes.
       'packages/cli/src/commands/operator-operations.ts',
-      // The engine running in-process: run start, execution and ownership, detached runs,
-      // continuations, waits, triggers and wake passes.
+      // The engine running in-process: resumed-run execution and ownership, dry runs,
+      // detached resumes, continuations, waits, triggers and wake passes.
       'packages/cli/src/commands/workflow-run-launch.ts',
       'packages/cli/src/commands/workflow-run-definitions.ts',
-      'packages/cli/src/commands/workflow-native-auth.ts',
       'packages/cli/src/commands/workflow-run-execution.ts',
       'packages/cli/src/commands/workflow-run-admission.ts',
       'packages/cli/src/commands/workflow-run-owned.ts',
-      'packages/cli/src/commands/workflow-run-config.ts',
       'packages/cli/src/commands/workflow-detach.ts',
       'packages/cli/src/commands/workflow-control.ts',
       'packages/cli/src/commands/workflow-continuations.ts',
@@ -118,6 +116,8 @@ export const READER_SURFACES: readonly ReaderSurface[] = [
       'packages/cli/src/commands/trigger-check.ts',
       'packages/cli/src/commands/wake-observation.ts',
       'packages/cli/src/commands/wake-retention.ts',
+      // The scheduled home backup: the engine on a schedule the operator set up once.
+      'packages/cli/src/commands/home-backup-job.ts',
     ],
     writers: [
       { file: 'packages/cli/src/utils/cli-writers.ts', export: 'cliWriters' },

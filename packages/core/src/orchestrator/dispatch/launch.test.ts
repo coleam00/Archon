@@ -1,5 +1,6 @@
 // @archon-test-isolated
 import { afterEach, beforeEach, describe, expect, mock, test } from 'bun:test';
+import { unusedOperatorDeps } from '../../test/operator-deps';
 import type * as WorkflowExecutor from '@archon/workflows/executor';
 import type { PreparedWorkflowSource } from '@archon/workflows/run-source';
 import type { WorkflowExecutionResult } from '@archon/workflows/schemas/workflow';
@@ -208,6 +209,7 @@ async function launch(
       actor: overrides.actor ?? { kind: 'operator' },
       isolationHints: overrides.isolationHints,
       options: {
+        operatorDeps: unusedOperatorDeps,
         onRunDetached: ({ settled }) => {
           detached.push(settled);
         },
@@ -340,8 +342,9 @@ describe('launchRun', () => {
       ['worker-db', 'codebase-1', { cwd: '/repos/test-repo' }],
       ['worker-db', 'codebase-1', { cwd: '/wt/task' }],
     ]);
-    const workerId = mockGetOrCreateConversation.mock.calls[0]?.[1] ?? '';
-    expect(workerId).toStartWith('mock-worker-');
+    expect(mockGetOrCreateConversation.mock.calls[0]?.[1]).toStartWith('mock-worker-');
+    // The run reports to the worker record's own platform id.
+    const workerId = 'mock-worker-1';
     const [conversation, , , , hints] = mockResolveIsolation.mock.calls[0] ?? [];
     expect(conversation?.id).toBe('worker-db');
     // The platform's reuse hints belong to the thread, not to the worker's task checkout.

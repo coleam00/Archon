@@ -1,7 +1,6 @@
 /**
  * Every write the chat host makes outside the operator table and outside a run's start, one
- * named function each: the conversation, message and session records chat keeps, and the
- * project moves `/update-project` makes. An operator operation goes through the
+ * named function each: the conversation, message and session records chat keeps. An operator operation goes through the
  * operator table (the operation tools); a run's start through the dispatch's run-start files.
  *
  * This module is the one owner of that set. `scripts/check-operator-surface.ts` reads it: an
@@ -10,7 +9,6 @@
  * `scripts/operator-surface-paths.ts`. So keep this module to the writes alone: every value it
  * imports becomes one an orchestrator module may not reach directly.
  */
-import * as codebaseDb from '../db/codebases';
 import * as conversationDb from '../db/conversations';
 import * as messageDb from '../db/messages';
 import * as sessionDb from '../db/sessions';
@@ -39,10 +37,4 @@ export const chatWriters = {
     sessionDb.transitionSession(...args),
   deactivateSession: (...args: Parameters<typeof safeDeactivateSession>) =>
     safeDeactivateSession(...args),
-  /** `/update-project` over a row an older version stored with a relative path. */
-  repairProjectRegistration: (...args: Parameters<typeof codebaseDb.repairCodebaseRegistration>) =>
-    codebaseDb.repairCodebaseRegistration(...args),
-  /** `/update-project`: move a project to another path. */
-  updateProject: (...args: Parameters<typeof codebaseDb.updateCodebase>) =>
-    codebaseDb.updateCodebase(...args),
 };

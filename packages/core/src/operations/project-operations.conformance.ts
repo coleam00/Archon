@@ -5,6 +5,7 @@
  */
 import { describe, expect, test } from 'bun:test';
 import { execFileSync } from 'node:child_process';
+import { realpathSync, symlinkSync } from 'node:fs';
 import { mkdtemp } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Codebase } from '../schemas/codebase';
@@ -75,6 +76,9 @@ export function projectConformance(host: ConformanceHost): void {
       expect(await call('projectRemove', { project: 'nowhere' })).toEqual(
         refused('unknown_project')
       );
+      expect(await call('projectMove', { project: 'nowhere', path: host.home })).toEqual(
+        refused('unknown_project')
+      );
     });
 
     test('a name several projects share is refused with each of them to pick by ID', async () => {
@@ -95,6 +99,9 @@ export function projectConformance(host: ConformanceHost): void {
           { id: second.id, name: first.name },
         ]);
         expect(await call('projectRemove', { project: first.name })).toEqual(
+          refused('project_ambiguous', { candidates })
+        );
+        expect(await call('projectMove', { project: first.name, path: host.home })).toEqual(
           refused('project_ambiguous', { candidates })
         );
       } finally {
@@ -196,6 +203,44 @@ export function projectConformance(host: ConformanceHost): void {
       expect(await call('projectRename', { project: 'nowhere', name: 'any' })).toEqual(
         refused('unknown_project')
       );
+    });
+
+    test('a project is moved by name to its canonical path, and a repeat changes nothing', async () => {
+      const project = await registered('folder');
+      projects += 1;
+      const target = realpathSync(await mkdtemp(join(host.home, `moved-${String(projects)}-`)));
+      // The caller names the directory through a symlink; the move stores the directory itself.
+      const link = join(host.home, `link-${String(projects)}`);
+      symlinkSync(target, link);
+      const landed = { id: project.id, name: project.name, path: target };
+      expect(await call('projectMove', { project: project.name, path: link })).toEqual({
+        ok: true,
+        result: { project: landed, previousPath: project.default_cwd, moved: true },
+      });
+      const { getCodebase } = await import('../db/codebases');
+      expect((await getCodebase(project.id))?.default_cwd).toBe(target);
+      expect(await call('projectMove', { project: project.id, path: link })).toEqual({
+        ok: true,
+        result: { project: landed, previousPath: target, moved: false },
+      });
+    });
+
+    test('a move to a missing path, a held checkout, no repository or other storage is refused', async () => {
+      const [project, other] = [await registered('repo'), await registered('repo')];
+      const move = (path: string) => call('projectMove', { project: project.id, path });
+      expect(await move(join(host.home, 'no-such-directory'))).toEqual(refused('path_missing'));
+      expect(await move(other.default_cwd)).toEqual(refused('path_held'));
+      // A repository project moves only to a checkout.
+      expect(await move(await mkdtemp(join(host.home, 'plain-')))).toEqual(
+        refused('not_a_repository')
+      );
+      // A repository project registered by a plain name keeps its storage under its checkout's
+      // directory name, so a checkout with another name would move it.
+      const renamed = await mkdtemp(join(host.home, 'renamed-checkout-'));
+      execFileSync('git', ['init', '-q', renamed]);
+      expect(await move(renamed)).toEqual(refused('storage_would_move'));
+      const { getCodebase } = await import('../db/codebases');
+      expect((await getCodebase(project.id))?.default_cwd).toBe(project.default_cwd);
     });
 
     test('a project is removed and named, and is then unknown', async () => {

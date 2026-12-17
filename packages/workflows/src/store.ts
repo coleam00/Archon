@@ -627,10 +627,10 @@ export interface IWorkflowStore
    * defeating the whole point of persisting it.
    *
    * `working_path` (#2872) is write-once for the same reason and exists for the
-   * same shape: a row created before its checkout was decided. `run --detach`
-   * creates the row in the launching process — so `Started` means a queryable
-   * run — and forks before any worktree exists, so the child fills the path in
-   * once it has one. Every other caller supplies it at creation.
+   * same shape: a row created before its checkout was decided. Admitting a start
+   * creates its row — so the start answers with a queryable run — before its
+   * executor has a worktree, so the executor fills the path in once it has one.
+   * Every other caller supplies it at creation.
    */
   updateWorkflowRun(
     id: string,
@@ -648,6 +648,11 @@ export interface IWorkflowStore
   updateWorkflowRunMetadataIfPending(
     id: string,
     metadata: WorkflowRun['metadata']
+  ): Promise<boolean>;
+  /** Record a pending run's worker conversation and its parent; false when no longer pending. */
+  recordPendingRunConversation(
+    id: string,
+    conversations: { conversationId: string; parentConversationId: string }
   ): Promise<boolean>;
   updateWorkflowActivity(id: string): Promise<void>;
   getWorkflowRunStatus(id: string): Promise<WorkflowRunStatus | null>;

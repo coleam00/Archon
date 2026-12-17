@@ -33,6 +33,10 @@ export const operatorHelp: HelpGroup = {
     ),
     operationEntry('projectRename', 'Rename a project; refused when another project has the name'),
     operationEntry(
+      'projectMove',
+      'Move a project to another checkout path; refused on a held checkout or a storage move'
+    ),
+    operationEntry(
       'projectSet',
       "Set a project's base branch (--base-branch), or follow the remote default (--clear-base-branch)"
     ),
@@ -58,6 +62,14 @@ export const operatorHelp: HelpGroup = {
       'Withdraw the hold, or the allows, on the install, a --project or an --item in it,\nthen drain, so what it kept starts'
     ),
     operationEntry('holdList', 'List every hold and every allow through one'),
+    operationEntry(
+      'credentialUse',
+      'Set (--name) or --clear the AI credential the install, or a --project, spends for a --vendor'
+    ),
+    operationEntry(
+      'credentialList',
+      'List stored AI credentials, never a value, and every default'
+    ),
     operationEntry(
       'capacityList',
       "Show each resource's limit and its source, holders and queue (--resource <name> for one)"
@@ -255,18 +267,14 @@ export const operatorHelp: HelpGroup = {
       spec: 'trigger execute <request-id> --host <host-id>',
       description: 'Explicitly claim and execute an admitted pending request',
     },
-    {
-      command: 'trigger',
-      subcommand: 'withdraw',
-      spec: 'trigger withdraw <queued-request-id>',
-      description: 'Withdraw untouched queued work and release its captured source',
-    },
-    {
-      command: 'trigger',
-      subcommand: 'recover-preparation',
-      spec: 'trigger recover-preparation <receipt> <binding> --owner <owner-id> --yes',
-      description: 'Reset preparation after confirming its exact recorded owner has stopped',
-    },
+    operationEntry(
+      'triggerWithdraw',
+      'Withdraw an untouched queued start and release its captured source'
+    ),
+    operationEntry(
+      'triggerRecoverPreparation',
+      'Put a stuck preparation back to pending after confirming its recorded owner has stopped'
+    ),
     {
       command: 'trigger',
       subcommand: 'schedule',

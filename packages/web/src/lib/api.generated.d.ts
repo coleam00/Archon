@@ -233,7 +233,7 @@ export interface paths {
       path?: never;
       cookie?: never;
     };
-    /** List the current web user’s connected AI-provider keys */
+    /** The install's AI credential catalog and each agent's credential state */
     get: {
       parameters: {
         query?: never;
@@ -243,7 +243,7 @@ export interface paths {
       };
       requestBody?: never;
       responses: {
-        /** @description Connections (metadata only) + connectable provider catalog. On a solo install a request without an identity gets install-level status with no connections. */
+        /** @description Whether the caller may store credentials, the connectable vendors, and the agent credential matrix for the install's chosen credentials. The credentials and defaults themselves are `GET /api/credential/list`. */
         200: {
           headers: {
             [name: string]: unknown;
@@ -252,8 +252,8 @@ export interface paths {
             'application/json': components['schemas']['ProviderKeyListResponse'];
           };
         };
-        /** @description Web auth required (X-Archon-User header missing) */
-        401: {
+        /** @description The caller could not be looked up */
+        503: {
           headers: {
             [name: string]: unknown;
           };
@@ -271,7 +271,7 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
-  '/api/auth/providers/{provider}': {
+  '/api/auth/providers/{provider}/{name}': {
     parameters: {
       query?: never;
       header?: never;
@@ -279,13 +279,14 @@ export interface paths {
       cookie?: never;
     };
     get?: never;
-    /** Connect (upsert) an API key for a provider for the current web user */
+    /** Store an API key as a named credential of the install */
     put: {
       parameters: {
         query?: never;
         header?: never;
         path: {
           provider: string;
+          name: string;
         };
         cookie?: never;
       };
@@ -295,7 +296,7 @@ export interface paths {
         };
       };
       responses: {
-        /** @description Key stored (encrypted); response carries no secret value */
+        /** @description Key stored (encrypted); the response carries no secret value */
         200: {
           headers: {
             [name: string]: unknown;
@@ -304,7 +305,7 @@ export interface paths {
             'application/json': components['schemas']['ProviderKeySetResponse'];
           };
         };
-        /** @description Unknown provider or empty key */
+        /** @description Unknown provider, invalid name or empty key */
         400: {
           headers: {
             [name: string]: unknown;
@@ -322,22 +323,32 @@ export interface paths {
             'application/json': components['schemas']['Error'];
           };
         };
+        /** @description Only the operator or an admin may change stored credentials */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
       };
     };
     post?: never;
-    /** Disconnect the current web user’s key for a provider */
+    /** Remove a named credential of the install */
     delete: {
       parameters: {
         query?: never;
         header?: never;
         path: {
           provider: string;
+          name: string;
         };
         cookie?: never;
       };
       requestBody?: never;
       responses: {
-        /** @description Disconnected (idempotent) */
+        /** @description Whether a credential was removed. A default that names it stays, so the runs it covers refuse. */
         200: {
           headers: {
             [name: string]: unknown;
@@ -348,6 +359,15 @@ export interface paths {
         };
         /** @description Web auth required (X-Archon-User header missing) */
         401: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description Only the operator or an admin may change stored credentials */
+        403: {
           headers: {
             [name: string]: unknown;
           };
@@ -371,7 +391,7 @@ export interface paths {
     };
     get?: never;
     put?: never;
-    /** Begin a subscription (OAuth) login for the current web user */
+    /** Begin a subscription (OAuth) login, stored under a name when it completes */
     post: {
       parameters: {
         query?: never;
@@ -381,7 +401,11 @@ export interface paths {
         };
         cookie?: never;
       };
-      requestBody?: never;
+      requestBody?: {
+        content: {
+          'application/json': components['schemas']['ProviderOAuthStartBody'];
+        };
+      };
       responses: {
         /** @description Login session started (mode + URL/user-code) */
         200: {
@@ -392,7 +416,7 @@ export interface paths {
             'application/json': components['schemas']['ProviderOAuthStartResponse'];
           };
         };
-        /** @description Provider does not support subscription login */
+        /** @description Provider does not support subscription login, or the name is not valid */
         400: {
           headers: {
             [name: string]: unknown;
@@ -403,6 +427,15 @@ export interface paths {
         };
         /** @description Web auth required (X-Archon-User header missing) */
         401: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description Only the operator or an admin may change stored credentials */
+        403: {
           headers: {
             [name: string]: unknown;
           };
@@ -454,6 +487,15 @@ export interface paths {
         };
         /** @description Web auth required (X-Archon-User header missing) */
         401: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description Only the operator or an admin may change stored credentials */
+        403: {
           headers: {
             [name: string]: unknown;
           };
@@ -2568,7 +2610,7 @@ export interface paths {
             'application/json': components['schemas']['ProjectAddResult'];
           };
         };
-        /** @description The request does not fit: the project name is shared by several projects, the path is in no git repository and folder was not set, registration refused the URL, path or checkout, or the base branch is refused */
+        /** @description The request does not fit: the project name is shared by several projects, the path is in no git repository and folder was not set (or the project to move is a repository project), the path to move to does not exist, registration refused the URL, path or checkout, or the base branch is refused */
         400: {
           headers: {
             [name: string]: unknown;
@@ -2577,7 +2619,7 @@ export interface paths {
             'application/json': components['schemas']['ProjectRefusalError'];
           };
         };
-        /** @description Only the operator or an admin may register, rename, change or remove a project */
+        /** @description Only the operator or an admin may register, rename, move, change or remove a project */
         403: {
           headers: {
             [name: string]: unknown;
@@ -2655,7 +2697,7 @@ export interface paths {
             'application/json': components['schemas']['ProjectRenameResult'];
           };
         };
-        /** @description The request does not fit: the project name is shared by several projects, the path is in no git repository and folder was not set, registration refused the URL, path or checkout, or the base branch is refused */
+        /** @description The request does not fit: the project name is shared by several projects, the path is in no git repository and folder was not set (or the project to move is a repository project), the path to move to does not exist, registration refused the URL, path or checkout, or the base branch is refused */
         400: {
           headers: {
             [name: string]: unknown;
@@ -2664,7 +2706,7 @@ export interface paths {
             'application/json': components['schemas']['ProjectRefusalError'];
           };
         };
-        /** @description Only the operator or an admin may register, rename, change or remove a project */
+        /** @description Only the operator or an admin may register, rename, move, change or remove a project */
         403: {
           headers: {
             [name: string]: unknown;
@@ -2682,7 +2724,7 @@ export interface paths {
             'application/json': components['schemas']['ProjectRefusalError'];
           };
         };
-        /** @description The project is kept: another project has the new name, or the new name would move its storage; or, for a removal, a run, a waiting start, or open asks or waits hold its checkouts, or its managed clone holds another checkout, found before anything was removed; or its environments changed during the removal, found after its worktrees were removed. Retrying finishes the removal once that is resolved */
+        /** @description The project is kept: another project has the new name or holds the new path, or the new name or path would move its storage; or, for a removal, a run, a waiting start, or open asks or waits hold its checkouts, or its managed clone holds another checkout, found before anything was removed; or its environments changed during the removal, found after its worktrees were removed. Retrying finishes the removal once that is resolved */
         409: {
           headers: {
             [name: string]: unknown;
@@ -2707,6 +2749,111 @@ export interface paths {
           };
           content: {
             'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description The caller could not be looked up */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/project/move': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Move a registered project to another checkout path */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          'application/json': components['schemas']['ProjectMoveInput'];
+        };
+      };
+      responses: {
+        /** @description Done, or nothing changed because it already was */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ProjectMoveResult'];
+          };
+        };
+        /** @description The request does not fit: the project name is shared by several projects, the path is in no git repository and folder was not set (or the project to move is a repository project), the path to move to does not exist, registration refused the URL, path or checkout, or the base branch is refused */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ProjectRefusalError'];
+          };
+        };
+        /** @description Only the operator or an admin may register, rename, move, change or remove a project */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ProjectRefusalError'];
+          };
+        };
+        /** @description No registered project has this ID or name */
+        404: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ProjectRefusalError'];
+          };
+        };
+        /** @description The project is kept: another project has the new name or holds the new path, or the new name or path would move its storage; or, for a removal, a run, a waiting start, or open asks or waits hold its checkouts, or its managed clone holds another checkout, found before anything was removed; or its environments changed during the removal, found after its worktrees were removed. Retrying finishes the removal once that is resolved */
+        409: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ProjectRefusalError'];
+          };
+        };
+        /** @description The body is not a JSON document */
+        415: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description The operator must act: Git could not say whether the path to register is a repository, and nothing was registered; or part of a removal was done, or could not be done, because Git refused to remove a worktree or the managed clone stayed after the registration was deleted. The refusal says what was already removed; or a server error */
+        500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json':
+              | components['schemas']['ProjectRefusalError']
+              | components['schemas']['Error'];
           };
         };
         /** @description The caller could not be looked up */
@@ -2758,7 +2905,7 @@ export interface paths {
             'application/json': components['schemas']['ProjectSetResult'];
           };
         };
-        /** @description The request does not fit: the project name is shared by several projects, the path is in no git repository and folder was not set, registration refused the URL, path or checkout, or the base branch is refused */
+        /** @description The request does not fit: the project name is shared by several projects, the path is in no git repository and folder was not set (or the project to move is a repository project), the path to move to does not exist, registration refused the URL, path or checkout, or the base branch is refused */
         400: {
           headers: {
             [name: string]: unknown;
@@ -2767,7 +2914,7 @@ export interface paths {
             'application/json': components['schemas']['ProjectRefusalError'];
           };
         };
-        /** @description Only the operator or an admin may register, rename, change or remove a project */
+        /** @description Only the operator or an admin may register, rename, move, change or remove a project */
         403: {
           headers: {
             [name: string]: unknown;
@@ -2852,7 +2999,7 @@ export interface paths {
             'application/json': components['schemas']['ProjectRemoveResult'];
           };
         };
-        /** @description The request does not fit: the project name is shared by several projects, the path is in no git repository and folder was not set, registration refused the URL, path or checkout, or the base branch is refused */
+        /** @description The request does not fit: the project name is shared by several projects, the path is in no git repository and folder was not set (or the project to move is a repository project), the path to move to does not exist, registration refused the URL, path or checkout, or the base branch is refused */
         400: {
           headers: {
             [name: string]: unknown;
@@ -2861,7 +3008,7 @@ export interface paths {
             'application/json': components['schemas']['ProjectRefusalError'];
           };
         };
-        /** @description Only the operator or an admin may register, rename, change or remove a project */
+        /** @description Only the operator or an admin may register, rename, move, change or remove a project */
         403: {
           headers: {
             [name: string]: unknown;
@@ -2879,7 +3026,7 @@ export interface paths {
             'application/json': components['schemas']['ProjectRefusalError'];
           };
         };
-        /** @description The project is kept: another project has the new name, or the new name would move its storage; or, for a removal, a run, a waiting start, or open asks or waits hold its checkouts, or its managed clone holds another checkout, found before anything was removed; or its environments changed during the removal, found after its worktrees were removed. Retrying finishes the removal once that is resolved */
+        /** @description The project is kept: another project has the new name or holds the new path, or the new name or path would move its storage; or, for a removal, a run, a waiting start, or open asks or waits hold its checkouts, or its managed clone holds another checkout, found before anything was removed; or its environments changed during the removal, found after its worktrees were removed. Retrying finishes the removal once that is resolved */
         409: {
           headers: {
             [name: string]: unknown;
@@ -2991,6 +3138,194 @@ export interface paths {
           };
           content: {
             'application/json': components['schemas']['TriggerRetryRefusalError'];
+          };
+        };
+        /** @description The body is not a JSON document */
+        415: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description Server error */
+        500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description The caller could not be looked up */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/trigger/withdraw': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Withdraw an untouched queued start request, so it no longer holds the queue behind it, and remove the source its launch captured */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          'application/json': components['schemas']['TriggerWithdrawInput'];
+        };
+      };
+      responses: {
+        /** @description Done, or nothing changed because it already was */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['TriggerWithdrawResult'];
+          };
+        };
+        /** @description The request does not name one queued request */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['TriggerWithdrawRefusalError'];
+          };
+        };
+        /** @description Only the operator side or an admin may withdraw a queued start */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['TriggerWithdrawRefusalError'];
+          };
+        };
+        /** @description No untouched queued request has this id */
+        409: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['TriggerWithdrawRefusalError'];
+          };
+        };
+        /** @description The body is not a JSON document */
+        415: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description Server error */
+        500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description The caller could not be looked up */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/trigger/recover-preparation': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Put a binding whose preparation owner has stopped back to pending, so its host's next drain prepares it, while that owner is still the one recorded */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          'application/json': components['schemas']['TriggerRecoverPreparationInput'];
+        };
+      };
+      responses: {
+        /** @description Done, or nothing changed because it already was */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['TriggerRecoverPreparationResult'];
+          };
+        };
+        /** @description The request does not name one binding and its owner, or does not confirm with yes */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['TriggerRecoverPreparationRefusalError'];
+          };
+        };
+        /** @description Only the operator side or an admin may recover a preparation */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['TriggerRecoverPreparationRefusalError'];
+          };
+        };
+        /** @description The binding is not preparing under the owner named */
+        409: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['TriggerRecoverPreparationRefusalError'];
           };
         };
         /** @description The body is not a JSON document */
@@ -4624,7 +4959,7 @@ export interface paths {
             'application/json': components['schemas']['ItemMergeRecordResult'];
           };
         };
-        /** @description The project name is shared by several projects, or the input is not a project, an item, a change, an ISO time with an offset and a full lowercase commit hash */
+        /** @description The project name is shared by several projects, or the input is not a project, an item, a change, an ISO time with an offset, a full lowercase commit hash and a valid branch name */
         400: {
           headers: {
             [name: string]: unknown;
@@ -6620,6 +6955,154 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/api/credential/use': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Set or clear the credential the install or a project spends for a vendor */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          'application/json': components['schemas']['CredentialUseInput'];
+        };
+      };
+      responses: {
+        /** @description Done, or nothing changed because it already was */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['CredentialUseResult'];
+          };
+        };
+        /** @description The request does not fit: the input does not match, or the project name is ambiguous */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['CredentialRefusalError'];
+          };
+        };
+        /** @description Only the operator or an admin may set a credential default */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['CredentialRefusalError'];
+          };
+        };
+        /** @description No registered project, AI vendor or stored credential matches the one named */
+        404: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['CredentialRefusalError'];
+          };
+        };
+        /** @description The body is not a JSON document */
+        415: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description Server error */
+        500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description The caller could not be looked up */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/credential/list': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** The stored AI credentials, never a value, with the install's and each project's defaults */
+    get: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody?: never;
+      responses: {
+        /** @description Done, or nothing changed because it already was */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['CredentialListResult'];
+          };
+        };
+        /** @description The request does not fit: the input does not match, or the project name is ambiguous */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['CredentialRefusalError'];
+          };
+        };
+        /** @description Server error */
+        500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+      };
+    };
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/api/operator-token/create': {
     parameters: {
       query?: never;
@@ -6652,7 +7135,7 @@ export interface paths {
             'application/json': components['schemas']['OperatorTokenCreateResult'];
           };
         };
-        /** @description The input does not fit, or a chat asked to create a token */
+        /** @description The input does not fit, or a chat or MCP client asked to create a token */
         400: {
           headers: {
             [name: string]: unknown;
@@ -6731,7 +7214,7 @@ export interface paths {
             'application/json': components['schemas']['OperatorTokenListResult'];
           };
         };
-        /** @description The input does not fit, or a chat asked to create a token */
+        /** @description The input does not fit, or a chat or MCP client asked to create a token */
         400: {
           headers: {
             [name: string]: unknown;
@@ -6809,7 +7292,7 @@ export interface paths {
             'application/json': components['schemas']['OperatorTokenRevokeResult'];
           };
         };
-        /** @description The input does not fit, or a chat asked to create a token */
+        /** @description The input does not fit, or a chat or MCP client asked to create a token */
         400: {
           headers: {
             [name: string]: unknown;
@@ -8307,7 +8790,7 @@ export interface paths {
     };
     /**
      * List the models a provider connection offers
-     * @description Asks the provider which models the selected scope's connection offers: `install` uses the provider's own login and the server env, `user` uses only the calling user's connected credentials. It can start the provider process. A lookup that fails answers `failed` with a reason, never an empty list.
+     * @description Asks the provider which models the selected scope's connection offers: `install` uses the provider's own login and the server env, `user` uses only the install's chosen stored credentials. It can start the provider process. A lookup that fails answers `failed` with a reason, never an empty list.
      */
     get: {
       parameters: {
@@ -8331,26 +8814,8 @@ export interface paths {
             'application/json': components['schemas']['ProviderModelCatalog'];
           };
         };
-        /** @description Web authentication required for the user scope */
-        401: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
         /** @description No registered provider has this id */
         404: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-        /** @description The web identity could not be resolved */
-        503: {
           headers: {
             [name: string]: unknown;
           };
@@ -8974,6 +9439,18 @@ export interface components {
         };
         binding: {
           provider?: string;
+          credential?:
+            | {
+                vendor: string;
+                /** @enum {string} */
+                source: 'archon';
+                name: string;
+              }
+            | {
+                vendor: string;
+                /** @enum {string} */
+                source: 'native';
+              };
           model?: {
             requested?: string;
             resolved:
@@ -9155,6 +9632,18 @@ export interface components {
                 evidence: string;
               };
               failureProvider?: string;
+              failureCredential?:
+                | {
+                    vendor: string;
+                    /** @enum {string} */
+                    source: 'archon';
+                    name: string;
+                  }
+                | {
+                    vendor: string;
+                    /** @enum {string} */
+                    source: 'native';
+                  };
               exitCode?: number;
             }
           | {
@@ -9344,6 +9833,7 @@ export interface components {
       | 'run_budget_refused'
       | 'workflow_parse_warnings'
       | 'credential_check_inconclusive'
+      | 'run_credential_sources'
       | 'workflow_cleanup_warning'
       | 'workflow_deprecation_notice'
       | 'workflow_notice'
@@ -9526,17 +10016,10 @@ export interface components {
       success: boolean;
     };
     ProviderKeyListResponse: {
-      enabled: boolean;
-      connections: components['schemas']['ProviderKeyConnection'][];
+      manage: boolean;
       available: string[];
       subscriptionAvailable: string[];
       agents: components['schemas']['AgentCredentials'][];
-    };
-    ProviderKeyConnection: {
-      provider: string;
-      /** @enum {string} */
-      kind: 'api_key' | 'oauth';
-      label: string | null;
     };
     AgentCredentials:
       | {
@@ -9569,14 +10052,13 @@ export interface components {
     };
     ProviderKeySetResponse: {
       success: boolean;
-      provider: string;
+      vendor: string;
+      name: string;
       /** @enum {string} */
-      kind: 'api_key';
-      label: string | null;
+      kind: 'api_key' | 'oauth';
     };
     ProviderKeySetBody: {
       apiKey: string;
-      label?: string;
     };
     ProviderKeyDeleteResponse: {
       success: boolean;
@@ -9589,6 +10071,9 @@ export interface components {
       userCode?: string;
       verificationUri?: string;
       expiresIn: number;
+    };
+    ProviderOAuthStartBody: {
+      name: string;
     };
     ProviderOAuthPollResponse: {
       /** @enum {string} */
@@ -10698,6 +11183,23 @@ export interface components {
       /** Format: date-time */
       resetAt: string;
       provider?: string;
+      credential?:
+        | {
+            vendor: string;
+            /** @enum {string} */
+            source: 'archon';
+            name: string;
+          }
+        | {
+            vendor: string;
+            /** @enum {string} */
+            source: 'native';
+          };
+      switchWith?: {
+        /** @enum {string} */
+        operation: 'credentialUse';
+        vendor: string;
+      };
     };
     AttentionQueueStalledItem: {
       /**
@@ -11207,6 +11709,23 @@ export interface components {
         workflow: string;
       };
       provider: string;
+      credential?:
+        | {
+            vendor: string;
+            /** @enum {string} */
+            source: 'archon';
+            name: string;
+          }
+        | {
+            vendor: string;
+            /** @enum {string} */
+            source: 'native';
+          };
+      switchWith?: {
+        /** @enum {string} */
+        operation: 'credentialUse';
+        vendor: string;
+      };
       /** Format: date-time */
       resetAt: string;
       heldBy: string;
@@ -11879,6 +12398,16 @@ export interface components {
         }
       | {
           /** @enum {string} */
+          code: 'path_missing';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'path_held';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
           code: 'registration_refused';
           message: string;
         }
@@ -11942,6 +12471,19 @@ export interface components {
     ProjectRenameInput: {
       project: string;
       name: string;
+    };
+    ProjectMoveResult: {
+      project: {
+        id: string;
+        name: string;
+        path: string;
+      };
+      previousPath: string;
+      moved: boolean;
+    };
+    ProjectMoveInput: {
+      project: string;
+      path: string;
     };
     ProjectSetResult: {
       project: {
@@ -12276,6 +12818,84 @@ export interface components {
           /** @description Instead of receipt: the stopped item whose hand-off is incomplete, by the ref the attention queue lists */
           ref: string;
         };
+    TriggerWithdrawResult:
+      | {
+          requestId: string;
+          /** @enum {string} */
+          source: 'released';
+        }
+      | {
+          requestId: string;
+          /** @enum {string} */
+          source: 'unreadable_launch';
+        }
+      | {
+          requestId: string;
+          /** @enum {string} */
+          source: 'left';
+          problem: string;
+        };
+    TriggerWithdrawRefusalError: {
+      error: string;
+      refusal: components['schemas']['TriggerWithdrawRefusal'];
+    };
+    TriggerWithdrawRefusal:
+      | {
+          /** @enum {string} */
+          code: 'not_queued';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'not_permitted';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'input_invalid';
+          message: string;
+        };
+    TriggerWithdrawInput: {
+      /** @description The queued request, as `trigger inspect` names it */
+      request: string;
+    };
+    TriggerRecoverPreparationResult: {
+      receiptId: string;
+      bindingId: string;
+    };
+    TriggerRecoverPreparationRefusalError: {
+      error: string;
+      refusal: components['schemas']['TriggerRecoverPreparationRefusal'];
+    };
+    TriggerRecoverPreparationRefusal:
+      | {
+          /** @enum {string} */
+          code: 'owner_changed';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'not_permitted';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'input_invalid';
+          message: string;
+        };
+    TriggerRecoverPreparationInput: {
+      /** @description The receipt whose binding is stuck in preparation */
+      receipt: string;
+      /** @description The binding stuck in preparation */
+      binding: string;
+      /** @description The preparation owner the receipt records */
+      owner: string;
+      /**
+       * @description Confirm the recorded owner process has stopped
+       * @enum {boolean}
+       */
+      yes: true;
+    };
     RunCancelResult: {
       runs: (
         | {
@@ -12983,6 +13603,7 @@ export interface components {
             /** Format: date-time */
             setAt: string;
             reason: string | null;
+            setId: string | null;
           }[];
         }
       | {
@@ -13143,6 +13764,7 @@ export interface components {
                     /** Format: date-time */
                     setAt: string;
                     reason: string | null;
+                    setId: string | null;
                   }[];
                 }
               | {
@@ -14428,6 +15050,11 @@ export interface components {
         } | null;
       };
       recorded: boolean;
+      /**
+       * @description With a branch: recorded (merge and landing written), landing_kept (merge written, the existing landing kept) or already_recorded (nothing written)
+       * @enum {string}
+       */
+      outcome?: 'recorded' | 'landing_kept' | 'already_recorded';
     };
     ItemMergeRecordRefusalError: {
       error: string;
@@ -14470,6 +15097,8 @@ export interface components {
       /** Format: date-time */
       at: string;
       commit?: string;
+      /** @description The base branch the change landed on; recorded as the item's landing when it has none, never replacing one */
+      branch?: string;
     };
     ItemEndResult: {
       end: {
@@ -15679,6 +16308,7 @@ export interface components {
         /** Format: date-time */
         setAt: string;
         reason: string | null;
+        setId: string | null;
       };
       alreadySet: boolean;
     };
@@ -15785,6 +16415,7 @@ export interface components {
           /** Format: date-time */
           setAt: string;
           reason: string | null;
+          setId: string | null;
         };
       }[];
       alreadySet: boolean;
@@ -15818,6 +16449,7 @@ export interface components {
               /** Format: date-time */
               setAt: string;
               reason: string | null;
+              setId: string | null;
             }[];
             receiptId: string;
             bindingId: string;
@@ -15856,6 +16488,7 @@ export interface components {
               /** Format: date-time */
               setAt: string;
               reason: string | null;
+              setId: string | null;
             }[];
             requestId: string;
             hostId: string;
@@ -15908,6 +16541,7 @@ export interface components {
             /** Format: date-time */
             setAt: string;
             reason: string | null;
+            setId: string | null;
           };
           allows: {
             target:
@@ -15956,6 +16590,7 @@ export interface components {
               /** Format: date-time */
               setAt: string;
               reason: string | null;
+              setId: string | null;
             };
           }[];
           stillHeld: (
@@ -15988,6 +16623,7 @@ export interface components {
                   /** Format: date-time */
                   setAt: string;
                   reason: string | null;
+                  setId: string | null;
                 }[];
                 receiptId: string;
                 bindingId: string;
@@ -16026,6 +16662,7 @@ export interface components {
                   /** Format: date-time */
                   setAt: string;
                   reason: string | null;
+                  setId: string | null;
                 }[];
                 requestId: string;
                 hostId: string;
@@ -16092,6 +16729,7 @@ export interface components {
               /** Format: date-time */
               setAt: string;
               reason: string | null;
+              setId: string | null;
             };
           }[];
           stillHeld: (
@@ -16124,6 +16762,7 @@ export interface components {
                   /** Format: date-time */
                   setAt: string;
                   reason: string | null;
+                  setId: string | null;
                 }[];
                 receiptId: string;
                 bindingId: string;
@@ -16162,6 +16801,7 @@ export interface components {
                   /** Format: date-time */
                   setAt: string;
                   reason: string | null;
+                  setId: string | null;
                 }[];
                 requestId: string;
                 hostId: string;
@@ -16182,6 +16822,8 @@ export interface components {
       project?: string;
       /** @description With project: the item in it, and the items part_of it */
       item?: string;
+      /** @description Withdraw only the scope's hold, and only while its setId is this one */
+      setId?: string;
     };
     HoldListResult: {
       holds: {
@@ -16210,6 +16852,7 @@ export interface components {
         /** Format: date-time */
         setAt: string;
         reason: string | null;
+        setId: string | null;
       }[];
       allows: {
         target:
@@ -16258,7 +16901,82 @@ export interface components {
           /** Format: date-time */
           setAt: string;
           reason: string | null;
+          setId: string | null;
         };
+      }[];
+    };
+    CredentialUseResult: {
+      vendor: string;
+      projectKey: string | null;
+      default: {
+        vendor: string;
+        projectKey: string | null;
+        name: string;
+        setBy: string;
+        setAt: string;
+      } | null;
+      previous: string | null;
+    };
+    CredentialRefusalError: {
+      error: string;
+      refusal: components['schemas']['CredentialRefusal'];
+    };
+    CredentialRefusal:
+      | {
+          /** @enum {string} */
+          code: 'unknown_project';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'project_ambiguous';
+          message: string;
+          candidates: {
+            id: string;
+            name: string;
+          }[];
+        }
+      | {
+          /** @enum {string} */
+          code: 'not_permitted';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'unknown_vendor';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'unknown_credential';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'input_invalid';
+          message: string;
+        };
+    CredentialUseInput: {
+      vendor: string;
+      name?: string;
+      project?: string;
+      clear?: boolean;
+    };
+    CredentialListResult: {
+      credentials: {
+        vendor: string;
+        name: string;
+        /** @enum {string} */
+        kind: 'api_key' | 'oauth';
+      }[];
+      defaults: {
+        vendor: string;
+        projectKey: string | null;
+        name: string;
+        setBy: string;
+        setAt: string;
+        projectName: string | null;
+        missing: boolean;
       }[];
     };
     OperatorTokenCreateResult: {
@@ -16618,6 +17336,7 @@ export interface components {
         /** Format: date-time */
         setAt: string;
         reason: string | null;
+        setId: string | null;
       }[];
       held: {
         receiptId: string;
@@ -17400,6 +18119,7 @@ export interface components {
         /** Format: date-time */
         setAt: string;
         reason: string | null;
+        setId: string | null;
       }[];
       held: {
         receiptId: string;

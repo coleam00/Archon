@@ -296,6 +296,8 @@ export async function createFileWorkflowStore(
       write([id], view => view.updateWorkflowRunMetadataIfRunning(id, metadata)),
     updateWorkflowRunMetadataIfPending: (id, metadata) =>
       write([id], view => view.updateWorkflowRunMetadataIfPending(id, metadata)),
+    recordPendingRunConversation: (id, conversations) =>
+      write([id], view => view.recordPendingRunConversation(id, conversations)),
     updateWorkflowActivity: id => write([id], view => view.updateWorkflowActivity(id)),
     recordWorkflowRunCheckoutBaseline: (id, baseline) =>
       write([id], view => view.recordWorkflowRunCheckoutBaseline(id, baseline)),

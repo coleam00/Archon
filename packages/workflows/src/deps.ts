@@ -1,5 +1,6 @@
 import type { SETTING_SOURCES } from '@archon/paths/skills';
 import type { ResolvedWorkflowPolicy } from './schemas/run-config';
+import type { RunCredentialSource } from './run-preflight';
 /**
  * Workflow dependency injection types.
  *
@@ -210,6 +211,12 @@ export interface WorkflowConfig {
    * node, script tool or other provider gets them.
    */
   providerCredentials?: Readonly<Record<string, UserCredentialDelivery>>;
+  /**
+   * Which credential each provider spends for each vendor in this execution, as preflight
+   * chose it at this start or resume (`assertRunCredentials`). A node records its own in its
+   * binding, so a usage limit names the credential that ran out.
+   */
+  credentialSources?: readonly RunCredentialSource[];
   /** Exact injected credential values, including credentials delivered through files. */
   protectedCredentialValues?: readonly string[];
   aliases?: RawAliasesConfig;
@@ -253,11 +260,22 @@ export type AgentProviderFactory = (provider: string) => IAgentProvider;
 // WorkflowDeps — the single injection point
 // ---------------------------------------------------------------------------
 
-/** Stored metadata is safe to inspect before resolving health, which may decrypt or refresh. */
-export interface StoredProviderCredential {
-  kind: StoredCredentialKind;
-  getStatus: () => Promise<CredentialStatus>;
-}
+/**
+ * The credential a run spends for one vendor, chosen when it starts or resumes: a stored
+ * credential by name (its project's default, else the install's), the provider's native
+ * login when the install stores none for the vendor, or a refusal naming what is missing.
+ * Stored metadata is safe to inspect before resolving health, which may decrypt or refresh.
+ */
+export type RunCredentialSelection =
+  | {
+      state: 'stored';
+      name: string;
+      scope: 'project' | 'install';
+      kind: StoredCredentialKind;
+      getStatus: () => Promise<CredentialStatus>;
+    }
+  | { state: 'native' }
+  | { state: 'refused'; message: string };
 
 export type ReleaseVerificationImages = (runId: string, containerEnvId: string) => Promise<void>;
 
@@ -425,33 +443,31 @@ export interface WorkflowDeps {
    * token policy is a no-op and subprocesses keep inheriting `process.env`.
    */
   isPerUserGitHubEnabled?: () => boolean;
-  /** Where stored per-user credentials live; `files` uses only native provider authentication. */
+  /** Where stored credentials live; `files` uses only native provider authentication. */
   credentialStore?: WorkflowStoreKind;
   /**
-   * The user's stored credential for `vendor`, or `undefined` when none is stored.
-   * A host without this port holds no stored credentials; preflight leaves its
-   * providers to authenticate natively.
+   * The credential the run's project (`codebaseId`; none: the install) spends for `vendor`.
+   * A host without this port holds no stored credentials; preflight leaves its providers to
+   * authenticate natively. The run's user never takes part in the choice.
    */
-  getUserProviderCredential?: (
-    userId: string,
+  selectRunCredential?: (
+    codebaseId: string | undefined,
     vendor: string
-  ) => Promise<StoredProviderCredential | undefined>;
+  ) => Promise<RunCredentialSelection>;
   /**
-   * Optional: resolve the required connected provider credentials into what each of
-   * the run's AI-node providers (`destinations`) receives, plus the decrypted values
-   * that must be scrubbed from subprocess failures. Called once per run from
-   * `executeWorkflow`. Implementations own the delivery map; the engine hands each
-   * `providers` entry only to that provider's AI-node requests (`withUserCredentials`),
+   * Resolve exactly the stored credentials `selected` names into what each of the run's
+   * AI-node providers (`destinations`) receives, plus the decrypted values that must be
+   * scrubbed from subprocess failures. Called once per execution from `executeWorkflow`,
+   * after preflight selected them. Implementations own the delivery map; the engine hands
+   * each `providers` entry only to that provider's AI-node requests (`withUserCredentials`),
    * never to the run's shared env. Nothing is written to disk.
    *
-   * Vendors selected as connected during preflight must remain connected at
-   * delivery. Failures must throw to prevent fallback to another account.
+   * A named credential that vanished or cannot be used throws
+   * `StoredCredentialDeliveryError`, so the run never falls back to another account.
    */
-  getUserProviderCredentials?: (
-    userId: string,
-    destinations: readonly string[],
-    vendors: readonly string[],
-    connectedVendors: readonly string[]
+  deliverRunCredentials?: (
+    selected: readonly { vendor: string; name: string }[],
+    destinations: readonly string[]
   ) => Promise<{
     providers: Record<string, UserCredentialDelivery>;
     protectedValues: string[];

@@ -7,7 +7,12 @@
 import { declaredAnswererNameSchema } from '@archon/workflows/schemas/run-wait';
 import { z } from 'zod';
 import type * as operatorTokenStore from '../db/operator-tokens';
-import { inputInvalidRefusalSchema, operationOver, refusalSet } from './operation';
+import {
+  inputInvalidRefusalSchema,
+  operationOver,
+  refusalSet,
+  surfaceUnsupportedRefusalSchema,
+} from './operation';
 import { operatorDeclarations } from './operator-declarations';
 import { notPermittedRefusalSchema } from './run-authorization';
 
@@ -25,7 +30,7 @@ export const operatorTokenRefusals = refusalSet({
     /** Only the operator or an admin may manage operator tokens. */
     notPermittedRefusalSchema,
     /** A token is created only where its answer stays with the caller, never in a chat. */
-    z.object({ code: z.literal('surface_unsupported'), message: z.string() }),
+    surfaceUnsupportedRefusalSchema,
     /** No live token has the id. */
     z.object({ code: z.literal('unknown_token'), message: z.string() }),
     inputInvalidRefusalSchema,
@@ -38,7 +43,7 @@ export const operatorTokenRefusals = refusalSet({
   },
   described: {
     forbidden: 'Only the operator or an admin may manage operator tokens',
-    invalid: 'The input does not fit, or a chat asked to create a token',
+    invalid: 'The input does not fit, or a chat or MCP client asked to create a token',
     unknown: 'No live token has the id',
   },
 });
@@ -57,17 +62,11 @@ const operatorTokenCreate = operation(operatorDeclarations.operatorTokenCreate, 
       token: z.string(),
     }),
   }),
-  refusals: { set: operatorTokenRefusals, codes: ['surface_unsupported'] },
-  run: async (deps, { name }, _actor, via) => {
-    // The chat agent's tools are the one chat route onto the table (`operationTools`).
-    if (via === 'chat_tool')
-      return refuse({
-        code: 'surface_unsupported',
-        message:
-          'Create an operator token on the CLI or over HTTP: a chat would keep it in its transcript and send it to the model.',
-      });
-    return { ok: true, result: { token: await deps.operatorTokens.createOperatorToken(name) } };
-  },
+  refusals: { set: operatorTokenRefusals, codes: [] },
+  run: async (deps, { name }) => ({
+    ok: true,
+    result: { token: await deps.operatorTokens.createOperatorToken(name) },
+  }),
 });
 
 const operatorTokenList = operation(operatorDeclarations.operatorTokenList, {

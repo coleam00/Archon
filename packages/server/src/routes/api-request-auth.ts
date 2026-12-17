@@ -127,16 +127,19 @@ async function lookUpOperatorToken(c: Context): Promise<OperatorTokenLookup> {
 
 /**
  * The answer to a request whose operator token cannot act: 401 for an unknown or revoked
- * token, 503 when the lookup failed. Undefined when the token is valid or none was sent.
+ * token, with the RFC 6750 challenge a bearer client reads as "this token is bad"; 503 when
+ * the lookup failed. Undefined when the token is valid or none was sent.
  */
 export async function operatorTokenRefusal(c: Context): Promise<Response | undefined> {
   const token = await operatorTokenOf(c);
-  if (token.kind === 'refused')
+  if (token.kind === 'refused') {
+    c.header('WWW-Authenticate', 'Bearer error="invalid_token"');
     return apiError(
       c,
       401,
       'This operator token is unknown or revoked. An admin creates one with operatorTokenCreate (on the CLI: `archon operator-token create --name <name>`).'
     );
+  }
   if (token.kind === 'failed') return identityUnavailable(c, 'operator token');
   return undefined;
 }

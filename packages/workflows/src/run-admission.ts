@@ -526,7 +526,7 @@ async function heldCheckoutTurn(
 function waitsForCallerRefusal(holderRunId: string): string {
   return (
     `Run ${holderRunId}, which this start was made from or belongs to, holds this checkout, so the start would wait for itself. ` +
-    'Use a `workflow:` node, start it with --detach, or run it in a separate worktree.'
+    'Use a `workflow:` node, start it with --no-follow, or run it in a separate worktree.'
   );
 }
 

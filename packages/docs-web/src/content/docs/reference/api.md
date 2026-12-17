@@ -113,7 +113,11 @@ curl -X POST http://localhost:3090/api/conversations \
   -d '{"codebaseId": "your-codebase-id"}'
 ```
 
-Returns the created conversation with its `conversationId`.
+Returns the created conversation as `{ conversationId, id }`.
+
+A conversation has two ids. `conversationId` (`platform_conversation_id` in a listed row) is
+its platform id: the `{id}` in every `/api/conversations/{id}` path. `id` is its record id, which [starting a run](#start-a-run) takes as `conversation`. `GET
+/api/conversations` lists both for each conversation.
 
 ### Send a Message
 
@@ -170,6 +174,7 @@ Performs a soft delete -- the conversation is hidden but not destroyed.
 | GET | `/api/codebases/{id}` | Get a single codebase |
 | POST | `/api/project/add` | Register a project from `{ url }`, a repository to clone as a managed checkout, or `{ path, folder?, name? }`, a local directory to register in place (absolute, or starting with `~`); either takes `baseBranch`. The same operation as [`archon project add`](/reference/cli/#project-add), with the same checks. 200 with `{ project: { id, name, kind, key, path }, registered }`, where `registered` is false when it was already registered and nothing changed; a refusal otherwise, as below |
 | POST | `/api/project/rename` | Rename a project from `{ project, name }`; `project` is its ID or exact name. The same operation as [`archon project rename`](/reference/cli/#project-rename). 200 with `{ project: { id, name } }`; a refusal otherwise, as below |
+| POST | `/api/project/move` | Move a project to another checkout path from `{ project, path }`; `project` is its ID or exact name, and `path` is absolute or starts with `~`. The same operation as [`archon project move`](/reference/cli/#project-move), with the same checks. 200 with `{ project: { id, name, path }, previousPath, moved }`, where `moved` is false when the project already was at the path; a refusal otherwise, as below |
 | POST | `/api/project/set` | Set a registered project's base branch from `{ project, baseBranch }`, or clear it to follow the remote default from `{ project, clearBaseBranch: true }`; `project` is its ID or exact name. The same operation as [`archon project set`](/reference/cli/#project-set), with the same checks: a folder project, an invalid branch name, or a branch the reachable remote lacks is refused with 400 and nothing written. 200 with `{ project: { id, name }, baseBranch }`; a refusal otherwise, as below |
 | POST | `/api/project/remove` | Remove a project from `{ project, force? }`: its worktrees, the registration, and the clone when Archon manages it. The same operation as [`archon project remove`](/reference/cli/#project-remove), refused in the same cases, each by its code. `force: true` skips the holder checks and the other-checkout refusal, and removes the managed clone with anything inside it; active containers and a worktree Git would refuse to remove still keep the project. 200 with `{ removed: { id, name } }`; a refusal otherwise, as below |
 | GET | `/api/codebases/{id}/environments` | List isolation environments for a codebase |
@@ -225,6 +230,14 @@ curl -X POST http://localhost:3090/api/project/rename \
 
 The name is trimmed and must be 1 to 255 characters. A name another project already uses is refused with `name_taken`, and a name that would change where Archon stores the project's worktrees, state, logs and artifacts with `storage_would_move`. Repository state, logs and artifacts use the `owner/repo` name when supplied, otherwise `_local/<directory name>`; folder storage uses the slug of its name. Default worktree locations also use repository identity, which can come from the checkout path. A configured repo-local `worktree.path` instead anchors worktrees to the checkout. Rename checks the actual storage and worktree locations and succeeds only when they stay unchanged. The Web UI renames from the project's **More actions** menu or by double-clicking its name.
 
+```bash
+curl -X POST http://localhost:3090/api/project/move \
+  -H "Content-Type: application/json" \
+  -d '{"project": "widget", "path": "/srv/widget"}'
+```
+
+A move decides where the path lands the way registration does, keeping the project's kind: a repository project lands on the root of the git repository the path is in, and a path in no repository is refused with `not_a_repository`. A path that does not exist is refused with `path_missing`, a checkout another project holds with `path_held`, and a path that would change where Archon stores the project's worktrees, state, logs and artifacts with `storage_would_move`. A move also repairs a row an older version stored with a relative path.
+
 ### Set a base branch, or remove a project
 
 ```bash
@@ -236,7 +249,7 @@ curl -X POST http://localhost:3090/api/project/remove \
   -d '{"project": "acme/widget"}'
 ```
 
-The four project operations answer a refusal as `{ error, refusal: { code, message, ... } }`, with the codes [`archon project add`, `rename`, `set` and `remove`](/reference/cli/#project-remove) list. Only the operator or an admin may call them; anyone else gets `403` with `not_permitted` before the project is read (see [Who can use each operator operation](/reference/security/#who-can-use-each-operator-operation)), and `503` when the caller cannot be looked up. The status follows the code: `404` for `unknown_project`; `400` for `project_ambiguous` (with `candidates`, each `{ id, name }`), `not_a_repository`, `registration_refused`, `base_branch_invalid`, `base_branch_not_found` and `input_invalid`; `409` for a rename refused with `name_taken` or `storage_would_move`, and when the project is kept and a retry finishes the removal once the conflict is resolved (`checkouts_held`, `clone_holds_other_checkouts`, `clone_path_unreadable`, `active_containers`, `active_worktrees`, `registration_changed`; the last three can come after the worktrees were removed, when the project changed during the removal); and `500` with a refusal when the operator must act: Git could not say whether the path to register is a repository (`kind_detection_failed`, nothing registered), or part of the removal was done or could not be done (`worktree_cleanup_failed`, `workspace_retained`), where the message says what was already removed, or which managed clone path to remove by hand. A `500` without `refusal` is a failure of Archon's own.
+The five project operations answer a refusal as `{ error, refusal: { code, message, ... } }`, with the codes [`archon project add`, `rename`, `move`, `set` and `remove`](/reference/cli/#project-remove) list. Only the operator or an admin may call them; anyone else gets `403` with `not_permitted` before the project is read (see [Who can use each operator operation](/reference/security/#who-can-use-each-operator-operation)), and `503` when the caller cannot be looked up. The status follows the code: `404` for `unknown_project`; `400` for `project_ambiguous` (with `candidates`, each `{ id, name }`), `not_a_repository`, `path_missing`, `registration_refused`, `base_branch_invalid`, `base_branch_not_found` and `input_invalid`; `409` for a rename refused with `name_taken` or `storage_would_move`, a move refused with `path_held` or `storage_would_move`, and when the project is kept and a retry finishes the removal once the conflict is resolved (`checkouts_held`, `clone_holds_other_checkouts`, `clone_path_unreadable`, `active_containers`, `active_worktrees`, `registration_changed`; the last three can come after the worktrees were removed, when the project changed during the removal); and `500` with a refusal when the operator must act: Git could not say whether the path to register or move to is a repository (`kind_detection_failed`, nothing changed), or part of the removal was done or could not be done (`worktree_cleanup_failed`, `workspace_retained`), where the message says what was already removed, or which managed clone path to remove by hand. A `500` without `refusal` is a failure of Archon's own.
 
 Removal does not remove containers or volumes. Run `archon isolation cleanup --days 0` to remove eligible containers, then retry. Cleanup preserves containers owned by resumable runs; release those runs before cleanup.
 
@@ -366,6 +379,15 @@ that machine (`ARCHON_USER_ID`, else `$USER`). On an install with distinct users
 proxy identity header), a caller nobody identified starts nothing (`not_permitted`). Nothing is uploaded: a workflow that reads a file takes it
 as a declared input, sent as the file's content.
 
+`conversation` names an Archon conversation by its record id: the `id` that [creating or
+listing conversations](#create-a-conversation) returns, not the platform id in
+`/api/conversations/{id}` paths. The run is recorded on it and
+streams into it on its platform, as a run started from that chat does: a web chat sees it through
+a hidden worker conversation, with its progress and result in the chat; a chat plugin's thread
+gets it in the thread. A conversation that does not exist, or that the caller cannot reach, is
+refused `not_permitted`. On a platform this server does not host, the run fails with exit
+reason `launch_failed` and says why. Without it the run belongs to no conversation.
+
 The answer names the run once its start was admitted or queued:
 
 ```json
@@ -438,8 +460,8 @@ curl -X POST http://localhost:3090/api/run/resume \
 Resumes the run from where it left off, skipping already-completed nodes. The body is
 `{ "run": "<run-id>" }`, or `{ "project", "item", "all"? }` to resume an item's failed or
 paused run. Equivalent to `archon workflow resume --run <run-id>` from the CLI; both reach the
-same `runResume` operation. Plain `archon workflow run <name>` invocations never resume
-implicitly.
+same `runResume` operation. A start, `archon workflow run` or `POST /api/run/start`, never
+resumes implicitly.
 
 A refused resume leaves the run unchanged and says why:
 
@@ -512,10 +534,12 @@ started it, whichever surface answered; a container run is the exception, and th
 | POST | `/api/attention/release` | Let go of the caller's claim on the item a queue `ref` names, from `{ ref }`. 200 with `{ ref, action: "release", unchanged }`, `unchanged` when nobody held it; a refusal otherwise, as below, `claim_held` when another operator holds it |
 | POST | `/api/attention/label` | Set or remove labels on the attention wait a queue `ref` names, from `{ ref, set?, unset? }`, without answering it. 200 with `{ ref, action: "label", runId, revision, labels }`, the labels after the write; a refusal otherwise, as below |
 | POST | `/api/trigger/retry` | Start a refused start again from the start it recorded, from `{ receipt, binding? }`, as [`archon trigger retry`](/reference/cli/#trigger) does: a `refused_start` item, or a refusal on a run's stop, whose `retryable` is true. 200 with `{ receiptId, retries, bindingId, replay, bindingRevision, snapshot, start }`. Or, from `{ ref }`, a `stopped:<run-id>` ref whose stop lists `handOffIncomplete`: hand the run's end on to those files as they read now, once per run and file; 200 with `{ ref, runId, files }`, each file with its `status` and, when `handed_on`, the `starts` it made. The server prepares a start on its trigger host's next drain, so a start is often still `pending`. A refusal otherwise, as below |
-| GET | `/api/hold/list` | Every [hold](/reference/cli/#hold) set, on the install, a project or an item, and every allow, as `archon hold list --json` prints them: `{ holds, allows }`, for any caller |
-| POST | `/api/hold/set` | Hold new runs on the install, a project or an item, from `{ project?, item?, reason? }`: no `project` is the install; `item` needs `project`. 200 with `{ hold, alreadySet }`; a hold already set is kept as it was. A refusal otherwise, as below |
+| POST | `/api/trigger/withdraw` | Withdraw an untouched queued start, from `{ request }`, as [`archon trigger withdraw`](/reference/cli/#trigger) does: it no longer holds the starts queued behind it, and the source its launch captured is removed. 200 with `{ requestId, source }`: `released`, `unreadable_launch` (its stored launch did not read; it is withdrawn all the same), or `left` with `problem` when the source could not be removed. A refusal otherwise, as below |
+| POST | `/api/trigger/recover-preparation` | Put a binding stuck in preparation back to pending, from `{ receipt, binding, owner, yes: true }`, as [`archon trigger recover-preparation`](/reference/cli/#trigger) does, once the caller has confirmed (`yes`) that the recorded `owner` has stopped. 200 with `{ receiptId, bindingId }`; the host's next drain prepares it. A refusal otherwise, as below |
+| GET | `/api/hold/list` | Every [hold](/reference/cli/#hold) set, on the install, a project or an item, and every allow, as `archon hold list --json` prints them: `{ holds, allows }`, for any caller. Each hold carries its `setId`, which names the set in place: a withdrawal that passes it removes only that set (null for an install hold an older version set) |
+| POST | `/api/hold/set` | Hold new runs on the install, a project or an item, from `{ project?, item?, reason? }`: no `project` is the install; `item` needs `project`. 200 with `{ hold, alreadySet }`; a hold already set is kept as it was. The hold's `setId` names the set in place. A refusal otherwise, as below |
 | POST | `/api/hold/allow` | Allow a project, or an item in it, through every broader hold that keeps it, from `{ project, item?, reason? }`, then drains this server's resource-start host, so a start the allow opens starts at once. 200 with `{ allows, alreadySet, stillHeld, waitingHosts, drainedHosts, failures, undrainedHosts }`; a refusal otherwise, as below |
-| POST | `/api/hold/withdraw` | Withdraw the hold set on the install, a project or an item, with the allows that excepted it, or the scope's allows, from `{ project?, item? }`, then drains this server's resource-start host, so a start the withdrawal opens starts at once. 200 with `{ withdrawn: "hold", hold, allows, ... }` or `{ withdrawn: "allow", allows, ... }`, each with `stillHeld`, `waitingHosts`, `drainedHosts`, `failures` and `undrainedHosts`; a refusal otherwise, as below |
+| POST | `/api/hold/withdraw` | Withdraw the hold set on the install, a project or an item, with the allows that excepted it, or the scope's allows, from `{ project?, item?, setId? }` (with `setId`, only the scope's hold, and only while its `setId` is that one; otherwise refused as `nothing_to_withdraw`), then drains this server's resource-start host, so a start the withdrawal opens starts at once. 200 with `{ withdrawn: "hold", hold, allows, ... }` or `{ withdrawn: "allow", allows, ... }`, each with `stillHeld`, `waitingHosts`, `drainedHosts`, `failures` and `undrainedHosts`; a refusal otherwise, as below |
 | GET | `/api/capacity/list` | How many runs each resource admits at once, as `archon capacity list --json` prints it ([capacity](/reference/cli/#capacity)): `{ resources }`, each with its `limit`, the `source` of that limit (`install_config` or `start`), its live `holders` and the `queued` starts a drain considers, in drain order (a start a hold keeps is left out). `resource` reads one. Anyone may read it |
 | POST | `/api/capacity/set` | Set how many runs a resource admits at once, from `{ resource, limit }`: writes `concurrency.resources.<resource>` in the install config, then drains this server's resource-start host, so a queued start that now fits starts at once. Lowering it ends no run. 200 with `{ resource, limit, previous, drainedHosts, failures, slot, undrainedHosts }`, as `archon capacity set --json` prints it; a refusal otherwise, as below |
 | POST | `/api/capacity/release` | Free one provider attempt's capacity, from `{ attempt }`, the attempt id `archon ai capacity` lists, when its owner is a process this host cannot prove gone. 200 with `{ attempt }`, as `archon capacity release --json` prints it; a refusal otherwise, as below |
@@ -523,7 +547,7 @@ started it, whichever surface answered; a container run is the exception, and th
 | GET | `/api/items` | Read the [item](/reference/cli/#items) named by `key` in `project`: its runs, open waits, open questions, answers with rulings, links, and its end while it holds, as `archon workflow runs --item --json` prints them; 404 with `{ error }` when nothing has named the key. `project` takes a registered project's project id, project name or project key. A project nothing matches is refused as the item operations refuse it, `{ error, refusal: { code, message, ... } }`: **404** for `unknown_project`, so a mistyped project never reads as no item; **400** for `project_ambiguous`, with `candidates` |
 | GET | `/api/items/window` | A page of the project's items with a run started in a window, as `archon workflow items --json` prints it: `{ window, items, next }`. Takes `project`, and either `since`/`until` (`archon metrics` syntax, default the last 30 days) or the `after` cursor a page returned, and `limit` (1 to 100, default 20). `states=<state,...>` keeps only the items whose `standing.state` is one of them, and `pack=<key>` only the items that count for that pack (`standing.pack`). With either, every item of the window is placed, the page comes most recently active first, and the answer carries `totals`, a count per state for the window (of that pack, when named); without them `totals` is null. The cursor carries neither, so name them on every page. Each page of such a read places every item of the window again, so `all=true` answers every item of the window at once, with `next` null; it is refused with `after` or `limit`. `project` is refused as on `GET /api/items`: **404** `unknown_project`, **400** `project_ambiguous`. 400 with `{ error }` for a malformed window or limit, `all=true` with `after` or `limit`, or a cursor that is not one this read returned or is for another project |
 | POST | `/api/item/change-record` | Record the [change](/reference/cli/#item-change-record) proposed for an item, such as its pull request URL, from `{ project, item, change }`. Writes the item if nothing named it yet; recording again replaces it. 200 with `{ change, recordedAt, fromRun }`, as `archon item change-record --json` prints it; a refusal otherwise, as below |
-| POST | `/api/item/merge-record` | Record that an item's change [merged](/reference/cli/#item-merge-record), from `{ project, item, change, at, commit? }`. Recorded once: a second report keeps the first. Never writes an item. 200 with `{ merge, recorded }`, as `archon item merge-record --json` prints it, `recorded` false when the item already carried a merge; a refusal otherwise, as below |
+| POST | `/api/item/merge-record` | Record that an item's change [merged](/reference/cli/#item-merge-record), from `{ project, item, change, at, commit?, branch? }`. Recorded once: a second report keeps the first. Never writes an item. With `branch`, also records it as the item's landing when the item has none. 200 with `{ merge, recorded, outcome? }`, as `archon item merge-record --json` prints it, `recorded` false when the item already carried a merge, `outcome` only with `branch`; a refusal otherwise, as below |
 | POST | `/api/ruling/record` | Record a [ruling](/reference/cli/#ruling) on an item, from `{ project, item, text }`: a decision made without a question, which every later read of the item shows with the answers. Writes the item if nothing named it yet. 200 with `{ ruling, item, unreached }`, as `archon ruling record --json` prints it: `unreached` lists each start already waiting on the item that a trigger receipt caused before the ruling, and so runs without it. A refusal otherwise, as below |
 | POST | `/api/landing/record` | Record the [branch an item's change lands on](/reference/cli/#landing), from `{ project, item, branch, from? }`, first creating it on the project's remote from `from` when it is given. Writes the item if nothing named it yet. 200 with `{ landing, item, create }`, as `archon landing record --json` prints it. A refusal otherwise, as below |
 | POST | `/api/ruling/withdraw` | Withdraw a ruling by its id, from `{ ruling }`. The ruling stays in the item read with `withdrawn` set. 200 with `{ ruling, item, unreached }`, as `archon ruling withdraw --json` prints it, `unreached` naming the waiting starts caused after the ruling was recorded and before it was withdrawn, which still carry it. A refusal otherwise, as below |
@@ -545,6 +569,8 @@ the same `refusal` the CLI prints ([codes](/reference/cli/#answering-by-ref)): 4
 `not_labelable`, `already_answered` and `claim_held`; 400 for `answer_invalid`, `not_event_wait` and `input_invalid` (a query or body the operation's schema refuses, a key it does not take included, answered as a refusal like any other). A caller whose user record cannot be looked up is not refused: the request fails with 503, as on every route that needs the caller.
 
 `POST /api/trigger/retry` is the operation `archon trigger retry` calls, and refuses the same way: 404 for `unknown_receipt`; 403 for `not_permitted` (only the operator side or an admin may retry, since a refused start has no starter); 409 for `not_refused`, `not_retryable` (it recorded no start, and the message names what starts it instead, or the trigger file of a start a run caused was removed or changed since) and `refused_again` (the retry was written and refused again with the current reason; `receiptId` names its receipt, to retry once the cause is fixed, and `refusal` the typed refusal its binding recorded); 400 for `binding_required` (the receipt refused several, listed in `refused`) and `input_invalid`. By `ref`: 404 for `unknown_ref`; 409 for `not_incomplete` (the stop lists no file that did not read), `not_handed_on` (no listed file could be handed on, each in `files` with why: still unread with its `reason` and `fix`, or `waits_for_asks`) and `end_unreadable` (the run's recorded workflow cannot be read).
+
+`POST /api/trigger/withdraw` and `POST /api/trigger/recover-preparation` are the operations `archon trigger withdraw` and `archon trigger recover-preparation` call, and refuse the same way: 403 for `not_permitted` (only the operator side or an admin may repair a start, since a stuck start has no starter); 409 for `not_queued` (no untouched queued request has the id: it was admitted, started or already withdrawn) and `owner_changed` (the binding is not preparing under `owner`, so nothing was reset); 400 for `input_invalid`, which includes a recovery without `yes: true`.
 
 `POST /api/attention/feed` is the operation `archon workflow attention --wait` calls, and
 refuses the same way: 400 for `cursor_invalid` (a cursor this install did not hand out: another
@@ -587,7 +613,7 @@ it has no starter).
 change-record` and `item merge-record` call, and refuse the same way: 404 for `unknown_project`,
 and for a merge `unknown_item` (a merge never writes an item); 400 for `project_ambiguous` and
 `input_invalid` (a `change` that is empty or over 2048 characters, an `at` without an offset, or
-a `commit` that is not a full lowercase hash included); 403 for `not_permitted` (a signed-in
+a `commit` that is not a full lowercase hash, or a `branch` that is not a valid branch name included); 403 for `not_permitted` (a signed-in
 user who is not an admin).
 
 `POST /api/ruling/record` and `POST /api/ruling/withdraw` are the operations `archon ruling record`
@@ -838,12 +864,12 @@ number that is not a positive whole number, returns **400**; an unknown `codebas
 | PATCH | `/api/config/tiers` | Update model-tier presets (`small`/`medium`/`large`) |
 | PATCH | `/api/config/aliases` | Update `@custom` model aliases (per-key merge; `null` unsets) |
 | GET | `/api/providers` | List registered AI providers |
-| GET | `/api/providers/{id}/models` | List the models a provider connection offers: `?scope=install` for the install's own login, `?scope=user` for the calling user's connected credentials (401 without an identity). Answers `models` (each with `id`, `label` and, when reported, `reasoningLevels`), `not_connected`, `unsupported` or `failed` with a `reason`; can start the provider process |
+| GET | `/api/providers/{id}/models` | List the models a provider connection offers: `?scope=install` for the install's own login, `?scope=user` for the stored credentials the install spends (its defaults). Answers `models` (each with `id`, `label` and, when reported, `reasoningLevels`), `not_connected`, `unsupported` or `failed` with a `reason`; can start the provider process |
 | POST | `/api/providers/{id}/credential-check` | Run an agent's own login check (can start the provider process) |
 
 `GET /api/config` returns the safe config subset, now including the configured `tiers`, the built-in `tierDefaults` for the current default provider (what an unset tier resolves to), and the configured `aliases`.
 
-These config routes write non-secret model config to `~/.archon/config.yaml` and work on solo installs without an identity or `TOKEN_ENCRYPTION_KEY`. They follow the general API authentication gate when enabled. Contrast with the [AI Provider Credentials](#ai-provider-credentials) routes below, which require an identity except for the solo read of `GET /api/auth/providers`.
+These config routes write non-secret model config to `~/.archon/config.yaml` and work on solo installs without an identity or `TOKEN_ENCRYPTION_KEY`. They follow the general API authentication gate when enabled. Contrast with the [AI Provider Credentials](#ai-provider-credentials) routes below, whose writes are open only to the operator or an admin.
 
 A `PATCH` whose resulting config would be invalid is refused with `400` and nothing is written. The `error` field names the refused key, for example `Invalid assistants config: 'assistants.codex.modelReasoningEffort': ...`. This includes an invalid value already in the file that the patch leaves in place: fix that key (in the same request or by editing the file) before other changes save.
 
@@ -915,73 +941,84 @@ The field is absent when nothing was removed.
 
 ## AI Provider Credentials
 
-Per-user provider credentials let each user bill their runs and chats to **their own** API key or subscription instead of the shared install key. These endpoints require a resolved web identity (`X-Archon-User` header or a Better Auth session). `GET /api/auth/providers` returns `401` without one when distinct users reach the install (Better Auth or `ARCHON_WEB_AUTH_HEADER`); on a solo install it answers with install-level status instead: `enabled: false`, no `connections`, and the `agents` matrix from env and ambient credentials. The encryption key is auto-provisioned on every install; `TOKEN_ENCRYPTION_KEY` is an optional override for managed deployments.
+The install stores named AI credentials, several per vendor, and spends one per vendor: a project's default, else the install's (see [Which credential a run spends](/getting-started/ai-assistants/#which-credential-a-run-spends)). Storing and removing a credential, and setting a default, are open only to the operator or an admin: a non-admin user gets `403`, and a caller without an identity on an install that distinct users reach (Better Auth or `ARCHON_WEB_AUTH_HEADER`) gets `401`. The encryption key is auto-provisioned on every install; `TOKEN_ENCRYPTION_KEY` is an optional override for managed deployments.
 
 | Method | Path | Description |
 |--------|------|-------------|
-| GET | `/api/auth/providers` | List the current user's connected credentials (metadata only) |
-| PUT | `/api/auth/providers/{provider}` | Connect (upsert) an API key for a provider |
-| DELETE | `/api/auth/providers/{provider}` | Disconnect a provider credential (idempotent) |
-| POST | `/api/auth/providers/{provider}/oauth/start` | Begin a subscription (OAuth) login |
+| GET | `/api/auth/providers` | The connectable vendors, whether the caller may store credentials, and each agent's credential state |
+| PUT | `/api/auth/providers/{provider}/{name}` | Store an API key under a name |
+| DELETE | `/api/auth/providers/{provider}/{name}` | Remove a stored credential |
+| POST | `/api/auth/providers/{provider}/oauth/start` | Begin a subscription (OAuth) login, stored under the body's `name` |
 | POST | `/api/auth/providers/{provider}/oauth/poll` | Poll a subscription login session |
+| POST | `/api/credential/use` | Set or clear the install's or a project's default for a vendor (operator operation `credentialUse`, as `archon credential use`) |
+| GET | `/api/credential/list` | The stored credentials and every default (operator operation `credentialList`, as `archon credential list`) |
 
-Credentials are encrypted at rest; **no endpoint ever returns a secret value** -- responses carry only `provider`/`kind`/`label` metadata.
+Credentials are encrypted at rest; **no endpoint ever returns a secret value** -- responses carry only vendor, name and kind.
 
-### List Connected Providers
+### Credential catalog
 
 ```bash
-curl http://localhost:3090/api/auth/providers \
-  -H "X-Archon-User: your-user-id"
+curl http://localhost:3090/api/auth/providers
 ```
 
-Returns `{ enabled, connections: [{ provider, kind, label }], available, subscriptionAvailable, agents }`:
-- `available` -- every **vendor** id you can connect an API key for (`anthropic`, `openai`, `github-copilot`, plus the Pi backends). Legacy `claude`/`codex`/`copilot` ids are accepted on writes and normalized.
+Returns `{ manage, available, subscriptionAvailable, agents }`:
+- `manage` -- whether this caller may store and remove credentials (the operator or an admin).
+- `available` -- every **vendor** id you can store an API key for (`anthropic`, `openai`, `github-copilot`, plus the Pi backends). Legacy `claude`/`codex`/`copilot` ids are accepted on writes and normalized.
 - `subscriptionAvailable` -- the subset that supports subscription (OAuth) login: **`anthropic`**, **`openai`**, and **`github-copilot`**. (The ChatGPT/Codex subscription runs an Archon-owned PKCE flow -- see [#1924](https://github.com/coleam00/Archon/issues/1924).)
-- `agents` -- the agent -> credential matrix: per registered agent `{ id, displayName, catalog: 'static', readiness: 'ready'|'not_checked', credentials: [{ vendor, displayName, kinds, connected, connectionConsumed, subscriptionAvailable, installEnv, ambientConfigured?, usable }] }`, or `{ id, displayName, catalog: 'dynamic', credentials: [] }`. `connectionConsumed` says whether the agent uses the `connected` credential's kind (a connected `anthropic` subscription is consumed by Claude Code, not Pi). `usable` is true for a consumed connection, install env, or detected ambient chain. `readiness` is `ready` when any credential is `usable`, and `not_checked` otherwise: Archon sees no credential, and the agent's own login (`claude /login`, `codex login`) was not checked. This endpoint never runs that check; `POST /api/providers/{id}/credential-check` does, and returns the provider's answer (`usable`, `not_connected`, `unusable`, `check_failed` or `not_checked`, never a credential value). `installEnv` counts only the env vars that agent reads; `installEnv`/`ambientConfigured` report server-side detection so readiness renders on solo installs too. An agent with `catalog:'dynamic'` resolves its own credentials, lists none here and has no `readiness`.
+- `agents` -- the agent -> credential matrix: per registered agent `{ id, displayName, catalog: 'static', readiness: 'ready'|'not_checked', credentials: [{ vendor, displayName, kinds, connected, connectionConsumed, subscriptionAvailable, installEnv, ambientConfigured?, usable }] }`, or `{ id, displayName, catalog: 'dynamic', credentials: [] }`. `connected` is the kind of the stored credential the install spends for the vendor (its default), or null. `connectionConsumed` says whether the agent uses that kind (a stored `anthropic` subscription is consumed by Claude Code, not Pi). `usable` is true for a consumed credential, install env, or detected ambient chain. `readiness` is `ready` when any credential is `usable`, and `not_checked` otherwise: Archon sees no credential, and the agent's own login (`claude /login`, `codex login`) was not checked. This endpoint never runs that check; `POST /api/providers/{id}/credential-check` does, and returns the provider's answer (`usable`, `not_connected`, `unusable`, `check_failed` or `not_checked`, never a credential value). `installEnv` counts only the env vars that agent reads; `installEnv`/`ambientConfigured` report server-side detection. An agent with `catalog:'dynamic'` resolves its own credentials, lists none here and has no `readiness`.
 
-### Connect an API Key
+### Store an API key
 
 ```bash
-curl -X PUT http://localhost:3090/api/auth/providers/openrouter \
-  -H "X-Archon-User: your-user-id" \
+curl -X PUT http://localhost:3090/api/auth/providers/openrouter/work \
   -H "Content-Type: application/json" \
-  -d '{"apiKey": "sk-...", "label": "personal"}'
+  -d '{"apiKey": "sk-..."}'
 ```
 
-Returns `{ success, provider, kind: "api_key", label }`. An unknown provider or a blank key returns `400`.
+Returns `{ success, vendor, name, kind: "api_key" }`. Storing under a name already used replaces that credential. An unknown provider, a name that is not 1 to 64 lowercase letters, digits, `-` or `_`, or a blank key returns `400`.
 
-### Disconnect a Provider
+### Remove a credential
 
 ```bash
-curl -X DELETE http://localhost:3090/api/auth/providers/openrouter \
-  -H "X-Archon-User: your-user-id"
+curl -X DELETE http://localhost:3090/api/auth/providers/openrouter/work
 ```
 
-Idempotent -- disconnecting a provider that was never connected still returns `{ success: true }`.
+Returns `{ success }`: whether a credential was removed. A default that names it stays, so the runs it covers refuse rather than spend another credential.
 
 ### Subscription Login (OAuth)
 
-Subscription login is a two-step `start` -> `poll` flow held server-side. `start` returns a `mode`:
-- `manual` (`anthropic`, Claude Pro/Max) -- show the returned `url`; the user authorizes in a browser and pastes the resulting code back via `poll`.
+Subscription login is a two-step `start` -> `poll` flow held server-side; only the caller who started it may poll it. `start` returns a `mode`:
+- `manual` (`anthropic`, Claude Pro/Max; `openai`) -- show the returned `url`; the user authorizes in a browser and pastes the resulting code back via `poll`.
 - `device` (`github-copilot`) -- show `userCode` + `verificationUri`; `poll` until connected.
 
 ```bash
-# 1. Start a login session
+# 1. Start a login session, stored as `personal` when it completes
 curl -X POST http://localhost:3090/api/auth/providers/anthropic/oauth/start \
-  -H "X-Archon-User: your-user-id"
+  -H "Content-Type: application/json" \
+  -d '{"name": "personal"}'
 # {"sessionId":"...","mode":"manual","url":"https://...","expiresIn":600}
 
 # 2. Poll (pass the pasted `code` once, for manual flows)
 curl -X POST http://localhost:3090/api/auth/providers/anthropic/oauth/poll \
-  -H "X-Archon-User: your-user-id" \
   -H "Content-Type: application/json" \
   -d '{"sessionId": "...", "code": "the-pasted-code"}'
 # {"status":"connected"}
 ```
 
-`poll` returns `{ status: "pending" | "connected" | "error", detail? }`. A provider that does not support subscription login returns `400` on `start`.
+`poll` returns `{ status: "pending" | "connected" | "error", detail? }`. A provider that does not support subscription login, or a name that is not valid, returns `400` on `start`.
 
-The CLI equivalent of this whole surface is [`archon ai`](/reference/cli/#ai). For the end-to-end setup walkthrough, see [Per-user credentials and AI Settings](/getting-started/ai-assistants/#per-user-credentials-and-ai-settings).
+### Defaults
+
+```bash
+curl -X POST http://localhost:3090/api/credential/use \
+  -H "Content-Type: application/json" \
+  -d '{"vendor": "anthropic", "name": "client", "project": "client-repo"}'
+curl http://localhost:3090/api/credential/list
+```
+
+`use` takes `{ vendor, name?, project?, clear? }` (exactly one of `name` and `clear`) and returns `{ vendor, projectKey, default, previous }`; `list` returns `{ credentials: [{ vendor, name, kind }], defaults: [{ vendor, projectKey, projectName, name, setBy, setAt, missing }] }`. Refusals are those of [`archon credential`](/reference/cli/#credential).
+
+The CLI equivalent of this whole surface is [`archon ai`](/reference/cli/#ai) and [`archon credential`](/reference/cli/#credential). For the end-to-end setup walkthrough, see [Named credentials and AI Settings](/getting-started/ai-assistants/#named-credentials-and-ai-settings).
 
 ---
 
@@ -1020,11 +1057,12 @@ token is not read, so a proxy's own credential can sit beside it on another head
 These are the operations `archon operator-token create`, `list` and `revoke` call, and only the
 operator or an admin may call them. A refusal answers `{ error, refusal: { code, message } }`:
 403 for `not_permitted`; 404 for `unknown_token` (no live token has the id); 400 for
-`input_invalid` and, when the chat agent asks to create one, `surface_unsupported` (a chat keeps
-the token in its transcript and sends it to the model).
+`input_invalid`. Chat and MCP do not offer `operatorTokenCreate`: the token would stay in a
+model's transcript.
 
-A request with an unknown or revoked token is refused with **401** before any route runs, on
-every install. **503** means the token could not be looked up.
+A request with an unknown or revoked token is refused with **401** and
+`WWW-Authenticate: Bearer error="invalid_token"` before any route runs, on every install.
+**503** means the token could not be looked up.
 
 Without a token, nothing changes: on an install without web login every request acts as the
 operator, and an item fact it writes records the install operator by the rule a run start
@@ -1035,6 +1073,19 @@ on the operator operations (every `/api/<resource>/<action>` route the
 `/api/runs/attention`, `/api/runs/attention/stream` and `/mcp`. Every other route, including
 conversations, messages and credentials, answers 401 to a token: sign in for those. See
 [Security](/reference/security/#operator-tokens) for what a token lets its holder do.
+
+### MCP
+
+| Method | Path | Description |
+|--------|------|-------------|
+| POST | `/mcp` | The MCP server (Streamable HTTP, protocol revision 2026-07-28, stateless, with a fallback for clients that send `initialize`): the `attention_*` tools, `operate` and the `archon-attention` skill |
+
+`/mcp` takes only an operator token, on every install: a request without one, including a
+signed-in or proxy-identified user's, is refused with **401** and `WWW-Authenticate: Bearer`.
+An unknown or revoked token gets `WWW-Authenticate: Bearer error="invalid_token"`. `operate`
+runs every operator operation except `operatorTokenCreate`. It is not in
+the OpenAPI document. [Work attention from an MCP client](/guides/mcp-connector/) says how to
+connect Claude Code, Codex and claude.ai.
 
 ---
 
