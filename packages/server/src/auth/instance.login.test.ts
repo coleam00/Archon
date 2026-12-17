@@ -2,7 +2,9 @@
  * Web login against a real Better Auth instance, built from buildAuth's own options with a
  * memory adapter in place of PostgreSQL (its unused pg.Pool never connects). instance.test.ts
  * checks the options handed to a mocked betterAuth; this file checks what they do to the
- * origin check and the session cookie.
+ * origin check and the session cookie. That a browser keeps a Secure cookie on
+ * http://localhost and drops it on an http LAN address is a browser fact this file cannot
+ * show; the pull request records a Chrome probe of it.
  */
 import { afterEach, beforeEach, describe, expect, mock, test } from 'bun:test';
 
@@ -68,19 +70,18 @@ afterEach(async () => {
   resetAuthForTest();
 });
 
+function sessionCookie(res: Response): string {
+  return res.headers.get('set-cookie') ?? '';
+}
+
 describe('web login with ARCHON_PUBLIC_URL set', () => {
-  test.each([
-    ['a LAN address', 'http://192.168.1.10:3090'],
-    ['localhost', 'http://localhost:3090'],
-  ])('a browser on %s over http still signs in', async (_case, local) => {
+  test('an https public URL makes the session cookie Secure, also for a browser on localhost', async () => {
     const auth = getAuth(env());
     if (!auth) throw new Error('auth was not built');
-    const res = await signUp(auth, local, local);
+    const res = await signUp(auth, 'http://localhost:3090', 'http://localhost:3090');
     expect(res.status).toBe(200);
-    const cookie = res.headers.get('set-cookie') ?? '';
-    expect(cookie).toContain('better-auth.session_token=');
-    expect(cookie).not.toContain('__Secure-');
-    expect(cookie.toLowerCase()).not.toContain('secure;');
+    expect(sessionCookie(res)).toContain('__Secure-better-auth.session_token=');
+    expect(sessionCookie(res)).toContain('Secure');
   });
 
   test('a browser on the public URL signs in through a tunnel that forwards plain http', async () => {
@@ -88,6 +89,17 @@ describe('web login with ARCHON_PUBLIC_URL set', () => {
     if (!auth) throw new Error('auth was not built');
     const res = await signUp(auth, PUBLIC_ORIGIN, 'http://archon.example.test');
     expect(res.status).toBe(200);
+    expect(sessionCookie(res)).toContain('__Secure-better-auth.session_token=');
+  });
+
+  test('an http loopback public URL keeps the cookie plain', async () => {
+    const auth = getAuth(env({ ARCHON_PUBLIC_URL: 'http://localhost:3090' }));
+    if (!auth) throw new Error('auth was not built');
+    const res = await signUp(auth, 'http://localhost:3090', 'http://localhost:3090');
+    expect(res.status).toBe(200);
+    expect(sessionCookie(res)).toContain('better-auth.session_token=');
+    expect(sessionCookie(res)).not.toContain('__Secure-');
+    expect(sessionCookie(res)).not.toContain('Secure');
   });
 
   test('another origin is still refused', async () => {

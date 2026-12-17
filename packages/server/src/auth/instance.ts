@@ -69,11 +69,16 @@ function buildAuth(env: NodeJS.ProcessEnv) {
   // isWebAuthEnabled guarantees both are present; locals avoid `!` assertions.
   const connectionString = env.DATABASE_URL ?? '';
   const secret = env.BETTER_AUTH_SECRET ?? '';
-  // The public URL's origin is trusted, not made Better Auth's baseURL: a fixed https
-  // baseURL would refuse a browser on localhost or the LAN and set Secure cookies that an
-  // http page drops. baseURL stays inferred from each request, as for an install without
-  // a public URL. startServer has already refused a bad ARCHON_PUBLIC_URL.
+  // The public URL's origin is trusted, not made Better Auth's baseURL: a fixed baseURL
+  // would refuse a browser on localhost or another origin. baseURL stays inferred from each
+  // request, as for an install without a public URL. startServer has already refused a bad
+  // ARCHON_PUBLIC_URL.
   const publicOrigin = publicUrl(env)?.origin;
+  // A public https URL makes session cookies Secure, as BETTER_AUTH_URL=https did: a
+  // browser never sends them over plain http. Browsers accept Secure cookies on
+  // http://localhost, so login on the machine itself keeps working; http login by LAN
+  // address does not, by the 2026-12-17 ruling on #7936.
+  const secureCookies = publicOrigin?.startsWith('https://') === true;
   const trustedOrigins = [
     ...(publicOrigin ? [publicOrigin] : []),
     ...(env.BETTER_AUTH_TRUSTED_ORIGINS ?? '')
@@ -97,6 +102,7 @@ function buildAuth(env: NodeJS.ProcessEnv) {
     database: authPool,
     secret,
     ...(trustedOrigins.length ? { trustedOrigins } : {}),
+    ...(secureCookies ? { advanced: { useSecureCookies: true } } : {}),
     // requireEmailVerification defaults false → simple flow, no email sender.
     // disableSignUp closes self-serve registration when the posture is
     // `disabled` (no allowlist + no ARCHON_AUTH_OPEN_SIGNUP=true). The allowlist

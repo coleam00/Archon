@@ -35,9 +35,12 @@ on a loopback host such as `localhost`), or when it carries a username, password
 fragment. Unset means the install has no public address: local clients keep working, and
 chat messages carry no console link.
 
-Web login keeps working from any address it worked from before: a browser on the public URL is
-trusted through it, and one on `localhost` or a LAN address is checked against the address it
-reached, as without the variable.
+An `https` URL also makes web login's session cookie `Secure`, so a browser never sends it
+over plain http. Login keeps working on the public URL and on `http://localhost` (browsers
+accept `Secure` cookies there), but not over plain http by LAN address, such as
+`http://192.168.1.10:3090`: the browser drops the cookie and the login does not stick. Log in
+through the public URL instead. An install meant for http on the LAN only leaves
+`ARCHON_PUBLIC_URL` unset.
 
 ## Keep the URL stable
 
