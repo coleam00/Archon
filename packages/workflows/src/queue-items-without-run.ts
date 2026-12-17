@@ -71,7 +71,7 @@ import {
   UNKNOWN_OUTCOME_EVENT_TYPES,
 } from './unknown-outcome';
 import type { StoredItemAsk } from './schemas/item-ask';
-import type { StoredItemWait } from './schemas/item-wait';
+import { waitSetDeadline, waitSets, type StoredItemWait } from './schemas/item-wait';
 import { OTHER_ATTENTION_OPTION } from './schemas/wait-node';
 import { stateProjectKeySchema } from './state-document-store';
 import { describeUnknownOutcomes, type LiveUnknownOutcome } from './store';
@@ -206,21 +206,8 @@ export async function waitQueueItem(
     pausedAt: first.openedAt,
     waitingIn: { runId: first.runId, workflow: first.workflowName },
     waits: set.map(({ event, about }) => ({ event, about })),
-    deadline: set.map(wait => wait.deadlineAt).sort()[0] ?? first.deadlineAt,
+    deadline: waitSetDeadline(set),
   };
-}
-
-/** The open waits as sets, one per run that left them, in the store's order. */
-export function waitSets(
-  waits: readonly StoredItemWait[]
-): [StoredItemWait, ...StoredItemWait[]][] {
-  const sets = new Map<string, [StoredItemWait, ...StoredItemWait[]]>();
-  for (const wait of waits) {
-    const set = sets.get(wait.runId);
-    if (set === undefined) sets.set(wait.runId, [wait]);
-    else set.push(wait);
-  }
-  return [...sets.values()];
 }
 
 /**
@@ -237,10 +224,7 @@ export async function overdueWaitItems(
   const ended = holdingEndOn(store);
   const items: AttentionQueueItemWithoutRun[] = [];
   for (const set of waitSets(await store.listOpenItemWaits()))
-    if (
-      set.some(wait => Date.parse(wait.deadlineAt) <= now.getTime()) &&
-      !(await ended(set[0].itemId))
-    )
+    if (Date.parse(waitSetDeadline(set)) <= now.getTime() && !(await ended(set[0].itemId)))
       items.push(await waitQueueItem(store, set, codebases));
   return items;
 }

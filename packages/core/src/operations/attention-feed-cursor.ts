@@ -161,8 +161,8 @@ export interface FeedWaitTiming {
  * that shows nothing new, the next one runs when `signal` wakes the wait, `backstopMs` after
  * the read, or at the deadline, whichever comes first; a wake during a read runs the next read
  * at once. A wait that may block subscribes before its first read, so a change committed
- * after that read wakes it. The backstop finds the kinds that open with no write
- * (`ATTENTION_BACKSTOP_MS`).
+ * after that read wakes it. The signal also wakes it when a deadline opens an item with no
+ * write; the backstop finds the kinds a process observes (`ATTENTION_BACKSTOP_MS`).
  */
 export async function waitForAttentionChange(
   read: () => Promise<AttentionList>,

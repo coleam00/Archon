@@ -3,7 +3,8 @@
  * The attention feed across two handles on one SQLite file, as two processes hold it: the feed
  * runs over the SQL store as every surface builds it (`createWorkflowStore`,
  * `attentionQueueSource`), and a write through the other handle wakes it well inside the
- * backstop, after one read when it starts and one when it is woken.
+ * backstop, after one read when it starts and one when it is woken. A wait going overdue, with
+ * no write at all, wakes it the same way at its deadline.
  */
 import { afterAll, expect, test } from 'bun:test';
 import { mkdtemp } from 'node:fs/promises';
@@ -23,6 +24,7 @@ const { createWorkflowHostStore } = await import('../workflows/sql-host');
 const { attentionQueueSource } = await import('../operations/attention-queue');
 const { attentionOperationEntries } = await import('../operations/attention-operations');
 const { invokeOperation } = await import('../operations/operation');
+const { nextAttentionDeadline } = await import('./attention-deadlines');
 
 const operator = { kind: 'operator', declared: 'maintainer' } as const;
 
@@ -106,4 +108,99 @@ test('a write through another handle wakes the attention feed at once, after one
   } finally {
     await writer.close();
   }
+});
+
+/** A run on `itemKey`, claimed, in a new project. */
+async function seedRun(store: ReturnType<typeof createWorkflowStore>, itemKey: string) {
+  const codebaseId = crypto.randomUUID();
+  await getDatabase().query(
+    "INSERT INTO remote_agent_codebases (id, name, default_cwd) VALUES ($1, 'demo', $2)",
+    [codebaseId, `/demo-${codebaseId}`]
+  );
+  const run = await store.createWorkflowRun({
+    workflow_name: 'merge',
+    user_message: '',
+    codebase_id: codebaseId,
+    item_key: itemKey,
+  });
+  await store.claimPendingWorkflowRun(run.id);
+  return run;
+}
+
+/** An open wait the run left on its item, due at `deadlineAt`. */
+async function openWait(runId: string, deadlineAt: Date): Promise<void> {
+  await getDatabase().query(
+    `INSERT INTO remote_agent_item_waits
+     (item_id, run_id, workflow_name, position, event, about, created_at, deadline_at)
+     SELECT item_id, id, workflow_name, 0, 'checks', 'abc123', $2, $3
+     FROM remote_agent_workflow_runs WHERE id = $1`,
+    [runId, new Date().toISOString(), deadlineAt.toISOString()]
+  );
+}
+
+test('a wait going overdue wakes the attention feed at its deadline, with no write', async () => {
+  const store = createWorkflowStore();
+  const run = await seedRun(store, 'issue-2');
+  const deadline = Date.now() + 400;
+  await openWait(run.id, new Date(deadline));
+
+  let reads = 0;
+  const counted = {
+    ...store,
+    listAttentionQueueRows: () => {
+      reads += 1;
+      return store.listAttentionQueueRows();
+    },
+  };
+  const queue = attentionQueueSource(counted, {
+    findLatestByCodebaseAndWorkingPath: async () => null,
+    listActive: async () => [],
+  });
+  const deps = { queue, runTargets: { codebases: createWorkflowHostStore().codebases } };
+  const feed = (input: Record<string, unknown>) =>
+    invokeOperation(attentionOperationEntries.attentionFeed, deps, input, operator, 'cli');
+  const first = await feed({});
+  if (!first.ok || first.result.outcome !== 'changed') throw new Error('the feed refused');
+  expect(first.result.items.some(item => item.kind === 'overdue_wait')).toBe(false);
+
+  reads = 0;
+  const waited = await feed({ after: first.result.cursor, timeout: 60 });
+  expect(Date.now() - deadline).toBeLessThan(ATTENTION_BACKSTOP_MS / 4);
+  expect(waited).toMatchObject({
+    ok: true,
+    result: { outcome: 'changed', items: [{ kind: 'overdue_wait', waitingIn: { runId: run.id } }] },
+  });
+  // One read when the wait starts, one at the deadline: no backstop read came between.
+  expect(reads).toBe(2);
+});
+
+test('the next attention deadline is the earliest of a wait, a claim and a usage limit', async () => {
+  const store = createWorkflowStore();
+  // The first test's claim lasts until 2099; only this test's sources count here.
+  await getDatabase().query('DELETE FROM remote_agent_attention_claims');
+  const base = Date.now() + 3_600_000;
+  const waiting = await seedRun(store, 'issue-3');
+  await openWait(waiting.id, new Date(base + 2000));
+  await getDatabase().query(
+    "INSERT INTO remote_agent_attention_claims (ref, by_declared, lease_ends_at) VALUES ('run:claimed', 'other', $1)",
+    [new Date(base + 1000).toISOString()]
+  );
+  const limited = await seedRun(store, 'issue-4');
+  await store.pauseWorkflowRunForWait(
+    limited.id,
+    {
+      owner: 'node',
+      nodeId: 'implement',
+      kind: 'quota',
+      pauseId: 'implement-limit',
+      waitingSince: new Date().toISOString(),
+      resumeAt: new Date(base + 3000).toISOString(),
+    },
+    { kind: 'started', stepName: 'implement' }
+  );
+
+  expect(await nextAttentionDeadline(new Date(base))).toBe(base + 1000);
+  expect(await nextAttentionDeadline(new Date(base + 1000))).toBe(base + 2000);
+  expect(await nextAttentionDeadline(new Date(base + 2000))).toBe(base + 3000);
+  expect(await nextAttentionDeadline(new Date(base + 3000))).toBeUndefined();
 });

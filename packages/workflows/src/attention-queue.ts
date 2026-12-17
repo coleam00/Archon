@@ -133,9 +133,11 @@ export type UndrainedStartQueueItem = Extract<AttentionQueueItem, { kind: 'undra
 /**
  * How long an attention waiter goes without reading the list when no wake comes. Temporary:
  * some items open with no write to wake a waiter, and only a read finds them. These are the
- * clock-opened kinds (an overdue wait, a claim's lease ending, a usage limit resetting, a due
- * continuation) and the observed ones (`owner_lost`, `no_waker`, unread trigger files, a start
- * nobody executes). It goes once those raise wakes of their own (#7901, #7902).
+ * observed kinds (`owner_lost`, `no_waker` and its due continuations, unread trigger files, a
+ * start nobody executes). The kinds that open by the clock (an overdue wait, a claim's lease
+ * ending, a usage limit resetting) wake their waiters at the deadline
+ * (`attention-deadlines.ts` in core). It goes once every table an attention reader reads is
+ * counted and the observed kinds raise wakes of their own (#7902, #7906).
  */
 export const ATTENTION_BACKSTOP_MS = 2000;
 

@@ -159,7 +159,7 @@ describe.skipIf(!baseUrl)('workflow runs — real Postgres behavior', () => {
     // Never read on a timer: only the NOTIFY can wake the waiter before its backstop.
     const subscribeAttention = createAttentionSequenceWatcher(
       () => ({ db: listening, listener: listening }),
-      60_000
+      { readMs: 60_000 }
     );
     const id = await seed('running', {});
     let attached: (() => void) | undefined;

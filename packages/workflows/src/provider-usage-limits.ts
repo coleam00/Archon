@@ -95,11 +95,36 @@ export function usageLimitReleased(limit: UsageLimit, choices: CredentialChoiceR
   return !spendsLimitedCredential(limit, choices, limit.codebaseId);
 }
 
+/** `run`'s usage-limit wait while it still holds at `now`: its reset is later than now. */
+function heldUsageLimitWait(run: Pick<WorkflowRun, 'status' | 'metadata'>, now: number) {
+  const wait = pausedUsageLimitWait(run);
+  return wait && Date.parse(wait.resumeAt) > now ? wait : undefined;
+}
+
+/**
+ * The next reset after `now`, in epoch milliseconds, among `runs`' held usage-limit waits, or
+ * undefined when none waits. It reads no failure and no credential choice, so it may name the
+ * reset of a wait that holds no limit; waking then costs a reader one read that changes nothing.
+ */
+export function nextUsageLimitReset(
+  runs: Iterable<Pick<WorkflowRun, 'status' | 'metadata'>>,
+  now: number
+): number | undefined {
+  let next: number | undefined;
+  for (const run of runs) {
+    const wait = heldUsageLimitWait(run, now);
+    const at = wait === undefined ? undefined : Date.parse(wait.resumeAt);
+    if (at !== undefined && (next === undefined || at < next)) next = at;
+  }
+  return next;
+}
+
 /**
  * Every usage limit among `runs`: each run paused at a usage-limit wait whose `resumeAt` is
  * later than `now`, under the provider and credential its waiting node's latest failure names.
- * No timer clears a limit: once its reset passes, or its run leaves the wait, the next read has
- * none. `failures` is read only for the runs that wait.
+ * No write clears a limit: once its reset passes, or its run leaves the wait, the next read has
+ * none, and the process's attention watcher wakes its waiters at the reset
+ * (`nextUsageLimitReset`). `failures` is read only for the runs that wait.
  */
 async function pausedUsageLimits(
   runs: Iterable<Pick<WorkflowRun, 'id' | 'status' | 'metadata' | 'codebase_id'>>,
@@ -109,8 +134,8 @@ async function pausedUsageLimits(
   const waits: { runId: string; codebaseId: string | null; nodeId: string; resumeAt: string }[] =
     [];
   for (const run of runs) {
-    const wait = pausedUsageLimitWait(run);
-    if (wait && Date.parse(wait.resumeAt) > now)
+    const wait = heldUsageLimitWait(run, now);
+    if (wait)
       waits.push({
         runId: run.id,
         codebaseId: run.codebase_id ?? null,
