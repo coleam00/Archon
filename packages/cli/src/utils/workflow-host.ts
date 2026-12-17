@@ -182,9 +182,10 @@ async function afterRunEnded(
  * engine. Its starts stay pending, and it starts the installed CLI's `trigger drain` for
  * each host they or this install name, in the background, so a CLI-only install with no
  * wake job still hands off. The drain runs through the argv `engine` resolved when it
- * loaded: the file this process runs may be the one the upgrade deleted. A drain that
- * cannot be started leaves the starts pending for the next drain of their host (a run
- * end, a wake pass, `trigger drain`), and is logged.
+ * loaded: the file this process runs may be the one the upgrade deleted. Inside a Windows
+ * run the broker runs it by the executable path the owner started from, which a Windows
+ * upgrade replaces in place. A drain that cannot be started leaves the starts pending for
+ * the next drain of their host (a run end, a wake pass, `trigger drain`), and is logged.
  */
 async function handOffToInstalledEngine(
   host: WorkflowHost,
@@ -211,7 +212,7 @@ async function handOffToInstalledEngine(
     try {
       await startTriggerExecutor(
         {
-          args: ['trigger', 'drain', '--host', hostId],
+          command: { kind: 'drain', hostId },
           cwd: getArchonHome(),
           env: detachedChildEnv(false),
           log: join(logDirectory, `run-end-drain-${runId}.log`),

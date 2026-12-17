@@ -11,10 +11,13 @@ import { requestDetachedRunStop } from '@archon/core/services/run-owner-stop';
 import {
   acceptRelayConnection,
   isDetachedLaunch,
+  parseTriggerExecutorArgs,
   relayOutsideRunJob,
   RUN_JOB_ESCAPE_BUN_CONFIG_ARG,
   RUN_JOB_ESCAPE_ENV,
   serveRunJobEscape,
+  type TriggerExecutorCommand,
+  triggerExecutorArgs,
   waitForRunJobEscapeBroker,
 } from './run-job-escape';
 
@@ -119,44 +122,58 @@ describe('run job escape', () => {
   // file stdio, so a test process that runs the broker in-process never exits and hangs its
   // test group. The real broker and CLI end through an explicit exit and are not affected.
   it.skipIf(process.platform === 'win32')(
-    'starts a trigger executor detached with its log and answers once it has started',
+    'starts each trigger executor command detached with its log and answers once it has started',
     async () => {
       // A trigger executor is another run's owner, so the broker must not tie it to the
       // relay: it answers 0 on spawn, while the stub itself exits 3.
       const pipe = brokerPipe();
       const program = stubProgram();
       const server = await serveRunJobEscape(pipe, program);
-      const log = join(
-        trackTempRoot(mkdtempSync(join(tmpdir(), 'archon-executor-log-'))),
-        'run.log'
-      );
+      const logs = trackTempRoot(mkdtempSync(join(tmpdir(), 'archon-executor-log-')));
+      const log = join(logs, 'run.log');
       try {
-        expect(
-          await relayOutsideRunJob(
-            pipe,
-            {
-              argv: [...program, 'trigger', 'execute', 'request-id', '--host', 'host-id'],
-              cwd: process.cwd(),
-              env: { ...process.env, [RUN_JOB_ESCAPE_ENV]: pipe, ARCHON_RELAY_TEST: 'preserved' },
-              log,
-            },
-            { stdout: async () => {}, stderr: async () => {} }
-          )
-        ).toBe(0);
-        let output = '';
-        for (let tries = 0; !output.includes('relayed') && tries < 200; tries++) {
-          await Bun.sleep(25);
-          output = existsSync(log) ? readFileSync(log, 'utf8') : '';
+        const commands: TriggerExecutorCommand[] = [
+          { kind: 'execute', requestId: 'request-id', hostId: 'host-id' },
+          // The run-end hand-off to an engine the install replaced during the run.
+          { kind: 'drain', hostId: 'host-id' },
+        ];
+        for (const command of commands) {
+          const commandLog = join(logs, `${command.kind}.log`);
+          expect(
+            await relayOutsideRunJob(
+              pipe,
+              {
+                argv: [...program, ...triggerExecutorArgs(command)],
+                cwd: process.cwd(),
+                env: {
+                  ...process.env,
+                  [RUN_JOB_ESCAPE_ENV]: pipe,
+                  ARCHON_RELAY_TEST: 'preserved',
+                },
+                log: commandLog,
+              },
+              { stdout: async () => {}, stderr: async () => {} }
+            )
+          ).toBe(0);
+          let output = '';
+          for (let tries = 0; !output.includes('relayed') && tries < 200; tries++) {
+            await Bun.sleep(25);
+            output = existsSync(commandLog) ? readFileSync(commandLog, 'utf8') : '';
+          }
+          expect(JSON.parse(output.split('\n')[0] ?? '')).toEqual({
+            marker: null,
+            cwd: process.cwd(),
+            value: 'preserved',
+          });
         }
-        expect(JSON.parse(output.split('\n')[0] ?? '')).toEqual({
-          marker: null,
-          cwd: process.cwd(),
-          value: 'preserved',
-        });
         for (const argv of [
           [...program, 'trigger', 'fire', 'request-id', '--host', 'host-id'],
           [...program, 'trigger', 'execute', 'request-id'],
           [...program, 'trigger', 'execute', 'request-id', '--host', 'host-id', '--extra'],
+          [...program, 'trigger', 'fire', '--host', 'host-id'],
+          [...program, 'trigger', 'drain', '--host', 'host-id', '--extra'],
+          [...program, 'trigger', 'drain', '--host', '-x'],
+          [...program, 'trigger', 'drain', 'host-id'],
           [...program, 'workflow', 'resume', '--run', 'run-id'],
         ]) {
           const [command, ...args] = argv;
@@ -504,6 +521,15 @@ nodes:
     await ready;
     expect(await exited).toBe(0);
     expect(broker.killed).toBe(false);
+  });
+
+  it('parses back every trigger executor command it renders', () => {
+    const commands: TriggerExecutorCommand[] = [
+      { kind: 'execute', requestId: 'request-id', hostId: 'host-id' },
+      { kind: 'drain', hostId: 'host-id' },
+    ];
+    for (const command of commands)
+      expect(parseTriggerExecutorArgs(triggerExecutorArgs(command))).toEqual(command);
   });
 
   it('relays only detached launches', () => {
