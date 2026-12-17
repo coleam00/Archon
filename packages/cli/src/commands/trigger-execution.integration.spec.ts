@@ -867,3 +867,42 @@ test('a CLI-drained run naming a web conversation that fails leaves its start no
     restore();
   }
 });
+
+test('a CLI-drained run with a hidden worker routes execution notices to the worker and the result card to the parent', async () => {
+  const { host, id, webConversationId, recorded, restore } = await runCliDrainedConversationTest(
+    'name: portable\ndescription: Portable trigger\nworktree:\n  enabled: false\nnodes:\n  - id: result\n    bash: echo done\n'
+  );
+  const workerConversationId = randomUUID();
+  const recordedWorker = await host.deps.store.recordPendingRunConversation(id, {
+    conversationId: workerConversationId,
+    parentConversationId: webConversationId,
+  });
+  expect(recordedWorker).toBe(true);
+
+  const logSpy = spyOn(console, 'log').mockImplementation(() => {});
+  try {
+    await triggerCommand(host, 'execute', [id], { host: 'host' });
+
+    const workerMessages = recorded.filter(m => m.conversationId === workerConversationId);
+    expect(
+      workerMessages.some(
+        m =>
+          m.metadata?.category === 'workflow_dispatch_status' ||
+          m.content.includes('Starting workflow')
+      )
+    ).toBe(true);
+    expect(workerMessages.filter(m => m.metadata?.category === 'workflow_result')).toHaveLength(0);
+
+    const parentResultCards = recorded.filter(
+      m => m.conversationId === webConversationId && m.metadata?.category === 'workflow_result'
+    );
+    expect(parentResultCards).toHaveLength(1);
+    expect(parentResultCards[0]?.metadata).toMatchObject({
+      category: 'workflow_result',
+      workflowResult: { workflowName: 'portable', runId: id },
+    });
+  } finally {
+    logSpy.mockRestore();
+    restore();
+  }
+});

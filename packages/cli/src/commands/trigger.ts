@@ -289,27 +289,29 @@ async function triggerExecute(
     host,
     // The CLI's own drain prints to the terminal and keeps the run's messages in the
     // conversation it names, whatever platform that conversation is on.
-    createDelivery: async (run, conversationId) => {
-      const conversationDbId = run.conversation_id ?? run.parent_conversation_id;
+    createDelivery: async (run, fallbackConversationId) => {
+      const executionConversationDbId = run.conversation_id ?? run.parent_conversation_id;
+      const resultConversationDbId = run.parent_conversation_id ?? run.conversation_id;
       const platform = new CLIAdapter({
-        recordMessage: conversationDbId
-          ? async (_id, message, metadata): Promise<void> => {
-              await host.records.messages.addMessage(
-                conversationDbId,
-                'assistant',
-                message,
-                toPersistedMessageMetadata(metadata)
-              );
-            }
-          : undefined,
+        recordMessage:
+          executionConversationDbId || resultConversationDbId
+            ? async (targetConversationId, message, metadata): Promise<void> => {
+                await host.records.messages.addMessage(
+                  targetConversationId,
+                  'assistant',
+                  message,
+                  toPersistedMessageMetadata(metadata)
+                );
+              }
+            : undefined,
       });
-      if (conversationDbId) {
+      if (resultConversationDbId) {
         delivered = {
           run,
-          destination: { platform, resultConversationId: conversationId },
+          destination: { platform, resultConversationId: resultConversationDbId },
         };
       }
-      return { platform, conversationId, run };
+      return { platform, conversationId: executionConversationDbId ?? fallbackConversationId, run };
     },
     guardOwnedRun: owned =>
       registerOwnedRunTermination({
