@@ -362,19 +362,18 @@ holds no host and reaches the backup operation's code directly. That is a change
 read in review. An engine-host entry whose file is gone fails the check.
 
 The chat host holds no workflow host: it reads the database modules and writes through
-`chatWriters`. Its run start (`orchestrator/dispatch`), which builds the full store, is on the
-closed list under #7877, which moves it onto `runStart` and `runResume`.
+`chatWriters`.
 
-What still goes around the table is on one closed list, `scripts/operator-surface-paths.ts`:
-each import, writer and Web route with its reason. A writer's entry names its surface and key
-(`writer cli putStateDocument`), so the same key on two surfaces is two entries. The reason is typed, so an entry without one
-does not compile. It is out of scope under the operator-operations lane rule (#7511), or a
-leftover that names the open issue moving it onto the table. To add a path, add its entry with
-the reason that is true of it; a new leftover needs an open issue first. To remove one, delete
-the site and its entry in the same change: an entry whose site is gone fails the check, and so
-does a site with no entry. CI's `static` job also runs the check with `--tracker`, which fails
-when a leftover's issue is closed, and fails when it cannot read the tracker. Local lint runs
-only the offline rules.
+What stays around the table is on one closed list, `scripts/operator-surface-paths.ts`: each
+import, writer and Web route with its reason. A writer's entry names its surface and key
+(`writer cli putStateDocument`), so the same key on two surfaces is two entries. The reason is
+an `OutOfScopeRule`: the operator-operations lane rule (#7511) that keeps the path off the
+table, such as install configuration or chat transport. The type is the list of rules; an entry
+without one does not compile. A path that is an operator operation has no rule to list it under,
+so it goes onto the table: there is no temporary entry for a path still to move. To add an
+out-of-scope path, add its entry with the rule that is true of it. To remove one, delete the
+site and its entry in the same change: an entry whose site is gone fails the check, and so does
+a site with no entry.
 
 ### Publishing the container image
 

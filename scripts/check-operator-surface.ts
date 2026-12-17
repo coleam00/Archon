@@ -1,4 +1,3 @@
-import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import ts from 'typescript';
@@ -18,9 +17,8 @@ import { checkedFiles, repositoryPath, resolvedModule, type CheckedFile } from '
  *   or are the table's own path, keep the full store and are exempt.
  * - The Web client may not call a non-GET API route the table does not generate.
  *
- * What remains is on one closed list, `operator-surface-paths.ts`, each with its reason. A path
- * with no entry fails, and so does an entry whose path is gone, so the list only shrinks.
- * `--tracker` (CI) also fails when a leftover's issue is closed, or cannot be read.
+ * What remains is on one closed list, `operator-surface-paths.ts`, each out of scope under a
+ * lane rule. A path with no entry fails, and so does an entry whose path is gone.
  *
  * Everything is derived from the code's imports, types and declarations: the protected modules
  * from the table's own imports, the operations from its entries' types, the table's routes from
@@ -30,7 +28,6 @@ import { checkedFiles, repositoryPath, resolvedModule, type CheckedFile } from '
 
 const ROOT = resolve(import.meta.dir, '..');
 const TABLE = 'packages/core/src/operations/operator-operations.ts';
-const TRACKER_REPO = 'coleam00/Archon';
 
 /** Where the table's surfaces live: the CLI, the server (routes, chat host, Web hosting) and the chat tools. */
 const SURFACE_DIRECTORIES = [
@@ -611,64 +608,6 @@ export function checkPaths(
   ];
 }
 
-/** What `gh` answered: its exit status and output. */
-export interface CommandResult {
-  status: number | null;
-  stdout: string;
-  stderr: string;
-  error?: Error;
-}
-
-export type CommandRunner = (args: readonly string[]) => CommandResult;
-
-const runGh: CommandRunner = args => {
-  const result = spawnSync('gh', [...args], { encoding: 'utf8', timeout: 30000 });
-  return {
-    status: result.status,
-    stdout: result.stdout ?? '',
-    stderr: result.stderr ?? '',
-    error: result.error,
-  };
-};
-
-/** The issue's state as `gh` reports it, or why it could not be read. */
-function issueState(issue: number, run: CommandRunner): { state: string } | { unread: string } {
-  const result = run(['issue', 'view', String(issue), '--repo', TRACKER_REPO, '--json', 'state']);
-  const unread = result.error?.message ?? (result.stderr.trim() || `gh exited ${result.status}`);
-  if (result.status !== 0) return { unread };
-  try {
-    const { state } = JSON.parse(result.stdout) as { state?: unknown };
-    return typeof state === 'string' ? { state } : { unread: `no state in ${result.stdout}` };
-  } catch {
-    return { unread: `unreadable answer: ${result.stdout}` };
-  }
-}
-
-/**
- * The tracker rule: every leftover's issue is still open. A leftover's site exists (the offline
- * rules see to that), so a closed issue means the site outlived the item meant to remove it. An
- * issue it cannot read fails too: this step never passes on what it did not check.
- */
-export function checkTracker(
-  paths: readonly OperatorSurfacePath[],
-  run: CommandRunner = runGh
-): string[] {
-  const leftovers = paths.flatMap(path =>
-    'leftover' in path.reason ? [path.reason.leftover] : []
-  );
-  return [...new Set(leftovers)].flatMap(issue => {
-    const count = leftovers.filter(item => item === issue).length;
-    const entries = `${count} leftover entr${count === 1 ? 'y' : 'ies'}`;
-    const read = issueState(issue, run);
-    if ('unread' in read)
-      return [`Could not read whether issue #${issue} (${entries}) is open: ${read.unread}`];
-    if (read.state === 'OPEN') return [];
-    return [
-      `Issue #${issue} is ${read.state.toLowerCase()}, but its ${entries} are still on operator-surface-paths.ts and the sites still exist: finish removing them, or name the open item that will.`,
-    ];
-  });
-}
-
 /** The repository's own layout: every non-test source under the surface directories. */
 export function repositoryLayout(root: string): { layout: SurfaceLayout; web: string[] } {
   const sources = (directory: string): string[] =>
@@ -694,7 +633,6 @@ if (import.meta.main) {
     tableRoutes: tableRoutes(),
     paths: operatorSurfacePaths,
   });
-  if (process.argv.includes('--tracker')) problems.push(...checkTracker(operatorSurfacePaths));
   if (problems.length > 0) {
     console.error(
       [
@@ -704,8 +642,6 @@ if (import.meta.main) {
     );
     process.exitCode = 1;
   } else {
-    console.log(
-      `Operator surface check passed: ${operatorSurfacePaths.length} listed paths${process.argv.includes('--tracker') ? ', every leftover issue open' : ''}.`
-    );
+    console.log(`Operator surface check passed: ${operatorSurfacePaths.length} listed paths.`);
   }
 }

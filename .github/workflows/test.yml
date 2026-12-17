@@ -552,10 +552,8 @@ jobs:
   static:
     if: ${{ !github.event.pull_request.draft }}
     runs-on: ubuntu-latest
-    # `issues: read` is for the operator surface tracker step below.
     permissions:
       contents: read
-      issues: read
     steps:
       - uses: actions/checkout@v4
         with:
@@ -571,14 +569,6 @@ jobs:
 
       - name: Validate
         run: bun run validate --only cli-import-boundary,package-edges,generated-files,type-check,lint,format
-
-      # The operator surface check's tracker rule, which `bun run lint` leaves out: every
-      # leftover on scripts/operator-surface-paths.ts names an issue that is still open. It
-      # fails when it cannot read the tracker, never passes on what it did not check.
-      - name: Operator surface leftovers
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: bun run scripts/check-operator-surface.ts --tracker
 
       # The ratchet compares against the merge base with origin/$GITHUB_BASE_REF, which the
       # full fetch above provides. A push skips it: the change is already merged, and a squash
