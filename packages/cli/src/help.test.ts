@@ -691,14 +691,14 @@ Commands:
   forge resolve              Resolve an explicit remote through optional forge plugins
   forge checks               Observe checks for an explicit qualified pull request
   user <list|role|link>      List users, link identities and manage roles as the operator
-  operator-token create --name <name> [--data-file <path|->] [--json]
+  operator token create --name <name> [--data-file <path|->] [--json]
                              Create a named operator token for HTTP and MCP callers; it is shown only once
-  operator-token list [--data-file <path|->] [--json]
+  operator token list [--data-file <path|->] [--json]
                              List the live operator tokens by id and name
-  operator-token revoke --id <id> [--data-file <path|->] [--json]
+  operator token revoke --id <id> [--data-file <path|->] [--json]
                              Revoke an operator token; its next request is refused
   operator whoami [--data-file <path|->] [--as <name>] [--json]
-                             Print who the call acts as: the name its writes record
+                             Print who the call acts as: the name its writes record and its role
   project list               List registered projects (id, kind, name, key, path)
   project config <id|name>   Show a project's merged config with secrets removed (env key names only)
   project add [--url <url>] [--path <path>] [--folder] [--base-branch <name>] [--name <name>] [--data-file <path|->] [--json]
@@ -715,7 +715,8 @@ Commands:
   trigger <fire|retry|drain|list|inspect|withdraw|recover-preparation|schedule>
                              Start configured workflows and inspect durable resource admission
   hold set [--project <id|name|key>] [--item <key>] [--reason <text>] [--data-file <path|->] [--as <name>] [--json]
-                             Hold new runs on the install, a --project or an --item in it; running runs continue
+                             Hold new runs on a --project, an --item in it, or with neither the whole install;
+                             running runs continue
   hold allow --project <id|name|key> [--item <key>] [--reason <text>] [--data-file <path|->] [--as <name>] [--json]
                              Allow a project, or an --item in it, through every broader hold that keeps it,
                              then drain, so what that opens starts
@@ -820,11 +821,11 @@ Commands:
                              Withdraw an ask, or the open waits (wait:<run-id>), a completed run left;
                              it closes unanswered
   workflow claim --ref <ref> [--minutes <minutes>] [--data-file <path|->] [--as <name>] [--json]
-                             Claim a pause or ask by its ref before working it: another operator's answer is refused
+                             Claim an attention item by its ref before working it: another operator's answer is refused
                              (claim_held) until the lease ends (--minutes, default 15, at most 120) or you release it.
                              Claiming again renews it; --as names who holds it
   workflow release --ref <ref> [--data-file <path|->] [--as <name>] [--json]
-                             Release your claim on a pause or ask by its ref, so another operator can claim it
+                             Release your claim on an attention item by its ref, so another operator can claim it
   workflow label --ref <ref> [--set <k=v>]... [--unset <k>]... [--data-file <path|->] [--json]
                              Set or remove labels on the attention wait a ref names; only a paused run's
                              wait: attention takes labels

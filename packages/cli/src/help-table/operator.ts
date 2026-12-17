@@ -15,7 +15,10 @@ export const operatorHelp: HelpGroup = {
     ),
     operationEntry('operatorTokenList', 'List the live operator tokens by id and name'),
     operationEntry('operatorTokenRevoke', 'Revoke an operator token; its next request is refused'),
-    operationEntry('operatorWhoami', 'Print who the call acts as: the name its writes record'),
+    operationEntry(
+      'operatorWhoami',
+      'Print who the call acts as: the name its writes record and its role'
+    ),
     {
       command: 'project',
       subcommand: 'list',
@@ -52,7 +55,7 @@ export const operatorHelp: HelpGroup = {
     },
     operationEntry(
       'holdSet',
-      'Hold new runs on the install, a --project or an --item in it; running runs continue'
+      'Hold new runs on a --project, an --item in it, or with neither the whole install;\nrunning runs continue'
     ),
     operationEntry(
       'holdAllow',

@@ -86,7 +86,9 @@ function ownerKey(owner: FlagOwner): string {
 function operationsOf(entry: HelpEntry): CliAddress[] {
   return Object.values(operatorDeclarations)
     .map(({ cli }) => cli)
-    .filter(cli => cli.command[0] === entry.command && cli.command[1] === entry.subcommand);
+    .filter(
+      cli => cli.command[0] === entry.command && cli.command.slice(1).join(' ') === entry.subcommand
+    );
 }
 
 /**

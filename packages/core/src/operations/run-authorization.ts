@@ -4,7 +4,7 @@ import type { AttentionAnsweringRun } from '@archon/workflows/schemas/workflow-r
 import { z } from 'zod';
 import type { RecordSurface } from '@archon/workflows/schemas/record-surface';
 import type { ConversationVisibility } from '../db/conversation-visibility';
-import type { UserRole } from '../schemas/user';
+import { userRoleSchema, type UserRole } from '../schemas/user';
 import { installOperatorId } from './operator-identity';
 
 /**
@@ -125,8 +125,26 @@ export type RoleOf = (userId: string) => Promise<UserRole | undefined>;
  */
 export async function adminMay(actor: RunActor, roleOf: RoleOf): Promise<boolean> {
   const known = requireStartActor(actor);
-  const role = known.kind === 'user' ? await roleOf(known.userId) : undefined;
-  return authorizeRunAction(known, null, role);
+  return authorizeRunAction(known, null, await userRoleOf(known, roleOf));
+}
+
+/** A known actor's user role: a signed-in user's, else undefined. */
+async function userRoleOf(known: StartActor, roleOf: RoleOf): Promise<UserRole | undefined> {
+  return known.kind === 'user' ? await roleOf(known.userId) : undefined;
+}
+
+/**
+ * The role a caller acts in, as the permission text of every operation names it: `operator` for
+ * the operator's side, a signed-in user's own role, and none for a caller nobody identified or
+ * a user without a role. It reports what {@link adminMay} decides on; it decides nothing.
+ */
+export const actorRoleSchema = z.enum(['operator', ...userRoleSchema.options]);
+export type ActorRole = z.infer<typeof actorRoleSchema>;
+
+/** `actor`'s role. Not knowing who asks throws `UserLookupFailedError`, as {@link adminMay} does. */
+export async function actorRole(actor: RunActor, roleOf: RoleOf): Promise<ActorRole | undefined> {
+  const known = requireStartActor(actor);
+  return known.kind === 'operator' ? 'operator' : await userRoleOf(known, roleOf);
 }
 
 /** How a refused caller gets admin; every `not_permitted` refusal for want of it ends with this. */

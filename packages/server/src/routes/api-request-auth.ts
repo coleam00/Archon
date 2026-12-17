@@ -1,6 +1,7 @@
 import type { Context } from 'hono';
 import type { Conversation, RunActor, StartActor, User } from '@archon/core';
 import * as conversationDb from '@archon/core/db/conversations';
+import { operatorDeclarations } from '@archon/core/operations/operator-declarations';
 import { OPERATOR_TOKEN_PREFIX, operatorTokenName } from '@archon/core/db/operator-tokens';
 import {
   isConversationVisible,
@@ -137,7 +138,7 @@ export async function operatorTokenRefusal(c: Context): Promise<Response | undef
     return apiError(
       c,
       401,
-      'This operator token is unknown or revoked. An admin creates one with operatorTokenCreate (on the CLI: `archon operator-token create --name <name>`).'
+      `This operator token is unknown or revoked. An admin creates one with operatorTokenCreate (on the CLI: \`archon ${operatorDeclarations.operatorTokenCreate.cli.command.join(' ')} --name <name>\`).`
     );
   }
   if (token.kind === 'failed') return identityUnavailable(c, 'operator token');

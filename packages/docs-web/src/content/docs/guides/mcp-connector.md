@@ -31,10 +31,10 @@ external tools, is [Per-Node MCP Servers](/guides/mcp-servers/).
 | `attention_list` | The open attention items now, every open ref and a cursor | read-only |
 | `attention_wait` | Waits from a cursor until the items change, then returns what changed, every open ref and the next cursor; a wait that ends first returns only `outcome: "timeout"` and the next cursor | read-only |
 | `attention_get` | One item by its ref: the question, options, context and evidence | read-only |
-| `attention_claim` | Claims an item, so no other operator works or answers it | |
+| `attention_claim` | Claims an item, so nobody else works or answers it | |
 | `attention_answer` | Answers an item; an answer cannot be taken back | destructive |
 | `attention_release` | Gives a claim back | |
-| `whoami` | Who your calls act as: the name every claim and answer records. ChatGPT reads it as the account's profile (`_meta["openai/profile"]`) | read-only |
+| `whoami` | Who your calls act as: the name every claim and answer records, and your role, which decides the operations you may use. ChatGPT reads it as the account's profile (`_meta["openai/profile"]`) | read-only |
 | `operate_read` | Runs an [operator operation](/reference/security/#who-can-use-each-operator-operation) that changes nothing and has no tool of its own, by name with its input | read-only |
 | `operate_write` | Runs any other operator operation without a tool of its own, by name with its input | destructive |
 
@@ -46,14 +46,14 @@ run only by that tool, and an operation called on a tool that does not run it is
 the tool that does. Every reply is `{"ok":true,...}` or
 `{"ok":false,"refusal":{"code","message"}}`.
 
-`tools/list` lists the attention tools in the order an operator calls them, and each
+`tools/list` lists the attention tools in the order a client calls them, and each
 description names the tool before and after it, so a client that shows the skill below only
 as a resource still has the order. An operation called without a required field is refused
 with `input_invalid`, naming each missing field once.
 
 The server also serves the `archon-attention` skill through the MCP skills extension
-(`io.modelcontextprotocol/skills`). It teaches the order (list, wait, get, claim, answer,
-release on giving up), says for each kind of attention item what it is and whether it takes
+(`io.modelcontextprotocol/skills`). It teaches the order (list, then work each open item: get,
+claim, answer or release on giving up, and only then wait with the list's cursor), says for each kind of attention item what it is and whether it takes
 an answer, and carries one reference per operation `operate_read` or `operate_write` runs,
 with its input schema and the tool that runs it. The other tools publish their input in
 `tools/list`.
@@ -73,12 +73,12 @@ names, and every write it makes records that name. A request without a valid tok
 with 401, as is one with a revoked token. Create one per operator on the machine, or over HTTP:
 
 ```bash
-archon operator-token create --name factory-agent
+archon operator token create --name factory-agent
 ```
 
 The token is printed once. Chat and MCP do not offer `operatorTokenCreate`: the token would
 stay in a model's transcript. Revoke a leaked token with
-`archon operator-token revoke --id <id>`.
+`archon operator token revoke --id <id>`.
 
 ### OAuth sign-in for hosted clients (in progress)
 

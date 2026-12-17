@@ -274,8 +274,8 @@ export function inputFlagRows(cli: CliAddress): FlagHelp[] {
  */
 export function operationEntry(name: OperatorOperationName, description: string): HelpEntry {
   const { cli } = operatorDeclarations[name];
-  const [command, subcommand] = cli.command;
-  return { command, subcommand, spec: operationSpec(cli), description };
+  const [command, ...rest] = cli.command;
+  return { command, subcommand: rest.join(' '), spec: operationSpec(cli), description };
 }
 
 /** The help rows of the flags every operator operation takes besides its input flags. */

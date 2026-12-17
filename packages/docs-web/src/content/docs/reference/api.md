@@ -1057,9 +1057,9 @@ token is not read, so a proxy's own credential can sit beside it on another head
 | POST | `/api/operator-token/create` | Create a token named `{ name }` (1 to 64 characters on one line; names may repeat, so a token can be rotated). 200 with `{ token: { id, name, createdAt, token } }`: the token itself is in this answer only, and Archon keeps only its SHA-256 hash |
 | GET | `/api/operator-token/list` | List the live tokens as `{ tokens: [{ id, name, createdAt }] }`, never the tokens themselves |
 | POST | `/api/operator-token/revoke` | Revoke the token `{ id }` names. 200 with `{ id }`; the token's next request is refused |
-| GET | `/api/operator/whoami` | Who the caller acts as: 200 with `{ by, byProof }`: the name or user id every write it makes records (`{ declared: "<name>" }` for a token, `{ userId }` for a signed-in user), or `null` when the request identifies nobody, and how that name was established as those writes record it (`token`, `declared`, or `null` for a user or nobody). Anyone may call it |
+| GET | `/api/operator/whoami` | Who the caller acts as: 200 with `{ by, byProof, role }`. `by` is the name or user id every write it makes records (`{ declared: "<name>" }` for a token, `{ userId }` for a signed-in user); `byProof` is how that name was established as those writes record it (`token`, `declared`, or `null` for a user); `role` is `operator` for a token, a signed-in user's `admin` or `member`, which decides the operations it may use. Each is `null` when the request identifies nobody. Anyone may call it |
 
-These are the operations `archon operator-token create`, `list` and `revoke` call, and only the
+These are the operations `archon operator token create`, `list` and `revoke` call, and only the
 operator or an admin may call them. A refusal answers `{ error, refusal: { code, message } }`:
 403 for `not_permitted`; 404 for `unknown_token` (no live token has the id); 400 for
 `input_invalid`. Chat and MCP do not offer `operatorTokenCreate`: the token would stay in a

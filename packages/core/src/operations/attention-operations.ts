@@ -269,7 +269,7 @@ export const answerAttentionItemInputSchema = z
     recommended: z
       .literal(true)
       .optional()
-      .describe('Accept the option the wait or ask recommends, instead of choose'),
+      .describe('Accept the option the item recommends, instead of choose'),
     text: z.string().optional(),
   })
   .refine(body => !(body.recommended === true && (body.choose?.length ?? 0) > 0), {

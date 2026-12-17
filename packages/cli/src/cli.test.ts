@@ -50,6 +50,7 @@ import { operatorDeclarations } from '@archon/core/operations/operator-declarati
 import {
   operationOf,
   operationPositionalRefusal,
+  operationSubcommands,
   operationUsage,
 } from './routes/operator-operations';
 import { isolationCleanupScheduleConfig } from './commands/isolation-schedule';
@@ -958,7 +959,7 @@ describe('isolation list and cleanup as operator operations', () => {
       allowPositionals: true,
       strict: true,
     });
-    const operation = operationOf(operatorDeclarations, positionals[0], positionals[1], values);
+    const operation = operationOf(operatorDeclarations, positionals, values);
     const flagRefusal = rejectFlags(positionals, values);
     return {
       accepted: flagRefusal === undefined,
@@ -1049,6 +1050,53 @@ describe('isolation list and cleanup as operator operations', () => {
       }
     }
   );
+});
+
+describe('a three-word operation command', () => {
+  it('dispatches on all three words', () => {
+    for (const [action, name] of [
+      ['create', 'operatorTokenCreate'],
+      ['list', 'operatorTokenList'],
+      ['revoke', 'operatorTokenRevoke'],
+    ] as const)
+      expect(operationOf(operatorDeclarations, ['operator', 'token', action], {})).toBe(name);
+    expect(operationOf(operatorDeclarations, ['operator', 'whoami'], {})).toBe('operatorWhoami');
+    expect(operationOf(operatorDeclarations, ['operator-token', 'create'], {})).toBeUndefined();
+  });
+
+  it('refuses a positional past its third word', () => {
+    expect(
+      operationPositionalRefusal(operatorDeclarations.operatorTokenList.cli, [
+        'operator',
+        'token',
+        'list',
+        'extra',
+      ])
+    ).toStartWith("'extra' does not apply to this command.\nUsage: archon operator token list");
+  });
+
+  it('gives the next words under the longest prefix operations extend', () => {
+    expect(operationSubcommands(operatorDeclarations, ['operator', 'token'])).toEqual({
+      prefix: ['operator', 'token'],
+      next: ['create', 'list', 'revoke'],
+    });
+    expect(operationSubcommands(operatorDeclarations, ['operator', 'nope'])?.next).toEqual([
+      'whoami',
+      'token',
+    ]);
+    expect(operationSubcommands(operatorDeclarations, ['nope'])).toBeUndefined();
+  });
+
+  it('prints the usage of `archon operator token` with no third word', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'archon-operator-token-usage-'));
+    try {
+      const run = await captureCli(['operator', 'token'], { ARCHON_HOME: root });
+      expect(run.status).toBe(1);
+      expect(run.stderr).toContain('Usage: archon operator token <create|list|revoke>');
+    } finally {
+      await removeTempTree(root);
+    }
+  });
 });
 
 describe('a cleanup flag with no cleanup selected', () => {

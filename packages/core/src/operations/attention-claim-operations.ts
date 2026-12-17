@@ -64,7 +64,7 @@ function refused(ref: string, result: Exclude<AttentionItemClaimResult, { kind: 
 }
 
 export const claimAttentionItemInputSchema = z.strictObject({
-  ref: refSchema.describe('The pause or ask to claim, by the ref the attention queue lists'),
+  ref: refSchema,
   minutes: z
     .number()
     .int()
@@ -103,7 +103,7 @@ const attentionClaim = operation(operatorDeclarations.attentionClaim, {
 });
 
 export const releaseAttentionItemInputSchema = z.strictObject({
-  ref: refSchema.describe('The pause or ask whose claim to let go'),
+  ref: refSchema,
 });
 
 /** A release's result: `unchanged` when nobody held the item. */

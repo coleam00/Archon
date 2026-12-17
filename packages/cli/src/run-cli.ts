@@ -417,7 +417,7 @@ function isByIdRead({ command, subcommand, values }: CliRouteContext): boolean {
 }
 
 function requiresGitRepo(
-  { command, subcommand, values }: CliRouteContext,
+  { command, subcommand, positionals, values }: CliRouteContext,
   operations: CliOperations
 ): boolean {
   // `workflow attention` resolves its own scope: `--all`, `--project`, or the working
@@ -427,7 +427,7 @@ function requiresGitRepo(
   // makes from any directory.
   if (NO_GIT_COMMANDS.includes(command ?? '')) return false;
   // An operator operation's scope is its input, never the working project.
-  if (operationOf(operations.declarations, command, subcommand, values) !== undefined) return false;
+  if (operationOf(operations.declarations, positionals, values) !== undefined) return false;
   if (command !== 'workflow') return true;
   if (subcommand === 'attention' || subcommand === 'notice') return false;
   if (subcommand === 'result' && values['project-of'] !== undefined) return false;
@@ -515,7 +515,7 @@ async function dispatchGatedCommand(
   const { command, subcommand } = ctx;
   // Every operator operation is routed from its entry's CLI address, ahead of the commands,
   // each over a workflow host it builds.
-  const operation = operationOf(operations.declarations, command, subcommand, ctx.values);
+  const operation = operationOf(operations.declarations, ctx.positionals, ctx.values);
   if (operation !== undefined) {
     const route = await workflowRoutes.loadWorkflowCommands(ctx);
     return await runOperation(route, operations, operation);
@@ -597,10 +597,13 @@ async function dispatchGatedCommand(
     case 'skill':
       return await routes.runSkill(ctx);
     default: {
-      // A command word only operations serve, with no subcommand or one none of them serves.
-      const subcommands = operationSubcommands(operations.declarations, command);
-      if (subcommands.length > 0)
-        return await fail(ctx.json, `Usage: archon ${command ?? ''} <${subcommands.join('|')}>`);
+      // Words only operations serve, with no next word or one none of them serves.
+      const under = operationSubcommands(operations.declarations, ctx.positionals);
+      if (under !== undefined)
+        return await fail(
+          ctx.json,
+          `Usage: archon ${under.prefix.join(' ')} <${under.next.join('|')}>`
+        );
       return await routes.runUnknownCommand(ctx);
     }
   }

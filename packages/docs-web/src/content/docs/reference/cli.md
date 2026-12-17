@@ -2591,9 +2591,11 @@ The answer records `answeredVia` and `answeredAt` on the run's `metadata.wait`, 
 `answeredBy` when the answerer is known: `{ declared }` is the operator's name, here the
 `--as` name or the install operator's, which nothing checks, and for a request that carries
 an operator token, the token's name; and
-`{ userId }` is the Archon user that Archon resolved a chat platform's sender to. A
-`wait_answered` event carries the surface as `via`, the `occurrence`, the answer, and the
-answerer as `by`. When the command runs inside a workflow node, the event also carries
+`{ userId }` is the Archon user that Archon resolved a chat platform's sender to. Beside an
+operator's name it records how that name was established as `answeredByProof`: `token` when an
+operator token named it, `declared` for an `--as` name or the install operator's; a user's
+answer records none. A `wait_answered` event carries the surface as `via`, the `occurrence`,
+the answer, the answerer as `by`, and that proof as `byProof` (null for a user). When the command runs inside a workflow node, the event also carries
 `fromRun: { runId, nodePath }`, the run and node that answered. No flag sets it and `--as`
 does not replace it: Archon reads it from the run identity it put in the node's
 environment. A node process can change its own environment and Archon does not verify
@@ -4331,18 +4333,18 @@ Linking requires an existing full user id and a valid platform id. The first col
 
 Roles must be `admin` or `member`; unknown ids and invalid roles fail with a non-zero exit code. New users are members, while upgrades preserve existing roles. There is no last-admin restriction because the CLI is the operator. Only a run's starter or an admin can act on it; the local operator can always act through the CLI. See [Who can act on a run](/reference/security/#who-can-act-on-a-run) for the action policy and [Users and roles](/reference/security/#users-and-roles) for the upgrade policy and Docker commands.
 
-### `operator-token`
+### `operator token`
 
-`archon operator-token` manages the named tokens an HTTP or MCP caller sends to say who it is:
+`archon operator token` manages the named tokens an HTTP or MCP caller sends to say who it is:
 an operator's agent, a connector client, a script. A request with
 `Authorization: Bearer <token>` acts as the operator, and every write it makes records the
 token's name, as `--as <name>` does here. See [Operator tokens](/reference/api/#operator-tokens)
 for what a token reaches.
 
 ```bash
-archon operator-token create --name factory-agent   # Print a new token once
-archon operator-token list                          # Live tokens by id, name and creation time
-archon operator-token revoke --id <id>              # Its next request is refused
+archon operator token create --name factory-agent   # Print a new token once
+archon operator token list                          # Live tokens by id, name and creation time
+archon operator token revoke --id <id>              # Its next request is refused
 ```
 
 `create` prints the token once; Archon keeps only its SHA-256 hash, so a lost token is revoked
@@ -4361,15 +4363,18 @@ exits `2` and writes nothing; `unknown_token` means no live token has the id, an
 
 ### `operator whoami`
 
-`archon operator whoami` prints who the call acts as: the name every write it makes records.
-Here that is the install operator's name, or the name `--as` gives; over HTTP and MCP it is the
-token's name, or a signed-in user's id. `byProof` says how the name was established, as the
-writes record it: `declared` here, `token` for an operator token. It is the operator operation `operatorWhoami`
+`archon operator whoami` prints who the call acts as: the name every write it makes records,
+how that name was established, and its role. Here the name is the install operator's, or the
+one `--as` gives; over HTTP and MCP it is the token's name, or a signed-in user's id. `byProof`
+says how the name was established, as the writes record it: `declared` here, `token` for an
+operator token, `null` for a user. The role is `operator` for the CLI and an operator token, a
+signed-in user's own `admin` or `member`, and `null` when the request identifies nobody; it
+decides which operations the caller may use. It is the operator operation `operatorWhoami`
 (`GET /api/operator/whoami`, and MCP's `whoami`), and anyone may use it.
 
 ```bash
-archon operator whoami                 # by: the install operator's name, byProof: declared
-archon operator whoami --as reviewer   # by: reviewer, byProof: declared
+archon operator whoami                 # by: the install operator's name, byProof: declared, role: operator
+archon operator whoami --as reviewer   # by: reviewer, byProof: declared, role: operator
 ```
 
 ## Projects, state and integrations

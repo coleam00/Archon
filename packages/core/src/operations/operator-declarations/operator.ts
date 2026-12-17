@@ -11,7 +11,8 @@ export const operatorIdentityDeclarations = declareOperations({
     cli: { command: ['operator', 'whoami'], input: {}, takesAs: true },
     http: {
       method: 'get',
-      summary: 'Who the caller acts as: the name or user id every write it makes records',
+      summary:
+        'Who the caller acts as: the name or user id every write it makes records, and its role, which decides the operations it may use',
       failure: 'Failed to read who the caller is',
     },
   },

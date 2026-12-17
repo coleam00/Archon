@@ -6704,7 +6704,7 @@ export interface paths {
     };
     get?: never;
     put?: never;
-    /** Hold new runs on the install, a project or an item */
+    /** Hold new runs on a project, an item, or with no project the whole install: every new run on it waits */
     post: {
       parameters: {
         query?: never;
@@ -6807,7 +6807,7 @@ export interface paths {
     };
     get?: never;
     put?: never;
-    /** Allow a project or an item through every broader hold that keeps it */
+    /** Allow a project or an item through every broader hold that keeps it, then drain the queued starts it lets through on the hosts it can, which can start runs (drainedHosts) */
     post: {
       parameters: {
         query?: never;
@@ -6910,7 +6910,7 @@ export interface paths {
     };
     get?: never;
     put?: never;
-    /** Withdraw the hold, or the allows, set on the install, a project or an item */
+    /** Withdraw the hold, or the allows, set on a project, an item, or with no project the whole install, then drain the queued starts it lets through on the hosts it can, which can start runs (drainedHosts) */
     post: {
       parameters: {
         query?: never;
@@ -7213,7 +7213,7 @@ export interface paths {
       path?: never;
       cookie?: never;
     };
-    /** Who the caller acts as: the name or user id every write it makes records */
+    /** Who the caller acts as: the name or user id every write it makes records, and its role, which decides the operations it may use */
     get: {
       parameters: {
         query?: never;
@@ -12352,7 +12352,7 @@ export interface components {
       /** @description The option ids to choose: one, or several at a multi_select item; omit for a message form */
       choose?: string[];
       /**
-       * @description Accept the option the wait or ask recommends, instead of choose
+       * @description Accept the option the item recommends, instead of choose
        * @enum {boolean}
        */
       recommended?: true;
@@ -12529,7 +12529,6 @@ export interface components {
       renewed: boolean;
     };
     AttentionClaimInput: {
-      /** @description The pause or ask to claim, by the ref the attention queue lists */
       ref: string;
       /** @description How many minutes the claim holds, at most 120 (default 15) */
       minutes?: number;
@@ -12541,7 +12540,6 @@ export interface components {
       unchanged: boolean;
     };
     AttentionReleaseInput: {
-      /** @description The pause or ask whose claim to let go */
       ref: string;
     };
     WaitSignalResult: {
@@ -17449,6 +17447,8 @@ export interface components {
        * @enum {string|null}
        */
       byProof: 'token' | 'declared' | null;
+      /** @enum {string|null} */
+      role: 'operator' | 'admin' | 'member' | null;
     };
     OperatorWhoamiRefusalError: {
       error: string;

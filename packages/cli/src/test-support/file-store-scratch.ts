@@ -158,7 +158,7 @@ export const routes = {
     runOperation(
       route,
       operatorCliOperations,
-      operationOf(operatorCliOperations.declarations, 'workflow', 'cleanup', route.values) ??
+      operationOf(operatorCliOperations.declarations, ['workflow', 'cleanup'], route.values) ??
         'runDeleteOld'
     ),
   // `workflow answer` is the operator operation's, by ref.

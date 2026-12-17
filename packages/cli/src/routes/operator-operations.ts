@@ -120,12 +120,9 @@ export function operationUsage(cli: CliAddress): string {
   return `Usage: archon ${operationSpec(cli)}`;
 }
 
-function onCommand(
-  cli: CliAddress,
-  command: string | undefined,
-  subcommand: string | undefined
-): boolean {
-  return cli.command[0] === command && cli.command[1] === subcommand;
+/** Whether `positionals` begin with every word of `cli`'s command. */
+function onCommand(cli: CliAddress, positionals: readonly string[]): boolean {
+  return cli.command.every((word, index) => positionals[index] === word);
 }
 
 /**
@@ -142,19 +139,21 @@ function selects(cli: CliAddress, flags: Flags): boolean {
 }
 
 /**
- * The declared operation that `<command> <subcommand>` with these flags runs, if any. An
- * operation whose mode flag is given wins over one `--data-file` would select, so
- * `isolation cleanup --merged --data-file <f>` runs the merged cleanup.
+ * The declared operation that `archon <positionals>` with these flags runs, if any: one on the
+ * longest command the positionals begin with. An operation whose mode flag is given wins over
+ * one `--data-file` would select, so `isolation cleanup --merged --data-file <f>` runs the
+ * merged cleanup.
  */
 export function operationOf<T extends Declarations>(
   declarations: T,
-  command: string | undefined,
-  subcommand: string | undefined,
+  positionals: readonly string[],
   flags: Flags
 ): (keyof T & string) | undefined {
-  const names = (Object.keys(declarations) as (keyof T & string)[]).filter(name =>
-    onCommand(declarations[name].cli, command, subcommand)
+  const matching = (Object.keys(declarations) as (keyof T & string)[]).filter(name =>
+    onCommand(declarations[name].cli, positionals)
   );
+  const longest = Math.max(0, ...matching.map(name => declarations[name].cli.command.length));
+  const names = matching.filter(name => declarations[name].cli.command.length === longest);
   const byMode = names.find(
     name => declarations[name].cli.modeFlag !== undefined && selects(declarations[name].cli, flags)
   );
@@ -162,16 +161,25 @@ export function operationOf<T extends Declarations>(
 }
 
 /**
- * The subcommands the declared operations serve under `command`, for the usage of a command
- * word only operations serve (`archon hold` with no or an unknown subcommand).
+ * The longest command prefix `positionals` begin with that declared operations extend, and the
+ * words they take next, for the usage of words only operations serve (`archon hold` or
+ * `archon operator token` with no or an unknown next word). Undefined when no operation's
+ * command begins with the first positional.
  */
 export function operationSubcommands(
   declarations: Declarations,
-  command: string | undefined
-): string[] {
-  return Object.values(declarations).flatMap(({ cli }) =>
-    cli.command[0] === command ? [cli.command[1]] : []
-  );
+  positionals: readonly string[]
+): { prefix: readonly string[]; next: string[] } | undefined {
+  const commands = Object.values(declarations).map(({ cli }) => cli.command);
+  for (let length = positionals.length; length >= 1; length -= 1) {
+    const prefix = positionals.slice(0, length);
+    const below = commands.filter(
+      command => command.length > length && prefix.every((word, index) => command[index] === word)
+    );
+    if (below.length > 0)
+      return { prefix, next: [...new Set(below.map(command => command[length] ?? ''))] };
+  }
+  return undefined;
 }
 
 /**
@@ -182,8 +190,9 @@ export function operationPositionalRefusal(
   cli: CliAddress,
   positionals: readonly string[]
 ): string | undefined {
-  if (positionals[2] !== undefined)
-    return `'${positionals[2]}' does not apply to this command.\n${operationUsage(cli)}`;
+  const stray = positionals[cli.command.length];
+  if (stray !== undefined)
+    return `'${stray}' does not apply to this command.\n${operationUsage(cli)}`;
   return undefined;
 }
 
