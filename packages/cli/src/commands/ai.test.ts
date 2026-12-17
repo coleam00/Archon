@@ -79,7 +79,7 @@ const mockPollOAuth = mock(
 
 const mockUpdateGlobalConfig = mock(async (_updates: unknown) => {});
 let loadConfigResult: {
-  assistant: string;
+  assistant?: string;
   tiers?: Record<string, unknown>;
   aliases?: Record<string, unknown>;
 } = {
@@ -125,8 +125,9 @@ mock.module('@archon/core/credentials/setup-token', () => ({
   persistAnthropicSetupToken: mockPersistSetupToken,
 }));
 const mockFindOrCreateUser = mock(async () => ({ id: 'u1' }));
+const mockFindUser = mock(async (): Promise<{ id: string } | null> => ({ id: 'u1' }));
 mock.module('@archon/core/db/users', () => ({
-  findUserByPlatformIdentity: mock(async () => null),
+  findUserByPlatformIdentity: mockFindUser,
   findOrCreateUserByPlatformIdentity: mockFindOrCreateUser,
 }));
 mock.module('@archon/paths', () => ({ createLogger: noopLogger }));
@@ -161,6 +162,7 @@ import {
   aiAliasUnsetCommand,
   aiDefaultCommand,
 } from './ai';
+import { CliIdentityMissingError } from '../utils/cli-user';
 
 let logSpy: ReturnType<typeof spyOn<Console, 'log'>>;
 let errSpy: ReturnType<typeof spyOn<Console, 'error'>>;
@@ -187,6 +189,8 @@ beforeEach(() => {
   mockListDefaults.mockClear();
   mockPersistSetupToken.mockClear();
   mockFindOrCreateUser.mockClear();
+  mockFindUser.mockReset();
+  mockFindUser.mockImplementation(async () => ({ id: 'u1' }));
   mockUpdateGlobalConfig.mockClear();
   mockLoadConfig.mockClear();
   mockGetUserAiPrefs.mockClear();
@@ -518,6 +522,67 @@ describe('aiTierListCommand', () => {
     expect(parsed.defaultAssistant).toBe('claude');
     expect(Array.isArray(parsed.tiers)).toBe(true);
   });
+
+  it('with no default assistant, says so and names the fix instead of printing undefined', async () => {
+    loadConfigResult = { tiers: {} };
+    expect(await aiTierListCommand(false)).toBe(0);
+    expect(out()).toContain(
+      'Model tiers (no default assistant; set one with: archon ai default <provider>):'
+    );
+    expect(out()).not.toContain('undefined');
+
+    userPrefsResult = { defaultProvider: 'codex' };
+    logSpy.mockClear();
+    expect(await aiTierListCommand(false)).toBe(0);
+    expect(out()).toContain('Model tiers (default assistant: none; yours: codex):');
+  });
+
+  it('--json with no default assistant gives defaultAssistant null', async () => {
+    loadConfigResult = { tiers: {} };
+    expect(await aiTierListCommand(true)).toBe(0);
+    expect(JSON.parse(jsonOut())).toMatchObject({ defaultAssistant: null });
+  });
+
+  it('prints the install default as before', async () => {
+    userPrefsResult = { defaultProvider: 'codex' };
+    expect(await aiTierListCommand(false)).toBe(0);
+    expect(out()).toContain('Model tiers (default assistant: claude; yours: codex):');
+  });
+});
+
+// A listing reads: it finds the CLI user and never creates one.
+describe('tier and alias listings read the CLI user without writing', () => {
+  afterEach(() => {
+    expect(mockFindOrCreateUser).not.toHaveBeenCalled();
+  });
+
+  it('an identity with no user lists the install config only, with no notice', async () => {
+    mockFindUser.mockImplementation(async () => null);
+    expect(await aiTierListCommand(false)).toBe(0);
+    expect(await aiAliasListCommand(false)).toBe(0);
+    expect(mockFindUser).toHaveBeenCalledWith('cli', 'cli-alice');
+    expect(mockGetUserAiPrefs).not.toHaveBeenCalled();
+    expect(out()).not.toContain('could not read');
+  });
+
+  it("a known user's stored tiers and aliases show as theirs", async () => {
+    userPrefsResult = {
+      tiers: { small: { provider: 'codex', model: 'gpt-5-mini' } },
+      aliases: { '@fast': { provider: 'codex', model: 'gpt-5-mini' } },
+    };
+    expect(await aiTierListCommand(false)).toBe(0);
+    expect(await aiAliasListCommand(false)).toBe(0);
+    expect(mockGetUserAiPrefs).toHaveBeenCalledWith('u1');
+    expect(out()).toContain('[just you]');
+  });
+
+  it('a failed lookup lists the install config with the notice', async () => {
+    mockFindUser.mockImplementation(async () => {
+      throw new Error('db down');
+    });
+    expect(await aiTierListCommand(false)).toBe(0);
+    expect(out()).toContain('(could not read your per-user prefs — showing install config only)');
+  });
 });
 
 describe('aiDefaultCommand', () => {
@@ -587,6 +652,31 @@ describe('--scope user (per-user prefs, Phase 3)', () => {
     expect(await aiDefaultCommand('codex', 'gpt-5.5', 'user')).toBe(0);
     expect(mockSetUserDefault).toHaveBeenCalledWith('u1', 'codex', 'gpt-5.5');
     expect(mockUpdateGlobalConfig).not.toHaveBeenCalled();
+  });
+
+  it('a user-scope write with no CLI identity throws the one identity error, writing nothing', async () => {
+    const keys = ['ARCHON_USER_ID', 'USER', 'USERNAME'] as const;
+    const saved = keys.map(key => process.env[key]);
+    for (const key of keys) delete process.env[key];
+    try {
+      for (const write of [
+        () => aiTierSetCommand('large', 'claude', 'opus', undefined, 'user'),
+        () => aiTierUnsetCommand('large', 'user'),
+        () => aiAliasSetCommand('@fast', 'claude', 'haiku', undefined, 'user'),
+        () => aiAliasUnsetCommand('@fast', 'user'),
+        () => aiDefaultCommand('codex', undefined, 'user'),
+      ]) {
+        await expect(write()).rejects.toBeInstanceOf(CliIdentityMissingError);
+      }
+      expect(mockFindOrCreateUser).not.toHaveBeenCalled();
+      expect(out()).toBe('');
+    } finally {
+      keys.forEach((key, i) => {
+        const value = saved[i];
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      });
+    }
   });
 
   it('tier list shows the per-user override with a [just you] marker', async () => {

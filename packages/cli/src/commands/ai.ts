@@ -57,8 +57,8 @@ import {
 import type { TierName, RawAliasEntry } from '@archon/workflows/model-validation';
 import { listProviderAttemptHolders } from '@archon/core/db/provider-attempts';
 import { USER_DEFAULT_COVERAGE } from '../help-table/install';
-import { installOperatorId } from '@archon/core/operations/operator-identity';
-import { cliUserOrReport } from '../utils/cli-user';
+import { findUserByPlatformIdentity } from '@archon/core/db/users';
+import { requireCliUserId, resolveCliUser } from '../utils/cli-user';
 import { cliWriters } from '../utils/cli-writers';
 
 let cachedLog: ReturnType<typeof createLogger> | undefined;
@@ -400,10 +400,11 @@ export async function aiTierSetCommand(
   if (!validateEntryInputs(provider, effort)) return 1;
   const entry: RawAliasEntry = { provider, model, ...(effort ? { effort } : {}) };
   let dropped: DroppedUserAiPrefs | undefined;
+  // Outside the try: a missing identity reaches run-cli's error report, not this command's catch.
+  const cliId = resolvedScope === 'user' ? requireCliUserId() : undefined;
   try {
-    if (resolvedScope === 'user') {
-      const user = (await cliUserOrReport(cliWriters.findOrCreateCliUser))?.user;
-      if (!user) return 1;
+    if (cliId !== undefined) {
+      const user = await cliWriters.findOrCreateCliUser(cliId);
       dropped = await cliWriters.setUserTiers(user.id, { [tier]: entry });
     } else {
       const tiers: TiersPatch = {};
@@ -434,10 +435,10 @@ export async function aiTierUnsetCommand(
     console.error('Usage: archon ai tier unset <small|medium|large> [--scope user|install]');
     return 1;
   }
+  const cliId = resolvedScope === 'user' ? requireCliUserId() : undefined;
   try {
-    if (resolvedScope === 'user') {
-      const user = (await cliUserOrReport(cliWriters.findOrCreateCliUser))?.user;
-      if (!user) return 1;
+    if (cliId !== undefined) {
+      const user = await cliWriters.findOrCreateCliUser(cliId);
       const dropped = await cliWriters.setUserTiers(user.id, { [tier]: null });
       console.log(`✓ Unset your tier '${tier}' (falls back to the install config).`);
       reportDropped('tiers', dropped);
@@ -471,21 +472,23 @@ export async function aiTierUnsetCommand(
 }
 
 /**
- * Best-effort read of the CLI user's prefs for listings — `{}` when no CLI
- * identity resolves or the DB read fails (solo installs just see config).
+ * The CLI user's stored prefs as settings show them, for a listing: `{}` when no user exists
+ * for the identity (a read creates none) or the read fails (solo installs just see config).
  */
 async function readUserPrefsBestEffort(): Promise<UserAiPrefs> {
-  const cliId = installOperatorId(process.env);
-  if (!cliId) return {};
-  try {
-    const user = await cliWriters.findOrCreateCliUser(cliId);
-    return await getUserAiPrefs(user.id);
-  } catch (err) {
-    getLog().warn({ err: err as Error }, 'cli.ai_user_prefs_read_failed');
-    // Visible notice so the listing isn't mistaken for "you have no overrides".
-    console.error('(could not read your per-user prefs — showing install config only)');
-    return {};
+  const user = await resolveCliUser(cliId => findUserByPlatformIdentity('cli', cliId));
+  if (user.kind === 'unidentified') return {};
+  if (user.kind === 'user') {
+    try {
+      return await getUserAiPrefs(user.userId);
+    } catch (err) {
+      getLog().warn({ err: err as Error }, 'cli.ai_user_prefs_read_failed');
+    }
   }
+  // An unresolved lookup was already warned by resolveCliUser.
+  // Visible notice so the listing isn't mistaken for "you have no overrides".
+  console.error('(could not read your per-user prefs — showing install config only)');
+  return {};
 }
 
 /** `archon ai tier list [--json]` — show install + per-user scopes and the effective value. */
@@ -509,7 +512,7 @@ export async function aiTierListCommand(json?: boolean): Promise<number> {
 
     if (json) {
       await writeJsonLine({
-        defaultAssistant: config.assistant,
+        defaultAssistant: config.assistant ?? null,
         userDefaultAssistant: userPrefs.defaultProvider ?? null,
         tiers: rows,
       });
@@ -549,10 +552,10 @@ export async function aiAliasSetCommand(
   if (!validateEntryInputs(provider, effort)) return 1;
   const entry: RawAliasEntry = { provider, model, ...(effort ? { effort } : {}) };
   let dropped: DroppedUserAiPrefs | undefined;
+  const cliId = resolvedScope === 'user' ? requireCliUserId() : undefined;
   try {
-    if (resolvedScope === 'user') {
-      const user = (await cliUserOrReport(cliWriters.findOrCreateCliUser))?.user;
-      if (!user) return 1;
+    if (cliId !== undefined) {
+      const user = await cliWriters.findOrCreateCliUser(cliId);
       dropped = await cliWriters.setUserAliases(user.id, { [name]: entry });
     } else {
       await cliWriters.updateGlobalConfig({ aliases: { [name]: entry } });
@@ -581,10 +584,10 @@ export async function aiAliasUnsetCommand(
     console.error('Usage: archon ai alias unset <@name> [--scope user|install]');
     return 1;
   }
+  const cliId = resolvedScope === 'user' ? requireCliUserId() : undefined;
   try {
-    if (resolvedScope === 'user') {
-      const user = (await cliUserOrReport(cliWriters.findOrCreateCliUser))?.user;
-      if (!user) return 1;
+    if (cliId !== undefined) {
+      const user = await cliWriters.findOrCreateCliUser(cliId);
       const dropped = await cliWriters.setUserAliases(user.id, { [name]: null });
       console.log(`✓ Unset your alias '${name}'.`);
       reportDropped('aliases', dropped);
@@ -685,10 +688,10 @@ export async function aiDefaultCommand(
     console.error(missingProviderMessage(providerRegistry, provider));
     return 1;
   }
+  const cliId = resolvedScope === 'user' ? requireCliUserId() : undefined;
   try {
-    if (resolvedScope === 'user') {
-      const user = (await cliUserOrReport(cliWriters.findOrCreateCliUser))?.user;
-      if (!user) return 1;
+    if (cliId !== undefined) {
+      const user = await cliWriters.findOrCreateCliUser(cliId);
       await cliWriters.setUserDefault(user.id, provider, model ?? null);
       if (model) {
         console.log(`✓ Your chat default set to '${provider}/${model}' (just you).`);
