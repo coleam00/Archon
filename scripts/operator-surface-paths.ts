@@ -1,10 +1,10 @@
 import type { SurfaceName } from './check-operator-surface';
 
 /**
- * The direct paths to operator behaviour that remain outside the operator table, each with its
- * reason. `scripts/check-operator-surface.ts` fails when a surface reaches around the table with
- * no entry here, and when an entry names a path that no longer exists, so this list only
- * shrinks. In CI it also fails when a leftover's issue is closed while its path is still here.
+ * The direct paths to operator behaviour that stay outside the operator table, each out of scope
+ * under one lane rule (#7511). `scripts/check-operator-surface.ts` fails when a surface reaches
+ * around the table with no entry here, and when an entry names a path that no longer exists. A
+ * path that is an operator operation has no rule to list it under: it goes onto the table.
  * CONTRIBUTING.md ("Operator surface check") says how an entry gets on and off it.
  *
  * Each surface's writes come from its writers exports (`READER_SURFACES` in the check): the
@@ -13,20 +13,22 @@ import type { SurfaceName } from './check-operator-surface';
  * because they run the engine in-process, is that same table's.
  */
 
-/**
- * Why a path is not on the table yet. `outOfScope`: the operator-operations lane rule (#7511)
- * keeps it off the table. `leftover`: an open issue moves it onto the table, or removes it.
- */
-export type OperatorSurfaceReason =
-  | {
-      outOfScope:
-        | 'install-config'
-        | 'reads'
-        | 'internal-engine'
-        | 'chat-transport'
-        | 'workflow-event-emit';
-    }
-  | { leftover: number };
+/** The operator-operations lane rules (#7511) that keep a path off the table. */
+export type OutOfScopeRule =
+  /**
+   * Install configuration: provider, plugin, ai login and prefs, credentials, pack bindings,
+   * per-project env, global config, web push, and user role and user link (maintainer ruling,
+   * 2026-12-16).
+   */
+  | 'install-config'
+  /** Reads: the path writes nothing. */
+  | 'reads'
+  /** The engine acting for itself: identity resolution, state documents, scheduled backup. */
+  | 'internal-engine'
+  /** Chat transport: conversations, messages, sessions. */
+  | 'chat-transport'
+  /** `workflow event emit`: off the table until its consumer check (#7511, "Not now"). */
+  | 'workflow-event-emit';
 
 export type OperatorSurfacePath = (
   | {
@@ -47,13 +49,13 @@ export type OperatorSurfacePath = (
       method: 'post' | 'put' | 'patch' | 'delete';
       path: string;
     }
-) & { reason: OperatorSurfaceReason };
+) & { reason: OutOfScopeRule };
 
-const INSTALL_CONFIG = { outOfScope: 'install-config' } as const;
-const CHAT_TRANSPORT = { outOfScope: 'chat-transport' } as const;
-const READS = { outOfScope: 'reads' } as const;
-const INTERNAL_ENGINE = { outOfScope: 'internal-engine' } as const;
-const EVENT_EMIT = { outOfScope: 'workflow-event-emit' } as const;
+const INSTALL_CONFIG = 'install-config';
+const CHAT_TRANSPORT = 'chat-transport';
+const READS = 'reads';
+const INTERNAL_ENGINE = 'internal-engine';
+const EVENT_EMIT = 'workflow-event-emit';
 
 export const operatorSurfacePaths: readonly OperatorSurfacePath[] = [
   // The OS timer's backup job: the engine on a schedule the operator set up once. It takes its
@@ -91,7 +93,7 @@ export const operatorSurfacePaths: readonly OperatorSurfacePath[] = [
   // Resolving who a CLI identity is creates its user on first sight, as a run start does.
   { kind: 'writer', surface: 'cli', name: 'findOrCreateCliUser', reason: INTERNAL_ENGINE },
   { kind: 'writer', surface: 'cli', name: 'cliRunAsUser', reason: INTERNAL_ENGINE },
-  // The lane rule (#7511) covers runs, items, triggers, holds, projects and isolation: not users.
+  // User role and user link are install configuration (maintainer ruling, 2026-12-16).
   { kind: 'writer', surface: 'cli', name: 'setUserRole', reason: INSTALL_CONFIG },
   { kind: 'writer', surface: 'cli', name: 'linkPlatformIdentity', reason: INSTALL_CONFIG },
   { kind: 'writer', surface: 'cli', name: 'updateGlobalConfig', reason: INSTALL_CONFIG },

@@ -655,7 +655,8 @@ Deleting a run removes all three, through `archon workflow cleanup --days <n> --
 all three from runs that ended more than `retention.days` days ago (default 14) and keeps
 the row:
 `archon serve` and `archon workflow wake --watch` run it every `CLEANUP_INTERVAL_HOURS`,
-and `archon workflow cleanup --retention` on demand. It first records the time on the
+and `archon workflow cleanup --retention --yes` on demand (without `--yes` it lists what it
+would free). It first records the time on the
 run's nullable `files_retired_at` column (a field of the file store's run record), and a
 run with it set is never resumed, recovered or adopted. If a removal fails part way, the
 row stays retired and the paths left are reported: retention keeps the row whatever
