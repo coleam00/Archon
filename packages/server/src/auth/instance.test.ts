@@ -115,7 +115,7 @@ describe('getAuth', (): void => {
   test('constructs the configured PostgreSQL email/password instance', (): void => {
     const auth = getAuth(
       enabledEnv({
-        BETTER_AUTH_URL: 'https://archon.example.test',
+        ARCHON_PUBLIC_URL: 'https://archon.example.test/tools/archon',
         BETTER_AUTH_TRUSTED_ORIGINS: 'https://one.example.test, https://two.example.test',
       })
     );
@@ -132,6 +132,11 @@ describe('getAuth', (): void => {
       account: { modelName: 'remote_agent_auth_account' },
       verification: { modelName: 'remote_agent_auth_verification' },
     });
+  });
+
+  test('without a public URL, Better Auth infers its origin from the request', (): void => {
+    getAuth(enabledEnv({}));
+    expect(capturedOptions).not.toHaveProperty('baseURL');
   });
 });
 

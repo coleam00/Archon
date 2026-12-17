@@ -867,8 +867,7 @@ A Better Auth session resolves to the **canonical** `remote_agent_users` row via
 | Variable | Description | Default |
 | --- | --- | --- |
 | `BETTER_AUTH_SECRET` | Session signing secret, **≥32 chars** (`openssl rand -base64 32`). Its presence (with `DATABASE_URL`) is what enables web login. Boot fails fast if set but too short. | -- |
-| `BETTER_AUTH_URL` | Public base URL. Omit for same-origin deploys (inferred from the request); set only behind a fixed-origin reverse proxy. | inferred |
-| `BETTER_AUTH_TRUSTED_ORIGINS` | Comma-separated extra origins allowed for CSRF/cross-origin (beyond same-origin). | -- |
+| `BETTER_AUTH_TRUSTED_ORIGINS` | Comma-separated extra origins allowed for CSRF/cross-origin (beyond same-origin). With `ARCHON_PUBLIC_URL` set, login's origin is that URL's origin, so any other origin you log in from goes here. | -- |
 | `ARCHON_AUTH_ALLOWED_EMAILS` | Comma-separated invite allowlist for signup (case-insensitive). Set this to invite teammates. | -- |
 | `ARCHON_AUTH_OPEN_SIGNUP` | `true` allows open public signup when no allowlist is set. Default (unset) + no allowlist = signup **disabled** (login only). | `false` |
 | `ARCHON_WEB_AUTH_REQUIRED` | When web auth is enabled, gate every `/api/*` and `/mcp` request server-side (401 without a session/identity), except `/api/auth/*` and `/api/health*`. An [operator token](/reference/api/#operator-tokens) passes only on the operator operations, the attention queue and `/mcp`. `false` keeps login-UI-only. | on (when enabled) |
@@ -888,7 +887,7 @@ Signup uses email + password (no email verification by default). **Signup postur
 | `WEB_UI_ORIGIN` | CORS origin for API routes (restrict when exposing publicly) | `*` (allow all) |
 | `WEB_UI_DEV` | When set, skip serving static frontend (Vite dev server used instead) | -- |
 | `ARCHON_BASE_PATH` | Path prefix the UI is published under by a reverse proxy that strips it before forwarding, e.g. `/tools/archon`. See [Serving under a path prefix](/deployment/reverse-proxy/#serving-under-a-path-prefix) | -- (served at the root) |
-| `ARCHON_PUBLIC_URL` | The console's public URL, including any `ARCHON_BASE_PATH` prefix, e.g. `https://archon.example.com/tools/archon`. When set, a workflow's start notice and its result in chat link the run at `<url>/console/r/<run-id>`. Unset, the start notice says there is no console link and how to add one. A value that is not an http(s) URL fails the start | -- (no link) |
+| `ARCHON_PUBLIC_URL` | The install's public base URL, including any `ARCHON_BASE_PATH` prefix, e.g. `https://archon.example.com/tools/archon`. It must be `https` (`http` only on a loopback host such as `localhost`) and carry no username, password, query or fragment; an invalid value stops `archon serve`. It is the address of `/mcp` for hosted AI clients and web login's origin, and OAuth and Events take theirs from it when they land. A workflow's start notice and its result in chat link the run at `<url>/console/r/<run-id>`; unset, the start notice says there is no console link and how to add one. See [Public URL for hosted AI clients](/deployment/public-url/) | -- (no public URL) |
 
 ### Worktree Management
 

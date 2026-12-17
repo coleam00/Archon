@@ -19,6 +19,7 @@ import type { User } from 'better-auth';
 import { APIError } from 'better-auth/api';
 import { Pool } from 'pg';
 import { createLogger } from '@archon/paths';
+import { publicUrl } from '@archon/paths/public-url';
 import { isWebAuthEnabled, parseAllowedEmails, isEmailAllowed, getSignupMode } from './config';
 
 const log = createLogger('web-auth');
@@ -79,6 +80,7 @@ function buildAuth(env: NodeJS.ProcessEnv) {
   // Safe default: with no allowlist and no explicit open-signup flag, signup is
   // OFF (login only) rather than silently open on a reachable URL.
   const signupDisabled = getSignupMode(env) === 'disabled';
+  const publicOrigin = publicUrl(env)?.origin;
 
   // Dedicated small pool; Better Auth requires a real pg.Pool. Retained at module
   // scope so closeAuth() can end it on shutdown.
@@ -87,9 +89,12 @@ function buildAuth(env: NodeJS.ProcessEnv) {
   return betterAuth({
     database: authPool,
     secret,
-    // Omit baseURL for same-origin deploys — Better Auth infers it from the
-    // request. Set BETTER_AUTH_URL only when behind a proxy with a fixed origin.
-    ...(env.BETTER_AUTH_URL ? { baseURL: env.BETTER_AUTH_URL } : {}),
+    // The install's public origin when ARCHON_PUBLIC_URL is set; otherwise Better
+    // Auth infers it from the request. The origin, never the base: Better Auth
+    // takes a path in baseURL as its own route prefix, while the proxy strips
+    // ARCHON_BASE_PATH, so routes stay at /api/auth. startServer has already
+    // refused a bad value; getAuth would only turn the throw into null.
+    ...(publicOrigin ? { baseURL: publicOrigin } : {}),
     ...(trustedOrigins.length ? { trustedOrigins } : {}),
     // requireEmailVerification defaults false → simple flow, no email sender.
     // disableSignUp closes self-serve registration when the posture is
