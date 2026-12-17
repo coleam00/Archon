@@ -1,7 +1,8 @@
 /**
  * Web login against a real Better Auth instance, built from buildAuth's own options with a
- * memory adapter in place of PostgreSQL (its unused pg.Pool never connects). instance.test.ts checks the options handed to a
- * mocked betterAuth; this file checks what they do to the origin check and the session cookie.
+ * memory adapter in place of PostgreSQL (its unused pg.Pool never connects). instance.test.ts
+ * checks the options handed to a mocked betterAuth; this file checks what they do to the
+ * origin check and the session cookie.
  */
 import { afterEach, beforeEach, describe, expect, mock, test } from 'bun:test';
 
