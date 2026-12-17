@@ -79,8 +79,9 @@ export const itemEndRefusals = refusalSet({
 });
 
 /**
- * A refused start on the ended item. It leaves attention while the end holds; the work that
- * opens the item is work the refusal did not see either, so it clears it (`refusalStanding`).
+ * A refused start on the ended item. It leaves attention while the end holds. Work that opens
+ * the item usually clears it too (`refusalStanding`), but not a step a sibling binding of the
+ * same event started: that step opens the end and leaves the refusal outstanding again.
  */
 const endedRefusedStartSchema = z.object({
   ref: z.string(),

@@ -72,7 +72,7 @@ import { readCheckoutRefusal } from '../db/workflow-run-resume';
 import * as installHold from '../db/install-hold';
 import { queuedItemStarts } from '../db/item-step';
 import { isOutcomeUnknownRun } from '@archon/workflows/unknown-outcome';
-import { readItemStopped } from '@archon/workflows/schemas/run-metadata';
+import { itemStoppedMetadata, readItemStopped } from '@archon/workflows/schemas/run-metadata';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import * as workflowEventDb from '../db/workflow-events';
 import { listMetricRecords } from '../db/workflow-metrics';
@@ -204,9 +204,10 @@ async function listItemStarts(itemId: string): Promise<ItemStart[]> {
  * names the item and waits for preparation, so the item is one thing to read, under the
  * `held` listing, not a held start beside a stale stop. A queued start holds it back when it
  * is not an observer (`ItemStart`). Once the start's run exists, the store's step rule
- * decides. A stop that names a refused start is held back while that refusal no longer stops
- * the item (`refusalAnswered`). A run whose outcome is unknown is never held back: only
- * resuming or abandoning it closes it.
+ * decides. A stop names its refused starts by the standing of each (`outstandingStop`): one
+ * that no longer stops the item leaves the stop, and a stop whose every refusal did so is held
+ * back. A run whose outcome is unknown is never held back: only resuming or abandoning it
+ * closes it.
  *
  * The reads follow the way a start moves: the candidates, then each item's starts
  * (`listItemStarts`, unprepared before queued), then the candidates that passed, read again.
@@ -222,6 +223,8 @@ async function listStoppedItemRuns(
   const startsOn = new Map<string, Promise<ItemStart[]>>();
   // The runs the starts check decides on, each mapped to whether a start held it back.
   const heldBack = new Map<string, boolean>();
+  // Each stop as it reads now: only its refusals that still stop the item, or null when none does.
+  const shown = new Map<string, WorkflowRun | null>();
   for (const run of candidates) {
     if ('type' in run || run.item_id === null || isOutcomeUnknownRun(run)) continue;
     let read = startsOn.get(run.item_id);
@@ -229,7 +232,8 @@ async function listStoppedItemRuns(
       read = listItemStarts(run.item_id);
       startsOn.set(run.item_id, read);
     }
-    heldBack.set(run.id, (await read).some(startMovesItem) || (await refusalAnswered(run)));
+    shown.set(run.id, await outstandingStop(run, run.item_id));
+    heldBack.set(run.id, (await read).some(startMovesItem) || shown.get(run.id) === null);
   }
   const unheld = [...heldBack].flatMap(([id, held]) => (held ? [] : [id]));
   // A start whose run was written after the first read ends the stop by the step rule.
@@ -240,35 +244,43 @@ async function listStoppedItemRuns(
           'type' in run ? run.runId : run.id
         )
   );
-  return candidates.filter(
-    run => 'type' in run || !heldBack.has(run.id) || stillStopped.has(run.id)
-  );
+  return candidates
+    .filter(run => 'type' in run || !heldBack.has(run.id) || stillStopped.has(run.id))
+    .map(run => ('type' in run ? run : (shown.get(run.id) ?? run)));
 }
 
 /**
- * Whether a refused start on its own item that run `run`'s stop names (its limit's refusal, or
- * a start refused before launch) no longer stops the item: `refusalStanding` reads it held by
- * work on the item or moved on. The stop's record says which refusals it names; only the
- * standing decides whether the stop still asks for a decision, as for the refusals listed on
- * their own item. A linked start refused on another item stands there, listed as its own.
+ * Run `run`'s stop as it reads now on item `itemId`: each refused start it names on that item
+ * (its limit's refusal, a start refused before launch) by its own standing (`refusalStanding`).
+ * One held by work on the item, or moved on from, leaves the stop; the rest stay, so one
+ * refusal held by an unrelated run never hides another that still asks for a decision. Null
+ * when the stop named such refusals and none still stops the item. The recorded stop is left
+ * as it was written. A linked start refused on another item stands there, listed as its own.
  */
-async function refusalAnswered(run: WorkflowRun): Promise<boolean> {
+async function outstandingStop(run: WorkflowRun, itemId: string): Promise<WorkflowRun | null> {
   const stop = readItemStopped(run.metadata);
-  const { limit } = stop ?? {};
-  const named = [
-    ...(limit?.receiptId === undefined ? [] : [{ ...limit, receiptId: limit.receiptId }]),
-    ...(stop?.refused ?? []),
-  ];
+  if (stop === undefined) return run;
   const db = getDatabase();
   const query = db.query.bind(db);
-  const itemId = run.item_id ?? '';
-  for (const { receiptId, bindingId, workflow } of named) {
-    const start = { receiptId, bindingId, workflow, itemId };
-    if (!(await refusedStartsDb.refusedOnItem(query, start))) continue;
+  const answered = async (refusal: { receiptId: string; bindingId: string; workflow: string }) => {
+    const start = { ...refusal, itemId };
+    if (!(await refusedStartsDb.refusedOnItem(query, start))) return false;
     const { state } = await refusedStartsDb.refusalStanding(query, start);
-    if (state === 'held' || state === 'moved_on') return true;
-  }
-  return false;
+    return state === 'held' || state === 'moved_on';
+  };
+  const { limit, refused = [], handOffIncomplete } = stop;
+  const limitAnswered =
+    limit?.receiptId !== undefined && (await answered({ ...limit, receiptId: limit.receiptId }));
+  const kept = [];
+  for (const refusal of refused) if (!(await answered(refusal))) kept.push(refusal);
+  if (!limitAnswered && kept.length === refused.length) return run;
+  const remaining = {
+    ...(limit === undefined || limitAnswered ? {} : { limit }),
+    ...(kept.length === 0 ? {} : { refused: kept }),
+    ...(handOffIncomplete === undefined ? {} : { handOffIncomplete }),
+  };
+  if (Object.keys(remaining).length === 0) return null;
+  return { ...run, metadata: { ...run.metadata, ...itemStoppedMetadata(stop.summary, remaining) } };
 }
 
 /**

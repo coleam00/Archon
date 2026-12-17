@@ -10,6 +10,7 @@ import { observesItemMetadata } from '@archon/workflows/schemas/item-role';
 import {
   RESOURCE_START_METADATA_KEY,
   RUN_ENDED_SOURCE_ACTOR,
+  RUN_FAILED_SOURCE_ACTOR,
 } from '@archon/workflows/schemas/resource-start';
 import {
   CONFORMANCE_CODEBASE_ID,
@@ -193,6 +194,14 @@ export function describeRefusalStandingConformance(makeHarness: () => Promise<Ha
         state: 'ended',
         endId: end.id,
       });
+      // An end that does not read closes nothing: the refusal still stands.
+      await harness.db.query('UPDATE remote_agent_item_ends SET reason = $1 WHERE id = $2', [
+        '',
+        end.id,
+      ]);
+      expect(await standing(harness, ended.receiptId, ended.itemId)).toEqual({
+        state: 'outstanding',
+      });
     }));
 
   test('a sibling binding of the same receipt that starts after the refusal is no answer to it', () =>
@@ -272,6 +281,28 @@ export function describeRefusalStandingConformance(makeHarness: () => Promise<Ha
       });
     }));
 
+  test('a later failure of the same run is a delivery of its own, so a step it starts is new work', () =>
+    withHarness(async harness => {
+      const { admitted } = starts(harness);
+      const firstRun = await admitted('pr-7', ONCE);
+      const itemId = (await harness.store.getWorkflowRun(firstRun))?.item_id ?? '';
+      const failed = { source: RUN_FAILED_SOURCE_ACTOR, id: randomUUID() };
+      const refused = await startOne(harness, 'build-file', `${failed.id}:1`, failed, true);
+      expect(refused.result?.status).toBe('refused');
+      await finish(
+        harness,
+        await startOne(harness, 'review-file', `${failed.id}:1`, failed, false)
+      );
+      expect(await standing(harness, refused.receiptId, itemId)).toEqual({ state: 'outstanding' });
+      await finish(
+        harness,
+        await startOne(harness, 'review-file', `${failed.id}:2`, failed, false)
+      );
+      expect(await standing(harness, refused.receiptId, itemId)).toMatchObject({
+        state: 'moved_on',
+      });
+    }));
+
   test('a refusal an older binary recorded is read by the time its row was written', () =>
     withHarness(async harness => {
       const { receiptId, itemId } = await refusedOn(harness, 'pr-11');
@@ -279,6 +310,10 @@ export function describeRefusalStandingConformance(makeHarness: () => Promise<Ha
         "UPDATE remote_agent_start_receipt_bindings SET runs_seen_recorded = NULL, updated_at = '2999-01-01 00:00:00' WHERE receipt_id = $1",
         [receiptId]
       );
+      // An older binary writes no snapshot either.
+      await harness.db.query('DELETE FROM remote_agent_refused_start_runs WHERE receipt_id = $1', [
+        receiptId,
+      ]);
       expect(await standing(harness, receiptId, itemId)).toEqual({ state: 'outstanding' });
       const step = await harness.store.createWorkflowRun({
         workflow_name: 'hand',

@@ -155,7 +155,7 @@ test('a start refused at its limit lists its item with the limit until a step st
   expect(await refused()).toEqual([]);
 });
 
-test('a run-caused stop at a limit follows its refusal: held while a run of that workflow is live', async () => {
+test('a run-caused stop names each refusal by its own standing: one held refusal leaves the other on the stop', async () => {
   const limit = { limit: { name: 'rounds', starts: 1 } };
   const round = await claimed(intent(limit));
   const admitted = await store().completeStartBindingPreparation({ ...round, launch: launch() });
@@ -170,30 +170,66 @@ test('a run-caused stop at a limit follows its refusal: held while a run of that
   });
   await store().claimPendingWorkflowRun(causing.id);
   await store().completeWorkflowRun(causing.id, { duration_ms: 1 });
-  const caused = await claimed(intent(limit), { source: RUN_ENDED_SOURCE_ACTOR, id: causing.id });
+  // The run's end caused two starts: build, refused at its limit, and report, refused in
+  // preparation. Both are recorded on its stop.
+  const byEnd = { source: RUN_ENDED_SOURCE_ACTOR, id: causing.id };
+  const build = await claimed(intent(limit), byEnd);
   expect(
-    await store().completeStartBindingPreparation({ ...caused, launch: launch() })
+    await store().completeStartBindingPreparation({ ...build, launch: launch() })
   ).toMatchObject({ status: 'refused' });
+  const report = await claimed(
+    intent({
+      bindingId: 'report',
+      launch: { cwd: root, workflowName: 'report', inputs: {}, isolation: { kind: 'in-place' } },
+    }),
+    byEnd
+  );
+  await store().failStartBindingPreparation({
+    ...report,
+    error: 'launch_preparation_failed',
+    retryable: false,
+    refusal: 'no_default_provider',
+  });
   const source = attentionQueueSource(store(), {
     findLatestByCodebaseAndWorkingPath: async () => null,
     listActive: async () => [],
   });
-  const stops = async () =>
-    (await listAttentionQueue(source)).filter(item => 'kind' in item && item.kind === 'stopped');
-  expect(await stops()).toEqual([
-    expect.objectContaining({ stoppedIn: expect.objectContaining({ runId: causing.id }) }),
-  ]);
-  // A run of the refused workflow that observes the item holds the refusal, and so the stop.
-  const observer = await store().createWorkflowRun({
-    workflow_name: 'build',
-    user_message: '',
-    codebase_id: CODEBASE_ID,
-    item_key: 'issue-1',
-    metadata: observesItemMetadata({ observes: true }),
-  });
-  expect(await stops()).toEqual([]);
-  await store().cancelWorkflowRun(observer.id);
-  expect(await stops()).toHaveLength(1);
+  const stop = async () => {
+    const stops = (await listAttentionQueue(source)).filter(
+      item => 'kind' in item && item.kind === 'stopped'
+    );
+    if (stops.length > 1) throw new Error('more than one stop');
+    const [only] = stops as {
+      stoppedIn: { runId: string };
+      limit?: unknown;
+      refused?: unknown[];
+    }[];
+    return only === undefined
+      ? null
+      : {
+          runId: only.stoppedIn.runId,
+          limit: only.limit !== undefined,
+          refused: only.refused?.length ?? 0,
+        };
+  };
+  expect(await stop()).toEqual({ runId: causing.id, limit: true, refused: 1 });
+  const observe = (workflow: string) =>
+    store().createWorkflowRun({
+      workflow_name: workflow,
+      user_message: '',
+      codebase_id: CODEBASE_ID,
+      item_key: 'issue-1',
+      metadata: observesItemMetadata({ observes: true }),
+    });
+  // A run of report that observes the item holds only report's refusal: build's limit stays.
+  const reporting = await observe('report');
+  expect(await stop()).toEqual({ runId: causing.id, limit: true, refused: 0 });
+  // With build held too, nothing on the stop still asks for a decision.
+  const building = await observe('build');
+  expect(await stop()).toBeNull();
+  await store().cancelWorkflowRun(reporting.id);
+  await store().cancelWorkflowRun(building.id);
+  expect(await stop()).toEqual({ runId: causing.id, limit: true, refused: 1 });
 });
 
 test('a start refused in preparation names its reason and detail, and leaves attention while a start of a step waits behind an observer', async () => {

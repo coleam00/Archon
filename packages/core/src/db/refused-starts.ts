@@ -242,10 +242,11 @@ export async function refusedOnItem(
  *   anything below it: the same receipt (another binding of one event), or, for a start an
  *   engine event caused, a receipt of that event (`causingRun`: a sibling binding of the run
  *   end, run failure or settled asks that caused it, which the engine writes as one receipt
- *   per trigger file under the same source actor);
+ *   per trigger file under the same source actor and delivery). A later failure of the same
+ *   run is a delivery of its own, so its starts are new work;
  * - a live run or a queued start of its own `workflow`, observing ones included, or anything
  *   on the item that is active or waiting, as an end is refused on (`blockerOf`): `held`;
- * - an end that holds on the item: `ended`;
+ * - an end that holds on the item and reads: `ended`. An unreadable end closes nothing;
  * - otherwise `outstanding`.
  *
  * A refusal an older binary wrote recorded no runs (`runs_seen_recorded` is null), so for it
@@ -257,8 +258,12 @@ export async function refusalStanding(
   start: { receiptId: string; bindingId: string; itemId: string; workflow: string | null }
 ): Promise<RefusalStanding> {
   const { receiptId, bindingId, itemId, workflow } = start;
-  const refused = await query<{ runs_seen_recorded: unknown; source_actor: string | null }>(
-    `SELECT b.runs_seen_recorded, r.source_actor
+  const refused = await query<{
+    runs_seen_recorded: unknown;
+    source_actor: string | null;
+    delivery_id: string | null;
+  }>(
+    `SELECT b.runs_seen_recorded, r.source_actor, r.delivery_id
        FROM remote_agent_start_receipt_bindings b
        JOIN remote_agent_start_receipts r ON r.id = b.receipt_id
       WHERE b.receipt_id = $1 AND b.binding_id = $2`,
@@ -269,7 +274,8 @@ export async function refusalStanding(
   const receiptOf = getDialect().jsonText('s.metadata', `${RESOURCE_START_METADATA_KEY}.receiptId`);
   const sameCause = `NOT EXISTS (SELECT 1 FROM remote_agent_start_receipts sibling
                           WHERE CAST(sibling.id AS TEXT) = ${receiptOf}
-                            AND (sibling.id = $2 OR sibling.source_actor = $4))`;
+                            AND (sibling.id = $2
+                              OR (sibling.source_actor = $4 AND sibling.delivery_id = $5)))`;
   const recorded = (row?.runs_seen_recorded ?? null) !== null;
   // $3 names the binding: in the snapshot's key, or the older binary's row and its time.
   const unseen = await query<{ id: string }>(
@@ -280,7 +286,7 @@ export async function refusalStanding(
                      FROM remote_agent_start_receipt_bindings b
                     WHERE b.receipt_id = $2 AND b.binding_id = $3)`,
         })} SELECT CAST(t.id AS TEXT) AS id FROM tree t LIMIT 1`,
-    [itemId, receiptId, bindingId, engineEvent ?? null]
+    [itemId, receiptId, bindingId, engineEvent ?? null, row?.delivery_id ?? null]
   );
   const opened = unseen.rows[0];
   if (opened !== undefined) return { state: 'moved_on', runId: opened.id };
@@ -309,6 +315,7 @@ export async function refusalStanding(
   const blocker = await blockerOf(query, itemId);
   if (blocker !== null) return { state: 'held', blocker };
   const end = await holdingItemEnd(query, itemId);
-  if (end !== null) return { state: 'ended', endId: 'type' in end ? end.endId : end.id };
+  // An end that does not read closes nothing, as for a run's stop (`readOwnClose`).
+  if (end !== null && !('type' in end)) return { state: 'ended', endId: end.id };
   return { state: 'outstanding' };
 }
