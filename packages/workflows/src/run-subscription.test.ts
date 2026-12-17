@@ -327,7 +327,10 @@ describe('followWorkflowEventFeed', () => {
     expect(detached).toBe(true);
   });
 
-  it('a ring while the doorbell attaches starts the one tick chain, not a second', async () => {
+  it.each([
+    ['while the rung tick reads', 0],
+    ['after the rung tick finished', 15],
+  ])('a ring while the doorbell attaches starts the one tick chain, %s', async (_, attachMs) => {
     const store = await makeStore();
     let reading = 0;
     let mostAtOnce = 0;
@@ -350,9 +353,10 @@ describe('followWorkflowEventFeed', () => {
       await store.getWorkflowEventHead(),
       async () => undefined,
       {
-        pollIntervalMs: 1,
+        pollIntervalMs: 20,
         doorbell: async onEvent => {
           onEvent();
+          await new Promise(resolve => setTimeout(resolve, attachMs));
           return () => undefined;
         },
         logFields: {},

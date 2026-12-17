@@ -143,9 +143,11 @@ export async function followWorkflowEventFeed(
     );
   }
 
-  // A ring while the doorbell attached already started the tick chain; a second chain would
-  // run ticks concurrently, and their handlers interleave.
-  if (inFlight === undefined) schedule(options.pollIntervalMs);
+  // A ring while the doorbell attached already started the tick chain: its tick is in
+  // flight, or it finished and scheduled the next. A second chain would run ticks
+  // concurrently, and their handlers interleave. The chain starts only after attach, so the
+  // first tick sees every write the doorbell could have missed.
+  if (inFlight === undefined && timer === undefined) schedule(options.pollIntervalMs);
 
   return {
     cursor: () => cursor,
