@@ -10,6 +10,7 @@ import * as paths from '@archon/paths';
 import { trackTempRoots } from '@archon/paths/test-utils';
 import { attentionWatchReader } from './attention-needs';
 import {
+  ATTENTION_BACKSTOP_MS,
   listAttentionQueue,
   readAttentionQueueItem,
   readAttentionQueueItemByRef,
@@ -2186,8 +2187,11 @@ describe('items runs stopped', () => {
       await Bun.sleep(100);
       expect(source.scopes).toHaveLength(2);
       source.stops = [];
+      const movedAt = Date.now();
       move();
       await stream.next(about('stopped:r1', 'resolved'));
+      // Well inside the backstop: the move read it, not the clock.
+      expect(Date.now() - movedAt).toBeLessThan(ATTENTION_BACKSTOP_MS / 4);
       expect(source.scopes).toHaveLength(3);
     } finally {
       await stream.close();

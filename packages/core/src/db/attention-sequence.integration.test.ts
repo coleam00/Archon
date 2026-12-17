@@ -1,79 +1,108 @@
+// @archon-test-isolated
 /**
- * The attention signal across two handles on one SQLite file, as two processes hold it: a
- * write through one wakes a feed waiting on the other well inside the backstop, and the
- * waiter reads the list only when it starts and when it is woken.
+ * The attention feed across two handles on one SQLite file, as two processes hold it: the feed
+ * runs over the SQL store as every surface builds it (`createWorkflowStore`,
+ * `attentionQueueSource`), and a write through the other handle wakes it well inside the
+ * backstop, after one read when it starts and one when it is woken.
  */
-import { afterEach, expect, test } from 'bun:test';
+import { afterAll, expect, test } from 'bun:test';
 import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { removeTempTree, trackTempRoots } from '@archon/paths/test-utils';
-import type { AttentionList, AttentionQueueItem } from '@archon/workflows/attention-queue';
+import { removeTempTree } from '@archon/paths/test-utils';
+import { ATTENTION_BACKSTOP_MS, readAttentionQueueItem } from '@archon/workflows/attention-queue';
 import { SqliteAdapter } from './adapters/sqlite';
-import { createAttentionSequenceWatcher } from './attention-sequence';
-import { waitForAttentionChange } from '../operations/attention-feed-cursor';
 
-const trackTempRoot = trackTempRoots();
-const open: { close(): Promise<void> }[] = [];
-afterEach(async () => {
-  for (const db of open.splice(0)) await db.close();
+// The process's database is a scratch home's, opened by the store the surfaces use.
+const home = await mkdtemp(join(tmpdir(), 'attention-sequence-'));
+process.env.ARCHON_HOME = home;
+delete process.env.DATABASE_URL;
+const { closeDatabase, getDatabase, getSqliteDbPath } = await import('./connection');
+const { createWorkflowStore } = await import('../workflows/store-adapter');
+const { createWorkflowHostStore } = await import('../workflows/sql-host');
+const { attentionQueueSource } = await import('../operations/attention-queue');
+const { attentionOperationEntries } = await import('../operations/attention-operations');
+const { invokeOperation } = await import('../operations/operation');
+
+const operator = { kind: 'operator', declared: 'maintainer' } as const;
+
+afterAll(async () => {
+  await closeDatabase();
+  await removeTempTree(home);
 });
 
-/** A claimed ask as the feed would list it: one item per claim row. */
-function claimed(ref: string): AttentionQueueItem {
-  return {
-    kind: 'attention',
-    ref,
-    project: null,
-    priority: false,
-    revision: 1,
-    labels: {},
-    pausedAt: '2026-12-01T00:00:00.000Z',
-    message: 'Ship it?',
-    form: 'approval',
-    options: [],
-  };
-}
+test('a write through another handle wakes the attention feed at once, after one read', async () => {
+  const store = createWorkflowStore();
+  const codebaseId = crypto.randomUUID();
+  await getDatabase().query(
+    "INSERT INTO remote_agent_codebases (id, name, default_cwd) VALUES ($1, 'demo', '/demo')",
+    [codebaseId]
+  );
+  const run = await store.createWorkflowRun({
+    workflow_name: 'build',
+    user_message: '',
+    codebase_id: codebaseId,
+    item_key: 'issue-1',
+  });
+  await store.claimPendingWorkflowRun(run.id);
+  await store.pauseWorkflowRunForWait(
+    run.id,
+    {
+      owner: 'node',
+      nodeId: 'decide',
+      kind: 'attention',
+      form: 'select',
+      options: [{ id: 'apply' }, { id: 'discard' }],
+      pauseId: 'decide-1',
+      waitingSince: new Date().toISOString(),
+      message: 'Apply the changes?',
+    },
+    { kind: 'started', stepName: 'decide' }
+  );
 
-test('a write through another handle wakes the waiter at once, after one read', async () => {
-  const root = trackTempRoot(await mkdtemp(join(tmpdir(), 'attention-sequence-')));
-  try {
-    const file = join(root, 'archon.db');
-    const waiter = new SqliteAdapter(file);
-    const writer = new SqliteAdapter(file);
-    open.push(waiter, writer);
-    const signal = createAttentionSequenceWatcher(() => ({ db: waiter, listener: null }));
-    let reads = 0;
-    const read = async (): Promise<AttentionList> => {
+  let reads = 0;
+  const counted = {
+    ...store,
+    listAttentionQueueRows: () => {
       reads += 1;
-      const { rows } = await waiter.query<{ ref: string }>(
-        'SELECT ref FROM remote_agent_attention_claims ORDER BY ref'
-      );
-      return {
-        items: rows.map(row => claimed(row.ref)),
-        degraded: [],
-        unreadableRunIds: new Set(),
-      };
-    };
+      return store.listAttentionQueueRows();
+    },
+  };
+  const queue = attentionQueueSource(counted, {
+    findLatestByCodebaseAndWorkingPath: async () => null,
+  });
+  const deps = { queue, runTargets: { codebases: createWorkflowHostStore().codebases } };
+  const feed = (input: Record<string, unknown>) =>
+    invokeOperation(attentionOperationEntries.attentionFeed, deps, input, operator, 'cli');
+  const first = await feed({});
+  if (!first.ok) throw new Error('the feed refused');
+  const item = await readAttentionQueueItem(queue, run.id);
+  if (item === null || item === undefined) throw new Error('the wait is not in the queue');
 
-    const waiting = waitForAttentionChange(read, [], {
-      deadlineAt: Date.now() + 60_000,
-      backstopMs: 60_000,
-      signal,
-    });
-    await Bun.sleep(600);
-    expect(reads).toBe(1);
+  reads = 0;
+  const waiting = feed({ after: first.result.cursor, timeout: 60 });
+  await Bun.sleep(600);
+  expect(reads).toBe(1);
+
+  // Another process claims the question: a write that changes the item and no other row.
+  const writer = new SqliteAdapter(getSqliteDbPath());
+  try {
     const writtenAt = Date.now();
     await writer.query(
-      "INSERT INTO remote_agent_attention_claims (ref, by_declared, lease_ends_at) VALUES ('ask:1', 'a', '2099-01-01T00:00:00.000Z')"
+      "INSERT INTO remote_agent_attention_claims (ref, by_declared, lease_ends_at) VALUES ($1, 'other', '2099-01-01T00:00:00.000Z')",
+      [item.ref]
     );
     const waited = await waiting;
-    expect(Date.now() - writtenAt).toBeLessThan(500);
-    expect(waited.kind).toBe('changed');
-    expect(waited.batch.changed.map(item => item.ref)).toEqual(['ask:1']);
+    expect(Date.now() - writtenAt).toBeLessThan(ATTENTION_BACKSTOP_MS / 4);
+    expect(waited).toMatchObject({
+      ok: true,
+      result: {
+        outcome: 'changed',
+        items: [{ ref: item.ref, claim: { by: { declared: 'other' } } }],
+      },
+    });
     expect(reads).toBe(2);
   } finally {
-    for (const db of open.splice(0)) await db.close();
-    await removeTempTree(root);
+    await writer.close();
   }
 });

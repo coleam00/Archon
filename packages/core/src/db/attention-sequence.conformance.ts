@@ -12,7 +12,9 @@ import {
 } from './adapters/attention-sequence-sql';
 import { ATTENTION_NOTIFY_PAYLOAD, WORKFLOW_EVENT_NOTIFY_CHANNEL } from './adapters/types';
 import type { DbNotificationListener } from './adapters/types';
+import { isAttentionDegraded } from '@archon/workflows/schemas/attention-degraded';
 import { ask, completeWithAsks, type Harness } from './item-asks.conformance';
+import { checks, completeWithWaits, HEAD } from './item-waits.conformance';
 
 async function sequence(harness: Harness): Promise<number> {
   const { rows } = await harness.db.query<{ value: string | number }>(
@@ -65,6 +67,40 @@ export function describeSqlAttentionSequenceConformance(makeHarness: () => Promi
           names(table).map(n => `${table}:${n}`)
         ).sort()
       );
+    } finally {
+      await harness.close();
+    }
+  });
+
+  // Each write here touches one attention table and no run row, so the expectation comes from
+  // the write: an item it changes must wake a waiter, whatever the table list says.
+  test('closing one ask of several, setting a hold and withdrawing waits each advance it', async () => {
+    const harness = await makeHarness();
+    try {
+      const { store } = harness;
+      const askRun = await completeWithAsks(harness, [ask('Keep the flag?'), ask('Drop it?')]);
+      const waitRun = await completeWithWaits(harness, [checks(HEAD)]);
+      const advancedBy = async (write: () => Promise<unknown>): Promise<boolean> => {
+        const before = await sequence(harness);
+        await write();
+        return (await sequence(harness)) > before;
+      };
+
+      const [first] = (await store.listOpenItemAsks()).filter(
+        entry => !isAttentionDegraded(entry) && entry.runId === askRun
+      );
+      if (first === undefined || isAttentionDegraded(first)) throw new Error('no ask opened');
+      expect(
+        await advancedBy(() =>
+          store.withdrawItemAsk({ askId: first.id, via: 'cli', by: null, fromRun: null })
+        )
+      ).toBe(true);
+      expect(
+        await advancedBy(() =>
+          store.setHold({ target: { scope: 'install' }, setBy: 'maintainer', reason: null })
+        )
+      ).toBe(true);
+      expect(await advancedBy(() => store.withdrawItemWaits(waitRun))).toBe(true);
     } finally {
       await harness.close();
     }
