@@ -743,6 +743,7 @@ export function describeSqlItemWaitConformance(makeHarness: () => Promise<Harnes
         kind: 'part_of',
         via: 'cli',
         by: null,
+        byProof: null,
         fromRun: null,
       });
       await completeWithWaits(harness, [{ ...review, subject: null }], { item: 'issue-12' });

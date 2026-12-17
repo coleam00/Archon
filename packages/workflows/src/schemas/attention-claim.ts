@@ -5,7 +5,12 @@
  * now as it reads. Claiming is optional: an item nobody holds takes anyone's answer.
  */
 import { z } from 'zod';
-import { attentionAnswererSchema, type AttentionAnswerer } from './run-wait';
+import {
+  attentionAnswererProofSchema,
+  storedAttentionAnswererSchema,
+  type AttentionAnswerer,
+  type AttentionAnswererProof,
+} from './run-wait';
 
 /**
  * Who holds a claim, as an answer records who gave it (`answererOf`): a declared name (the
@@ -16,7 +21,9 @@ export type ClaimHolder = AttentionAnswerer | null;
 export const attentionClaimSchema = z
   .object({
     /** The holder; null names nobody. */
-    by: attentionAnswererSchema.nullable(),
+    by: storedAttentionAnswererSchema.nullable(),
+    /** How the holder's name was established; null when the record does not say. */
+    byProof: attentionAnswererProofSchema.nullable(),
     /** When the lease ends and the item is free again, unless the holder claims it again. */
     leaseEnds: z.string().datetime(),
   })
@@ -26,7 +33,11 @@ export type AttentionClaim = z.infer<typeof attentionClaimSchema>;
 export const CLAIM_LEASE_DEFAULT_MINUTES = 15;
 export const CLAIM_LEASE_MAX_MINUTES = 120;
 
-/** Whether two holders are the same operator: the one equality every claim reader uses. */
+/**
+ * Whether two holders are the same operator: the one equality every claim reader uses. It
+ * compares names only, never how a name was established, so an operator token and `--as`
+ * with the same name hold as one operator: the proof is attribution, not authorization.
+ */
 export function sameClaimHolder(a: ClaimHolder, b: ClaimHolder): boolean {
   if (a === null || b === null) return a === b;
   if ('declared' in a) return 'declared' in b && a.declared === b.declared;
@@ -45,18 +56,19 @@ export function claimBlocks(
 }
 
 /**
- * A claim holder or answerer in words: an operator's name, a user, or nobody named. Every
- * surface that prints one uses it. The label stays neutral because the stored shape does not
- * say whether a token proved the name or `--as` declared it.
+ * A claim holder or answerer in words: an operator's name with how it was established
+ * (`operator alice (token)`, `operator alice (declared)`, or bare when the record does not
+ * say), a user, or nobody named. Every surface that prints one uses it.
  */
-export function claimHolderText(by: ClaimHolder): string {
+export function claimHolderText(by: ClaimHolder, byProof: AttentionAnswererProof | null): string {
   if (by === null) return 'nobody named';
-  return 'declared' in by ? `operator ${by.declared}` : `user ${by.userId}`;
+  if ('userId' in by) return `user ${by.userId}`;
+  return byProof === null ? `operator ${by.declared}` : `operator ${by.declared} (${byProof})`;
 }
 
 /** A claim in words, as every surface prints it. */
 export function claimText(claim: AttentionClaim): string {
-  return `claimed by ${claimHolderText(claim.by)} until ${claim.leaseEnds}`;
+  return `claimed by ${claimHolderText(claim.by, claim.byProof)} until ${claim.leaseEnds}`;
 }
 
 /** What a claim write did: took or renewed the claim, or found someone else holding it. */
@@ -84,6 +96,7 @@ export interface IAttentionClaimStore {
   claimAttentionItem(input: {
     ref: string;
     by: ClaimHolder;
+    byProof: AttentionAnswererProof | null;
     leaseMs: number;
   }): Promise<AttentionClaimWrite>;
   /** Let go of `by`'s claim on `ref`; someone else's claim is `held` and stays. */

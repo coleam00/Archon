@@ -35,6 +35,7 @@ export function describeItemRunConfigConformance(makeHarness: () => Promise<Harn
         config: sealed('codex.yaml'),
         via: 'cli',
         by: { declared: 'factory operator' },
+        byProof: 'declared',
         fromRun: { runId: 'run-1', nodePath: 'set' },
       });
       expect(first?.item).toMatchObject({ projectKey, key: 'order' });
@@ -43,6 +44,7 @@ export function describeItemRunConfigConformance(makeHarness: () => Promise<Harn
         at: expect.any(String),
         via: 'cli',
         by: { declared: 'factory operator' },
+        byProof: 'declared',
         fromRun: { runId: 'run-1', nodePath: 'set' },
       });
       expect(other?.item.key).toBe('other');
@@ -51,12 +53,14 @@ export function describeItemRunConfigConformance(makeHarness: () => Promise<Harn
         config: sealed('claude.yaml'),
         via: 'trigger',
         by: null,
+        byProof: null,
         fromRun: null,
       });
       expect(replaced?.record).toMatchObject({
         config: sealed('claude.yaml'),
         via: 'trigger',
         by: null,
+        byProof: null,
       });
       expect(await store.getItemRunConfig(first?.item.id ?? '')).toEqual(replaced?.record);
       // Each item has its own record; replacing one leaves the other.
@@ -84,6 +88,7 @@ export function describeItemRunConfigConformance(makeHarness: () => Promise<Harn
         config: sealed('codex.yaml'),
         via: 'cli',
         by: null,
+        byProof: null,
         fromRun: null,
       });
       const itemId = recorded?.item.id ?? '';
