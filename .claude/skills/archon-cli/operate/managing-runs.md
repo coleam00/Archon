@@ -162,7 +162,8 @@ item and what moves it, `not_permitted` means only the run's starter or an admin
 `--label ci=other` selects one class, and `workflow label --ref <ref>` writes a
 classification without answering. Archon never routes by them.
 
-Only `attention` (a question) takes an answer, and
+Only `ask` (a question or approval a live run holds, or an ask a completed run left)
+takes an answer, and
 its lines carry `needs: "answer"`. Every other kind is `needs: "look"`: read the item
 and the run, then act with the verbs above. The kinds name what happened, for example
 `run_failed`, `stopped`, `owner_lost`, `refused_start`, `stalled` or
