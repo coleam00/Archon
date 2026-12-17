@@ -206,7 +206,12 @@ export function mcpSurface(app: OpenAPIHono): OperationSurface<OperatorOperation
       refusal: Extract<SurfaceOutcome, { ok: false }>['refusal'];
     };
     if ((isError === true) === ok) throw new Error(`${tool}: isError disagrees with ok.`);
-    if (ok) return { ok: true, result };
+    // attention_list leaves out the feed's outcome; a read without a cursor is always "changed".
+    if (ok)
+      return {
+        ok: true,
+        result: tool === 'attention_list' ? { outcome: 'changed', ...result } : result,
+      };
     // A model reads this message and may have no shell: it names arguments and operations.
     if (offSurfaceCliText(refusal.message))
       throw new Error(`${tool} refused with CLI text: ${refusal.message}`);

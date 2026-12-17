@@ -29,7 +29,7 @@ import {
   operateDescription,
   operateInputJsonSchema,
 } from './mcp-tools';
-import { mcpSkillCatalog } from './mcp-skill';
+import { mcpSkill } from './mcp-skill';
 
 type ToolInput = Record<string, unknown>;
 
@@ -87,7 +87,7 @@ async function mcpServer(deps: OperatorDeps, actor: RunActor): Promise<McpServer
     },
     async input => toolResult(await callOperate(deps, input, actor))
   );
-  (await mcpSkillCatalog()).attach(server);
+  (await mcpSkill()).attach(server);
   return server;
 }
 

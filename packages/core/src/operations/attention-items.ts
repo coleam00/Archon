@@ -96,9 +96,18 @@ export type TakesNoAnswerItem = z.infer<typeof takesNoAnswerItemSchema>;
 
 const TAKES_NO_ANSWER_KINDS: ReadonlySet<string> = new Set(Object.keys(takesNoAnswerVariants));
 
+/**
+ * Whether an item of `kind` takes an answer, and so can be claimed. The one rule: the answer,
+ * claim and withdraw paths read it through `takesNoAnswer`, and the MCP skill's guidance on
+ * each kind is generated from it.
+ */
+export function kindTakesAnswer(kind: AttentionQueueItem['kind']): boolean {
+  return !TAKES_NO_ANSWER_KINDS.has(kind);
+}
+
 /** Whether `item` is open but takes no answer. */
 export function takesNoAnswer(item: AttentionQueueItem): item is TakesNoAnswerItem {
-  return TAKES_NO_ANSWER_KINDS.has(item.kind);
+  return !kindTakesAnswer(item.kind);
 }
 
 /** What became of an answer to the item a ref names. */

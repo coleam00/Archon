@@ -26,22 +26,29 @@ external tools, is [Per-Node MCP Servers](/guides/mcp-servers/).
 
 | Tool | Does | Hints |
 |------|------|-------|
-| `attention_list` | The open attention items now, with a cursor | read-only |
-| `attention_wait` | Waits from a cursor until the items change, then returns what changed and the next cursor | read-only |
+| `attention_list` | The open attention items now, every open ref and a cursor | read-only |
+| `attention_wait` | Waits from a cursor until the items change, then returns what changed, every open ref and the next cursor; a wait that ends first returns only `outcome: "timeout"` and the next cursor | read-only |
 | `attention_get` | One item by its ref: the question, options, context and evidence | read-only |
 | `attention_claim` | Claims an item, so no other operator works or answers it | |
-| `attention_release` | Gives a claim back | |
 | `attention_answer` | Answers an item; an answer cannot be taken back | destructive |
+| `attention_release` | Gives a claim back | |
 | `operate` | Runs any [operator operation](/reference/security/#who-can-use-each-operator-operation) by name with its input | destructive |
 
 Each tool runs the same operation the CLI and the HTTP API run, with the same permission check
 and the same typed refusals. Every reply is `{"ok":true,...}` or
 `{"ok":false,"refusal":{"code","message"}}`.
 
+`tools/list` lists the attention tools in the order an operator calls them, and each
+description names the tool before and after it, so a client that shows the skill below only
+as a resource still has the order. An operation called without a required field is refused
+with `input_invalid`, naming each missing field once.
+
 The server also serves the `archon-attention` skill through the MCP skills extension
 (`io.modelcontextprotocol/skills`). It teaches the order (list, wait, get, claim, answer,
-release on giving up) and carries a reference of every operation `operate` accepts, with its
-input schema.
+release on giving up), says for each kind of attention item what it is and whether it takes
+an answer, and carries one reference per operation `operate` accepts, with its input schema.
+`resources/list` lists the skill and every reference, so a client without skills support
+finds them too.
 
 ## Create a token
 
