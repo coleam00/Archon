@@ -338,7 +338,7 @@ describe('discoverAllWorkflows — remote sync', () => {
         [codebase],
         expect.any(Array),
         'cli',
-        false
+        { member: false, mayAdmin: true }
       );
       // Providers without native tools get NO in-process tool — bash CLI only.
       expect(requestOptions.nativeTools).toBeUndefined();
@@ -371,7 +371,7 @@ describe('discoverAllWorkflows — remote sync', () => {
         [codebase],
         expect.any(Array),
         'tools',
-        false
+        { member: false, mayAdmin: true }
       );
       // Native-tool provider gets the typed chat tools instead.
       expect(Array.isArray(requestOptions.nativeTools)).toBe(true);

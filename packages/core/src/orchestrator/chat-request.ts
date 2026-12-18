@@ -352,6 +352,11 @@ interface ChatTurnRequestInput {
    * the prompt a member's.
    */
   turnCredential: string | undefined;
+  /**
+   * Whether the user the turn acts as may use `admin` operations (`adminMay`); decides which
+   * operations the prompt teaches. Independent of `turnCredential`: an admin's turn carries one.
+   */
+  mayAdmin: boolean;
 }
 
 export interface ChatTurnRequest {
@@ -412,7 +417,7 @@ export async function prepareChatTurnRequest(
     codebases,
     workflows,
     caps.nativeTools ? 'tools' : 'cli',
-    input.turnCredential !== undefined
+    { member: input.turnCredential !== undefined, mayAdmin: input.mayAdmin }
   );
   const requestOptions: SendQueryOptions = withUserCredentials(
     {

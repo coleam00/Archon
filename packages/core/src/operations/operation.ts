@@ -390,6 +390,24 @@ const admitters: { readonly [P in OperationPermission]: Admitter<P> } = {
     (await adminMay(actor, deps.roleOf)) ? undefined : adminOnlyRefusal(declaration),
 };
 
+/**
+ * Whether a caller whose admin standing is `mayAdmin` ({@link adminMay}) may use an entry with
+ * `permission`, as far as the role alone decides. Only `admin` is decided by role before the
+ * input is read; the others depend on the run or conversation the input names. A surface that
+ * teaches operations before any input exists (the chat prompt) reads this.
+ */
+export function roleAdmits(permission: OperationPermission, mayAdmin: boolean): boolean {
+  switch (permission) {
+    case 'admin':
+      return mayAdmin;
+    case 'anyone':
+    case 'runStarter':
+    case 'identified':
+    case 'conversationAccess':
+      return true;
+  }
+}
+
 /** The permissions whose check is the entry's own `run`, which lists `not_permitted`. */
 type CheckedInRun = 'runStarter' | 'identified' | 'conversationAccess';
 
