@@ -32,6 +32,7 @@ import {
   triggerProvenanceSchema,
   type TriggerProvenance,
 } from '@archon/workflows/schemas/trigger-provenance';
+import { z } from 'zod';
 import { addTriggerFile, writeTriggerFile } from '../triggers/add-trigger-file';
 import { type CliReaders, createCliCommandHost } from '../utils/command-host';
 import { checkReplacedFiles } from './pack-replaced-files';
@@ -408,22 +409,31 @@ function eventBindingId(value: unknown): string | undefined {
 }
 
 /**
+ * A trigger file (run-ended, asks-settled, fire-only or timer) as an engine before 0.19
+ * wrote it: the pack's trigger document without its top-level `pack`. One definition for both
+ * halves of the path: a document that parses is in that format, and what it parses to is what
+ * the pack wrote there then, which the apply compares with the file that is there now. Ends
+ * in 0.20, which removes the rewrite: an install that applied its packs on 0.19 has each such
+ * file rewritten or refused, and from 0.20 a file without `pack` counts as written by hand.
+ */
+const preProvenanceTriggerFileSchema = z
+  .looseObject({
+    version: z.literal(1),
+    sourceInstanceId: z.string(),
+    binding: z.record(z.string(), z.unknown()),
+  })
+  .transform(({ pack: _pack, ...previous }) => previous);
+
+/**
  * What the pack wrote at a file's path before files carried `pack`: an event file held the
- * plugin binding alone, with no `version`, `pack` or `binding` envelope; a trigger file
- * (run-ended, asks-settled, fire-only or timer) was the same document without its top-level
- * `pack`. Undefined for a document the pack writes in no older format.
+ * plugin binding alone, with no `version`, `pack` or `binding` envelope; a trigger file was
+ * what `preProvenanceTriggerFileSchema` parses to. Undefined for a document the pack writes
+ * in no older format.
  */
 function previousFormat(document: unknown): unknown {
   if (eventBindingId(document) !== undefined) return (document as { binding: unknown }).binding;
-  if (
-    !isPlainObject(document) ||
-    document.version !== 1 ||
-    typeof document.sourceInstanceId !== 'string' ||
-    !isPlainObject(document.binding)
-  )
-    return undefined;
-  const { pack: _pack, ...previous } = document;
-  return previous;
+  const parsed = preProvenanceTriggerFileSchema.safeParse(document);
+  return parsed.success ? parsed.data : undefined;
 }
 
 /**
@@ -594,7 +604,9 @@ export async function applyPack(
   );
   if (options.dryRun) return plan;
   const { add, replace, takeOver, rewrite } = plan.out.plan;
-  // A rewrite changes no binding, and the old file has no `binding.launch` to compare with.
+  // A rewrite writes the pack's file again over a file that already holds the pack's binding
+  // (an old event file holds it alone, an old trigger file lacks only `pack`), so no run
+  // config changes and the replaced-file check has nothing to report.
   await checkReplacedFiles([...add, ...replace, ...takeOver], true);
   await mkdir(plan.out.directory, { recursive: true });
   for (const item of [...add, ...replace, ...takeOver, ...rewrite])
