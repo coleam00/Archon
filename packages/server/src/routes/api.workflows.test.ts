@@ -1,4 +1,5 @@
 import { afterAll, afterEach, beforeEach, describe, test, expect, mock, spyOn } from 'bun:test';
+import { getArchonWorkspacesPath } from '@archon/paths/archon-paths';
 import { OpenAPIHono } from '@hono/zod-openapi';
 import type { Codebase, ConversationLockManager } from '@archon/core';
 import type { WebAdapter } from '../adapters/web';
@@ -82,7 +83,7 @@ mock.module('@archon/core', () => ({
   registerRepository: mock(async () => ({ success: true })),
   removeWorktree: mock(async () => ({ success: true })),
   ConversationNotFoundError: class extends Error {},
-  getArchonWorkspacesPath: () => '/tmp/.archon/workspaces',
+  getArchonWorkspacesPath,
   createLogger: () => ({
     fatal: mock(() => undefined),
     error: mock(() => undefined),

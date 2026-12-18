@@ -203,7 +203,7 @@ mock.module('@archon/core', () => ({
       this.name = 'ConversationNotFoundError';
     }
   },
-  getArchonWorkspacesPath: () => '/tmp/.archon/workspaces',
+  getArchonWorkspacesPath: () => wsRoot(),
   generateTitle: mockGenerateAndSetTitle,
   resolveTitleRequest: mockResolveTitleRequest,
   createCodebaseChildResolver: mockCreateCodebaseChildResolver,
@@ -223,12 +223,12 @@ function parseOwnerRepoFake(name: string): { owner: string; repo: string } | nul
 const resolveProjectStorageKeyFake = realStorage.resolveProjectStorageKey;
 
 /**
- * Mutable so the filesystem-touching artifact tests can point ARCHON_HOME at a
- * real temp dir. A hard-coded '/tmp/...' is fine for tests that only assert
- * status codes, but tests that mkdir/readdir need a path that is absolute on
- * Windows too.
+ * The Archon home the mocked path functions report. It starts as this process's scratch home,
+ * which the test preload creates and removes, so no test reads or writes a home it does not
+ * own. A test that needs a home of its own sets one with `setMockArchonHome` and removes it
+ * with `removeTempTree`, as `api.artifacts-separators.test.ts` does.
  */
-export let mockArchonHome = '/tmp/.archon';
+export let mockArchonHome = realStorage.getArchonHome();
 export function setMockArchonHome(home: string): void {
   mockArchonHome = home;
 }
